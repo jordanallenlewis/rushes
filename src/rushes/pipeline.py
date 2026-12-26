@@ -335,6 +335,9 @@ class Stage:
     cpu_cost: int = 1  # relative weight when concurrently admitted stages divide the run's CPU budget
     edits: tuple[str, ...] = ()  # the sections of the take's edits.json it reads; "redact?": only whether there is any
     pins: list[str] = field(default_factory=list)  # other steps whose part of the approved storyboard it reads too
+    # called when an earlier result was put back instead of run (``rushes.kept``): what the stage says in
+    # a file it shares with others, such as decisions.json, is said again for that result
+    restored: Callable[["Ctx"], None] | None = None
 
     def input_paths(self, ctx: "Ctx") -> list[Path]:
         pins = [p for n in (self.name, *self.pins) if (p := ctx.outdir / "work" / "pins" / f"{n}.json").is_file()]
@@ -383,6 +386,7 @@ def stage(
     cpu_cost: int = 1,
     edits: tuple[str, ...] = (),
     pins: list[str] | None = None,
+    restored: Callable | None = None,
 ) -> Callable:
     def deco(fn: Callable) -> Callable:
         doc = (inspect.getdoc(fn) or "").splitlines()
@@ -408,6 +412,7 @@ def stage(
             cpu_cost=max(1, int(cpu_cost)),
             edits=tuple(edits),
             pins=list(pins or []),
+            restored=restored,
         )
         return fn
 

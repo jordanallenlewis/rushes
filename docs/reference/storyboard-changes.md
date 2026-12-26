@@ -42,6 +42,9 @@ A word that is said more than once in a part has to be given with the words next
 `rushes storyboard view` also says where each picture lands, how long it shows and how much of the clip does not fit. Its
 `notices` say when the style changed after the storyboard was made.
 
+`picture` takes a picture Rushes made for the storyboard like any other file; `rushes storyboard picture` makes them
+([Make pictures for a storyboard](../how-to/make-pictures.md)).
+
 `offers` lists pictures the storyboard could show and does not: those of the style that were added or changed after it was
 made (`of: style`), and new files in the footage folder (`of: folder`). `part` is where the words of the picture are said; a
 new file whose name nobody says has none. An approved storyboard stays as it is until you take an offer and approve it again.

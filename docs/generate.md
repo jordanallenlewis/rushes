@@ -8,6 +8,9 @@ answer. Implemented: `image` (every provider, with a deterministic fallback) and
 the caller leaves it out and the run goes on unchanged. `image-edit` and `image-transparent` are declared but not
 implemented yet.
 
+In the studio, a part of the storyboard gets clips and pictures from the same providers without touching a profile file:
+[how-to/make-pictures.md](how-to/make-pictures.md).
+
 ## Generate an image plate
 
 Generation is opt-in. Add a provider to a profile, keeping credentials and service addresses in environment variables:
@@ -75,6 +78,8 @@ H.264 clip in `work/generate/broll`, and places it like footage, always `screen+
 `ingest.json` and `broll.json` record it as `generated` (provider, model, prompt, `capability = "image"`, the clip as
 `asset` and the image as `image`), the image keeps its usual sidecar, and `work/decisions.json` lists it. With no such
 provider, or with `generate.enabled = false`, the insert is left out with a warning and the run is otherwise the same.
+The picture is made before the recording is transcribed. For a service that is not on this computer, the words of `generate`
+are checked for private information first.
 
 ## Selection and fallback
 
@@ -167,7 +172,7 @@ timeout_s = 600
 - `local:lumen`: the LUMEN shader studio (above); available once `rushes tools install lumen` has run and Playwright is
   installed.
 - `local:diffusers`: optional `generate-local` extra; imports Diffusers and Torch only when used and selects the best
-  detected local device.
+  detected local device. It brings no model: until `model` in its table names one it is unavailable and says so.
 - `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
   (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
   extra, a CUDA or ROCm GPU with at least 10 GB, 3 GB of free system memory (the two halves of the model go from the files to the card one after the other)
@@ -180,18 +185,21 @@ timeout_s = 600
 - `api:openai-compatible`: posts to `/v1/images/generations`; its base URL and optional key come from environment
   variable names in its provider table. `fields` is an allow-list for request fields, defaulting to `model`, `prompt`,
   `n`, and `size`, so GPT Image requests do not receive DALL-E-only `response_format` or unsupported `seed` and
-  `negative_prompt` fields. Unsupported negative-prompt guidance is folded into the prompt as `Avoid: ...`; the seed is
-  still recorded in provenance. `sizes` defaults to `1024x1024`, `1536x1024`, and `1024x1536`; Rushes chooses the closest
+  `negative_prompt` fields. Unsupported negative-prompt guidance is folded into the prompt as `Avoid: ...`. A record
+  names a seed only when `fields` holds `seed`, so that the service got one. `sizes` defaults to `1024x1024`, `1536x1024`, and `1024x1536`; Rushes chooses the closest
   aspect ratio, preferring the smallest candidate that covers the requested dimensions. Both `b64_json` and URL replies
   are accepted. Downloads require HTTPS except for loopback HTTP, keep the redirect scheme unchanged, use the provider
-  timeout, and are capped at 25 MB. DALL-E-style services can opt into fields such as `response_format` and configure
+  timeout, are capped at 25 MB, and never lead to something nearer than the service itself: from
+  the internet into your own network, or from another computer to this one. The key never follows
+  a redirect to another address. DALL-E-style services can opt into fields such as `response_format` and configure
   their own sizes (for example `1792x1024`).
 - `local:wangp`: a [WanGP](https://github.com/deepbeepmeep/WanGP) MCP server the user runs (never bundled: its licence
   forbids embedding in paid products). Image, video-clip, music and voice through WanGP's task templates; `url` (or
   `base_url_env`), optional `templates`, `fps`, `voice`, `api_key_env`, `timeout_s`. Clips are used by
   `broll.inserts.<name>.generate`, beds by `audio.music_generate`. See [how-to/wangp.md](how-to/wangp.md).
 - CLI providers: loaded from package manifests in `rushes/data/generate`; the core manifest invokes an installed,
-  signed-in headless image-capable CLI and verifies the resulting image.
+  signed-in headless image-capable CLI and verifies the resulting image. Its request leaves this computer, so it passes the
+  same check for private information as one to an API. Such a program takes no seed.
 - `cli:<name>` voice programs: a provider table with `capability = "voice"` and a `command` (below).
 
 ## A text-to-speech program

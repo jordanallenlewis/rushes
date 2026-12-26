@@ -10,6 +10,7 @@ Invariants:
 from __future__ import annotations
 
 import fnmatch
+import importlib
 import os
 import re
 import subprocess
@@ -286,10 +287,15 @@ def generate_insert(
         return None, None
     from .. import generate  # noqa: PLC0415 - only runs that ask for generated media load the generation layer
 
+    # what may leave this computer changes no byte of a clip: kept out of the static stage-code graph
+    words_of_the_style = importlib.import_module("rushes.disclosure").words_of_the_style
+
     seconds = float((ins or {}).get("generate_s") or 5.0)
     if str((ins or {}).get("generate_as") or "clip") == "still":
-        return _generated_still(ctx, name, prompt, size, seconds)
-    res = generate.video_clip(prompt, size, seconds, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR, video_fps=video_fps)
+        with words_of_the_style():
+            return _generated_still(ctx, name, prompt, size, seconds)
+    with words_of_the_style():
+        res = generate.video_clip(prompt, size, seconds, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR, video_fps=video_fps)
     for note in res.notices:
         log(f"ingest: broll {name}: {note}")
     if res.path is None:

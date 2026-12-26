@@ -94,3 +94,20 @@ test('each editing job goes to the services you allow, and saved choices come ba
   await page.locator('[data-service="none"]').getByRole('button').click();
   await expect(page.getByText('Job choices are active')).toHaveCount(0);
 });
+
+test('a person switches on, one by one, what their agent may make pictures with', async ({ page }) => {
+  await page.goto('#/settings/ai');
+  const part = page.getByRole('region', { name: 'Pictures made by your agent' });
+  await expect(part).toContainText('always needs your click in the studio');
+  const own = part.getByRole('switch', { name: 'WanGP' });
+  await expect(own).toHaveAttribute('aria-checked', 'false');
+  await expect(part).toContainText('On Studio PC, 192.0.2.20:8000. Used by house, shorts.');
+  await expect(part.getByRole('switch', { name: 'Diffusers' })).toHaveAttribute('aria-checked', 'true');
+  await own.focus();
+  await page.keyboard.press('Space');
+  await expect(own).toHaveAttribute('aria-checked', 'true');
+  await page.reload();
+  await expect(own).toHaveAttribute('aria-checked', 'true');
+  await own.click();
+  await expect(own).toHaveAttribute('aria-checked', 'false');
+});

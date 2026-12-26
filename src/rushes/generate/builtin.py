@@ -6,6 +6,7 @@ import base64
 import importlib
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
@@ -22,26 +23,28 @@ from urllib.parse import urlparse
 import numpy as np
 from PIL import Image
 
+from .. import net
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
 from ..procs import WINDOWS, program_for_text, run_group
 from .cli_voice import install_configured as install_cli_voices
 from .earshot_sfx import EarshotProvider
-from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
+from .providers import PICTURES, Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "generate"
 IMAGE = frozenset({Capability.IMAGE})
 
 
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+MAX_REPLY_BYTES = 2 * MAX_DOWNLOAD_BYTES  # such a picture inside a JSON reply
 OPENAI_IMAGE_SIZES = ("1024x1024", "1536x1024", "1024x1536")
 
 
 def _image_ok(path: Path) -> tuple[int, int]:
     try:
-        with Image.open(path) as im:
+        with Image.open(path, formats=PICTURES) as im:
             im.verify()
-        with Image.open(path) as im:
+        with Image.open(path, formats=PICTURES) as im:
             return im.size
     except (OSError, ValueError) as e:
         raise RuntimeError(f"output is not a decodable image: {e}") from e
@@ -125,6 +128,9 @@ class ManifestCliProvider(Provider):
         command = list(self.manifest.get("command") or [])
         return bool(command and program_for_text(str(command[0])))
 
+    def takes_seed(self, settings: dict[str, Any]) -> bool:
+        return False  # it is asked in words
+
     def generate(self, request: Request) -> Generated:
         request.output.parent.mkdir(parents=True, exist_ok=True)
         model = str(request.settings.get("model") or "")
@@ -146,6 +152,13 @@ class ManifestCliProvider(Provider):
             if request.refs:
                 instruction += "\nThe attached picture shows the style to match exactly: its material, light, line and colours. Do not copy its subject."
             values["prompt"] = instruction
+            # the program is signed in to a service elsewhere: what it is told leaves this computer
+            from ..disclosure import FRAMES_KEY, refusal  # noqa: PLC0415
+            from . import was_made  # noqa: PLC0415
+
+            own = {FRAMES_KEY: len(request.refs)} if any(not was_made(ref) for ref in request.refs) else {}
+            if why := refusal("signed-in program", text=json.dumps({"prompt": instruction, **own}, ensure_ascii=False)):
+                raise RuntimeError(f"refused before any outbound call: {why}")
             command: list[str] = []
             for part in self.manifest["command"]:
                 if part == "{prompt}" and model:
@@ -197,25 +210,47 @@ def _closest_size(requested: tuple[int, int], configured: Any) -> str:
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, api: str):
+        self.api = api
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
-        _validate_image_url(newurl)
+        _validate_image_url(newurl, self.api)
         if urlparse(req.full_url).scheme != urlparse(newurl).scheme:
             raise RuntimeError("image reply redirect changed URL scheme")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _validate_image_url(url: str) -> None:
+def _validate_image_url(url: str, api: str) -> None:
+    """``api``: the service that named this address. It never points Rushes to something nearer than it is itself: one on the
+    internet to no computer in the house, one in the house to nothing on this computer."""
     parsed = urlparse(url)
-    if parsed.scheme == "https":
-        return
-    if parsed.scheme == "http" and parsed.hostname and is_loopback(f"http://{parsed.hostname}"):
-        return
-    raise RuntimeError("image reply URL must use HTTPS (HTTP is allowed only for loopback hosts)")
+    local = parsed.scheme == "http" and bool(parsed.hostname) and is_loopback(f"http://{parsed.hostname}")
+    if parsed.scheme != "https" and not local:
+        raise RuntimeError("image reply URL must use HTTPS (HTTP is allowed only for loopback hosts)")
+    if _nearness(url) < _nearness(api):
+        raise RuntimeError("image reply URL points into your own network, and the service is outside it")
 
 
-def _download_image(url: str, timeout: float) -> bytes:
-    _validate_image_url(url)
-    handlers: list[Any] = [_SafeRedirect()]
+def _nearness(url: str) -> int:
+    """0 on this computer, 1 in the network of the house, 2 outside. By where the name leads, since ``127.1`` or a public
+    name can lead home too."""
+    from ..engines.remote import _addresses, own_network  # noqa: PLC0415
+
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    at = _addresses(host) or {host}
+    near = [2]
+    for a in at:
+        try:
+            ip = ipaddress.ip_address(a.split("%")[0])
+            near.append(0 if ip.is_loopback or ip.is_unspecified else 1 if own_network(a) else 2)
+        except ValueError:
+            near.append(0 if host == "localhost" else 1 if "." not in host else 2)
+    return min(near)
+
+
+def _download_image(url: str, timeout: float, api: str) -> bytes:
+    _validate_image_url(url, api)
+    handlers: list[Any] = [_SafeRedirect(api)]
     if is_loopback(url):
         handlers.append(urllib.request.ProxyHandler({}))
     with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as response:
@@ -230,6 +265,7 @@ def _download_image(url: str, timeout: float) -> bytes:
 
 class OpenAICompatibleProvider(Provider):
     name = "openai-compatible"
+    title = "Image API"
     kind = ProviderKind.HTTP_API
     capabilities = IMAGE
     limits = Limits()
@@ -242,14 +278,24 @@ class OpenAICompatibleProvider(Provider):
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         settings = settings or {}
-        return bool(self._env(settings, "base_url_env"))
+        return bool(self.address(settings))
+
+    def address(self, settings: dict[str, Any]) -> str:
+        return self._env(settings, "base_url_env").strip()  # `url` is not read here
+
+    @staticmethod
+    def _fields(settings: dict[str, Any]) -> set[str]:
+        return {str(value) for value in settings.get("fields", ["model", "prompt", "n", "size"])}
+
+    def takes_seed(self, settings: dict[str, Any]) -> bool:
+        return "seed" in self._fields(settings)
 
     def generate(self, request: Request) -> Generated:
-        base = self._env(request.settings, "base_url_env").rstrip("/")
+        base = self.address(request.settings).rstrip("/")
         if not base:
             raise RuntimeError("base URL environment variable is unset")
         endpoint = f"{base}/images/generations" if base.endswith("/v1") else f"{base}/v1/images/generations"
-        fields = {str(value) for value in request.settings.get("fields", ["model", "prompt", "n", "size"])}
+        fields = self._fields(request.settings)
         prompt = request.prompt
         if request.negative and "negative_prompt" not in fields:
             prompt = f"{prompt}\n\nAvoid: {request.negative}"
@@ -270,27 +316,25 @@ class OpenAICompatibleProvider(Provider):
         if key := self._env(request.settings, "api_key_env"):
             headers["authorization"] = f"Bearer {key}"
         if not is_loopback(base):
-            from ..disclosure import refusal  # noqa: PLC0415
+            from ..disclosure import refusal, words_of  # noqa: PLC0415
 
-            if why := refusal("image API off loopback", text=json.dumps(body, ensure_ascii=False)):
+            if why := refusal("image API off loopback", text=words_of(body)):
                 raise RuntimeError(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
         try:
-            opener = (
-                urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                if is_loopback(base)
-                else urllib.request.build_opener()
-            )
-            with opener.open(req, timeout=float(request.settings.get("timeout_s", 300))) as response:
-                doc = json.loads(response.read())
+            with net.opener(base).open(req, timeout=float(request.settings.get("timeout_s", 300))) as response:
+                raw = response.read(MAX_REPLY_BYTES + 1)
+                if len(raw) > MAX_REPLY_BYTES:
+                    raise RuntimeError("the reply is far too large")
+                doc = json.loads(raw)
             item = doc["data"][0]
             if item.get("b64_json"):
                 raw = base64.b64decode(item["b64_json"], validate=True)
             elif item.get("url"):
-                raw = _download_image(str(item["url"]), float(request.settings.get("timeout_s", 300)))
+                raw = _download_image(str(item["url"]), float(request.settings.get("timeout_s", 300)), base)
             else:
                 raise RuntimeError("image API reply has neither b64_json nor url")
-            with Image.open(io.BytesIO(raw)) as im:
+            with Image.open(io.BytesIO(raw), formats=PICTURES) as im:
                 im.load()
                 request.output.parent.mkdir(parents=True, exist_ok=True)
                 im.convert("RGB").save(request.output, format="PNG")
@@ -302,16 +346,29 @@ class OpenAICompatibleProvider(Provider):
 
 class DiffusersProvider(Provider):
     name = "diffusers"
+    title = "Diffusers"
     kind = ProviderKind.LOCAL
     capabilities = IMAGE
     limits = Limits()
     quality_rank = 40
 
+    def address(self, settings: dict[str, Any]) -> str:
+        return ""  # it runs here, whatever else its table holds
+
     def available(self, settings: dict[str, Any] | None = None) -> bool:
+        return self.unavailable_reason(settings) is None
+
+    def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
         try:
-            return importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None
+            there = importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None
         except (ImportError, ValueError):
-            return False
+            there = False
+        if not there:
+            return "It is not installed: pip install 'rushes[generate-local]'."
+        return None if self.model(settings or {}, Capability.IMAGE) else "It has no model yet."
+
+    def model(self, settings: dict[str, Any], capability: Capability) -> str:
+        return str(settings.get("model") or "").strip()  # it brings none of its own: the style names it
 
     @staticmethod
     def _device(settings: dict[str, Any]) -> str:
@@ -331,7 +388,7 @@ class DiffusersProvider(Provider):
         torch = importlib.import_module("torch")
         DiffusionPipeline = importlib.import_module("diffusers").DiffusionPipeline
 
-        model = str(request.settings.get("model") or "")
+        model = self.model(request.settings, Capability.IMAGE)
         if not model:
             raise RuntimeError('generate.providers."local:diffusers".model is required for local:diffusers')
         device = self._device(request.settings)

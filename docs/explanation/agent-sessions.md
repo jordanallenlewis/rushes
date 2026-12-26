@@ -38,7 +38,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_feedback_apply` | `rushes feedback apply <take> ... --json` |
 | `rushes_export` | `rushes run <take> --only render ... --json` |
 | `rushes_projects`, `rushes_project` | `rushes project overview\|show\|new\|example\|add\|rename\|delete\|trash\|restore\|hide\|unhide ... --json` |
-| `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view\|make\|edit --do\|approve --seen\|withdraw <take> ... --json` |
+| `rushes_storyboard`, `_make`, `_edit`, `_picture`, `_approve` | `rushes storyboard view\|make\|edit --do\|picture\|pictures\|approve --seen\|withdraw <take> ... --json` |
 | `rushes_signoff` | `rushes signoff status\|cut\|look\|package <take> ... --json` |
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
@@ -121,10 +121,16 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in profiles and your own
   `~/.config/rushes/profiles`, never in `./profiles`, a take folder or `RUSHES_PROFILE_PATH`. It also sets
   `RUSHES_AGENT_GUARD=1`: any profile layer that is not built in (your config profiles, their `extends` chain, a
-  hardware preset) may not set `llm.*`, `hardware.remote*` (except `hardware.remote = "off"`, which keeps work on
+  hardware preset) may not set `llm.*`, `cards.*`, `generate.*`, `hardware.remote*` (except `hardware.remote = "off"`, which keeps work on
   this machine) or any `*_env` key during an agent session; such a profile fails with `profile_invalid`. The
   same keys in `settings.toml` (your choices from `rushes setup`) are left out of the session instead; `llm.provider =
-  "none"` is kept, because it only sends less. A relative
+  "none"` is kept, because it only sends less. There is one opening, and only you can make it: a service that makes
+  pictures, costs nothing and runs on this computer or a paired one, which you switched on under **Settings**, **AI
+  services** or with `rushes mcp --allow`. A style that names it loads in an agent session. Of its `[generate]` the session
+  keeps that service, and `enabled`, `timeout_s` and `max_per_run`; every other service, preference and permission in it is
+  left out. That holds for a whole run too: a B-roll clip or a plate that the style asks for is then made with this service.
+  The permission is for one id, one address and one key variable, so a style that was changed to name another address is
+  refused again (`rushes/agent_services.py`, `[agents] pictures` in `settings.toml`). A relative
   `extends` in such a profile resolves against that profile's own folder, never the working folder, and must stay
   inside the built-in or user profile folders. Other keys in your own profiles (brand, ingest globs, intro, music,
   `publish.*`, which only the `rushes publish` command reads and no agent tool runs) stay usable, because they only

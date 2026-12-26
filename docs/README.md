@@ -34,6 +34,7 @@ to look things up, explanations for the reasons.
 | [how-to/background-blur.md](how-to/background-blur.md) | Blur the room behind a speaker and even out skin (matte, skin, bokeh) |
 | [how-to/camera-overlay.md](how-to/camera-overlay.md) | Put your camera over a screen recording, clear of the action, captions and cards |
 | [how-to/broll-interview.md](how-to/broll-interview.md) | Keep the interview audio while B-roll fills the frame and the speaker moves to a corner |
+| [how-to/make-pictures.md](how-to/make-pictures.md) | Make a clip, a photo or a drawing for a part of the storyboard, and choose from a few versions |
 | [how-to/wangp.md](how-to/wangp.md) | Generated B-roll clips, music beds, stills and voice lines from a WanGP you run yourself |
 | [how-to/voiceover.md](how-to/voiceover.md) | Narrate a screen recording from a written script: synthetic voice at cue times, picture holds on overruns |
 | [how-to/graphics.md](how-to/graphics.md) | Lower third, link cards, chapter and end cards, in your brand |

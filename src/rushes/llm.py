@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 import jsonschema
 
+from . import net
 from .agent.detect import TEXT_PROGRAMS
 from .util import extract_json, is_loopback, log
 
@@ -274,7 +275,7 @@ class Provider:
         key = self._key()
         if key:
             headers["authorization"] = f"Bearer {key}"
-        opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
+        opener = _DIRECT if is_loopback(base) else net.opener(base)
 
         def post(doc: dict, constrained: bool) -> dict:
             req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
@@ -308,11 +309,14 @@ class Provider:
             raise NoAnswer(f"{p} model at {base} gave no answer within {float(self.cfg.get('timeout', 300)):.0f} s") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
-        msg = choice.get("message") or {}
-        content = msg.get("content") or ""
-        calls = msg.get("tool_calls") or []
-        if self.constraint["mode"] == "tool" and calls:
-            content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
+        try:
+            msg = choice.get("message") or {}
+            content = _said(msg.get("content"))
+            calls = msg.get("tool_calls") or []
+            if self.constraint["mode"] == "tool" and calls:
+                content = _said(((calls[0] or {}).get("function") or {}).get("arguments")) or content
+        except (AttributeError, KeyError, TypeError) as e:
+            raise LLMError(f"{p} model at {base} answered in a form Rushes does not know") from e
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
                 f"{p} model at {base} answered with reasoning only (finish_reason {choice.get('finish_reason')}): "
@@ -343,6 +347,8 @@ class Provider:
         opts: dict[str, Any] = {"timeout": float(self.cfg.get("timeout", 300))}
         if "max_retries" in self.cfg:  # the studio's connection test must end within its timeout, not three of them
             opts["max_retries"] = int(self.cfg["max_retries"])
+        # its client would follow a redirect to any address, and leave the key in the headers (rushes.net)
+        opts["http_client"] = anthropic.DefaultHttpxClient(follow_redirects=False)
         client = anthropic.Anthropic(api_key=key, **opts) if key else anthropic.Anthropic(**opts)
         extra: dict[str, Any] = {}
         if schema is not None:  # a forced tool call: its input is the reply, constrained to the schema
@@ -369,6 +375,16 @@ class Provider:
         if schema is not None:
             self.constraint = {"mode": "none", "why": "anthropic answered without the reply tool call; free text used"}
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+
+
+def _said(content: Any) -> str:
+    """The text of a reply: one text, or a list of parts as some servers send it. Anything else is a TypeError."""
+    if not content or isinstance(content, str):
+        return content or ""
+    texts = [part["text"] for part in content if part.get("type") == "text"]
+    if not texts:
+        raise TypeError("no text in the reply")
+    return "".join(texts)
 
 
 LETTERS_PER_TOKEN = 12  # more than any plain text reaches (English has 4 to 5), so a full read never looks cut
@@ -546,14 +562,7 @@ DETECT_ENV = "RUSHES_LLM_DETECT"  # "0" turns loopback detection off for the pro
 DEFAULT_LOCAL_URLS = ("http://127.0.0.1:8080/v1", "http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1")
 
 
-class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
-        if not is_loopback(newurl):
-            return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
+_DIRECT = net.opener("http://127.0.0.1")  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
 _LOADING: set[str] = set()  # servers whose last answer was that their model is being loaded
 _WAITED: set[str] = set()  # servers that did not finish loading within the full wait: only looked at briefly from then on
@@ -593,7 +602,7 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
         hit = _PROBES.get(key)
         if hit and now - hit[0] < PROBE_TTL_S and not (hit[3] and wake > timeout):
             return hit[1], hit[2]
-    opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
+    opener = _DIRECT if is_loopback(base) else net.opener(base)
     up, model, silent = False, None, False
     windows = {}
     try:

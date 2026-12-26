@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import generate
+from rushes import generate, net
 from rushes.generate import wangp
 from rushes.generate.providers import Capability, Request
 
@@ -739,13 +739,13 @@ REL = "/wangp_api/files/download/tok"
 )
 def test_a_download_url_on_exactly_our_origin_is_kept_and_gets_the_token(url):
     assert wangp._download_url(BASE, {"download_url": url}) == url
-    assert wangp._same_origin(url, BASE)
+    assert net.same_origin(url, BASE)
 
 
 def test_default_ports_are_normalised_in_the_origin_check():
-    assert wangp._same_origin(f"https://gpu.lan:443{REL}", "https://gpu.lan")
-    assert wangp._same_origin(f"https://gpu.lan{REL}", "https://gpu.lan:443")
-    assert wangp._same_origin(f"http://gpu.lan:80{REL}", "http://gpu.lan")
+    assert net.same_origin(f"https://gpu.lan:443{REL}", "https://gpu.lan")
+    assert net.same_origin(f"https://gpu.lan{REL}", "https://gpu.lan:443")
+    assert net.same_origin(f"http://gpu.lan:80{REL}", "http://gpu.lan")
 
 
 @pytest.mark.parametrize(
@@ -761,7 +761,7 @@ def test_default_ports_are_normalised_in_the_origin_check():
     ],
 )
 def test_a_download_url_off_our_origin_is_rebased_and_never_gets_the_token(url):
-    assert not wangp._same_origin(url, BASE)
+    assert not net.same_origin(url, BASE)
     assert wangp._download_url(BASE, {"download_url": url}) == BASE + REL
 
 
@@ -769,7 +769,7 @@ def test_the_token_goes_only_to_the_configured_origin_not_another_port_on_the_sa
     ours = _Hop(_ok)
     try:
         decoy = f"{elsewhere.url}{REL}"  # 127.0.0.1, another port: an unrelated service on the same host
-        assert not wangp._same_origin(decoy, ours.url)
+        assert not net.same_origin(decoy, ours.url)
         wangp._download(decoy, tmp_path / "a.bin", time.monotonic() + 5, "dummy-test-token", ours.url)
         url = wangp._download_url(ours.url, {"download_url": decoy})
         wangp._download(url, tmp_path / "b.bin", time.monotonic() + 5, "dummy-test-token", ours.url)

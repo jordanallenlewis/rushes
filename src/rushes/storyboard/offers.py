@@ -132,6 +132,8 @@ class _Finder:
 
         used = {p["file"] for rows in self.shown.values() for p in rows} | {o["file"] for o in self.out}
         for clip in self.have:
+            if clip["of"] == "made here":  # somebody asked for it, and chooses it where it was made
+                continue
             known = self.made.get("files" if clip["of"] == "this take" else "clips")
             if known is None or clip["file"] in known or clip["file"] in used:
                 continue

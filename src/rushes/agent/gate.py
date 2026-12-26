@@ -63,12 +63,15 @@ _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 # A decision id such as "cut:8ab4769d9f": about one in a hundred has only digits, which reads as a phone number.
 # A clash makes one longer, equal decisions are numbered, and an option of a part puts its verb first ("drop:beat:...").
-_DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
+_DECISION_ID = re.compile(r"((?:drop:|keep:|part:|back:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
 # The fields that hold such ids, or the digests that name an entry of the history. Free text is never in one of them.
 _ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
 _ENTRY_FIELDS = frozenset({"entry", "ops", "history"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
 _PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
+# What the light copy of a file is called: a part of its digest and how it stands (rushes.storyboard.read). In three
+# pictures one in seven holds ten digits in a row somewhere. Only in the field ``key``, and only in this exact form.
+_LIGHT_COPY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
 _ENV_LOCK = threading.Lock()
 
 
@@ -97,7 +100,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             elif not _PART_ENTRY.fullmatch(str(k)):
                 yield str(k)
             if isinstance(v, str):
-                if _RUN_ID.fullmatch(v):
+                if _RUN_ID.fullmatch(v) or (k == "key" and _LIGHT_COPY.fullmatch(v)):
                     continue
                 if (
                     field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "edits", "rev", "digest", "sha256"}

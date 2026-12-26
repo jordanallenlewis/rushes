@@ -328,7 +328,7 @@ EXAMPLES = {
     "sound": lambda b: {"sound": {"music": "none", "place": "up"}},
     "strategy": lambda b: {"strategy/point": {"choice": "x", "by": "person"}},
     "brief": lambda b: {"brief": "For friends"},
-    "offers": lambda b: {"offers/wall": {"left": True}},
+    "offers": lambda b: {"offers/0123abcd": {"left": True}},
 }
 
 
@@ -351,3 +351,58 @@ def test_the_table_of_the_storyboard_is_what_it_asks(sample_run, capsys):
         )
     assert fx.pinned(load_stages(), {}, was) <= set(rows["approval"]["direct"]) == {*bind.STEPS, "matte", "scan", "qa"}
     assert approve.wanted(ctx_of(run, "review.storyboard=off"), entries(run)) == ({}, False)
+
+
+@pytest.mark.e2e
+def test_undo_names_the_generated_picture_that_shows_again(approved_run, capsys, started):  # noqa: F811
+    """Picture A, then B, then undo and redo, each approved and run: the record, the package page and the video agree."""
+    import subprocess
+
+    from rushes.storyboard import made
+
+    run, key = approved_run, parts(approved_run)[0]["id"]
+    given = {
+        "kind": "clip",
+        "part": key,
+        "look": "Calm.",
+        "service": "local:pictures",
+        "model": "small",
+        "version": "1",
+        "doubts": [],
+        "key": "",
+    }
+
+    def picture(words, hue, seed):
+        n, path = made.new_place(run.take, words, ".mp4")
+        src = ["-f", "lavfi", "-i", f"testsrc2=s=640x360:r=30:d=2,hue=h={hue}"]
+        subprocess.run(["ffmpeg", "-v", "error", *src, "-pix_fmt", "yuv420p", str(path)], check=True)
+        return made.keep(run.take, n, {**given, "file": path.name, "request": words, "prompt": f"{words}. Calm.", "seed": seed})[
+            "file"
+        ]
+
+    def show(name, op):
+        seen = {"kind": "clip", "file": name, "from": 0.0, "hold": 1.0, "shows": "x"}
+        note(run, "Show it", op, **{f"beats/{key}/seen": {"seen": seen}})
+
+    def finished():
+        assert approve_cli(run) == 0
+        rc, doc = go(run, capsys)
+        assert rc == 0, doc["error"]
+        rows = json.loads((run.out / "work/decisions.json").read_text())["decisions"]
+        meta = json.loads((run.out / "out/meta.json").read_text())
+        spans = json.loads((run.out / "work/broll.json").read_text())["spans"]
+        said = [[(r["asset"], r["request"], r["seed"]) for r in rows if r.get("of") == "storyboard"]]
+        said.append([(r["file"], r["request"], r["seed"]) for r in meta.get("generated", [])])
+        said.append([(s["insert"], s["generated"]["request"], s["generated"]["seed"]) for s in spans])
+        return said
+
+    a, b = picture("A pine forest", 90, 7), picture("A harbour", 200, 8)
+    show(a, "a1")
+    assert finished() == [[(a, "A pine forest", 7)]] * 3
+    show(b, "b1")
+    assert finished() == [[(b, "A harbour", 8)]] * 3
+    started.clear()
+    edit_history.act(run.take, "undo", by="person")
+    assert finished() == [[(a, "A pine forest", 7)]] * 3 and "broll" not in started
+    edit_history.act(run.take, "redo", by="person")
+    assert finished() == [[(b, "A harbour", 8)]] * 3 and "broll" not in started

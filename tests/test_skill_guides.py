@@ -1,7 +1,9 @@
+import contextlib
 import hashlib
 import json
 import shutil
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +42,8 @@ SITES = {
     "critic": "critic",
     "copilot": "copilot",
     "storyboard": "storyboard",
+    "picture_request": "storyboard",
+    "picture_check": "storyboard",
     "feedback": "notes",
     "directions": "notes",
     "thread": "notes",
@@ -59,6 +63,7 @@ def _ready(site, tmp_path, monkeypatch):
     from rushes.stages.package import package
     from rushes.stages.plan import plan
     from rushes.stages.retakes import retakes
+    from rushes.storyboard import make_picture
     from rushes.storyboard.propose import Story
     from rushes.thumbs import concept, creative, judge
     from tests.test_feedback import _synthetic_run
@@ -83,7 +88,15 @@ def _ready(site, tmp_path, monkeypatch):
         _sentences(ctx, [MARKER] * 3)
     if site == "critic":
         cfg["job"] = "critic"
+    beat = {"title": "Bread", "heard": {"text": MARKER}}
+    story = SimpleNamespace(doc={"title": "Bread", "point": "How it is made."})
+    monkeypatch.setattr(make_picture, "_part", lambda *a: (story, {}, beat, MARKER))
+    monkeypatch.setattr(make_picture, "_bound", lambda *a: contextlib.nullcontext())  # the run of the test is bound
+    frame = tmp_path / "frame.jpg"
+    frame.write_bytes(b"a picture")
     calls = {
+        "picture_request": lambda: make_picture.suggest(take, run, ctx.profile, 1),
+        "picture_check": lambda: make_picture._by_model(ctx.profile, "still", MARKER, [frame]),
         "plan": lambda: plan(ctx),
         "retakes": lambda: retakes(ctx),
         "package": lambda: package(ctx),
@@ -233,6 +246,8 @@ roles:tiers Provider run | forward
 copilot:ask ask_tiers copilot | copilot
 draft_review:ask ask_tiers {**cfg, 'images': request[1]} | review critic
 storyboard/propose:ask ask_tiers cfg | storyboard
+storyboard/make_picture:suggest ask_tiers storyboard | picture_request
+storyboard/make_picture:_by_model ask_tiers cfg | picture_check
 scenes/write:scene ask_tiers cfg | scenes
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining) | concept
 thumbs/creative:write_creative ask_tiers _llm_settings(cfg, timeout_s) | creative

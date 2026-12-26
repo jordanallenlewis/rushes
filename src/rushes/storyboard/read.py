@@ -356,7 +356,7 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: 
     return {**doc, "file": str(dst)}
 
 
-def look_at_piece(row: dict, copy: dict, ctx: Ctx, face: Any, threads: int) -> dict:
+def look_at_piece(row: dict, copy: dict, ctx: Ctx | None, face: Any, threads: int) -> dict:
     """Faces (5 a second) and the change from picture to picture (10 a second) of one light copy file."""
     from ..compute import share  # noqa: PLC0415
     from ..engines.face import FaceReq, decode  # noqa: PLC0415

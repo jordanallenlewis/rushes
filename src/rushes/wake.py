@@ -25,7 +25,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from . import llm
+from . import llm, net
 from .artifacts import chosen_shorts
 from .job_report import STAGE_JOBS
 from .util import is_loopback, log
@@ -145,7 +145,7 @@ class Model:
         left = end - time.monotonic()
         if left <= 0:
             raise TimeoutError
-        opener = llm._DIRECT if is_loopback(self.base) else urllib.request.build_opener()
+        opener = llm._DIRECT if is_loopback(self.base) else net.opener(self.base)
         with opener.open(request, timeout=left) as r:
             r.read(1 << 16)
 

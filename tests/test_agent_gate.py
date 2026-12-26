@@ -26,6 +26,7 @@ NEEDS = {  # what a call must have beside its take
     "rushes_storyboard_edit": {"changes": [{"do": "title", "text": "A title"}]},
     **dict.fromkeys(("rushes_edits", "rushes_versions"), {"action": "list"}),
     "rushes_project": {"action": "show"},
+    "rushes_storyboard_picture": {"action": "list"},
     "rushes_signoff": {"action": "status"},
     "rushes_say": {"text": "shorter"},
     "rushes_feedback": {"action": "show"},

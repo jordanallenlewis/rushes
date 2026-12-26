@@ -1,0 +1,1 @@
+A clip or a sound that a generation service sends can no longer make Rushes copy a file of your computer: play lists are refused under any name, only known kinds of files are opened, and what is kept is written again here. Pictures are opened only as PNG, JPEG, WebP, GIF, BMP or TIFF.

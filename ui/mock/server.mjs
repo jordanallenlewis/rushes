@@ -693,6 +693,7 @@ route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listT
 // and a pretend local server; the test answers from here and sends nothing anywhere. `--no-ai-services`: an older serve.
 CAPS.copilot = CAPS.feedback;
 CAPS.ai_services = !argv.includes('--no-ai-services');
+CAPS.agent_services = CAPS.ai_services;
 const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
 let aiChoice = { service: argv.includes('--no-service') ? 'none' : 'local', model: null }; // what POST /api/ai/choose last wrote
 let aiJobs = { mode: '', frames: false, services: [], pins: {} };
@@ -743,6 +744,17 @@ route('POST', '/api/ai/test', async (req, res) => {
       ? { ok: false, sent: false, message: 'no model to ask: set llm.provider = "openai" and llm.model in the profile' }
       : { ok: false, sent: false, message: 'ANTHROPIC_API_KEY is not set' };
   send(res, 200, env('serve ai test', { service: b.service, profile, ...out }));
+});
+let agentServices = [
+  { key: 'local:wangp http://192.0.2.20:8000', id: 'local:wangp', name: 'WanGP', computer: 'Studio PC', address: 'http://192.0.2.20:8000', styles: ['house', 'shorts'], allowed: false },
+  { key: 'local:diffusers', id: 'local:diffusers', name: 'Diffusers', computer: 'this computer', address: '', styles: [], allowed: true },
+];
+route('GET', '/api/ai/agents', (req, res) => send(res, 200, env('serve ai agents', { services: agentServices })));
+route('POST', '/api/ai/agents', async (req, res) => {
+  const b = await body(req);
+  if (!agentServices.some((s) => s.key === b?.key) || typeof b.allowed !== 'boolean') return fail(res, 400, 'serve ai agents', 'usage', 'This choice is not complete.', 'send "key" and "allowed"');
+  agentServices = agentServices.map((s) => (s.key === b.key ? { ...s, allowed: b.allowed } : s));
+  send(res, 200, env('serve ai agents', { services: agentServices }));
 });
 route('POST', '/api/ai/choose', async (req, res) => {
   const b = await body(req);

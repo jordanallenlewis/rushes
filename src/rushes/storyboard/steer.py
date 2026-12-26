@@ -447,7 +447,7 @@ def _answer(t: Table, c: dict) -> list[dict]:
         pick = next((o for o in d["options"] if c["option"] in (o["id"], o["label"])), None)
         if pick is None:
             raise _no(
-                f"{c['option']!r} is not an answer to this.", f"use {', '.join(o['id'] for o in d['options'])} or you_decide"
+                f"{c['option']!r} is not an answer to this.", f"use {', '.join(o['label'] for o in d['options'])} or you_decide"
             )
         return pick["set"]
     text = " ".join(c["text"].split())

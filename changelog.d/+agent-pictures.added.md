@@ -1,0 +1,1 @@
+Choose what your AI agent may make pictures with: **Settings**, **AI services**, **Pictures made by your agent**, or `rushes mcp --services`, `--allow` and `--forbid`. Only free services on this computer or a paired one can be allowed. Anything that may cost money, or is elsewhere, always needs your click.

@@ -99,7 +99,7 @@ def _plain(folder: Path, name: str, what: str, fix: str = SEE) -> Path:
 def _storyboard(take: Path, run: Path, prof: Any, part: str | None) -> list[tuple[Path, float, bool, dict]]:
     """Per picture of the storyboard (one part, or the first picture of each): the file, the second in it, and its part."""
     from .pipeline import Ctx  # noqa: PLC0415
-    from .storyboard import steer  # noqa: PLC0415
+    from .storyboard import made, steer  # noqa: PLC0415
     from .storyboard.propose import library  # noqa: PLC0415
 
     got = steer.view(take, run, prof)
@@ -114,7 +114,7 @@ def _storyboard(take: Path, run: Path, prof: Any, part: str | None) -> list[tupl
         own = (p["source"]["file"], (p["source"]["from"] + p["source"]["to"]) / 2, False)
         laid = [(s["file"], s["from"] + s["seconds"] / 2, s["kind"] == "still") for s in p.get("pictures", [])]
         for name, t, still in [*laid, own] if part is not None else (laid or [own])[:1]:
-            src = take / name if (take / name).is_file() else clips.get(name)
+            src = take / name if (take / name).is_file() else made.file_of(take, name) or clips.get(name)
             if src is not None and not (src.parent == take and src.is_symlink()):
                 out.append((src, t, still, {"part": p["n"], "id": p["id"], "file": name}))
     return out

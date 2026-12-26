@@ -1,0 +1,1 @@
+A request for a picture that goes to a signed-in program such as Codex passes the same check for private information as every other request that leaves this computer. A record names a seed only when the service got one.

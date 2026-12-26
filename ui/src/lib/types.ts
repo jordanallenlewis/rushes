@@ -79,6 +79,9 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** Make a clip or a picture for a part of the storyboard (#1099). */
+  storyboard_pictures?: boolean;
+  agent_services?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
@@ -1076,3 +1079,6 @@ export interface StylePlan {
   style: string; version: number; base: number; seen: string; file: string; licence: string; changed_settings: string[]; done: boolean; created?: boolean; note?: string;
   settings: { key: string; label: string; value: unknown; usual: unknown }[]; left_out: { key: string; class: string; why: string }[]; lock_says_you_set: string[];
 }
+
+/** A service that makes pictures on one of the person's own computers (src/rushes/agent_services.py). */
+export interface AgentService { key: string; id: string; name: string; computer: string; address: string; styles: string[]; allowed: boolean }

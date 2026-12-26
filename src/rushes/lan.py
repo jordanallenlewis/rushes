@@ -64,6 +64,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .net import NoRedirect  # a shared device never redirects: its token never goes to another address
+
 CODE_DIGITS = 6
 CODE_S = 120.0  # how long an opened code may be typed
 MAX_TRIES = 3  # exchanges (guesses) one code takes
@@ -267,14 +269,6 @@ class PinnedHandler(urllib.request.HTTPSHandler):
     def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         kw: dict[str, Any] = {"pin": self.pin} | ({"source_address": (self.source, 0)} if self.source else {})
         return self.do_open(lambda host, **more: PinnedConnection(host, **kw, **more), req)
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A shared worker never redirects: a 3xx is an error (`urllib.error.HTTPError`), never followed, so the token
-    never goes to another address and the studio never asks one on a worker's word."""
-
-    def redirect_request(self, *args: Any, **kw: Any) -> None:
-        return None
 
 
 _OPENERS: dict[tuple[str, str], urllib.request.OpenerDirector] = {}

@@ -4,8 +4,8 @@ Transcript text (or any payload built from the take) sent to a hosted model, to 
 loopback, to a signed-in CLI, or to the agent program of ``rushes agent`` / ``rushes mcp`` as a tool result
 (``rushes.agent.gate``) is a disclosure. ``refusal`` runs local discovery first (the text detectors of
 ``rushes.detect`` over the whole transcript and over the outgoing payload, a coverage record) and refuses while the
-transcript is unchecked, either holds a secret or a personal datum, a payload holds pictures without complete OCR
-coverage, or the project is restricted (``rushes.privacy``). It fails closed: with no run bound it refuses. The
+transcript is unchecked, either holds a secret or a personal datum, a payload holds pictures of the footage without
+complete OCR coverage, or the project is restricted (``rushes.privacy``). It fails closed: with no run bound it refuses. The
 pipeline binds every stage run (``rushes.pipeline.RUN``); a command that sends take data outside a stage binds its
 own (``bound``). A model on loopback under the user's control is not a disclosure.
 """
@@ -13,6 +13,7 @@ own (``bound``). A model on loopback under the user's control is not a disclosur
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import json
 from collections.abc import Iterator
@@ -22,6 +23,8 @@ from .artifacts import read_artifact
 from .privacy import _scan, restricted, transcript_digest
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from .pipeline import Ctx
 
 DETECTOR = "rushes.scan.text/1"  # the built-in patterns and scan.words; gitleaks is recorded beside it
@@ -42,13 +45,18 @@ OUTBOUND = {
     "rushes.wake:Model._one_token": "no take data: one fixed word, so that a sleeping model loads",
     "rushes.wake:Model._open": "no take data: sends the two requests above",
     "rushes.llm:<module>": "no take data: builds the loopback opener",
+    "rushes.net:opener": "no take data: builds the opener of every request that may carry a key",
     "rushes.cards:_fetch_once": "fetches the public page a source card cites (GET; the cited URL is the only take data)",
     "rushes.publish.youtube:_service": "signs in for a publish the user asked for",
     "rushes.publish.youtube:upload": "publishes the rendered master the user asked to publish; it holds no prohibited span",
     "rushes.agent.text:complete": "gated:rushes.llm:Provider.complete",
     "rushes.generate.builtin:OpenAICompatibleProvider.generate": "gated:rushes.generate.builtin:OpenAICompatibleProvider.generate",
+    "rushes.generate.builtin:ManifestCliProvider.generate": "gated:rushes.generate.builtin:ManifestCliProvider.generate",
+    "rushes.generate.cli_voice:CliVoiceProvider.generate": "starts the text-to-speech program on this computer that the "
+    "person's own style names, with the words it is to speak",
     "rushes.generate.builtin:_download_image": "no take data: downloads a generated image",
     "rushes.generate.wangp:McpClient._post": "gated:rushes.generate.wangp:McpClient._post",
+    "rushes.generate.wangp:<module>": "no take data: imports http.client for its exception types",
     "rushes.generate.wangp:_opener": "no take data: builds the opener _post uses",
     "rushes.generate.wangp:_download": "no take data: downloads a rendered clip",
     "rushes.generate.lumen:install": "no take data: downloads a tool archive",
@@ -166,16 +174,74 @@ def ocr_complete(ctx: Ctx) -> bool:
     return bool(cov) and all(v == "complete" for v in cov.values())
 
 
+def words_of(doc: object, skip: frozenset[str] = frozenset()) -> str:
+    """The words of a request, for ``refusal``. A number that Rushes set itself, such as a random seed, says nothing about
+    anybody and reads like a phone number often enough to stop honest work. ``skip``: fields whose value is not ours."""
+    found: list[str] = []
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            found += [str(k) for k in node]
+            stack += [v for k, v in node.items() if k not in skip]
+        elif isinstance(node, (list, tuple)):
+            stack += node
+        elif isinstance(node, str):
+            found.append(node)
+    return "\n".join(found)
+
+
+_STYLE: contextvars.ContextVar[bool] = contextvars.ContextVar("rushes_words_of_the_style", default=False)
+
+
+@contextlib.contextmanager
+def words_of_the_style() -> Iterator[None]:
+    """What is asked in this block was written by the person in their style, before anybody read the recording: nothing of the
+    take is in it. While there is no transcript yet only the request itself is checked; once there is one, everything is."""
+    token = _STYLE.set(True)
+    try:
+        yield
+    finally:
+        _STYLE.reset(token)
+
+
+_MADE: contextvars.ContextVar[bool] = contextvars.ContextVar("rushes_pictures_made_here", default=False)
+
+
+@contextlib.contextmanager
+def pictures_made_here() -> Iterator[None]:
+    """Every picture sent in this block was made by a service from a request in words (``rushes.storyboard.made``): nothing of
+    the footage is in it, so the OCR of the footage says nothing about it. All other checks stay."""
+    token = _MADE.set(True)
+    try:
+        yield
+    finally:
+        _MADE.reset(token)
+
+
+def _elsewhere(ctx: Ctx, transcript: Path) -> dict:
+    from .pipeline import Ctx as Run  # noqa: PLC0415
+
+    return transcript_coverage(Run(take=ctx.take, outdir=transcript.parent.parent, profile=ctx.profile, apply_take_profile=False))
+
+
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
     not only the transcript it came from); a payload holding pictures (``FRAMES_KEY``) also needs complete OCR
-    coverage."""
+    coverage, unless Rushes had them made (``pictures_made_here``)."""
     ctx = ctx or current()
     if ctx is None:
         return f"no take is bound to this call, so nothing can be checked before it goes to the {target}"
     rec = transcript_coverage(ctx)
-    if rec["state"] != "complete":
+    early = _STYLE.get() and text is not None and not ctx.w("sentences.json").exists()
+    if early:  # not read in this run, but perhaps in another of the same take: what is known to be private stays so
+        others = [
+            _elsewhere(ctx, p) for n in ("", "work/storyboard/") for p in ctx.take.glob(f"_rushes/*/{n}work/sentences.json")
+        ]
+        rec = next((r for r in others if r["hits"] or r["state"] != "complete"), rec)
+        early = rec["source"] is None
+    if rec["state"] != "complete" and not early:
         why = "gitleaks failed" if rec.get("gitleaks") == "failed" else "no work/sentences.json yet"
         return f"the transcript is unchecked ({why}), so nothing may go to the {target}"
     if rec["hits"]:
@@ -187,7 +253,7 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
         rules, state = _text_hits(ctx, text)
         if rules or state == "failed":
             return f"the outgoing text holds secrets or personal data ({', '.join(rules) or 'gitleaks failed'})"
-        if FRAMES_KEY in text and not ocr_complete(ctx):
+        if FRAMES_KEY in text and not _MADE.get() and not ocr_complete(ctx):
             return "the request holds pictures, and OCR coverage of the take is not complete (sampled at best)"
     if why := restricted(ctx):
         return f"the project is restricted ({why})"

@@ -74,7 +74,7 @@ def test_a_mutated_codex_override_fails_the_contract(tmp_path, key):
     assert contracts.kwarg_mismatches({k: v for k, v in got.items() if k != key}, CODEX["config"])
 
 
-def test_the_codex_image_provider_honours_the_contract(monkeypatch, tmp_path):
+def test_the_codex_image_provider_honours_the_contract(monkeypatch, tmp_path, clean_take):
     seen: dict = {}
 
     def run(command, **kw):

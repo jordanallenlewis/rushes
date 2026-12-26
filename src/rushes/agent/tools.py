@@ -56,7 +56,9 @@ AGENT_SET_KEYS: frozenset[str] = SAFE_SET_KEYS
 _BARE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # fullmatch: a profile or preset name (no /, no ., no newline)
 
 # Transport flags, unsafe overrides and arguments for other CLI actions stay off the tool surface.
-BACKGROUND = frozenset({"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make"})  # take `background`
+BACKGROUND = frozenset(
+    {"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make", "rushes_storyboard_picture"}
+)  # take `background`
 _OMIT = {
     "contract": {"markdown"},
     "doctor": {"run", "target", "rush", "landmarker", "accel", "profile", "wake_remote"},
@@ -288,7 +290,7 @@ GUIDE_TOOL = {
 def required_guide(tool: str, args: dict) -> str | None:
     if tool == "rushes_feedback_apply":
         return None if args.get("dry_run") is True else "feedback"
-    if tool == "rushes_storyboard_edit":
+    if tool == "rushes_storyboard_edit" or tool == "rushes_storyboard_picture" and args.get("action") == "make":
         return "storyboard"
     if tool == "rushes_say" and args.get("action", "say") == "say" or tool == "rushes_feedback" and args.get("action") != "show":
         return "feedback"
@@ -422,6 +424,8 @@ def call_tool(
     Nothing starts unless the call passes ``checked_args``. ``extra``: options of the server's own (``jobs``)."""
     root = (root or Path.cwd()).resolve()
     try:
+        if "\\u0000" in json.dumps(args or {}):  # no command line can hold one, and no text means one
+            raise RushesError("usage", "an argument holds a NUL character", fix="send plain text")
         a = checked_args(tool, args, root)
         argv = [*TOOLS[tool].argv(a), *extra, "--json"]
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments

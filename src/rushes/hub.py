@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import __version__, settings, share
+from . import __version__, net, settings, share
 from .contract import RushesError
 from .util import user_cache_dir, user_data_dir
 
@@ -197,11 +197,6 @@ def _on(asked_for: bool = False) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ one request
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_a: Any, **_kw: Any) -> None:
-        return None  # it becomes an HTTPError with its 3xx status
-
-
 class _Line:
     """The connection of one request, so that it can be cut when its time is over, wherever it hangs. A second handle to the
     socket is kept: the first one changes hands while the encryption is set up."""
@@ -283,7 +278,7 @@ def _ask_once(
     timer.daemon = True
     timer.start()
     try:
-        opener = urllib.request.build_opener(*direct, _NoRedirect(), *line.handlers())
+        opener = urllib.request.build_opener(*direct, net.NoRedirect(), *line.handlers())
         req = urllib.request.Request(base + path, data, head, method=method)
         try:
             r = opener.open(req, timeout=min(STEP_S, total))

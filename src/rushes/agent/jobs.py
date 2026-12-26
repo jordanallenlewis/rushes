@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 import jsonschema
 
-from ..contract import RushesError
+from ..contract import RushesError, envelope
 from . import procs, studio_tools, tools
 
 TIMEOUT_S = 24 * 3600.0  # a job may stand paused over night
@@ -107,8 +107,12 @@ class Jobs:
 
         # a draft has steps of its own and streams none: its view is the state and the time
         extra = () if job.args.get("tier") == "draft" else (f"--events={job.events}",)
-        env = tools.call_tool(job.tool, job.args, root=self.root, timeout=TIMEOUT_S, on_start=started, extra=extra)
-        text = self.beside(job.tool, job.args, env)
+        try:
+            env = tools.call_tool(job.tool, job.args, root=self.root, timeout=TIMEOUT_S, on_start=started, extra=extra)
+            text = self.beside(job.tool, job.args, env)
+        except Exception as e:  # noqa: BLE001 - whatever it was, the job is over: nobody may wait for it for ever
+            error = RushesError("internal", f"it could not be run ({type(e).__name__})", fix="run the same command in a terminal")
+            env, text = envelope(job.tool, False, {}, error), ""
         with job.lock:
             job.result, job.ended = (env, text), time.monotonic()
             if job.state != "stopped":

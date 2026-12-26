@@ -185,6 +185,11 @@ in it yet. It takes you to the part where each belongs: **Show it** or **Leave i
 is offered too, on the part that says its name, or on any part you choose. Nothing changes until you decide, and an approved
 storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
 style that were left out.
+
+**Make a picture** makes a clip, a photo or a drawing for the part from a request in your own words, a few versions side
+by side, and says before it starts who makes them, how long it takes and what it costs:
+[Make pictures for a storyboard](make-pictures.md).
+
 ## Take out one word, or put it back
 
 Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.

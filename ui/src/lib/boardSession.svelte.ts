@@ -3,6 +3,7 @@
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
 import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
+import { MadePictures } from './madeSession.svelte';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -37,7 +38,12 @@ export class BoardSession {
   /** Until when missing pictures are asked for quickly; a clip that cannot be prepared must not keep the page busy. */
   private hurry = 0;
 
-  constructor(readonly client: Client, readonly take: string, readonly profile: string) {}
+  /** The pictures Rushes makes for the parts; open where the server can (capability storyboard_pictures). */
+  readonly made: MadePictures;
+
+  constructor(readonly client: Client, readonly take: string, readonly profile: string) {
+    this.made = new MadePictures(client, take, profile, () => void this.refresh());
+  }
 
   // ---- what the page shows ----
 
@@ -93,6 +99,7 @@ export class BoardSession {
   }
   close(): void {
     this.open_ = false;
+    this.made.close();
     if (this.timer) clearTimeout(this.timer);
   }
 

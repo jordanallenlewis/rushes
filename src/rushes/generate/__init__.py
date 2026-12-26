@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -14,7 +13,7 @@ import tempfile
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 import soundfile as sf
@@ -24,9 +23,11 @@ from ..cache import atomic_write
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
 from ..llm import is_loopback
+from ..media import MEDIA_INPUT
 from ..util import user_cache_dir
 from .builtin import install_builtin_providers, install_configured_providers
 from .providers import (
+    PICTURES,
     Capability,
     Generated,
     Limits,
@@ -240,7 +241,7 @@ def _provider_settings(settings: dict[str, Any], provider: Provider) -> dict[str
     return shared
 
 
-def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
+def _public_settings(settings: dict[str, Any], provider: Provider | None = None) -> dict[str, Any]:
     """Settings that affect bytes and are safe for cache metadata (never environment values or caps)."""
     keep = (
         "model",
@@ -258,20 +259,21 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "style",
     )
     public = {k: settings[k] for k in keep if k in settings}
-    if where := _endpoint_identity(settings):
+    if where := _endpoint_identity(settings, provider):
         public["endpoint"] = where
     return public
 
 
-def _endpoint_identity(settings: dict[str, Any]) -> str:
-    """Which server answers: scheme, host, port and path of ``url`` (else of the URL in ``base_url_env``), without
+def _endpoint_identity(settings: dict[str, Any], provider: Provider | None = None) -> str:
+    """Which server answers: scheme, host, port and path of the address ``provider`` asks (``Provider.address``), without
     user info, query or fragment, so two servers never share a cache entry and no credential reaches the metadata."""
-    url = str(settings.get("url") or "").strip()
-    if not url and settings.get("base_url_env"):
-        url = os.environ.get(str(settings["base_url_env"]), "").strip()
+    url = provider.address(settings) if provider is not None else Provider.address(None, settings)  # type: ignore[arg-type]
     if not url:
         return ""
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "http://[unreadable"  # an address like no other, and nowhere near
     try:
         port = parts.port
     except ValueError:
@@ -300,7 +302,7 @@ def _key(
         "size": list(size),
         "seed": seed,
         "refs": [_hash_file(path) for path in refs],
-        "settings": _public_settings(settings),
+        "settings": _public_settings(settings, provider),
     }
     return hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
@@ -344,7 +346,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
 
 def _normalise_image(source: Path, output: Path, size: tuple[int, int]) -> tuple[tuple[int, int], bool]:
     try:
-        with Image.open(source) as image:
+        with Image.open(source, formats=PICTURES) as image:
             image.load()
             native = image.size
             normalised = ImageOps.fit(image.convert("RGB"), size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
@@ -408,6 +410,7 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     except (OSError, ValueError):
         return None
     _record_decision(ctx, metadata)
+    seed = metadata.get("seed", seed)
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
@@ -423,7 +426,7 @@ def _image_providers(settings: dict[str, Any], local_only: bool) -> list[Provide
         elif provider.kind == ProviderKind.LOCAL:
             # Local providers can be backed by a server, including a URL supplied through the environment.
             try:
-                base = _endpoint_identity(_provider_settings(settings, provider))
+                base = _endpoint_identity(_provider_settings(settings, provider), provider)
                 if base and not is_loopback(base):
                     continue
             except ValueError:  # malformed URL
@@ -466,6 +469,7 @@ def image(
     known_names: Iterable[str] = (),
     local_only: bool = False,
     prompted: bool = False,
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> GenResult:
     """Generate an image, trying configured providers in order and always ending at the deterministic plate.
 
@@ -523,13 +527,15 @@ def image(
         refs_for_provider = sent_refs[: provider.limits.max_refs] if provider.limits.max_refs else ()
         if sent_refs and not refs_for_provider:
             notices.append(f"{provider.id} does not support image references; references were omitted")
+        used_seed = seed if provider.takes_seed(attempt_settings) else None  # a record names only a seed that was sent
         digest = _key(provider, safe_prompt, negative, (width, height), seed, refs_for_provider, attempt_settings)
         output = root / provider.id.replace(":", "-") / f"{digest}.png"
         if hit := _cached(output, safe_prompt, seed, notices, ctx):
             return hit
         request = Request(
-            Capability.IMAGE, safe_prompt, (width, height), output, negative, seed, refs_for_provider, attempt_settings
-        )
+            Capability.IMAGE, safe_prompt, (width, height), output, negative, seed, refs_for_provider, attempt_settings,
+            progress=progress,
+        )  # fmt: skip
         try:
             generated: Generated = provider.generate(request)
             if not generated.path.is_file():
@@ -545,7 +551,7 @@ def image(
                 **({"version": generated.version} if generated.version else {}),
                 "prompt": safe_prompt,
                 "negative": negative,
-                "seed": seed,
+                "seed": used_seed,
                 "generation_id": generated.id,
                 "size": [width, height],
                 "native_size": list(native_size),
@@ -565,7 +571,7 @@ def image(
                 False,
                 notices + generated.notices + metadata_notices,
                 safe_prompt,
-                seed,
+                used_seed,
                 generated.version,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
@@ -575,6 +581,9 @@ def image(
 
 MEDIA_SUFFIX = {Capability.VIDEO_CLIP: ".mp4", Capability.MUSIC: ".wav", Capability.VOICE: ".wav"}
 MAX_MEDIA_S = 600.0
+# What came back is another program's file, perhaps another computer's: only a container that holds its own pictures and
+# sound is opened. A play list, whatever it is called, would have ffmpeg copy the files of this computer that it names.
+MADE_INPUT = (*MEDIA_INPUT, "-protocol_whitelist", "file")
 
 
 def _media_ok(path: Path, capability: Capability) -> float:
@@ -582,7 +591,7 @@ def _media_ok(path: Path, capability: Capability) -> float:
     from ..media import audio_streams, probe, video_stream  # noqa: PLC0415 - ffprobe only when media is generated
 
     try:
-        info = probe(path)
+        info = probe(path, *MADE_INPUT)
         duration = float(info["format"]["duration"])
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"output is not decodable media: {e}") from e
@@ -596,17 +605,16 @@ def _media_ok(path: Path, capability: Capability) -> float:
 
 
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
-    """Video: an .mp4 as delivered (remuxed if it came in another container). Audio: 48 kHz PCM WAV."""
+    """Video: its picture and sound as delivered, in an .mp4 that ffmpeg wrote here, so that nothing else in the file
+    reaches the steps that open it later. Audio: 48 kHz PCM WAV."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
-        with atomic_write(output) as temp:
-            shutil.copyfile(source, temp)
-        return
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
-        codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec = ["-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-c", "copy"]
+        if capability is not Capability.VIDEO_CLIP:
+            codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
         done = subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
+            ["ffmpeg", "-v", "error", "-nostdin", "-y", *MADE_INPUT, "-i", str(source), *codec, str(temp)],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -627,6 +635,7 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
     _record_decision(ctx, metadata)
+    seed = metadata.get("seed", seed)
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
@@ -641,6 +650,8 @@ def _generate_media(
     seed: int | None,
     cache_dir: Path | str | None,
     blocked_notice: str | None = None,
+    refs: tuple[Path, ...] = (),
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> GenResult:
     """One video-clip, music or voice asset from the first provider that has the capability, else no asset.
 
@@ -667,6 +678,10 @@ def _generate_media(
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
             continue
+        used_seed = seed if provider.takes_seed(attempt_settings) else None
+        own_refs = refs[: provider.limits.max_refs]
+        if refs and not own_refs:
+            notices.append(f"{provider.id} does not support image references; references were omitted")
         blob = {
             "capability": capability.value,
             "provider": provider.id,
@@ -676,7 +691,8 @@ def _generate_media(
             "duration_s": round(float(duration_s), 3),
             "options": options,
             "seed": seed,
-            "settings": _public_settings(attempt_settings),
+            "settings": _public_settings(attempt_settings, provider),
+            **({"refs": [_hash_file(path) for path in own_refs]} if own_refs else {}),
         }
         digest = hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
         output = root / provider.id.replace(":", "-") / f"{digest}{suffix}"
@@ -691,14 +707,17 @@ def _generate_media(
                     size,
                     Path(temp_dir) / f"generated{suffix}",
                     seed=seed,
+                    refs=own_refs,
                     settings=attempt_settings,
                     duration_s=float(duration_s),
                     options=dict(options),
+                    progress=progress,
                 )
                 generated: Generated = provider.generate(request)
                 if not generated.path.is_file():
                     raise RuntimeError("provider returned no file")
-                _media_ok(generated.path, capability)
+                if _media_ok(generated.path, capability) > MAX_MEDIA_S:
+                    raise RuntimeError(f"output is longer than {MAX_MEDIA_S:.0f} seconds")
                 _normalise_media(generated.path, output, capability)
             actual = _media_ok(output, capability)
             metadata = {
@@ -710,7 +729,7 @@ def _generate_media(
                 **({"version": generated.version} if generated.version else {}),
                 "prompt": prompt,
                 "options": options,
-                "seed": seed,
+                "seed": used_seed,
                 "generation_id": generated.id,
                 "size": list(size),
                 "duration_s": round(actual, 3),
@@ -735,7 +754,7 @@ def _generate_media(
                 False,
                 notices + generated.notices + metadata_notices,
                 prompt,
-                seed,
+                used_seed,
                 generated.version,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
@@ -753,11 +772,15 @@ def video_clip(
     seed: int | None = None,
     cache_dir: Path | str | None = None,
     known_names: Iterable[str] = (),
+    refs: Iterable[Path | str] = (),
+    progress: Callable[[dict[str, Any]], None] | None = None,
     video_fps: float = 0.0,
 ) -> GenResult:
     """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could.
     ``video_fps``: the rate of the video it goes into; the clip gets enough pictures to last ``seconds`` when it plays at
-    a rate that fits (``media.play_rate``)."""
+    a rate that fits (``media.play_rate``).
+
+    ``refs``: pictures Rushes made itself (``was_made``) whose style the clip takes over; any other file is not sent."""
     try:
         width, height = int(size[0]), int(size[1])
     except (TypeError, ValueError, IndexError) as e:
@@ -779,6 +802,8 @@ def video_clip(
         seed=seed,
         cache_dir=cache_dir,
         blocked_notice=blocked,
+        refs=tuple(p for p in map(Path, refs) if was_made(p)),
+        progress=progress,
     )
 
 
@@ -1003,6 +1028,17 @@ def sound(
     return SoundResult(None, "none", None, False, notices, prompt, seed, n / sr)
 
 
+def used_by(settings: dict[str, Any], capability: Capability) -> list[tuple[Provider, dict[str, Any]]]:
+    """Every provider that may draw what a request describes, with its own settings. With ``generate.enabled`` off only
+    local ones: a person who asks for a picture has not allowed a paid service by that."""
+    if settings.get("provider") == "none":
+        return []
+    if not settings.get("enabled", False):
+        settings = {**settings, "enabled": True, "provider": "auto", "preference": []}
+    rows = [p for p in _provider_order(settings) if p.supports(capability) and p.follows_prompt and p.kind != ProviderKind.NONE]
+    return [(p, _provider_settings(settings, p)) for p in rows]
+
+
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
     settings = _nested_provider_settings(settings or {})  # also registers the providers the profile itself defines
@@ -1047,6 +1083,8 @@ __all__ = [
     "sound",
     "sound_providers",
     "unregister",
+    "used_by",
     "video_clip",
+    "was_made",
     "voice",
 ]

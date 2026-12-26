@@ -125,11 +125,12 @@
   function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
 
   // ---- the words
+  interface Generated { file: string; kind: string; name?: string; service: string; request: string; seed?: number | null }
   const meta = $derived.by(() => {
     try {
       if (!texts['out/meta.json']) return null;
-      const raw = JSON.parse(texts['out/meta.json']) as { title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
-      return { title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
+      const raw = JSON.parse(texts['out/meta.json']) as { title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] }; generated_note?: string; generated?: Generated[]; status?: { containsSyntheticMedia?: boolean } };
+      return { title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [], made: raw.generated ?? [], note: raw.generated_note ?? '', told: raw.status?.containsSyntheticMedia === true };
     } catch {
       return null;
     }
@@ -401,6 +402,8 @@
             <div class="field"><span class="label">Title</span><p class="big">{title}</p><button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
             {#if body}<div class="field"><span class="label">Description</span><p class="pre">{body}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
+            {#if meta?.made.length}<div class="field"><span class="label">Generated pictures</span><p>{meta.note} {meta.told ? 'The upload details say so too.' : 'Your style says not to mark the upload.'}</p>
+              <ul class="made">{#each meta.made as g (g.file)}<li>{g.request}<span class="dim num">{g.name || g.service}{g.seed != null ? `, seed ${g.seed}` : ''}</span></li>{/each}</ul></div>{/if}
           {:else}
             <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}
@@ -529,6 +532,8 @@
   .field p { margin-top: var(--s-2); overflow-wrap: anywhere; }
   .big { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: 550; }
   .pre { color: var(--c-muted); white-space: pre-wrap; }
+  .made { margin: var(--s-2) 0 0; padding: 0; list-style: none; }
+  .made li { display: flex; flex-wrap: wrap; gap: 0 var(--s-4); padding: var(--s-1) 0; }
   .tags { display: flex; flex-wrap: wrap; gap: var(--s-2); }
   .copy { position: absolute; top: var(--s-4); right: 0; opacity: 0; }
   .field:hover .copy, .field:focus-within .copy { opacity: 1; }

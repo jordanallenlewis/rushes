@@ -2037,7 +2037,7 @@ def test_stale_temporary_files_of_dead_writers_are_removed(tmp_path):
 @pytest.mark.parametrize("scenario", ["returns", "resume", "cached_later", "fallback", "first", "evicted"])
 def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, scenario):
     import io
-    import urllib.request
+    import types
 
     from rushes.engines import BoundEngine, Engines, Manifest
     from rushes.engines import remote as rm
@@ -2084,7 +2084,7 @@ def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, sc
             return io.BytesIO(alpha.read_bytes())
         return io.BytesIO(b"{}")  # input already present, ping or cleanup
 
-    monkeypatch.setattr(urllib.request, "urlopen", worker)
+    monkeypatch.setattr(rm.net, "opener", lambda url: types.SimpleNamespace(open=worker))
 
     def select(*args, **kwargs):
         if kwargs.get("remote") == "off":

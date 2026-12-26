@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import disclosure, job_report, llm, roles
+from rushes import disclosure, job_report, llm, net, roles
 from tests.conftest import has_ffmpeg
 from tests.test_plan_package_text import _ctx, _sentences
 
@@ -246,7 +246,9 @@ def test_no_loopback_redirects():
 
     handler = next(h for h in llm._DIRECT.handlers if isinstance(h, urllib.request.HTTPRedirectHandler))
     request = urllib.request.Request("http://127.0.0.1/v1/models")
-    assert handler.redirect_request(request, None, 302, "redirect", {}, "https://example.invalid") is None
+    for elsewhere in ("https://example.invalid", "http://127.0.0.1:81/v1/models", "http://localhost/v1/models"):
+        with pytest.raises(net.OtherOrigin):
+            handler.redirect_request(request, None, 302, "redirect", {}, elsewhere)
 
 
 def test_qa_job_report(tmp_path):

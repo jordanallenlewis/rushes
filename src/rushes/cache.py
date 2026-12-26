@@ -48,6 +48,8 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.engines.room",
         "rushes.runplan",
         "rushes.wake",
+        "rushes.agent_services",  # what an agent may use: [generate] is in the key of a stage that makes something
+        "rushes.net",  # how a request travels, never what is asked
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
     }
 )

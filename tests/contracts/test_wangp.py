@@ -35,7 +35,7 @@ def sent(monkeypatch):
         if args["action"] == "get_job":
             kind = log_kind[0]
             return next(jobs, {"done": True, "status": "done", "result": {"gallery_items": [{"media_id": "m", "type": kind}]}})
-        return {"download_url": "/files/out.bin", "filename": "out.bin"}
+        return {"download_url": "/files/out.bin", "filename": ""}
 
     log_kind = ["image"]
 

@@ -5,6 +5,7 @@
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
+  AgentService,
   Capabilities,
   Readiness,
   CopilotDecision,
@@ -80,6 +81,7 @@ import type {
 } from './types';
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
+import type { MadeAnswer, MakeRequest } from './madePictures';
 import type { ThreadSay } from './thread';
 import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
@@ -228,6 +230,8 @@ export class Client {
       keep: caps.keep === true,
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
+      storyboard_pictures: caps.storyboard_pictures === true,
+      agent_services: caps.agent_services === true,
       live_edit: caps.live_edit === true,
       hub: caps.hub === true,
     };
@@ -377,6 +381,13 @@ export class Client {
   /** Use "none", "local" or a provider (with a model name) from now on; a key is never sent. */
   aiChoose(service: string, model?: string, jobs?: JobChoice): Promise<{ service: string }> {
     return this.post('api/ai/choose', jobs ? {service, jobs} : model ? { service, model } : { service });
+  }
+  /** The services on the person's own computers that make pictures, and which of them an agent may use. */
+  async agentServices(): Promise<AgentService[]> {
+    return (await this.get<{ services: AgentService[] }>('api/ai/agents')).services;
+  }
+  async allowAgentService(key: string, allowed: boolean): Promise<AgentService[]> {
+    return (await this.post<{ services: AgentService[] }>('api/ai/agents', { key, allowed })).services;
   }
   hardware(): Promise<Hardware> {
     return this.get<Hardware>('api/hardware');
@@ -556,6 +567,10 @@ export class Client {
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
   storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  /** The pictures made for the storyboard and the work under way; with a part also what making one would take. */
+  storyboardPictures(take: string, profile: string, part?: string): Promise<MadeAnswer> { return this.get(`api/takes/${enc(take)}/storyboard/pictures`, { profile, ...(part ? { part } : {}) }); }
+  storyboardPicture(take: string, profile: string, what: MakeRequest | { do: 'stop'; job: string } | { do: 'delete'; file: string }): Promise<MadeAnswer> { return this.post(`api/takes/${enc(take)}/storyboard/pictures`, { profile, ...what }); }
+  storyboardRequest(take: string, profile: string, part: string): Promise<{ request: string; by: 'model' | 'rules' }> { return this.post(`api/takes/${enc(take)}/storyboard/pictures`, { profile, do: 'suggest', part }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */

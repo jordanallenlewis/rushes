@@ -26,6 +26,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/ai/signin", None),
     ("POST", "/api/ai/test", None),
     ("POST", "/api/ai/choose", None),
+    ("GET", "/api/ai/agents", "mcp"),
+    ("POST", "/api/ai/agents", "mcp"),
     ("GET", "/api/studio/shown", None),
     ("POST", "/api/studio/shown", None),
     ("POST", "/api/studio/choices", None),
@@ -139,6 +141,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
     ("POST", "/api/takes/{take}/storyboard/approve", "storyboard approve"),
+    ("GET", "/api/takes/{take}/storyboard/pictures", "storyboard pictures"),
+    ("POST", "/api/takes/{take}/storyboard/pictures", "storyboard picture"),
     ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
@@ -212,6 +216,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "updates": True,  # GET/POST /api/updates and POST .../check; per request: true only for a loopback client
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
+        "storyboard_pictures": True,  # GET/POST .../storyboard/pictures: make a clip or a picture for a part (#1099)
+        "agent_services": True,  # GET/POST /api/ai/agents: which services an agent may make pictures with (#1099)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
         # GET /api/takes/{take}/live: the planned edit, played before it is rendered; POST .../feedback/apply and .../thread
         # take "during": true, and the run picks the change up (#1050)

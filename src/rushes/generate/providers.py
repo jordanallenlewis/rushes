@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -58,6 +60,17 @@ class Request:
     # video-clip, music and voice: per-capability options such as a voice description ("voice") or a music style
     # caption ("style").
     options: dict[str, Any] = field(default_factory=dict)
+    # Told how far the work is, ``{"share": 0..1 or None}``, by a provider that knows. It raises KeyboardInterrupt when
+    # somebody stopped the work: a provider that works elsewhere then ends the work there too.
+    progress: Callable[[dict[str, Any]], None] | None = None
+
+
+# What a picture that came back may be. Pillow opens many more kinds, some by starting another program on the file.
+PICTURES = ("PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF")
+
+
+class StillWorking(KeyboardInterrupt):
+    """Stopped, and the service did not say which job it was: it may go on with it."""
 
 
 @dataclass
@@ -75,6 +88,7 @@ class Provider(ABC):
     capabilities: frozenset[Capability]
     limits: Limits
     quality_rank: int = 0
+    title: str = ""  # its name for a person, where that is not `name`
     follows_prompt: bool = True  # draws what the prompt describes (False: abstract art or a fixed pattern)
     output_licence: str | None = None  # the terms of what it makes, for provenance records (None: see the provider)
 
@@ -88,6 +102,18 @@ class Provider(ABC):
     def supports(self, capability: Capability) -> bool:
         return capability in self.capabilities
 
+    def address(self, settings: dict[str, Any]) -> str:
+        """The address ``generate`` will ask with these settings, "" for a provider that runs inside Rushes. What a person
+        is told, what an agent may use and what the cache keeps apart all come from here: never from a second reading."""
+        url = str(settings.get("url") or "").strip()
+        if not url and settings.get("base_url_env"):
+            url = os.environ.get(str(settings["base_url_env"]), "").strip()
+        return url
+
+    def takes_seed(self, settings: dict[str, Any]) -> bool:
+        """Whether a seed reaches what draws. Where it does not, no record says that one was used."""
+        return True
+
     def version(self) -> str | None:
         """The installed engine's version, part of the cache key (None: the provider's model setting only)."""
         return None
@@ -99,6 +125,16 @@ class Provider(ABC):
     def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
         """Why the provider cannot run here and how to fix it, for a provider that can say (None: unknown or fine)."""
         return None
+
+    def model(self, settings: dict[str, Any], capability: Capability) -> str:
+        """The model that will answer, as far as the settings say."""
+        return str(settings.get("model") or "")
+
+    def look(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """What a person is told before they ask for something: ``ready``, ``why`` not in plain words, and where they are
+        known the ``name`` of the service and the ``capabilities`` it has right now. May ask the service, for seconds."""
+        ready = self.available(settings)
+        return {"ready": ready, "why": "" if ready else self.unavailable_reason(settings) or "It is not set up."}
 
     @abstractmethod
     def generate(self, request: Request) -> Generated:
