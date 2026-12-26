@@ -672,6 +672,9 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
   const first = states(pictured(doc, {}), words, {}), after = states(pictured(doc, now), words, now), before = states(fitted(pictured(doc, was), words, was), words, was);
   // a part whose last picture runs on for another time now, or no more, because of what changed in the next one
   if (runs) for (const [id, x] of after) if (x.p.on !== before.get(id)?.p.on) touched.add(id);
+  // and one that was proposed to, with every such change: an undo can bring it back after the next one went
+  if (runs && [...Object.keys(was), ...Object.keys(now)].some((k) => /^(beats\/[^/]+\/(start|end|seen|keep)|order\/.+)$/.test(k) && !same(was[k], now[k])))
+    for (const [id, x] of first) if (x.p.on !== undefined) touched.add(id);
   const stored = states(pictured(doc, was), words, was);
   const out: Change[] = [];
   for (const id of [...touched].sort()) {

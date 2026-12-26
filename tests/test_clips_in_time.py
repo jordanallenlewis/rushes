@@ -1474,6 +1474,25 @@ def test_whatever_happens_to_the_next_part_the_map_ends_with_its_year(what):
     assert got[-1][1] == pytest.approx(20.0, abs=0.06), "nor is it taken for a part chosen by hand"
 
 
+def test_a_part_that_an_undo_brings_back_ends_with_its_year_too():
+    """It was left out first, then the next one; only the first of the two is undone."""
+    look, doc, _, _ = close_together(ACROSS)
+    said = edits.words_of(doc, {r["name"]: r["words"] for r in look["files"]})
+    one, two = (f"beats/{b['id']}/keep" for b in doc["beats"][-2:])
+    out = {"keep": False}
+    rows_, was = [], {}
+    for k, key in enumerate((one, two)):
+        now_ = {**was, key: out}
+        more = {x["entry"]: x["to"] for x in in_time.follow(doc, was, now_, said, lambda: CLIPS)}
+        op = {"schema": edit_log.SCHEMA, "op": f"o{k}", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "x"}
+        rows_.append({**op, "set": [{"entry": e, "to": v} for e, v in {key: out, **more}.items()]})
+        was = {**now_, **more}
+    entries = edit_log.add_up({}, [*rows_, {k: v for k, v in op.items() if k != "say"} | {"op": "u", "undo": "o0"}])["entries"]
+    assert one not in entries and two in entries
+    shown = in_time.fitted(edits.pictured(doc, entries), entries, said)
+    assert stretches(shown, said, entries)[-1][1] == pytest.approx(20.0, abs=0.06)
+
+
 def test_what_somebody_decides_about_the_first_half_holds_for_the_rest():
     look, doc, _, _ = close_together(ACROSS)
     said = edits.words_of(doc, {r["name"]: r["words"] for r in look["files"]})

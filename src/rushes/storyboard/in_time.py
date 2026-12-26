@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -33,6 +34,7 @@ from ..util import log
 from .run_on import played
 
 DECIDE = ("run", "read", "at_s", "window", "cumulative")  # of the ``facts`` of a clip: what chooses its part
+PLACED = re.compile(r"beats/[^/]+/(?:start|end|seen|keep)|order/.+")  # what changes which parts and pictures play
 COUNTER = "years.json"  # in a file's look folder
 LONGEST_S = 900.0  # nobody lays a longer clip over a sentence; its counter is not looked for
 FRAME_W = 1280
@@ -336,6 +338,9 @@ def follow(
     before = _states(fitted(pictured(doc, was), was, said), was, said)
     # a part whose last picture runs on for another time now, or no more, because of what changed in the next one
     touched |= {k for k in now if k in before and now[k][1].get("on") != before[k][1].get("on")}
+    if any(PLACED.fullmatch(k) and was.get(k) != entries.get(k) for k in {*was, *entries}):
+        # and one that was proposed to, with every such change: an undo can bring it back after the next one went
+        touched |= {k for k in first if "on" in first[k][1]}
     stored = {b["id"]: b for d in [pictured(doc, was)] for b in [*d["beats"], *d["left_out"]]}
     out = []
     for key in sorted(touched & set(first)):
