@@ -82,7 +82,7 @@ test('each editing job goes to the services you allow, and saved choices come ba
   await expect(jobs.getByLabel('Content plan').locator('option')).toHaveText(['Automatic', 'This computer only', 'Claude Code first', 'Off']);
   await expect(jobs.getByLabel('Draft review')).toHaveValue('off');
   await jobs.getByLabel('Titles and description').selectOption('This computer only');
-  await jobs.getByRole('button', { name: 'Save job choices' }).click();
+  await expect(jobs.getByRole('button', { name: 'Save job choices' })).toHaveCount(0);
   await expect(page.getByText('Job choices are active')).toBeVisible();
   await page.reload();
   await expect(jobs.getByRole('radio', { name: 'This computer first' })).toBeChecked();
@@ -93,4 +93,80 @@ test('each editing job goes to the services you allow, and saved choices come ba
   // one service for everything again: the choices per job are cleared
   await page.locator('[data-service="none"]').getByRole('button').click();
   await expect(page.getByText('Job choices are active')).toHaveCount(0);
+});
+
+const askedJobs = (page: import('@playwright/test').Page) => {
+  const sent: { mode: string; frames: boolean; services: string[]; pins: Record<string, string> }[] = [];
+  page.on('request', (r) => { if (r.url().includes('/api/ai/choose')) sent.push(r.postDataJSON().jobs); });
+  return sent;
+};
+
+test('a job choice is saved as it is made, beside the row that changed', async ({ page }) => {
+  const sent = askedJobs(page);
+  await page.goto('#/settings/ai');
+  const jobs = page.getByRole('region', { name: 'Who helps with each job' });
+  const best = jobs.locator('.pick', { hasText: 'Best available' });
+  const where = async () => (await jobs.getByRole('switch', { name: 'Allow frames' }).boundingBox())!.y;
+  await jobs.getByRole('radio', { name: 'This computer first' }).click();
+  await expect(jobs.locator('.pick', { hasText: 'This computer first' })).toContainText('Saved');
+  const before = await where();
+  await jobs.getByRole('radio', { name: 'Best available' }).click();
+  await expect(best).toContainText('Saved');
+  expect(await where()).toBe(before);
+  await expect(page.locator('.told')).toHaveCount(1); // only there
+  await expect(jobs.getByRole('radio', { name: 'Best available' })).toBeFocused();
+  await expect(jobs).toContainText('A service outside this computer gets them only after every frame was scanned for private text.');
+  expect(sent.at(-1)).toMatchObject({ mode: 'best', frames: false, services: [] });
+  await page.goto('#/');
+  await page.goto('#/settings/ai');
+  await expect(jobs.getByRole('radio', { name: 'Best available' })).toBeChecked();
+  await expect(page.locator('.told')).toHaveCount(0);
+});
+
+test('a mode alone allows no service, and "This computer only" clears the ones that were allowed', async ({ page }) => {
+  const sent = askedJobs(page);
+  await page.goto('#/settings/ai');
+  const jobs = page.getByRole('region', { name: 'Who helps with each job' });
+  const pick = async (name: string) => { const n = sent.length; await jobs.getByRole('radio', { name }).click(); await expect.poll(() => sent.length).toBeGreaterThan(n); };
+  await pick('This computer only');
+  await pick('This computer first');
+  expect(sent.at(-1)!.services).toEqual([]);
+  await jobs.getByRole('checkbox', { name: 'Claude Code' }).check();
+  await jobs.getByText('Choose per job').click();
+  await jobs.getByLabel('Content plan').selectOption('Claude Code first');
+  await expect.poll(() => sent.at(-1)).toMatchObject({ services: ['cli:claude'], pins: { plan: 'cli:claude' } });
+  await pick('This computer only');
+  expect(sent.at(-1)).toMatchObject({ mode: 'local', services: [], pins: { plan: 'off' } });
+  await pick('Best available');
+  expect(sent.at(-1)).toMatchObject({ mode: 'best', services: [], pins: { plan: 'off' } });
+  await expect(jobs.getByRole('checkbox', { name: 'Claude Code' })).not.toBeChecked();
+});
+
+test('choices go one at a time, the last one wins, and one that fails is tried again by itself', async ({ page }) => {
+  let going = 0; let most = 0; let fail = false;
+  await page.route('**/api/ai/choose', async (route) => {
+    most = Math.max(most, ++going);
+    await new Promise((r) => setTimeout(r, 250));
+    going--;
+    if (fail) await route.fulfill({ status: 503, body: 'x' }); else await route.continue();
+  });
+  const sent = askedJobs(page);
+  await page.goto('#/settings/ai');
+  const jobs = page.getByRole('region', { name: 'Who helps with each job' });
+  await jobs.getByRole('radio', { name: 'This computer only' }).click();
+  await jobs.getByRole('radio', { name: 'This computer first' }).click();
+  await jobs.getByRole('radio', { name: 'Best available' }).click();
+  await jobs.getByRole('radio', { name: 'This computer first' }).click();
+  await expect(jobs.locator('.pick', { hasText: 'This computer first' })).toContainText('Saved');
+  expect(most).toBe(1);
+  expect(sent.at(-1)!.mode).toBe('first');
+  expect(sent.length).toBeLessThan(4);
+  fail = true;
+  await jobs.getByRole('radio', { name: 'Best available' }).click();
+  await expect(jobs.locator('.pick', { hasText: 'Best available' })).toContainText('Not saved. Trying again');
+  fail = false;
+  await expect(jobs.locator('.pick', { hasText: 'Best available' })).toContainText('Saved', { timeout: 8000 });
+  await expect(jobs.locator('.pick', { hasText: 'Best available' })).not.toContainText('Not saved');
+  await page.reload();
+  await expect(jobs.getByRole('radio', { name: 'Best available' })).toBeChecked();
 });

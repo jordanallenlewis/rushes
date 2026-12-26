@@ -140,8 +140,8 @@ miss. The run's JSON summary carries `replay` (hits, misses, recorded).
 
 ## Choosing services by job
 
-Open **Settings → AI services** and save a job choice. Until you save, your existing single-provider settings
-continue to apply. Choosing a single service again clears the saved job choices.
+Open **Settings → AI services** and make a job choice. It is saved at once, and the row that changed says so. Until
+you make one, your existing single-provider settings continue to apply. Choosing a single service again clears the saved job choices.
 
 * **Local only** asks only a server on this computer. If none answers, the editing rules take over.
 * **Local first, ask a service for the hard jobs** tries local first. The content plan, thumbnail concepts,
@@ -151,7 +151,7 @@ continue to apply. Choosing a single service again clears the saved job choices.
 
 Choose an API model first if you want it alongside signed-in text programs. Check each external service you allow.
 **Choose per job** lets you turn a job off, keep it on this computer (it then never goes to a service) or try one
-allowed service first. A failure, sign-out or invalid response moves on to the remaining eligible services, then to
+allowed service first. Choosing Local only clears the services you allowed. A failure, sign-out or invalid response moves on to the remaining eligible services, then to
 rules. Local only always excludes external services.
 Stage switches still apply. Saving job choices enables retake proposals unless you switch that job off.
 

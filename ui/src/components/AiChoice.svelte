@@ -7,7 +7,7 @@
   import type { AiServices, AiTestResult } from '../lib/types';
   import { SENDS_TEXT, serviceGroups, testText, type ServiceRow } from '../lib/aiServices';
   import { AGENTS_DOCS_URL, profileName } from '../lib/home';
-  import JobChoice from './JobChoice.svelte';
+  import JobChoice, { dropChoices } from './JobChoice.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
 
@@ -25,9 +25,12 @@
   const dom = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '-');
   $effect(() => { current = groups?.current.name ?? null; });
 
+  let visit = $state(0);
+  /** A job choice was saved: what else depends on it is read again, and the choices stay as they are under the pointer. */
+  const follow = () => void app.client.aiServices(profile).then((d) => (data = d)).catch(() => undefined);
   async function load() {
     loading = true;
-    try { data = await app.client.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
+    try { data = await app.client.aiServices(profile); failed = false; results = {}; visit++; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
   }
   onMount(() => { void load(); });
   whenBack(() => { if (failed) void load(); });
@@ -55,6 +58,7 @@
   async function choose(r: ServiceRow) {
     if (!r.step.choose || saving) return;
     saving = true;
+    dropChoices();
     try {
       await app.client.aiChoose(r.step.choose, r.step.kind === 'model' ? (models[r.id] ?? '').trim() : undefined);
       open = null; said = `${r.name} is now in use.`;
@@ -165,7 +169,7 @@
 {:else if groups && data}
   {#if !setup}
     {#if data.routing && data.own === false}
-      {#key data}<JobChoice routing={data.routing} reload={load} />{/key}
+      {#key visit}<JobChoice routing={data.routing} onsaved={follow} />{/key}
     {/if}
     <section class="current set-row" aria-labelledby="current-title">
       <div class="set-what">
