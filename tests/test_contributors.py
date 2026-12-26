@@ -125,7 +125,7 @@ def test_a_table_it_cannot_read_whole_is_not_rewritten(table):
         assert table("--check", bad, pulls) == (2, bad)
 
 
-def test_bots_ai_tools_and_the_owner_are_left_out(table, capsys):
+def test_bots_and_ai_tools_are_left_out_and_the_owner_is_credited(table, capsys):
     pulls = [
         pull(1, "ann", 1),
         pull(2, "dependabot[bot]", 2, kind="Bot"),
@@ -144,7 +144,7 @@ Co-authored-by: Nobody <8+nobody@users.noreply.github.com>
 co-authored-by: Kim <5+kim@users.noreply.github.com>"""
     users = {"quiet": {"login": "quiet", "type": "Bot"}, "kim": {"login": "kim", "type": "User", "name": "Kim"}}
     code, out = table("--write", readme(), pulls, [commit(trailers, day=20, sha="abc123")], users)
-    assert (code, logins(out)) == (0, ["ann", "kim"])
+    assert (code, logins(out)) == (0, ["ann", "o", "kim"])
     assert cell("kim", '<a href="https://github.com/o/r/commit/abc123" title="Code">code</a>', "Kim") in out
     assert "nobody" in capsys.readouterr().err
 
