@@ -3063,7 +3063,10 @@ def cmd_edits(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
     if args.action == "list":
         shown = edit_history.view(edit_log.load(take))
-        lines = [f"{c['op'][:8]} {c['at']} {c['by']:<6} {c['state']:<7} {c['say']}" for c in shown["changes"]]
+        lines = [
+            f"{c['op'][:8]} {c['at']} {c['by']:<6} {c['state']:<7} {c['say']}{' (' + c['cut'] + ')' if 'cut' in c else ''}"
+            for c in shown["changes"]
+        ]
         lines += [f"{v['op'][:8]} {v['at']} {v['by']:<6} named   {v['name']}" for v in shown["versions"]]
         _out(args, shown, "\n".join(lines) or "no edits yet")
         return 0

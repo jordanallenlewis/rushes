@@ -807,6 +807,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.trims",
         "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in
         "rushes.word_cuts",  # the words a person took out: where the cut lands refingerprints cut
+        "rushes.why_cut",  # the reason written into trims.json and edl.json
         "rushes.word_over_scene",  # a word that sounds on over a scene cut keeps its end
         "rushes.same_sound",  # whether what sounds after that cut is still the word
         "rushes.split_edits",  # cut.split_edits: where the sound may lead or trail the picture

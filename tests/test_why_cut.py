@@ -325,6 +325,105 @@ def test_a_damaged_history_does_not_stop_the_review(tmp_path):
     assert len(rp.build(run, take=take)["removed"]) == 2
 
 
+# ------------------------------------------------------------------------------------------------ what a run writes and says
+class _Heard:
+    """Keeps the decisions a step tells the agent panel."""
+
+    def __init__(self):
+        self.said: list[tuple] = []
+
+    def decided(self, message, reason, *, chosen=None, decision_id=None, **_):
+        self.said.append((message, reason, chosen, decision_id))
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def test_the_cut_stores_a_reason_on_every_trim_and_tells_the_agent_panel(tmp_path, monkeypatch):
+    """The real step: a false start, a doubled word and a filler in a sentence, a sentence cut by hand."""
+    from rushes.stages import cut as cut_stage
+
+    from .test_edges import _cut_ctx
+
+    words = (
+        _w("We went out.", 1.0, 0.6)
+        + _w("And we are seeing the, and we are seeing the impacts um today.", 4.0, 0.6)
+        + _w("Not this.", 14.0, 0.6)
+    )
+    spec = [(w["w"], w["t0"], w["t1"]) for w in words]
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], 18.0, edits={"cut": [2]})
+    ctx.profile.values.update({"cut.fillers": "remove", "cut.repeats": "remove", "cut.false_starts": "remove"})
+    write_artifact(
+        ctx.w("transcribe.json"),
+        "transcribe",
+        {"engine": "sidecar", "words": len(words), "sentences": 3, "timing": "sidecar", "language": "en"},
+    )
+    heard = _Heard()
+    monkeypatch.setattr(ctx, "events", heard)
+    cut_stage.cut(ctx)
+    items = json.loads(ctx.w("trims.json").read_text())["items"]
+    cut = {i["reason"]: i for i in items if i["action"] == "cut"}
+    assert cut["false_start"]["why"] == "false_start" and cut["false_start"]["says"] == FALSE_START
+    assert cut["filler"]["why"] == "filler" and cut["filler"]["says"] == "Cut: filler word"
+    assert all(i["why"] and i["says"].startswith(("Cut: ", "Kept: ")) for i in items)
+    told = {chosen: (message, reason) for message, reason, chosen, _ in heard.said if message.startswith("cut")}
+    assert told["And we are seeing the,"][1] == FALSE_START and re.match(
+        r"cut at \d+\.\d\d s$", told["And we are seeing the,"][0]
+    )
+    assert told["um"][1] == "Cut: filler word" and told["Not this."][1] == "Cut: you took it out"
+
+
+def test_a_word_a_person_took_out_and_a_broken_word_are_stored_as_such(tmp_path):
+    base = {"action": "cut", "why": None, "reason": "false_start", "words": ["fi-"]}
+    assert why_cut.trim_kind(base) == "false_start" and why_cut.trim_kind(base | {"broken": True}) == "broken_word"
+    assert why_cut.trim_kind(base | {"explanation": "x"}) == "opener"
+
+
+def test_the_report_has_the_reason_beside_every_strip(tmp_path):
+    take, run, p = _edit(tmp_path)
+    edl = json.loads((run / "work/edl.json").read_text())
+    cuts = [c | {"n": n, "window": [0, 1], "file": "x.png"} for n, c in enumerate(review.with_reasons(run, take, edl, 0.0)[0], 1)]
+    ix = {"master": "m.mp4", "duration": 1.0, "cuts": cuts, "engines": [], "plugins": []}
+    ix["edl"] = {k: 0 for k in ("pieces", "runtime", "source_duration", "fps", "kept_sentences", "cut_sentences")} | {
+        "warnings": []
+    }
+    md = review._review_md(ix, {"pass": None, "gates": [], "notes": []})
+    rows = [r for r in md.splitlines() if "`x.png`" in r]
+    assert len(rows) == len(p["cuts"]) - 1 and all("| Cut: " in r for r in rows) and f"| {FALSE_START} (what stays: " in md
+    assert not re.search(r"false_start|retake", md)
+    removed = next(r for r in p["removed"] if r["sid"] == 0)
+    assert why_cut.line(removed) in review._transcript_md(run, edl, rp.build(run, take=take, cuts_only=True))
+
+
+def test_the_list_of_edits_on_the_command_line_says_why(tmp_path, capsys):
+    from rushes.cli import main
+
+    take = tmp_path / "take"
+    take.mkdir()
+    edit_log.record(take, [edit_history.row("person", say="Remove piece 1", set=[{"entry": "cut/1", "to": 1}])])
+    assert main(["edits", "list", str(take)]) == 0
+    assert "Remove piece 1 (Cut: you took it out)" in capsys.readouterr().out
+
+
+def test_damage_in_the_recording_reaches_the_reasons(tmp_path, monkeypatch):
+    take, run, _ = _edit(tmp_path)
+    monkeypatch.setattr(rp, "damaged_spans", lambda work: [(20.0, 24.9)] if work == run / "work" else [])
+    assert rp.build(run, take=take)["gaps"][-1]["says"] == "Cut: the picture is damaged here"
+
+
+def test_the_storyboard_has_no_fixed_reason_outside_the_table():
+    """What a model writes about a part stands as it is; every reason of the rules is a row of the table."""
+    for p in sorted((SRC / "storyboard").glob("*.py")):
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if re.search(r"\bdrop\b.*(?:=|setdefault|update)|\bwhat = |\bwhy = |^NO_\w+ = ", line) and "drop" in p.read_text(
+                encoding="utf-8"
+            ):
+                assert not re.search(r'"(?:another moment|left out|the ending|the video starts|there is no pause)', line), (
+                    p.name,
+                    line,
+                )
+
+
 # ------------------------------------------------------------------------------------------------ odd stretches
 def _gaps(engine: str = "words", **more: object) -> list[str]:
     words = [w | {"i": i} for i, w in enumerate([*_w("Hello there.", 1.0), *_w("Good bye.", 9.0)])]
@@ -344,8 +443,8 @@ def test_a_stretch_without_words_says_what_it_is():
     assert _gaps(damaged=[(2.0, 7.0)]) == ["Cut: the picture is damaged here"]
     assert _gaps(damaged=[(4.0, 5.0)]) == ["Cut: the picture is damaged here; nobody speaks here"]  # not all of the wait
     assert _gaps(damaged=[(8.49, 9.5)]) == ["Cut: nobody speaks here"]
-    assert _gaps("silence") == ["Cut: too quiet to be meant for the video"]
-    assert _gaps("highlights") == ["Cut: other moments were chosen"]
+    assert _gaps("silence") == ["Cut: quieter than this style keeps"]
+    assert _gaps("highlights") == ["Cut: other moments had more to see or hear"]
     assert _gaps(cut_out=["main:3000-6000"]) == ["Cut: you took it out"]
     loud = [{"src0": 3.0, "src1": 6.0, "why": why_cut.CUT["loud_rest"]}]
     assert _gaps(edl={"left_out": loud}) == ["Cut: the rest of the loud moment"]

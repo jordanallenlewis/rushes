@@ -146,7 +146,7 @@ def _pick_looks(units: list[dict], plan: Plan, prof: Any) -> None:
         taken.add(u["n"])
         per_shot[u["shot"]] = per_shot.get(u["shot"], 0) + 1
         total += u["s"]
-    plan.drop |= {u["n"]: "another moment of the same shot is in" for u in free if u["n"] not in taken}
+    plan.drop |= {u["n"]: why_cut.CUT["other_moment"] for u in free if u["n"] not in taken}
 
 
 def library(ctx: Any) -> list[dict]:
@@ -692,7 +692,7 @@ class Story:
         for c in got["cut"]:
             why = no_numbers(" ".join(c["why"].split()).rstrip("."))
             if self.unconfirmed(why):
-                why = "left out of this sequence"
+                why = why_cut.CUT["sequence"]
             span = [n for n in range(c["first"], c["last"] + 1) if n in self.by_n and n not in opening and not self.loud(n)]
             left = sum(u["s"] for u in self.recorded if u["n"] not in new.drop and u["n"] not in span)
             if not span or c["first"] > c["last"]:
@@ -799,7 +799,7 @@ class Story:
             taken[shot] = taken.get(shot, 0) + 1
             if taken[shot] > most:
                 row.remove(n)
-                plan.drop[n] = "another moment of the same shot is in"
+                plan.drop[n] = why_cut.CUT["other_moment"]
         if sum(self.by_n[n]["s"] for n in row) < 0.3 * min(wanted, 60.0):
             self.refuse(f"an order of {len(row)} shots: too little would be left")
             return
@@ -807,7 +807,7 @@ class Story:
             if u["n"] in row:
                 plan.drop.pop(u["n"], None)
             else:
-                plan.drop.setdefault(u["n"], "left out of this sequence")
+                plan.drop.setdefault(u["n"], why_cut.CUT["sequence"])
         plan.order = [*row, *(n for n in plan.order if n not in row)]
 
     def set_title(self, plan: Plan, start: int, title: str, source: str) -> None:
@@ -841,7 +841,7 @@ class Story:
         after = [n for n in kept[kept.index(last) + 1 :] if not self.loud(n)]
         spare = sum(self.by_n[n]["s"] for n in kept) - self.least(total, target)
         if after and sum(self.by_n[n]["s"] for n in after) <= min(spare, 0.2 * total):
-            plan.drop.update(dict.fromkeys(after, "the ending is stronger one line earlier"))
+            plan.drop.update(dict.fromkeys(after, why_cut.CUT["better_end"]))
 
     @staticmethod
     def least(total: float, target: float) -> float:

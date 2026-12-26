@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .. import script_takes, trims
+from .. import script_takes, trims, why_cut
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, NoRoom, Provider, ask_json, halves
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -237,4 +237,5 @@ def retakes(ctx: Ctx) -> None:
     for v in out.values():
         for f in v:
             counts[f] = counts.get(f, 0) + 1
-    log(f"retakes: {len(out)} sentences flagged {counts}")
+    said = ", ".join(f"{n} x {why_cut.clause(k)}" for k, n in counts.items())
+    log(f"retakes: {len(out)} sentences to leave out" + (f" ({said})" if said else ""))

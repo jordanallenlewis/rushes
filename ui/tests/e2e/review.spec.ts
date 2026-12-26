@@ -293,6 +293,7 @@ test('the overview in source time shows the removed spans with their reason, and
   expect(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-says')))).toEqual([
     WAIT, WAIT, 'Cut: says it again later', 'Cut: says it again later; talks about the recording, not to the viewer; filler word', WAIT, WAIT, WAIT, WAIT, WAIT,
   ]);
+  expect(await gone.locator('span').allTextContents()).toEqual(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-says'))));
   const retake = gone.filter({ hasText: 'says it again later' }).first();
   await expect(retake).toHaveAttribute('title', /^Cut: says it again later, \d+\.\d s\. What stays: “The first thing you need to kn/);
   expect((await retake.boundingBox())!.width).toBeGreaterThan(10);

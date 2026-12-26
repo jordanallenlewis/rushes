@@ -192,7 +192,8 @@ def noted_reasons(warnings: list[str]) -> dict[int, str]:
         elif m := _DROPPED.search(w):
             rest = m[2]
             known = (
-                (" (no_voice):", "no_voice"),
+                (" (no_voice):", "no_voice"),  # as an older version wrote it
+                (": no sound under it and no word aligned", "no_voice"),
                 ("): the recording cuts it off", "cut_off"),
                 ("): the source picture", "damaged"),
             )

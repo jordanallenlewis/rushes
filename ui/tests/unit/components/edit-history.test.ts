@@ -30,6 +30,12 @@ describe('EditHistory', () => {
     expect(rows[1].querySelector('small')).toHaveTextContent(/^You, /);
   });
 
+  it('says why something was cut, in the sentence every place shows', () => {
+    s.edits.view = view({ changes: [change('a', 'Remove piece 2', { cut: 'Cut: you took it out' }), change('b', 'Other caption')] });
+    render(EditHistory, { s });
+    expect(screen.getAllByText(/^Cut: /).map((e) => e.textContent)).toEqual(['Cut: you took it out.']);
+  });
+
   it('undoes an older change by its id, says so, and offers to put it back', async () => {
     const step = vi.spyOn(app.client, 'editStep').mockResolvedValue(done(view({ changes: [change('a', 'Cut the second sentence', { state: 'undone' }), change('b', 'Other caption')], redo: 'x' }), { say: 'Undone: Cut the second sentence.' }));
     render(EditHistory, { s });

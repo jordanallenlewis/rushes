@@ -426,8 +426,8 @@ def opens(us: list[dict]) -> bool:
     return _opening(" ".join(u["text"] for u in us), bad)[1] not in bad
 
 
-NO_START = "there is no pause before it, so the video cannot start there"
-NO_END = "there is no pause after it, so the end would sound cut off"
+NO_START = why_cut.CUT["no_start"]
+NO_END = why_cut.CUT["no_end"]
 
 
 def _runs_in(by_n: dict[int, dict], first: int) -> list[int]:

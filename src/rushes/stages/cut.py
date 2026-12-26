@@ -42,13 +42,13 @@ import numpy as np
 
 from .. import (
     cold_open,
+    cut_events,
     damage,
     decisions,
     highlights,
     loud_moments,
     pauses,
     privacy,
-    review_pack,
     selector,
     single_words,
     split_edits,
@@ -2179,7 +2179,7 @@ def build_edl(
                 if sid not in keep_ids and sid not in cut:
                     cut.add(sid)
                     warn_edges.append(
-                        f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
+                        f"dropped sentence {sid}: no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
                     )
             for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
                 warn_edges.append(
@@ -2866,19 +2866,6 @@ def build_edl(
     return edl
 
 
-def say_cuts(ctx: Ctx, only: set[int] | None = None) -> None:
-    """Tell the agent panel what was cut and why, each in the sentence every other place shows (``rushes.why_cut``).
-    ``only``: these sentences and nothing else."""
-    said = review_pack.build(ctx.outdir, take=ctx.take, cuts_only=True)
-    rows = [*said["removed"], *(t for t in said["trims"] if t["action"] == "cut")] if only is None else said["removed"]
-    joins = {i: g["out0"] for g in said["gaps"] for i in g["of"]}
-    for e in sorted(rows, key=lambda e: e["src0"]):
-        if only is not None and e.get("sid") not in only:
-            continue
-        at = f" at {joins[e['id']]:.2f} s" if e["id"] in joins else ""
-        ctx.events.decided(f"cut{at}", e["says"], chosen=e["text"] or "a part without words", decision_id=e["id"])
-
-
 def _beat_wanted(ctx: Ctx) -> bool:
     """Whether the cut chooses the music: only then does a changed track make a new cut."""
     return ctx.p("cut.engine", "words") == "highlights" and ctx.p("cut.on_beat", "off") != "off"
@@ -3003,4 +2990,4 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""
     build_edl(ctx)
-    say_cuts(ctx)
+    cut_events.say(ctx)

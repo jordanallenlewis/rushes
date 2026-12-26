@@ -197,6 +197,15 @@ def strip(
     return None if cut_t is None else mark_cut(dst, (cut_t - t0) / max(t1 - t0, 1e-6))
 
 
+def with_reasons(outdir: Path, take: Path | None, edl: dict, offset: float, intro_frames: int = 0) -> tuple[list[dict], dict]:
+    """The cuts of the finished video, each with why it was made (``why``), and what the review pack says about them."""
+    said = review_pack.build(outdir, take=take, cuts_only=True)
+    cuts = cut_times(edl, intro_frames)
+    for c in cuts:
+        c["why"] = review_pack.between(said, edl["pieces"][c["before_piece"]], edl["pieces"][c["after_piece"]], offset)
+    return cuts, said
+
+
 def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP_FRAMES, *, take: Path | None = None) -> dict:
     """Write ``out/review/`` for the run folder ``outdir`` and return its index (``review.json``). ``take``: its recordings
     folder, whose edits say what a person cut."""
@@ -222,13 +231,12 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
     wo_p = outdir / "work" / "words_out.json"
     words_out = read_artifact(wo_p, "words_out") if wo_p.exists() else []
     words = _words_file(words_out, intro_frames / fps, dest / ".words.json") if words_out else None
-    cuts = cut_times(edl, intro_frames)
-    said, offset = review_pack.build(outdir, take=take, cuts_only=True), master_offset_s(edl, mj)
+    offset = master_offset_s(edl, mj)
+    cuts, said = with_reasons(outdir, take, edl, offset, intro_frames)
     for i, c in enumerate(cuts, 1):
         # the last frame starts one frame before the end: a seek past it decodes nothing
         t0, t1 = max(0.0, c["t"] - WINDOW_S), min(dur - 1.0 / fps, c["t"] + WINDOW_S)
-        why = review_pack.between(said, edl["pieces"][c["before_piece"]], edl["pieces"][c["after_piece"]], offset)
-        c |= {"n": i, "why": why, "window": [round(t0, 3), round(t1, 3)], "file": f"cut_{i:03d}.png"}
+        c |= {"n": i, "window": [round(t0, 3), round(t1, 3)], "file": f"cut_{i:03d}.png"}
         strip(master, t0, t1, dest / c["file"], words, n_frames, cut_t=c["t"])
     if words:
         words.unlink()
