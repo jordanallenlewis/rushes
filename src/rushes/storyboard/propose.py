@@ -108,16 +108,17 @@ def _said_by(asked: list[dict]) -> str:
 
 def length_asked(asked: list[dict], usual: float, there: float) -> float:
     """The length to aim for: what somebody asked for last, else ``usual`` (0: none). "At most" and "at least" are no aim of
-    their own: they only move the usual length, or what is ``there``, to their side."""
-    last = next((w for w in reversed(asked) if w["do"] == "length" and w.get("seconds")), None)
-    if last is None:
-        return usual
-    wanted, side = float(last["seconds"]), last.get("side")
-    if side == "most":
-        return min(usual, wanted) if usual else wanted if there > wanted else 0.0
-    if side == "least":
-        return max(usual, wanted) if usual else 0.0
-    return wanted
+    their own: they only move the usual length, or what is ``there``, to their side. A limit beside a goal is met by it."""
+    lengths = [w for w in asked if w["do"] == "length" and w.get("seconds")]
+    if goal := next((w for w in reversed(lengths) if not w.get("side")), None):
+        return float(goal["seconds"])
+    for w in lengths:
+        wanted = float(w["seconds"])
+        if w["side"] == "most":
+            usual = min(usual, wanted) if usual else wanted if there > wanted else 0.0
+        else:
+            usual = max(usual, wanted) if usual else 0.0
+    return usual
 
 
 _CARD = r"(?:cards?|screens?|plates?)"

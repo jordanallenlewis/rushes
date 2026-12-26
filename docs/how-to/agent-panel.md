@@ -96,11 +96,16 @@ Nothing is rendered: you still approve the storyboard.
 - When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
   says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
   "leave out the city?" (a line or a title may end with a question mark).
-- When a sentence is not understood and names a part ("my father is a must"), nothing else in that request takes the part
-  out, and the answer names it. When a sentence says that something has to stay and Rushes finds no such part, the length
-  waits.
+- Every sentence is read by itself. A reason or a remark ("they are boring", "my boss wants it today") never stops the request
+  beside it. A sentence that wants something to stay ("the city must be in it", "I need part 11") keeps that part in. One that
+  is not understood is named in the answer and stops nothing else; a length takes the part it names after the others.
+- "It" is the last part you named, "they" and "both" the last two or more. "Actually, keep it" and "scratch that" take back the
+  request just before, "never mind" the whole message so far. "No, 2 minutes" puts the new length in place of the old one.
+- When a sentence says that something has to stay and Rushes finds no such part, the length waits.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
-  when they were out before.
+  when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
+- Words you had taken out of a part ("leave out “and it was over”") stay out when you ask for the part to stay. Ask for the
+  words to bring them back.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.

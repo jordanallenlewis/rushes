@@ -10,10 +10,16 @@ question. So an amount is told apart from a goal ("cut 30 seconds", "cut it to 3
 and a condition, a choice ("or"), a doubt or an amount of one part leaves the wish unread. Only what a wish is about is found
 here (``what``); which parts that is, ``rushes.storyboard.wish`` finds.
 
+Every sentence is read by itself. A wish that is not read says with ``sense`` what it is instead: something that has to stay,
+a remark, or not understood (``wish_sense``). A reason after a wish ("..., because they are boring") is a sentence of its own.
+"Actually", "no wait" and the like take back the wish before them, or put the one they bring in its place; what else was asked
+still counts.
+
 Invariants:
 - Every wish of a request comes back, read or not. Test: tests/test_storyboard_wish_words.py::test_nothing_is_dropped
 - A condition or an exception is never read as if it were not there. Test: tests/test_storyboard_wish_words.py::test_half_of_a_wish_is_not_read
 - A sentence and its opposite are never read as the same. Test: tests/test_storyboard_wish_words.py::test_the_grammar
+- A word that takes back reaches the wish before it and no other. Test: tests/test_storyboard_wish_words.py::test_what_is_taken_back
 """
 
 from __future__ import annotations
@@ -21,6 +27,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from typing import Any
+
+from .wish_sense import senses
 
 _ONES = (
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
@@ -146,6 +154,10 @@ _SHARE = [(re.compile(p), make) for p, make in _SHARES]
 # "2-3 minutes": the unit counts for both; "not seven and a half" at the end says what it is not
 _BOTH = re.compile(rf"\b({_COUNT})((?<=\d)\s*[-–]\s*(?=\d)|\s+(?:to|and|or)\s+)(?={_COUNT}{_GAP}({_MIN}|{_SEC}))", re.I)
 _NOT_THIS = re.compile(rf",? (?:and )?(?:not|instead of|rather than) (?:(?:about|around) )?(?:@|{_N}{_HALF}?)$")
+# "three minutes would be perfect", "90 seconds is plenty"
+_WOULD_DO = re.compile(
+    r"(?<=.)\s+(?:would|will|should|is|are)\s+(?:do(?: it| nicely| fine| just fine)?|be (?:\w+ )?(?:perfect|ideal|great|fine|good|nice|lovely|best|better|plenty|enough|right|ok|okay)|plenty|enough|ideal|perfect)$"
+)
 _FILL = re.compile(r"\b(?:about|around|roughly|approximately|approx|circa|exactly|just|only|maybe|in total|in all|altogether|overall|please|in length|or so|if anything|a good|(?<!than )now(?=$|,))\b")  # fmt: skip
 _SHORT = {"it's": "it is", "that's": "that is", "don't": "do not", "shouldn't": "should not", "mustn't": "must not",
           "can't": "can not", "cannot": "can not", "video's": "video is", "film's": "film is", "won't": "will not"}  # fmt: skip
@@ -171,6 +183,7 @@ def _frame(c: str) -> tuple[str, list[float]]:
     found = [_seconds(m) for m in LENGTH.finditer(c)]
     c = re.sub(r"[\w']+", lambda m: _SHORT.get(m[0], m[0]), LENGTH.sub("@", c))
     c = " ".join(_FILL.sub(" ", c).split())
+    c = _WOULD_DO.sub("", c)
     while (less := _NOT_THIS.sub("", c)) != c:
         c = less
     return re.sub(r" +,", ",", c).strip(" ,:"), found
@@ -275,7 +288,7 @@ def _thing(what: str) -> bool:
 
 
 _FROM_PART = re.compile(r"(?:(?:everything|anything|all|all the parts|the parts|the rest)\s+)?(?:after|before|from)\s+part\s+[\w-]+(?:\s+on(?:wards?)?)?", re.I)  # fmt: skip
-_OUT_OF_IT = re.compile(rf"(?:\s+(?:from|(?:out )?of|in)\s+(?:the (?:whole |final )?{_VIDEO}|it)|\s+(?:completely|entirely|altogether|as well|too|again|now|for now))+$", re.I)  # fmt: skip
+_OUT_OF_IT = re.compile(rf"(?:\s+(?:from|(?:out )?of|in)\s+(?:the (?:whole |final )?{_VIDEO}|it|there|here)|\s+(?:completely|entirely|altogether|as well|too|again|now|for now))+$", re.I)  # fmt: skip
 _EXCEPT = re.compile(r"\s*,?\s*(?:\b(?:and|but)\s+)?\b(not|never|except(?: for)?|apart from|other than|excluding)\s+", re.I)
 _LIST = re.compile(r"\s*,\s*(?:and\s+|or\s+|nor\s+)?|\s+(?:and|or|nor|as well as|along with)\s+|\s*&\s*", re.I)
 
@@ -304,6 +317,9 @@ def _items(what: str, *, choice: bool) -> list[str] | None:
     return out or None
 
 
+_BARE_NUMBERS = re.compile(r"#?\d{1,3}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*[-–]\s*|\s+to\s+)#?\d{1,3})*")
+
+
 def _about(do: str, what: str, *, choice: bool = False) -> dict | None:
     """What goes, stays or comes back: ``what``, with ``each`` thing of a list and those that are excepted as ``but``."""
     what, but = what.strip(" ,;:"), None
@@ -328,6 +344,8 @@ def _about(do: str, what: str, *, choice: bool = False) -> dict | None:
         return None  # "everything but the boat" leaves nearly nothing
     if do == "bring_back" and re.match(r"(?:an?|another|new)\s", what, re.I):
         return None  # something that was never recorded
+    if _BARE_NUMBERS.fullmatch(what):
+        what = f"parts {what}"  # "leave out 11 and 12"
     each = _items(what, choice=choice)
     if each is None or (do != "leave_out" or len(each) == 1) and any(re.fullmatch(_ANY, x, re.I) for x in each):
         return None  # the music is no part, and there is only one kind of none
@@ -432,10 +450,11 @@ _START = (
     rf"open\s+{_SAY}\s|start\s+(?:{_SAY}\s|part)|begin\s+(?:{_SAY}\s|part)|make\s|move\s|put\s|place\s|bring\s|restore\s|add\s|"
     r"include\s|keep\s|call (?:it|this)|name (?:it|this)|change\s|use\s|swap\s|switch\s|shorten|lengthen|extend\s|trim\s|tell\s|let\s|"
     r"set\s|take\s|hold\s|give\s|have\s|replace\s|at (?:least|most)\s|the (?:title|ending|opening|last line|first line|music)\s|"
-    rf"(?:{_ACTS})\s+(?:it|this|that|them|the|a|an|my|our|parts?|everything|more|some)\b)"
+    rf"(?:{_ACTS})\s+(?:it|this|that|them|the|a|an|my|our|parts?|everything|more|some)\b|"
+    r"(?:talk|speak|focus|concentrate|dwell|tell|say|show|hear)\s+(?:(?:more|less|only|mostly)\s+)?(?:about|on)\b)"
 )
 _STRESS = r"(?:please|definitely|absolutely|certainly|always|also|just|really|instead|then)"
-_JOIN = re.compile(rf"(\s*,\s*(?:(?:and|but|then|also|plus|just|so|{_STRESS})\s+)*(?={_START})|\s+(?:and then|and also|and|then|but|plus)\s+(?:{_STRESS}\s+)*(?={_START}))", re.I)  # fmt: skip
+_JOIN = re.compile(rf"(\s*,\s*(?:(?:and|but|then|also|plus|just|so|{_STRESS})\s+)*(?={_START})|\s+(?:and then|and also|and|then|but|plus|so)\s+(?:{_STRESS}\s+)*(?={_START}))", re.I)  # fmt: skip
 # "leave out the boats, the old ones stay", "keep the boats and the harbour goes"
 _STAYS = re.compile(
     r"\s*(?:,(?:\s*(?:and|but))?|\s(?:and|but))\s+(?=(?:the|my|our|his|her|their|part)\s(?:(?!,|\band\b)[^,])+\s(?:stays?|goes|(?:should|must|can) (?:stay|go))\s*(?:,|$))",
@@ -443,14 +462,20 @@ _STAYS = re.compile(
 )
 _QUOTED = re.compile(r"[“”„\"«]([^“”„\"«»]+)[“”\"»]|(?<!\w)['‘](.+?)['’](?!\w)")
 _POLITE = re.compile(
-    r"^(?:please|(?:can|could|would|will) (?:you|we)(?: please)?|i want you to|i want to|i want|i need you to|i need|i would like you to|i would like to|i would like|"
-    r"i['’]d like you to|i['’]d like to|i['’]d like|i think we should|i (?:think|guess)|we should|we need to|you should|let['’]?s|let us|make sure (?:to|that)|make sure(?= the| my| part)|go ahead and|try to|maybe|perhaps|kindly|definitely|absolutely|certainly|really|"
+    r"^(?:please|(?:i think |i guess |maybe )?(?:it|that) (?:would|might) be (?:really |very |so )?(?:lovely|nice|great|good|better|best|perfect|wonderful|ideal|cool) (?:to|if (?:you|we) (?:could|can|would))|"
+    r"(?:can|could|would|will) (?:you|we)(?: please)?|i want you to|i want to|i want|i need you to|i need|i would like you to|i would like to|i would like|"
+    r"i['’]d like you to|i['’]d like to|i['’]d like|i think we should|i (?:think|guess)|we should|we need to|you should|let['’]?s|let us|make sure (?:to|that)|make sure(?= the| my| part)|go ahead and|try to|maybe|perhaps|kindly|otherwise|definitely|absolutely|certainly|really|"
     r"and|but|then|also|now|just|so|(?:first|finally|actually|ok(?:ay)?|hi|hello|well|yes|no)(?=,))\b[\s,]*",
     re.I,
 )
-_NOTHING = re.compile(r"^(?:thanks?(?: you)?(?: very much)?|thx|cheers|please|ok(?:ay)?|hi|hello|yes|no)?$", re.I)
+_NOTHING = re.compile(
+    r"^(?:thanks?(?: you)?(?: very much)?|thx|cheers|please|ok(?:ay)?|(?:hi|hello|hey)(?: there| again| all| everyone)?|good (?:morning|afternoon|evening|day)|yes|no|actually|well|oh|so|anyway)?$",
+    re.I,
+)
 _IF_YOU_CAN = re.compile(
-    r"\s*,?\s*\bif (?:you can|we can|you could|possible|at all possible|you like|that works)\b\s*,?|,\s*please\s*,", re.I
+    r"\s*,?\s*\bif (?:you can|we can|you could|you would|you (?:do not|don['’]t) mind|you please|possible|at all possible|you like|that works|"
+    r"(?:that|it)(?:['’]s| is) (?:ok(?:ay)?|possible|alright|all right|not too much (?:trouble|work)))\b\s*,?(?=\s*(?:$|[.!?;,]|\w))|,\s*please\s*,",
+    re.I,
 )
 # a sentence that hangs on something, or that asks and does not tell
 _DEPENDS = re.compile(
@@ -462,7 +487,7 @@ _ASKS = re.compile(
 )
 _TAKEN_BACK = re.compile(
     r"^(?:(?:actually|no|oh|hm+|sorry),? (?:wait|no|keep|leave|do not|don['’]t)|(?:no|nope|not|stop|cancel|hold on|hang on)(?: that| it| this)?$|scratch (?:that|it)|cancel (?:that|it)|hang on|on reflection|not (?:that|this|the)\b|hm+,? (?:not|no|maybe)|(?:no,? )?wait|on second thoughts?|never ?mind|forget (?:it|that|this)|scrap that|undo (?:it|that|this)|or (?:maybe|rather|better)|"
-    r"maybe not|better not|(?:just |only )?(?:kidding|joking)|(?:sorry,? )?i mean|(?:but )?(?:only if|unless)|sorry|actually,? (?:keep|leave|no))\b|^no(?:,|\s+(?:the|my|our|his|her|their)\b)",
+    r"maybe not|better not|or not$|(?:that was |only |just )*(?:a joke|kidding|joking)|(?:sorry,? )?i mean|(?:but )?(?:only if|unless)|sorry|actually,? (?:keep|leave|no))\b|^no(?:,|\s+(?:the|my|our|his|her|their)\b)",
     re.I,
 )
 
@@ -502,6 +527,7 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (r"(?:the )?(?:very )?(?:ending|end|last (?:line|sentence|part|words?|thing))\s*(?:should be|must be|shall be|is|:)\s*(.+)", lambda m: _end_of("end", m[1], sure=False)),
         (rf"(?:(?:let|have|make)\s+)?(?:{_IT}\s+)?(?:should |must |to )?(?:open|opens|start|starts|begin|begins|lead)(?:\s+{_IT})?\s+(on|with|by saying|at)\s+(.+)", lambda m: _end_of("open", m[2], at=m[1].lower() == "at")),
         (r"(?:the )?(?:very )?(?:opening|start|beginning|first (?:line|sentence|part|words?|thing))\s*(?:should be|must be|shall be|is|:)\s*(.+)", lambda m: _end_of("open", m[1], sure=False)),
+        (r"(.+?)\s+(?:can|could)\s+go\s+first", lambda m: _about("leave_out", m[1])),
         (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|go(?:es)?|be)\s+(?:first|the (?:opening|start|beginning))", lambda m: _end_of("open", m[1]) if _thing(m[1]) else None),
         (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|go(?:es)?|be)\s+(?:last|the (?:ending|end))", lambda m: _end_of("end", m[1]) if _thing(m[1]) else None),
         # what it is called
@@ -524,6 +550,7 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (r"(?:bring back|put back|add back|restore|include|add|put in)\s+(.+?)(?:\s+again)?", lambda m: _about("bring_back", m[1])),
         (r"(?:leave|take|cut|throw)\s+(?!out\b|away\b)(.+?)\s+(?:out|away)(?:\s+(?:of|from)\s+(?:it|the (?:video|film|story)))?", lambda m: _about("leave_out", m[1])),
         (rf"(?:{_GO})\s+(.+)", lambda m: _about("leave_out", m[1])),
+        (r"(?:(?:i|we) (?:can|could) )?do without\s+(.+)", lambda m: _about("leave_out", m[1])),
         (r"(?:without|no|nothing (?:about|on))\s+(?!\w+ing\b)(.+)", lambda m: _about("leave_out", m[1], choice=True)),
         (r"keep\s+(?!out\b)(.+?)\s+out(?:\s+of\s+(?:it|this|the (?:video|film|story)))?", lambda m: _about("leave_out", m[1])),
         (rf"{_NO}\s+(?:touch|change)\s+(.+)", lambda m: _about("keep", m[1], choice=True)),
@@ -543,6 +570,7 @@ _LESS_OR_TO = (
     "I do not know whether this is how much shorter it should be, or how long. Say “30 seconds shorter” or “make it 30 seconds”"
 )
 _A_QUESTION = "you ask this as a question, so I changed nothing. Say it without the question mark if you want it"
+_ONLY_THIS = "I take out only what you name. Say which parts to leave out"
 _TITLE_LIKE = "you did not say what the title should be. Put it in quotation marks"
 
 
@@ -554,6 +582,8 @@ def _one(c: str) -> dict | None:
             return got
         if m and make is _title:
             return {"do": None, "why": _TITLE_LIKE}
+    if re.match(r"(?:only keep|keep (?:only|just|nothing but))\b", c, re.I):
+        return {"do": None, "why": _ONLY_THIS}
     if re.match(r"[-–−—]\s", c) and _length(c[1:].strip()):
         return {"do": None, "why": _LESS_OR_TO}
     if LENGTH.search(c) or re.search(r"\b(?:shorter|longer|in half|twice as long)\b", c, re.I):
@@ -569,6 +599,15 @@ def _names(c: str) -> bool:
     """Whether these words only name something, "the city", and ask nothing yet."""
     c = _bare_start(c)
     return not re.match(rf"{_START}|(?:i|we|you|he|she|it|they|this|that)\b", c, re.I) and bool(_items(c, choice=False)) and not _one(c)  # fmt: skip
+
+
+def one_more(text: str) -> str:
+    """What "and the city, please" or "my father too" adds to the wish before it; "" for any other sentence."""
+    c = _bare_start(text)
+    m = re.fullmatch(r"(.+?)\s+(?:too|as well|also)", c, re.I)
+    if not (m or re.match(r"\W*(?:(?:oh|please),?\s+)?(?:and|also|plus)\b", text, re.I)):
+        return ""
+    return what if (what := m[1] if m else c) and "“" not in what and _names(what) and not _DOES.search(what) else ""
 
 
 def _whole_wish(c: str) -> tuple[int, int] | None:
@@ -615,16 +654,19 @@ def _joined(sentence: str) -> list[tuple[str, str]]:
     return out
 
 
-_TURNED = [  # the same said the other way round
+_ING = {"cutt": "cut", "remov": "remove", "leav": "leave", "tak": "take", "dropp": "drop", "skipp": "skip", "delet": "delete", "mak": "make",
+        "putt": "put", "los": "lose", "mov": "move", "clos": "close", "beginn": "begin", "trimm": "trim", "swapp": "swap", "us": "use"}  # fmt: skip
+_TURNED: list[tuple[re.Pattern[str], Any]] = [  # the same said the other way round
     (re.compile(r"^(?:let['’]?s|can (?:you|we)|could (?:you|we)|would you|please) not\s+", re.I), "don't "),
     (
         re.compile(
-            r"^(?:i['’]d|i would|we (?:can|could)|you (?:can|could)) (?=(?:cut|remove|drop|leave|take|keep)\s)(?!leave it to)",
+            r"^(?:i['’]d|i would|we (?:can|could)|you (?:can|could)) (?=(?:cut|remove|drop|leave|take|keep|open|start|begin|end|finish|close|make|put|move|bring|lose|skip|go for|do without)\s)(?!leave it to)",
             re.I,
         ),
         "",
     ),
     (re.compile(r"^dont\b", re.I), "don't"),
+    (re.compile(r"^(?:would|do) you mind (?:please )?(\w+)ing\b", re.I), lambda m: _ING.get(m[1].lower(), m[1])),
     (
         re.compile(r"^i(?: want| need| would like|['’]d like) (.+) (first|last|at the (?:very )?(?:start|beginning|end))$", re.I),
         r"put \1 \2",
@@ -636,6 +678,46 @@ _TURNED = [  # the same said the other way round
 ]
 
 
+# a reason that is said after a wish: "..., because they are boring", "..., it is dull", "... (nobody needs them)"
+_WHO = r"(?:it|they|he|she|that|this|these|those|we|i|you|nobody|no one|everybody|everyone|people)"
+_REASON = re.compile(
+    rf"\s*,?\s+(?:because|cause|given that|so that)\s+(?=\w)|\s*,?\s+since\s+(?={_WHO}\b|(?:the|my|our)\s+\w+\s+(?:is|are|was|were|has|does)\b)|"
+    r"\s*,?\s+as\s+(?=(?:it|they|he|she|that|we|nobody)\s+(?:(?:is|are|was|were)(?:\s+(?!filmed|recorded|shot|said|told|now\b)\w+)|(?!is\b|are\b|was\b|were\b)\w+)|(?:the|my|our)\s+\w+\s+(?:is|are|was|were|gets?|has|have|needs?|wants?|\w+ed)\b)|"
+    r"\s+(?=to\s+(?:save|win|gain)\s+(?:some\s+)?time\b)|\s+so\s+(?=(?:it|we|the video)\s+\w+)|"
+    rf"\s*(?:,|\s[-–—]+|\()\s*(?=(?:{_WHO}|which|who)(?:['’]\w+)?\s+\w)|"
+    r"\s*(?:,|\s[-–—]+)\s*(?=(?:my|our|his|her|the)\s+\w+\s+(?:is|are|was|were|has|have|had|(?:really |also |just )?(?:\w+ed|loves?|likes?|wants?|hates?|says?|said|built|made|wrote|thinks?|needs?|finds?|gets?))\b)|"
+    rf"\s*(?:,|\s[-–—]+)\s*(?=(?:too|so|very|really)\s+\w+$)",
+    re.I,
+)
+
+
+def _reason(sentence: str) -> tuple[str, str]:
+    """A sentence without the reason at its end, and that reason; "" when there is none after a wish that can be read, or
+    after something that has to stay ("my father must be in it, because the family is coming")."""
+
+    def asks(x: str) -> bool:
+        c = _bare_start(x)
+        return bool((_wants(c) or {}).get("do") or {"stay", "need"} & {k for k, _ in senses(x)})
+
+    for m in _REASON.finditer(sentence):
+        head, tail = sentence[: m.start()], sentence[m.end() :].rstrip(") ")
+        if not head.strip() or not any(asks(x) for x, why in _pieces(head) if not why):
+            continue
+        if re.match(r"(?:my|our|his|her|the)\s", tail, re.I) and any(asks(x) for x, _ in _pieces(tail)):
+            continue  # "leave out the city, my father stays"
+        return head, tail
+    return sentence, ""
+
+
+_SOMEBODY = re.compile(r"^(?:he|she|they|everybody|everyone|(?:my|our|the) \w+) (?:want|need|would like)s?\s+(?:to\s+)?", re.I)
+
+
+def _wants(c: str) -> dict | None:
+    """A wish, also one that somebody else has: "he wants the city gone"."""
+    theirs = _one(c[m.end() :]) if (m := _SOMEBODY.match(c)) else None
+    return theirs if theirs and theirs["do"] else _one(c)
+
+
 def _bare_start(c: str) -> str:
     sign = re.match(r"[\s,;:.]*([-–−—]\s?)\s*", c)  # "-30 seconds" is less, and no 30 seconds
     less = sign[1] if sign and LENGTH.match(c, sign.end()) else ""
@@ -644,9 +726,7 @@ def _bare_start(c: str) -> str:
         c = shape.sub(plain, c)
     while (short := _POLITE.sub("", c)) != c:
         c = short
-    polite = (
-        r"(?:[\s,]+(?:please|thanks?|thank you)|(?:,\s*|(?<=minutes|seconds)\s+)ok(?:ay)?)+$"  # "Everything is ok" is a title
-    )
+    polite = r"(?:[\s,]+(?:please|thanks?|thank you|instead|though|after all)|(?:,\s*|(?<=minutes|seconds)\s+)ok(?:ay)?)+$"  # "Everything is ok" is a title
     return re.sub(polite, "", c, flags=re.I).strip(" ,;:")
 
 
@@ -671,7 +751,7 @@ def _limits(rows: list[dict]) -> list[dict]:
 
 _CALLED = re.compile(
     r"(?:\b(?:the|my|our) (?:whole |entire )?|(?<=\bout )|(?<=\bback )|(?<=\bwith )|(?<=\bon )|(?<=\band )|(?<=\bkeep )|(?<=\bremove )|(?<=\bafter )|(?<=\bbefore ))"
-    r"(?:parts?|chapters?|bits?|sections?|scenes?|lines?|sentences?) (?:called |named |titled )?(?=\ue000)",
+    r"(?:\w+ )?(?:parts?|chapters?|bits?|sections?|scenes?|lines?|sentences?),? (?:called |named |titled |that says |where it says )?(?=\ue000)",
     re.I,
 )
 
@@ -685,12 +765,13 @@ def _line(x: str) -> str:
 
 def read(text: str) -> list[dict]:
     """The wishes of a request: ``{"text": its words, "do": what is asked or None, ...}``. A named line or topic that stood in
-    quotation marks has ``quoted``."""
+    quotation marks has ``quoted``. One that is not read has ``why`` or ``sense``."""
     held: list[str] = []
 
     def mask(m: re.Match) -> str:
         held.append((m[1] or m[2]).strip())
-        return f"\ue000{len(held) - 1}\ue001"
+        ends = re.search(r"[.!?]$", held[-1]) and re.match(r"\s+[A-Z]", m.string[m.end() :])
+        return f"\ue000{len(held) - 1}\ue001{'.' if ends else ''}"
 
     def plain(s: str) -> str:
         return _MASK.sub(lambda m: f"“{held[int(m[1])]}”", s)
@@ -701,21 +782,30 @@ def read(text: str) -> list[dict]:
     def named(x: str) -> dict:
         return {"what": bare(x), "quoted": bool(_MASK.fullmatch(x.strip()))}
 
-    def row(c: str, why: str) -> list[dict]:
+    def unread(piece: str) -> dict:
+        said = plain(piece).strip(" ,;:.!")
+        return {"text": said, "do": None, "sense": senses(said)}
+
+    def row(piece: str, why: str) -> list[dict]:
+        c = _bare_start(piece)
         said = plain(c)
-        got = {"do": None, "why": why} if why else _one(c)
-        if got is None or got["do"] is None:
-            return [{"text": said, "do": None, **({"why": got["why"]} if got else {})}]
+        got = {"do": None, "why": why} if why else _wants(c)
+        if got is None:
+            return [unread(piece)]
+        if got["do"] is None:
+            return [{"text": said, "do": None, "why": got["why"]}]
         out: list[dict] = []
         if got["do"] in ("leave_out", "keep", "bring_back"):
             each = [x for x in got.get("each", []) if not re.fullmatch(_ANY, x, re.I)]
             if len(each) < len(got.get("each", [])):  # "leave out the music and the boat"
                 if got["do"] != "leave_out":
-                    return [{"text": said, "do": None}]
+                    return [unread(piece)]
                 out.append({"text": "no music", "do": "music", "to": "none"})
                 got = {**{k: v for k, v in got.items() if k != "each"}, "what": each[0] if len(each) == 1 else got["what"],
                        **({"each": each} if len(each) > 1 else {})}  # fmt: skip
         w: dict[str, Any] = {"text": said, **got}
+        if got["do"] == "keep" and re.match(r"\W*(?:please |so |and )*(?:just|only) keep\b", piece, re.I):
+            w["only"] = True  # and the rest?
         if any(k in got and _MASK.fullmatch(got[k].strip(" ,;:.")) for k in ("what", "line")):
             w["quoted"] = True
         for k in ("what", "near", "line", "title", "full"):
@@ -726,6 +816,36 @@ def read(text: str) -> list[dict]:
                 w[k] = [named(x) for x in w[k]]
         return [*out, w]
 
+    def because(reason: str) -> list[dict]:
+        """What stands after "because": a remark, unless it asks for something itself."""
+        rows = [w for piece, unsure in _pieces(reason) for w in row(piece, unsure)] if reason else []
+        return [w | {"sense": [(k or "remark", x) for k, x in w["sense"]]} if "sense" in w else w for w in rows]
+
+    def sentence_of(sentence: str, stop: str) -> list[dict]:
+        """The wishes of one sentence, read by itself."""
+        start = sentence.strip(" ,;:-–.!?•*")
+        first = _bare_start(sentence)
+        why = _HANGS if _DEPENDS.match(first) else ""
+        if _TURNS.search(sentence):
+            why = _CHANGED_MIND
+        asks = bool(_ASKS.match(first)) and not _LEADS.match(start)
+        if why or asks:
+            return [] if _NOTHING.match(first) else [{"text": plain(first), "do": None, **({"why": why} if why else {})}]
+        rows: list[dict] = []
+        head, reason = _reason(sentence)
+        whole = _one(first) if reason else None
+        if whole and whole["do"] in ("open", "end", "title"):  # it may be one line that was said, or be a reason
+            rows = row(sentence, "")
+            rows[-1]["short"] = [*(w for piece, unsure in _pieces(head) for w in row(piece, unsure)), *because(reason)]
+        else:
+            for piece, unsure in _pieces(head):
+                if not _NOTHING.match(_bare_start(piece)):
+                    rows += row(piece, unsure)
+            rows += because(reason)
+        if "?" in stop and not _FOR_SURE.search(start):  # a line or a title may be a question itself
+            rows = [w if w["do"] in ("open", "end", "edge", "title") or "why" in w else {"text": w["text"], "do": None, **({"why": _A_QUESTION} if w["do"] else {})} for w in rows]  # fmt: skip
+        return rows
+
     lines = text.split("\n")
     if (
         sum(bool(re.match(r"\s*(?:[-–−—•*]|(?:\d{1,2}[.)-]|\(?\w{1,2}\))\s)", x)) for x in lines) > 1
@@ -735,37 +855,91 @@ def read(text: str) -> list[dict]:
     masked = _IF_YOU_CAN.sub(" ", _QUOTED.sub(mask, " ".join(re.sub(r"\n+", ". ", text.strip()).split())))
     masked = _CALLED.sub("", masked)  # "the part “The city”" is "“The city”"
     rows: list[dict] = []
-    back = False
     told = re.split(r"((?<=\S)\s*[.!?;]+(?=\s|$))", masked)
-    for sentence, stop in zip(told[::2], [*told[1::2], ""]):
+    for no, (sentence, stop) in enumerate(zip(told[::2], [*told[1::2], ""])):
         start = sentence.strip(" ,;:-–.!?•*")
-        back |= bool(rows and _TAKEN_BACK.match(start))
-        first = _bare_start(sentence)
-        little = set(re.findall(r"[\w']+", first.lower().replace("’", "'")))
-        back |= bool(rows and little & _DENIED and little <= _BARE)
-        why = _HANGS if _DEPENDS.match(first) else ""
-        if _TURNS.search(sentence):
-            why = _CHANGED_MIND
-        whole = why or back or _ASKS.match(first) and not _LEADS.match(start)
-        piece_no = 0
-        for piece, unsure in [(sentence, why)] if whole else _pieces(sentence):
-            c = _bare_start(piece)
-            if _NOTHING.match(c):
-                continue
-            got = [{"text": plain(c), "do": None}] if whole and not why else row(c, unsure)
-            if "?" in stop and not _FOR_SURE.search(start):  # a line or a title may be a question itself
-                got = [w if w["do"] in (None, "open", "end", "edge", "title") else {"text": w["text"], "do": None, "why": _A_QUESTION} for w in got]  # fmt: skip
-            for w in got if rows and piece_no else []:
-                w["joined"] = True  # "it" in this one is what the piece before names
-            piece_no += 1
-            rows += got
-    if back:
-        return [{"text": w["text"], "do": None, "why": _CHANGED_MIND} for w in rows]
+        if rows and _takes_back(start):
+            start = _WELL.sub("", start)
+            rest = _BACK_LEAD.sub("", start)
+            named_ = re.match(r"not\s+(?:the|my|our|his|her|their|parts?|\ue000)\b", start, re.I)  # "not the city": what stays
+            rows = _corrected(rows, plain(start), sentence_of(rest, stop) if named_ or rest and rest != start else [], no)
+        else:
+            rows += [w | {"sentence": no} for w in sentence_of(sentence, stop)]
     goals = [w for w in rows if w["do"] == "length" and "seconds" in w]
     if len(goals) == 1:  # "it is too long, make it 2 minutes": the second says how much
         vague = [w for w in rows if w["do"] == "length" and re.search(r"\btoo (?:long|short)$", w["text"], re.I)]
         rows = [w for w in rows if w not in vague]
     return _limits(rows)
+
+
+# ---------------------------------------------------------------------------------------------- taking something back
+_CORRECTED = "you corrected it yourself"
+_ONCE = {"length", "open", "end", "title", "music", "camera", "order"}  # of these a video has one: the later one counts
+_BACK_LEAD = re.compile(
+    r"^(?:(?:oh|hm+|sorry|wait|nope|actually|on reflection|on second thoughts?|hang on|hold on|scratch that|scrap that|never ?mind|forget (?:it|that|this)|"
+    r"(?:cancel|undo) (?:it|that|this)|i mean|(?:or|even) (?:maybe|rather|better)|better|no(?=\s*,|\s+(?:wait|keep|leave|do|the|my|our|his|her|their)\b))\b[\s,.:]*)+",
+    re.I,
+)
+_SOFTLY = re.compile(
+    r"^(?:actually|on reflection|on second thoughts?|hm+)\b(?![\s,]+(?:no|wait)\b)", re.I
+)  # it may bring one thing more
+_ALL_OF_IT = re.compile(r"^(?:stop|cancel|never ?mind|forget it|hold on|hang on|(?:oh |actually |so )*(?:no|nope|wait)|.*\b(?:joke|kidding|joking))$", re.I)  # fmt: skip
+_POINTS = re.compile(r"(?:it|that|this|them|they|those|these|both|him|her|he|she)(?: one)?", re.I)
+
+
+_WELL = re.compile(
+    r"^(?:(?:oh|ah|um+|uh|hm+|ok(?:ay)?|well|but|and|so)\b[\s,.…]+)+(?=(?:actually|no|never|wait|sorry|on|scratch|forget|stop|cancel|hang|hold)\b)",
+    re.I,
+)
+
+
+def _takes_back(start: str) -> bool:
+    start = _WELL.sub("", start)
+    little = set(re.findall(r"[\w']+", _bare_start(start).lower().replace("’", "'")))
+    return bool(
+        _TAKEN_BACK.match(start)
+        or re.match(r"(?:actually|on second thoughts?)\b", start, re.I)
+        or little & _DENIED
+        and little <= _BARE
+    )
+
+
+def _corrected(rows: list[dict], said: str, got: list[dict], no: int) -> list[dict]:
+    """The wishes before a sentence that takes something back, and what it brings (``got``) in their place. Without a word
+    of its own it takes back the sentence before it; "stop" and "never mind" all of the request so far."""
+    new = [w | {"sentence": no} for w in got]
+    some = got
+    got = [w for w in got if w["do"] or "why" in w or {k for k, _ in w["sense"]} != {"remark"}]  # without its reason
+    if some and not got and not _ALL_OF_IT.match(re.split(r"[,.]", said)[0]):
+        return [*rows, *new]  # "sorry, they are boring" takes nothing back
+    wished = [w["sentence"] for w in rows if w["do"] or {"stay", "need", "praise"} & {k for k, _ in w.get("sense", [])}]
+    last = {wished[-1]} if wished else set()
+
+    def without(gone: Callable[[dict], bool], why: str) -> list[dict]:
+        return [{"text": w["text"], "do": None, "why": why, "sentence": w["sentence"], "back": True} if gone(w) else w for w in rows]  # fmt: skip
+
+    more = re.search(r"\b(?:too|also|as well)\b", said, re.I)
+    if got and all(w["do"] and not _POINTS.fullmatch(w.get("what", "")) for w in got):
+        kinds = {w["do"] for w in got}
+        if kinds <= {"keep", "bring_back"}:  # "no, keep the city": that one stays, the rest counts
+            return [*rows, *(w | {"back": True} for w in new)]
+        if kinds <= _ONCE and any(w["do"] in kinds for w in rows):
+            return [*without(lambda w: w["do"] in kinds, _CORRECTED), *new]
+        if _SOFTLY.match(said) and (more or not any(w["do"] in kinds for w in rows)):
+            return [*rows, *new]
+        if not _SOFTLY.match(said):
+            return [*without(lambda w: w["sentence"] in last, _CORRECTED), *new]
+    if {k for w in got for k, _ in w.get("sense", [])} in ({"stay"}, {"need"}) and not any(re.search(rf"\b{_POINTS.pattern}\b", w["text"], re.I) for w in got):  # fmt: skip
+        return [*rows, *(w | {"back": True} for w in new)]
+    if some and re.match(r"actually\b", said, re.I) and all(w["do"] is None and "why" not in w and {k for k, _ in w["sense"]} <= {"", "remark"} for w in some):  # fmt: skip
+        return [*rows, *new]  # "actually the harbour is a mess"
+    every = _ALL_OF_IT.match(said) or some and not got  # "never mind, it is charming"
+    out = without(lambda w: bool(every) or w["sentence"] in last, _CHANGED_MIND)
+    return (
+        out
+        if re.fullmatch(r"(?:no|yes|ok)", said, re.I)
+        else [*out, {"text": said, "do": None, "why": _CHANGED_MIND, "sentence": no}]
+    )
 
 
 _TURNS = re.compile(
@@ -779,13 +953,24 @@ _FOR_SURE = re.compile(r"^(?:please|(?:can|could|would|will) (?:you|we))\b|\b(?:
 _LEADS = re.compile(r"^(?:can|could|would|will) (?:you|we)\b", re.I)
 
 
+_ORDINAL = rf"(?:\d{{1,3}}(?:st|nd|rd|th)|(?:{'|'.join(sorted(PLACES, key=len, reverse=True))}))"
+_ORDINALS = re.compile(
+    rf"(?=.*\bparts?\b)(?:the\s+)?{_ORDINAL}(?:\s+part)?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*[-–]\s*|\s+to\s+)(?:the\s+)?{_ORDINAL}(?:\s+part)?)+(?:\s*parts?)?",
+    re.I,
+)
+
+
 def part_numbers(what: str) -> list[int] | None:
     """ "part 5", "parts 3 to 5", "parts two and four" as numbers; None when it names no part by its number."""
-    m = re.fullmatch(r"(?:the )?parts?\s+(?:numbers?\s+)?(.+)", what.strip(), re.I)
+    if _ORDINALS.fullmatch(what.strip()):  # "the 5th and 6th parts"
+        what = "parts " + re.sub(rf"\b{_ORDINAL}\b", lambda x: str(PLACES.get(x[0].lower()) or int(x[0][:-2])), re.sub(r"\b(?:the|parts?)\b", "", what, flags=re.I), flags=re.I)  # fmt: skip
+        what = re.sub(r"\s*(?:-|–|\bto\b)\s*", " to ", " ".join(what.split()))
+    what = re.sub(r"^(?:(?:numbers?|nos?\.?|nr\.?)\s+|#\s*)(?=\d)", "part ", what.strip(), flags=re.I)
+    m = re.fullmatch(r"(?:the )?parts?\s+(?:numbers?\s+)?(.+)", what, re.I)
     if not m:
         return None
     out: list[int] = []
-    for piece in _LIST.split(re.sub(r"\bparts?\s+", "", m[1], flags=re.I)):
+    for piece in _LIST.split(re.sub(r"\b(?:parts?|numbers?)\s+", "", m[1], flags=re.I)):
         span = re.fullmatch(rf"#?({_COUNT})(?:\s*(?:-|–|\bto\b|\bthrough\b|\buntil\b)\s*#?({_COUNT}))?", piece.strip(), re.I)
         ends = [number(x) for x in span.groups() if x] if span else []
         if not ends or any(n is None or n != int(n) for n in ends):
@@ -805,6 +990,7 @@ _CHAIN = re.compile(
     rf"(?<![\w:.,%]){_ONE_OF}(?:(?:{_AND_SO}|{_UP_TO})(?:the\s+)?(?:parts?\s+)?{_ONE_OF})*(?![\w%:]|[.,]\d)", re.I
 )
 _OF_PARTS = re.compile(r"(?:\bparts?|\bnumbers?|\bno\.?|#|\bbetween)\W*$", re.I)
+_WANTED = re.compile(r"\b(?:need|want|keep|love|like)\s*$", re.I)  # "I need 11 and 12"
 _DOES_SO = re.compile(
     r"\s+(?:is|are|was|were|has|have|must|should|needs?|can|cannot|may not|stays?|matters?|means?|ones?|parts?\s+(?:is|are|must|should|needs?|matter))\b",
     re.I,
@@ -821,6 +1007,7 @@ def numbers_named(text: str, most: int) -> tuple[set[int], bool]:
     for m in _CHAIN.finditer(text):
         head, tail = text[: m.start()], text[m.end() :]
         near = _OF_PARTS.search(head) or m[0].startswith("#")
+        near = near or m[0][:1].isdigit() and _WANTED.search(head) and re.match(r"\s*(?:$|[.,;!]|(?:in|too|for|because)\b)", tail)
         if not near and (not _DOES_SO.match(tail) or m[0].lower() in ("one", "two")):
             continue
         found = [
