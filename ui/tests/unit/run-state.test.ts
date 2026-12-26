@@ -147,6 +147,19 @@ describe('run summaries', () => {
     expect(summarize(baseInput(waits('gate_failed', 'The plan failed', 'x'))).kind).toBe('failed');
   });
 
+  it('names the step that failed in an old log, where the hold beside it was written as an error too', () => {
+    // versions before this one said a hold as an error of the step; the render comes before the thumbnails in every run
+    const old = (hold: Record<string, unknown>) => {
+      seq = 0;
+      return fold([start(['render', 'thumbnails'], {}), begin('render'), event('error', 'render', { fix: '', ...hold }), begin('thumbnails'), event('error', 'thumbnails', { kind: 'stage_failed', title: 'Rushes could not create the thumbnails', message: 'no picture could be made', fix: '' }), end(false, 'thumbnails')]);
+    };
+    for (const hold of [{ kind: 'gate_failed', message: 'review.signoff is on and the final render needs cut signed' }, { kind: 'gate_failed', title: 'The storyboard comes first', message: 'x' }]) {
+      const got = summarize(baseInput(old(hold)));
+      expect(got).toMatchObject({ kind: 'failed', needsYou: null, headline: 'Rushes could not create the thumbnails' });
+      expect(got.failure?.technical.stage).toBe('thumbnails');
+    }
+  });
+
   it('claims nothing before the server has said how the project stands', () => {
     expect(summarize({ ...baseInput(emptyRun()), heard: false })).toMatchObject({ kind: 'loading', headline: 'Loading the project', pill: { label: 'Loading' } });
     expect(summarize({ ...baseInput(emptyRun()), heard: true }).headline).toBe('Not started');
