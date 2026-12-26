@@ -85,22 +85,24 @@ class Video:
         else:
             feedback.save(self.take, self.run, doc, self.profile)
 
+    def hidden(self) -> set[str]:
+        """The captions that the edit leaves out."""
+        out = {c["t"] for c in self.edits().get("captions") or [] if c.get("hide")}
+        return {c["id"] for c in self.pack["captions"] if c["src"] in out}
+
     def apply(self) -> dict:
-        """The captions leave the file by hand: what an undone caption does there is not what is tested here."""
-        got = feedback.apply_to_run(self.ctx, self.profile)
-        if any(e["id"] in self.captions for e in self.file()):
-            self.write([e for e in self.file() if e["id"] not in self.captions], by_hand=True)
-        return got
+        return feedback.apply_to_run(self.ctx, self.profile)
 
     def merged(self, *entries: dict) -> list[dict]:
         ids = {e["id"] for e in entries}
         return [*(e for e in self.file() if e["id"] not in ids), *entries]
 
     def studio(self, *entries: dict) -> dict:
-        """Apply in Review: saved, applied, and what was applied leaves the file, as the studio leaves it."""
+        """Apply in Review: saved, applied, and what was applied leaves the file, as the studio leaves it: the reject of a
+        caption stays on its list."""
         self.write(self.merged(*entries))
         got = self.apply()
-        done = {a["id"] for a in got["applied"] + got["already"]}
+        done = {a["id"] for a in got["applied"] + got["already"]} - set(self.captions)
         self.write([e for e in self.file() if e["id"] not in done])
         return got
 
@@ -277,6 +279,65 @@ def test_another_profile_does_not_apply_it_once_more(video) -> None:
     assert after(v) == SHORT
     v.studio(v.answer("cut", NONE))
     assert v.looks()["cut"] == NONE
+
+
+def _profiles(v: Video) -> dict[str, tuple[Path, Ctx]]:
+    runs = {name: v.take / "_rushes" / name for name in ("one", "two")}
+    return {name: (run, Ctx(v.take, run, v.profile)) for name, run in runs.items()}
+
+
+@pytest.mark.parametrize("back", ["one", "two"])
+def test_taken_out_and_put_back_by_hand_with_two_profiles(video, back: str) -> None:
+    """Applied in the first profile, taken out while the second one applies, and put back: a new answer in either."""
+    v, at = video, _profiles(video)
+    v.run, v.ctx = at["one"]
+    v.render()
+    v.write([v.answer("cut", NONE)], by_hand=True)
+    v.apply()
+    v.by_hand("cut", SHORT)
+    v.run, v.ctx = at["two"]
+    v.render()
+    v.write([], by_hand=True)
+    v.apply()
+    v.write([v.answer("cut", NONE)], by_hand=True)
+    v.run, v.ctx = at[back]
+    v.apply()
+    assert v.looks()["cut"] == NONE
+    v.by_hand("cut", SHORT)
+    for v.run, v.ctx in at.values():  # and once only
+        v.apply()
+        assert v.looks()["cut"] == SHORT
+
+
+DAMAGED = [
+    b"\xff\xfe{",
+    b"[]",
+    b"{",
+    b'{"applied": [3]}',
+    b'{"applied": 3}',
+    b'{"schema": "rushes.feedback_log/9", "applied": []}',
+]
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_damaged_log_of_another_profile_stops_nothing(video, damage: bytes) -> None:
+    v = video
+    v.run, v.ctx = _profiles(v)["one"]
+    v.render()
+    other = v.take / "_rushes" / "two" / feedback.LOG_FILE
+    other.parent.mkdir(parents=True)
+    other.write_bytes(damage)
+    v.studio(v.answer("cut", NONE))
+    assert v.looks()["cut"] == NONE and other.read_bytes() == damage
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_damaged_log_of_its_own_says_so(video, damage: bytes) -> None:
+    v = video
+    v.write([v.answer("cut", NONE)])
+    (v.run / feedback.LOG_FILE).write_bytes(damage)
+    with pytest.raises(feedback.RushesError):
+        v.apply()
 
 
 def test_a_save_while_an_apply_reads_gives_nothing_anew(video, monkeypatch) -> None:
@@ -510,6 +571,7 @@ def play(v: Video, rng: random.Random) -> list[str]:
         if way not in ("chat", "unchat"):
             chats = []  # a message is taken back only while nothing came after it
         assert v.looks() == {k: x for k, x in p.now.items() if k in IDS}, "\n".join(told)
+        assert v.hidden() == {k for k in p.now if k in v.captions}, "\n".join(told)
     return told
 
 

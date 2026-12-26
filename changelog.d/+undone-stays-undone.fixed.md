@@ -1,0 +1,1 @@
+What you undo stays undone. Before, a caption, a chapter title, a clip, a dragged edge or any other change that you undid could come back at the next Apply. An answer now counts once, when you give it: give it again and it counts again.

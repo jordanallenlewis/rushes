@@ -181,7 +181,12 @@ def test_drag_out_back_out_reapplies():
     first = fb.apply(p, doc, {})
     assert fb.apply(p, doc, first["edits"], log={"applied": first["applied"]})["already"]
     expanded = _pack((0, 1, 2, 3))
-    back = fb.apply(expanded, _doc({"id": expanded["cuts"][0]["id"], "action": "change", "edges": {"src0": 4}}), first["edits"])
+    log = {"applied": first["applied"]}
+    drag_in = _doc({"id": expanded["cuts"][0]["id"], "action": "change", "edges": {"src0": 4}})
+    fb.mark_left(log, drag_in)  # as Apply does: this file does not hold the first drag any more
+    back = fb.apply(expanded, drag_in, first["edits"], log=log)
     assert 1 not in back["edits"].get("keep", [])
-    again = fb.apply(p, doc, back["edits"], log={"applied": first["applied"] + back["applied"]})
+    log["applied"] += back["applied"]
+    assert fb.apply(expanded, drag_in, back["edits"], log=log)["already"]
+    again = fb.apply(p, doc, back["edits"], log=log)
     assert again["applied"] and 1 in again["edits"]["keep"]

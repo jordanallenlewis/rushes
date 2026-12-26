@@ -14,7 +14,7 @@
     },
     "given": {
       "type": "object",
-      "description": "per answer about a transition, by its hash: a name of the moment it was last put into the file or taken out of it, so an answer given again is known from one that only still stands there",
+      "description": "per answer, by its hash: a name of the moment it was last put into the file or taken out of it, so an answer given again is known from one that only still stands there",
       "additionalProperties": {"type": "string"}
     }
   },

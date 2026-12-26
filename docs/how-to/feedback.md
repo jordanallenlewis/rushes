@@ -231,11 +231,12 @@ the mark. The marked notes show again on the frame they were drawn on.
   decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
   too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
   studio drops what was applied from its proposed edits and from `feedback.json`.
-- **An answer about a transition counts once, when it is given.** One that was applied and still stands in the file
-  never overturns a newer choice, whether you made that in Review, in the chat, with undo, by going back to a version or
-  by hand in `edits.json`. To ask for the same again, give it again in Review or in the chat. In a file you
-  write yourself, take the entry out, save or apply, and put it back; only then is it a new answer. After **Apply**, the studio takes the reject of a transition out of
-  the file too.
+- **An answer counts once, when it is given.** One that was applied and still stands in the file never overturns a newer
+  choice, whether you made that in Review, in the chat, with undo, by going back to a version or by hand in `edits.json`.
+  What you undid stays undone, for every kind of decision, also when a page saved the file again or another profile
+  applies it. To ask for the same again, give it again in Review or in the chat. In a file you write yourself, take the
+  entry out, save or apply, and put it back; only then is it a new answer. A `note` on an entry, or 1 for 1.0, does not
+  make it another answer.
 - **A note keeps its answer.** A note about
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
   answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.

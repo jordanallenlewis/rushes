@@ -376,13 +376,16 @@ def needs(entries: dict, changes: list[dict], sentences: list[dict] | None = Non
 def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]], by: str, sentences: list[dict]) -> list[dict]:
     """The rows that turn the document ``before`` into ``after``: one for each decision that changed something, in
     order, and one more for the rest. ``decided``: (its changes as ``feedback.apply`` reports them, what it is called,
-    who made it). Decisions that changed the same entry are one row."""
+    who made it). Decisions that changed the same entry are one row, and so are those that wrote the list of chapters for
+    the first time: half a list would take the other chapters out of the video."""
     was, now_ = edit_log._entries(before), edit_log._entries(after)
     left = {c["entry"]: c for c in edit_log._file_changes(was, now_)}
+    listed = [k for k in left if k.startswith("chapters/")] if not any(k.startswith("chapters/") for k in was) else []
     groups: list[tuple[list[str], list[str], str]] = []  # (entries, names, who)
     owner: dict[str, int] = {}
     for changes, say, who in decided:
         keys = [k for c in changes for k in _entry_keys(c) if k in left]
+        keys += listed if any(c["path"] == "chapters" for c in changes) else []
         if not keys:
             continue
         home = next((owner[k] for k in keys if k in owner), None)

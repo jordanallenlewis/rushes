@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.feedback_log/1",
   "title": "Applied-feedback log (<run>/feedback_log.json)",
-  "description": "Which feedback entries rushes feedback apply has applied (or recorded as approved), at which rev of the decision, with the edits they made. An entry in the log is not applied again (one about a transition: until it is given again); delete the file to apply everything again.",
+  "description": "Which feedback entries rushes feedback apply has applied (or recorded as approved), at which rev of the decision, with the edits they made. An entry in the log is not applied again (until it is given again); delete the file to apply everything again.",
   "type": "object",
   "required": [
     "schema",
@@ -27,7 +27,7 @@
         "properties": {
           "entry": {
             "type": "string",
-            "description": "hash of the canonical feedback entry"
+            "description": "hash of what the feedback entry asks for (without its note and key)"
           },
           "id": {
             "type": "string"
@@ -92,7 +92,7 @@
           },
           "edit": {
             "type": "string",
-            "description": "the operation of edit-log.ndjson that holds what it changed; once that is undone the entry can be applied again (one about a transition only when it is given again)"
+            "description": "the operation of edit-log.ndjson that holds what it changed; what was undone is applied again only when the entry is given again"
           },
           "at": {
             "type": "string"

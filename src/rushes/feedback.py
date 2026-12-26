@@ -54,10 +54,12 @@ belongs to the edit it was written on: a note whose time found no single target 
 (``unresolved``) and is not looked up again on the recut video, where ``t`` shows something else. ``apply`` is
 pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.json`` (``rushes.feedback_log/1``).
 
-An answer about a transition counts once, when it is given: one that was applied and only still stands in the file never
-overturns a newer choice (Review, chat, undo, a version, a hand edit). It is given again when it left the file and came
-back: ``left`` in the log for a file written by hand, ``given`` in ``feedback_by.json`` for one written by ``save``.
-Test: tests/test_answers_once.py::test_the_edit_is_what_the_person_last_chose
+An answer (a decision, a note, a value in ``profile``) counts once, when it is given: one that was applied and only still
+stands in the file never overturns a newer choice (Review, chat, undo, a version, a hand edit). It is given again when it
+left the file and came back: ``left`` in the log for a file written by hand, ``given`` in ``feedback_by.json`` for one
+written by ``save``. Which answer it is goes by what it asks for, not by how a page writes it (``entry_fp``).
+Tests: tests/test_undone_stays.py::test_what_was_undone_never_comes_back,
+tests/test_answers_once.py::test_the_edit_is_what_the_person_last_chose
 
 Who made an entry (``rushes.origin``) is kept beside the feedback file (``feedback_by.json``), per entry, written by
 ``save`` only; an entry already there keeps its author, whoever saves the file again. ``apply`` copies it
@@ -93,7 +95,6 @@ SETS = (
 )  # edits.json lists whose items are put in and taken out one by one
 FILE = "feedback.json"
 BY_FILE = "feedback_by.json"  # beside it: who made each entry
-JOIN_KEYS = "transitions."  # the per-take values that say how a transition looks
 LOG_FILE = "feedback_log.json"
 SECTION = {"cut": "cuts", "removed": "removed", "chapter": "chapters", "caption": "captions", "graphic": "graphics"}
 SECTION["overlay"] = "overlays"
@@ -187,15 +188,18 @@ def load(take: Path) -> dict:
 
 
 def entry_fp(entry: dict) -> str:
-    """The applied-log key of one feedback entry: a hash of its canonical JSON (the same entry, the same key). An answer
-    about a transition goes by what it asks for: a page that saves it again may add a note, or write 1.0 as 1."""
-    if _section(str(entry.get("id"))) == "transitions":
-        entry = _floats({k: entry[k] for k in ("id", "rev", "action", "style", "duration_s") if k in entry})
-    return digest(entry)[:16]
+    """The applied-log key of one feedback entry: a hash of what it asks for. A page that saves the entry again may add a
+    note, leave out the ``key``, or write 1.0 as 1: it is the same answer."""
+    return digest(_floats({k: v for k, v in entry.items() if k not in ("note", "key")}))[:16]
 
 
-def _floats(d: dict) -> dict:
-    return {k: float(v) if isinstance(v, int) and not isinstance(v, bool) else v for k, v in d.items()}
+def _floats(x: Any) -> Any:
+    """``x`` with every whole number as a float, at any depth."""
+    if isinstance(x, dict):
+        return {k: _floats(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_floats(v) for v in x]
+    return float(x) if isinstance(x, int) and not isinstance(x, bool) else x
 
 
 def note_fp(note: dict) -> str:
@@ -205,8 +209,24 @@ def note_fp(note: dict) -> str:
 
 def setting_fp(key: str, value: object) -> str:
     """The author key of a per-take profile value (the same value of the same key, the same author)."""
-    value = _floats(value) if key.startswith(JOIN_KEYS) and isinstance(value, dict) else value
-    return f"profile.{key}:" + digest(value)[:16]
+    return f"profile.{key}:" + digest(_floats(value))[:16]
+
+
+def _old_names(*docs: dict) -> dict[str, str]:
+    """The keys the entries of these files had before a key went by what is asked for alone, each with its key now: a
+    log or a list of authors from before still knows them."""
+    was = {digest(d)[:16]: entry_fp(d) for doc in docs for d in doc.get("decisions") or []}
+    values = [(k, v) for doc in docs for k, v in (doc.get("profile") or {}).items()]
+    was |= {f"profile.{k}:" + digest(v)[:16]: setting_fp(k, v) for k, v in values}
+    return {old: new for old, new in was.items() if old != new}
+
+
+def _renamed(log: dict, *docs: dict) -> dict:
+    """``log`` with the entries of ``docs`` under the keys they have now."""
+    names = _old_names(*docs)
+    for r in [*(log.get("applied") or []), *(log.get("undone") or [])]:
+        r["entry"] = names.get(r["entry"], r["entry"])
+    return log
 
 
 def _entry_keys(doc: dict) -> set[str]:
@@ -226,18 +246,18 @@ def _authors(doc: dict, old: dict, known: dict[str, str]) -> dict[str, str]:
     now."""
     from . import origin  # noqa: PLC0415
 
-    had, now_by = _entry_keys(old), origin.who()
+    had, now_by, before = _entry_keys(old), origin.who(), {new: was for was, new in _old_names(old).items()}
+    known = {**{k: known[was] for k, was in before.items() if was in known}, **known}
     return {k: by for k in sorted(_entry_keys(doc)) if (by := known.get(k) if k in had else now_by)}
 
 
-def _join_answers(doc: dict) -> set[str]:
-    """The keys of what a feedback file says about transitions: the decisions, and the values in its ``profile``."""
-    out = {entry_fp(d) for d in doc.get("decisions") or [] if _section(str(d["id"])) == "transitions"}
-    return out | {setting_fp(k, v) for k, v in (doc.get("profile") or {}).items() if k.startswith(JOIN_KEYS)}
+def _answers(doc: dict) -> set[str]:
+    """The keys of what a feedback file asks for. Keeping something as it is asks for nothing."""
+    return _entry_keys({**doc, "decisions": [d for d in doc.get("decisions") or [] if d["action"] != "approve"]})
 
 
 def _tokens(take: Path) -> dict[str, str]:
-    """Per answer about a transition, a name of the moment ``save`` last put it into the take's feedback file or took it
+    """Per answer, a name of the moment ``save`` last put it into the take's feedback file or took it
     out: an answer that is there with another name than it was applied under was given again."""
     p = Path(take) / BY_FILE
     return (read_artifact(p, "feedback_by").get("given") or {}) if p.is_file() else {}
@@ -842,38 +862,42 @@ def _near(pack: dict, t: float) -> list[str]:
     return out
 
 
-def mark_left(log: dict, *docs: dict) -> bool:
-    """Mark the applied entries and notes none of the feedback files ``docs`` holds any more (``left``): one that is in a
-    later file was asked for again. Returns whether a mark is new."""
-    here = {entry_fp(d) for doc in docs for d in doc.get("decisions") or []}
-    here |= {note_fp(n) for doc in docs for n in doc.get("notes") or []}
-    new = [r for r in log.get("applied") or [] if r["entry"] not in here and not r.get("left")]
-    for r in new:
+def _read_log(p: Path) -> dict:
+    """The applied-log at ``p``; nothing applied yet when there is none. A damaged one says so."""
+    if not p.is_file():
+        return {"applied": []}
+    try:
+        log = read_artifact(p, "feedback_log")
+    except UnicodeDecodeError:
+        log = None
+    rows = log.get("applied") if isinstance(log, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        fix = f"delete it: {p}. Then everything that feedback.json holds is applied once more"
+        raise RushesError("internal", f"{p.name} is damaged: Rushes cannot tell what was applied", fix=fix, file=str(p))
+    return log
+
+
+def mark_left(log: dict, *docs: dict) -> set[str]:
+    """Mark what was applied and none of the feedback files ``docs`` holds any more (``left``): an entry, a note or a value
+    that is in a later file was asked for again. Returns the keys of what was marked."""
+    here = {k for doc in docs for k in _entry_keys(doc)}
+    new = [(k, r) for k, r in _rows(log) if k not in here and not r.get("left")]
+    for _, r in new:
         r["left"] = True
-    return bool(new)
+    return {k for k, _ in new}
 
 
-def _mark_values_left(log: dict, *docs: dict) -> bool:
-    """``mark_left`` for the values of transitions in the files' ``profile``."""
-    here = {setting_fp(k, v) for doc in docs for k, v in (doc.get("profile") or {}).items()}
-    rows = [r for r in log.get("settings") or [] if r["key"].startswith(JOIN_KEYS) and r["source"] == "profile"]
-    new = [r for r in rows if setting_fp(r["key"], r["value"]) not in here and not r.get("left")]
-    for r in new:
-        r["left"] = True
-    return bool(new)
-
-
-def _last_rows(log: dict) -> dict[str, dict]:
-    """The newest row of each entry, and of each value that a feedback file set."""
-    last = {r["entry"]: r for r in log.get("applied") or []}
-    return last | {setting_fp(r["key"], r["value"]): r for r in log.get("settings") or [] if r["source"] == "profile"}
+def _rows(log: dict) -> list[tuple[str, dict]]:
+    """The rows of the log that a feedback file can hold, oldest first, each with its key."""
+    values = [r for r in log.get("settings") or [] if r["source"] == "profile"]
+    return [(r["entry"], r) for r in log.get("applied") or []] + [(setting_fp(r["key"], r["value"]), r) for r in values]
 
 
 def _mark_given(log: dict, doc: dict, file: dict, tokens: dict[str, str]) -> None:
     """Mark (``left``) what ``doc`` asks for anew though the log has it: it was put into the take's feedback file again
     since it was applied (another token), or it is not in that file at all (a suggestion, an answer not saved yet)."""
-    asks, saved = _join_answers(doc), _join_answers(file)
-    last = _last_rows(log)
+    asks, saved = _answers(doc), _answers(file)
+    last = dict(_rows(log))
     for key in asks & last.keys():
         if key not in saved or tokens.get(key, last[key].get("given")) != last[key].get("given"):
             last[key]["left"] = True
@@ -894,36 +918,36 @@ def tokens_back(take: Path, before: dict[str, str], after: dict[str, str]) -> No
             write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": authors(take), "given": dict(sorted(tokens.items()))})
 
 
-def _applied_elsewhere(take: Path, run: Path, log: dict, tokens: dict[str, str]) -> dict[str, list[dict]]:
-    """The answers about transitions that another profile's run of this take has applied: the edit is the same one."""
-    own, out = _last_rows(log), {"applied": [], "settings": []}
+def _taken_out(take: Path, keys: set[str], tokens: dict[str, str]) -> None:
+    """An Apply found that these answers left the feedback file by hand since they were applied: every profile's log can
+    tell from then on, so one that comes back is a new answer in each. ``tokens``: as that Apply read them."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+
+    with _SAVING:
+        now, here = _tokens(take), _entry_keys(read_doc(take))
+        gone = {k for k in keys - here if now.get(k) == tokens.get(k)}
+        if gone:
+            given = dict(sorted({**now, **{k: uuid4().hex[:12] for k in gone}}.items()))
+            write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": authors(take), "given": given})
+
+
+def _applied_elsewhere(take: Path, run: Path, log: dict, tokens: dict[str, str], *docs: dict) -> dict[str, list[dict]]:
+    """The answers that another profile's run of this take has applied: the edit is the same one. A note that is for every
+    video goes into a profile, so each profile takes it once."""
+    own, out = dict(_rows(log)), {"applied": [], "settings": []}
+    always = {note_fp(n) for doc in docs for n in doc.get("notes") or [] if n.get("scope") == "always"}
     for p in sorted((take / "_rushes").glob(f"*/{LOG_FILE}")):
         if p.parent.resolve() == run.resolve():
             continue
         try:
-            rows = _last_rows(read_artifact(p, "feedback_log"))
-        except RushesError:
-            continue  # its own run says what is wrong with it
+            rows = dict(_rows(_renamed(_read_log(p), *docs)))
+        except (RushesError, OSError, ValueError, TypeError, KeyError):
+            continue  # damaged: its own run says what is wrong with it
         for key, r in rows.items():
-            about = r.get("section") == "transitions" or str(r.get("key")).startswith(JOIN_KEYS)
-            if about and not r.get("left") and (r.get("given") == tokens[key] if key in tokens else key not in own):
+            stands = r.get("given") == tokens[key] if key in tokens else key not in own
+            if stands and not r.get("left") and key not in always:
                 out["applied" if "entry" in r else "settings"].append(r)
     return out
-
-
-def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
-    """A done decision is not re-applied when this same file holds a decision applied after it (by the applied-log) on
-    the same edit path: the file itself records that it was undone on purpose (drag in, then back out)."""
-    order = {r["entry"]: n for n, r in enumerate((log or {}).get("applied") or [])}
-    if fp not in order:
-        return False
-    paths = {c["path"] for c in (log["applied"][order[fp]].get("changes") or [])}
-    for other in decisions:
-        ofp = entry_fp(other)
-        if ofp != fp and order.get(ofp, -1) > order[fp]:
-            if paths & {c["path"] for c in log["applied"][order[ofp]].get("changes") or []}:
-                return True
-    return False
 
 
 def copilot_items(report: dict) -> list[dict]:
@@ -1088,9 +1112,9 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
 
 
 def _value_stands(log: dict | None, key: str, value: object) -> bool:
-    """Whether a value of the feedback file for a transition was applied before and only still stands in the file."""
+    """Whether a value of the feedback file was applied before and only still stands in the file."""
     rows = [r for r in (log or {}).get("settings") or [] if r["source"] == "profile" and (r["key"], r["value"]) == (key, value)]
-    return key.startswith(JOIN_KEYS) and bool(rows) and not rows[-1].get("left")
+    return bool(rows) and not rows[-1].get("left")
 
 
 def apply(
@@ -1131,22 +1155,10 @@ def apply(
             )
         seen[i] = n
         fp = entry_fp(entry)
-        if fp in done and _section(i) == "transitions" and done[fp].get("left") and i in index:
+        if fp in done and done[fp].get("left") and i in index:
             del done[fp]  # given again: the newest answer, whatever the edit has now
-        elif fp in done and _section(i) == "transitions":
+        elif fp in done:
             continue  # it counted once; since then the edit may hold a newer choice
-        if fp in done:
-            # A reverse drag can have a different piece id after a recut. Check the actual set edits.
-            if not entry.keys() & {"edges", "words"} or i not in index or _superseded(fp, decisions, log):
-                continue
-            for change in done[fp].get("changes") or []:
-                current = set((edits or {}).get(change["path"]) or [])
-                items = set(change["value"])
-                if (change["op"] == "add" and not items <= current) or (change["op"] == "remove" and items & current):
-                    del done[fp]
-                    break
-            else:
-                continue
         errs = check_entry(entry, index, edits)
         if errs:
             unknown = i not in index
@@ -1240,13 +1252,13 @@ def apply(
                 prof[k] = v
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
                 remember(changes[-1:], setting_fp(k, v))
-            elif k.startswith(JOIN_KEYS):  # in place already, and asked for all the same: that counted too
+            else:  # in place already, and asked for all the same: that counted too
                 remember([{"path": f"profile.{k}", "value": v, "source": "profile"}], setting_fp(k, v))
         ed["profile"] = dict(sorted(prof.items()))
     note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
-        if fp in done:
+        if fp in done and not done[fp].get("left"):
             note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
@@ -1577,6 +1589,7 @@ def apply_to_run(
         by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
     else:
         by = authors(take)
+        by = {new: by[was] for was, new in _old_names(doc).items() if was in by} | by
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
@@ -1604,17 +1617,17 @@ def apply_to_run(
         pack = build()
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
-        log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
+        log = _read_log(lp)
         file = read_doc(take) if decisions is not None or direction is not None else copy.deepcopy(doc)
-        marked = mark_left(log, doc, file)  # a message is no file: what the take's own file holds stays there
-        marked = _mark_values_left(log, doc, file) or marked
-        # an entry whose edit was undone in the history may be applied again; its row stays where versions count it.
-        # Undoing is a newer choice than an answer about a transition: that one has to be given again
+        marked = mark_left(_renamed(log, doc, file), doc, file)  # a message is no file: what the take's own file holds stays
+        elsewhere = _applied_elsewhere(take, run, log, tokens, doc, file)
+        out = marked | ({k for k, _ in _rows(elsewhere)} - _entry_keys(doc) - _entry_keys(file))
+        # Undoing is a newer choice than an answer: that one has to be given again. A suggestion can be applied again;
+        # its row stays where versions count it
         undone = edit_history.undone(take)
         every = log.get("applied") or []
-        stays = None if copilot_action else "transitions"
-        log["applied"] = [r for r in every if r.get("edit") not in undone or r.get("section") == stays]
-        seen = {**log, **{k: [*(log.get(k) or []), *v] for k, v in _applied_elsewhere(take, run, log, tokens).items()}}
+        log["applied"] = [r for r in every if not copilot_action or r.get("edit") not in undone]
+        seen = {**log, **{k: [*(log.get(k) or []), *v] for k, v in elsewhere.items()}}
         _mark_given(seen, doc, file, tokens)
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
@@ -1624,9 +1637,11 @@ def apply_to_run(
             reserved = {d["id"] for d in read_doc(take).get("decisions", [])}
             index = _index(pack)
             doc["decisions"] = []
+            last = {r["id"]: r for r in every}  # what a person took back is not suggested into the edit again
+            refused = {r["id"] for r in log.get("undone") or []} | {k for k, r in last.items() if r.get("edit") in undone}
             for decision in decisions:
                 key = decision["id"]
-                if key in reserved or key not in index:
+                if key in reserved or key not in index or (key in refused and not copilot_action):
                     continue
                 section, item = index[key]
                 if item.get("stale") or set(item.get("sids", [])) & set(edits.get("keep", [])):
@@ -1714,10 +1729,8 @@ def apply_to_run(
             for n in res["notes"]
             if n["status"] == "applied"
         ]
-        saved = _join_answers(file)
-        for r in [
-            r for r in recs if r["section"] == "transitions"
-        ]:  # when it was given; a suggestion never was in the file, so one there later is a new answer
+        saved = _entry_keys(file)
+        for r in recs:  # when it was given; a suggestion never was in the file, so one there later is a new answer
             r |= {"left": True} if r["entry"] not in saved else {"given": tokens[r["entry"]]} if r["entry"] in tokens else {}
         for r in res["settings"]:
             r |= {"given": tokens[fp]} if (fp := setting_fp(r["key"], r["value"])) in tokens and r["source"] == "profile" else {}
@@ -1732,6 +1745,8 @@ def apply_to_run(
                 if changed:
                     edit_log.write(take, steps, held=True)  # the history first, then edits.json from it
                     build()  # the run's review.json follows the edits just written, so a second apply changes nothing
+                if out:
+                    _taken_out(take, out, tokens)
                 if recs or res["settings"] or res["unresolved"] or copilot_action == "undo" or redone or marked:
                     gone = [r for r in every if r.get("edit") in undone]
                     kept = [r for r in every if r in gone or r in log["applied"]]
@@ -1982,7 +1997,9 @@ def save(
     if pack is not None:
         index = _index(pack)
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
-        done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
+        log = _renamed(_read_log(lp), doc)
+        other = _applied_elsewhere(take, run, log, _tokens(take), doc)
+        done = {r["entry"] for r in [*(log.get("applied") or []), *other["applied"]]}
         ep = Path(take) / "edits.json"
         try:
             edits = read_artifact(ep, "edits") if ep.is_file() else None
@@ -1990,7 +2007,7 @@ def save(
             edits = None  # apply says what is wrong with it
         had = _entry_keys(read_doc(take)) - said
         for n, entry in enumerate(doc["decisions"]):
-            again = _section(str(entry["id"])) == "transitions" and entry_fp(entry) not in had and entry["id"] in index
+            again = entry_fp(entry) not in had and entry["id"] in index  # given again: checked as a new answer is
             if entry_fp(entry) in done and not again:
                 continue
             errs = check_entry(entry, index, edits)
@@ -2009,7 +2026,7 @@ def save(
         if since is not None and since != rev(take):
             raise Changed(where)
         old = read_doc(take)
-        was, now_in = _join_answers(old), _join_answers(doc)
+        was, now_in = _answers(old), _answers(doc)
         moved = (was ^ now_in) | (now_in & said)  # put in, taken out, or said again; the rest only still stands there
         moved |= (authors(take).keys() & _tokens(take).keys()) - was  # taken out by hand since the last save
         given = dict(sorted({**_tokens(take), **{k: uuid4().hex[:12] for k in moved}}.items()))
