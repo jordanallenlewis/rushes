@@ -1,5 +1,7 @@
 """rushes serve: run control (start, 409 when locked, cancel, pause / resume, rerun) and the events WebSocket."""
 
+import asyncio
+import io
 import json
 import os
 import select
@@ -10,6 +12,9 @@ import time
 import pytest
 
 pytest.importorskip("starlette")
+
+import anyio  # noqa: E402
+from starlette.testclient import WebSocketTestSession  # noqa: E402
 
 from rushes.cache import RunLock  # noqa: E402
 from rushes.serve.runs import Run  # noqa: E402
@@ -57,6 +62,41 @@ def root(tmp_path):
     (r / "take1").mkdir(parents=True)
     (r / "take1" / "take.mp4").write_bytes(b"\x00")
     return r
+
+
+@pytest.fixture(autouse=True)
+def _silence_fails_one_test(monkeypatch, tmp_path):
+    """The test client waits for a message for ever, which ends the whole test worker in the end. Here a socket that stays
+    silent fails its own test, and the failure shows the event files and where the server stands."""
+
+    def receive(ws):
+        async def one():
+            try:
+                with anyio.fail_after(60):
+                    return await ws._send_rx.receive()
+            except TimeoutError:
+                return None, _server_state(tmp_path)
+
+        got = ws.portal.call(one)
+        if isinstance(got, tuple):
+            pytest.fail(f"no message on {ws.scope['path']} within 60 s\n{got[1]}")
+        return got
+
+    monkeypatch.setattr(WebSocketTestSession, "receive", receive)
+
+
+def _server_state(folder) -> str:
+    said = io.StringIO()
+    for f in folder.rglob("events.ndjson"):
+        said.write(f"{f}: {f.read_bytes()[-2000:]!r}\n")
+    for task in asyncio.all_tasks() - {asyncio.current_task()}:
+        task.print_stack(file=said)
+    return said.getvalue()
+
+
+def _ended(run) -> bool:
+    assert run.done.wait(60), f"the run did not end: {run.view()}"
+    return True
 
 
 def _wait(c, run_id, pred, secs=20.0):
@@ -514,11 +554,11 @@ def test_pruned_run_view_is_safe(root, fake, monkeypatch):
     fake(c)
     runs = c.app.state.runs
     first = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", ["run"])
-    assert first.done.wait(10)
+    assert _ended(first)
     second = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", ["run"])
     assert runs.get(first.run_id) is None and first.log.closed
     assert isinstance(first.view()["stderr_tail"], str)
-    assert second.done.wait(10)
+    assert _ended(second)
 
 
 def test_ws_refused_without_a_run_folder_and_capped_globally(root, monkeypatch):
