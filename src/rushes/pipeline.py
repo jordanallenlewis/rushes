@@ -1155,7 +1155,8 @@ def _render_follows(ctx: Ctx, made: bool) -> None:
         says: str | None = ""  # nobody was asked, and nothing was approved
     else:
         asked = _asked_the_same(ctx)
-        if asked is not True and not made:
+        put_back = "instead_of" in (load_state(ctx)["stages"].get("render") or {})  # the file is not the one of this record
+        if not made and (asked is not True or put_back):
             return
         says = rev if asked else "" if asked is False else None
     with STATE_LOCK:

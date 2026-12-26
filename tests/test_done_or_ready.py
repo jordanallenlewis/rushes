@@ -95,8 +95,12 @@ class World:
         elif event == "sign":
             for group in signoff.ORDER:
                 assert main(["signoff", group, str(self.run.take), "--profile", PROF, "--json"]) == 0
-        elif event == "a run that is killed":  # nobody holds the folder any more, and the step still says that it runs
-            pipeline.mark(ctx_of(self.run), "qa", "running")
+        elif event in (
+            "a run that is killed",
+            "a render that is killed",
+            "a cut that is killed",
+        ):  # nobody holds the folder any more, and the step still says that it runs
+            pipeline.mark(ctx_of(self.run), {"cut": "cut", "render": "render"}.get(event.split()[1], "qa"), "running")
         elif event in ("fail check", "a run whose check fails"):
 
             def check(ctx):

@@ -351,7 +351,8 @@ def _say_whose(run: Path, board: str | None) -> None:
         return
     try:
         approved = approve.load(run)
-        render["instead_of"] = approve.said_rev(approved) if approved else ""
+        # with its time: the same storyboard approved once more is a new wish
+        render["instead_of"] = f"{approve.said_rev(approved)} {approved.get('at') or ''}" if approved else ""
     except (RushesError, OSError, ValueError, KeyError, TypeError):
         render["instead_of"] = ""
     render.pop("board", None)

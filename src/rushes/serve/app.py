@@ -36,8 +36,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from .. import agent_rights, project_desk, projects
 from .. import hidden as hidden_mod
+from .. import project_desk, projects
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
@@ -3371,14 +3371,16 @@ def _standing(od: Path, *, working: bool = False) -> dict:
         return {"status": "none"}
     what, over = project_desk.hold(stages, od)
     failed = project_desk.failed_steps(stages)
-    if (failed or what == "signoff") and agent_rights.put_back_steps(od) is not None:
-        failed, what, stages = [], None if what == "signoff" else what, {}
+    if (failed or what == "signoff") and (back := project_desk.went_back(od)):
+        failed = [n for n in failed if str(stages[n].get("at") or "") >= back]
+        what = None if what == "signoff" else what
+        stages = {n: s for n, s in stages.items() if n in failed or s.get("status") == "running"}
     if what and not over:
         return {"status": "waiting", "waits_for": what}
     ready = {"ready": what} if what else {}
     killed = not working and any(s.get("status") == "running" for s in stages.values())
     if killed and (not failed or failed == ["qa"]):  # a check of the video before it says nothing about what was stopped
-        return {"status": "failed", "interrupted": True} | ready
+        return {"status": "failed", "interrupted": True}  # that it stopped is the news: going on makes what was approved
     if failed:
         checks = stages["qa"].get("failed_checks") if failed == ["qa"] else None
         last = max(failed, key=lambda n: str(stages[n].get("at") or ""))

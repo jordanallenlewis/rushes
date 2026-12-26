@@ -151,9 +151,10 @@ def failed_steps(stages: dict[str, Any]) -> list[str]:
 
 
 def _held(stages: dict[str, Any], *, still: bool = False) -> tuple[str, str] | None:
-    """``(when, step)`` of the hold the last build ended at, or None. A step that failed in the same build, before or
-    after the hold, always counts for more than one that waits; so does one that failed since. A heavy step that
-    finished since says that the build went on (``still``: the hold is given all the same). On a tie the failure counts."""
+    """``(when, step)`` of the hold the last build ended at, or None. It is over, or not the news:
+
+    - when a step failed in the same build, before or after the hold, or since then (on a tie the failure counts);
+    - when a heavy step finished since: the build went on (``still``: the hold is given all the same)."""
     from .events import ended_at  # noqa: PLC0415
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
     from .signoff import GATED_STAGE, VIDEOS  # noqa: PLC0415
@@ -193,8 +194,8 @@ def _approved(run: Path, take: Path) -> bool:
     return False
 
 
-def _approval(run: Path) -> tuple[str, str]:
-    """The version of the approved storyboard, and when it was approved."""
+def _approval(run: Path) -> tuple[str, str, str]:
+    """The version of the approved storyboard, when it was approved, and by whom."""
     from .storyboard import approve  # noqa: PLC0415
 
     st = (Path(run) / approve.FILE).stat()
@@ -202,12 +203,12 @@ def _approval(run: Path) -> tuple[str, str]:
 
 
 @functools.lru_cache(maxsize=1024)
-def _approval_of(run: Path, *_same_file: int) -> tuple[str, str]:
+def _approval_of(run: Path, *_same_file: int) -> tuple[str, str, str]:
     """Read once for each state of the file: the project list asks every few seconds, and a long film has much in it."""
     from .storyboard import approve  # noqa: PLC0415
 
     approved = approve.load(run) or {}
-    return approve.said_rev(approved), str(approved.get("at") or "")
+    return approve.said_rev(approved), str(approved.get("at") or ""), str(approved.get("by") or "")
 
 
 def _follows(stages: dict[str, Any], run: Path) -> bool | None:
@@ -223,9 +224,9 @@ def _follows(stages: dict[str, Any], run: Path) -> bool | None:
     if not render or not (run / "out/master.mp4").is_file():
         return False
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
-        now, when = _approval(run)
+        now, when, _ = _approval(run)
         if isinstance(made_for := render.get("board"), str):
-            return now in (made_for, render.get("instead_of"))  # or somebody went back to it in spite of this approval
+            return made_for == now or render.get("instead_of") == f"{now} {when}"  # chosen in spite of this very approval
         if "instead_of" in render:  # an earlier version put back that did not say it: the rest is about the one it replaced
             return None
         # An older version made it and did not say it. The final check did, when it passed: it compares the video with the storyboard
@@ -248,6 +249,26 @@ def _signed(stages: dict[str, Any], run: Path) -> bool:
     return False
 
 
+def _asks_again(run: Path, take: Path) -> bool:
+    """Whether a person has to approve the storyboard again; not where the style approves it by itself."""
+    if not (run / "storyboard.json").is_file() or _approved(run, take):
+        return False
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
+        return _approval(run)[2] != "profile"
+    return True
+
+
+def went_back(run: Path) -> str:
+    """When somebody went back to the earlier version whose video is there now; "" when nobody did. What failed before
+    that is about the version that was left."""
+    from . import agent_rights  # noqa: PLC0415
+
+    if agent_rights.put_back_steps(run) is None:
+        return ""
+    turns = projects._read_json(run / "history.json").get("turns") or []  # noqa: SLF001
+    return next((str(t.get("at") or "") for t in reversed(turns) if t.get("reverted_to")), "")
+
+
 def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> tuple[str | None, bool]:
     """What the last build stopped for: ``storyboard``, ``signoff``, or None; and whether a person has done it since (only
     with ``run``), so that the build can go on. ``take``: where the run folder is not in ``<take>/_rushes``."""
@@ -263,7 +284,7 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
         return ("storyboard", True) if rest and _approved(run, take or run.parent.parent) else (None, False)
     name = held[1]
     if name in signoff.VIDEOS and signoff.SAYS in str(stages[name].get("error") or ""):
-        if run is not None and (run / "storyboard.json").is_file() and not _approved(run, take or run.parent.parent):
+        if run is not None and _asks_again(run, take or run.parent.parent):
             return "storyboard", False  # it changed since: what there was to sign is not the video any more
         return "signoff", run is not None and _signed(stages, run)
     if run is None or not _approved(run, take or run.parent.parent):
@@ -281,6 +302,8 @@ def waits_for(stages: dict[str, Any], run: Path | None = None, take: Path | None
 
 def ready(stages: dict[str, Any], run: Path, take: Path | None = None) -> str | None:
     """What the last build waited for that a person has done since: it can go on now."""
+    if any(s.get("status") == "running" for s in stages.values()):
+        return None  # somebody went on with it already: it works, or it was killed (``stopped``)
     what, over = hold(stages, run, take)
     return what if over else None
 
@@ -302,7 +325,8 @@ def stopped(stages: dict[str, Any], run: Path | None = None, take: Path | None =
         return None
     if what and not over and (held := _held(stages)):
         name = held[1]
-    elif failed := broken if over else [*failed_steps(stages), *broken]:
+    elif failed := broken if over else [*(n for n in failed_steps(stages) if n != "qa" or not broken), *broken]:
+        # (a check of the video before it says nothing about a run that was killed)
         # the first of the video's steps: one after it only follows, or failed in a build before that came further; and one
         # that failed by itself says more than one that was stopped
         first = lambda n: STAGE_NAMES.index(n) if n in STAGE_NAMES else len(STAGE_NAMES)  # noqa: E731

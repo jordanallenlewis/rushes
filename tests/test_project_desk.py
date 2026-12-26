@@ -500,3 +500,11 @@ def test_a_version_put_back_asks_for_no_new_sign_off(tmp_path, monkeypatch):
     assert _stand(monkeypatch, run, held, **there, put_back=True)[0] == "done"
     failed = {"cut": {"status": "failed", "error": "x"}}
     assert _stand(monkeypatch, run, failed, **there, put_back=True)[0] == "done"
+
+
+def test_a_storyboard_the_style_approves_is_no_question(tmp_path, monkeypatch):
+    held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "review.signoff is on and the final render needs cut signed"}
+    monkeypatch.setattr(project_desk, "_approved", lambda run, take: False)  # it changed since
+    for by, waits in (("person", "storyboard"), ("profile", "signoff")):
+        (tmp_path / "storyboard.json").write_text(json.dumps(json.loads(APPROVED) | {"by": by, "seconds": len(by)}))
+        assert project_desk.waits_for({"render": held}, tmp_path) == waits
