@@ -530,6 +530,16 @@ class Finder:
             return {"why": "I did not hear this line in the recordings"}
         return self._topic(what, kept, among)
 
+    def last_named(self, text: str, keys: list[str]) -> list[str]:
+        """Of the parts a sentence names those that it names last: "my father loves the snow" the snow."""
+        words = text.split()[:40]
+        for n in range(len(words) - 1, 0, -1):
+            if norm(words[n]) in _POINTS_AT | {"part", "parts"} - {"and", "that", "with"} and (
+                some := self.named(" ".join(words[n:]))[0]
+            ):
+                return [k for k in some if k in keys] or keys
+        return keys
+
     def _out_among(self, keys: list[str], edge: str = "", side: str = "") -> list[str]:
         """The parts that are out of the video now and stood among these, or on this ``side`` of ``edge``: a request about a
         stretch is about them too."""
@@ -630,11 +640,6 @@ class Finder:
         half = (len(order) + 1) // 2
         for m in re.finditer(r"\b(first|last|second|opening|final) (half|few)\b", " ".join(words)):
             out |= set(order[:half] if m[1] in ("first", "opening") else order[-half:])
-        if re.search(
-            r"\b(?:all|each) of (?:it|them)\b|\b(?:all|every|each)\b(?: of)?(?: the| my| these| \d+)* parts\b(?! (?:about|on|with|of|that|where|after|before|from|between))",
-            " ".join(words),
-        ):
-            out |= set(order)
         own, (titles, heard, there) = self.own(), self._vocabulary
         plain = _split(text)
         said_all = f" {' '.join(plain)} "
@@ -674,6 +679,10 @@ class Finder:
                 some |= set(said)
             elif len(said) <= len(own) / 3:
                 many |= set(said)
+        said = " ".join(words)
+        every = r"\b(?:all|every|each)\b(?: of)?(?: the| my| these| \d+)* parts\b(?! (?:about|on|with|of|that|where|after|before|from|between))"
+        if re.search(every, said) or not out and re.search(r"\b(?:all|each) of (?:it|them)\b", said):
+            out |= set(order)
         sure = bool(out)
         out = out | some if sure else some or many
         if (
@@ -775,8 +784,9 @@ def _settle(f: Finder, w: dict) -> dict:
         w = {**w, "spared": f.spans(list(dict.fromkeys(kept_back)))}
         got = {**got, "keys": keys, "also": [n for n in got.get("also", []) if f.numbers[n] not in kept_back]}
     also_out = [k for k in got.get("rest", []) if do == "leave_out" and k not in f.parts_in(w.get("spared", []))]
-    words = got.get("line") and f.part_of_it(got["line"], got["keys"][0], hidden=do != "leave_out")
-    spans = [got["line"]] if words or got.get("line") and do == "leave_out" else f.spans([*got["keys"], *also_out])
+    line: Any = got.get("line")
+    words = bool(line) and f.part_of_it(line, got["keys"][0], hidden=do != "leave_out")
+    spans = [line] if words or line and do == "leave_out" else f.spans([*got["keys"], *also_out])
     out = w | {"spans": spans, "sure": got["sure"], **({"words": True} if words else {})}
     if do == "leave_out" and got.get("also"):
         out["also"] = [f.numbers[n] for n in got["also"]]
@@ -855,6 +865,7 @@ class Carrier:
         self.fixed: dict[str, set[str]] = {"order": set(), "camera": set()}  # parts set by hand after a wish for all of them
         self.wanted: list[dict] = []  # the stretches somebody asked to keep
         self.lines: list[dict] = []  # words that were asked to go out of a part: also out of one that stays
+        self.told: set[str] = set()  # parts a sentence speaks for: the answer says so
         self.last: set[str] = set()  # parts that go after all others when a length needs it
         self.cut: dict[str, str] = {}  # what an end took off a part that another version had joined
         self.edits: list[dict] = []
@@ -1124,11 +1135,13 @@ class Carrier:
 
     def _leave_out(self, w: dict) -> str:
         gone, less, inner, stay, played = [], [], [], [], set(self.kept)
+        told: list[str] = []  # which of those the answer names anyway
         so = False  # some of it does not play already
         for key in [k for k in self.whole.own() if self.whole.inside(k, w["spans"]) > 0]:
             if key in self.held and not (w.get("words") and key not in self.as_set and self._loses_words(key, w["spans"])):
                 if not w.get("spared") or key not in self.whole.parts_in(w["spared"]):
                     stay.append(f"“{self.name(key)}” stays: {self.held[key]}")
+                    told += stay[-1:] if key in self.told else []
                 continue
             r = self.row(key)
             words = [x for x in self.whole.words(key) if x[1] >= r["t0"] - edits.EPS and x[2] <= r["t1"] + edits.EPS]
@@ -1162,7 +1175,7 @@ class Carrier:
         self._claim = gone
         if stay and not gone and not less:
             raise RushesError("usage", ". ".join(stay), fix="")
-        self.notes += [f"{x}." for x in stay]
+        self.notes += [f"{x}." for x in stay if x not in told]
         if so and not gone and not less:
             return ""  # these words are out already
         if not gone and not less:
@@ -1405,7 +1418,10 @@ class Carrier:
         if total > want:
             keys = self._shorten(sheet, want, near, weak)
         else:
+            first = self.kept[0]
             keys = self._lengthen(sheet, want, float("inf") if side == "least" else want + room)
+            if self.kept[0] != first:
+                self.notes.append(f"{self._says('open')}.")
         got = self.seconds()
         what = f"{'Left out' if total > want else 'Brought back'} {self.names(keys)}"
         short = total < want and got < want - max(room, 0.05 * want)  # there was no more to bring back
@@ -1496,7 +1512,12 @@ class Carrier:
                 and not _decisions(sheet, r["id"], asked=True) and sheet.beats[r["id"]].get("why") not in flags]  # fmt: skip
         if sheet.speech:
             free = [r for r in free if len(sheet.text(r["id"]).split()) >= 4]
-        for r in sorted(free, key=lambda r: (-sheet.strength(r["id"]), -r["s"])):
+        first, last = self.row(self.kept[0])["rank"], self.row(self.kept[-1])["rank"]
+        # what this storyboard never had, or would open or end on, comes after all others
+        new = lambda r: (not first < r["rank"] < last, not self.t.beats[r["id"]].get("keep", True))  # noqa: E731
+        for r in sorted(free, key=lambda r: (*new(r), -sheet.strength(r["id"]), -r["s"])):
+            if any(new(r)) and any(not any(new(x)) for x in free if x["id"] not in back):
+                continue  # others are there still, only too long
             if (most < float("inf") or self.seconds() < want) and self.seconds() + r["s"] <= most:
                 back.append(r["id"])
                 self._in([r["id"]])
@@ -1727,9 +1748,9 @@ def _answered(about: str, text: str) -> str:
     return text
 
 
-def _wishes(f: Finder, text: str, said: tuple[str, list[str]] | None = None) -> list[dict] | None:
+def _wishes(f: Finder, text: str, asked_last: tuple[str, tuple[list[str], list[str]]] = ("", ([], []))) -> list[dict] | None:
     """The wishes of a request, each on its own: a list of topics is one wish per topic. The answer to a question of the
-    storyboard comes with the question before it. None: the answer is that it stays as it is. ``said``: what the request
+    storyboard comes with the question before it. None: the answer is that it stays as it is. ``asked_last``: what the request
     before this one did at last, and to which parts."""
     about = ""
     for what, ask in QUESTIONS.items():
@@ -1741,8 +1762,8 @@ def _wishes(f: Finder, text: str, said: tuple[str, list[str]] | None = None) -> 
     out: list[dict] = []
     before: dict | None = None
     read = wish_words.read(_answered(about, text) if about else text)
-    does, named = said or ("", [])
-    last = _Named(named)
+    does, named = asked_last
+    last = _Named(*named)
     for w in read:
         if w["do"] is None and "why" not in w and does and (what := wish_words.one_more(w["text"])):  # "and the city, please"
             (w, *_) = [
@@ -1771,8 +1792,8 @@ def _wishes(f: Finder, text: str, said: tuple[str, list[str]] | None = None) -> 
 class _Named:
     """What "it" and "them" can mean: the last part that was named, and the last time several were."""
 
-    def __init__(self, before: list[str]) -> None:
-        self.before = before  # of the request before this one
+    def __init__(self, one: list[str], many: list[str]) -> None:
+        self.before = {"one": one, "many": many, "": []}  # of the request before this one
         self.one: list[str] = []
         self.some: list[str] = []
         self.pair: list[str] = []
@@ -1809,11 +1830,12 @@ def _settled(f: Finder, w: dict, before: dict | None, last: _Named) -> list[dict
     if w["do"] is None:
         rows = [w | _sensed(f, w, last)]
     else:
-        rows = [x | {"got": _settle(f, x)} for x in rows]
-        items = [_parts_of(f, x["got"]) for x in rows]
+        got = [_settle(f, x) for x in rows]
+        rows = [x | {"got": g} for x, g in zip(rows, got)]
+        items = [_parts_of(f, g) for g in got]
         last.set(items)
         if w["do"] == "swap":  # "it" could be either
-            last.one, last.some = [], [*items[0], *f.parts_in(rows[0]["got"].get("by", []))]
+            last.one, last.some = [], [*items[0], *f.parts_in(got[0].get("by", []))]
     f.meant = {}
     return rows
 
@@ -1842,12 +1864,12 @@ def _sensed(f: Finder, w: dict, last: _Named) -> dict:
         if who == "one" and not back and f.selected in f.t.beats and re.search(r"\bthis\b", said, re.I):
             back = [f.selected]
         if who and not back and kind == "stay" and f.selected not in f.t.beats:
-            back = last.before
+            back = last.before[who]
         keys, sure = ([], False) if subject and back else f.named(said)
         if last.one and re.search(r"\bother\b", said, re.I):  # "the old satellites can go, but keep the other part about them"
             keys = [k for k in keys if k not in last.one] or keys
         if keys and not subject:
-            last.set([keys])
+            last.set([[k for k in keys if k not in (one := f.last_named(said, keys))], one])
         keys = list(dict.fromkeys([*back, *keys]))
         names += [k for k in keys if k not in names]
         if kind in ("stay", "need", "praise"):
@@ -1874,10 +1896,14 @@ def _pointed(f: Finder, w: dict, before: dict | None, last: _Named) -> dict:
     f.meant = {}
     for k in ("what", "near"):
         said = w.get(k, "")
+        some = last.by("many") or last.before["many"]
+        if (m := re.fullmatch(r"(?:the )?(first|last) one", said, re.I)) and len(some) > 1 and w["do"] not in ("open", "end"):
+            f.meant[said.lower()] = some[:1] if m[1].lower() == "first" else some[-1:]  # of what was just named
+            continue
         who = "one" if _ONE.fullmatch(said) else "many" if _MANY.fullmatch(said) else ""
         if w["do"] is None or w.get("quoted") or not who or re.match(r"this\b", said, re.I) and f.selected in f.t.beats:
             continue
-        keys = last.by(who) or ([] if f.selected in f.t.beats or before is not None and before["do"] else last.before)
+        keys = last.by(who) or ([] if f.selected in f.t.beats or before is not None and before["do"] else last.before[who])
         if keys:
             f.meant[said.lower()] = keys
         elif before is not None and (before["do"] or f.selected not in f.t.beats):
@@ -2076,6 +2102,7 @@ def _carried(t: steer.Table, by: str, ready: list[dict], fresh: set[str], stay: 
     while True:
         c = Carrier(t, by, uuid4().hex[:16], fresh)
         c.hold(wishes)
+        c.told = set(stay or {})
         for k, said in (stay or {}).items():
             c.held.setdefault(k, f"you say {quote(said)}")
         for w in wishes:
@@ -2108,15 +2135,16 @@ def _again(take: Path, run: Path, prof: Any, old: steer.Table) -> tuple[steer.Ta
     return t, {e for e in {*a, *b} if a.get(e) != b.get(e) and not e.startswith(("asks/", "storyboard/"))}
 
 
-def _said_last(t: steer.Table, f: Finder) -> tuple[str, list[str]]:
-    """What the newest edit asks, and of which parts, when it came from a request: "actually, keep it" may be all somebody says then."""
+def _said_last(t: steer.Table, f: Finder) -> tuple[str, tuple[list[str], list[str]]]:
+    """What the newest edit asks, and of which parts ("it", and "them"), when it came from a request: "actually, keep it" may be all somebody says then."""
     sheet = strategy.Sheet(t.doc, t.said, t.history)
     if not sheet.live or not is_request(sheet.live[-1]):
-        return "", []
+        return "", ([], [])
     group = edit_history.together(sheet.live[-1]["op"])
     asks = [c["to"] for r in sheet.live if edit_history.together(r["op"]) == group for c in r["set"] if c["entry"].startswith("asks/") and "to" in c]  # fmt: skip
     does = asks[-1]["do"] if asks[-1]["do"] in ("leave_out", "bring_back", "keep") else ""
-    return does, next((keys for w in reversed(asks) if (keys := _parts_of(f, w))), [])
+    named = [keys for w in asks if (keys := _parts_of(f, w))]
+    return does, (named[-1], list(dict.fromkeys(k for keys in named for k in keys))) if named else ([], [])
 
 
 def carry_out(take: Path, run: Path, prof: Any, text: str, *, by: str = origin.PERSON, selected: str = "") -> dict:
@@ -2201,13 +2229,13 @@ def _answer(
                 one = len(keys) == 1
                 out.append(f"{quoted([c.name(k) for k in keys])} {is_ if one else are}: {quote(text)} names {'it' if one else 'them'}, {'and' if is_ == 'stays' else 'but'} I am not sure what it asks.")  # fmt: skip
     if near := [k for k in c.kept if any(k in keys for keys in c.close.values())]:
-        stay = (
+        still = (
             "is still in. Leave it out as well if you mean it"
             if len(near) == 1
             else "are still in. Leave them out as well if you mean them"
         )
         out.append(
-            f"{quoted([c.name(k) for k in near[:4]])} {'comes' if len(near) == 1 else 'come'} close to what you left out and {stay}."
+            f"{quoted([c.name(k) for k in near[:4]])} {'comes' if len(near) == 1 else 'come'} close to what you left out and {still}."
         )
     if c.same:
         out.append(f"The storyboard does this already: {quoted(c.same)}. I noted it.")

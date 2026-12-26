@@ -42,7 +42,7 @@ _IN = (
 _GONE = r"(?:go|goes|going|gone|cuts?|remove[ds]?|drop(?:s|ped)?|lost|loses?|losing|touch(?:ed|es)?|delete[ds]?|skip(?:s|ped)?|forget|forgotten|left out|leave out|leave|taken out|taken away|take out|throw(?:n)? (?:out|away)|missing|missed|sacrificed?|change[ds]?|disappear|vanish)"
 _HAS_TO = r"(?:must|should|shall|has to|have to|has got to|have got to|needs? to|ought to|got to|will|may|can|could|is to|are to|wants? .+ to|(?:would )?like .+ to|love .+ to)"
 # after "stay": "the city stays in", but not "it should stay interesting"
-_SO = r"(?=$|,|;| (?:in|as|there|here|put|too|untouched|please|of course|no matter|whatever|whatsoever|because|since|where|though|and|but|for sure|at|with us|the way)\b)"
+_SO = r"(?=$|,|;| (?:in|as|there|here|put|too|untouched|please|of course|no matter|whatever|whatsoever|because|since|where|and|but|for sure|at|with us|the way)\b)"
 
 _ELSEWHERE = re.compile(  # it is good, and not for this video
     r"\b(?:another|other|different|separate|next|later|its own|second|new|follow-up|sequel|longer) (?:video|film|movie|time|day|one|story|project|place|occasion|episode|clip|cut|version)\b|"
@@ -63,11 +63,12 @@ _STAYS = re.compile(
     r"\bput (?:it|them|him|her) back\b|^show (?:it|them|him|her) \w+|"
     # what somebody would miss, or asks to keep
     rf"(?<!not )\b(?<!no one )(?<!nobody )would (?:\w+ )?miss {_THE}|(?<!not )\bwould (?:\w+ )?(?:hate|be (?:sorry|sad|a (?:shame|pity)|lost))\b.*?(?:\b{_GONE}\b|\bout\b|\bwithout\b)|\bwould kill\b|\bcould (?:not|never) do without\b|\bcan not do without\b|\bpromised?\b.*\bin (?:it|there|the (?:video|film))$|"
-    rf"(?<!not )(?<!never )\b(?:keep|protect|preserve|hold on to|hang on to|spare) {_THE}(?!.*\b(?:short|shorter|simple|light|lively|moving|going|under|below|quiet|calm|brief|out|away|tight|in mind|minutes?|seconds?|repeat\w*|talking|saying|coming|asking|video|film|length|pace|energy|tone|flow)\b)|"
+    rf"(?<!not )(?<!never )\b(?:keep|protect|preserve|hold on to|hang on to|spare) {_THE}(?!.*\b(?:short|shorter|simple|light|lively|moving|going|under|below|quiet|calm|brief|out|away|up|tight|in mind|minutes?|seconds?|repeat\w*|talking|saying|coming|asking|video|film|length|pace|energy|tone|flow)\b)|"
     r"\b(?:want|like|love|hope|rather|need|wish|have) to keep$|^(?:but |and |just |only )*not (?:the|my|our|his|her|part|parts|this-one)\b"
 )
 _NEEDED = re.compile(
-    rf"^(?!.*\b(?:not|never|nobody|no one|hardly|who)\b.*\b(?:need|want)).*\b(?:need|needs|want|wants)(?: to (?:see|have|hear|show))? {_THE}(?!.* (?:to|shorter|longer|less|fewer|more|gone|out|different|louder|quieter|faster|slower|better|smaller|minutes?|seconds?|time|by|done|ready|finished|today|tomorrow|soon|now)\b)|"
+    r"^(?!.*\b(?:not|never|nobody|no one|hardly|who)\b.*\b(?:need|want)).*\b(?:need|needs|want|wants)(?: to (?:see|have|hear|show))? (?:it|them|him|her|this|that|these|those|both)(?=$|,| (?:in|there|because|too|as well|so much|badly|all)\b)(?!.* (?:shorte\w+|by)\b)|"
+    rf"^(?!.*\b(?:not|never|nobody|no one|hardly|who)\b.*\b(?:need|want)).*\b(?:need|needs|want|wants)(?: to (?:see|have|hear|show))? (?!(?:it|them|him|her|this|that|these|those|both)\b){_THE}(?!.* (?:to|short|shorter|shortened|longer|less|fewer|more|gone|out|different|louder|quieter|faster|slower|better|smaller|way|minutes?|seconds?|time|by|done|ready|finished|today|tomorrow|soon|now)\b)|"
     r"\b(?:is|are|am|be|as) (?:the only thing |all |both )?(?:a must(?:-have)?|must-haves?|needed|required|essential|necessary|indispensable|mandatory|obligatory|vital|crucial)\b(?! (?:to|that|for \w+ to|if)\b)|"
     rf"\b(?:no|nothing|not|empty|pointless|falls apart|lost)\b(?: \w+)? without {_THE}|^without {_THE}.*\b(?:nothing|no (?:video|film|story|point)|pointless|empty|falls apart|makes no sense|does not (?:work|make sense))\b"
 )
@@ -82,7 +83,7 @@ _AGAINST = re.compile(
 )
 _LOVED = re.compile(
     rf"\b(?:important\w*|matters?|counts?|loves?|loved|adores?|enjoys?|(?<!would )(?<!looks )(?<!sounds )(?<!feels )likes? {_THE}(?! (?:video|film|story|rest|idea|plan|result))|favou?rites?|gold(?:en)?|precious|priceless|great|good|nice|best|strong(?:est)?|fond|attached|proud|wonderful|beautiful\w*|lovely|gorgeous|brilliant|fantastic|perfect|excellent|amazing|awesome|"
-    r"special|unmatched|unique|worth|means? (?:a lot|the world|so much|everything|much)|heart|core|soul|backbone|highlight|(?:what|why|reason) .*(?:about|we made|he|she|people|care)|the (?:whole )?(?:point|reason|key)|insists?|funny|hilarious|touching|moving|interesting|fascinating|gripping|magic\w*|"
+    r"special|unmatched|unique|worth|means? (?:a lot|the world|so much|everything|much)|heart|core|soul|backbone|highlight|(?:what|why|reason) .*(?:about|we made|he|she|people|care)|the (?:whole )?(?:point|reason|key)|insists? on (?!it\b|that\b|this\b)|funny|hilarious|touching|moving|interesting|fascinating|gripping|magic\w*|"
     r"key|explains? (?:a lot|so much|everything|it all)|life's work|care about|dear to|charm\w*|gem|works (?:well|best|great))\b"
 )
 # "that would be great", "it is important that ...": this is about the request, not about a part
@@ -122,7 +123,33 @@ def _kind(said: str) -> str:
     return "" if kind == "remark" and _ORDERS.search(said) and not _REASON.match(said) else kind
 
 
+# words of staying that ask for nothing to stay: "I know you like it", "no reason to keep it", "I'd love that", "keep it up"
+_NO_WISH = re.compile(
+    r"^(?:no|without) (?:doubt|a doubt|any doubt|problem|worries|rush|hurry|reason|need|point|way|sense|idea|offen[cs]e|question|matter|kidding)\b|\b(?:no|not any) (?:reason|need|point|sense) (?:to|in|for)\b|"
+    r"\byou (?:\w+ )?(?:like|love|want|enjoy|need|prefer)\b|\b(?:\w+) would (?:\w+ )?(?:love|like|appreciate|prefer|enjoy) (?:that|this|it)\b(?! (?:to stay|in|back))|"
+    r"^(?:that|this) (?:would|will|could|might)\b|^(?:that|this) is (?:\w+ )?(?:important|essential|crucial|vital|necessary|needed|a must|key)(?: (?:to|for) (?:me|us|him|her|them))?$|"
+    r"\byour favou?rite\b|\bknows? (?:that )?(?:it|they|he|she|this|that)\b|^(?:do not|never) forget(?: (?:it|that|this)\b.*)?$|^keep it up\b|^keep up\b|\b(?:should|must|could|would) (?:not|never) have\b|"
+    r"\b(?:stays?|remains?|keep \S+|put \S+ back) (?:if|unless|until|when|or)\b"
+)
+# "anything but the snow can go"
+_ALL_BUT = re.compile(
+    r"^(?:anything|everything|all|whatever)(?: else)?(?: in it)? (?:but|except(?: for)?|other than|apart from|besides) (.+?) (?:can|may|could|should|must|has to|have to|is to) (?:go|be (?:cut|removed|dropped|left out|taken out))$"
+)
+
+
+_CUT_BUT = re.compile(r"\b(?:cut|remove|drop|leave out|lose|skip|take out|delete)\b (?:anything|whatever)\b.*\b(?:but|except)\b")
+_STAY_BUT = re.compile(
+    r"^(?:anything|everything|all)\b.*\b(?:but|except|other than|apart from)\b"
+)  # the one that is named may well go
+
+
 def _says(said: str) -> str:
+    if _ALL_BUT.match(said) or _CUT_BUT.search(said):
+        return "stay"
+    if _STAY_BUT.match(said):
+        return ""
+    if _NO_WISH.search(said):
+        return "remark"
     if _ELSEWHERE.search(said) or _OF_THE_PLAN.search(said):
         return "remark"
     if _STAYS.search(said):

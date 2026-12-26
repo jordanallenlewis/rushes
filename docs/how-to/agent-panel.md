@@ -99,8 +99,9 @@ Nothing is rendered: you still approve the storyboard.
 - Every sentence is read by itself. A reason or a remark ("they are boring", "my boss wants it today") never stops the request
   beside it. A sentence that wants something to stay ("the city must be in it", "I need part 11") keeps that part in. One that
   is not understood is named in the answer and stops nothing else; a length takes the part it names after the others.
-- "It" is the last part you named, "they" and "both" the last two or more. "Actually, keep it" and "scratch that" take back the
-  request just before, "never mind" the whole message so far. "No, 2 minutes" puts the new length in place of the old one.
+- "It" is the last part you named, "they" and "both" the last two or more. "Actually, keep it" and "scratch that" take back what
+  you asked just before in the same message, "never mind" the whole message so far. "No, 2 minutes" puts the new length in
+  place of the old one. To take back an earlier message, press **Undo** or say "keep it" or "put it back".
 - When a sentence says that something has to stay and Rushes finds no such part, the length waits.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
   when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
