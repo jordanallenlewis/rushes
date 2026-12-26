@@ -23,6 +23,7 @@ def test_every_rule_is_tried_with_many_sentences():
 # --------------------------------------------------------- what is not understood and names a part takes nothing of it out
 def stays_and_is_named(it, got, names):  # noqa: F811
     assert set(names) <= set(it.titles()), (got["text"], it.titles())
+    assert got["moved"] or "I could not do" in got["text"]
     if got["moved"]:
         assert not [n for n in names if f"“{n}”" not in got["text"]], got["text"]
 
@@ -42,6 +43,35 @@ def test_what_is_not_understood_counts_wherever_it_stands(it, say, names):  # no
 def test_what_is_not_understood_stops_what_was_asked_to_go(it, say, names):  # noqa: F811
     got = it.ask(f"Leave out the city. {say}")
     assert CITY in it.titles() and CITY.lower() in got["text"].lower() and not got["moved"], got["text"]
+
+
+@pytest.mark.parametrize(
+    "say",
+    [
+        "The penguins have to stay.", "The penguins should stay.", "The penguins must not go.", "Keep the penguins.", "Don't cut the penguins.",
+        "Leave the penguins in.", "The part about the penguins stays.", "My dad has to stay.", "I want the penguins to stay.",
+    ],
+)  # fmt: skip
+def test_not_understood_a_length_waits_when_what_should_stay_is_not_found(it, say):  # noqa: F811
+    before = it.titles()
+    got = it.ask(f"Make it 1 minute. {say}")
+    assert it.titles() == before and "have to stay" in got["text"]
+
+
+def test_not_understood_two_that_contradict_each_other_name_the_part_too(it):  # noqa: F811
+    got = it.ask("leave out the city. keep the city. Make it 1 minute")
+    assert CITY in it.titles() and "“The city” stays" in got["text"] and it.view()["seconds"] < 90
+
+
+def test_not_understood_counts_beyond_what_is_done_at_once(it):  # noqa: F811
+    many = " ".join(f"Leave out part {n}." for n in (2, 3) for _ in range(8))
+    it.ask(f"{many} Make it 1 minute. My father is a must.")
+    assert FATHER in it.titles()
+
+
+def test_already_true_a_longer_video_is_noted(it):  # noqa: F811
+    got = it.ask("Lengthen it to 2 minutes")
+    assert "longer than that already" in got["text"] and wish.asked(it.take)[0]["side"] == "least" and not got["moved"]
 
 
 def test_the_rest_of_a_request_is_still_carried_out(it):  # noqa: F811
@@ -122,7 +152,8 @@ def test_already_true_is_stored_and_holds(tmp_path, monkeypatch, first, say, do,
         assert [w for w in wish.asked(it.take) if w["do"] == do and w["text"] not in known], got
     else:
         assert len([w for w in wish.asked(it.take) if w["do"] == do]) == 2
-    assert got["text"].strip()
+    if do not in ("keep", "length"):
+        assert "does this already" in got["text"] and "I noted it" in got["text"]
     if do == "leave_out":
         it.ask("make it 4 minutes")
         assert not set(names) & set(it.titles()), it.titles()
@@ -243,7 +274,7 @@ def test_the_first_answer_says_what_it_changed_of_what_was_set_by_hand(it):  # n
 
 
 @pytest.mark.parametrize("words", STAYS[:3] + STAYS[45:52])
-def test_the_opening_asked_for_loosely_is_a_line_too(it, words):  # noqa: F811
+def test_the_opening_as_an_answer_to_its_own_question_is_no_other_line(it, words):  # noqa: F811
     before = it.titles()
     it.ask(f"How should it open? {words}")
     assert it.titles() == before

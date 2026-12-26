@@ -1776,14 +1776,14 @@ def _open_wishes(
                 ready[n] = [guess[n]]
                 simple |= wishes[n]["do"] is None and not wishes[n].get("why")
             told = f"{reader.why}. I did what I can read without it." if reader.why else SIMPLE if simple else ""
-    # what should stay and was not found could be just what a length takes out; what nobody spoke of cannot
+    # what should stay and was not found could be just what a length takes out: "my dad" may be "my father"
     for n, w in enumerate(wishes):
         said = w["text"]
         limit = w["do"] is None and (wish_words.LIMITS.search(said) or _TO_STAY.search(said)) and not _NO_LENGTH.search(said)
         if (
             any(x["do"] == "length" for x in wishes)
             and (limit or w["do"] == "keep" or w.get("but"))
-            and all("why" in x and x["why"] != NOWHERE for x in ready.get(n, []))
+            and all("why" in x for x in ready.get(n, []))
         ):
             why = {"why": _FORBIDS.format(quote(said))}
             ready |= {k: [why] for k, x in enumerate(wishes) if x["do"] == "length" or (k == n and limit)}
