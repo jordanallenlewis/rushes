@@ -1,6 +1,7 @@
 // Folds the rushes.event/1 stream (docs/reference/events.md) into what the run view shows. Pure: no DOM, no I/O.
 import { stepDoing, stepInSentence } from './stepNames';
 import type { RushesEvent, FailureText, StageState, WaitsFor } from './types';
+import { noticeLine } from './noticeLines';
 
 type RunError = FailureText & { kind: string; message: string; fix: string };
 
@@ -74,7 +75,8 @@ export interface RunView {
   waitsFor?: WaitsFor | null;
   /** The local model, once its server said something about it: `since` is when the run asked it (event time). */
   model?: { state: 'loading' | 'ready' | 'down'; since: number } | null;
-  /** Stages that went on degraded (notice events), newest last; one per stage and message. */
+  /** Stages that went on degraded (notice events), newest last; one per stage, message and time in the video. One that says
+   *  nothing to a person and names no model is in the log only. */
   notices: { stage: string; kind: string; message: string; fix: string | null; t: number; video_t?: number; models?: string[] }[];
 }
 
@@ -230,9 +232,12 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       if (typeof ev.message !== 'string') break;
       const kind = ev.kind === 'warning' ? 'warning' : 'notice';
       const fix = typeof ev.fix === 'string' && ev.fix ? ev.fix : null;
-      const keep = s.notices.filter((n) => !(n.stage === name && n.message === ev.message));
-      next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t, video_t: typeof ev.video_t === 'number' && Number.isFinite(ev.video_t) && ev.video_t >= 0 ? ev.video_t : undefined, ...(Array.isArray(ev.models) ? { models: ev.models.filter((m): m is string => typeof m === 'string') } : {}) }].slice(-20);
+      const video_t = typeof ev.video_t === 'number' && Number.isFinite(ev.video_t) && ev.video_t >= 0 ? ev.video_t : undefined;
+      const models = Array.isArray(ev.models) ? ev.models.filter((m): m is string => typeof m === 'string') : null;
       next.log = log(s, ev, `${kind}: ${ev.message}`);
+      if (!models?.length && noticeLine(ev.message) === null) break;
+      const keep = s.notices.filter((n) => !(n.stage === name && n.message === ev.message && n.video_t === video_t));
+      next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t, video_t, ...(models ? { models } : {}) }].slice(-200); // the panel says at most 20 sentences (noticeLines)
       break;
     }
     case 'held': // not started: it waits for a person, and nothing failed

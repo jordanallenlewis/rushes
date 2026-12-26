@@ -45,6 +45,13 @@ def test_a_clause_opens_only_when_its_missing_front_turns_nothing_round():
     assert not promise.stands(by("We drove all night", "because the harbour was closing."), 2)
 
 
+def test_a_line_the_voice_runs_straight_into_is_no_opening(tmp_path):
+    st, plan = story(tmp_path)
+    n = next(k for k, way in promise.ways(st, plan, 100.0).items() if way["how"] != "as it is")
+    st.by_n[n]["no_start"] = [0, 1, 2, 3]
+    assert n not in promise.ways(st, plan, 100.0)
+
+
 def test_an_answer_does_not_open_before_its_question(tmp_path):
     st, plan = story(tmp_path, spoken(["Welcome to the park .", "What stood here ?", "The tallest tower stood here .", TEXT[3]]))
     assert 3 not in promise.ways(st, plan, 99.0) and 2 in promise.ways(st, plan, 99.0)

@@ -1,7 +1,7 @@
 // The captions of the planned edit with the changes that wait on them: lib/captionRules.ts says when each one is shown and
 // which word is lit, this draws them. A caption no change reaches keeps the step's own drawing. Pure.
 import type { Change } from './changes';
-import { even, layCaptions, litSteps, ms3, pairWords, rowsOf, measured, squeezed, textLeft, wordSteps, type CaptionLay, type CueAsk, type LayCue, type Shown, type Word } from './captionRules';
+import { even, frameOf, layCaptions, litSteps, ms3, pairWords, rowsOf, measured, squeezed, textLeft, wordSteps, type CaptionLay, type CueAsk, type LayCue, type Shown, type Word } from './captionRules';
 import { frameAt, frameMs, type Letter, type Letters, type Span, type Tags } from './letters';
 import type { CaptionEntry, ReviewPack } from './types';
 
@@ -59,7 +59,7 @@ function asked(lay: CaptionLay, pack: ReviewPack, changes: Change[], gone: (id: 
     // a line the video opens on is said twice, and the edit has one row for both: the last one asked for counts
     for (const x of changes) { const c = here.find((e) => e.id === x.id); if (c) ask = askWith(ask, c, x, false); }
     for (const c of here) if (gone(c.id) && !changes.some((x) => x.id === c.id)) ask = { hide: true };
-    return { ...cue, ...(ask ? { ask } : {}), ...(first.has(even(cue.words[0][0] * lay.rules.fps)) ? { first: true } : {}) };
+    return { ...cue, ...(ask ? { ask } : {}), ...(first.has(frameOf(cue.words[0][0], lay.rules.fps)) ? { first: true } : {}) };
   });
 }
 
@@ -88,7 +88,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
   const pics = lay.pictures ?? [];
 
   // -- as they are now: which drawing belongs to which caption
-  const before = layCaptions(lay.cues.map((c) => ({ ...c, first: lay.restarts?.includes(even(c.words[0][0] * fps)) })), rules, lay.runtime, pics);
+  const before = layCaptions(lay.cues.map((c) => ({ ...c, first: lay.restarts?.includes(frameOf(c.words[0][0], fps)) })), rules, lay.runtime, pics);
   const mid = (e: Letter) => (frameAt(e.t0, fps) + frameAt(e.t1, fps)) / 2;
   const drawn = before.map((s, k) => letters.events.filter((e) => mid(e) >= s.f0 && mid(e) < (before[k + 1]?.f0 ?? Infinity)));
   const was = new Map(before.map((s, k) => [`${s.cue.w?.[0]}:${s.cue.words[0][0]}`, { s, events: drawn[k], k }]));
@@ -132,7 +132,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     const close = gap + rules.flash + Math.floor(rules.max_late_s * fps);
     cues.forEach((c, i) => {
       const next = cues[i + 1];
-      if (next && (!c.of || !next.of) && even(next.words[0][0] * fps) - even(c.words[0][0] * fps) <= close) later.add(MANY);
+      if (next && (!c.of || !next.of) && frameOf(next.words[0][0], fps) - frameOf(c.words[0][0], fps) <= close) later.add(MANY);
     });
   }
   const shown = layCaptions(cues, rules, cut ? cut.runtime : lay.runtime, pictures ?? pics);
@@ -167,7 +167,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     const about = entries.get(key(s.cue.src));
     const d = old ? s.f0 - old.s.f0 : 0;
     const kept = old && mine.same && s.f1 - s.f0 === old.s.f1 - old.s.f0 && s.tail === (old.s.tail === undefined ? undefined : old.s.tail + d) && s.moved === old.s.moved
-      && s.words.length === old.s.words.length && s.words.every((w, i) => w[2] === old.s.words[i][2] && [0, 1].every((n) => even((w[n] as number) * fps) - even((old.s.words[i][n] as number) * fps) === d))
+      && s.words.length === old.s.words.length && s.words.every((w, i) => w[2] === old.s.words[i][2] && [0, 1].every((n) => frameOf(w[n] as number, fps) - frameOf(old.s.words[i][n] as number, fps) === d))
       && (!look.still || (touch(shown, k) === touch(before, old.k) && touch(shown, k - 1) === touch(before, old.k - 1)));
     const put = (e: Letter) => { entry.set(e, about ?? entries.get(key(shown.slice(0, k).reverse().find((x) => entries.has(key(x.cue.src)))?.cue.src))); events.push(e); };
     if (kept) return old.events.forEach((e) => put(d ? { ...e, t0: secs(frameAt(e.t0, fps) + d), t1: secs(frameAt(e.t1, fps) + d) } : e));
@@ -195,10 +195,10 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     }
     const pairs = cue.of && fresh && cue.marks ? pairWords(s.words.map((w) => w[2]), cue.words.map((w) => w[2])) : null;
     const marked = (i: number) => !!cue.marks?.includes(pairs ? (pairs[i] ?? -1) : i);
-    const said = s.words.map((w): [number, number] => [even(w[0] * fps), even(w[1] * fps)]);
+    const said = s.words.map((w): [number, number] => [frameOf(w[0], fps), frameOf(w[1], fps)]);
     const breaks = new Set(rows.reduce<number[]>((all, n) => [...all, (all.at(-1) ?? 0) + n], []));
     const text = (lit: (i: number) => boolean): Span[] => s.words.flatMap((w, i): Span[] => [
-      { text: cased(w[2]), tags: { fill: lit(i) ? look.lit : marked(i) ? look.mark : look.text } },
+      { text: cased(w[2]), tags: { fill: cue.plain ? look.text : lit(i) ? look.lit : marked(i) ? look.mark : look.text } },
       ...(i + 1 < s.words.length ? [{ text: breaks.has(i + 1) ? '\\N' : ' ' }] : []),
     ]);
     const { fade = 0, tags: into, rise = 0 } = look.enter ?? {};
@@ -220,7 +220,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     if (look.word) {
       let waits: Span[] = [];
       return wordSteps(said, s.f0, end).flatMap(([i, a, b]) => {
-        waits = [...waits, ...(waits.length ? [{ text: ' ' }] : []), { text: cased(s.words[i][2]), tags: { fill: marked(i) ? look.mark : look.text } }];
+        waits = [...waits, ...(waits.length ? [{ text: ' ' }] : []), { text: cased(s.words[i][2]), tags: { fill: marked(i) && !cue.plain ? look.mark : look.text } }];
         if (b <= a) return [];
         const now = waits;
         waits = [];

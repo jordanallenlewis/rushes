@@ -215,6 +215,9 @@
           "prev_end"
         ],
         "properties": {
+          "id": {"type": "string", "pattern": "^split:[0-9a-f]{10,}(-[0-9]+)?$", "description": "only with cut.split_edits: cut.straight_joins takes it back"},
+          "key": {"type": "array"},
+          "reason": {"type": "string"},
           "f": {
             "type": "integer",
             "minimum": 0

@@ -51,12 +51,19 @@ jobs:
     env: {DO_NOT_TRACK: "1", npm_config_fund: "false", npm_config_audit: "false", npm_config_update_notifier: "false"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Can this change reach the studio? (scripts/ci/affected.py; ci.yml's job `ui` proves what it reads)
+        id: affected
+        working-directory: .
+        run: python scripts/ci/affected.py ui
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.affected.outputs.run == 'true'
         with: {node-version: "22.24.0", cache: npm, cache-dependency-path: ui/package-lock.json}
       - name: Install (lockfile, no install scripts)
+        if: steps.affected.outputs.run == 'true'
         run: npm ci --ignore-scripts
       - name: Unit and component tests
+        if: steps.affected.outputs.run == 'true'
         run: npx vitest run
 
   suite:

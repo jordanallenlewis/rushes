@@ -12,7 +12,7 @@ from rushes.storyboard import board, edits
 
 from .storyboard_look import profile, spoken
 
-DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text())
+DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text(encoding="utf-8"))
 DOC, WORDS = DATA["board"], DATA["words"]
 
 
@@ -30,6 +30,13 @@ def proposal():
 @pytest.mark.parametrize("case", DATA["cases"], ids=lambda c: c["name"])
 def test_examples(case):
     assert edits.resolve(DOC, WORDS, case["entries"]) == case["expected"]
+
+
+@pytest.mark.parametrize("case", DATA["edges"], ids=lambda c: c["name"])
+def test_a_start_the_final_check_would_refuse_is_named(case):
+    words = {k: v | case["unclean"].get(k, {}) for k, v in WORDS.items()}
+    got = edits.resolve(DOC, words, case["entries"]).get("edges", [])
+    assert [{"note": n, "text": edits.edge_text(n, words)} for n in got] == case["expected"]
 
 
 def test_no_edits_is_the_proposal():

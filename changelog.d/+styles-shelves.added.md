@@ -1,0 +1,1 @@
+The page of shared styles has a shelf for each kind of video there are styles for, and one for the styles the site picked. A style without a sample is drawn from its own caption, shape and pace settings. On a phone the row of kinds shows that it goes on.

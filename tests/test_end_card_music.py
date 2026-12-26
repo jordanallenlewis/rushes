@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -57,7 +59,9 @@ def test_the_music_bed_runs_on_under_the_held_tail_and_fades_out(ctx_factory, tm
     """With a music bed and a held tail (the end card's room), the mix covers the tail: the bed plays under the card
     and fades to silence at the master's end. Before #269 the mix stopped with the edit and the card was silent."""
     x, words = speechlike(12.0, seed=2, room_db=-75.0, level=0.1)
-    ctx = _stage_ctx(ctx_factory, x, words, **{"audio.chain": chain, "audio.music": str(_bed_file(tmp_path))})
+    bed = _bed_file(tmp_path)
+    Path(f"{bed}.json").write_text('{"generated": true, "capability": "music"}')
+    ctx = _stage_ctx(ctx_factory, x, words, **{"audio.chain": chain, "audio.music": str(bed)})
     _with_tail(ctx)
     rep = _run_audio(ctx)
     n, speech, tail, last = _tail_levels(ctx, 12.0)
@@ -65,6 +69,8 @@ def test_the_music_bed_runs_on_under_the_held_tail_and_fades_out(ctx_factory, tm
     assert tail > speech - 30.0  # the bed is there under the card, not room air
     assert last < tail - 30.0  # and it faded out, not stopped
     assert rep["tail"] == {"s": TAIL, "music": True}
+    noted = rep["bed_made"] if chain == "simple" else next(a["made"] for a in rep["sound"]["assets"] if a["kind"] == "music")
+    assert noted == "music"  # it was generated: the upload details ask about it (#1063)
     v, _ = sf.read(ctx.w("voice_bus.wav") if chain == "voice" else ctx.w("voice_clean.wav"), dtype="float32")
     assert len(v) == len(x)  # the voice's own bus stays the edit's length (its gates measure the speech only)
 

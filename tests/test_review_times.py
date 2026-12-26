@@ -81,9 +81,9 @@ def test_the_final_check_accepts_a_moved_caption_and_still_finds_a_wrong_light_i
     cues, words = cue_records(CHUNKS, [], 40, 1, rules, 8.0), [w for c in CHUNKS for w in c]
     colour = active_colour(style()["brand"])
     assert caption_alignment_errors(subs, words, colour, True)  # it stands beside the voice
-    assert not caption_alignment_errors(subs, words, colour, True, (), cues)
+    assert not caption_alignment_errors(subs, words, colour, True, cues=cues)
     late = [[a + 0.3, b + 0.3, w] if w == "eight" else [a, b, w] for a, b, w in words]
-    assert caption_alignment_errors(subs, late, colour, True, (), cues)
+    assert caption_alignment_errors(subs, late, colour, True, cues=cues)
 
 
 def caption_pack(edits=None):
@@ -234,9 +234,9 @@ def test_a_caption_that_ends_before_its_words_is_still_drawn_and_the_final_check
     subs = build_subs(CHUNKS, style(), 1920, 1080, rules=rules, runtime=8.0)
     cues, words = cue_records(CHUNKS, [], 40, 1, rules, 8.0), [w for c in CHUNKS for w in c]
     colour = active_colour(style()["brand"])
-    assert not caption_alignment_errors(subs, words, colour, True, (), cues)
+    assert not caption_alignment_errors(subs, words, colour, True, cues=cues)
     del subs.events[next(k for k, e in enumerate(subs) if e.start == frame_ms(45, 30))]
-    assert any("four five six" in e for e in caption_alignment_errors(subs, words, colour, True, (), cues))
+    assert any("four five six" in e for e in caption_alignment_errors(subs, words, colour, True, cues=cues))
 
 
 def test_the_same_place_can_be_asked_for_again():

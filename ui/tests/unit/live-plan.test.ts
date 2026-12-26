@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liesOn, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liesOn, liveBoard, moveAt, notShown, pictureIn, playsAt, soundOf, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameAt, frameMs, measure, mountLetters, onFrame, type Letter, type Letters } from '../../src/lib/letters';
 import { litSteps, putCues, wordSteps, type CaptionLay } from '../../src/lib/captionRules';
 import { askWith } from '../../src/lib/liveCaptions';
@@ -626,5 +626,15 @@ describe('the camera picture, dragged and asked for in the chat', () => {
     const c = { id: 'caption:1', rev: '1', t0: 0, t1: 2, text: 'one two' } as Parameters<typeof withText>[1];
     expect(withText([], c, 'one two')).toEqual([]);
     expect(withText([], c, 'one two', [change('caption:1', { text: 'Said' })])[0].fb).toEqual({ text: 'one two' });
+  });
+});
+describe('sound beside the picture', () => {
+  it('plays the recorded voice where it is heard, before the mix is there', () => {
+    const own = { ...plan, sound: { ...plan.sound, mix: null } };
+    expect(soundOf(own, urls).map((s) => [s.at, s.dur, s.from])).toEqual([[0, 2, 0], [2, 2, 10], [4, 2, 20]]);
+    const [a, b, c] = own.pieces;
+    const split = { ...own, pieces: [{ ...a, sound1: 6 }, { ...b, sound0: 6, sound1: -3 }, { ...c, sound0: -3 }] };
+    const got = soundOf(split, urls).map((s) => [s.at, s.dur, s.from].map((x) => +x.toFixed(3)));
+    expect(got).toEqual([[0, 2.2, 0], [2.2, 1.7, 10.2], [3.9, 2.1, 19.9]]);
   });
 });

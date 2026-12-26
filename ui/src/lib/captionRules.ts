@@ -11,6 +11,8 @@ export interface LayCue {
   src: number | null; to: number | null; w?: [number | null, number | null]; words: Word[];
   /** Words in each row, letters a row may have, words in the accent colour, percent it is squeezed to. */
   rows?: number[]; wrap?: number; marks?: number[]; narrow?: number;
+  /** No word of it is coloured: the picture under it has that colour. */
+  plain?: boolean;
   ask?: CueAsk;
   /** Its first word starts where a first attempt was cut away: it may not come later. */
   first?: boolean;
@@ -30,6 +32,8 @@ export function even(x: number): number {
   const down = Math.floor(x);
   return x - down === 0.5 ? down + (down % 2 === 0 ? 0 : 1) : Math.round(x);
 }
+/** `frame_of` of the captions step: the frame nearest a word's time, half way between two always the earlier one. */
+export const frameOf = (t: number, fps: number) => Math.ceil((t - 1e-5) * fps - 0.5) + 0;
 /** Python's `round(x, n)`: to the nearest of the number as it is stored, a true half to the even digit. */
 const digits = (x: number, n: number) => (Number.isInteger(x * 1048576) && Math.abs((x * 10 ** n) % 1) === 0.5 ? even(x * 10 ** n) / 10 ** n : Number(x.toFixed(n)));
 export const ms3 = (x: number) => digits(x, 3);
@@ -122,7 +126,7 @@ const SLIVER_S = 0.35; // PICTURE_SLIVER_S
 /** `cue_frames` before a person's times: from the words, their length and what comes next. */
 function ruled(chunks: { words: Word[]; first?: boolean }[], r: Reading, runtime: number | null, pictures: number[]): [number, number][] {
   const { fps, gap_frames: g, flash } = r;
-  const fr = (t: number) => even(t * fps);
+  const fr = (t: number) => frameOf(t, fps);
   const minF = Math.ceil(r.min_s * fps - 1e-6);
   const maxF = Math.floor(r.max_s * fps + 1e-6);
   const chain = even(r.chain_s * fps);
@@ -157,7 +161,7 @@ function ruled(chunks: { words: Word[]; first?: boolean }[], r: Reading, runtime
   if (pictures.length && r.max_late_s > 0) {
     // `align_to_pictures`: a caption never shows a few frames over the picture before or after its own
     const sliver = Math.floor(SLIVER_S * fps + 1e-6);
-    for (const b of pictures.map(fr)) {
+    for (const b of pictures.map((t) => even(t * fps))) {
       for (let k = 0; k < fs.length; k++) {
         const p = fs[k];
         if (!(p[0] < b && b < p[1])) continue;
@@ -193,7 +197,7 @@ export function layCaptions(cues: LayCue[], r: Reading, runtime: number | null, 
     if (asked.length) putCues(free, asked, end, gap, r.flash);
     const changes = new Set(pictures.map((t) => even(t * fps)));
     out.forEach((s, k) => {
-      if (!changes.has(s.f1) || even(s.words.at(-1)![1] * fps) <= s.f1 || s.moved) return;
+      if (!changes.has(s.f1) || frameOf(s.words.at(-1)![1], fps) <= s.f1 || s.moved) return;
       const to = Math.min(free[k][1], k + 1 < out.length ? out[k + 1].f0 - gap : Infinity);
       if (to > s.f1) s.tail = to;
     });

@@ -21,7 +21,23 @@ concurrency:
   group: desktop-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  plan:
+    # A pull request that changes only the engine or the studio (src/rushes/serve/**) runs `app`; the core's tests and the
+    # installer cannot see such a change (scripts/ci/affected.py). A push to main runs everything.
+    name: what this change can reach
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 5
+    outputs: {installer: "${{ steps.affected.outputs.run }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 2, sparse-checkout: scripts/ci}
+      - id: affected
+        run: python3 scripts/ci/affected.py installer
+
   core:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.installer != 'false' }}
     name: core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     permissions: {contents: read}
@@ -106,6 +122,8 @@ jobs:
         with: {name: desktop-cargo-lock, path: desktop/Cargo.lock, if-no-files-found: error, retention-days: 7}
 
   msi:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.installer != 'false' }}
     name: installer (Windows)
     runs-on: windows-latest
     permissions: {contents: read}

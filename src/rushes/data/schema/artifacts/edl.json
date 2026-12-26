@@ -29,8 +29,40 @@
           "cold_open": {"const": true, "description": "a copy of a line that also plays in the body, at the head of the edit (cut.cold_open)"},
           "reason": {"type": "string", "description": "why this shot is in the edit, in plain words (cut.engine = highlights, or a part without words: of the approved storyboard, a loud moment, or put in in Review)"},
           "loud": {"const": true, "description": "kept in an edit by words because something much louder than the voice happens in it (cut.loud_moments)"},
-          "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"}
+          "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"},
+          "split": {
+            "type": "object",
+            "required": ["kind", "frames", "s", "reason"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^split:[0-9a-f]{10,}(-[0-9]+)?$"},
+              "kind": {"enum": ["J", "L"], "description": "J: the sound of this piece starts before its picture; L: the sound of the piece before it runs on under this picture"},
+              "frames": {"type": "integer", "minimum": 1, "description": "output frames between the two"},
+              "s": {"type": "number", "description": "seconds the sound changes later than the picture (negative: earlier), a whole number of samples at 48 kHz"},
+              "cause": {"enum": ["word", "style"], "description": "word: a word sounds on over a cut in the recording; style: cut.split_edits chose it"},
+              "reason": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false,
+            "description": "at the join before this piece the sound changes some frames away from the picture (rushes.timeline, Sound beside the picture); absent: both on the same frame. src0, out0 and f0 are the picture's"
+          }
         }
+      }
+    },
+    "joins": {
+      "type": "array",
+      "description": "with cut.split_edits: every join of the edit, J (the sound first), L (the picture first) or straight, and why; the offset itself is the split of the piece after it",
+      "items": {
+        "type": "object",
+        "required": ["piece", "out", "kind", "frames", "reason"],
+        "properties": {
+          "piece": {"type": "integer", "minimum": 1, "description": "the piece after the join"},
+          "out": {"type": "number", "minimum": 0, "description": "output time (s) of the join, where a straight cut lies"},
+          "kind": {"enum": ["J", "L", "straight"]},
+          "frames": {"type": "integer", "minimum": 0},
+          "reason": {"type": "string", "minLength": 1},
+          "id": {"type": "string", "pattern": "^split:[0-9a-f]{10,}(-[0-9]+)?$", "description": "cut.straight_joins takes this one back"},
+          "key": {"type": "array"}
+        },
+        "additionalProperties": false
       }
     },
     "runtime": {"type": "number", "minimum": 0},

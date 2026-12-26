@@ -10,7 +10,7 @@ import type { LiveAnswer, LivePlan, Waiting } from './livePlan';
 import type { ChangeFields, DirectionAnswer, FeedbackApplied } from './types';
 
 const STEP: [RegExp, string][] = [
-  [/^(cut|removed|cold_open|intro):/, 'cut'], [/^(caption:|profile:captions)/, 'captions'], [/^graphic:/, 'graphics'], [/^(move:|cover:|profile:moves)/, 'moves'],
+  [/^(cut|removed|cold_open|split|intro):/, 'cut'], [/^(caption:|profile:captions)/, 'captions'], [/^graphic:/, 'graphics'], [/^(move:|cover:|profile:moves)/, 'moves'],
   [/^broll:/, 'broll'], [/^card:/, 'cards'], [/^layout:/, 'layout'], [/^overlay:/, 'camoverlay'],
 ];
 /** The step whose file shows a change, as the plan names it. */

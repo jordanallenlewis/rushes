@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import join_style as J
-from .. import privacy
+from .. import made_facts, privacy
 from ..artifacts import read_artifact, write_artifact
 from ..audio import bedfit, soundrun
 from ..audio import chain as voice_chain
@@ -39,7 +39,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
+from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
 from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -204,7 +204,9 @@ def splice(
     first_onset: float | None = None,
     prohibited: list[tuple[float, float]] | None = None,
 ) -> None:
-    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
+    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``), each as long as it is heard (``split``,
+    ``rushes.timeline``). Untimed fades use the v0.1 ffmpeg splice."""
+    pieces = heard_pieces(pieces)
     tight_head = first_onset is not None and pieces and first_onset - pieces[0]["src0"] < fade_ms / 1000
     if joins == "fade" and not words and not tight_head:
         graph = splice_graph(pieces, fade_ms)
@@ -480,6 +482,18 @@ def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> Sta
     )
 
 
+def _note_music(ctx: Ctx, sound: dict) -> None:
+    """Whether the person's own music was generated, beside each track (`rushes.generated_media` reads it)."""
+    own = [a for a in sound.get("assets") or [] if a.get("kind") == "music" and a.get("origin") != "pack"]
+    if not own:
+        return
+    files = {a.id: a.path for a in soundrun.catalogue(ctx)} if any(a["origin"] != "path" for a in own) else {}
+    explicit = str(soundrun.settings(ctx)[0].get("music") or "")
+    for a in own:
+        file = Path(explicit).expanduser() if a["origin"] == "path" else files.get(a["id"])
+        a["made"] = made_facts.track(file) if file else made_facts.UNKNOWN
+
+
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict, *, no_speech: bool) -> None:
     """The measured voice finish chain and its gates (crest on the voice bus; the rest on the finished mix), with the
     soundscape's music and ambience beds (``[sound]``) on the master bus."""
@@ -505,6 +519,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         A = {**A, "peak_dip": dip}
     A = {**A, "music_start_s": start}  # never the profile's own value: -1 there means not set
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
+    _note_music(ctx, sound)
     lim = dict(
         min_crest=float(ctx.p("qa.min_crest", 9.0)),
         max_limiter=float(ctx.p("qa.max_limiter_share", 0.05)),
@@ -748,7 +763,7 @@ def _unended(facts: dict) -> list[str]:
 @stage(
     "audio",
     pins=["audio"],
-    version=7,
+    version=8,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -1007,6 +1022,8 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
             mixed,
         ]
     )
+    if "generated_music" not in rep:
+        rep["bed_made"] = made_facts.track(mp)  # whether that music was generated (`rushes.generated_media`)
     rep["steps"] = [s for s in rep["steps"] if not s.startswith("music bed ")]
     rep["steps"].append(
         f"music bed {(rep.get('music_bed') or {}).get('file', mp.name)}{' (generated)' if 'generated_music' in rep else ''}, ducked, "

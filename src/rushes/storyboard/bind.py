@@ -1,8 +1,9 @@
 """The approved storyboard on the full words of the run (#849).
 
-The storyboard was made from quick words; the edit works on the full ones. Both hear the same recording, so every quick
-word is matched with the full word that says the same at the same moment, across the whole recording at once: a word that
-was left out next to a kept one is recognised by itself, not by a time that may be off by a few tenths.
+The edit takes the storyboard's words when nothing changed since (``rushes.hearing``); after another setting or another
+recogniser the full ones differ from those, the "quick" ones here. Both hear the same recording, so every quick word is
+matched with the full word that says the same at the same moment, across the whole recording at once: a word that was left
+out next to a kept one is recognised by itself, not by a time that may be off by a few tenths.
 
 ``fit`` gives per part the full words it plays and its stretches in take time, or says why the full words do not support
 it. ``pins_of`` turns that into what each step is asked (``pins``).
@@ -16,13 +17,13 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from difflib import SequenceMatcher
-from pathlib import Path
 from typing import Any
 
 from ..broll import norm
 from ..decision_id import rev_of
 from ..trims import is_filler
 from .edits import taken_out
+from .pins import places
 
 NEAR_S = 1.0  # a word may be heard this much earlier or later
 SAME_PLACE_S = 0.35  # another word at the same moment is the same sound, heard differently
@@ -83,15 +84,6 @@ def match(light: list[list], full: list[list]) -> dict[int, tuple[int, bool]]:
     return out
 
 
-def places(ingest: dict) -> dict[str, float]:
-    """Recording name -> what to add to its own time to get take time, for every recording the take is made of."""
-    offsets = ingest.get("offsets") or {}
-    out = {Path(ingest[r]).name: -float(offsets.get(r) or 0.0) for r in ("audio_file", "cam", "main") if ingest.get(r)}
-    if ingest.get("clips"):
-        out |= {c["file"]: float(c["t0"]) + out[Path(ingest["main"]).name] for c in ingest["clips"]}
-    return out
-
-
 def _inside(part: dict, w: list) -> bool:
     if w[1] < part["t0"] - 0.02 or w[2] > part["t1"] + 0.02:
         return False
@@ -146,7 +138,8 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         agreed = {j for j, (_, like) in pairs.items() if like}
         agree = {pairs[j][0] for j in agreed}
         text = [" ".join(norm(w) for w in ws) for ws in ([light[i][0] for i in sorted(own)], [full[j][0] for j in row["words"]])]
-        row["sure"] = [j for j in row["words"] if j in agreed or (j in pairs and not is_filler(full[j][0]))]
+        whole = _written_apart(row["words"], pairs, light, full, add[p["file"]])
+        row["sure"] = [j for j in row["words"] if j in agreed | whole or (j in pairs and not is_filler(full[j][0]))]
         if sum(i in agree for i in said) < SUPPORT * len(said) and SequenceMatcher(None, *text).ratio() < SUPPORT:
             theirs = " ".join(full[j][0] for j in row["words"])
             ours = " ".join(w[0] for w in p["words"]) or p["text"]
@@ -155,6 +148,32 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
                 if theirs
                 else f'the full transcript hears no words there, not "{_short(ours)}"'
             )
+    return out
+
+
+def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: list, full: list, add: float) -> set[int]:
+    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test" or "t-tests".
+    Also a piece said while the quick read heard a word with a hyphen that has a half like it ("grey-" of "gray-haired")."""
+    said = [j for j in mine if not is_filler(full[j][0])]
+    out: set[int] = set()
+    for n, b in enumerate(said):
+        last, front, a = norm(full[b][0]), "", n
+        while a and full[said[a - 1]][0].endswith("-"):
+            a -= 1
+            front = norm(full[said[a]][0]) + front  # "re- re- record"
+            for one in {norm(light[pairs[j][0]][0]) for j in said[a : n + 1] if j in pairs}:
+                rest = one.removeprefix(front)
+                if rest != one and rest[:2] == last[:2] and alike(rest, last):
+                    out |= set(said[a : n + 1])
+    for one, t0, t1 in light:
+        halves = [norm(h) for h in one.split("-")[:-1]]
+        for j, after in zip(said, said[1:]) if any(halves) else []:
+            piece, at = norm(full[j][0]), (full[j][1] + full[j][2]) / 2
+            if norm(full[after][0]).startswith(piece):
+                continue  # "clim- climate-change": a stutter
+            if full[j][0].endswith("-") and t0 + add - 0.2 <= at <= t1 + add + 0.2:
+                if any(h[:1] == piece[:1] and 2 * len(piece) >= len(h) for h in halves):
+                    out.add(j)
     return out
 
 

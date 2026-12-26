@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import stage_store
 from .contract import RushesError
+from .skill_guides import one_look
 from .util import log
 
 if TYPE_CHECKING:
@@ -131,9 +132,11 @@ def _prune(ctx: Ctx) -> None:
 
 
 # -------------------------------------------------------------------------------------------------------- bringing back
-def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]]) -> list[str]:
+def bring_back(
+    ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], *, wait: frozenset[str] = frozenset()
+) -> list[str]:
     """Put back every kept result this run would make again, in stage order, each only when everything it depends on
-    stands. The names of the stages brought back."""
+    stands. ``wait``: stages whose sign-offs are looked at first, when it is their turn. The names of the stages brought back."""
     if not wanted(ctx) or not folder(ctx).is_dir():
         return []
     skip = ctx.p("stages.skip") or []
@@ -145,7 +148,7 @@ def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[
             try:
                 stood, key = _finished(ctx, stages[n])
                 if not stood:
-                    if not _restore(ctx, stages[n], key):
+                    if n in wait or not _restore(ctx, stages[n], key):
                         continue
                     back.append(n)
             except (OSError, RushesError) as e:  # an input that cannot be read: the stage itself reports it
@@ -204,6 +207,13 @@ def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
 
 
 def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
+    from . import generated_media  # noqa: PLC0415
+
+    with generated_media.replaced(ctx) if st.name == "package" else contextlib.nullcontext():
+        return _put_back(ctx, st, key)
+
+
+def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     p = _pipeline()
     man = _found(ctx, st, key)
     if man is None:
@@ -254,6 +264,7 @@ def decisions(ctx: Ctx, edits: dict | None = None, values: dict | None = None, a
     return hashlib.sha256(said.encode()).hexdigest()[:20]
 
 
+@one_look()
 def remember(ctx: Ctx, names: list[str]) -> None:
     """After a run of the stages ``names`` that finished: these decisions made these results. A run of a part says it
     only when the stages it left out stand as well: otherwise the video is still the one from before."""

@@ -1,0 +1,1 @@
+The address of a video you link to a shared style is read in full, also what is packed inside it. E-mail addresses, sign-in names, keys, the names of your computer and its user, and machines in a home network are refused.

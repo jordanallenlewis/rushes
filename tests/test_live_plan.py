@@ -392,6 +392,28 @@ def test_only_the_first_copy_hurries(tmp_path, monkeypatch):
     assert made == [(4, 8, True), (0, 4, False)]
 
 
+def test_a_copy_that_was_stopped_ends_no_other(tmp_path, monkeypatch):
+    """ffmpeg told to end says 255: the copies after it are still made, and that one is tried again, not for ever."""
+    codes, row = [255, 255], {"dir": str(tmp_path), "path": "x", "width": 64, "height": 36, "fps": 30.0}
+    ended = lambda *_a: subprocess.CompletedProcess([], codes.pop() if codes else 255, b"", b"")  # noqa: E731
+    monkeypatch.setattr(live_plan.read, "in_the_background", ended)
+    copies, other = live_plan.Copies(), threading.Event()
+    one = (tmp_path / "light/000.json", lambda: live_plan.read.light_copy(row, (0, 0.0, 30.0), 1))
+    copies.want("a", [one, (tmp_path / "001.json", other.set)])
+    assert other.wait(10)
+    deadline = time.monotonic() + 10
+    while not copies.failed(one[0]) and time.monotonic() < deadline:
+        copies.want("a", [one])
+        time.sleep(0.02)
+    assert copies.failed(one[0]) and not codes
+
+
+def test_a_clip_that_was_stopped_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(live_plan.read, "in_the_background", lambda *_a: subprocess.CompletedProcess([], 255, b"", b""))
+    with pytest.raises(live_plan.read.Stopped):
+        live_plan.make_clip(tmp_path / "a.mov", {"file": tmp_path / "k/light/000.mp4", "alpha": False, "side": 640})
+
+
 def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
     from rushes import overlays
 
@@ -422,7 +444,9 @@ def test_a_scene_the_step_drew_plays_on_its_own_frames(sample_run):
 
     ctx = ctx_of(sample_run, **{"scenes.enabled": True})
     by_hand = {"objects": {"cam": {"icon": "camera"}}, "steps": [{"word": 4, "do": "show", "of": "cam"}]}
-    edits = {"schema": "rushes.edits/2", "scenes": [{"t": 3.88, "words": 14, "scene": by_hand}]}
+    said, cut = json.loads(ctx.w("words.json").read_text())["words"], json.loads(ctx.w("edl.json").read_text())["pieces"]
+    t = next(w["t0"] for w in said if w["t0"] > 3.5 and any(p["src0"] <= w["t0"] and w["t0"] + 2 < p["src1"] for p in cut))
+    edits = {"schema": "rushes.edits/2", "scenes": [{"t": t, "words": 14, "scene": by_hand}]}
     (sample_run.take / "edits.json").write_text(json.dumps(edits))
     ctx.stage = "scenes"
     load_stages()["scenes"].fn(ctx)

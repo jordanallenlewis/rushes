@@ -85,7 +85,7 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         add("promise", 1, problem, 1.0)
     speech = story.speech
     if text[0]:
-        line = board._opening(text[0])[0]
+        line = board._opening(text[0], board.no_starts([by_n[n] for n in groups[0]]))[0]
         first = by_n[groups[0][0]]
         toks = [t for t in (broll.norm(w) for w in line.split()) if t]
         if not first["first"] and not promise.stands(by_n, first.get("again") or first["n"]):
@@ -295,6 +295,8 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
         after = order[order.index(first) + 1 :]
         if any(story.loud(n) for n in after):
             return None, "what is so loud after it belongs in the video"
+        if by_n[first].get("no_end"):
+            return None, board.NO_END
         if sum(by_n[n]["s"] for n in after) > 0.25 * sum(by_n[n]["s"] for n in order):
             return None, "too much would be lost after it"
         new.drop |= dict.fromkeys(after, "the ending is stronger one line earlier")
@@ -434,7 +436,7 @@ def board_text(story: Story, plan: Plan) -> str:
         seen = board.seen(note.get("seen"), us, shots, files, length)
         text = board.spell(" ".join(u["text"] for u in us), plan.spelling)
         ids = [story.by_n[n].get("again") or n for n in g]
-        text = board._opening(text)[0] if i == 1 else text  # as it will be heard
+        text = board._opening(text, board.no_starts(us))[0] if i == 1 else text  # as it will be heard
         parts = f"part {ids[0]}" if len(g) == 1 else "parts " + ", ".join(map(str, ids))
         parts += ", plays first here and again in its place" if us[0].get("again") else ""
         rows.append(f"{i}. ({length:.0f} s, {parts})" + (f' heard: "{text}"' if text else ""))
