@@ -23,6 +23,16 @@ describe('serve client', () => {
     expect(r.calls[1].init.body).toBe('{}');
     expect(r.calls[1].url).toBe('http://10.0.0.5:8765/ui/api/runs/abc/cancel');
   });
+  it('sends the displayed firewall id with Continue and keeps forget separate', async () => {
+    const r = recorder();
+    const c = new Client({ base: 'http://127.0.0.1:8765/', fetch: r.fetch });
+    await c.setSharing(true, 'first');
+    await c.pair('tower', '123456', true, 'second');
+    await c.setSharing(false, true);
+    expect(r.calls.map(call => JSON.parse(String(call.init.body)))).toEqual([
+      { on: true, allow: 'first' }, { address: 'tower', code: '123456', share: true, allow: 'second' }, { on: false, forget: true }
+    ]);
+  });
   it('works on the cookie alone after the ?t= redirect: no token, no Authorization, no t on media', async () => {
     const r = recorder();
     const c = new Client({ base: 'http://10.0.0.5:8765/', fetch: r.fetch });

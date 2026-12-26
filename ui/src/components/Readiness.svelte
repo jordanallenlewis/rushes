@@ -87,7 +87,7 @@
         <progress aria-label="Download progress" value={job.done} max={job.total}></progress>
         {#if here && job.state === 'downloading' && job.done >= job.total}Checking it on this computer. This can take a few minutes.{/if}
       {:else if job?.message}{job.message}
-      {:else if finish.length}Finish setup on {here ? 'this' : 'the shared'} computer for {finish.map(p => p.name).join(', ')}. {finish.length === 1 ? finish[0].fix : 'Details says how.'}
+      {:else if finish.length}Finish setup on {here ? 'this' : 'the shared'} computer for {[...new Set(finish.map(p => p.name))].join(', ')}. {finish.length === 1 ? finish[0].fix : 'Details says how.'}
       {/if}
     {/if}
   </div>

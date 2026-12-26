@@ -3,7 +3,7 @@ import { ownerNotices } from '../../src/lib/happenings';
 import type { Sharing } from '../../src/lib/types';
 
 const off: Sharing = { on: true, address: null, code: null, code_s: null, about: '', error: null };
-const wall = { state: 'open' as const, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+const wall = { id: 'open', state: 'open' as const, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
 
 it('tells the owner on every page what a paired device asks, once for each question', () => {
   const open = vi.fn();

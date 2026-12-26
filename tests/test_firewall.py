@@ -150,12 +150,12 @@ def windows_pc(monkeypatch):
 
 def test_no_then_yes(windows_pc):
     windows_pc.rules, windows_pc.answers = dict(CANCELLED), ["cancelled", "failed", "done"]
-    a = fw.allow(HOST, PORT, fw.check(HOST, PORT))
+    a = fw.allow(HOST, PORT, fw.check(HOST, PORT).id)
     assert a.state == "ask" and "did not get your permission" in a.text and "Continue" in a.steps[0]
-    a = fw.allow(HOST, PORT, a)
+    a = fw.allow(HOST, PORT, a.id)
     assert "could not add" in a.text
-    assert fw.allow(HOST, PORT, a).state == "open" and fw.permitted()
-    assert fw.allow(HOST, PORT, a).state == "open" and len(windows_pc.scripts) == 3  # allowed: Windows is not asked again
+    assert fw.allow(HOST, PORT, a.id).state == "open" and fw.permitted()
+    assert fw.allow(HOST, PORT, a.id).state == "open" and len(windows_pc.scripts) == 3  # allowed: Windows is not asked again
     windows_pc.answers = ["cancelled", "done"]
     assert fw.forget() is False
     assert fw.forget() is True and "New-" not in windows_pc.scripts[-1]
@@ -170,7 +170,7 @@ def test_an_unreadable_firewall_waits_for_the_owner(monkeypatch):
     a = fw.check(HOST, PORT)
     assert a.stops and a.state == "ask" and "Python" in a.text
     monkeypatch.setattr(fw, "elevate", lambda script: pytest.fail("there is nothing to change"))
-    assert not fw.allow(HOST, PORT, a).stops  # they went on
+    assert not fw.allow(HOST, PORT, a.id).stops  # they went on
     assert fw.check("127.0.0.1", PORT).state == "open"
 
 
@@ -225,7 +225,7 @@ def test_macos_starts_after_the_explanation(monkeypatch):
     _commands(monkeypatch, {"globalstate": ON, "blockall": "", "getappblocked": "not part of the firewall"})
     shown = fw.check(HOST, PORT)
     assert shown.stops
-    a = fw.allow(HOST, PORT, shown)
+    a = fw.allow(HOST, PORT, shown.id)
     assert not a.stops and "Choose Allow" in a.steps[0]
 
 
@@ -378,11 +378,23 @@ def test_the_other_computer_says_where_to_look(monkeypatch):
     assert "Local Network" in fails(OSError(workers.errno.EHOSTUNREACH, "no route"))
 
 
-def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_path):
+@pytest.fixture
+def windows_studio(request, monkeypatch, tmp_path):
     for module in ("starlette", "httpx", "cryptography"):
         pytest.importorskip(module)
     from .test_serve_api import AUTH, make_client
 
+    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
+    client = make_client(tmp_path, share_host=HOST)
+    client.headers.update(AUTH)
+    assert not client.get("/api/sharing").json()["data"]["on"]  # start asyncio before pretending to be Windows
+    return client, request.getfixturevalue("windows_pc")
+
+
+def test_the_studio_shares_only_after_the_permission(windows_studio, monkeypatch, tmp_path):
+    from .test_serve_api import AUTH, make_client
+
+    client, windows_pc = windows_studio
     started = []
 
     def start(**kw):  # noqa: ANN003, ANN202
@@ -400,11 +412,7 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
             stop=lambda: None,
         )
 
-    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
     monkeypatch.setattr(worker.Sharing, "start", start)
-    client = make_client(tmp_path, share_host=HOST)
-    assert not client.get("/api/sharing", headers=AUTH).json()["data"]["on"]
-    windows_pc = request.getfixturevalue("windows_pc")  # from here on: the imports above would look for real Windows parts
 
     def post(status=200, client=client, **body):  # noqa: ANN001, ANN003, ANN202
         r = client.post("/api/sharing", json=body, headers=AUTH)
@@ -421,52 +429,77 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
         s = post(on=True)
         assert not started and not s["on"] and not windows_pc.scripts
         assert "Python" in s["firewall"]["text"]
-    s = post(on=True, allow=True)
+    s = post(on=True, allow=s["firewall"]["id"])
     assert not s["on"] and s["firewall"]["state"] == "ask" and "Rushes sharing" in s["firewall"]["scope"]
     assert not windows_pc.scripts and not started  # explained first: nothing asked, nothing listens
     with monkeypatch.context() as m:
         m.setattr(fw, "read_windows", unreadable)
-        s = post(on=True, allow=True)
+        s = post(on=True, allow=s["firewall"]["id"])
         assert not s["on"] and "Python" in s["firewall"]["text"] and not windows_pc.scripts and not started
-    assert post(on=True, allow=True)["firewall"]["scope"] and not windows_pc.scripts
-    s = post(on=True, allow=True)
+    s = post(on=True, allow=s["firewall"]["id"])
+    assert s["firewall"]["scope"] and not windows_pc.scripts
+    s = post(on=True, allow=s["firewall"]["id"])
     assert not s["on"] and "nothing was changed" in s["firewall"]["text"] and not started
-    s = post(on=True, allow=True)
+    s = post(on=True, allow=s["firewall"]["id"])
     assert s["on"] and s["firewall"]["state"] == "open" and s["firewall"]["reached"] is False
     assert len(started) == 1 and started[0]["announce"] is True
     windows_pc.rules.clear()
-    assert post(on=True, allow=True)["firewall"]["scope"] and len(windows_pc.scripts) == 2
+    s = post(on=True, allow=s["firewall"]["id"])
+    assert s["firewall"]["scope"] and len(windows_pc.scripts) == 2
     for _ in range(2):
-        s = post(on=True, allow=True)
+        s = post(on=True, allow=s["firewall"]["id"])
         assert s["on"] and s["address"] == "https://x" and len(started) == 1
         assert "still on" in s["firewall"]["text"] and "nothing is shared" not in s["firewall"]["text"]
-    assert post(on=True, allow=True)["firewall"]["state"] == "open"
+    assert post(on=True, allow=s["firewall"]["id"])["firewall"]["state"] == "open"
     s = post(on=False)
     assert not s["on"] and s["firewall"]["permission"] and s["firewall"]["state"] is None
     assert post(on=False, forget=True)["firewall"]["permission"] is False
     for bad in ({"on": True, "forget": True}, {"on": False, "allow": True}, {"on": True, "allow": False}, {"allow": True}):
         post(400, **bad)
     away = make_client(tmp_path, share_host=HOST, client=("169.254.1.9", 50000))
-    post(403, away, on=True, allow=True)
+    post(403, away, on=True, allow="old")
 
 
-def test_pairing_waits_for_the_new_question(request, monkeypatch, tmp_path):
-    for module in ("starlette", "httpx", "cryptography"):
-        pytest.importorskip(module)
-    from .test_serve_api import AUTH, make_client
-
-    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
-    client = make_client(tmp_path, share_host=HOST)
-    pc = request.getfixturevalue("windows_pc")
+def test_pairing_waits_for_the_new_question(windows_studio, monkeypatch):
+    client, pc = windows_studio
     private = fw.read_windows(HOST)
     monkeypatch.setattr(fw, "read_windows", Mock(side_effect=[TimeoutError, private, private, private]))
     body = {"address": HOST, "code": "123456", "share": True}
     pc.answers = ["cancelled"]
     for expected in ("Python", "PowerShell", "nothing was changed"):
-        result = client.post("/api/workers", headers=AUTH, json=body).json()["data"]
+        result = client.post("/api/workers", json=body).json()["data"]
         assert result["worker"] is None and expected in str(result["sharing"]["firewall"])
-        body["allow"] = True
+        body["allow"] = result["sharing"]["firewall"]["id"]
     assert len(pc.scripts) == 1
+
+
+@pytest.mark.parametrize("pair", [False, True])
+@pytest.mark.parametrize("unread_first", [False, True])
+def test_continue_answers_only_the_question_on_screen(windows_studio, monkeypatch, pair, unread_first):
+    client, pc = windows_studio
+    monkeypatch.setattr(worker.Sharing, "start", lambda **kw: pytest.fail("started before explaining Python"))
+    pc.answers = ["cancelled"]
+    reads = [TimeoutError, fw.read_windows(HOST)]
+    if not unread_first:
+        reads.reverse()
+    monkeypatch.setattr(fw, "read_windows", Mock(side_effect=[*reads, reads[1], reads[1]]))
+    path = "/api/workers" if pair else "/api/sharing"
+    body = {"address": HOST, "code": "123456", "share": True} if pair else {"on": True}
+
+    def post(**extra) -> dict:  # noqa: ANN003
+        r = client.post(path, json=body | extra).json()["data"]
+        if pair:
+            assert r["worker"] is None
+            r = r["sharing"]
+        assert not r["on"]
+        return r["firewall"]
+
+    first, second = post(), post()
+    again = post(allow=first["id"])
+    assert not pc.scripts and again == second
+    assert first["id"] != second["id"]
+    old = client.post(path, json=body | {"allow": True})
+    assert old.status_code == 400 and "Reload the page" in old.json()["error"]["message"]
 
 
 def test_another_computer_that_connects_is_the_proof(monkeypatch):

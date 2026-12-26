@@ -96,7 +96,7 @@ def _shares_after(studio, pc, *answers):  # noqa: ANN001, ANN002, ANN202, F811
         said = " ".join(s["firewall"]["steps"])
         assert "press Continue" in said or "Press Continue" in said
         assert "Windows PowerShell, not Rushes" in said and "Choose Yes" in said or "choose Yes" in said
-        s = _post(studio, "/api/sharing", {"on": True, "allow": True})
+        s = _post(studio, "/api/sharing", {"on": True, "allow": s["firewall"]["id"]})
         if answers[n] == "no":
             assert "nothing is shared and nothing was changed" in s["firewall"]["text"] and pc.rules == rules
     return s

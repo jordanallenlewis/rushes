@@ -2469,10 +2469,10 @@ def _terminal_firewall(host: str, port: int) -> firewall.Answer | None:
         except (KeyboardInterrupt, EOFError):
             return None
         shown = answer
-        answer = firewall.allow(host, port, shown)
+        answer = firewall.allow(host, port, shown.id)
         if answer.stops or (answer.state == "check" and answer.text != shown.text):
             say(answer)
-        if answer.same_question(shown):
+        if answer.id == shown.id:
             break
     if answer.stops:
         print("Nothing is shared. To try again, run this command again.", flush=True)

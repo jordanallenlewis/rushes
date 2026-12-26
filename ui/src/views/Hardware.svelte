@@ -168,9 +168,9 @@
   /** The paired devices that tried and got no answer from this one, as the start of a sentence. */
   const keptOut = $derived(sharing?.on && firewall?.kept_out?.length ? `${firewall.kept_out.join(' and ')} ${firewall.kept_out.length > 1 ? 'get' : 'gets'} no answer` : '');
   let asking = $state(false); // the system shows its own question now, perhaps behind this window
-  async function share(on: boolean, ask = false) {
+  async function share(on: boolean, ask: string | boolean = false) {
     if (sharingBusy) return;
-    sharingBusy = true; asking = ask;
+    sharingBusy = true; asking = !!ask;
     try { sharing = await app.client.setSharing(on, ask); } catch (e) { app.error(e, 'Could not change sharing'); } finally { sharingBusy = asking = false; }
   }
   /** A new pairing code on this computer's screen: the only place a code opens. */
@@ -515,7 +515,7 @@
               </div>
               {#if !sharing.on || firewall.state === 'ask'}
                 <div class="acts">
-                  <button class="btn primary" disabled={sharingBusy} data-testid="sharing-allow" onclick={() => share(true, firewall?.state === 'ask')}>{firewall.state === 'ask' ? 'Continue' : 'Try again'}</button>
+                  <button class="btn primary" disabled={sharingBusy} data-testid="sharing-allow" onclick={() => share(true, firewall?.state === 'ask' && firewall.id)}>{firewall.state === 'ask' ? 'Continue' : 'Try again'}</button>
                   {#if !sharing.on}<button class="btn" disabled={sharingBusy} onclick={() => share(false)}>Not now</button>{/if}
                 </div>
               {/if}

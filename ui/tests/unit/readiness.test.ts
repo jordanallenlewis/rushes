@@ -127,6 +127,18 @@ it('asks once before it removes the graphics filters', async () => {
   request.mockRestore(); change.mockRestore();
 });
 
+it('names a shared update once and keeps each affected step in Details', async () => {
+  const parts = ['Smooth skin', 'Blur the background', 'Export video', 'Transcribe'].map(does => ({
+    id: does, does, name: 'Rushes update', finish: true, download: false, licence: 'Apache-2.0', size: null
+  }));
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ parts });
+  render(Readiness, { id: 'one' });
+  await screen.findByText('Details');
+  expect(screen.getByRole('status').textContent?.match(/Rushes update/g)).toHaveLength(1);
+  for (const part of parts) expect(screen.getByText(part.does.toLowerCase(), { exact: false })).toBeInTheDocument();
+  request.mockRestore();
+});
+
 it('names only what can be finished, and how', async () => {
   const speech = { id: 'faster-whisper', name: 'English speech model', size: null, download: false, finish: false, licence: 'MIT', fix: 'The first transcription downloads it.' };
   const other = { ...filters, download: false, finish: false, size: null };

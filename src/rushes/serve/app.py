@@ -2264,27 +2264,37 @@ def build_app(cfg: Config) -> Starlette:
         await _small_body(request)
         return _ok("serve workers search", await anyio.to_thread.run_sync(discovery.search))
 
+    def firewall_answer(request: Request, body: dict, on: bool) -> str | None:
+        if ("allow" in body or "forget" in body) and not _loopback(request):
+            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
+        if "allow" not in body:
+            return None
+        shown = body.pop("allow")
+        if on is not True or not isinstance(shown, str) or not shown:
+            raise RushesError("usage", "Reload the page to see the current firewall question.")
+        return shown
+
     @handle("serve workers pair")
     async def workers_pair_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
 
         body = await _small_body(request)
-        share, allow = body.pop("share", False), body.pop("allow", False)
+        share = body.pop("share", False)
+        allow = firewall_answer(request, body, share)
         if set(body) != {"address", "code"} or not all(isinstance(body[k], str) for k in body) or not isinstance(share, bool):
             raise RushesError("usage", "send the address and the code", fix='{"address": "...", "code": "123456"}')
-        if not isinstance(allow, bool) or (allow and not share):
-            raise RushesError("usage", "allow goes with share", fix='{"share": true, "allow": true}')
-        if allow and not _loopback(request):
-            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
 
         def pair() -> dict:
-            started = share and share_for_now(allow)
-            if share and firewall_stops():  # nothing was sent: the person answers first, or pairs without sharing
-                asked = sharing_state()
-                with sharing_lock:
-                    if "on" not in shared and "waiting" not in shared:
-                        shared.pop("firewall", None)  # the question belongs to that dialog, not to the page behind it
-                return {"worker": None, "pair": None, "sharing": asked}
+            started = False
+            with sharing_lock:
+                if share and "on" not in shared:
+                    start_sharing(allow)
+                    if firewall_stops():
+                        asked = sharing_state()
+                        if "waiting" not in shared:
+                            shared.pop("firewall", None)
+                        return {"worker": None, "pair": None, "sharing": asked}
+                    started = "on" in shared
             try:
                 entry = workers.pair(body["address"], body["code"], studio=True)
             except BaseException:
@@ -2481,7 +2491,11 @@ def build_app(cfg: Config) -> Starlette:
             threading.Thread(target=look, daemon=True, name="rushes-firewall").start()
         asks = answer is not None and answer.state == "ask" and not answer.unread and sys.platform == "win32"
         return {
-            **(answer.public() if answer is not None else {"state": None, "text": "", "steps": [], "command": "", "undo": ""}),
+            **(
+                answer.public()
+                if answer is not None
+                else {"id": "", "state": None, "text": "", "steps": [], "command": "", "undo": ""}
+            ),
             "scope": firewall.scope(cfg.share_port) if asks else "",
             "reached": reached,
             "kept_out": out,
@@ -2504,18 +2518,6 @@ def build_app(cfg: Config) -> Starlette:
                 shared["error"] = "The Windows permission is still there. To remove it, choose Yes when Windows asks."
         return sharing_state()
 
-    def share_for_now(allow: bool) -> bool:
-        """Switch sharing on for a pair about to be made; whether this did it. Still off with `firewall_stops`: the
-        person has to answer the firewall's question first."""
-        with sharing_lock:
-            if "on" not in shared:
-                shown = shared.pop("pair_firewall", None)
-                start_sharing(shown if allow else None)
-                if firewall_stops():
-                    shared["pair_firewall"] = shared["firewall"][0]
-                return "on" in shared
-        return False
-
     def firewall_stops() -> bool:
         return "on" not in shared and "firewall" in shared and shared["firewall"][0].stops
 
@@ -2525,7 +2527,7 @@ def build_app(cfg: Config) -> Starlette:
                 s.stop()
             shared.pop("firewall", None)
 
-    def start_sharing(shown: Any = None) -> None:
+    def start_sharing(shown: str | None = None) -> None:
         """Caller holds ``sharing_lock``. Every way to switch sharing on comes through here, so nothing listens before the
         firewall lets others in (Windows would ask about Python). ``shown`` is the question the person answered."""
         from .. import firewall, lan  # noqa: PLC0415
@@ -2550,7 +2552,7 @@ def build_app(cfg: Config) -> Starlette:
             s.pairing.on_pair = paired_news.append
             shared["error"] = next((n for n in notes if "certificate" in n), None)
 
-    def set_sharing(on: bool, allow: bool = False) -> dict:
+    def set_sharing(on: bool, allow: str | None = None) -> dict:
         """The owner's switch: what it is set to is kept for the next start."""
         from .. import firewall  # noqa: PLC0415
         from ..worker import share_folder  # noqa: PLC0415
@@ -2560,11 +2562,10 @@ def build_app(cfg: Config) -> Starlette:
             for k in ("error", "restored"):
                 shared.pop(k, None)
             if on:
-                shown = shared.get("firewall", (None,))[0] if allow else None
                 if "on" not in shared:
-                    start_sharing(shown)
-                elif shown:
-                    answer = firewall.allow(shared["host"], cfg.share_port, shown, sharing=True)
+                    start_sharing(allow)
+                elif allow:
+                    answer = firewall.allow(shared["host"], cfg.share_port, allow, sharing=True)
                     shared["firewall"] = (answer, time.monotonic())
             else:
                 shared.pop("waiting", None)
@@ -2626,15 +2627,13 @@ def build_app(cfg: Config) -> Starlette:
             return _ok("serve sharing", await anyio.to_thread.run_sync(sharing_state))  # it imports the worker
         body = await _small_body(request)
         on = body.get("on")
-        # allow (with on) and forget (with off) go on to the system's own question, on this computer's screen
-        ask = body == {"on": on, "allow" if on else "forget": True}
-        if not isinstance(on, bool) or not (ask or body == {"on": on}):
+        allow = firewall_answer(request, body, on)
+        forget = on is False and body == {"on": False, "forget": True}
+        if not isinstance(on, bool) or not (forget or body == {"on": on}):
             raise RushesError("usage", "send on: true or false", fix='{"on": true}')
-        if ask and not _loopback(request):
-            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
-        if ask and not on:
+        if forget:
             return _ok("serve sharing", await anyio.to_thread.run_sync(forget_permission))
-        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, on, ask))
+        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, on, allow))
 
     @handle("serve sharing code")
     async def sharing_code_ep(request: Request) -> Response:

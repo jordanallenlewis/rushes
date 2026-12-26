@@ -20,6 +20,7 @@ Invariants:
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import ntpath
@@ -62,11 +63,20 @@ class Answer:
         """The same after the person read it: a firewall that nobody can read stops nothing then."""
         return Answer("check", self.text) if self.unread else self
 
-    def same_question(self, other: Answer) -> bool:
-        return (self.state, self.unread, self.profile, self.remove) == (other.state, other.unread, other.profile, other.remove)
+    @property
+    def id(self) -> str:
+        question = json.dumps((self.state, self.unread, self.profile, self.remove))
+        return hashlib.sha256(question.encode()).hexdigest()[:16]
 
     def public(self) -> dict[str, Any]:
-        return {"state": self.state, "text": self.text, "steps": list(self.steps), "command": self.command, "undo": self.undo}
+        return {
+            "id": self.id,
+            "state": self.state,
+            "text": self.text,
+            "steps": list(self.steps),
+            "command": self.command,
+            "undo": self.undo,
+        }
 
 
 def program() -> str:
@@ -425,10 +435,10 @@ def elevate(script: str) -> str:
             ole.CoUninitialize()
 
 
-def allow(host: str, port: int, shown: Answer, *, sharing: bool = False) -> Answer:
+def allow(host: str, port: int, shown: str, *, sharing: bool = False) -> Answer:
     """The person chose Continue: ask the system for the permission now, and say what the firewall does after it."""
     answer = check(host, port)
-    if answer.state != "ask" or not answer.same_question(shown):
+    if answer.state != "ask" or answer.id != shown:
         return answer
     if answer.unread:
         return answer.told()

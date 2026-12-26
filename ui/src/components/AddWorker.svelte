@@ -58,9 +58,9 @@
   /** The code is opened on the other device (Show a code there); this one only types it. `allow`: the person has read
    * what the system will ask. */
   function submit(e: SubmitEvent) { e.preventDefault(); void pair(); }
-  async function pair(allow = false) {
+  async function pair(allow?: string) {
     if (paired || !app.caps.workers || !address || self || digits.length !== 6 || pairing) return;
-    pairing = true; problem = ''; asking = allow;
+    pairing = true; problem = ''; asking = !!allow;
     try {
       const r = await app.client.pair(address, digits, share && !!sharing, allow);
       if (!r.worker) {
@@ -133,7 +133,7 @@
       <div class="actions end">
         <button type="button" class="btn ghost" onclick={onclose}>Cancel</button>
         <button type="button" class="btn" disabled={pairing} onclick={oneWay}>Pair one way</button>
-        <button type="button" class="btn primary" disabled={pairing} onclick={() => pair(firewall.state === 'ask')}>{firewall.state === 'ask' ? 'Continue' : 'Try again'}</button>
+        <button type="button" class="btn primary" disabled={pairing} onclick={() => pair(firewall.state === 'ask' ? firewall.id : undefined)}>{firewall.state === 'ask' ? 'Continue' : 'Try again'}</button>
       </div>
     {:else}
     {#if app.caps.workers}

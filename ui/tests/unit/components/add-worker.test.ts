@@ -48,7 +48,7 @@ async function pairWith(sharing: object, answer: object, click = false, shows = 
   await fireEvent.input(screen.getByLabelText('Address'), { target: { value: '192.0.2.2' } });
   await fireEvent.input(screen.getByLabelText(/Code shown/), { target: { value: '123456' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
-  expect(pair).toHaveBeenCalledWith('192.0.2.2', '123456', on, false);
+  expect(pair).toHaveBeenCalledWith('192.0.2.2', '123456', on, undefined);
   return { on, said: (await screen.findByTestId(shows)).textContent };
 }
 
@@ -70,15 +70,15 @@ it('says what is in the way of the second direction', async () => {
 });
 
 it('asks about the firewall before it pairs, and says No as one direction', async () => {
-  const wall = { state: 'ask' as const, text: 'Windows keeps other devices out.', steps: ['Press Continue.', 'Choose Yes.'], command: '', scope: 'Only port 8792.', reached: false, permission: false };
+  const wall = { id: 'paired', state: 'ask' as const, text: 'Windows keeps other devices out.', steps: ['Press Continue.', 'Choose Yes.'], command: '', scope: 'Only port 8792.', reached: false, permission: false };
   const stop = { worker: null, pair: null, sharing: { ...off, firewall: wall } };
   await pairWith({}, stop, false, 'pair-firewall');
   const step = await screen.findByTestId('pair-firewall');
   expect(step).toHaveTextContent(/Not paired yet.*Choose Yes.*Only port 8792.*not the other way round until it is allowed/);
   await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', true, true); // the person has read it
+  expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', true, wall.id); // the person has read it
   await fireEvent.click(await screen.findByRole('button', { name: 'Pair one way' }));
-  expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', false, false);
+  expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', false, undefined);
 });
 
 it('after pairing says for both computers what each is ready for', async () => {

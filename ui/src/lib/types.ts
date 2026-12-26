@@ -209,12 +209,12 @@ export interface Sharing {
 }
 /** POST /api/sharing/copies/clear: `said` is what was freed and what was kept because it is in use, in words. */
 export interface SharingCleared extends Sharing { cleared: { freed: number; kept: number; locked: number; said: string }; }
-/** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
- * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
+/** What this device's firewall does with others. `ask`: Continue sends the displayed id as allow.
+ * `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
  * `permission`: Rushes' Windows rule exists. `kept_out`: paired devices that tried and got no answer from this one. `undo`: the
  * command that takes back a permission given in a terminal. */
 export interface SharingFirewall {
-  state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
+  id: string; state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
   reached: boolean; permission: boolean; kept_out?: string[]; undo?: string;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }

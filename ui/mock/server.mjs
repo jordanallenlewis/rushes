@@ -869,26 +869,26 @@ liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', (
 const PAIR_CODE = '246810';
 const paired = [];
 const SHARE_ABOUT = "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. With discovery installed, this network also sees its GPU, memory and Rushes version.";
-const NO_WALL = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+const NO_WALL = { id: '', state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
 const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, firewall: { ...NO_WALL }, about: SHARE_ABOUT };
 sharing.copies = { bytes: 18.2e9, files: 14, limit: 20e9, about: 'These are copies of footage that paired devices sent here. Removing them never touches an original: a device that needs one again sends it again. One that no edit used for 3 days goes by itself.' };
 // The firewall of the mock's computer (POST /mock/firewall): null lets others in; "ask" is a new Windows computer whose
 // owner says Yes, "no" one who says No; "public" a network Windows calls public. The words are those of firewall.py.
 let wall = null;
-const ASK = { ...NO_WALL, state: 'ask', text: 'Windows keeps other devices out until you allow Rushes.', steps: ['Press Continue. Windows then asks if an app may make changes to this device.', 'The question names Windows PowerShell, not Rushes: only an administrator may change the firewall, and Rushes uses that part of Windows to add its permission.', "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.", 'No question in sight? Look for a shield in the taskbar and press it.'], scope: 'The permission is a firewall rule named Rushes sharing. It lets in only devices on this private network, only to the program that shares, on port 8792 and 5353 (so that Find devices sees this one).' };
+const ASK = { ...NO_WALL, id: 'private', state: 'ask', text: 'Windows keeps other devices out until you allow Rushes.', steps: ['Press Continue. Windows then asks if an app may make changes to this device.', 'The question names Windows PowerShell, not Rushes: only an administrator may change the firewall, and Rushes uses that part of Windows to add its permission.', "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.", 'No question in sight? Look for a shield in the taskbar and press it.'], scope: 'The permission is a firewall rule named Rushes sharing. It lets in only devices on this private network, only to the program that shares, on port 8792 and 5353 (so that Find devices sees this one).' };
 const SAID_NO = { ...ASK, text: 'Windows did not get your permission, so nothing is shared and nothing was changed.', steps: ['To try again, press Continue and choose Yes when Windows asks.', ...ASK.steps.slice(1)] };
-const PUBLIC = { ...NO_WALL, state: 'blocked', text: 'Windows treats this network as public, like one in a café, so it hides this device from the others. If this is your home or office network, tell Windows so.', steps: ['Open Windows Settings, then Network & internet.', 'Choose Properties of the network you are connected to (Ethernet or Wi-Fi).', 'Under Network profile type, choose Private network.'] };
+const PUBLIC = { ...NO_WALL, id: 'public', state: 'blocked', text: 'Windows treats this network as public, like one in a café, so it hides this device from the others. If this is your home or office network, tell Windows so.', steps: ['Open Windows Settings, then Network & internet.', 'Choose Properties of the network you are connected to (Ethernet or Wi-Fi).', 'Under Network profile type, choose Private network.'] };
 /** Switch sharing on, unless the firewall has a question first: whether it is on. */
 function shareNow(allow) {
   if (sharing.on) return true;
   const stop = wall === 'public' ? PUBLIC : wall && !allow ? ASK : wall === 'no' ? SAID_NO : null;
   if (stop) { sharing.firewall = stop; return false; }
   const permission = !!wall || sharing.firewall.permission;
-  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
+  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, id: 'open', state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
   return true;
 }
 // {out: [names]}: paired devices that get no answer from this one, with what the firewall says then ("public" or lets others in)
-route('POST', '/mock/firewall', async (req, res) => { const b = await body(req); if (b?.out) { sharing.firewall = { ...(b.wall === 'public' ? PUBLIC : { ...sharing.firewall, state: 'open' }), reached: false, kept_out: b.out }; return send(res, 200, env('mock firewall', {})); } if (b?.undo) { sharing.firewall = { ...NO_WALL, undo: b.undo }; return send(res, 200, env('mock firewall', {})); } wall = b?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
+route('POST', '/mock/firewall', async (req, res) => { const b = await body(req); if (b?.out) { sharing.firewall = { ...(b.wall === 'public' ? PUBLIC : { ...sharing.firewall, id: 'open', state: 'open' }), reached: false, kept_out: b.out }; return send(res, 200, env('mock firewall', {})); } if (b?.undo) { sharing.firewall = { ...NO_WALL, undo: b.undo }; return send(res, 200, env('mock firewall', {})); } wall = b?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -930,7 +930,7 @@ liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: har
 liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No devices found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
-  if (b.share && !shareNow(b.allow === true)) {
+  if (b.share && !shareNow(b.allow === ASK.id)) {
     const asked = { ...sharing };
     sharing.firewall = { ...NO_WALL };
     return { worker: null, pair: null, sharing: asked };
@@ -1035,7 +1035,7 @@ liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remo
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => {
-  if (b.on === true) shareNow(b.allow === true);
+  if (b.on === true) shareNow(b.allow === ASK.id);
   else {
     const permission = b.forget ? false : sharing.firewall.permission;
     Object.assign(sharing, { on: false, declined: true, asks: [], automatic: false, preparation: null, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, firewall: { ...NO_WALL, permission } });
