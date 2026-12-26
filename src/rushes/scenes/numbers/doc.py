@@ -281,7 +281,7 @@ def _named(doc: dict, table: Table, x: str) -> set[str]:
 
 
 _COUNTS = set(  # a name that begins with one of these does not say yet what it is of
-    "a an the of in top bottom net gross other first last year month week day quarter hour time date season number numbers count total totals sum share rate ratio percent percentage average mean median value values amount level change "
+    "a an the of in top bottom net gross other first last year years month months week weeks day days quarter quarters time season number numbers count total totals sum share rate ratio percent percentage average mean median value values amount level change "
     "max min maximum minimum highest lowest new all no per".split()
 )
 
@@ -297,12 +297,14 @@ def _begun(doc: dict, table: Table, x: str, beside: bool = False) -> dict[str, s
         for name in (_words_of(c), _words_of(_BRACKETS.sub("", c))):
             while name and (at := _said_at(name, title, True)):
                 title = f"{title[: at[0]]}\n{title[at[1] :]}"
-    small = _COUNTS | {w.lower() for name in (x, *map(str, MONTHS)) for w in _words_of(name).split()}
+    small = {w.lower().rstrip("s") for name in (x, *MONTHS) for w in _words_of(name).split()}
 
     def says(w: str) -> bool:
         """Whether a word names a thing: "is", "on", "not", a year or what the rows are called do not."""
         b = w.lower()
-        return len(w) > 1 and not w[0].isdigit() and not {b, b.rstrip("s"), f"{b}s"} & small and not is_function(b)
+        if len(w) < 2 or w[0].isdigit() or b in _COUNTS or b.rstrip("s") in small:
+            return False
+        return not is_function(b) or (w.isupper() and re.search(rf"(?<!\w){re.escape(w)}(?!\w)", title) is not None)  # US, IT
 
     for c in table.columns:
         if c == x or table.kind(c) != "number" or any(c in cs for cs in places_of(table)):

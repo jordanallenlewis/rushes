@@ -830,6 +830,8 @@ def test_a_name_without_a_value_is_not_left_out_without_a_word(last):
         ("births per 1000,deaths per 1000", "Births and deaths", "births per 1000"), ("rain,wind speed at noon,wind gusts at noon", "Wind gusts in May", "wind gusts at noon"),
         ("anomaly,is estimate", "The world is getting warmer", "anomaly"), ("arrivals,on time", "Trains on the rise", "arrivals"),
         ("price,for export", "Coffee for everyone", "price"), ("co2,year over year change", "Year after year it climbs", "co2"),
+        ("China exports,US exports", "The US is falling behind", "US exports"), ("budget,IT spending", "IT costs more", "IT spending"),
+        ("budget,IT spending", "Did it cost more", "budget"), ("wages,hours worked", "Hours are falling", "hours worked"), ("tv,news reports", "News is dying", "news reports"),
         ("revenue,top 10 share", "The top of the hill", "revenue"), ("price,not sold", "It is not over", "price"),
         ("rain,windmills built", "The wind in Bergen", "rain"), ("births,deaths per 1000", "A town", "births"),
     ],

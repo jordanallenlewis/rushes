@@ -160,6 +160,11 @@ def test_a_number_nobody_said_needs_its_source_and_shows_it(tmp_path):
     long = {**doc, "steps": [*doc["steps"][:-1], {**doc["steps"][-1], "number": {"value": 62, "source": "W" * 60}}]}
     with pytest.raises(NoPictures, match="too long"):
         made_scene(long, part, scene.t1, 99.0, 30.0, LOOKS["paper"], (640, 360), tmp_path, [], [], 0.85)
+    name = "International Energy Agency, World Energy Outlook of 2025"  # goes on in a second line
+    long["steps"][-1]["number"]["source"] = name
+    for material in LOOKS:
+        made = made_scene(long, part, scene.t1, 99.0, 30.0, LOOKS[material], (640, 360), tmp_path, [], [], 0.85)
+        assert " ".join(w.text for w in made.film.set.words).count(f"Source: {name}") == 1
     count = {
         "objects": {"t": {"icon": "tree"}},
         "steps": [

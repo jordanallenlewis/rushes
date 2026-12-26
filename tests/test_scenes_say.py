@@ -44,6 +44,26 @@ def test_a_figure_that_begins_with_its_point_is_a_part_of_one(text, value):
     assert next(a for i in range(len(words)) if (a := say.amount(words, i))).value == value
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "In 2018 - solar was seventeen percent.", "In 2018 it was \u2013 seventeen percent.", "It gives - and this is new - about seventeen beans.",
+        "The negative trend stopped at seventeen percent.", "It got seventeen percent negative reviews.", "It was seventeen percent after years under zero.",
+        "It was ...17% then.", "It was ..17% then.", "At that point seventeen people left.", "A tree with negative roots makes seventeen acorns.",
+    ],
+)  # fmt: skip
+def test_a_dash_or_a_negative_trend_changes_no_number(text):
+    words = timed(text)
+    got = next(a for i in range(len(words)) if (a := say.amount(words, i)) and a.value != 2018)
+    assert (got.value, got.below) == (17.0, False)
+
+
+def test_point_five_is_not_five():
+    for text in ("It was point five percent.", "It is about point five percent.", "It was two point five percent."):
+        words = timed(text)
+        assert not any(say.amount(words, i) for i in range(len(words))), text
+
+
 def test_a_label_is_the_speakers_noun_phrase():
     words = timed("It makes up only two percent of your weight.")
     a = next(x for x in say.found(words) if isinstance(x, say.Amount))

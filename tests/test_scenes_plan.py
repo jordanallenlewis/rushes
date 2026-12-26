@@ -51,5 +51,7 @@ def test_a_value_below_zero_is_no_column():
         ("four percent", "negative nine percent"),
         ("four percent", "$-9"),
         ("four percent", "minus one in ten"),
+        ("four percent", "point five percent"),
+        ("four percent", "two point five percent"),
     ):
         assert not any(x["do"] == "bar" for s in plan.choose(timed(text.format(a, b))) for x in s.doc["steps"])

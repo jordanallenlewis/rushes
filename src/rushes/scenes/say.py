@@ -32,6 +32,13 @@ _MORE = {"over", "than"}  # "more than", "over"
 _LESS = {"about", "around", "nearly", "almost", "roughly", "approximately", "some"}
 _MINUS = {"minus", "negative"}
 _DASH = "\\-\u2010-\u2013\u2212\ufe63\uff0d"  # everything that is written for a minus
+_HEDGE = _LESS | set(
+    "exactly just more less than something like a full only over under at least most close to maybe perhaps even as much".split()
+)
+_BEFORE_POINT = _LESS | set(
+    "was is were are be of to at by just only hit reached minus negative from under over than exactly".split()
+)
+_MEASURE = set("degree degrees celsius fahrenheit centigrade kelvin percent c f points".split())
 _NOT = {"not", "no", "never", "isn't", "wasn't", "aren't", "without", "don't", "didn't", "doesn't"}
 _PARTS = {"third": 3, "thirds": 3, "quarter": 4, "quarters": 4, "fifth": 5, "fifths": 5, "tenth": 10, "tenths": 10}
 _THE = {"the", "those", "these", "our", "my", "all"}
@@ -282,7 +289,7 @@ def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str,
     """The number that starts at word ``i``: (last word, value shown, size, before, after, decimals)."""
     n = len(words)
     b = bare(words[i].text)
-    if re.match(r"[^\w$\u00a3\u20ac]*[$\u00a3\u20ac]?[^\w.]?\.\d", words[i].text):  # .5% is a half
+    if re.match(r"[^\w$\u00a3\u20ac.]*[$\u00a3\u20ac]?[^\w.]?\.\d", words[i].text):  # .5% is a half; ...17% is not
         b = re.sub(r"^([$\u00a3\u20ac]?)\.?", r"\g<1>0.", b)
     before, after, decimals = "", "", 0
     if m := _DIGITS.match(b):
@@ -580,30 +587,43 @@ def _one(t: Thing | None) -> Thing | None:
 
 
 def _below(words: Sequence[Word], i: int, k: int) -> bool:
-    """Whether the number on words ``i..k`` is said to be below zero: minus five, -5%, five degrees below zero."""
+    """Whether the number on words ``i..k`` is said to be below zero: minus five, minus something like five, -5%, five degrees
+    below zero. A dash in a sentence, a negative trend and "17 percent negative reviews" say nothing about the number."""
     if re.match(rf"[(\"'\u201c]*(?:[{_DASH}]\s*[$\u00a3\u20ac]?|[$\u00a3\u20ac][{_DASH}])\.?\d", words[i].text):
         return True
-    for w in reversed(words[max(0, i - 5) : i]):  # "minus about five", "minus something like five"
-        if ends(w.text) or (b := bare(w.text)) in _ONES or b in _TENS or b in ("and", "but") or any(c.isdigit() for c in b):
-            break
-        if b in _MINUS or re.fullmatch(rf"[{_DASH}]", w.text):
-            return True
-    after = []
-    for w in words[k : k + 8]:
-        after.append(bare(w.text))
-        if ends(w.text) or (len(after) > 1 and after[-1] in _BREAK):
-            break
-    if after[1:2] == ["negative"]:
+    q = i - 1
+    if q >= 0 and words[q].text in ("-", "\u2212") and bare(words[i].text)[:1].isdigit():
         return True
-    return any(a in ("below", "under") and b in ("zero", "freezing", "nought") for a, b in zip(after, after[1:]))
+    while q >= 0 and not ends(words[q].text) and bare(words[q].text) in _HEDGE:
+        q -= 1
+    if q >= 0 and not ends(words[q].text) and bare(words[q].text) in _MINUS:
+        return True
+    q = k
+    while q + 1 < len(words) and not ends(words[q].text) and bare(words[q + 1].text) in _MEASURE:
+        q += 1
+    if ends(words[q].text) or q + 1 >= len(words):
+        return False
+    after, then = bare(words[q + 1].text), bare(words[q + 2].text) if q + 2 < len(words) else ""
+    if after == "negative":
+        return ends(words[q + 1].text) or not then or is_function(then)
+    return after in ("below", "under") and then in ("zero", "freezing", "nought")
+
+
+def _of_a_point(words: Sequence[Word], i: int) -> bool:
+    """ "point five": the figure at ``i`` is a part of one, and not five."""
+    if i < 1 or bare(words[i - 1].text) != "point" or ends(words[i - 1].text):
+        return False
+    return i < 2 or bare(words[i - 2].text) in _BEFORE_POINT or _figure(words, i - 2) is not None  # at that point five people
 
 
 def amount(words: Sequence[Word], i: int) -> Amount | None:
     """The number said from word ``i`` on, with what it counts."""
     got = _figure(words, i)
-    if got is None:
+    if got is None or _of_a_point(words, i):
         return None
     j, value, size, before, after, decimals = got
+    if j + 2 < len(words) and _of_a_point(words, j + 2) and _figure(words, j + 2):
+        return None  # "two point five" is not two
     before_word = bare(words[i - 1].text) if i and not ends(words[i - 1].text) else ""
     lead = [bare(w.text) for w in words[max(0, i - 3) : i]]
     if set(lead) & {*_NOT, "between"} or lead[-1:] == ["or"] or (lead[-1:] == ["to"] and i > 1 and _figure(words, i - 2)):

@@ -238,8 +238,10 @@ def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]
 
 
 def _hidden(words: Sequence[Y.Word], seen: list) -> bool:
-    """Whether a value below zero was said that is read as no plain number: "$-17", "minus one in ten"."""
+    """Whether a value was said that no column can show: "$-17", "minus one in ten", "point five"."""
     read = {i for x in seen if isinstance(x, Y.Amount) for i in range(x.i0, x.i1 + 1)}
+    if any(Y._of_a_point(words, i) and Y._figure(words, i) for i in range(len(words))):
+        return True
     return any(
         Y._below(words, i, i)
         for i, w in enumerate(words)
