@@ -375,13 +375,13 @@ def test_a_title_ends_with_its_sentence_inside_quotation_marks(text, title):
 
 
 def test_shorts_say_the_words_of_the_captions_only_when_they_belong_to_this_cut(tmp_path):
-    from rushes.util import vhash
+    from rushes.util import cut_mark
 
     ctx = _take_ctx(tmp_path, fit="crop")
     cut = read_artifact(ctx.w("edl.json"), "edl")
     own = shorts_choice.edited_words(ctx.w("edl.json").parent, cut)
     corrected = [[a, b, "YouTube" if k == 0 else w] for k, (a, b, w) in enumerate(own)]
-    write_artifact(ctx.w("words_out.json"), "words_out", {"words": corrected, "cut_hash": vhash(cut)})
+    write_artifact(ctx.w("words_out.json"), "words_out", {"words": corrected, "cut_hash": cut_mark(cut)})
     assert shorts_choice.edited_words(ctx.w("edl.json").parent, cut) == corrected
     assert shorts_choice.edited_words(ctx.w("edl.json").parent, cut | {"trimmed_words": [1]})[0][2] == own[0][2]
 
@@ -390,15 +390,23 @@ def test_shorts_say_the_words_of_the_captions_only_when_they_belong_to_this_cut(
 @pytest.mark.parametrize("said", [{"cut_hash": "an older cut"}, {}], ids=["older cut", "older Rushes"])
 def test_the_sound_of_another_cut_makes_no_short(tmp_path, said):
     from rushes.pipeline import StageFailed
-    from rushes.util import vhash
+    from rushes.util import cut_mark
 
     ctx = _take_ctx(tmp_path, fit="crop")
     _choose(ctx, (0, 0))
     report = {"steps": [], "out": {}, "gates": {}, "pass": True}
-    write_artifact(ctx.w("audio.json"), "audio", report | {"cut_hash": vhash(read_artifact(ctx.w("edl.json"), "edl"))})
+    write_artifact(ctx.w("audio.json"), "audio", report | {"cut_hash": cut_mark(read_artifact(ctx.w("edl.json"), "edl"))})
     assert len(_run_shorts(ctx)) == 1
     before = ctx.o("short_1.mp4").read_bytes()
     write_artifact(ctx.w("audio.json"), "audio", report | said)
     with pytest.raises(StageFailed, match="older cut"):
         _run_shorts(ctx)
     assert ctx.o("short_1.mp4").read_bytes() == before
+
+
+def test_the_mark_of_a_cut_does_not_depend_on_the_folder():
+    from rushes.util import cut_mark
+
+    cut = {"source": "/videos/take/take.mp4", "pieces": [{"src0": 0.0}]}
+    assert cut_mark(cut) == cut_mark(cut | {"source": r"D:\moved\take\take.mp4"})
+    assert len({cut_mark(cut), cut_mark(cut | {"pieces": []}), cut_mark(cut | {"source": "/videos/take/b.mp4"})}) == 3

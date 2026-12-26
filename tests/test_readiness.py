@@ -609,6 +609,38 @@ def test_stop_while_paused(parts, upstream, monkeypatch):
     gone_within(lambda: not list(models.models_dir().rglob("*.part")))
 
 
+def test_what_arrived_is_gone_before_stop_is_said(parts, upstream, monkeypatch):
+    """Else a download that starts right after it loses what it brought."""
+    drop = models.drop_partial
+    monkeypatch.setattr(models, "drop_partial", lambda mid: (time.sleep(0.1), drop(mid)))
+    part = models._files(models._entry(MODEL, None))[0]
+    part = part.with_name(part.name + ".part")
+
+    def full(mid, progress):
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b"x")
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(models, "fetch", full)
+    parts.request([MODEL])
+    until(parts, "paused")
+    parts.cancel()
+    until(parts, "failed")
+    assert not part.exists()
+
+
+def test_a_download_that_goes_on_elsewhere_keeps_its_file(parts):
+    part = models._files(models._entry(MODEL, None))[0]
+    part = part.with_name(part.name + ".part")
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"x")
+    with models._one_at_a_time(MODEL):  # `rushes models fetch` in a terminal
+        models.drop_partial(MODEL)
+        assert part.exists()
+    models.drop_partial(MODEL)
+    assert not part.exists()
+
+
 def test_closing_rushes_keeps_what_arrived(parts, shared, monkeypatch):
     def full(mid, progress):
         f = models._files(models._entry(mid, None))[0]
@@ -908,7 +940,7 @@ def test_stop_leaves_what_another_download_goes_on_from(parts, shared, monkeypat
     parts.cancel("one")
     until(parts, "failed")
     time.sleep(0.1)
-    assert part.read_bytes() == b"xyz"
+    assert part.is_file() and part.read_bytes() == b"xyz", (mine.job, parts.job)
     mine.cancel()
     until(mine, "failed")
     gone_within(lambda: not part.exists())

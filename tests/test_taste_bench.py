@@ -184,7 +184,8 @@ def take(tmp_path):
 def test_a_version_is_a_folder_or_a_commit(tmp_path):
     repo = stand_in(tmp_path / "repo", GOOD)
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "one", "--no-verify"]):
+    same_bytes = ["config", "core.autocrlf", "false"]  # else git on Windows writes other line ends into the copy
+    for cmd in (["init", "-q", "-b", "main"], same_bytes, ["add", "-A"], ["commit", "-qm", "one", "--no-verify"]):
         subprocess.run([*git, *cmd], check=True)
     quiet = lambda _t: None  # noqa: E731
     commit = versions.freeze("main", tmp_path / "w", quiet, repo)

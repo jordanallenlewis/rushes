@@ -858,7 +858,7 @@ test('a page is shown on a part: its address, the line to mark, the word it land
   await part(page, TITLES[0]).click();
   await page.getByRole('button', { name: 'Show a page' }).click();
   const box = page.getByRole('dialog', { name: 'Show a page' });
-  await box.getByLabel('Address of the page').fill('http://192.168.1.4/');
+  await box.getByLabel('Address of the page').fill('http://192.0.2.4/');
   await box.getByRole('button', { name: 'Open the page' }).click();
   await expect(box.getByRole('alert')).toHaveText('This address is in a private network. Rushes opens public pages only. Use a screenshot of your own instead.');
   await box.getByLabel('Address of the page').fill('notes.example.org/tides');
@@ -999,7 +999,7 @@ test('after another address was refused the first page can not be shown by mista
   const { s, box, go, show, sheet } = await picker(page);
   await go('notes.example.org/tides');
   await expect(sheet).toBeVisible();
-  await go('http://192.168.1.4/');
+  await go('http://192.0.2.4/');
   await expect(box.getByRole('alert')).toContainText('private network');
   await expect(sheet).toHaveCount(0);
   await expect(show).toBeDisabled();

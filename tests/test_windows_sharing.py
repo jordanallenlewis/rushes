@@ -23,7 +23,7 @@ from .test_serve_api import AUTH  # noqa: E402
 from .test_serve_mesh import _post, studio  # noqa: E402, F401
 from .test_serve_workers import _ok  # noqa: E402
 
-EXE = r"C:\Users\O'Neil\Apps\rushes\python\python.exe"
+EXE = r"D:\O'Neil\Apps\rushes\python\python.exe"
 HOST = "169.254.1.20"  # what the made-up Windows sees; the listener itself is on loopback
 
 

@@ -71,7 +71,7 @@ from ..timeline import (
     video_offset_s,
     words_in_pieces,
 )
-from ..util import log, vhash
+from ..util import cut_mark, log
 from ..vocab import correct, names_in, unique
 from .broll import broll_input, load_spans
 from .layout import layout_input
@@ -2935,7 +2935,7 @@ def captions(ctx: Ctx) -> None:
     """Output-time words, readable chunks, styled ASS for burn-in (one fixed baseline in the reserved caption band, or
     with ``place = "auto"`` placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
-    cut_hash = vhash(edl)
+    cut_hash = cut_mark(edl)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     trimmed = caption_skip(edl)  # one word source for the text and its source indices
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []

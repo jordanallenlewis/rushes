@@ -186,7 +186,7 @@ def test_a_small_screenshot_is_said_to_look_soft(it):  # noqa: F811
 
 def test_a_page_that_cannot_be_shown_changes_nothing(it):  # noqa: F811
     before = (it.take / "edits_log.jsonl").read_bytes() if (it.take / "edits_log.jsonl").exists() else None
-    for c in ({"address": "http://192.168.0.1/"}, {"file": "../x.png"}, {"file": "none.png"}, {"page": "0" * 16}, {}):
+    for c in ({"address": "http://192.0.2.1/"}, {"file": "../x.png"}, {"file": "none.png"}, {"page": "0" * 16}, {}):
         with pytest.raises(RushesError):
             it.do({"do": "title", "text": "New"}, {"do": "page", "part": 1, **c})
     assert it.pictures(A) == [] and not pages.shots(it.take)
@@ -212,13 +212,13 @@ def test_the_command_line_and_the_agent_tool(it, capsys, monkeypatch):  # noqa: 
     (pic,) = it.pictures(A)
     shot = pages.shots(it.take)[pic["file"]]
     assert shot["line"]["text"] == line and shot["look"] == "light" and shot["address"] == ARTICLE
-    assert cli.main(["storyboard", "page", str(it.take), "--address", "http://10.0.0.1/", "--json"]) != 0
+    assert cli.main(["storyboard", "page", str(it.take), "--address", "http://192.0.2.1/", "--json"]) != 0
     assert "private network" in capsys.readouterr().out
 
 
 # ----------------------------------------------------------------------------------------------------- the studio's way
 def test_the_page_opens_cuts_and_shows_it(client, take, monkeypatch):  # noqa: F811
-    r = client.post(f"{URL}/page", json={"address": "http://192.168.1.1/"})
+    r = client.post(f"{URL}/page", json={"address": "http://192.0.2.1/"})
     assert r.status_code == 400 and "private network" in r.json()["error"]["message"]
     monkeypatch.setattr(sys, "platform", "darwin")
     r = client.post(f"{URL}/page", json={"address": ARTICLE})
@@ -257,7 +257,8 @@ def test_the_storyboard_preview_shows_only_the_chosen_area(take):  # noqa: F811
     board = Boards()
     for x, colour in [(100, 255), (620, 0)]:
         shot = pages.take_shot(take, doc["id"], (640, 360), area=[x, 100, 480, 260])
-        board._prepare(take, (str(take), "base"), [take / pages.FOLDER / shot["file"]])
+        board._todo[(str(take), "base")] = [(take / pages.FOLDER / shot["file"], {0})]
+        board._prepare(take, (str(take), "base"))
         key = board.files(take, "base")[shot["file"]]["key"]
         with Image.open(io.BytesIO(still(take, key, 0))) as preview:
             assert preview.convert("L").getextrema() == (colour, colour)
@@ -300,7 +301,8 @@ def test_all_four_corners_show_in_the_preview_and_every_frame(take, out, x, y, w
     assert shot["area"][2:] == [w, h]
     path = take / pages.FOLDER / shot["file"]
     board = Boards()
-    board._prepare(take, (str(take), "base"), [path])
+    board._todo[(str(take), "base")] = [(path, {0})]
+    board._prepare(take, (str(take), "base"))
     key = board.files(take, "base")[path.name]["key"]
 
     def corners(frame):
@@ -434,11 +436,11 @@ def test_a_page_is_taken_whose_name_is_said_twice(it, monkeypatch):  # noqa: F81
 
 def test_a_refused_address_does_not_hold_up_a_screenshot(it, client, take):  # noqa: F811
     (it.take / "own.png").write_bytes(_screenshot())
-    said_ = it.do({"do": "page", "part": 1, "file": "own.png", "address": "http://192.168.1.4/"})["changed"][0]
+    said_ = it.do({"do": "page", "part": 1, "file": "own.png", "address": "http://192.0.2.4/"})["changed"][0]
     assert "address was not kept" in said_
     (pic,) = it.pictures(A)
     assert pages.shots(it.take)[pic["file"]]["address"] == ""
-    r = client.put(f"{URL}/page/own", content=_screenshot(), params={"address": "http://192.168.1.4/"})
+    r = client.put(f"{URL}/page/own", content=_screenshot(), params={"address": "http://192.0.2.4/"})
     assert r.status_code == 200 and "address was not kept" in r.json()["data"]["note"] and r.json()["data"]["address"] == ""
 
 

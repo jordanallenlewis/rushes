@@ -138,8 +138,15 @@ def remaining(id: str, *, registry: list[dict] | None = None) -> int:
 
 
 def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
-    """Delete what is kept of a model's broken download, once nobody else goes on with it."""
-    with _one_at_a_time(id):
+    """Delete what is kept of a model's broken download. Never waits: while another download of it goes on, it is that one's."""
+
+    class Going(Exception):
+        pass
+
+    def going() -> None:
+        raise Going
+
+    with contextlib.suppress(Going), _one_at_a_time(id, going):
         for p in _files(_entry(id, registry)):
             with contextlib.suppress(OSError):
                 p.with_name(p.name + ".part").unlink(missing_ok=True)

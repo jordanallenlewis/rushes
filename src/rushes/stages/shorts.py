@@ -75,7 +75,7 @@ from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
-from ..util import log, norm_words, vhash
+from ..util import cut_mark, log, norm_words
 from .captions import (
     HIGHLIGHTS,
     Reading,
@@ -385,7 +385,7 @@ def shorts(ctx: Ctx) -> None:
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
-    cut_hash = vhash(edl)
+    cut_hash = cut_mark(edl)
     if wins and _sound_of(ctx) not in (None, cut_hash):
         raise StageFailed("The sound belongs to an older cut, so Rushes left the Shorts alone.", fix="Run the edit again.")
     res, ids = [], set()

@@ -308,11 +308,11 @@ def test_shorts_from_the_command_line(client, take, capsys):
 
 def _made(take, *rows):
     from rushes.artifacts import read_artifact, write_artifact
-    from rushes.util import vhash
+    from rushes.util import cut_mark
 
     out = take / "_rushes/talking-head/out/shorts.json"
     chosen = on_disk(take)["shorts"]
-    cut_hash = vhash(read_artifact(out.parent.parent / "work/edl.json", "edl"))
+    cut_hash = cut_mark(read_artifact(out.parent.parent / "work/edl.json", "edl"))
     items = [{"file": f"short_{i}.mp4", "cut_hash": cut_hash, **r} for i, r in enumerate(rows, 1)]
     write_artifact(out, "shorts", {"items": items, "chosen": chosen, "not_made": []})
     return out
