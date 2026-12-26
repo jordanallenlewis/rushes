@@ -346,11 +346,12 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
 BY_HAND = "you put it in or changed its length"
 
 
+WORD_S = 0.5  # a sound that goes on longer than this is no single word
 NEAR_PRIVATE_S = 1.0  # a loud stretch this close to a sentence with something private may still belong to it
 
 
 def sound_spans(wav: Path, duration: float, get: Callable) -> list[tuple[float, float]]:
-    """Keep the cut by sound where the sound itself adds up to a second, including time under doubtful words."""
+    """Keep the cut by sound where stretches longer than a word add up to a second, also under doubtful words."""
     settings = {k: float(get(f"cut.{k}", v)) for k, v in (("pre_roll", 0.35), ("post_roll", 0.45), ("max_pause", 0.9))}
     db = float(get("cut.silence_db", -35))
     level = trimlib.envelope_file(wav, edgelib.HOP)
@@ -358,7 +359,9 @@ def sound_spans(wav: Path, duration: float, get: Callable) -> list[tuple[float, 
     for p in silence_pieces(wav, duration, settings, db):
         a, b = p["src0"], p["src1"]
         loud = level[round(a / edgelib.HOP) : round(b / edgelib.HOP)] >= db
-        if loud.sum() * edgelib.HOP >= loud_moments.LEAST_S:  # all of it together: a crowd or an engine dips now and then
+        turns = np.flatnonzero(np.diff(loud, prepend=False, append=False))
+        lasts = (turns[1::2] - turns[::2]) * edgelib.HOP
+        if lasts[lasts >= WORD_S].sum() >= loud_moments.LEAST_S:  # a crowd or an engine dips now and then, words stop sooner
             out.append((a, b))
     return out
 
