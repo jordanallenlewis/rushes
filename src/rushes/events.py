@@ -1016,7 +1016,8 @@ def piece_scratch() -> Path | None:
 def check_sequence(events: list[dict]) -> list[str]:
     """Problems with one run's events (empty: well formed). Every event validates; ``run_start`` first, ``run_end``
     last, one run id, ``seq`` 0, 1, 2 ...; each stage starts at most once and has exactly one terminal event;
-    ``progress`` / ``preview`` / ``gate`` only inside their open stage, ``waiting`` only before it starts; ``run_end.ok``
+    ``progress`` / ``preview`` / ``gate`` only inside their open stage, ``waiting`` only before it starts, ``notice`` inside
+    it or before it; ``run_end.ok``
     is false exactly when a stage errored or was held. It names one that errored in ``failed``, else what the run waits
     for in ``waits_for``.
 
@@ -1064,7 +1065,8 @@ def check_sequence(events: list[dict]) -> list[str]:
             if s in started:
                 out.append(f"#{i}: waiting for {s} after it started")
         elif t in IN_STAGE + TERMINAL:
-            if s not in open_:
+            ahead = t == "notice" and s in (events[0].get("stages") or []) and s not in started  # a warning before slow work
+            if s not in open_ and not ahead:
                 out.append(f"#{i}: {t} for {s} outside its stage (open: {open_ or None})")
             if t in TERMINAL and s in open_:
                 if t == "error":
