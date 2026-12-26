@@ -403,6 +403,85 @@ def test_do_not_replace_service_settings_a_child_inherits(tmp_path, monkeypatch,
     assert profiles.load("private", dirs).section("llm") == before
 
 
+@pytest.mark.parametrize("choice", ["openai", "local", "none", "inherit"])
+@pytest.mark.parametrize(
+    "original", ['provider = "none"', "detect = false", 'pins = ["notes=off"]', 'model = "private"', "frames = false"]
+)
+def test_service_choice_keeps_what_another_project_inherits(tmp_path, monkeypatch, original, choice):
+    from rushes import profiles, settings
+    from rushes.profile_builder import save_profile, user_profiles_dir
+
+    set_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    settings.write({"llm.provider": "openai", "llm.model": "default", "llm.frames": True})
+    folder = user_profiles_dir()
+    folder.mkdir(parents=True)
+    (folder / "show.toml").write_text(f'extends = "vlog"\n[llm]\n{original}\n')
+    project = tmp_path / "first" / "profiles"
+    project.mkdir(parents=True)
+    (project / "private.toml").write_text('extends = "show"\n')
+    other = tmp_path / "second"
+    other.mkdir()
+    before = profiles.load("private", [str(project)]).section("llm")
+    body = {"profile": "show", "service": choice, "model": "another"}
+    response = make_client(other).post("/api/ai/choose", headers=AUTH, json=body)
+    assert response.status_code == 200, response.text
+    assert profiles.load("private", [str(project)]).section("llm") == before
+    save_profile({"name": "Show", "base_profile": "vlog"}, overwrite=True)
+    assert profiles.load("private", [str(project)]).section("llm") == before
+
+
+@pytest.mark.parametrize("base", ["vlog", "short-vertical", "gameplay", "screen-tutorial", "talking-head"])
+@pytest.mark.parametrize("service", ["openai", "local", "none", "cli:claude-code"])
+def test_service_copy_starts_off_and_keeps_the_original_style(tmp_path, monkeypatch, base, service):
+    from rushes import profiles, settings
+
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    settings.write({"llm.provider": "openai", "llm.model": "default"})
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "show.toml").write_text(f'extends = "{base}"\n[cut]\nmax_pause = 1.7\n')
+    dirs = [str(folder)]
+    ai.choose_profile("show", dirs, "none", None)
+    c = make_client(tmp_path)
+    saved = c.post("/api/profile/save", headers=AUTH, json={"name": "New show", "extends": "show"})
+    assert saved.status_code == 200, saved.text
+    copy = profiles.load("new-show", dirs)
+    assert copy.get("llm.provider") == "none" and copy.section("cut") == profiles.load("show", dirs).section("cut")
+    ai.choose_profile("new-show", dirs, service, "another")
+    assert profiles.load("new-show", dirs).get("llm.provider") == ("auto" if service == "local" else service)
+    assert profiles.load("show", dirs).get("llm.provider") == "none"
+
+
+def test_make_a_profile_for_a_service_without_changing_the_family(tmp_path, monkeypatch):
+    from rushes import profiles
+
+    set_home(monkeypatch, tmp_path)
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    source = folder / "show.toml"
+    source.write_text('extends = "vlog"\n[cut]\nmax_pause = 1.7\n[llm]\nprovider = "none"\n')
+    (folder / "private.toml").write_text('extends = "show"\n')
+    before = source.read_bytes()
+    c = make_client(tmp_path)
+    choice = {"profile": "show", "service": "local"}
+    refused = c.post("/api/ai/choose", headers=AUTH, json=choice)
+    assert refused.status_code == 400
+    assert "Nothing changed" in refused.json()["error"]["message"]
+    body = {"name": "Public show", "extends": "show"}
+    saved = c.post("/api/profile/save", headers=AUTH, json=body)
+    assert saved.status_code == 200, saved.text
+    name = saved.json()["data"]["name"]
+    assert name == "public-show"
+    assert c.post("/api/ai/choose", headers=AUTH, json={**choice, "profile": name}).status_code == 200
+    for taken in (name, "private", "show", "vlog", "../outside"):
+        assert c.post("/api/profile/save", headers=AUTH, json={**body, "name": taken}).is_error
+    copy = profiles.load(name, [str(folder)])
+    assert copy.get("cut.max_pause") == 1.7 and copy.get("llm.provider") == "auto"
+    assert profiles.load("private", [str(folder)]).get("llm.provider") == "none"
+    assert source.read_bytes() == before
+
+
 def test_leave_a_shared_choice_alone_when_inheritance_cannot_be_checked(tmp_path):
     folder = tmp_path / "profiles"
     folder.mkdir()
@@ -412,6 +491,16 @@ def test_leave_a_shared_choice_alone_when_inheritance_cannot_be_checked(tmp_path
     before = path.read_bytes()
     with pytest.raises(RushesError, match="Nothing changed"):
         ai.choose_profile("aitest", [str(folder)], "local", None)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("choice", ["none", "local", "inherit"])
+def test_leave_a_hand_written_table_alone_when_it_cannot_be_edited(tmp_path, choice):
+    path = tmp_path / "show.toml"
+    path.write_text('llm = { provider = "none" }\n')
+    before = path.read_bytes()
+    with pytest.raises(RushesError, match="Nothing changed"):
+        ai.choose_profile("show", [str(tmp_path)], choice, None)
     assert path.read_bytes() == before
 
 

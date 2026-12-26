@@ -130,6 +130,14 @@ def test_base_has_every_schema_key():
             assert k in base.get(sec, {}), f"base.toml is missing [{sec}] {k}"
 
 
+@pytest.mark.parametrize("bad", ['provider = "missing"', 'frames = "yes"', "timeout = 10"])
+def test_check_settings_kept_for_other_profiles_even_when_loading_the_parent(tmp_path, bad):
+    path = tmp_path / "show.toml"
+    path.write_text(f'[llm]\nprovider = "none"\n[llm.inherited]\n{bad}\n')
+    with pytest.raises(P.ProfileError, match="other profiles"):
+        P.load(str(path))
+
+
 def test_schema_file_in_sync():
     committed = json.loads((P.DATA / "schema" / "profile.schema.json").read_text(encoding="utf-8"))
     assert committed == json_schema(), "run: rushes profile schema > src/rushes/data/schema/profile.schema.json"

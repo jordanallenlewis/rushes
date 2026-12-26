@@ -34,7 +34,7 @@ import jsonschema
 
 from .cache import decode_text, read_text_shared
 from .contract import RushesError
-from .schema import BRAND, SPEC, TOP, json_schema
+from .schema import BRAND, SERVICE_KEYS, SPEC, TOP, json_schema
 from .util import is_loopback, log, user_data_dir
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -43,16 +43,6 @@ HUB = "hub:"
 SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
 # Only the named profile may use a service selected for it in the studio.
 PROFILE_ONLY = "Studio, this profile only"
-SERVICE_KEYS = (
-    "llm.provider",
-    "llm.model",
-    "llm.api_key_env",
-    "llm.detect",
-    "llm.routing",
-    "llm.services",
-    "llm.pins",
-    "llm.frames",
-)
 NAME_BYTES = 200  # a file name has at most 255 bytes, and the trash adds the time to a run folder's
 NAME_FIX = "the names are in `rushes profile list` (GET /api/profiles in the web API)"
 
@@ -182,7 +172,7 @@ def search_path(extra: list[str] | None = None) -> list[Path]:
 # needs its own command, which no agent tool offers.
 AGENT_GUARDED_SECTIONS = ("llm", "cards", "generate")
 AGENT_GUARDED_KEYS = ("hardware.remote", "hardware.remote_families")
-AGENT_ALLOWED_VALUES = {"hardware.remote": "off", "llm.provider": "none"}
+AGENT_ALLOWED_VALUES = {"hardware.remote": "off", "llm.provider": "none", "llm.inherited.provider": "none"}
 
 
 def _agent_refused(flat: dict[str, Any]) -> list[str]:
@@ -556,13 +546,22 @@ def links(path: Path, extra: list[str] | None = None) -> Iterator[Path]:
             p = None
 
 
-def editable_service_keys(path: Path, extra: list[str]) -> list[str]:
-    """Which service settings a change for this profile alone may replace."""
+def inherited_services(llm: dict[str, Any]) -> dict[str, Any]:
+    """Service values kept for profiles that extend this one, including those outside the search path."""
+    values = llm.get("inherited", {})
+    if values != {} and not jsonschema.Draft202012Validator(SPEC["llm"]["inherited"][2]).is_valid(values):
+        raise ProfileError("Nothing changed because the service settings for other profiles are invalid.")
+    return values
+
+
+def editable_service_keys(path: Path, extra: list[str]) -> tuple[list[str], dict[str, Any]]:
+    """Keys to replace and the values other projects must still inherit."""
     data = _read(path)
     keys = [key for key in SERVICE_KEYS if key.removeprefix("llm.") in data.get("llm", {})]
-    if all(data.get("provenance", {}).get(key) == PROFILE_ONLY for key in keys):
-        return keys
-    # A hand-written setting would disappear from every child when replaced by a profile-only choice.
+    shared = {k[4:]: data["llm"][k[4:]] for k in keys if data.get("provenance", {}).get(k) != PROFILE_ONLY}
+    if not shared:
+        return keys, {}
+    # Keep a known shared profile intact and offer the person a separate copy.
     try:
         for directory in search_path(extra):
             for file in directory.iterdir():
@@ -570,12 +569,12 @@ def editable_service_keys(path: Path, extra: list[str]) -> list[str]:
                     continue
                 candidate = file.resolve()
                 if candidate != path and path in links(candidate, extra):
-                    raise RushesError("usage", "Save a copy first because other profiles use these service settings.")
+                    raise RushesError("usage", "Nothing changed because other profiles use these service settings.")
     except (OSError, ProfileError, RuntimeError, ValueError):
         raise RushesError(
             "usage", "Nothing changed because Rushes could not check which other profiles use these settings."
         ) from None
-    return keys
+    return keys, shared
 
 
 def check_base(path: Path, text: str, extra: list[str] | None = None) -> None:
@@ -612,14 +611,17 @@ def load(
             data, kept = _share().parted(data)
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
-        if "llm" in data and "provenance" in data:
-            llm, marks = data["llm"], data["provenance"]
+        if isinstance(data.get("llm"), dict):
+            llm, marks = data["llm"].copy(), data.get("provenance", {})
+            inherited = inherited_services(llm)
+            llm.pop("inherited", None)
             if f != path:
-                data = {**data, "llm": {k: v for k, v in llm.items() if marks.get(f"llm.{k}") != PROFILE_ONLY}}
-            elif marks.get("llm.provider") == PROFILE_ONLY and isinstance(llm, dict) and llm.get("provider") == "none":
+                llm = {**inherited, **{k: v for k, v in llm.items() if marks.get(f"llm.{k}") != PROFILE_ONLY}}
+            elif marks.get("llm.provider") == PROFILE_ONLY and llm.get("provider") == "none":
                 # The file needs only the opt-out. Clear inherited choices without writing guarded keys.
                 off = dict(model="", api_key_env="", detect=True, routing="", services=[], pins=[], frames=False)
-                data = {**data, "llm": {**off, **llm}}
+                llm = {**off, **llm}
+            data = {**data, "llm": llm}
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):

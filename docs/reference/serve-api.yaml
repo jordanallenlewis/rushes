@@ -194,15 +194,20 @@ paths:
   /api/profile/save:
     post:
       tags: [serve]
-      summary: Save a validated draft in the user profiles folder with mode 0644
+      summary: Save a draft in the user profiles folder or start a profile beside an existing one with services off
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [answers]
+              oneOf:
+                - required: [answers]
+                - required: [name, extends]
+                  maxProperties: 2
               properties:
+                name: {type: string, description: "A new name for the copy."}
+                extends: {type: string, description: "The personal profile whose style the copy follows."}
                 answers: {type: object, additionalProperties: true}
                 set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
                 overwrite: {type: boolean, default: false}
@@ -947,6 +952,8 @@ paths:
     get:
       tags: [cli]
       summary: "rushes profile list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the profiles a run of this server can use, without base; no paths)"
+      parameters:
+        - {in: query, name: origin, schema: {type: string, enum: ["1"]}, description: "Include builtin for each file the server selected."}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

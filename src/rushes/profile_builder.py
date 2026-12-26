@@ -540,7 +540,7 @@ def save_profile(
     if overwrite:
         from .profile_edit import toml_value  # noqa: PLC0415
 
-        # The builder replaces the style. A service belongs to the saved name, never to a new copy.
+        # Replacing the style keeps both this profile's choice and what other profiles inherit.
         path = (directory or user_profiles_dir()).expanduser() / f"{slug}.toml"
         if path.is_file() and not path.is_symlink():
             try:
@@ -553,6 +553,8 @@ def save_profile(
                 keys_to_keep = [k for k in profiles.SERVICE_KEYS if k in flat and marks.get(k) == profiles.PROFILE_ONLY]
                 text += "\n[llm]\n" + "".join(f"{k[4:]} = {toml_value(flat[k])}\n" for k in keys_to_keep)
                 text += "\n[provenance]\n" + "".join(f'"{k}" = "{profiles.PROFILE_ONLY}"\n' for k in keys_to_keep)
+            if isinstance(old.get("llm"), dict) and (inherited := profiles.inherited_services(old["llm"])):
+                text += "\n[llm.inherited]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in inherited.items())
     return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
 
 

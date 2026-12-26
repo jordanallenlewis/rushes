@@ -4449,6 +4449,64 @@
       "tool",
       "none"
      ]
+    },
+    "inherited": {
+     "type": "object",
+     "description": "Service settings kept for other profiles that build on this one.",
+     "x-rushes-connection": true,
+     "additionalProperties": false,
+     "properties": {
+      "routing": {
+       "type": "string",
+       "x-rushes-connection": true,
+       "enum": [
+        "",
+        "local",
+        "first",
+        "best"
+       ]
+      },
+      "services": {
+       "type": "array",
+       "x-rushes-connection": true,
+       "items": {
+        "type": "string"
+       }
+      },
+      "pins": {
+       "type": "array",
+       "x-rushes-connection": true,
+       "items": {
+        "type": "string"
+       }
+      },
+      "frames": {
+       "type": "boolean",
+       "x-rushes-connection": true
+      },
+      "provider": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "none",
+        "openai-compatible",
+        "openai",
+        "anthropic",
+        "cli:claude-code",
+        "cli:codex"
+       ]
+      },
+      "model": {
+       "type": "string"
+      },
+      "detect": {
+       "type": "boolean"
+      },
+      "api_key_env": {
+       "type": "string",
+       "x-rushes-connection": true
+      }
+     }
     }
    }
   },

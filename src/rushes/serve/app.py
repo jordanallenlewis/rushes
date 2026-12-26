@@ -481,11 +481,34 @@ def build_app(cfg: Config) -> Starlette:
     async def profile_preview_state_ep(request: Request) -> Response:
         return _ok("profile preview", preview_of(request.path_params["id"])[0])
 
+    def save_service_copy(name: str, parent: str) -> Path:
+        from .. import profile_builder, profile_edit, profiles, settings  # noqa: PLC0415
+        from . import ai  # noqa: PLC0415
+
+        dirs = profile_dirs()
+        source = ai.service_profile(parent, dirs)
+        slug = profile_builder.profile_slug(name)
+        target = source.path.with_name(f"{slug}.toml")
+        if slug.startswith("brand") or target == settings.path().resolve():
+            raise RushesError("usage", "Nothing changed because that name is reserved.")
+        if any((d / target.name).exists() for d in profiles.search_path(dirs)):
+            raise RushesError("usage", "Nothing changed because that profile name is taken.")
+        text = (
+            f"extends = {profile_edit.toml_value(parent)}\n"
+            f'\n[llm]\nprovider = "none"\n\n[provenance]\n"llm.provider" = "{profiles.PROFILE_ONLY}"\n'
+        )
+        with profiles.as_if({target: text}):
+            profiles.load(slug, dirs)
+        return profile_builder.publish_text(text, slug, directory=target.parent, search=dirs)
+
     @handle("profile save")
     async def profile_save_ep(request: Request) -> Response:
         from ..profile_builder import ProfileBuilderError, ProfileExistsError, save_profile  # noqa: PLC0415
 
         body = await _body(request)
+        if set(body) == {"name", "extends"}:
+            path = await anyio.to_thread.run_sync(save_service_copy, body["name"], body["extends"])
+            return _ok("profile save", {"path": str(path), "name": path.stem})
         if "answers" in body:
             unknown = sorted(set(body) - {"answers", "overwrite", "set"})
             if unknown:
@@ -1859,13 +1882,16 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("profile list")
     async def profiles_ep(request: Request) -> Response:
-        from ..profiles import list_profiles  # noqa: PLC0415
+        from ..profiles import BUILTIN, list_profiles  # noqa: PLC0415
 
         rows = await anyio.to_thread.run_sync(list_profiles, profile_dirs())  # the dirs a run of this server searches
         level = await anyio.to_thread.run_sync(asked_mod.levels, {n: p for n, p, _d in rows}, profile_dirs())
         paths = {n: Path(p) for n, p, _d in rows}
         rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
         rows = [r for r in rows if name_problem(r["name"]) is None]  # each one can be asked for
+        if request.query_params.get("origin") == "1":
+            for row in rows:
+                row["builtin"] = paths[row["name"]].resolve().is_relative_to(BUILTIN)
         if request.query_params.get("facts") == "1":
             facts = await anyio.to_thread.run_sync(drawn_from, paths)
             rows = [r | {"facts": facts.get(r["name"], {}), "length": facts.get(r["name"], {}).pop("length", 0)} for r in rows]

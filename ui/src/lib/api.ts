@@ -524,7 +524,8 @@ export class Client {
   beforeAfter(take: string, profile: string, stage: string, at: number, view: 'side' | 'before' | 'after' = 'side', h = 720): string {
     return this.media(take, profile, `beforeafter/${enc(stage)}`, { at: at.toFixed(3), view, h });
   }
-  profiles(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles'); }
+  profiles(origin = false): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', origin ? { origin: '1' } : {}); }
+  profileCopy(name: string, base: string): Promise<{ name: string }> { return this.post('api/profile/save', { name, extends: base }); }
   profileQuestions(): Promise<ProfileQuestion[]> { return this.get<ProfileQuestion[]>('api/profile/questions'); }
   // the style panel (capability style): rushes style-match and profile explain | history | learn | notes
   styleMatch(take: string, profile: string, look = false): Promise<StyleMatch> { return this.get<StyleMatch>(`api/takes/${enc(take)}/style-match`, look ? { profile, look: '1' } : { profile }); }

@@ -741,6 +741,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
 | `seed` | integer | 0.. | Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md). |
 | `structured_output` | string | `auto`, `json_schema`, `grammar`, `tool`, `none` | How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, validated after. A server that refuses the constraint gets free text, with the reason in the stage record. |
+| `inherited` | object |  | Service settings kept for other profiles that build on this one. |
 
 ## [depth.params]
 

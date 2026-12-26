@@ -9,14 +9,15 @@
   import { nameProblem, profileSlug, type ProfileDraft } from '../lib/profileStyle';
   import Icon from './Icon.svelte';
 
-  let { draft, builtIn, existing, onclose, onsaved }: { draft: ProfileDraft; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
+  let { draft, basedOn, builtIn, existing, onclose, onsaved }: { draft: ProfileDraft; basedOn?: string; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
   // svelte-ignore state_referenced_locally
   let name = $state(String(draft.answers.name ?? ''));
   let saving = $state(false); let said = $state(''); let clash = $state(false);
   let dialog: HTMLDivElement; let input: HTMLInputElement;
-  const problem = $derived(nameProblem(name, builtIn));
   const slug = $derived(profileSlug(name));
-  const replaces = $derived(!problem && (clash || existing.includes(slug)));
+  const taken = $derived(clash || existing.includes(slug));
+  const problem = $derived(nameProblem(name, builtIn) || (basedOn && taken ? 'Choose a name that is still free.' : ''));
+  const replaces = $derived(!problem && taken);
 
   onMount(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -30,7 +31,8 @@
     saving = true; said = '';
     const next: ProfileDraft = { answers: { ...draft.answers, name: name.trim() }, set: draft.set };
     try {
-      const r = await app.client.profileSave(next.answers, replaces, next.set);
+      const r = basedOn ? await app.client.profileCopy(name.trim(), basedOn)
+        : await app.client.profileSave(next.answers, replaces, next.set);
       onsaved(r.name, next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !replaces) clash = true;
@@ -55,7 +57,7 @@
 <div class="save dialog" bind:this={dialog} role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="sp-title" onkeydown={keys}>
   <form onsubmit={save} novalidate>
     <h2 id="sp-title">Save profile as</h2>
-    <p class="about">A profile is one file. Choose it by this name when you start a project.</p>
+    <p class="about">{#if basedOn}The copy follows changes to {basedOn}. Services stay off until you choose one.{:else}A profile is one file. Choose it by this name when you start a project.{/if}</p>
     <label class="field">
       <span class="label">Name</span>
       <input class="input" bind:this={input} bind:value={name} type="text" autocomplete="off" spellcheck="false" maxlength="80" aria-describedby="sp-result" aria-invalid={!!problem} oninput={() => { clash = false; said = ''; }} />

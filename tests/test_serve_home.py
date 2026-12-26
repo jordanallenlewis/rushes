@@ -48,6 +48,26 @@ def test_profiles_list_reads_root_profiles(root):
     assert {"name": "mine-xyz", "description": "a root profile", "level": ""} in data
 
 
+def test_profiles_list_identifies_the_file_that_wins_the_search(root, monkeypatch):
+    from rushes import profile_builder, profiles
+
+    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("USERPROFILE", str(root))
+    client = make_client(root)
+    names = next(q["choices"] for q in profile_builder.questions() if q["id"] == "base_profile")
+
+    def origins():
+        rows = client.get("/api/profiles?origin=1", headers=AUTH).json()["data"]
+        return {row["name"]: row["builtin"] for row in rows}
+
+    assert origins() == dict.fromkeys(names, True)
+    for folder in (profile_builder.user_profiles_dir(), root / "profiles"):
+        for name in names:
+            profiles.new(name, "builtin:talking-head", folder)
+        assert origins() == dict.fromkeys(names, False)
+        folder.rename(folder.with_name("saved"))
+
+
 # ------------------------------------------------------------------------------------------------ new take
 
 

@@ -28,8 +28,13 @@ The sample stays on this computer. The check also asks paired devices whether th
 In **Profiles**, open the profile and choose **Services for this profile** in the inspector. For a built-in
 profile, give the copy a name and save it first. You can also open **Services** on a saved profile.
 
-If other profiles inherit service settings written in this file, Rushes leaves the file alone.
-Save a copy under a new name and choose the service there.
+If Rushes finds other profiles that use this file’s service settings, it leaves the file alone.
+Choose **Save a copy** on the **Services** tab and give it a new name. The copy follows changes
+to the original style. Services stay off until you choose one for the copy.
+
+Profiles in other project folders keep the service settings they inherited, even when the studio
+cannot see those folders. If your profile has the same name as a built-in format, the studio opens
+your file.
 
 Choose a service or turn services off. Rushes saves your choice right away. Choosing one service replaces
 the job choices for that profile and turns off sharing pictures. The storyboard and answers to your questions
@@ -143,6 +148,8 @@ The local `rushes serve` API exposes the same flow for the studio:
 - `POST /api/profile/draft` with `{"answers": {...}}` returns a TOML preview and validation errors without writing.
 - `POST /api/profile/save` saves a valid draft. It refuses an existing name unless the body also has
   `"overwrite": true`.
+- The same route accepts `{"name": "Public show", "extends": "show"}` to create a profile beside
+  the original with services off. This never replaces an existing profile.
 
 These routes use the same session token, Host and Origin checks as every other serve route. Profile answers never hold
 or read credentials.

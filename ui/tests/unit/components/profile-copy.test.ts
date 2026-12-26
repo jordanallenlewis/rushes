@@ -3,7 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, expect, it, vi } from 'vitest';
 import { PROFILE_QUESTIONS, profileExplain } from '../../../mock/profile-builder.mjs';
 import { app, parseHash } from '../../../src/lib/app.svelte';
+import type { ProfileQuestion } from '../../../src/lib/types';
 import Profiles from '../../../src/views/Profiles.svelte';
+
+const formats = (PROFILE_QUESTIONS as ProfileQuestion[]).find(q => q.id === 'base_profile')!.choices as string[];
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -32,11 +35,11 @@ it('shows inherited custom values and releases their overrides when a preset is 
   ));
 });
 
-it('opens a choice in the saved profile and updates its summary after saving', async () => {
-  app.route = parseHash('#/profiles/harbour');
+it.each(['harbour', ...formats])('saves a choice directly in the personal profile %s and updates its summary', async (name) => {
+  app.route = parseHash(`#/profiles/${name}`);
   app.caps.ai_services = true;
   shell.setInspector(true, 'profiles');
-  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name: 'harbour', description: '' }]);
+  const list = vi.spyOn(app.client, 'get').mockResolvedValue([{ name, description: '', builtin: false }]);
   vi.spyOn(app.client, 'profileQuestions').mockResolvedValue(PROFILE_QUESTIONS);
   let off = false;
   vi.spyOn(app.client, 'aiServices').mockImplementation(async (profile) => ({
@@ -51,18 +54,20 @@ it('opens a choice in the saved profile and updates its summary after saving', a
   });
   render(Profiles);
   await fireEvent.click(await screen.findByRole('button', { name: /services for this profile/i }));
+  expect(list).toHaveBeenCalledWith('api/profiles', { origin: '1' });
+  expect(screen.getByRole('tab', { name: 'Services' })).toHaveAttribute('aria-selected', 'true');
   await fireEvent.click(await screen.findByRole('switch', { name: 'Use Local model server' }));
-  expect(save).toHaveBeenCalledWith('none', undefined, undefined, 'harbour');
+  expect(save).toHaveBeenCalledWith('none', undefined, undefined, name);
   await waitFor(() => expect(screen.getByTestId('profile-ai')).toHaveTextContent('Sends nothing'));
   expect(app.route.view).toBe('profiles');
 });
 
-it.each(['vlog', 'news-explainer', 'voiceover-essay'])('keeps %s selected after cancelling a copy for services', async (name) => {
+it.each(formats)('keeps %s selected after cancelling a copy for services', async (name) => {
   app.route = parseHash(`#/profiles/${name}`);
   Object.assign(app.caps, { ai_services: true, profile_keys: false });
   shell.setInspector(true, 'profiles');
   vi.spyOn(app, 'go').mockImplementation((route) => { app.route = { ...app.route, ...route }; });
-  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name, description: '' }]);
+  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name, description: '', builtin: true }]);
   vi.spyOn(app.client, 'profileQuestions').mockResolvedValue(PROFILE_QUESTIONS);
   vi.spyOn(app.client, 'aiServices').mockResolvedValue({
     profile: name, own: false, provider: 'none', none: { sends: 'nothing', in_use: true },
@@ -73,6 +78,38 @@ it.each(['vlog', 'news-explainer', 'voiceover-essay'])('keeps %s selected after 
   await fireEvent.click(await screen.findByRole('button', { name: /services for this profile/i }));
   await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   expect(app.route.section).toBe(name);
+});
+
+it('creates a profile based on a hand-written one and opens its own service switches', async () => {
+  app.route = parseHash('#/profiles/show');
+  app.caps.ai_services = true;
+  shell.setInspector(true, 'profiles');
+  vi.spyOn(app, 'go').mockImplementation((route) => { app.route = { ...app.route, ...route }; });
+  const rows = [{ name: 'show', description: '' }];
+  vi.spyOn(app.client, 'profiles').mockImplementation(async () => [...rows]);
+  vi.spyOn(app.client, 'profileQuestions').mockResolvedValue(PROFILE_QUESTIONS);
+  vi.spyOn(app.client, 'aiServices').mockImplementation(async (profile) => ({
+    profile: profile!, own: true, provider: 'none', none: { sends: 'nothing', in_use: true },
+    local: { url: 'local', model: 'm', why: '', sends: 'text', in_use: false },
+    agents: [], providers: [], agent_terms_issue: 589,
+  }));
+  const choose = vi.spyOn(app.client, 'aiChoose').mockResolvedValue({ service: 'local' });
+  const post = vi.spyOn(app.client, 'post').mockImplementation(async () => {
+    rows.push({ name: 'public-show', description: '' });
+    return { name: 'public-show' };
+  });
+  render(Profiles);
+  await fireEvent.click(await screen.findByRole('button', { name: /services for this profile/i }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }));
+  const input = screen.getByRole('textbox', { name: 'Name' });
+  await fireEvent.input(input, { target: { value: 'show' } });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await fireEvent.input(input, { target: { value: 'Public show' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(post).toHaveBeenCalledWith('api/profile/save', { name: 'Public show', extends: 'show' });
+  await waitFor(() => expect(app.route.section).toBe('public-show'));
+  await fireEvent.click(await screen.findByRole('switch', { name: 'Use Local model server' }));
+  expect(choose).toHaveBeenCalledWith('local', undefined, undefined, 'public-show');
 });
 
 it('ignores a slow summary or service check after turning a profile off', async () => {

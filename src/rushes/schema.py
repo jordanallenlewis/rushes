@@ -2959,6 +2959,27 @@ SPEC: dict[str, dict[str, tuple]] = {
     },
 }
 
+SERVICE_KEYS = (
+    "llm.provider",
+    "llm.model",
+    "llm.api_key_env",
+    "llm.detect",
+    "llm.routing",
+    "llm.services",
+    "llm.pins",
+    "llm.frames",
+)
+SPEC["llm"]["inherited"] = (
+    D,
+    "Service settings kept for other profiles that build on this one.",
+    {
+        "type": D,
+        "x-rushes-connection": True,
+        "additionalProperties": False,
+        "properties": {k: {"type": t, **extra} for k, (t, _, extra) in SPEC["llm"].items() if f"llm.{k}" in SERVICE_KEYS},
+    },
+)
+
 TOP: dict[str, tuple] = {
     "name": (S, "Profile name (defaults to the file name).", {}),
     "description": (S, "One line: what kind of video this profile is for.", {}),

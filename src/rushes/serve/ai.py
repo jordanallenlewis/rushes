@@ -211,9 +211,9 @@ def _choice(service: str, model: str | None, cfg: dict) -> dict[str, Any]:
     return {**clear, "llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False}
 
 
-def choose_profile(name: str, dirs: list[str], service: str, model: str | None) -> None:
-    """Save a single choice in an existing profile, without changing the computer's defaults."""
-    from .. import origin, profile_edit, profiles  # noqa: PLC0415
+def service_profile(name: str, dirs: list[str]) -> Any:
+    """A saved profile whose folder and file the studio may write."""
+    from .. import origin, profiles  # noqa: PLC0415
 
     p = profiles.load(profiles.checked_name(name), dirs)
     path = p.path
@@ -226,37 +226,45 @@ def choose_profile(name: str, dirs: list[str], service: str, model: str | None) 
         or not path.is_file()
         or path.stat().st_nlink != 1
     ):
-        raise RushesError("usage", "This profile cannot be changed here.", fix="Save your own copy first.")
-    keys = profiles.editable_service_keys(path, dirs)
+        raise RushesError("usage", "Nothing changed because Rushes cannot safely edit this profile.")
+    return p
+
+
+def choose_profile(name: str, dirs: list[str], service: str, model: str | None) -> None:
+    """Save a single choice in an existing profile, without changing the computer's defaults."""
+    from .. import profile_edit, profiles  # noqa: PLC0415
+
+    p = service_profile(name, dirs)
+    keys, shared = profiles.editable_service_keys(p.path, dirs)
+    values: dict[str, Any] = {}
     if service == "inherit":
-        if keys:
-            profile_edit.unset_keys(path, keys, reason="Use the inherited service")
-        return
-    if service == "none":
-        profile_edit.set_keys(
-            path,
-            [("llm.provider", "none", profiles.PROFILE_ONLY)],
-            remove=tuple(k for k in keys if k != "llm.provider"),
-            lock=False,
-            reason="Turn off services for this profile",
+        reason = "Use the inherited service"
+    elif service == "none":
+        reason = "Turn off services for this profile"
+        values["llm.provider"] = "none"
+    else:
+        reason = "Choose a service for this profile"
+        values = _choice(service, model, p.section("llm"))
+        # Only the chosen service may receive text. Detection would put a local server ahead of it.
+        outside = service != "local"
+        values.update(
+            {
+                "llm.detect": not outside,
+                "llm.routing": "best" if outside else "",
+                "llm.services": [service] if outside else [],
+                "llm.pins": [],
+                "llm.frames": False,
+            }
         )
-        return
-    # A missing key would inherit permissions, job choices or a model from another layer.
-    values = _choice(service, model, p.section("llm"))
-    # Explicitly allow only this service on text jobs, including project questions and co-pilot.
-    # Detection would put a local server ahead of the one chosen here.
-    outside = service != "local"
-    values.update(
-        {
-            "llm.detect": not outside,
-            "llm.routing": "best" if outside else "",
-            "llm.services": [service] if outside else [],
-            "llm.pins": [],
-            "llm.frames": False,
-        }
-    )
-    changes = [(k, v if v is not None else "", profiles.PROFILE_ONLY) for k, v in values.items()]
-    profile_edit.set_keys(path, changes, lock=False, reason="Choose a service for this profile")
+    # Other projects can extend this file even when none of their profiles are visible here.
+    changes = [(f"llm.inherited.{k}", v, "For other profiles") for k, v in shared.items()]
+    changes.extend((k, v if v is not None else "", profiles.PROFILE_ONLY) for k, v in values.items())
+    remove = tuple(k for k in keys if k not in values)
+    if changes or remove:
+        try:
+            profile_edit.set_keys(p.path, changes, remove=remove, lock=False, reason=reason)
+        except RushesError:
+            raise RushesError("usage", "Nothing changed because Rushes could not safely edit this file.") from None
 
 
 def check_row() -> dict[str, Any]:

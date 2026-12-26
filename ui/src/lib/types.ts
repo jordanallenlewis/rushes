@@ -238,7 +238,7 @@ export interface SetupCheck {
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
 /** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
-export interface ProfileRow { name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
+export interface ProfileRow { name: string; description: string; builtin?: boolean; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
 /** GET /api/speech: the model that turns speech into words. `tools`: what is missing here altogether, in words. */
 export interface SpeechModel {
   state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';

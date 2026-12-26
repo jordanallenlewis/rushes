@@ -501,6 +501,14 @@ route('POST', '/api/profile/draft', async (req, res) => {
 route('POST', '/api/profile/save', async (req, res) => {
   const b = await body(req);
   if (!b) return fail(res, 400, 'profile save', 'usage', 'bad JSON', 'send a JSON body');
+  if (Object.keys(b).sort().join() === 'extends,name' && mockProfiles.has(b.extends) && typeof b.name === 'string') {
+    const slug = profileSlug(b.name);
+    if (profileDraft({ name: b.name }).errors.length || slug.startsWith('brand') || BUILT_IN.includes(slug) || mockProfiles.has(slug))
+      return fail(res, 400, 'profile save', 'usage', 'Nothing changed because that name is unavailable.', '');
+    mockProfiles.set(slug, `extends = ${JSON.stringify(b.extends)}\n`);
+    profileServices.set(slug, { service: 'none', model: null });
+    return send(res, 200, env('profile save', { name: slug, path: path.join(ROOT, '.config', 'rushes', 'profiles', `${slug}.toml`) }));
+  }
   const set = takeSet(b);
   if (set.error) return fail(res, 400, 'profile save', 'usage', set.error, 'send answers and overwrite only');
   const save = validateSaveBody(set.rest);
@@ -577,7 +585,9 @@ route('GET', '/api/profiles', (req, res) => {
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
   const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
+  const origin = new URL(req.url, 'http://x').searchParams.get('origin') === '1';
+  const rows = [...base.filter((name) => !mockProfiles.has(name)).map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))];
+  send(res, 200, env('profile list', origin ? rows.map((r) => ({ ...r, builtin: !mockProfiles.has(r.name) })) : rows));
 });
 function freeName(name, self) {
   const used = new Set([...created].filter(([take]) => take !== self).flatMap(([take, c]) => [take, c.start?.name ?? take]).map((n) => n.toLowerCase()));

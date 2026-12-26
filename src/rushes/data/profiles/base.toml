@@ -638,6 +638,7 @@ choose = []  # keys a model may set per take (feedback --propose); empty = every
 [style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 
 [llm]
+inherited = {}
 routing = ""
 services = []
 pins = []

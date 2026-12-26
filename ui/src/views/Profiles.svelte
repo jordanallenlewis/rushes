@@ -40,10 +40,10 @@
   const builtIn = $derived((questions?.find((q) => q.id === 'base_profile')?.choices ?? []).map(String));
   const entries = $derived.by(() => {
     const about = new Map((rows ?? []).map((r) => [r.name, cleanProfileDescription(r.description)]));
-    // a server without the builder's questions: every profile is listed, none can be changed here
-    const names = builtIn.length ? builtIn : (rows ?? []).map((r) => r.name);
+    const personal = (rows ?? []).filter((r) => !(r.builtin ?? (!builtIn.length || builtIn.includes(r.name))));
+    const names = (builtIn.length ? builtIn : [...about.keys()]).filter((name) => !personal.some((r) => r.name === name));
     const built: Entry[] = names.map((name) => ({ id: name, kind: 'builtin', label: profileName(name), about: about.get(name) ?? '', editable: false }));
-    const own: Entry[] = !builtIn.length ? [] : (rows ?? []).filter((r) => !builtIn.includes(r.name)).map((r) => (
+    const own: Entry[] = personal.map((r) => (
       { id: r.name, kind: 'own', label: String(store.made[r.name]?.answers.name ?? profileName(r.name)), about: about.get(r.name) ?? '', editable: !!store.made[r.name] }));
     const fresh: Entry[] = Object.keys(store.fresh).map((id) => ({ id, kind: 'draft', label: String(store.edits[id]?.answers.name || 'New profile'), about: '', editable: true }));
     return { built, own: [...own, ...fresh] };
@@ -76,7 +76,7 @@
 
   async function load() {
     try {
-      const [q, r] = await Promise.all([app.client.profileQuestions().catch(() => [] as ProfileQuestion[]), app.client.profiles()]);
+      const [q, r] = await Promise.all([app.client.profileQuestions().catch(() => [] as ProfileQuestion[]), app.client.profiles(true)]);
       questions = q; rows = r; failed = false;
     } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
   }
@@ -103,7 +103,7 @@
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
   const taken = () => [...(rows ?? []).map((r) => r.name), ...Object.values(store.edits).map((d) => profileSlug(String(d.answers.name ?? '')))];
-  let copyForService = $state<ProfileDraft | null>(null);
+  let copyForService = $state<(ProfileDraft & { basedOn?: string }) | null>(null);
   const toSave = $derived(copyForService ?? (saving ? work : null));
   async function duplicate(forService = false) {
     if (!current || current.kind !== 'builtin' || !questions?.length) return;
@@ -146,16 +146,16 @@
   }
   async function saved(name: string, draft: ProfileDraft) {
     if (!current) return;
-    store.saved(current.id, name, draft);
+    if (!copyForService?.basedOn) store.saved(current.id, name, draft);
     saving = false;
-    try { rows = await app.client.profiles(); } catch { /* the list is asked for again on the next visit */ }
+    try { rows = await app.client.profiles(true); } catch { /* the list is asked for again on the next visit */ }
     select(name);
     if (copyForService) { tab = 'services'; copyForService = null; }
     said = `Saved as ${name}. Choose it when you start a project.`;
   }
   async function lookSaved(name: string, open: number) {
     looking = false;
-    try { rows = await app.client.profiles(); } catch { /* the list is asked for again on the next visit */ }
+    try { rows = await app.client.profiles(true); } catch { /* the list is asked for again on the next visit */ }
     select(name);
     said = `Saved as ${name}.${open ? ` ${open} question${open === 1 ? ' was' : 's were'} left open.` : ''} Choose it when you start a project.`;
   }
@@ -430,7 +430,13 @@
           {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={(saved) => { if (current) store.wrote(current.id, saved); void load(); }} />{/key}
         {:else if shownTab === 'services' && current.kind === 'own'}
           {#key current.id}
-            <div class="filed"><AiChoice profile={current.id} onloaded={(data) => { if (data.profile === current?.id) ai = data; }} /></div>
+            <div class="filed">
+              <button class="btn" onclick={() => {
+                if (!current) return;
+                copyForService = { basedOn: current.id, answers: { name: `${current.label} copy` }, set: {} };
+              }}>Save a copy</button>
+              <AiChoice profile={current.id} onloaded={(data) => { if (data.profile === current?.id) ai = data; }} />
+            </div>
           {/key}
         {:else if shownTab === 'file'}
           <div class="filed">
@@ -474,7 +480,7 @@
   {/if}
 </div>
 
-{#if toSave}<SaveProfile draft={toSave} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => { saving = false; copyForService = null; }} onsaved={saved} />{/if}
+{#if toSave}<SaveProfile draft={toSave} basedOn={copyForService?.basedOn} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => { saving = false; copyForService = null; }} onsaved={saved} />{/if}
 {#if looking}<LookOfVideo bases={builtIn.length ? builtIn : ['talking-head']} {taken} onclose={() => (looking = false)} onsaved={lookSaved} />{/if}
 
 <style>
