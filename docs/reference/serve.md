@@ -127,7 +127,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
-| `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `waiting` (for the storyboard or a sign-off), `failed`, `cancelled` |
+| `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `waiting` (for the storyboard or a sign-off), `failed`, `cancelled`. `expected` has the seconds each step took in the last run, written down when this one started, and `pauses` when it was paused: the studio tells the time left from them and the events |
 | `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run's process group (SIGKILL after 5 s), SIGSTOP, SIGCONT |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |

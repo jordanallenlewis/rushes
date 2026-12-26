@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import signal
 import subprocess
@@ -27,6 +28,7 @@ from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import EXIT, RushesError
 from ..events import TERMINAL
 from ..lease import STUDIO_ENV
+from ..util import jload
 from .left import TimeLeft
 
 try:
@@ -68,6 +70,8 @@ class Run:
     reaped: bool = False
     tail: str = ""  # the stderr tail kept when the log is closed (an ended run pruned from the list)
     left: TimeLeft | None = None
+    expected: dict[str, float] = field(default_factory=dict)  # seconds each step took before this run (``step_seconds``)
+    pauses: list[list[float | None]] = field(default_factory=list)  # [from, to]; ``to`` is None while it is paused
 
     def left_s(self) -> float | None:
         """Seconds until this run ends, as the studio estimates it; None while it cannot tell, and when it is not running."""
@@ -92,6 +96,8 @@ class Run:
             "events_run": self.events_run,
             "last_event": self.last_event,
             "left_s": self.left_s(),
+            "expected": self.expected,
+            "pauses": [list(p) for p in self.pauses],
             "envelope": self.envelope,
             "stderr_tail": self.stderr_tail(),
         }
@@ -109,6 +115,26 @@ class Run:
             return ""
         os.lseek(fd, at, os.SEEK_SET)
         return os.read(fd, n).decode(errors="replace")
+
+
+def step_seconds(outdir: Path) -> dict[str, float]:
+    """Seconds each step took the last time it ran to its end in this folder, from its state; {} before a first run.
+
+    Read when a run starts: the run writes its own times over them step by step, and every page must expect the same.
+    A step that failed says only how long it took to fail; one left at ``running`` still has its time from before."""
+    try:
+        rows = jload(outdir / "state.json")["stages"]
+        return {
+            name: float(secs)
+            for name, row in rows.items()
+            if row.get("status") in ("done", "running", "skipped")
+            and isinstance(secs := row.get("secs"), (int, float))
+            and not isinstance(secs, bool)
+            and math.isfinite(secs)
+            and secs >= 0
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}  # no run yet, or a damaged state: the run says so itself
 
 
 def waits(rc: int | None, env: dict | None) -> bool:
@@ -286,7 +312,7 @@ class Runs:
                     raise err
             r_fd = w_fd = None
             try:
-                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv))
+                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv), expected=step_seconds(outdir))
                 run.log = tempfile.TemporaryFile()  # noqa: SIM115 (lives as long as the run record)
                 cmd = [*self.prefix, *argv, "--json"]
                 startup = None
@@ -434,6 +460,8 @@ class Runs:
         with run.lock:
             self._need_live(run, "pause")
             self._signal(run, signal.SIGSTOP)
+            if run.state != "paused":
+                run.pauses.append([round(time.time(), 3), None])
             run.state = "paused"
         return run
 
@@ -442,6 +470,8 @@ class Runs:
         with run.lock:
             self._need_live(run, "resume")
             self._signal(run, signal.SIGCONT)
+            if run.state == "paused":
+                run.pauses[-1][1] = round(time.time(), 3)
             run.state = "running"
         return run
 

@@ -318,6 +318,10 @@ function startRun(take, profile, argvList, filter) {
   evs = evs.map((event) => ({ schema: event.schema ?? 'rushes.event/1', ...event }));
   const id = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}-${crypto.randomBytes(4).toString('hex')}`;
   const run = { run_id: id, state: 'running', take, profile, argv: argvList, pid: 40000 + runs.size, started: Date.now() / 1000, ended: null, exit_code: null, events_run: id, last_event: null, envelope: null, stderr_tail: '', _evs: evs, _i: 0, _timer: null, _t0: evs[0]?.t ?? 0 };
+  // like serve: what each step took last time, written down before this run changes it, and when it was paused
+  const state = path.join(runDir(take, profile), 'state.json');
+  const before = exists(state) ? Object.entries(readJson(state).stages ?? {}) : [];
+  if (!argv.includes('--no-expected')) Object.assign(run, { expected: Object.fromEntries(before.filter(([, r]) => ['done', 'running', 'skipped'].includes(r.status) && typeof r.secs === 'number').map(([n, r]) => [n, r.secs])), pauses: [] });
   runs.set(id, run);
   const s = stream(take, profile);
   s.events = [];
@@ -1148,9 +1152,11 @@ route('POST', '/api/runs/{id}/{action}', (req, res, p) => {
   if (!['cancel', 'pause', 'resume'].includes(p.action)) return fail(res, 404, 'serve runs', 'usage', 'unknown action', 'cancel, pause or resume');
   if (!['running', 'paused'].includes(r.state)) return fail(res, 409, 'serve runs', 'usage', `the run already ended (${r.state})`, 'start a new run');
   if (p.action === 'pause') {
+    if (r.state !== 'paused') r.pauses?.push([Date.now() / 1000, null]);
     r.state = 'paused';
     clearTimeout(r._timer);
   } else if (p.action === 'resume') {
+    if (r.state === 'paused' && r.pauses?.length) r.pauses.at(-1)[1] = Date.now() / 1000;
     r.state = 'running';
     r._step();
   } else {

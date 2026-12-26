@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("starlette")
 
 from rushes.cache import RunLock  # noqa: E402
-from rushes.serve.runs import Run  # noqa: E402
+from rushes.serve.runs import Run, step_seconds  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
 from .test_serve_api import AUTH, BASE, PORT, TOKEN, make_client  # noqa: E402, F401
@@ -625,3 +625,39 @@ def test_the_project_list_says_that_all_is_signed(root):
         doc = signoff.sign(doc, group, signoff.fingerprints(stages), at="2026-01-01T12:00:00Z")
     signoff.save(run, doc)
     assert row()["ready"] == "signoff", "nobody made the new video yet: the project is not simply done"
+
+
+def test_a_run_keeps_what_each_step_took_before_it_and_when_it_was_paused(root, fake):
+    """The studio's bar and time follow one expectation for the whole run, though the build writes its own times over it."""
+    c = make_client(root)
+    fake(c)
+    state = root / "take1" / "_rushes" / "talking-head" / "state.json"
+    state.parent.mkdir(parents=True)
+    rows = {
+        "cut": {"status": "done", "secs": 12.5},
+        "matte": {"status": "running", "secs": 300},  # its program was killed: the time is the one before
+        "qa": {"status": "failed", "secs": 0.2},  # how long it took to fail
+        "scan": {"status": "done"},
+        "render": {"status": "done", "secs": True},
+    }
+    state.write_text(json.dumps({"stages": rows}))
+    run = c.post("/api/takes/take1/run", json={}, headers=AUTH).json()["data"]
+    want = {"cut": 12.5, "matte": 300.0}
+    assert run["expected"] == want and run["pauses"] == []
+    state.write_text(json.dumps({"stages": {"cut": {"status": "done", "secs": 1}}}))
+    assert c.get("/api/runs", headers=AUTH).json()["data"][0]["expected"] == want
+    if os.name == "posix":
+        one = c.post(f"/api/runs/{run['run_id']}/pause", json={}, headers=AUTH).json()["data"]["pauses"]
+        assert len(one) == 1 and one[0][0] >= run["started"] and one[0][1] is None
+        c.post(f"/api/runs/{run['run_id']}/pause", json={}, headers=AUTH)
+        two = c.post(f"/api/runs/{run['run_id']}/resume", json={}, headers=AUTH).json()["data"]["pauses"]
+        assert len(two) == 1 and two[0][1] >= two[0][0] == one[0][0]
+    c.post(f"/api/runs/{run['run_id']}/cancel", json={}, headers=AUTH)
+    _wait(c, run["run_id"], lambda v: v["ended"] is not None)
+
+
+def test_a_first_run_and_a_damaged_state_expect_nothing(tmp_path):
+    assert step_seconds(tmp_path) == {}
+    for text in ("{", "[]", '{"stages": []}', '{"stages": {"cut": "x"}}', '{"stages": {"cut": {"status": "done", "secs": NaN}}}'):
+        (tmp_path / "state.json").write_text(text)
+        assert step_seconds(tmp_path) == {}

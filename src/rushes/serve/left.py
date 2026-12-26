@@ -1,7 +1,7 @@
 """How long a run still takes, from its event file and the stage times of the run before it in the same folder.
 
-The rule is the studio's own (``runEta`` in ``ui/src/lib/runModel.ts``), so the tray icon of the desktop app and the
-studio say the same. ``tests/test_serve_left.py`` checks both on one case. It reads the file and not the run's event
+The rule is ``runEta`` in ``ui/src/lib/runModel.ts``, for the tray icon of the desktop app. The studio's pages say more
+(``ui/src/lib/pace.ts``): they also estimate a step that has not said yet how long it takes. ``tests/test_serve_left.py`` checks both on one case. It reads the file and not the run's event
 pipe, because a run on Windows has no pipe.
 """
 

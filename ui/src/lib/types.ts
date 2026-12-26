@@ -345,6 +345,10 @@ export interface Run {
   last_event?: RushesEvent | null;
   /** Seconds until it ends, by the rule of `runEta` (runModel.ts); null while unknown. */
   left_s?: number | null;
+  /** Seconds each step took in the last whole run, written down when this run started; an older server has none. */
+  expected?: Record<string, number>;
+  /** When it was paused, [from, to] in seconds; `to` is null while it still is. An older server has none. */
+  pauses?: [number, number | null][];
   envelope?: Envelope | null;
   stderr_tail?: string;
 }
