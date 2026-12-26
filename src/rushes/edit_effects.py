@@ -15,6 +15,7 @@ Invariants:
 from __future__ import annotations
 
 import importlib
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ from .pipeline import (
     stage_graph,
 )
 from .profiles import Profile
-from .signoff import GATED_STAGE, GROUPS, ORDER, asks_for_the_cut, enforced, holding
+from .signoff import GATED_STAGE, GROUPS, ORDER, asks_for_the_cut, enforced, holding, to_make_again
 from .storyboard.bind import STEPS
 
 NOT_KNOWN = "not known yet"
@@ -104,11 +105,21 @@ def piecewise(st: Stage) -> bool:
     return hasattr(importlib.import_module(st.module), "range_cache") or "range_cache" in Path(st.module_file).read_text("utf-8")
 
 
-def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: dict | None = None, waits: bool = False) -> dict:
+def effect(
+    ctx: Ctx,
+    before: dict,
+    now: dict,
+    *,
+    was: dict | None = None,
+    asks: dict | None = None,
+    waits: bool = False,
+    made: Collection[str] = (),
+) -> dict:
     """What going from the edits ``before`` to ``now`` makes again: ``stages`` in order, the ``pieces`` ones among them,
     ``seconds`` measured in this project (None: not known yet), ``kept``: every result is still there from before, so
     nothing is made again; ``say`` in a sentence. ``was`` and ``asks``: what the storyboard asks of the steps, before and
-    now (``approve.wanted``); ``waits``, in the answer ``approve``: a person has to approve it before a run follows."""
+    now (``approve.wanted``); ``made``: steps that did it already; ``waits``, in the answer ``approve``: a person has to approve it
+    before a run follows."""
     from . import kept  # noqa: PLC0415
 
     changed = {c["entry"] for c in _changed(before, now)}
@@ -119,14 +130,18 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
     was, asks = was or {}, asks or {}
     direct = readers(stages, sections, flips, values) | pinned(stages, was, asks)
     off = set(ctx.p("stages.skip") or [])
-    names = [n for n in STAGE_NAMES if n in after(ctx.profile, stages, direct) and n not in off and stage_enabled(ctx, stages[n])]
+    names = [
+        n
+        for n in STAGE_NAMES
+        if n in after(ctx.profile, stages, direct) and n not in off and n not in made and stage_enabled(ctx, stages[n])
+    ]
     every, names = names, until_the_question(ctx, names)
     out: dict[str, Any] = {"stages": names, "pieces": [n for n in names if piecewise(stages[n])], "seconds": None, "kept": False}
     out["approve"] = waits and was != asks
     then = " Once the storyboard is approved." if out["approve"] else ""
     if not every:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again."}
-    if not names and enforced(ctx):
+    if not names and (enforced(ctx) or _waits(ctx)):
         return out | {"seconds": 0.0, "say": "Nothing is made again before Rushes asks you." + then}
     if not names:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again: the steps it changes have not run yet." + then}
@@ -164,7 +179,16 @@ def waiting(ctx: Ctx, now: dict) -> dict | None:
     if (last := kept.last(ctx)) is None:
         return None
     (edits, was), doc, (asks, waits) = last, edit_log.document(now), approve.wanted(ctx, now)
-    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits) if was != asks or _changed(edits, doc) else None
+    if was == asks and not _changed(edits, doc):
+        return None
+    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits, made=_made(ctx) if not waits else ())
+
+
+def _made(ctx: Ctx) -> set[str]:
+    """The finished steps that show the edits as they are now: a run that stopped for its person made them already. One whose
+    record does not say what it was made from is not among them."""
+    records, again = load_state(ctx)["stages"], to_make_again(ctx)
+    return {n for n, r in records.items() if n not in again and r.get("status") == "done" and {"edits", "inputs"} <= r.keys()}
 
 
 def _changed(before: dict, now: dict) -> list[dict]:
@@ -232,21 +256,25 @@ def _measured(st: Stage, record: dict, share: float) -> float | None:
     return float(record["secs"]) * (made + found) / max(1, made) * share
 
 
+def _waits(ctx: Ctx) -> bool:
+    """Whether the last run stopped for a sign-off, whatever the settings here say."""
+    return any(r.get("status") == "held" and r.get("waits_for") in ORDER for r in load_state(ctx)["stages"].values())
+
+
 def until_the_question(ctx: Ctx, names: list[str]) -> list[str]:
     """Those of ``names`` that a run makes before it asks its person: a new cut is asked for before anything after it, a
     new look or package before the final video. Steps that an edit which already waits has not come to yet are not made
     *again*."""
-    records = load_state(ctx)["stages"]
-    waits = any(r.get("status") == "held" and r.get("waits_for") in ORDER for r in records.values())
+    records, waits = load_state(ctx)["stages"], _waits(ctx)
     signs, asks = enforced(ctx), asks_for_the_cut(ctx)  # an agent may be asked for the final video alone
     if not (waits or signs):
         return names
     if (asks or not signs) and any(n in GROUPS["cut"] for n in names):
         return [n for n in names if n in GROUPS["cut"]]
-    unsigned = {r["group"] for r in holding(ctx)} if signs else set()
+    unsigned = {r["group"] for r in holding(ctx)} if signs or waits else set()
     if asks and "cut" in unsigned:
         return []
-    if waits or unsigned or any(n in GROUPS[g] for g in ORDER for n in names):
+    if unsigned or any(n in GROUPS[g] for g in ORDER for n in names):
         names = [n for n in names if STAGE_NAMES.index(n) < STAGE_NAMES.index(GATED_STAGE)]
     return [n for n in names if finished_record(records.get(n))] if waits else names
 

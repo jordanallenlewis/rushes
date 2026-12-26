@@ -119,6 +119,12 @@ def waiting(ctx: Ctx) -> set[str]:
     not one; and a run that reuses a result records the edits and the files it answers (``pipeline._edits_seen``), so one
     build always ends the waiting. A stage finished by an older Rushes says nothing about its edits: not known, so it is
     not among them."""
+    skip = set(ctx.p("stages.skip") or [])
+    return (to_make_again(ctx) & {n for g in ORDER for n in GROUPS[g]}) - skip
+
+
+def to_make_again(ctx: Ctx) -> set[str]:
+    """Every finished stage the next run makes again for what changed since it ran (``waiting``), and what comes after it."""
     # by name, not by statement: what this imports counts as code of every stage
     edit_log = importlib.import_module(".edit_log", __package__)
     from .pipeline import STAGE_NAMES, load_stages, load_state, own_values, reads_others, stage_graph, still_asks  # noqa: PLC0415
@@ -146,7 +152,7 @@ def waiting(ctx: Ctx) -> set[str]:
     for n in STAGE_NAMES:  # in this order every stage comes after what it uses
         if graph[n] & again:
             again.add(n)
-    return (again & {n for g in ORDER for n in GROUPS[g]}) - skip
+    return again
 
 
 def _differs(rec: dict, group: str, fps: dict, strict: bool = False) -> list[str]:
@@ -492,10 +498,12 @@ def before(ctx: Ctx, stage: str) -> tuple[str, ...]:
 def overridden(ctx: Ctx) -> bool:
     """Whether this run goes past the sign-offs (``--no-signoff``). An agent session cannot take back with it what is the
     person's to sign."""
+    return bool(getattr(ctx, "no_signoff", False)) and _may_override(ctx)
+
+
+def _may_override(ctx: Ctx) -> bool:
     from . import agent_rights  # noqa: PLC0415
 
-    if not getattr(ctx, "no_signoff", False):
-        return False
     return not (agent_rights.origin.guarded() and agent_rights.videos_wait(ctx.take, ctx.profile, ctx.outdir))
 
 
@@ -534,17 +542,17 @@ def gate(ctx: Ctx, stage: str = GATED_STAGE, *, override: bool = True) -> Rushes
     if not bad:
         return None
     first = bad[0]["group"]
-    at = where(ctx)
+    at, flag = where(ctx), ", or pass --no-signoff" if _may_override(ctx) else ""
     if groups != ORDER:
         return RushesError(
             "gate_failed",
             f"The cut is ready, and the steps after it wait for its sign-off: {describe(bad)}.",
             stage=stage,
-            fix=f"look at the cut in the studio, or `rushes draft {at}`, then `rushes signoff cut {at}`, or pass --no-signoff",
+            fix=f"look at the cut in the studio, or `rushes draft {at}`, then `rushes signoff cut {at}`{flag}",
         )
     return RushesError(
         "gate_failed",
         f"{SAYS} and the final render needs cut, look and package signed for the current stage keys: {describe(bad)}",
         stage=stage,
-        fix=f"review, then `rushes signoff {first} {at}` (see `rushes signoff status {at}`), or pass --no-signoff",
+        fix=f"review, then `rushes signoff {first} {at}` (see `rushes signoff status {at}`){flag}",
     )

@@ -373,7 +373,9 @@ def test_an_agent_takes_no_request_back_with_a_flag(tmp_path, monkeypatch, capsy
     main([*run, "--set", "review.signoff=true"])
     _as_agent(monkeypatch)
     capsys.readouterr()
-    assert main([*run, "--no-signoff"]) == 1 and _env(capsys)["data"]["waits_for"] == "signoff"
+    assert main([*run, "--no-signoff"]) == 1
+    env = _env(capsys)
+    assert env["data"]["waits_for"] == "signoff" and "--no-signoff" not in env["error"]["fix"]
     _as_agent(monkeypatch, False)
     assert main([*run, "--no-signoff"]) == 0  # the person may
     _env(capsys)

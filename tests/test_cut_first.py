@@ -142,6 +142,35 @@ def test_what_was_made_for_the_cut_before_waits_for_a_run(desk):
     assert not rows["look"]["can_sign"] and rows["look"]["waiting"] == ["matte"] and rows["package"]["waiting"] == ["captions"]
 
 
+def test_the_time_at_a_question_counts_no_step_that_is_made(desk, monkeypatch):
+    """A change is applied and the run stopped at the new cut: what "Go ahead" makes is what comes after it."""
+    from rushes import edit_effects
+
+    desk.stages["cut"].edits = ("cut",)
+    desk.stages["cut"].inputs = [pipeline.TAKE_EDITS]
+    monkeypatch.setattr(edit_effects, "GROUPS", signoff.GROUPS)
+    monkeypatch.setattr(edit_effects, "STAGE_NAMES", NAMES)
+    monkeypatch.setattr(edit_effects, "piecewise", lambda st: False)
+    desk.begin()
+    desk.sign("look", "package")
+    assert desk.go() == ["render"]
+    monkeypatch.setattr("rushes.kept.last", lambda ctx: ({}, {}))
+    doc = {"schema": "rushes.edits/2", "cut": [1]}
+    (desk.take / "edits.json").write_text(json.dumps(doc))
+    now = {"schema": doc["schema"], "cut/1": 1}
+    monkeypatch.setattr(edit_effects.edit_log, "document", lambda entries: doc)
+    coming = lambda: edit_effects.waiting(desk.ctx(), now)  # noqa: E731
+    assert coming()["stages"] == ["cut"]
+    assert desk.go() == ["cut"]
+    assert (coming()["stages"], coming()["say"]) == ([], "Nothing is made again before Rushes asks you.")
+    desk.sign("cut")
+    assert coming()["stages"] == ["matte", "captions"] and coming()["say"].endswith("Then it asks you again.")
+    assert desk.go() == ["captions", "matte"]
+    assert coming()["stages"] == []
+    desk.sign("look", "package")
+    assert coming()["stages"] == ["render"]
+
+
 def test_a_reused_result_ends_the_waiting(desk):
     """Whatever a record says a step read: a run that finds the step finished answers it, so nobody waits for ever."""
     desk.begin()
