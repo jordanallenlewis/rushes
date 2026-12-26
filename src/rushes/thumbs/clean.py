@@ -16,7 +16,8 @@ Two shots of the same speaker look alike, and so does one shot in which the spea
 transition from speech. What tells it is how the frame is made (`_made_of_both`): one share of both pictures in every
 place, pieces of both, a piece that comes from the other edge of a picture, a bar across, or all of it paler than both.
 A body that moves makes none of these. What it cannot tell: a cross-fade or a wipe between two moments of one camera
-position, where only the speaker differs and moves on meanwhile, and effects between two moving cameras.
+position, where only the speaker differs and moves on meanwhile, a picture that slides off a still one, blinds, blurred
+zooms, and effects between two moving cameras.
 
 A cut is no fault: the frame looks like the pictures on its own side of it. A moving camera is none either, because then
 nothing around the frame is steady.
@@ -31,6 +32,7 @@ Invariants:
 - Somebody who walks past is no effect, and a short dark shot is no broken one. Test: tests/test_thumbs_clean.py::test_somebody_who_walks_past_and_a_short_dark_shot_are_clean
 - A slide, a wipe, a bar, a flash and a cross-fade between two shots of the same speaker are refused. Test: tests/test_thumbs_clean.py::test_an_effect_between_two_shots_of_the_same_speaker_is_refused
 - A speaker who moves in front of a still camera is clean. Test: tests/test_thumbs_clean.py::test_a_speaker_who_moves_before_a_still_camera_is_clean
+- A graphic that stands, less light and somebody who passes are clean. Test: tests/test_thumbs_clean.py::test_a_graphic_that_stands_less_light_and_somebody_who_passes_are_clean
 - A camera that moves a little and light that changes are clean. Test: tests/test_thumbs_clean.py::test_a_small_move_of_the_camera_and_changing_light_are_clean
 - A cut to another picture and back is clean, with all its straight lines. Test: tests/test_thumbs_clean.py::test_a_cut_away_and_back_is_clean
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
@@ -81,8 +83,10 @@ FADED = (0.1, 0.25)  # of the picture, and of the blocks that differ: blocks tha
 PIECES = (0.3, 0.85, 0.013)  # of the picture that differs, of that explained by the one or the other, and by each at least
 SIDES = 0.1  # of the picture on each side of a straight line: blocks of the one here and of the other there
 SLID, SLID_MORE = 0.35, 0.2  # how well a part that slid in fits at least, and how much better than what lies there
+STAND_BLOCKS = 0.5  # of the blocks of that part, that stay where they are in a picture that stands
 SLID_BLOCKS = 0.4  # of its blocks, and of the others, that fit one by one: a speaker who moves spoils only some
 PALER, DIMMER = 0.88, 0.7  # contrast left of both pictures in a flash, and in a dip: a lamp or a cloud dims as well
+STAYS = 3.0  # grey levels between two pictures with the same light and contrast
 PALER_SHARE = 0.2  # of the blocks, that lost the same contrast
 BAR, BAR_FLAT, BAR_OVER = 0.03, 3.0, 8.0  # of the width: a bar; grey levels along it, and along the pictures under it
 BESIDE_BAR = 0.4  # of the blocks that show something: they are of the pictures the bar parts
@@ -270,13 +274,15 @@ def _blocks_alike(one: np.ndarray, other: np.ndarray) -> float:
     return float(((a * b).mean(axis=1)[seen] > 0.75 * size[seen] * theirs[seen]).mean())
 
 
-def _slid(frame: np.ndarray, a: np.ndarray, b: np.ndarray) -> bool:
+def _slid(frame: np.ndarray, a: np.ndarray, b: np.ndarray, sides: list[np.ndarray]) -> bool:
     """Whether the picture ``b`` comes in from any side, and pushes ``a`` out or covers it: then the part of the frame at one
-    edge is what lies at the other edge of ``b``. A camera that turns and somebody who walks show something else there."""
-    fine = [x.astype(np.float32) for x in (frame, a, b)]
+    edge is what lies at the other edge of ``b``. A camera that turns and somebody who walks show something else there.
+    Stripes look like that as well, but stay where they are in the next pictures on one of the ``sides``."""
+    beside = [side[:2] for side in sides if len(side) > 1]
+    fine = [x.astype(np.float32) for x in (frame, a, b, *itertools.chain(*beside))]
     fine = [x - cv2.GaussianBlur(x, (0, 0), 10) for x in fine]
     for turned in (fine, [x.T for x in fine], [x[::-1] for x in fine], [x.T[::-1] for x in fine]):
-        f, old, new = map(np.ascontiguousarray, turned)
+        f, old, new, *near = map(np.ascontiguousarray, turned)
         for by in range(10, len(f) - 9):
             at = len(f) - by
             comes = _alike(f[at:], new[:by])
@@ -285,17 +291,25 @@ def _slid(frame: np.ndarray, a: np.ndarray, b: np.ndarray) -> bool:
             fits, rest = max(((_alike(f[:at], x), i) for i, x in enumerate((old[by:], old[:at]))))
             if fits < SLID or comes - SLID_MORE < max(_there(f, x, at) for x in (old, new)):
                 continue
-            if min(_blocks_alike(f[at:], new[:by]), _blocks_alike(f[:at], (old[by:], old[:at])[rest])) >= SLID_BLOCKS:
+            # a pole that passes lies at the one edge and then at the other: what is the same all along does not count
+            came, lay = (x - x.mean(axis=1, keepdims=True) for x in (f[at:], new[:by]))
+            if min(_blocks_alike(came, lay), _blocks_alike(f[:at], (old[by:], old[:at])[rest])) < SLID_BLOCKS:
+                continue
+            stays = [_blocks_alike(f[at:], x[at:]) >= STAND_BLOCKS for x in near]
+            if not any(all(stays[i : i + 2]) for i in range(0, len(stays), 2)):
                 return True
     return False
 
 
-def _paler(frame: np.ndarray, a: np.ndarray, b: np.ndarray, beside: list[np.ndarray]) -> bool:
+def _paler(frame: np.ndarray, a: np.ndarray, b: np.ndarray, sides: list[np.ndarray]) -> bool:
     """Whether the frame has less contrast than both pictures, and is one of them all the same: a flash, or a dip to black
     or white. Only one side needs to show the same: the other one may be the next shot. Light alone makes a picture
-    brighter with more contrast, never with less. A plain card is the same in the pictures right ``beside`` it."""
+    brighter with more contrast, never with less. A lamp that went out, haze and a plain card are the same in the next
+    pictures on one of the ``sides``."""
+    light = np.array([frame.mean(), frame.std()])
+    if any(len(side) > 1 and all(np.abs(light - [x.mean(), x.std()]).max() < STAYS for x in side[:2]) for side in sides):
+        return False
     f, known = _detail(frame), False
-    changes = all(abs(float(frame.mean()) - float(x.mean())) > SAME for x in beside)
     now = _rms(f)
     for ref in (a, b):
         known_as = _detail(ref)
@@ -310,32 +324,51 @@ def _paler(frame: np.ndarray, a: np.ndarray, b: np.ndarray, beside: list[np.ndar
         same = (f * known_as).mean(axis=1)[there] > 0.9 * was[there] * now[there]
         usual = float(np.median(left[same])) if same.sum() >= 10 else 1.0
         known |= usual < limit and np.mean(same & (np.abs(left - usual) < 0.12 * max(usual, 0.3))) >= PALER_SHARE
-        known |= changes and np.mean(left < 0.3) >= 0.9  # hardly anything is left
+        known |= bool(np.mean(left < 0.3) >= 0.9)  # hardly anything is left
     return bool(known)
 
 
-def _bar(frame: np.ndarray, refs: list[np.ndarray]) -> bool:
-    """Whether a bar in one colour goes from edge to edge where ``refs`` have a picture. A page has such margins too, but
-    nothing of ``refs`` beside them."""
+def _bars(frame: np.ndarray, refs: list[np.ndarray]) -> list[tuple[int, int]]:
+    """The bars in one colour that go from edge to edge where ``refs`` have a picture: first and last column, or row."""
+    found = []
+    for turn in (np.asarray, np.transpose):
+        f, *old = (turn(x).astype(np.float32) for x in (frame, *refs))
+        flat = np.logical_and.reduce([f.std(axis=0) < BAR_FLAT, *(x.std(axis=0) > BAR_OVER for x in old)])
+        for x in old:  # it covers what was there: a plain wall that somebody's hand crossed is the same wall
+            flat &= np.median(np.abs(f - x), axis=0) > BAR_OVER
+        level, start = f.mean(axis=0), None
+        for i in range(len(flat) + 1):
+            goes_on = i < len(flat) and flat[i] and (start is None or abs(level[i] - level[i - 1]) < BAR_FLAT)
+            if start is not None and not goes_on:
+                if i - start >= BAR * len(flat):
+                    found.append((start, i))
+                start = None
+            if start is None and i < len(flat) and flat[i]:
+                start = i
+        found.append((-1, -1))  # what follows goes the other way
+    return found
+
+
+def _bar(frame: np.ndarray, refs: list[np.ndarray], sides: list[np.ndarray]) -> bool:
+    """Whether a bar goes across the picture between ``refs``. A page has such margins too, but nothing of ``refs`` beside
+    them; and a title or a panel stands where it is in the next pictures on one of the ``sides``."""
+    bars = _bars(frame, refs)
+    if len(bars) == 2:
+        return False
     f = _detail(frame)
     size, theirs = _rms(f), np.zeros(len(f), bool)
     for ref in map(_detail, refs):
         theirs |= _rms(f - ref) < 0.5 * np.maximum(size, _rms(ref))
     if not (size > DETAIL).any() or theirs[size > DETAIL].mean() < BESIDE_BAR:
         return False
-    for turn in (np.asarray, np.transpose):
-        f, *old = (turn(x).astype(np.float32) for x in (frame, *refs))
-        flat = np.logical_and.reduce([f.std(axis=0) < BAR_FLAT, *(x.std(axis=0) > BAR_OVER for x in old)])
-        for x in old:  # it covers what was there: a plain wall that somebody's hand crossed is the same wall
-            flat &= np.median(np.abs(f - x), axis=0) > BAR_OVER
-        step = np.abs(np.diff(f.mean(axis=0), prepend=f[:, 0].mean())) < BAR_FLAT
-        run = longest = 0
-        for on, goes_on in zip(flat, step, strict=True):
-            run = (run + 1 if goes_on else 1) if on else 0
-            longest = max(longest, run)
-        if longest >= BAR * f.shape[1]:
-            return True
-    return False
+
+    def as_it_was(x: np.ndarray) -> bool:
+        others = _bars(x, refs)
+        return len(others) == len(bars) and all(
+            abs(p - q) <= 1 for one, two in zip(bars, others, strict=True) for p, q in zip(one, two, strict=True)
+        )
+
+    return not any(len(side) > 1 and as_it_was(side[0]) and as_it_was(side[1]) for side in sides)
 
 
 def _stands(picture: np.ndarray, next_to_it: np.ndarray) -> bool:
@@ -352,7 +385,7 @@ def _made_of_both(frame: np.ndarray, before: np.ndarray, after: np.ndarray, reac
     if min(i, j) < 2:
         return None
     a, b = before[i], after[j]
-    if _paler(frame, a, b, [before[0], after[0]]):
+    if _paler(frame, a, b, [before, after]):
         return EFFECT
     if not (_stands(a, before[i - 2]) and _stands(b, after[j - 2])):
         return None  # a moving camera shows other things all the time
@@ -368,7 +401,9 @@ def _made_of_both(frame: np.ndarray, before: np.ndarray, after: np.ndarray, reac
 
         if _one_share(f, one, two, other, near) or _pieces(f, one, two, other):
             return TWO_PICTURES
-    return EFFECT if _bar(frame, [a, b]) or _slid(frame, a, b) else None
+    # a pole or a coat that passes in one shot is no wipe: the pictures on both sides are the same
+    between = other.mean() >= PIECES[0]
+    return EFFECT if (between and _bar(frame, [a, b], [before, after])) or _slid(frame, a, b, [before, after]) else None
 
 
 def _strips(frame: np.ndarray, refs: list[np.ndarray]) -> bool:

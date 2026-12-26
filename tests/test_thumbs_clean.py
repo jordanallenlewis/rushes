@@ -282,6 +282,7 @@ EFFECTS = {
     "colour bar": 10,
     "wipe": 10,
     "white flash": 10,
+    "orange flash": 10,
     "dip to black": 10,
     "fade": 25,
 }
@@ -313,8 +314,8 @@ def _middle(a: np.ndarray, b: np.ndarray, effect: str, x: float) -> np.ndarray:
         return frame
     if effect == "fade":
         return np.uint8(a * (1 - x) + b * x)
-    full = 1 - abs(2 * x - 1)
-    return np.uint8((a if x < 0.5 else b) * (1 - full) + (255 if effect == "white flash" else 0) * full)
+    full, colour = 1 - abs(2 * x - 1), {"white flash": 255, "orange flash": np.array([255, 140, 30]), "dip to black": 0}[effect]
+    return np.uint8((a if x < 0.5 else b) * (1 - full) + colour * full)
 
 
 def _joined(path: Path, effect: str, before: int = 60) -> Path:
@@ -331,8 +332,8 @@ def test_an_effect_between_two_shots_of_the_same_speaker_is_refused(tmp_path, ef
     from rushes.thumbs.clean import frame_fault
 
     path, n = _joined(tmp_path / "joined.mp4", effect), EFFECTS[effect]
-    # nobody sees the first twenty-sixth of a cross-fade, nor a picture that is a little darker
-    seen = range(1, n - 1) if effect in ("fade", "dip to black") else range(n)
+    # nobody sees the first twenty-sixth of a cross-fade, nor a picture that is a little darker or tinted
+    seen = range(1, n - 1) if effect in ("fade", "dip to black", "orange flash") else range(n)
     assert [i for i in seen if not frame_fault(path, (60 + i) / FPS)] == []
     assert [i for i in (20, 45, 57, 59, 60 + n, 63 + n, 80 + n) if frame_fault(path, i / FPS)] == []
 
@@ -393,6 +394,36 @@ def test_a_small_move_of_the_camera_and_changing_light_are_clean(tmp_path, scene
         frames.append(np.clip(view * light + rng.normal(0, 2.5, view.shape), 0, 255).astype(np.uint8))
     path = _film(tmp_path / "move.mp4", frames)
     assert [t for t in (0.8, 1.3, 1.8, 2.0, 2.4, 2.9) if frame_fault(path, t)] == []
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("what", ["title strip", "side panel", "letterbox", "dimmed", "haze", "pole", "coat"])
+def test_a_graphic_that_stands_less_light_and_somebody_who_passes_are_clean(tmp_path, what):
+    """For a second or two, in one shot: nothing of it is the middle of an effect."""
+    from rushes.thumbs.clean import frame_fault
+
+    shot = _speaker("nasa-2-degrees", 125)
+    for i in range(50, 75):
+        frame = shot[i]
+        if what == "title strip":
+            frame[480:] = (30, 40, 90)
+        elif what == "side panel":
+            frame[:, 640:] = (30, 40, 90)
+        elif what == "letterbox":
+            frame[:60] = frame[-60:] = 0
+        elif what == "dimmed":
+            shot[i] = np.uint8(frame * 0.5)
+        elif what == "haze":
+            shot[i] = np.uint8(frame * 0.8 + 51)
+        else:
+            left, wide = round((i - 50) / 25 * (W + 200)) - 200, 60 if what == "pole" else 200
+            body = np.full((H, wide, 3), 70, np.float32)
+            if what == "coat":
+                body += 6 * np.sin(np.arange(wide) / 12)[None, :, None]
+            part = frame[:, max(0, left) : max(0, left + wide)]
+            part[:] = np.uint8(body[:, max(0, -left) : max(0, -left) + part.shape[1]])
+    path = _film(tmp_path / "stands.mp4", shot)
+    assert [i for i in (40, 50, 52, 56, 62, 68, 72, 74, 85) if frame_fault(path, i / FPS)] == []
 
 
 def _head(cut: str = "") -> tuple[np.ndarray, list[float]]:

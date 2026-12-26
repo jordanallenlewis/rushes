@@ -105,6 +105,7 @@ READERS = frozenset(
         "tests/test_storyboard_steer.py",
         "tests/test_telemetry.py",
         "tests/test_text_and_commands.py",
+        "tests/test_thumbs_clean.py",
         "tests/test_thumbs_creative.py",
         "tests/test_thumbs_score.py",
         "tests/test_tooling.py",
