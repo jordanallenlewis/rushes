@@ -235,3 +235,11 @@ describe('what is still weak', () => {
     expect(sb.weakLines(board, parts)).toEqual([]);
   });
 });
+
+describe('a note about how it was made', () => {
+  it('is told without its technical reason, and not at all with none', () => {
+    const note = 'No model answered this time, so this is the storyboard from before. (no valid model proposal (hosted: x))';
+    expect(sb.noteOf({ ...board, made: { note } })).toBe('No model answered this time, so this is the storyboard from before.');
+    expect(sb.noteOf({ ...board, made: undefined })).toBe('');
+  });
+});

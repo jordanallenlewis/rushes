@@ -28,7 +28,7 @@ from .. import edit_log, hearing, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, best, drawn, edits, films, large_type, offers, read, strategy
+from ..storyboard import approve, best, drawn, edits, films, large_type, offers, read, rounds, strategy
 from ..util import jsonable, log, now
 from . import guard
 
@@ -301,6 +301,7 @@ def view(
         "rev": shown,
         "newest": newest,
         "versions": [{k: v for k, v in r.items() if k != "video"} for r in best.versions(run / "work" / "storyboard")],
+        "how": rounds.told(doc),
         "board": doc,
         "words": said,
         **({"type": large} if large else {}),

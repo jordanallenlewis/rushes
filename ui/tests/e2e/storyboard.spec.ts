@@ -300,6 +300,13 @@ test('making one: nothing, then the files, then parts that can be looked at whil
   await expect(page.locator('footer').getByText('Making the storyboard')).toHaveCount(0);
 });
 
+test('when no model answered the page says that the storyboard is the one from before', async ({ page }) => {
+  const s = await open(page, { board: { ...data.board, made: { by: 'm', note: 'No model answered this time, so this is the storyboard from before. (endpoint down)' } } });
+  await expect(page.getByText('No model answered this time, so this is the storyboard from before.', { exact: true })).toBeVisible();
+  await expect(page.getByText('endpoint down')).toHaveCount(0);
+  expect(s.posts).toBe(0);
+});
+
 test('a newer version waits until it is asked for, and can be undone', async ({ page }) => {
   await open(page, { newest: 'bbbbbbbb' });
   await expect(page.getByText('Rushes has a newer version.')).toBeVisible();

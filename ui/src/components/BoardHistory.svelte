@@ -37,6 +37,7 @@
         </li>
       {/each}
     </ol>
+    {#if b.answer?.how?.length}<p class="why">{b.answer.how.join(' ')}</p>{/if}
   </section>
   <h3>Changes</h3>
 {/if}

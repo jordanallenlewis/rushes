@@ -16,7 +16,7 @@
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, weakLines, whyAgain } from '../lib/storyboard';
+  import { clock, edgeText, heard, nameOf, noteOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, weakLines, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -351,6 +351,7 @@
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
           <span role="status">{#if ready}<span class="ready enter"><Icon name="check" size={14} />Ready for you</span>{/if}</span>
         </p>
+        {#if !b.busy && noteOf(b.doc)}<p class="question"><Icon name="warn" /><span>{noteOf(b.doc)}</span></p>{/if}
         {#if weak.length}
           <div class="weak"><span class="flag"><Icon name="warn" size={14} />Still weak:</span>
             <ul>{#each weak as w, i (i)}<li>{#if w.part}<button class="btn sm" onclick={() => toWeak(w.part!)}>{w.what}</button>{:else}{w.what}{/if}</li>{/each}</ul>

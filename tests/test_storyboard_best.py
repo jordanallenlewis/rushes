@@ -48,6 +48,7 @@ def test_a_restart_without_a_model_keeps_the_better_board(again, monkeypatch):
     doc = m.make()
     assert on_disk(m)["title"] == good["title"] and on_disk(m)["beats"] == good["beats"] == doc["beats"]
     assert "no model" in doc["made"]["note"].lower()
+    assert "HOW IT WAS MADE" in board.show(doc) and "No model answered this time" in board.show(doc)
     assert all(d.get("board", good)["title"] == good["title"] for k, d in told if k == "done")
 
 

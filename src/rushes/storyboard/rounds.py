@@ -688,9 +688,12 @@ ENDED = {
 def told(doc: dict) -> list[str]:
     """How it was made, in plain sentences: how many ideas, how many rounds, why it ended, and what nobody could look at."""
     made = doc["made"]
+    if made["by"] == "rules":
+        return []  # the sketch says what it is at its top
+    rows = [made["note"]] if made.get("note") else []
     if not made.get("ideas"):
-        return [made["note"]] if made["by"] != "rules" and made.get("note") else []
-    rows, n = [], len(made["ideas"])
+        return rows
+    n = len(made["ideas"])
     won = next((i for i in made["ideas"] if i["won"]), None)
     if n > 1:
         rows.append(

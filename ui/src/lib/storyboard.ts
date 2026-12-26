@@ -27,6 +27,7 @@ export interface BoardDoc {
   spelling?: { heard: string; write: string }[];
   music?: { mood?: string; where?: string; track?: string } | null;
   problems: string[];
+  made?: { by?: string; note?: string };
   /** What is still weak in the best version, when Rushes was done; `beat` counts the beats from 1, 0 is the whole video. */
   weak?: { check: string; beat: number; what: string }[];
   /** What the video promises (#849): other titles and a picture for the thumbnail, when the engine proposes them. */
@@ -60,8 +61,8 @@ export interface BoardAnswer {
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
   pictures?: PictureFile[]; offers?: Offer[];
-  /** Every version that was the best at its time, newest first. */
-  versions?: Version[];
+  /** Every version that was the best at its time, newest first; `how`: how the one shown was made, in sentences. */
+  versions?: Version[]; how?: string[];
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
@@ -406,6 +407,9 @@ export function tokens(doc: BoardDoc, b: Beat, said: Said | undefined, p: Part):
       return { text: (spelling.get(word.toLowerCase()) ?? word) + tail, t0: x, t1: y, out: (x + y) / 2 < p.t0 || (x + y) / 2 > p.t1 };
     });
 }
+
+/** What a person has to know about how it was made: that no model answered, for example. Without the technical reason behind it. */
+export const noteOf = (doc: BoardDoc): string => (doc.made?.note ?? '').replace(/\s*\(.*$/s, '');
 
 const WEAK_MOST = 4;
 /** What is still weak, in words; `part`: the part a line is about, as long as it is in the video. */

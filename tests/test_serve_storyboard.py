@@ -483,6 +483,7 @@ def test_every_version_can_be_opened_again(client, take):
     got = show(client, stamp=first["stamp"])
     assert [v["say"] for v in got["versions"]] == ["Another title", "The first version"]
     assert got["versions"][0]["rev"] == got["newest"] and got["versions"][1]["rev"] == first["rev"]
+    assert got["how"] == []  # an older storyboard does not say how it was made
     assert got["versions"][1].keys() == {"rev", "at", "title", "seconds", "parts", "say"}
     assert send(client, change("s", "storyboard/talking-head", {"rev": first["rev"]})).status_code == 200
     assert show(client)["board"]["title"] == DATA["board"]["title"]
