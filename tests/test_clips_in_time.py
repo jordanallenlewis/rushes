@@ -1430,6 +1430,29 @@ def test_the_years_of_a_clip_that_has_its_light_copy_are_looked_for_too(tmp_path
     assert asked == ["map.mp4"]
 
 
+def test_a_picture_that_cannot_be_shown_yet_comes_before_the_years_of_the_others(tmp_path, monkeypatch):
+    from rushes.storyboard import read
+
+    done, boards, names = [], Boards(), ("a.mp4", "b.mp4", "c.mp4", "new.mp4")
+    for n in names:
+        (tmp_path / n).write_bytes(n.encode())
+    files = {n: {"kind": "video", "light": [True]} for n in names[:3]}
+    video = {"kind": "video", "picture_s": 9.0, "duration": 9.0, "dir": str(tmp_path)}
+
+    def look(p, *a):
+        done.append(p.name)
+        if p.name == "a.mp4":  # while the first is read, somebody adds one
+            boards.prepare(tmp_path, tmp_path, None, set(names), files)
+        return video
+
+    monkeypatch.setattr(read, "look_at_file", look)
+    monkeypatch.setattr(read, "light_copy", lambda *a: None)
+    monkeypatch.setattr(in_time, "counter", lambda *a: [])
+    monkeypatch.setattr("threading.Thread.start", lambda self: self.run())
+    boards.prepare(tmp_path, tmp_path, None, set(names[:3]), files)
+    assert done == ["a.mp4", "new.mp4", "b.mp4", "c.mp4"] and not boards._busy
+
+
 def test_a_start_put_by_hand_where_the_words_had_it_is_a_difference_once_it_shows_another_part(dated):
     """The same second is written down both times, but one follows the words and the other stays."""
     proposed(dated, **{"from": 7.0, "hold": 2.0, "start": {"word": "The", "t": 2.0}})

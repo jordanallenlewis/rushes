@@ -52,6 +52,7 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
+        self._todo: dict[tuple[str, str], list[tuple[Path, set[int]]]] = {}
         self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
         self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
@@ -260,15 +261,25 @@ class Boards:
         with self._lock:
             todo = [(there[n][0], ks) for n, ks in sorted(missing.items()) if n in there]
             todo = [(p, left) for p, ks in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
-            if not todo or spot in self._busy:
+            if not todo:
+                return
+            self._tried |= {(spot, _ident(p), k) for p, ks in todo for k in ks}
+            row = self._todo.setdefault(spot, [])
+            row += todo
+            row.sort(key=lambda t: t[1] == {YEARS})  # a picture that cannot be shown yet comes before the years in one that can
+            if spot in self._busy:
                 return
             self._busy.add(spot)
-            self._tried |= {(spot, _ident(p), k) for p, ks in todo for k in ks}
-        threading.Thread(target=self._prepare, args=(take, spot, todo), daemon=True).start()
+        threading.Thread(target=self._prepare, args=(take, spot), daemon=True).start()
 
-    def _prepare(self, take: Path, spot: tuple[str, str], todo: list[tuple[Path, set[int]]]) -> None:
+    def _prepare(self, take: Path, spot: tuple[str, str]) -> None:
         rushes = take / "_rushes"
-        for p, wanted in todo:
+        while True:
+            with self._lock:
+                if not self._todo.get(spot):
+                    self._busy.discard(spot)
+                    return
+                p, wanted = self._todo[spot].pop(0)
             try:
                 row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
@@ -280,7 +291,6 @@ class Boards:
                     in_time.counter(p, Path(row["dir"]), float(row["duration"]))  # does it run through years?
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
-        self._busy.discard(spot)
 
 
 def _ident(path: Path) -> tuple:
