@@ -477,8 +477,11 @@ test('a question of a paired device reaches the owner on another page, on a phon
     await c.getByRole('button', { name: 'Open Hardware' }).click();
     await expect(page).toHaveURL(/#\/hardware$/);
     await page.getByTestId('sharing').getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(page.getByTestId('sharing').getByLabel('Adding parts')).toBeVisible();
     await page.reload();
     await page.waitForTimeout(800);
     await expect(c).toHaveCount(0);
+    await page.getByTestId('sharing').getByRole('button', { name: 'Stop', exact: true }).click(); // the owner may end it
+    await expect(page.getByTestId('sharing').getByLabel('Adding parts')).toHaveCount(0);
   } finally { await post('/api/sharing', { on: false }); }
 });

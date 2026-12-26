@@ -433,7 +433,7 @@ export class Client {
   changeParts(body: { stop: true } | { remove: string }): Promise<Readiness> {
     return this.post<Readiness>('api/workers/local/readiness', body);
   }
-  decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
+  decide(body: { automatic: boolean } | { key: string; allow: boolean } | { stop: string }): Promise<Sharing> {
     return this.post<Sharing>('api/sharing/preparation', body);
   }
   sharing(): Promise<Sharing> {

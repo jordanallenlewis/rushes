@@ -77,6 +77,7 @@ DOES = {  # what a part is good for, to somebody who never heard its name; every
 ACTIVE = ("waiting", "downloading", "paused")
 ENDED = ("done", "failed", "declined")
 PAUSE_S = (5.0, 10.0, 30.0)  # a paused download looks at the disk again after each of these, the last one again and again
+QUIET_S = 600.0  # after Not now, this long before the same computer may ask again
 LOOK_S = 2.0  # while files arrive, the free space is looked at this often
 # Every sentence about a request that goes from one computer to the other. The one that receives it shows only these.
 SAY = {
@@ -91,6 +92,8 @@ SAY = {
     "full": "Not enough disk space. Free some space and try again.",
     "expired": "Approval expired. Try again.",
     "no": "The owner chose Not now.",
+    "later": "The owner chose Not now. Ask again in ten minutes, or let them allow it there under Hardware.",
+    "ended": "The owner stopped the download.",
     "withdrawn": "Request cancelled.",
     "cancelled": "Download cancelled.",
     "failed": "Download failed or the file did not pass verification. Try again.",
@@ -413,40 +416,69 @@ class Preparation:
         self.audit = log
         self.reads: dict[str, tuple[float, int]] = {}
         self.allowed: dict[str, set[str]] = {}  # pair -> what the owner allowed it, until that is here
+        self.refused: dict[str, float] = {}  # pair -> when the owner chose Not now
         self.kept: Path | None = None  # where `allow_all` is kept
+        self.known: set[str] | None = None  # the pairs `allow_all` was said for, and those that joined them
         self.wake = threading.Event()  # a paused download looks again now
 
     def keep(self, f: Path) -> None:
-        """Take up what the owner said before (`allow_all`). It ends with the last paired computer: another one that is
-        paired later asks first."""
+        """Take up what the owner said before (`allow_all`)."""
         from . import lan  # noqa: PLC0415
 
-        self.kept = f
         doc = lan._read_json(f)  # noqa: SLF001
-        self.automatic = isinstance(doc, dict) and doc.get("allow") is True and bool(self.worker.pairing.pairs())
-        if not self.automatic:
-            with contextlib.suppress(OSError):
-                f.unlink(missing_ok=True)
+        said = doc if isinstance(doc, dict) else {}
+        pairs = said.get("pairs")
+        with self.lock:
+            self.kept = f
+            self.known = {p for p in pairs if isinstance(p, str)} if isinstance(pairs, list) else set()
+            self.automatic = said.get("allow") is True
+            if not self.standing():
+                with contextlib.suppress(OSError):
+                    f.unlink(missing_ok=True)
+
+    def standing(self) -> bool:
+        """Whether the owner's one answer still holds. It is for the devices that were paired when it was given and those
+        that joined them, and ends with the last of them: one that is paired after that asks first."""
+        with self.lock:
+            if not self.automatic or not self.worker:
+                return self.automatic
+            now = {p["id"] for p in self.worker.pairing.pairs()}
+            before = now if self.known is None else self.known
+            if not now & before:
+                with contextlib.suppress(Refused):
+                    self.allow_all(False)
+            elif self.known != now:
+                self.known = now
+                with contextlib.suppress(Refused):
+                    self._save()
+            return self.automatic
+
+    def _save(self) -> None:
+        from . import lan  # noqa: PLC0415
+
+        if self.kept is None:
+            return
+        try:
+            if self.automatic:
+                doc = {"allow": True, "pairs": sorted(self.known or ())}
+                lan._write_private(self.kept, json.dumps(doc).encode())  # noqa: SLF001
+            else:
+                self.kept.unlink(missing_ok=True)
+        except OSError as e:
+            raise Refused(f"This choice holds until Rushes closes. It could not be saved ({e.strerror or e}).") from e
 
     def allow_all(self, on: bool) -> None:
         """The owner's one answer for every paired computer. Off also takes back what was allowed one by one."""
-        from . import lan  # noqa: PLC0415
-
         with self.lock:
             self.automatic = on
-            if not on:
+            self.known = {p["id"] for p in self.worker.pairing.pairs()} if on and self.worker else None
+            if on:
+                self.refused.clear()
+            else:
                 self.allowed.clear()
                 if self.job.get("state") in ("downloading", "paused"):
                     self.cancel()
-            if self.kept is None:
-                return
-            try:
-                if on:
-                    lan._write_private(self.kept, json.dumps({"allow": True}).encode())  # noqa: SLF001
-                else:
-                    self.kept.unlink(missing_ok=True)
-            except OSError as e:
-                raise Refused(f"This choice holds until Rushes closes. It could not be saved ({e.strerror or e}).") from e
+            self._save()
 
     def poll(self, pair: str) -> dict:
         with self.lock:
@@ -494,9 +526,12 @@ class Preparation:
         """Bytes of the models in this request that are not here yet; what arrived before a pause counts as here."""
         return sum(models.remaining(i) for i in self.job["ids"] if i != filters.ID)
 
+    def _adds_filters(self) -> bool:
+        return filters.ID in self.job["ids"] and filters.ready() is None
+
     def _lacking(self) -> int:
         """How many bytes more must be free for the rest of this request."""
-        added = filters.need() - filters.room() if filters.ID in self.job["ids"] else 0
+        added = filters.need() - filters.room() if self._adds_filters() else 0
         return max(0, added, self._left() - available() if self._left() else 0)
 
     def request(self, ids: list[str], pair: str = "") -> dict:
@@ -517,6 +552,8 @@ class Preparation:
                 raise ValueError(SAY["other"])
             if len(parts) != len(ids):
                 raise ValueError(SAY["choose"])
+            if pair and not self.standing() and time.monotonic() - self.refused.get(pair, float("-inf")) < QUIET_S:
+                raise ValueError(SAY["later"])
             self.job = dict(
                 key=secrets.token_hex(8), pair=pair, ids=ids, parts=parts, done=0, total=sum(p["size"] for p in parts), need=0
             )
@@ -533,7 +570,7 @@ class Preparation:
                 raise
             self.expires = time.monotonic() + 300
             self._state("waiting")
-            if not pair or self.automatic or set(ids) <= self.allowed.get(pair, set()):
+            if not pair or self.standing() or set(ids) <= self.allowed.get(pair, set()):
                 self._begin()
             else:
                 self.notify(
@@ -550,6 +587,7 @@ class Preparation:
             pair = self.job["pair"]
             if not allow:
                 self.allowed.pop(pair, None)
+                self.refused[pair] = time.monotonic()
                 self._state("declined", SAY["no"])
                 return
             self._begin()
@@ -562,7 +600,19 @@ class Preparation:
         self._state("downloading")
         threading.Thread(target=self._run, daemon=True).start()
 
-    def cancel(self, pair: str | None = None) -> None:
+    def stop(self, key: str) -> None:
+        """The owner of this computer ends the download another one asked for."""
+        with self.lock:
+            if self.job.get("state") not in ("downloading", "paused") or self.job["key"] != key:
+                raise ValueError("That download is no longer going.")
+            pair = self.job["pair"]
+            self.cancel(pair)
+            self.job["ended"] = True
+            self.refused[pair] = time.monotonic()
+
+    def cancel(self, pair: str | None = None, *, keep: bool = False) -> None:
+        """Stop the request of ``pair`` (of anyone when None). ``keep``: Rushes or sharing closes, nobody pressed Stop, so what
+        arrived stays for the next time."""
         with self.lock:
             if pair is None:
                 self.allowed.clear()
@@ -573,6 +623,7 @@ class Preparation:
                     self._state("declined", SAY["withdrawn"])
                 elif self.job.get("state") in ("downloading", "paused"):
                     self.job["cancelled"] = True
+                    self.job["keep"] = keep
                     self.wake.set()
 
     def remove(self) -> None:
@@ -587,11 +638,14 @@ class Preparation:
     def _stopped(self) -> bool:
         return bool(self.job.get("cancelled") or (self.worker and self.worker._closed))
 
+    def _go_on(self) -> None:
+        if self._stopped():
+            raise Stopped(SAY["ended"] if self.job.get("ended") else SAY["gone"] if self.job.get("keep") else SAY["cancelled"])
+
     def _run(self) -> None:
         def progress(mid: str, filename: str, done: int, size: int) -> None:
             nonlocal looked
-            if self._stopped():
-                raise Stopped(SAY["cancelled"])
+            self._go_on()
             counts[mid, filename] = done
             self.job["done"] = min(sum(counts.values()), self.job["total"])
             if mid != filters.ID and time.monotonic() - looked >= LOOK_S:
@@ -615,6 +669,8 @@ class Preparation:
                         need = self._lacking() or self._left()
                     elif isinstance(e, Busy) and waits:
                         need = 0
+                    elif isinstance(e, RushesError) and e.kind == "locked" and waits:
+                        need = self.job["need"]  # another program fetches models now: it has its turn first
                     else:
                         raise
                 self._pause(need, PAUSE_S[min(waits, len(PAUSE_S) - 1)])
@@ -625,10 +681,10 @@ class Preparation:
         except Stopped as e:
             if filters.ID in self.job["ids"] and filters.ready() is None:
                 filters.discard()
-            for mid in self.job["ids"]:
-                if mid != filters.ID:
-                    models.drop_partial(mid)
+            gone = [] if self.job.get("keep") else [i for i in self.job["ids"] if i != filters.ID]
             self._state("failed", str(e))
+            for mid in gone:
+                models.drop_partial(mid)
         except (Refused, filters.Unusable) as e:
             self._state("failed", str(e))
         except Exception as e:  # noqa: BLE001 - keep file paths and upstream errors off the wire
@@ -641,8 +697,7 @@ class Preparation:
         """Fetch what is still missing of this request; ``at`` names the part it is at."""
         with RunLock(models.models_dir()):
             with self.lock:  # no job starts between this look and the new state
-                if self._stopped():
-                    raise Stopped(SAY["cancelled"])
+                self._go_on()
                 self._check()
                 if need := self._lacking():
                     raise Full(need)
@@ -652,7 +707,8 @@ class Preparation:
                 at[0] = mid
                 progress(mid, "", 0, 0)
                 if mid == filters.ID:
-                    filters.install(progress)
+                    if self._adds_filters():  # a pause for another part must not fetch them twice
+                        filters.install(progress)
                 else:
                     models.fetch(mid, progress=progress)
             self.job["done"] = self.job["total"]
@@ -672,8 +728,7 @@ class Preparation:
             if self.wake.wait(max(0.0, end - time.monotonic())):
                 self.wake.clear()
                 break
-        if self._stopped():
-            raise Stopped(SAY["cancelled"])
+        self._go_on()
 
 
 def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
@@ -737,7 +792,9 @@ def remote_filters(size: int | None, nvidia: bool) -> dict:
         fix = "Open Rushes there, then Hardware, and choose Add graphics filters."
     licence = licences()[filters.ID] + (", with NVIDIA libraries under NVIDIA's own licence" if size and nvidia else "")
     name = PACKAGES[filters.ID][0]
-    return dict(id=filters.ID, name=name, licence=licence, size=size, download=False, finish=bool(size), fix=fix)
+    return dict(
+        id=filters.ID, name=name, does=DOES[filters.ID], licence=licence, size=size, download=False, finish=bool(size), fix=fix
+    )
 
 
 def remote_report(result: dict) -> dict:

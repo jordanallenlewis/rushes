@@ -219,7 +219,8 @@ computer to get those files. You can close the dialog and follow progress in **H
 **On the shared computer**, a notice says that a device asks. Open **Hardware** and choose **Allow** or **Not now**.
 Requests expire after five minutes. To allow it once and for all, switch on **Paired devices may add missing Rushes parts**.
 It stays on after a restart, until you switch it off or remove the last paired device. If you share in a terminal, type
-`allow`, `no` or `always` with the request number it prints. `ask` makes it ask each time again.
+`allow`, `no` or `always` with the request number it prints, or `stop` with that number. `ask` makes it ask each time again.
+After **Not now** or **Stop** the same device can ask again after ten minutes.
 
 The two computers exchange only ids, sizes and states. What is downloaded comes from Rushes' own list, chosen by id and checked
 by its hash. A paired computer cannot name an address or a command, and none of its text about a download is shown here.

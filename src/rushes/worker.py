@@ -892,7 +892,7 @@ class Worker:
 
     def cancel_pair(self, pair_id: str | None, reason: str) -> int:
         """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
-        self.preparation.cancel(pair_id)
+        self.preparation.cancel(pair_id, keep=pair_id is None)
         with self.active_lock:
             jids = [j for j, owner in self.owners.items() if pair_id is None or owner == pair_id]
             jids += [j for j in self.active if pair_id is None and j not in jids]
@@ -1728,7 +1728,7 @@ class Worker:
     def close(self) -> None:
         """End every isolated child so none can outlive the worker."""
         self.tidier.stop()
-        self.preparation.cancel()
+        self.preparation.cancel(keep=True)
         with self._warm_lock:
             if self._closed:
                 return
@@ -2543,7 +2543,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             keeper = mesh.Keeper(sharing.pairing.files)
             keeper.on_reach = lambda name, ok: _say_reach(name, ok, host, a.port)
             keeper.start()
-            if sharing.worker.preparation.automatic:
+            if sharing.worker.preparation.standing():
                 print("Paired devices may add missing Rushes parts without asking. Type ask to be asked each time.", flush=True)
             sharing.show_code()
             print("Press Enter for a new pairing code; Ctrl+C stops sharing.", flush=True)
@@ -2557,8 +2557,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         sharing.pairing.answer(key, action == "both")
                     except lan.PairingRefused as e:
                         print(e, flush=True)
-                elif action in ("allow", "no", "always", "ask"):
+                elif action in ("allow", "no", "always", "ask", "stop"):
                     try:
+                        if action == "stop":
+                            sharing.worker.preparation.stop(key)
+                            continue
                         if action in ("always", "ask"):
                             sharing.worker.preparation.allow_all(action == "always")
                             print(f"Kept: {'without asking' if action == 'always' else 'asked each time'}.", flush=True)

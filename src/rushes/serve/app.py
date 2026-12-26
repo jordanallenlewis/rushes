@@ -2171,6 +2171,11 @@ def build_app(cfg: Config) -> Starlette:
                 await anyio.to_thread.run_sync(parts.decide, body["key"], body["allow"])
             except ValueError as e:
                 raise RushesError("usage", str(e), fix="Check the request again.") from e
+        elif set(body) == {"stop"}:
+            try:
+                await anyio.to_thread.run_sync(parts.stop, body["stop"])
+            except ValueError as e:
+                raise RushesError("usage", str(e), fix="Check the request again.") from e
         else:
             raise RushesError("usage", "Invalid decision.", fix="Choose Allow or Not now.")
         return _ok("serve sharing preparation", sharing_state())
@@ -2364,7 +2369,7 @@ def build_app(cfg: Config) -> Starlette:
             "paired": news,
             "asks": s.pairing.asks() if s is not None else [],
             "declined": s is None and share_again.declined(share_folder()),
-            "automatic": s.worker.preparation.automatic if s else False,
+            "automatic": s.worker.preparation.standing() if s else False,
             "preparation": s.worker.preparation.snapshot() if s else None,
             "firewall": firewall_state(s),
             "copies": share_store().usage() | {"about": ABOUT},
@@ -2422,7 +2427,7 @@ def build_app(cfg: Config) -> Starlette:
 
     def kept_out() -> list[str]:
         try:
-            return keeper.files.kept_out()
+            return keeper.kept_out()
         except OSError:  # it cannot be read now: the next look
             return []
 

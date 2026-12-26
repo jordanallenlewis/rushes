@@ -1001,6 +1001,7 @@ liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readine
 });
 liveRoute('POST', '/api/sharing/preparation', 'readiness', 'serve sharing preparation', b => {
   if ('automatic' in b) sharing.automatic = b.automatic;
+  else if (b.allow) sharing.preparation = { ...sharing.preparation, state: 'downloading', done: 90e6 };
   else sharing.preparation = null;
   return sharing;
 });

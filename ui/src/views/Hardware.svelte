@@ -559,7 +559,8 @@
                     </div>
                   </div>
                 {:else if request?.state === 'downloading' || request?.state === 'paused'}
-                  <div class="srow" role="status"><span class="what"></span><div class="says">{request.state === 'paused' ? request.message : ''}<progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div></div>
+                  <div class="srow" role="status"><span class="what"></span><div class="says">{request.state === 'paused' ? request.message : ''}<progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div>
+                    <div class="acts"><button class="btn" disabled={sharingBusy} onclick={() => decide({ stop: request.key })}>Stop</button></div></div>
                 {:else if request?.message}<div class="srow"><span class="what"></span><div class="says">{request.message}</div></div>{/if}
               {/if}
               {#if sharing.copies}{@render copiesRow(sharing.copies)}{/if}

@@ -372,9 +372,10 @@ class Files:
                     return True
         return False
 
-    def kept_out(self) -> list[str]:
-        """The names of the paired devices that got no answer from this one when they last tried."""
-        return [named(w) for w in self.read().access if w.get("link") and "pending" not in w and w.get("reached") is False]
+    def kept_out(self, but: frozenset[str] = frozenset()) -> list[str]:
+        """The names of the paired devices that got no answer from this one when they last tried; ``but``: not these links."""
+        out = [w for w in self.read().access if w.get("link") and "pending" not in w and w.get("reached") is False]
+        return [named(w) for w in out if w["link"] not in but]
 
     def edit(self, worker_id: str, **values: Any) -> None:
         with self.change() as d:
@@ -535,6 +536,10 @@ class Keeper:
 
         with contextlib.suppress(workers.PairError):
             hello(self.files, w, None, timeout=2.0)
+
+    def kept_out(self) -> list[str]:
+        """`Files.kept_out` without the devices that do not answer themselves: one that is off is not kept out."""
+        return self.files.kept_out(but=frozenset(self.after))
 
     def nudge(self) -> None:
         """Something changed on this device: tell the others now, those that did not answer before too."""

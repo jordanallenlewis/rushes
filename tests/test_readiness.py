@@ -526,7 +526,73 @@ def test_stop_while_paused(parts, upstream, monkeypatch):
     until(parts, "paused")
     parts.cancel()
     assert until(parts, "failed")["message"] == "Download cancelled."
-    assert not list(models.models_dir().rglob("*.part"))
+    gone_within(lambda: not list(models.models_dir().rglob("*.part")))
+
+
+def test_closing_rushes_keeps_what_arrived(parts, shared, monkeypatch):
+    def full(mid, progress):
+        f = models._files(models._entry(mid, None))[0]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.with_name(f.name + ".part").write_bytes(b"xyz")
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(models, "fetch", full)
+    parts.allow_all(True)
+    parts.request([MODEL], "one")
+    until(parts, "paused")
+    parts.cancel(keep=True)
+    assert until(parts, "failed")["message"] == readiness.SAY["gone"]
+    time.sleep(0.1)
+    assert [p.read_bytes() for p in models.models_dir().rglob("*.part")] == [b"xyz"]
+
+
+def test_a_paused_download_waits_for_another_program_too(parts, upstream, monkeypatch):
+    from rushes import cache
+
+    fetch = models.fetch
+    monkeypatch.setattr(models, "fetch", Mock(side_effect=OSError(errno.ENOSPC, "full")))
+    parts.request([MODEL])
+    until(parts, "paused")
+    taken = threading.Event()
+
+    class Taken(cache.RunLock):
+        def __enter__(self):
+            taken.set()
+            raise RushesError("locked", "another process")
+
+    monkeypatch.setattr(readiness, "RunLock", Taken)
+    monkeypatch.setattr(models, "fetch", fetch)
+    assert taken.wait(5)
+    time.sleep(0.1)
+    assert parts.job["state"] == "paused"
+    monkeypatch.setattr(readiness, "RunLock", cache.RunLock)
+    assert until(parts, "done", "failed")["state"] == "done"
+
+
+def test_two_downloads_of_one_model_take_turns(parts, upstream):
+    """`rushes models fetch` in a terminal while the studio downloads the same."""
+    got, wrong = [], []
+
+    def one():
+        try:
+            got.append(models.fetch(MODEL, progress=lambda *a: time.sleep(0.01)))
+        except Exception as e:  # noqa: BLE001
+            wrong.append(e)
+
+    threads = [threading.Thread(target=one) for _ in range(3)]
+    for t in threads:
+        t.start()
+        time.sleep(0.02)
+    for t in threads:
+        t.join(30)
+    assert not wrong and len(got) == 3 and got[0].read_bytes() == CONTENT and upstream == [None]
+
+
+def gone_within(true, seconds=5):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end
+        time.sleep(0.01)
 
 
 @pytest.fixture
@@ -557,7 +623,8 @@ def test_allowed_once_is_enough_to_try_again(parts, shared, monkeypatch):
     assert parts.request([MODEL], "two")["state"] == "waiting", "another computer has to ask"
     parts.decide(parts.job["key"], False)
     parts.last.clear()
-    assert parts.request([MODEL, "mediapipe-face-landmarker"][:1], "two")["state"] == "waiting"
+    with pytest.raises(ValueError, match="ten minutes"):  # Not now is an answer
+        parts.request([MODEL], "two")
     parts.cancel()  # sharing ends: what was allowed one by one ends too
     parts.last.clear()
     assert parts.request([MODEL], "one")["state"] == "waiting" and fetch.call_count == 2
@@ -586,6 +653,16 @@ def test_the_owner_allows_all_paired_computers_once(parts, shared, tmp_path, mon
     assert not restarted().automatic
     shared.ids.append("three")
     assert not restarted().automatic
+    shared.ids[:] = ["one"]
+    again.allow_all(True)
+    shared.ids[:] = ["one", "two"]  # joined while it was on
+    assert again.standing()
+    shared.ids[:] = ["two"]
+    assert again.standing() and restarted().automatic
+    shared.ids[:] = []
+    shared.ids[:] = ["new"]  # the last one was removed and another one paired, all while sharing stayed on
+    again.last.clear()
+    assert again.request([MODEL], "new")["state"] == "waiting" and not again.automatic and not f.exists()
     f.write_text('{"allow": "yes"}')
     assert not restarted().automatic, "only the owner's own yes counts"
 
@@ -638,3 +715,35 @@ def test_the_terminal_downloads_everything_with_one_answer(parts, upstream, monk
         if typed == "n\n":
             assert "Separates you from the background" in out.err and "Download everything that is missing" in out.err
     assert models.model_path(MODEL).read_bytes() == CONTENT
+
+
+def test_the_owner_can_stop_a_download_and_is_left_in_peace(parts, shared, monkeypatch):
+    going = threading.Event()
+
+    def fetch(mid, progress):
+        while True:
+            going.set()
+            progress(mid, "f", 1, 2)
+            time.sleep(0.01)
+
+    monkeypatch.setattr(models, "fetch", fetch)
+    key = parts.request([MODEL], "one")["key"]
+    parts.decide(key, True)
+    assert going.wait(5)
+    with pytest.raises(ValueError):
+        parts.stop("another")
+    parts.stop(key)
+    assert until(parts, "failed")["message"] == readiness.SAY["ended"]
+    parts.last.clear()
+    with pytest.raises(ValueError, match="ten minutes"):
+        parts.request([MODEL], "one")
+    parts.last.clear()
+    assert parts.request([MODEL], "two")["state"] == "waiting"  # another device may ask
+
+
+def test_a_paired_app_without_the_graphics_filters_is_described(parts, peer):
+    part = {"id": "pytorch", "finish": True, "size": 2 * 10**9, "licence": "BSD"}
+    task = {"id": "skin/torch", "state": "missing", "missing": ["pytorch"]}
+    peer.return_value = _answer(state="done", message="", done=1, total=1) | {"method": "menu", "parts": [part], "tasks": [task]}
+    said = readiness.describe({"one": readiness.check("one", parts)})
+    assert "Smooths skin and blurs the background on the graphics card (Graphics filters) · 2.0 GB" in said

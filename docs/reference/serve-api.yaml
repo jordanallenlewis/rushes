@@ -613,6 +613,10 @@ paths:
                   additionalProperties: false
                   required: [key, allow]
                   properties: {key: {type: string}, allow: {type: boolean}}
+                - type: object
+                  additionalProperties: false
+                  required: [stop]
+                  properties: {stop: {type: string, description: The key of the download to stop}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}

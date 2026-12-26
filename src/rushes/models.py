@@ -31,7 +31,7 @@ from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .cache import atomic_write
+from .cache import atomic_write, file_lock
 from .contract import RushesError
 from .util import log, retry_download, user_cache_dir
 
@@ -137,10 +137,21 @@ def remaining(id: str, *, registry: list[dict] | None = None) -> int:
 
 
 def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
-    """Delete what is kept of a model's broken download."""
-    for p in _files(_entry(id, registry)):
+    """Delete what is kept of a model's broken download, once nobody else goes on with it."""
+    with _one_at_a_time(id):
+        for p in _files(_entry(id, registry)):
+            with contextlib.suppress(OSError):
+                p.with_name(p.name + ".part").unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def _one_at_a_time(id: str) -> Iterator[None]:
+    """Two downloads of one model would write into the same ``.part``: the second waits, then finds the file. Where no lock
+    can be had it goes on without one; a file of the wrong size is never used."""
+    with contextlib.ExitStack() as held:
         with contextlib.suppress(OSError):
-            p.with_name(p.name + ".part").unlink(missing_ok=True)
+            held.enter_context(file_lock(user_cache_dir() / "locks" / f"model-{id}.lock"))
+        yield
 
 
 def _check_url(url: str) -> None:
@@ -249,9 +260,11 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         raise RushesError(
             "engine_unavailable", f"{id}: upstream removed this file; the registry marks it unavailable", fix="use another model"
         )
-    for p, f in zip(_files(m), m["files"], strict=True):
-        if not _intact(p, f, deep=True):
-            retry_download(partial(_download, f, p, id, progress, resume=True), f"{id}: {f['name']}")
+    if not all(_intact(p, f, deep=True) for p, f in zip(_files(m), m["files"], strict=True)):
+        with _one_at_a_time(id):
+            for p, f in zip(_files(m), m["files"], strict=True):
+                if not _intact(p, f, deep=True):
+                    retry_download(partial(_download, f, p, id, progress, resume=True), f"{id}: {f['name']}")
     return model_path(id, registry=registry)
 
 
