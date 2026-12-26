@@ -573,7 +573,8 @@ def test_sample_take_keys_off_unchanged(sample_take, tmp_path, monkeypatch):
     prof.values.update(KEYS_OFF)
     prof.values.update({"cut.max_pause": 0.75, "cut.pre_roll": 0.25, "cut.post_roll": 0.32})  # the pacing of that golden
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
-    words = read_sidecar(sample_take / "transcript.json")
+    # the words that golden was built from: the sample's own transcript has better times since (#1070)
+    words = read_sidecar(Path(__file__).parent / "fixtures" / "sample-take-rough-words.json")
     for i, w in enumerate(words):
         w["i"] = i
     ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
@@ -806,6 +807,10 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.trims",
         "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in
         "rushes.word_cuts",  # the words a person took out: where the cut lands refingerprints cut
+        "rushes.word_over_scene",  # a word that sounds on over a scene cut keeps its end
+        "rushes.same_sound",  # whether what sounds after that cut is still the word
+        "rushes.split_edits",  # cut.split_edits: where the sound may lead or trail the picture
+        "rushes.voice_lead",  # which join is no place for a split
         "rushes.edges",
         "rushes.loud_moments",  # a loud stretch without words stays in: a rule change refingerprints cut
         "rushes.storyboard",  # the approved storyboard decides which words play

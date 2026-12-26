@@ -472,6 +472,7 @@ def _awake(provider: Provider) -> None:
     """A question asked without the tiers waits for a model that is loading, too."""
     url = local_endpoint(provider.cfg) if provider.cfg.get("provider") in ("auto", "openai-compatible") else None
     if url:
+        forget_down(url)  # it may have been started since, and still load
         _wait_awake(url, provider.cfg, float(provider.cfg.get("timeout", 300)))
 
 
@@ -686,6 +687,14 @@ def forget(base_url: str) -> None:
             _PROBES.pop((base_url.rstrip("/"), strict), None)
 
 
+def forget_down(base_url: str) -> None:
+    """Ask this server anew the next time if it did not answer the last time."""
+    key = (base_url.rstrip("/"), False)
+    with _PROBE_LOCK:
+        if (hit := _PROBES.get(key)) and not hit[1]:
+            _PROBES.pop(key, None)
+
+
 def model_window(cfg: dict) -> int:
     """The selected model's advertised capacity, if included in the detection response."""
     base = cfg["base_url"].rstrip("/")
@@ -874,6 +883,7 @@ def ask_tiers(
     person allowed is asked. When none is left the answer has ``no_room``; with ``splits`` the caller asks again for less
     (``in_parts``), otherwise the job stops here and the person is told."""
     from .roles import record  # noqa: PLC0415
+    from .skill_guides import look_anew  # noqa: PLC0415
 
     ts, note = tiers(cfg)
     if prefer_hosted and not cfg.get("routing"):
@@ -890,6 +900,7 @@ def ask_tiers(
         if t.url:
             before = time.monotonic()
             wake = budget.deadline - before if budget else float(cfg.get("timeout", 300))
+            look_anew(t.url)  # before the wait: a server that was started since may still load its model
             try:
                 _wait_awake(t.url, t.provider.cfg, wake)
             except ModelLoading as e:

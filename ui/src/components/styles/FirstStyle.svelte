@@ -11,11 +11,11 @@
     <h2 id="fs-title">Share the first style</h2>
     <p>A style is how a video is cut: its pace, captions, camera moves and sound. Nobody has shared one here yet.</p>
     <ol>
-      <li>Make a profile of your own, or open one you have.</li>
+      <li>Make a style of your own, or open one you have.</li>
       <li>Choose “Share this style”. You see everything that becomes public before it does.</li>
       <li>Others can then find it here and try it on their own videos.</li>
     </ol>
-    <div class="acts"><a class="btn primary" href="#/profiles">Open your profiles</a><a class="btn ghost" href={FILES_URL} target="_blank" rel="noopener noreferrer">What is in a style<Icon name="external" size={14} /></a></div>
+    <div class="acts"><a class="btn primary" href="#/profiles">Open your styles</a><a class="btn ghost" href={FILES_URL} target="_blank" rel="noopener noreferrer">What is in a style<Icon name="external" size={14} /></a></div>
   </div>
 </section>
 

@@ -49,6 +49,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.runplan",
         "rushes.wake",
         "rushes.llm_release",
+        "rushes.generated_media",  # the upload detail, from what the stages noted (made_facts): no stage reads its answer
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
     }
 )
@@ -67,19 +68,32 @@ def _fingerprinted(module: str) -> bool:
     return not any(module == p or module.startswith(p + ".") for p in _CODE_FINGERPRINT_EXCLUDE_PACKAGES)
 
 
-def _origin(module: str) -> Path | None:
+def _origin(module: str, seen: dict[str, Path | None] | None = None, folders: dict[Path, set[str]] | None = None) -> Path | None:
     """The source file of ``module``, found without running it. ``find_spec("a.b.c")`` imports ``a.b``, so a name taken
-    from ``from .skin_torch import f`` would load torch here, and a broken torch would end a run that never uses it."""
+    from ``from .skin_torch import f`` would load torch here, and a broken torch would end a run that never uses it.
+    ``seen`` and ``folders`` hold what one fingerprint has found and listed already: it asks for thousands of names, most
+    of them functions, in a few folders. They live as long as that fingerprint, so a new file is always found."""
+    seen = {} if seen is None else seen
+    folders = {} if folders is None else folders
+    if module not in seen:
+        seen[module] = _find(module, seen, folders)
+    return seen[module]
+
+
+def _find(module: str, seen: dict[str, Path | None], folders: dict[Path, set[str]]) -> Path | None:
     parent, _, name = module.rpartition(".")
     if parent:
-        package = _origin(parent)
+        package = _origin(parent, seen, folders)
         if package is None or package.name != "__init__.py":
             return None  # `name` is a function or constant of a plain module, not a module
-        found = (package.parent / name / "__init__.py", package.parent / f"{name}.py")
-        path = next((p for p in found if p.is_file()), None)
-        if path is not None and name != name.lower() and not {name, f"{name}.py"} & set(os.listdir(package.parent)):
-            return None  # the constant ``PORTS``, where Windows and macOS find ``ports.py`` under that name too
-        return path
+        folder = package.parent
+        if folder not in folders:
+            folders[folder] = set(os.listdir(folder))
+        # by the exact name: Windows and macOS would find ``ports.py`` for the constant ``PORTS`` too
+        listed = folders[folder]
+        if name in listed and (path := folder / name / "__init__.py").is_file():
+            return path
+        return path if f"{name}.py" in listed and (path := folder / f"{name}.py").is_file() else None
     try:
         spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):
@@ -117,12 +131,14 @@ def fingerprint_modules(module: str) -> dict[str, str]:
     """module name -> source sha for ``module`` and every same-package module it imports, transitively."""
     root = module.split(".")[0]
     seen: dict[str, str] = {}
+    found: dict[str, Path | None] = {}
+    folders: dict[Path, set[str]] = {}
     todo = [module]
     while todo:
         m = todo.pop()
         if m in seen:
             continue
-        path = _origin(m)
+        path = _origin(m, found, folders)
         if path is None:
             continue
         sha, imports = _read_source(path, m)
@@ -270,6 +286,14 @@ def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = S
 def _replace(tmp: Path, path: Path, *, attempts: int = SHARING_ATTEMPTS) -> None:
     """``os.replace`` that rides out a reader holding ``path`` open on Windows (see ``_sharing_retry``)."""
     _sharing_retry(lambda: os.replace(tmp, path), path, "cannot replace", attempts)
+
+
+def discard(path: Path) -> None:
+    """Remove a file nobody wants any more, if it is there. On Windows a program that was just killed can hold it for a
+    moment (the ffmpeg of a package manager is a small program that starts the real one). A file that cannot go stays:
+    whoever clears up after an error keeps that error."""
+    with contextlib.suppress(OSError):
+        _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
 
 
 def replace_shared(tmp: Path, path: Path) -> None:

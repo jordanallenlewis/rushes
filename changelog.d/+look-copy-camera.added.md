@@ -1,0 +1,1 @@
+The look of a video also holds how its picture moves and changes: steps closer at a cut of any size, slow pushes, and pictures that melt into each other or go through black. Bars, frames, split pictures and the order of filmed and drawn parts are named, with what Rushes does instead.

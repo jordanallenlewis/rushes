@@ -271,7 +271,9 @@ def _reviewed(keys: object) -> dict[str, Any]:
     """Keys set beside the answers (serve's ``set``, the studio's profile editor): only the reviewed keys of
     ``rushes.setkeys`` and what style notes can write into a profile (``rushes.style_notes``: without them, saving a
     profile again from the studio would quietly undo approved notes), each a plain value. The profile validator then
-    checks each against the schema."""
+    checks each against the schema. ``review.level`` is the person's own, as in ``style_notes.approved``: the studio may
+    keep it in their profile, an agent session may not, and a shared style never holds it (``rushes.share``)."""
+    from .profile_proposal import not_an_agent  # noqa: PLC0415
     from .setkeys import is_safe_set_key  # noqa: PLC0415
     from .style_notes import proposable  # noqa: PLC0415
 
@@ -280,7 +282,9 @@ def _reviewed(keys: object) -> dict[str, Any]:
     if not isinstance(keys, dict):
         raise ProfileBuilderError("set must be an object of profile keys")
     for key, value in keys.items():
-        if not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
+        if key == "review.level":
+            not_an_agent()
+        elif not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
         if not isinstance(value, (str, int, float)):  # bool is an int
             raise ProfileBuilderError(f"{key} must be text, a number, or true or false")
@@ -514,15 +518,30 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
 
 
 def save_profile(
-    given: dict[str, Any], *, overwrite: bool = False, directory: Path | None = None, keys: dict[str, Any] | None = None
+    given: dict[str, Any],
+    *,
+    overwrite: bool = False,
+    directory: Path | None = None,
+    keys: dict[str, Any] | None = None,
+    search: list[str] | None = None,
 ) -> Path:
-    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory."""
-    text = build_profile(given, keys)
-    slug = profile_slug(given.get("name"))
+    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
+    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
+    text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
+
+
+def publish_text(
+    text: str, slug: str, *, overwrite: bool = False, directory: Path | None = None, search: list[str] | None = None
+) -> Path:
+    """Atomically write the text of a checked profile as ``<slug>.toml`` in the profiles directory, with the same guard."""
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
+
     root = (directory or user_profiles_dir()).expanduser()
+    filename = f"{slug}.toml"
+    keep_what_is_asked({root / filename: text}, search)
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
-    filename = f"{slug}.toml"
     candidate = root / filename
     if overwrite and candidate.is_file() and not candidate.is_symlink():
         from .profile_history import snapshot  # noqa: PLC0415

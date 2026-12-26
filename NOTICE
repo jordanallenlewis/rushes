@@ -17,12 +17,15 @@ Third-party material included in this repository keeps its own licence:
                              see src/rushes/data/fonts/OFL-inter.txt)
   - src/rushes/data/fonts/Anton-Regular.ttf  OFL-1.1
                             (see src/rushes/data/fonts/OFL-anton.txt)
-  - src/rushes/data/fonts/LondrinaSolid-Black.ttf  OFL-1.1
-                            (see src/rushes/data/fonts/OFL-londrina-solid.txt)
+  - src/rushes/data/fonts/ChauPhilomeneOne-Regular.ttf  OFL-1.1
+                            (see src/rushes/data/fonts/OFL-chau-philomene-one.txt)
   - src/rushes/data/fonts/AbrilFatface-Regular.ttf  OFL-1.1
                             (see src/rushes/data/fonts/OFL-abril-fatface.txt)
   - src/rushes/data/scenes/icons.json  MIT  (outlines of Phosphor Icons 2.1.1, Copyright 2020 Phosphor Icons)
   - src/rushes/data/scenes/world.json  public domain  (Natural Earth 5.1.2, naturalearthdata.com)
+  - src/rushes/data/scenes/coast.json  public domain  (Natural Earth 5.1.2, 1:50m countries, naturalearthdata.com)
+  - src/rushes/data/scenes/relief.png  free to use and redistribute  (averaged to a quarter degree from the ETOPO1 Global
+                            Relief Model, NOAA National Centers for Environmental Information, doi:10.7289/V5C8276M)
   - src/rushes/data/fonts/instrument-serif/  OFL-1.1  (Instrument Serif Regular and Italic, Copyright 2022 The
                             Instrument Serif Project Authors; see src/rushes/data/fonts/OFL-instrument-serif.txt)
 

@@ -1,6 +1,8 @@
 """The ``scenes`` stage on a small take: off, on, by hand, and when something goes wrong."""
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -84,6 +86,33 @@ def test_a_slow_scene_is_left_out(take, monkeypatch):
     stage.scenes(ctx)
     assert "longer than" in result(ctx)["skipped"][0]["why"]
     assert not list(ctx.w("scenes").glob("*"))
+
+
+@pytest.mark.parametrize("held", [2, 99])
+def test_a_slow_scene_says_so_while_its_killed_ffmpeg_still_holds_the_file(take, monkeypatch, held):
+    """Windows: the half-written clip could not be removed at once, and that was given as the reason."""
+    from rushes import cache
+
+    monkeypatch.setattr(cache, "_on_windows", lambda: True)
+    monkeypatch.setattr(cache, "_sleep", lambda s: None)
+    monkeypatch.setattr(stage, "START_S", -1000.0)
+    real, tries = Path.unlink, []
+
+    def unlink(self, missing_ok=False):
+        if self.name.endswith(".part.mkv"):
+            tries.append(self)
+            if len(tries) <= held:
+                raise PermissionError(13, "being used by another process", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    ctx = take()
+    stage.scenes(ctx)
+    assert "longer than" in result(ctx)["skipped"][0]["why"]
+    if held == 2 and sys.platform == "win32":  # the real ffmpeg can hold it a little longer still
+        assert 3 <= len(tries) <= cache.SHARING_ATTEMPTS
+    else:
+        assert len(tries) == (3 if held == 2 else cache.SHARING_ATTEMPTS)
 
 
 def test_scenes_keep_clear_of_other_pictures(take):

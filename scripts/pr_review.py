@@ -35,6 +35,7 @@ CHECK_NAME = "pr-review"
 BIG_LINES, BIG_FILES = 400, 15
 MAX_FILE_BYTES = 1_000_000
 LOCKFILES = {"uv.lock", "ui/package-lock.json"}
+MAX_LOCKFILE_BYTES = 5_000_000  # written by a tool, grows with every dependency
 TEXT_EXT = frozenset(
     ".py .md .rst .txt .json .yml .yaml .toml .cfg .ini .sh .js .ts .tsx .jsx .css .html .ass .srt .vtt .ndjson".split()
 )
@@ -66,6 +67,7 @@ AI_PATTERNS = [
     re.compile(r"\U0001f916 ?generated", re.I),
     re.compile(r"noreply@anthr" r"opic\.com", re.I),
 ]
+BOT_ENDING = re.compile(r" in the [\w.-]+ group(?: across \d+ director(?:y|ies))?$")
 PRIVATE_IP = re.compile(r"\b(10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])(\.\d{1,3}){2})\b")
 # The reserved private ranges as a whole (RFC 1918, RFC 6598) name no computer: firewall code and its docs need them.
 PRIVATE_BLOCK = re.compile(r"(?<![\d.])(10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16|100\.64\.0\.0/10)(?!\d)")
@@ -164,7 +166,9 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
     tests = [n for n in names if n.startswith("tests/") or n.startswith("ui/tests/") or re.search(r"\.(test|spec)\.[jt]s$", n)]
 
     # title
-    tp = title_problems(pr.get("title") or "")
+    # Dependabot ends its titles by itself with the group and the folder, and writes them anew with every rebase
+    title = pr.get("title") or ""
+    tp = title_problems(BOT_ENDING.sub("", title) if is_bot else title)
     if tp:
         r.must.append("**PR title** is not a Conventional Commit subject (`type(scope): subject`); the squash merge uses it "
                       "as the commit message on main. " + "; ".join(tp) + ". Example: `fix(captions): keep cards clear of the chapter strip`.")
@@ -272,14 +276,15 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
             continue
         n = f["filename"]
         size = (sizes or {}).get(n)
+        limit = MAX_LOCKFILE_BYTES if n in LOCKFILES else MAX_FILE_BYTES
         # GitHub sends no patch (and counts 0 changes) for a text file whose diff is past its size limit, as in a very large
         # PR; that is a truncated diff, not a binary, so only a file of a non-text type with no patch counts as binary
         no_patch = f.get("patch") is None and f.get("changes", 0) == 0 and Path(n).suffix.lower() not in TEXT_EXT
-        if Path(n).suffix.lower() in MEDIA_EXT or no_patch or (size or 0) > MAX_FILE_BYTES:
+        if Path(n).suffix.lower() in MEDIA_EXT or no_patch or (size or 0) > limit:
             if BINARY_OK in labels:
                 continue
-            why = f"{size / 1e6:.1f} MB" if size and size > MAX_FILE_BYTES else "binary or media"
-            r.must.append(f"**File** `{n}` ({why}): no binaries, media or files over 1 MB in git. Link or describe it instead; "
+            why = f"{size / 1e6:.1f} MB" if size and size > limit else "binary or media"
+            r.must.append(f"**File** `{n}` ({why}): no binaries, media or files over {limit / 1e6:g} MB in git. Link or describe it instead; "
                           f"a maintainer can allow a reviewed CC0 asset with the `{BINARY_OK}` label.")
 
     # scrub: what the PR adds must not carry private data

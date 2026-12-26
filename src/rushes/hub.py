@@ -19,6 +19,7 @@ Invariants:
 - Switched off, nothing is asked: every request goes through ``_ask``. Test: tests/test_hub_client.py::test_switched_off_nothing_is_asked
 - A list with a wrong signature, a lower number than its key signed before, or past its date installs nothing. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
 - An answer is limited in size and in time, and a redirect is refused. Test: tests/test_hub_client.py::test_a_hostile_answer_is_a_plain_error
+- Whatever a hub says, twice or in an odd kind: a list handed out here has each thing once, by the key a page draws it by. Test: tests/test_hub_odd.py::test_whatever_a_hub_says_a_page_can_be_drawn_from_it
 - Nothing the hub says reaches the terminal with control characters in it, or becomes a path. Test: tests/test_hub_client.py::test_what_a_hub_says_is_cleaned
 - A preview picture or clip is shown only when it is the one in the signed list. Test: tests/test_hub_client.py::test_a_preview_picture_is_the_listed_one
 - The sign-in goes only to the hub it came from, and is never in a message. Test: tests/test_hub_account.py::test_the_sign_in_goes_nowhere_else
@@ -29,6 +30,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
+import functools
 import hashlib
 import http.client
 import io
@@ -43,7 +45,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -68,6 +71,7 @@ CONTEXT = b"rushes-hub-index-v1\n"
 KINDS = ("camera", "screen", "narrated", "vertical")
 PACES = ("tight", "natural", "loose")
 SORTS = ("best", "new", "name")
+SCREENS = ("wide", "upright", "square")  # what people watch on, by the shape of the picture. The hub has no such filter
 ASPECTS = ("pacing", "captions", "picture", "movement", "graphics", "sound", "shorts", "easy")
 VERDICTS = ("well", "so-so", "badly")
 WHY = {"blocked": "they stopped this version", "removed": "they took the whole style down"}  # the hub's two words for it
@@ -81,9 +85,15 @@ MAX_COMMENT = 1000
 MAX_LINES = 20  # of a comment
 # The settings a card may carry, so that a page can say in words what a style does. Others are dropped.
 FACTS = (
-    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.burn", "captions.style",
+    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.mode", "captions.burn", "captions.style",
     "captions.max_chars", "captions.lines", "captions.size", "captions.position", "captions.animate", "render.width",
     "render.height", "render.fps", "moves.style", "sound.music", "shorts.enabled", "shorts.count",
+)  # fmt: skip
+# What a card without a sample is drawn from: the letters of its captions, its shape and how it cuts (``draw``).
+DRAWN = (
+    *FACTS, "captions.case", "captions.show", "captions.bold", "captions.highlight", "captions.outline", "captions.box",
+    "captions.keyword_colour", "brand_values.font", "brand_values.text_color", "brand_values.accent_color",
+    "brand_values.outline_color", "cut.engine", "cut.shot_max_s", "bokeh.enabled",
 )  # fmt: skip
 
 STEP_S = 10.0  # the longest silence, and the longest wait for a connection
@@ -99,6 +109,11 @@ FIRST_DAYS = 3  # the first list a computer takes from a key is at most this old
 OLD_DAYS = 3  # a list older than this is used, and said to be old: a new one is made whenever something changes, and every day
 VERSIONS = 200
 CARDS = 100
+PAGE = 24  # styles on one page of the copy here
+WALK = 6  # pages of the hub that one search for a screen reads at most, until it has HALF a page
+HALF = 12
+SHELF = 4  # styles on one shelf of the first page
+PICKED = 8  # and on the one the people who run the hub fill
 COMMENTS = 500
 VIDEOS = 6  # an author's videos on one page
 POSTER_BYTES = 512 << 10
@@ -180,9 +195,18 @@ def in_agent_session() -> bool:
     return os.environ.get("RUSHES_AGENT_GUARD") == "1"
 
 
-def person_only(what: str) -> None:
-    """An agent session may read about styles. What changes profiles, or says something in the person's name, is theirs."""
-    if in_agent_session():
+GET_LEAVE = "RUSHES_AGENT_STYLES"  # "1": the person lets the agent program get shared styles (``rushes mcp --shared-styles``)
+
+
+def person_only(what: str, leave: str = "") -> None:
+    """An agent session may read about styles. What changes profiles, or says something in the person's name, is theirs.
+    ``leave``: the variable with which the person allowed this one thing when they started the session."""
+    if in_agent_session() and leave and os.environ.get(leave) != "1":
+        raise HubError(
+            "agent", f"an agent session cannot {what}: that is for the person to do, unless they allow it",
+            "ask the person to get it, or to start the server with `rushes mcp --shared-styles`", "usage",
+        )  # fmt: skip
+    if in_agent_session() and not leave:
         raise HubError(
             "agent", f"an agent session cannot {what}: that is for the person to do", "run the command yourself", "usage"
         )
@@ -333,12 +357,14 @@ def _json(raw: bytes) -> dict[str, Any]:
         raise _bad("it is not JSON") from None
     if not isinstance(doc, dict):
         raise _bad("it is not an object")
+    if b"\\u" in raw:  # half a letter (\\ud800) can be written in JSON but in no file, name or page: it becomes a "?"
+        doc = json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
     return doc
 
 
-def _call(method: str, path: str, *, body: dict | None = None, token: str = "") -> dict[str, Any]:
+def _call(method: str, path: str, *, body: dict | None = None, token: str = "", total: float = 0) -> dict[str, Any]:
     """A request whose answer is JSON. A refusal is raised as ``HubError`` with the hub's own word as its code."""
-    a = _ask(method, path, body=body, token=token)
+    a = _ask(method, path, body=body, token=token, **({"total": total} if total else {}))
     if 200 <= a.status < 300:
         return _json(a.body)
     raise refusal(a)
@@ -468,6 +494,23 @@ def _rows(doc: dict[str, Any], key: str, most: int) -> list[dict[str, Any]]:
     return [x for x in v[:most] if isinstance(x, dict)] if isinstance(v, list) else []
 
 
+def _once(rows: Iterable[dict[str, Any] | None], key: str) -> list[dict[str, Any]]:
+    """``rows`` with each value of ``key`` once: the first row with it stays. One without a value goes, and so does what
+    could not be read (None). Every list a page draws goes through here: a page has a key for each row, and two
+    rows with the same one end the page."""
+    out: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    for r in rows:
+        if r is not None and r[key] and r[key] not in seen:
+            seen.add(r[key])
+            out.append(r)
+    return out
+
+
+def _cards(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _once((_card(x) for x in rows), "id")
+
+
 def good_id(v: Any) -> str:
     """``handle/name``, or "" for anything that could be a path or a device."""
     return v if isinstance(v, str) and share._ref_ok(f"{v}@1") else ""  # noqa: SLF001
@@ -477,17 +520,28 @@ def _builtin(v: Any) -> str:
     return v if isinstance(v, str) and v in share._builtin_names() else ""  # noqa: SLF001
 
 
-def _facts(v: Any) -> dict[str, Any]:
-    """The settings in ``FACTS``, each a number, a switch or one plain word."""
-    out: dict[str, Any] = {}
-    for k in FACTS if isinstance(v, dict) else ():
-        x = v.get(k)
-        if isinstance(x, bool) or (isinstance(x, int | float) and abs(x) < 1e6) or (isinstance(x, str) and _FACT.match(x)):
-            out[k] = x
-    return out
+@functools.lru_cache(maxsize=1)
+def _nodes() -> dict[str, dict]:
+    return {k: node for k, node in share.schema_leaves() if k in DRAWN}
 
 
-_FACT = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
+@functools.lru_cache(maxsize=4096, typed=True)
+def _can_be(key: str, v: Any) -> bool:
+    """Whether a shared style may have this value: by the very rules a file is held to."""
+    return share._value_problem(share.RULES[key], _nodes()[key], v) is None  # noqa: SLF001
+
+
+def _facts(v: Any, keys: tuple[str, ...] = FACTS) -> dict[str, Any]:
+    """The settings in ``keys``, each with a value that a shared style can have."""
+    if not isinstance(v, dict):
+        return {}
+    return {k: x for k in keys if isinstance(x := v.get(k), bool | int | float | str) and _can_be(k, x)}
+
+
+def public_host(host: str) -> bool:
+    """Whether a page there is one for everybody: a name with a dot, never a number or a machine in somebody's home."""
+    named = _HOST.match(host) and re.search(r"\.[a-z][a-z0-9-]*\Z", host)
+    return bool(named) and not share.home_network(host)
 
 
 def _videos(v: Any) -> list[dict[str, str]]:
@@ -500,12 +554,12 @@ def _videos(v: Any) -> list[dict[str, str]]:
         try:
             p = urllib.parse.urlsplit(url)
             host = p.hostname or ""
-            good = p.port is None and not p.username and not p.password
+            good = p.port is None and "@" not in p.netloc
         except ValueError:
             continue
-        if good and _HOST.match(host) and re.search(r"\.[a-z][a-z0-9-]*\Z", host):  # a name with a dot, never a number
+        if good and public_host(host):
             out.append({"title": words(x.get("title"), 100), "url": url, "site": host.removeprefix("www.")})
-    return out
+    return _once(out, "url")
 
 
 def _has_preview(path: Any) -> bool:
@@ -540,6 +594,57 @@ def _card(d: dict[str, Any]) -> dict[str, Any] | None:
         # a list that does not say whether there is a clip: where there is a picture, asking for one is worth it
         "clip": _has_preview(d.get("clip")) if "clip" in d else poster,
     }
+
+
+def kept_card(d: Any) -> dict[str, Any] | None:
+    """A card this computer wrote down, by the same rules as one from the hub."""
+    card = _card(d) if isinstance(d, dict) else None
+    return card and card | {
+        "poster": d.get("poster") is True,
+        "clip": d.get("clip") is True,
+        "drawn": _drawn(card, d.get("drawn")),
+    }
+
+
+def _lock_values(row: dict[str, Any]) -> dict[str, Any]:
+    """The settings in the lock of a style in the file of all styles, as they stand there."""
+    try:
+        made = json.loads(str(row.get("lock")))["shared"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return {}
+    return made if isinstance(made, dict) else {}
+
+
+def _drawn(card: dict[str, Any], known: Any = None) -> dict[str, Any]:
+    """What a card without a sample is drawn from: the settings of the built-in profile it builds on, then what is
+    ``known`` of the style, then what its card says."""
+    usual = share._builtin_flat(share.P.BUILTIN, card["extends"] or "talking-head")  # noqa: SLF001
+    return _facts(usual, DRAWN) | _facts(known, DRAWN) | card["facts"]
+
+
+_by_id: dict[str, dict[str, dict[str, Any]]] = {}  # SHA-256 of a file of all styles -> handle/name -> its row
+
+
+def _known() -> dict[str, dict[str, Any]]:
+    """The styles in the copy on this computer. No request."""
+    with contextlib.suppress(RushesError, OSError):
+        kept = _copy()
+        if kept and kept.snapshot:
+            sha = kept.snapshot["sha256"]
+            if sha not in _by_id and (rows := _snapshot(kept, ask=False)):
+                _by_id.clear()
+                _by_id[sha] = {str(r.get("id")): {"version": r.get("version"), "lock": r.get("lock")} for r in rows}
+            return _by_id.get(sha, {})
+    return {}
+
+
+def draw(cards: Iterable[dict[str, Any]]) -> None:
+    """Give each card ``drawn``, so that one without a sample can still look like its style. A hub's list says only some of
+    a style's settings; the copy of all styles here, which is in the signed list, has the rest. No request."""
+    known = _known()
+    for c in cards:
+        row = known.get(c["id"], {})
+        c["drawn"] = _drawn(c, _lock_values(row) if row.get("version") == c["version"] else None)
 
 
 def _facts_of_lock(d: dict[str, Any]) -> dict[str, Any]:
@@ -731,7 +836,7 @@ def _seen() -> dict[str, dict[str, Any]]:
 
     try:
         doc = json.loads(read_text_shared(_seen_file(), encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
 
@@ -947,7 +1052,7 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
             listed = index()
         except HubError as f:
             raise (e if f.code in ("closed", "no_key", "no_index") else f) from None
-        return listed, [r for r in _snapshot(listed) if r.get("file_sha256") not in listed.blocked]
+        return listed, _allowed(_snapshot(listed), listed)
     if e.code not in DOWN:
         raise e
     try:
@@ -957,41 +1062,140 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
         raise e from None
     if not kept or not rows or kept.expired():  # past its date, nothing is offered from it
         raise e
-    return kept, [r for r in rows if r.get("file_sha256") not in kept.blocked]
+    return kept, _allowed(rows, kept)
 
 
-def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", page: int = 1) -> dict[str, Any]:
-    """``{styles, page, more, copy_of, copy_because}``: the date of the copy when the hub could not be asked, and why."""
+def _allowed(rows: list[dict[str, Any]], listed: Index) -> list[dict[str, Any]]:
+    """The styles of the file of all styles that are not blocked, each once."""
+    usable = (r for r in rows if good_id(r.get("id")) and _whole(r.get("version"), 1))
+    return _once((r for r in usable if _match(r.get("file_sha256"), _SHA) not in listed.blocked), "id")
+
+
+def screen_of(card: dict[str, Any], row: dict[str, Any] | None = None) -> str:
+    """What a style's picture is made for: one of ``SCREENS``. From its own size, else from the built-in it builds on.
+    ``row``: the style in the file of all styles, whose lock has the size."""
+    facts = card["facts"]
+    if row and "render.width" not in facts:
+        facts = _lock_values(row)
+    size = [facts.get(k) for k in ("render.width", "render.height")]
+    if not all(isinstance(x, int | float) and not isinstance(x, bool) and x > 0 for x in size):
+        usual = share._builtin_flat(share.P.BUILTIN, card["extends"]) if card["extends"] else {}  # noqa: SLF001
+        size = [usual.get(k) or 0 for k in ("render.width", "render.height")]
+    w, h = size
+    if not w or not h:
+        return "upright" if card["kind"] == "vertical" else "wide"
+    return "square" if abs(w - h) <= 0.05 * h else "upright" if h > w else "wide"
+
+
+def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", page: int = 1, screen: str = "") -> dict[str, Any]:
+    """``{styles, page, more, copy_of, copy_because}``: the date of the copy when the hub could not be asked, and why.
+
+    ``screen`` is sorted out here, since a hub has no such filter: it reads on until there are some that fit, and ``page``
+    is the last one it read. The next one to ask for is the one after it."""
     q = " ".join(share.clean(q[:200]).split())[:40]
-    ask = {"q": q, "kind": kind, "pace": pace, "sort": sort, "page": str(page)}
+    ask = {"q": q, "kind": kind, "pace": pace, "sort": sort}
     try:
-        d = _call("GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in ask.items() if v}))
-        cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x))]
-        out = {"styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None, "copy_because": ""}
+        out, _picked = _search(ask, page, screen)
     except HubError as e:
-        kept, rows = _offline(e)
-        by_id = {str(x.get("id")): x for x in rows}
-        cards = [_about(x, c) for x in rows if (c := _card(x))]
-        hit = lambda c: all(w in f"{c['id']} {c['description']} {c['good_for']}".lower() for w in q.lower().split())  # noqa: E731
-        cards = [c for c in cards if hit(c) and (not kind or c["kind"] == kind) and (not pace or c["pace"] == pace)]
-        order = {
-            "best": lambda c: (-(c["rating"]["average"] or 0), -c["rating"]["count"], c["id"]),
-            "new": lambda c: ([-ord(x) for x in c["published_at"]], c["id"]),
-            "name": lambda c: (c["name"], c["handle"]),
-        }[sort]
-        cards.sort(key=order)
-        at = (page - 1) * 24
-        shown = [c | {"facts": c["facts"] or _facts_of_lock(by_id[c["id"]])} for c in cards[at : at + 24]]
-        return {
-            "styles": shown,
-            "page": page,
-            "more": len(cards) > at + 24,
-            "copy_of": kept.created_at,
-            "copy_because": e.message,
-            "list_old": old_list(),
-        }
+        return _search_copy(e, ask, page, screen)
     keep_copy()
     return out | {"list_old": old_list()}
+
+
+def _search(ask: dict[str, str], page: int, screen: str = "", total: float = 0) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """``search`` at the hub, and the styles that its people picked for everybody."""
+    cards: list[dict[str, Any]] = []
+    picked: list[dict[str, Any]] = []
+    more, last = True, page
+    for last in range(page, min(page + (WALK if screen else 1), 51)):
+        try:
+            d = _call(
+                "GET",
+                "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in (ask | {"page": last}).items() if v}),
+                total=total,
+            )
+        except HubError:
+            if last == page:
+                raise
+            last -= 1  # what was found before the hub had enough is worth showing; the rest is for the next question
+            break
+        got = _cards(_rows(d, "styles", CARDS))
+        # a style that somebody rated meanwhile slides from one page to the next: it is there once all the same
+        cards = _once([*cards, *(c for c in got if not screen or screen_of(c) == screen)], "id")
+        picked = picked or _cards(_rows(d, "featured", PICKED * 2))[:PICKED]
+        more = d.get("more") is True
+        if not more or len(cards) >= HALF:
+            break
+    return {"styles": cards, "page": last, "more": more, "copy_of": None, "copy_because": ""}, picked
+
+
+def _search_copy(e: HubError, ask: dict[str, str], page: int, screen: str = "") -> dict[str, Any]:
+    """``search`` in the copy on this computer, since the hub gave no list (``e``)."""
+    kept, rows = _offline(e)
+    q, kind, pace = ask["q"], ask["kind"], ask["pace"]
+    by_id = {str(x.get("id")): x for x in rows}
+    cards = [_about(x, c) for x in rows if (c := _card(x))]
+    hit = lambda c: all(w in f"{c['id']} {c['description']} {c['good_for']}".lower() for w in q.lower().split())  # noqa: E731
+    cards = [c for c in cards if hit(c) and (not kind or c["kind"] == kind) and (not pace or c["pace"] == pace)]
+    cards = [c for c in cards if not screen or screen_of(c, by_id[c["id"]]) == screen]
+    order = {
+        "best": lambda c: (-(c["rating"]["average"] or 0), -c["rating"]["count"], c["id"]),
+        "new": lambda c: ([-ord(x) for x in c["published_at"]], c["id"]),
+        "name": lambda c: (c["name"], c["handle"]),
+    }[ask["sort"]]
+    cards.sort(key=order)
+    at = (page - 1) * PAGE
+    shown = [c | {"facts": c["facts"] or _facts_of_lock(by_id[c["id"]])} for c in cards[at : at + PAGE]]
+    return {
+        "styles": shown,
+        "page": page,
+        "more": len(cards) > at + PAGE,
+        "copy_of": kept.created_at,
+        "copy_because": e.message,
+        "list_old": old_list(),
+    }
+
+
+def front() -> dict[str, Any]:
+    """The first page of ``search`` and ``shelves`` made of it: ``[{id, styles, more}]``, first the styles the people who
+    run the hub picked (``featured``, when it names some), then a shelf for each kind of video. A style stands on one
+    shelf, and there is no empty one. ``more``: whether there are others of that kind. A kind that is hardly on the first
+    page is asked for, quickly and without an error when that does not work."""
+    everything = {"q": "", "kind": "", "pace": "", "sort": "best"}
+    find: Callable[[str], dict[str, Any]]
+    try:
+        d, picked = _search(everything, 1)
+        find = lambda kind: _search(everything | {"kind": kind}, 1, total=COPY_S)[0]  # noqa: E731
+    except HubError as e:
+        gone, picked = e, []
+        d = _search_copy(e, everything, 1)
+        find = lambda kind: _search_copy(gone, everything | {"kind": kind}, 1)  # noqa: E731
+    if picked and not d["styles"]:  # a list that is empty beside its own picks
+        d["styles"] = list(picked)
+    on = {c["id"] for c in picked}
+    of = lambda rows, kind: [c for c in rows if c["kind"] == kind and c["id"] not in on]  # noqa: E731
+    first = {kind: (of(d["styles"], kind), d["more"]) for kind in KINDS}
+
+    def filled(kind: str) -> tuple[list[dict[str, Any]], bool]:
+        have, more = first[kind]
+        if more and len(have) <= SHELF:
+            with contextlib.suppress(HubError):
+                got = find(kind)
+                return of(_once([*have, *got["styles"]], "id"), kind), got["more"]
+        return have, more and len(have) > SHELF
+
+    with ThreadPoolExecutor(len(KINDS)) as pool:
+        rows = list(pool.map(filled, KINDS))
+    shelves = [{"id": "featured", "styles": picked, "more": False}] if picked else []
+    for kind, (cards, more) in zip(KINDS, rows, strict=True):
+        cards = [c for c in cards if c["id"] not in on]
+        shown = cards[:SHELF]
+        on |= {c["id"] for c in shown}
+        if shown:
+            shelves.append({"id": kind, "styles": shown, "more": more or len(cards) > SHELF})
+    if not d["copy_of"]:
+        keep_copy()
+    return {"list_old": old_list()} | d | {"shelves": shelves}
 
 
 def style(ref: str) -> dict[str, Any]:
@@ -1003,11 +1207,13 @@ def style(ref: str) -> dict[str, Any]:
     try:
         d = _call("GET", f"/hub/v1/profiles/{ref}")
         card, copy_of, because = _card(d), None, ""
-        versions = [v for x in _rows(d, "versions", VERSIONS) if (v := _version(x))]
+        versions = _once((_version(x) for x in _rows(d, "versions", VERSIONS)), "version")
         preview = d.get("preview") if isinstance(d.get("preview"), dict) else {}
         measured = preview.get("measured") if isinstance(preview.get("measured"), dict) else {}
         measured = {
-            k: v for k, v in list(measured.items())[:40] if _match(k, _KEY) and isinstance(v, int | float) and abs(v) < 1e9
+            k: v
+            for k, v in list(measured.items())[:40]
+            if _match(k, _KEY) and isinstance(v, int | float) and not isinstance(v, bool) and abs(v) < 1e9
         }
     except HubError as e:
         if e.code == "not_found":
@@ -1056,7 +1262,7 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
             "copy_because": e.message,
             "list_old": old_list(),
         }
-    cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x)) and c["handle"] == who]
+    cards = [c for c in _cards(_rows(d, "styles", CARDS)) if c["handle"] == who]
     out = {"handle": who, "styles": cards, "page": page, "more": d.get("more") is True}
     return out | {"copy_of": None, "copy_because": "", "list_old": old_list()}
 
@@ -1082,6 +1288,7 @@ def ratings(ref: str) -> dict[str, Any]:
                 "aspects": _aspects(r.get("aspects")),
                 "good": words(r.get("good"), MAX_RATING),
                 "better": words(r.get("better"), MAX_RATING),
+                "kind": _one_of(r.get("kind"), KINDS),
                 "rated_at": _match(r.get("rated_at"), _TIME),
             }
         )
@@ -1090,7 +1297,8 @@ def ratings(ref: str) -> dict[str, Any]:
         for a in _rows(d, "aspects", len(ASPECTS))
         if _one_of(a.get("aspect"), ASPECTS)
     ]
-    return {"ratings": out, "aspects": counted}
+    # none without an id: nobody could report it
+    return {"ratings": _once(out, "id"), "aspects": _once(counted, "aspect")}
 
 
 def comments(ref: str) -> list[dict[str, Any]]:
@@ -1100,14 +1308,16 @@ def comments(ref: str) -> list[dict[str, Any]]:
         raise RushesError("usage", "that is not the name of a shared style", fix="write handle/name")
     d = _call("GET", f"/hub/v1/profiles/{ref}/comments")
     left = COMMENTS
+    seen: set[str] = set()  # an answer's id is no comment's either
 
     def one(c: dict[str, Any]) -> dict[str, Any] | None:
         nonlocal left
         who, text = c.get("handle"), many_words(c.get("text"), MAX_COMMENT)
         known = isinstance(who, str) and bool(share.HANDLE.match(who)) and bool(text)
-        if left <= 0 or not _match(c.get("id"), _ID):
+        if left <= 0 or not _match(c.get("id"), _ID) or c["id"] in seen:
             return None
         left -= 1
+        seen.add(c["id"])
         return {
             "id": c["id"],
             "handle": who if known else None,
@@ -1159,24 +1369,29 @@ def download(ref: str, index: Index) -> tuple[bytes, bytes]:
 
 # ------------------------------------------------------------------------------------------------ preview pictures
 POSTER_AGE_S = 60.0  # a page full of pictures asks for the list once
+POSTER_AGAIN_S = 2.0  # and once more, so soon at the earliest, for a version that came after that list
 _PICTURES = ("JPEG", "PNG", "WEBP")
 
 
 _lately: dict[str, tuple[float, Index]] = {}  # address and keys -> when, and the list
 
 
-def _listed_preview(ref: str, what: str) -> bytes:
-    """The ``poster`` or ``clip`` of a style's newest version, once it is byte for byte the one in the signed list."""
+def _listed_preview(ref: str, what: str, version: int = 0) -> bytes:
+    """The ``poster`` or ``clip`` of a version of a style, by default the newest, once it is byte for byte the one in the
+    signed list. A version without one has none: never the sample of another version in its place."""
     _on()
     if not good_id(ref):
         raise not_there(ref)
     key = f"{address()} {os.environ.get('RUSHES_HUB_KEY', '')}"
     when, listed = _lately.get(key, (0.0, None))
-    if listed is None or time.monotonic() - when > POSTER_AGE_S or listed.expired():
+    age = time.monotonic() - when
+    new = bool(version) and age > POSTER_AGAIN_S and listed is not None and f"{ref}@{version}" not in listed.files
+    if listed is None or age > POSTER_AGE_S or new or listed.expired():
         listed = index()
         _lately.clear()
         _lately[key] = (time.monotonic(), listed)
-    version = next(iter(listed.versions(ref)), None)
+    offered = listed.versions(ref)
+    version = version if version in offered else 0 if version else next(iter(offered), 0)
     values = listed.files[f"{ref}@{version}"][1] if version else ""
     rows = listed.posters if what == "poster" else listed.clips
     if values not in rows:
@@ -1190,14 +1405,14 @@ def _listed_preview(ref: str, what: str) -> bytes:
     return a.body
 
 
-def poster(ref: str) -> bytes:
+def poster(ref: str, version: int = 0) -> bytes:
     """A style's preview picture as a new JPEG made here from its pixels: whatever else was in the file is gone."""
-    return repaint(_listed_preview(ref, "poster"))
+    return repaint(_listed_preview(ref, "poster", version))
 
 
-def clip(ref: str) -> bytes:
+def clip(ref: str, version: int = 0) -> bytes:
     """A style's preview clip, an MP4 of at most ``CLIP_BYTES``."""
-    body = _listed_preview(ref, "clip")
+    body = _listed_preview(ref, "clip", version)
     if body[4:8] != b"ftyp":
         raise _bad("the clip is no MP4")
     return body
@@ -1415,6 +1630,33 @@ def whose() -> dict[str, Any]:
 def account_page() -> str:
     """The person's own page at the hub: their handle, their styles and the apps that are signed in. "" without a hub."""
     return f"{address()}/account" if address() else ""
+
+
+TAKES_S = 60.0
+TAKES_NOTHING_NEW = {"writing": True, "rating_kind": False, "videos": False}  # of a hub that does not say
+_takes: dict[str, tuple[float, dict[str, bool]]] = {}  # address -> when, and what it said
+
+
+def takes(again: bool = False) -> dict[str, bool]:
+    """What the hub takes now, by what it says of itself: ``writing`` (ratings, comments, styles),
+    ``rating_kind`` (a rating may say for which kind of video) and ``videos`` (authors can link theirs). A hub that gives no answer to this is asked all the
+    same, and says no then. Remembered for a minute; ``again`` asks all the same, before somebody is told no."""
+    when, said = _takes.get(address(), (0.0, {}))
+    if said and not again and time.monotonic() - when < TAKES_S:
+        return said
+    try:
+        a = _ask("GET", "/hub/v1", total=COPY_S)
+        d = _json(a.body) if a.status == 200 else {}
+    except HubError:
+        _takes[address()] = (time.monotonic(), TAKES_NOTHING_NEW)  # nobody waits for this again within the minute
+        return TAKES_NOTHING_NEW
+    said = {
+        "writing": d.get("writing") is not False,
+        "rating_kind": d.get("rating_kind") is True,
+        "videos": d.get("videos") is True,
+    }
+    _takes[address()] = (time.monotonic(), said)
+    return said
 
 
 def takes_versions() -> None:

@@ -68,7 +68,9 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
    every merge, runs the full tier (end-to-end video edit, smoke, budgets). The coverage limit is enforced only with `full-ci`. There is no merge queue:
    a maintainer squash-merges a PR once its required checks are green. The full tier therefore sees your change only
    after it landed, unless the PR carries the label `full-ci`: ask for it on changes to the pipeline, stages or
-   rendering. If the full tier fails on `main`, fixing or reverting comes before new work.
+   rendering. If the full tier fails on `main`, fixing or reverting comes before new work. A PR's checks leave out what
+   the change cannot reach (`scripts/ci/affected.py`); a test that reads `docs/`, `ui/`, `site/`, `desktop/` or a
+   top-level document must be listed in `tests/outside.py`, and fails until it is.
 10. Our best examples live in one hub, `docs/assets/showcase.toml`: the README picture, the edited video, thumbnails,
     studio pictures, the feature list. When your change makes a better one, or adds a feature or screen users will see,
     update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`

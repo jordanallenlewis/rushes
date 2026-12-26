@@ -197,9 +197,6 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
     worker_only = not backends
     notices: list[dict] = []
 
-    def warn(message: str) -> None:
-        ctx.events.notice("warning", message, stage=ctx.stage)
-
     eng, backends = remote_api.wrap(
         eng,
         backends,
@@ -211,7 +208,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         resume=lambda: ctx.events.end_message(),
         notices=notices,
         probe=probe,
-        warn=warn,
+        warn=lambda s: ctx.events.notice("warning", s, stage=ctx.stage) and None,
         ledger=None if probe else ledger(ctx),
     )
     if not backends:  # chosen for the worker only, and the worker is not usable now: the local choice after all

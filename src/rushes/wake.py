@@ -33,7 +33,8 @@ from .util import is_loopback, log
 if TYPE_CHECKING:
     from .pipeline import Ctx
 
-QUIET_S = 2.0  # a model that is awake answers one token within this: nothing is said
+# a model that is awake answers one token within this, and Windows takes 2 s to say that nobody listens: nothing is said
+QUIET_S = 3.0
 RETRY_S = 2.0  # between two tries at a server that says it is loading (HTTP 503)
 LOAD_MAX_S = 1800.0  # the longest a load is followed
 IDLE_S = 120.0  # after this long without a question the model may be asleep again

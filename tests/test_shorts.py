@@ -911,6 +911,18 @@ def test_reframe_reads_the_mezzanine_and_falls_back_when_it_is_gone(tmp_path):
 
 
 @ffmpeg_only
+def test_a_held_last_picture_is_a_warning_event(tmp_path, monkeypatch):
+    """What `rushes.render.compose` has to say about a recording reaches the run's events from a Short too."""
+    from rushes.stages import shorts
+
+    ctx, seen, real = _take_ctx(tmp_path), [], shorts.compose_window
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: seen.append((kind, message)))
+    monkeypatch.setattr(shorts, "compose_window", lambda w, S, *a, **k: (S.warn("held"), real(w, S, *a, **k)))
+    _run_shorts(ctx)
+    assert ("warning", "held") in seen
+
+
+@ffmpeg_only
 def test_a_source_fallback_is_a_warning_event_and_a_review_pack_warning(tmp_path, monkeypatch):
     from rushes.review_pack import build
 
