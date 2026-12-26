@@ -1,12 +1,15 @@
 <script lang="ts">
-  // The words and the picture of one thumbnail (#1075). Each change is saved at once and makes only this thumbnail again.
+  // The idea, the layout, the words and the picture of one thumbnail (#1075, #1143). Each change is saved at once and makes only this thumbnail again.
   import Icon from './Icon.svelte';
-  import { momentOf, momentText, type GoodFrame, type ThumbnailInfo } from '../lib/outputs';
+  import { momentOf, momentText, type GoodFrame, type Idea, type Layout, type ThumbnailInfo } from '../lib/outputs';
   import type { ThumbnailChange } from '../lib/types';
 
-  let { number, info, frames, outside, picture, making, onchange }: {
+  let { number, info, layouts = [], ideas = [], frames, outside, picture, making, onchange }: {
     number: number;
     info: ThumbnailInfo | undefined;
+    /** The layouts this video supports and the ideas that were written down; none for a fixed style. */
+    layouts?: Layout[];
+    ideas?: Idea[];
     frames: GoodFrame[];
     /** A much better picture that is not in the video, when there is one. */
     outside: GoodFrame | null;
@@ -37,6 +40,27 @@
 
 <section class="edit" aria-label="Change thumbnail {number}">
   <h3>Thumbnail {number}</h3>
+  {#if info?.design && ideas.length}
+    <div class="row">
+      <label for="thumb-idea">Idea</label>
+      <select id="thumb-idea" class="input" disabled={making} value={info.design.idea ?? ''} onchange={(e) => { if (e.currentTarget.value) onchange({ candidate: number, idea: e.currentTarget.value }); }}>
+        {#if !ideas.some((i) => i.id === info?.design?.idea)}<option value={info.design.idea ?? ''}>This picture</option>{/if}
+        {#each ideas as i (i.id)}<option value={i.id}>{i.words} · {i.layout}</option>{/each}
+      </select>
+      {#if own.includes('idea')}<button class="btn ghost" type="button" disabled={making} onclick={() => onchange({ candidate: number, idea: null })}>Put the idea back</button>{/if}
+    </div>
+  {/if}
+  {#if info?.design && layouts.length > 1}
+    <div class="row top">
+      <span class="name" id="thumb-layouts">Layout</span>
+      <div class="chips" role="group" aria-labelledby="thumb-layouts">
+        {#each layouts as l (l.id)}
+          <button class="btn" type="button" title={l.shows} aria-pressed={info.design.format === l.id} disabled={making} onclick={() => { if (info?.design?.format !== l.id) onchange({ candidate: number, format: l.id }); }}>{l.name}</button>
+        {/each}
+        {#if own.includes('format')}<button class="btn ghost" type="button" disabled={making} onclick={() => onchange({ candidate: number, format: null })}>Put the layout back</button>{/if}
+      </div>
+    </div>
+  {/if}
   <form class="row" onsubmit={saveWords}>
     <label for="thumb-words">Words</label>
     <input id="thumb-words" class="input" type="text" maxlength="80" autocomplete="off" bind:value={words} disabled={making} />
@@ -75,6 +99,8 @@
   label, .name { flex: none; width: 104px; color: var(--c-muted); font-size: var(--fs-sm); }
   .input { flex: 1 1 200px; min-width: 0; max-width: 480px; }
   .input.short { flex: 0 1 120px; }
+  .chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: var(--s-3); }
+  .chips .btn[aria-pressed='true'] { box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
   .frames { flex: 1; min-width: 0; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--s-4); }
   .frame { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-sm); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
   .frame[aria-pressed='true'], .frame:focus-visible { outline-color: var(--c-text); }
@@ -85,6 +111,7 @@
   .when small { color: var(--c-warning); font-size: inherit; }
   @media (max-width: 600px) {
     .row.top { flex-wrap: wrap; }
+    .chips { flex-basis: 100%; }
     label, .name { width: 100%; }
     .frames { flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }

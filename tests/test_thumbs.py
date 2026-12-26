@@ -104,6 +104,7 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
 
     defaults = {
         "thumbnails.count": 3,
+        "thumbnails.style": "face",  # the designed ones are in test_thumbs_formats_stage.py
         "thumbnails.width": W,
         "thumbnails.height": H,
         "thumbnails.creative.provider": "none",

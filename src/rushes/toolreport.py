@@ -391,6 +391,8 @@ def thumbnail_row(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         names = sorted({s["provider"] for s in scenes if s.get("provider")})
         versions = sorted({s["version"] for s in scenes if s.get("version")})
         return _row(job, best, ", ".join(names) or "staged scenes", "best") | {"version": ", ".join(versions) or None}
+    if staged.get("compared"):  # the scene was made, and a real frame of the video won against it
+        return _row(job, best, best, "best", str(staged.get("reason") or ""))
     ok, how = ready[best]
     return _row(
         job,

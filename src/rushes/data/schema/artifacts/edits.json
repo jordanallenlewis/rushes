@@ -162,7 +162,7 @@
         },
         "candidates": {
           "type": "array",
-          "description": "words and frame of single thumbnails (candidate 1 is the first); they go over text and frame",
+          "description": "words, frame, layout (format) and idea of single thumbnails (candidate 1 is the first); they go over text and frame. idea is an id of ideas in out/thumbnails.json",
           "items": {
             "type": "object",
             "properties": {
@@ -176,6 +176,24 @@
               "frame": {
                 "type": "number",
                 "minimum": 0
+              },
+              "format": {
+                "enum": [
+                  "number",
+                  "contrast",
+                  "before_after",
+                  "detail",
+                  "callout",
+                  "statement",
+                  "chart",
+                  "cinematic",
+                  "episode",
+                  "object"
+                ]
+              },
+              "idea": {
+                "type": "string",
+                "pattern": "^i[0-9]{1,3}$"
               }
             },
             "required": [

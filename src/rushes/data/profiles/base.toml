@@ -543,7 +543,8 @@ max_mouth_open = 0.08
 min_face_sharpness = 0.85
 max_edge_halo = 3.0
 defringe_px = 40.0
-style = "face"
+style = "auto"
+formats = "auto"               # layouts of a designed thumbnail: auto, off, or a list of them
 
 [thumbnails.band]
 position = "auto"

@@ -86,7 +86,7 @@ export interface Capabilities {
 }
 
 /** One thumbnail changed in Outputs; null takes the person's own words or frame back. `frame`: seconds of the recording. */
-export interface ThumbnailChange { candidate: number; text?: string | null; frame?: number | null }
+export interface ThumbnailChange { candidate: number; text?: string | null; frame?: number | null; format?: string | null; idea?: string | null }
 /** What it did. `run`: the thumbnails are being made again; `waiting`: a run that works right now takes the change up. */
 export interface ThumbnailChanged { say: string; changed: boolean; run: Run | null; waiting: { id: string; say: string } | null }
 

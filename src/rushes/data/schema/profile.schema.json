@@ -3840,9 +3840,55 @@
      "minimum": 0,
      "maximum": 12
     },
+    "formats": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "description": "The layouts of designed thumbnails (thumbnails.style = auto). auto picks layouts that fit the recording and differ from each other; a list names them, in order: number (one giant number), contrast (two views, two opposing words), before_after (one place twice), detail (an arrow to a small thing), callout (a sticker), statement (a short sentence, one word underlined), chart (a face and one line of data), cinematic (a strong frame alone), episode (a series number), object (one thing, large). A layout the recording does not support is left out, and out/thumbnails.json says why. off keeps the older designs: the headline band without a presenter, else the face-led design.",
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "auto",
+        "off",
+        "number",
+        "contrast",
+        "before_after",
+        "detail",
+        "callout",
+        "statement",
+        "chart",
+        "cinematic",
+        "episode",
+        "object"
+       ]
+      },
+      {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "number",
+         "contrast",
+         "before_after",
+         "detail",
+         "callout",
+         "statement",
+         "chart",
+         "cinematic",
+         "episode",
+         "object"
+        ]
+       },
+       "minItems": 1,
+       "maxItems": 10
+      }
+     ]
+    },
     "style": {
      "type": "string",
-     "description": "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline; when nobody presents the video: band); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band when no presenter frame passes the face gates, else face.",
+     "description": "Thumbnail style: auto designs each thumbnail from an idea of its own, in a layout that fits (thumbnails.formats); face is the face-led design (the presenter cut out over a plate with a headline; when nobody presents the video: band); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin look, its own font, a close-up crop, a step number), for footage that carries the video.",
      "enum": [
       "face",
       "band",

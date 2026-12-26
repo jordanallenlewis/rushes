@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, goodFrames, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, goodFrames, layoutChoices, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -144,6 +144,7 @@
   const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const good = $derived(goodFrames(texts['out/thumbnails.json']));
+  const offered = $derived(layoutChoices(texts['out/thumbnails.json']));
 
   // ---- the words and the picture of one thumbnail (#1075): saved at once, and shown as soon as it is made
   let making = $state<number | null>(null);
@@ -421,7 +422,7 @@
             {/each}
           </ol>
           {#if app.caps.thumbnail_edits && !s.profileMissing && current.files.length}
-            <ThumbnailEdit number={sub + 1} info={thumbInfo[current.files[sub]?.path ?? '']} frames={good.frames} outside={good.outside} picture={(p) => app.client.preview(take, profile, p) ?? ''} making={making !== null} onchange={changeThumbnail} />
+            <ThumbnailEdit number={sub + 1} info={thumbInfo[current.files[sub]?.path ?? '']} layouts={offered.layouts} ideas={offered.ideas} frames={good.frames} outside={good.outside} picture={(p) => app.client.preview(take, profile, p) ?? ''} making={making !== null} onchange={changeThumbnail} />
           {/if}
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
           <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>

@@ -18,6 +18,10 @@ S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
 # What transitions.broll_in and broll_out can be; rushes.join_style draws them (a test keeps the two equal). Listed here, not
 # imported, so that code stays out of every stage's code fingerprint.
+# The layouts of designed thumbnails (`rushes.thumbs.formats.FORMATS`; a test keeps the two in step).
+THUMB_FORMATS = (
+    "number", "contrast", "before_after", "detail", "callout", "statement", "chart", "cinematic", "episode", "object",
+)  # fmt: skip
 BROLL_JOINS = ["none", "dissolve", "dip", "whip", "zoom", "slide"]
 
 # The agent programs `llm.provider` can name; rushes.agent.detect.TEXT_PROGRAMS runs them (a test keeps the two equal).
@@ -2514,14 +2518,28 @@ SPEC: dict[str, dict[str, tuple]] = {
             },
         ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
+        "formats": (
+            [S, L],
+            "The layouts of designed thumbnails (thumbnails.style = auto). auto picks layouts that fit the recording and differ "
+            "from each other; a list names them, in order: number (one giant number), contrast (two views, two opposing words), "
+            "before_after (one place twice), detail (an arrow to a small thing), callout (a sticker), statement (a short sentence, one "
+            "word underlined), chart (a face and one line of data), cinematic (a strong frame alone), episode (a series number), "
+            "object (one thing, large). A layout the recording does not support is left out, and out/thumbnails.json says why. "
+            "off keeps the older designs: the headline band without a presenter, else the face-led design.",
+            {
+                "anyOf": [
+                    {"type": S, "enum": ["auto", "off", *THUMB_FORMATS]},
+                    {"type": L, "items": {"type": S, "enum": list(THUMB_FORMATS)}, "minItems": 1, "maxItems": 10},
+                ]
+            },
+        ),
         "style": (
             S,
-            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline; when "
+            "Thumbnail style: auto designs each thumbnail from an idea of its own, in a layout that fits (thumbnails.formats); face is the face-led design (the presenter cut out over a plate with a headline; when "
             "nobody presents the video: band); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
             "two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real "
             "frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin "
-            "look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band "
-            "when no presenter frame passes the face gates, else face.",
+            "look, its own font, a close-up crop, a step number), for footage that carries the video.",
             {"enum": ["face", "band", "poster", "auto"]},
         ),
         "poster": (

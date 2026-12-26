@@ -194,6 +194,24 @@ export function goodFrames(text: string | undefined): { frames: GoodFrame[]; out
     return { frames: [], outside: null };
   }
 }
+/** A layout a thumbnail of this video can have, and an idea that was written down for it. */
+export interface Layout { id: string; name: string; shows: string }
+export interface Idea { id: string; words: string; layout: string; promise: string }
+/** What a person can choose from for one thumbnail; nothing for a video whose thumbnails have a fixed style. */
+export function layoutChoices(text: string | undefined): { layouts: Layout[]; ideas: Idea[] } {
+  const said = (x: unknown): x is string => typeof x === 'string';
+  try {
+    const doc = JSON.parse(text ?? '{}') as { layouts?: Layout[]; ideas?: { id: string; words: string[]; format: string; promise: string }[] } | null;
+    const layouts = (doc?.layouts ?? []).filter((l) => said(l?.id) && said(l?.name));
+    const names = new Map(layouts.map((l) => [l.id, l.name]));
+    const ideas = (doc?.ideas ?? [])
+      .filter((i) => said(i?.id) && Array.isArray(i?.words) && i.words.length > 0 && names.has(i.format))
+      .map((i) => ({ id: i.id, words: i.words.join(i.format === 'contrast' ? ' / ' : ' '), layout: names.get(i.format)!, promise: i.promise ?? '' }));
+    return { layouts, ideas };
+  } catch {
+    return { layouts: [], ideas: [] };
+  }
+}
 /** "1:23.4", "83.4" or "1:02:03" as seconds; null when it is no moment. */
 export function momentOf(text: string): number | null {
   const parts = text.trim().replace(',', '.').split(':');
@@ -206,7 +224,7 @@ export function momentText(t: number): string {
 }
 
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */
-export interface ThumbnailInfo { text?: string; take_t?: number | null; own?: ('text' | 'frame')[]; file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+export interface ThumbnailInfo { text?: string; take_t?: number | null; own?: ('text' | 'frame' | 'format' | 'idea')[]; layout?: string; design?: { format?: string; name?: string; idea?: string | null; promise?: string; why?: string }; file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
 /** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
 export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
   try {

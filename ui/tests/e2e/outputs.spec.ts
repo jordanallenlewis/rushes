@@ -129,3 +129,21 @@ test('run switcher: every run of the take with its profile, status and time, new
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
 });
+
+// #1143: each thumbnail can have another idea and another layout, and the others stay.
+test('outputs: another idea and another layout for one thumbnail leave the others', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
+  await page.getByRole('button', { name: 'Thumbnail 2' }).click();
+  const edit = page.getByRole('region', { name: 'Change thumbnail 2' });
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/thumbnails'));
+  await edit.getByLabel('Idea').selectOption({ label: 'Nobody waits · One thing' });
+  expect((await sent).postDataJSON()).toEqual({ candidate: 2, idea: 'i3' });
+  await expect(edit.getByLabel('Words')).toHaveValue('Nobody waits');
+  await expect(edit.getByRole('button', { name: 'One thing' })).toHaveAttribute('aria-pressed', 'true');
+  await edit.getByRole('button', { name: 'Statement' }).click();
+  await expect(edit.getByRole('button', { name: 'Statement' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(edit.getByLabel('Words')).toHaveValue('Nobody waits');
+  await page.getByRole('button', { name: 'Thumbnail 1' }).click();
+  await expect(page.getByRole('region', { name: 'Change thumbnail 1' }).getByRole('button', { name: 'Giant number' })).toHaveAttribute('aria-pressed', 'true');
+});

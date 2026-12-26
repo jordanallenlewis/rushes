@@ -23,10 +23,25 @@
           "own": {
             "description": "What a person changed on this thumbnail alone (edits.json thumbnail.candidates).",
             "type": "array",
-            "items": {"enum": ["text", "frame"]}
+            "items": {"enum": ["text", "frame", "format", "idea"]}
           },
           "subject_role": {"enum": ["main", "cam", null]},
-          "layout": {"enum": ["subject", "plain", "band", "poster", "scene", "before_after"]},
+          "layout": {"enum": ["subject", "plain", "band", "poster", "scene", "before_after", "number", "contrast", "detail", "callout", "statement", "chart", "cinematic", "episode", "object"]},
+          "design": {
+            "description": "The idea and the layout of a designed thumbnail: its promise, why it has this layout, and what is still wrong with it.",
+            "type": "object",
+            "required": ["format", "name", "promise", "why", "faults"],
+            "properties": {
+              "format": {"type": "string"},
+              "name": {"type": "string"},
+              "idea": {"type": ["string", "null"]},
+              "promise": {"type": "string"},
+              "why": {"type": "string"},
+              "side": {"enum": ["left", "right", null]},
+              "faults": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
+          },
           "text": {"type": "string"},
           "creative": {
             "type": "object",
@@ -135,7 +150,11 @@
       "description": "Whether staged scenes made the candidates, and why or why not (else the frame-and-plate recipe).",
       "type": "object",
       "required": ["used", "reason"],
-      "properties": {"used": {"type": "boolean"}, "reason": {"type": "string"}},
+      "properties": {
+        "used": {"type": "boolean"},
+        "reason": {"type": "string"},
+        "compared": {"type": "boolean", "description": "A made scene was drawn and compared with the thumbnails from the video's own frames."}
+      },
       "additionalProperties": false
     },
     "subject_stills": {
@@ -153,6 +172,50 @@
         },
         "additionalProperties": false
       }
+    },
+    "ideas": {
+      "description": "Every idea that was written down and compared blind before anything was drawn, best first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "format", "words", "promise", "by"],
+        "properties": {
+          "id": {"type": "string"},
+          "format": {"type": "string"},
+          "words": {"type": "array", "items": {"type": "string"}},
+          "promise": {"type": "string"},
+          "quote": {"type": ["string", "null"], "description": "The sentence of the video the idea rests on."},
+          "at": {"type": ["number", "null"], "description": "Take time in seconds."},
+          "by": {"enum": ["rules", "model", "person"]},
+          "wins": {"type": ["number", "null"], "description": "How many other ideas it won against."}
+        },
+        "additionalProperties": false
+      }
+    },
+    "formats": {
+      "description": "For every layout whether this recording supports it, and why.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["fits", "why"],
+        "properties": {"fits": {"type": "boolean"}, "why": {"type": "string"}},
+        "additionalProperties": false
+      }
+    },
+    "layouts": {
+      "description": "The layouts a person can choose for one thumbnail (edits.json thumbnail.candidates format).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "shows"],
+        "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "shows": {"type": "string"}},
+        "additionalProperties": false
+      }
+    },
+    "rounds": {
+      "description": "What each round saw on each thumbnail, what it tried, and what it kept.",
+      "type": "array",
+      "items": {"type": "object", "required": ["round", "candidate", "faults"]}
     },
     "missing": {
       "description": "Each thumbnail that was asked for and not made, with the reason.",

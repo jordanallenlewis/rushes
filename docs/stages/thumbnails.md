@@ -1,5 +1,91 @@
 # Thumbnails
 
+By default (`thumbnails.style = "auto"`) every thumbnail is **designed**: Rushes writes down what the video could promise,
+compares those ideas blind, draws the best ones in layouts that differ from each other, looks at them as a list of videos
+shows them, and improves them over several rounds. What does not pass the bar is not shown. The pictures are real frames of
+the recording. It writes `out/thumbnail_1.jpg`, `out/thumbnail_2.jpg` and so on, and `out/thumbnails.json`, which says why
+each one looks as it does.
+
+`thumbnails.style = "face"`, `"band"` and `"poster"` keep their own fixed look, described further down, and so does
+`thumbnails.formats = "off"` (the headline band without a presenter, else the face-led design).
+
+## Designed thumbnails
+
+**1. Ideas in words** (`rushes.thumbs.ideas`). An idea is one promise: a few words, a layout, and the sentence of the video it
+rests on. The rules read what is said and the edit's own cards and find numbers with their meaning, opposing words, short
+claims, orders and denials. A frame that is strong alone is an idea too. When a language model may be asked
+(`thumbnails.creative`, `llm`), it adds up to 12 more. Code checks all of them the same way: every word is said in the video,
+written on a card or part of the title, a number stands as it was said, somebody who has seen neither the video nor its title
+understands the words, and they do not repeat the title. Then every idea meets every other one. That comparison sees the
+words, the layout and how good the picture is, in a random order, and never who wrote the idea. `ideas` in
+`thumbnails.json` has all of them, best first. A recording that says and shows little gives fewer than eight, and the log
+says so.
+
+**2. Layouts** (`rushes.thumbs.formats`). A layout is a small description: what it is, what the footage must have, how many
+words it takes and where they stand.
+
+| `thumbnails.formats` | What it is | Needs |
+| --- | --- | --- |
+| `number` | one number as large as half the picture | a number said or shown in the video |
+| `contrast` | two views and two opposing words | two different views and an opposing pair |
+| `before_after` | the same place or thing twice, side by side | two views of it that look different |
+| `detail` | a small thing near, and an arrow to it | a word that is said and stands on the recorded screen |
+| `callout` | one surprising fact on a sticker | a fact in one or two words |
+| `statement` | a short sentence, one word underlined | two to four words that say something alone |
+| `chart` | a face and one line of a chart | a face and at least three numbers on one of the edit's cards |
+| `cinematic` | one strong frame without words | a strong frame |
+| `episode` | the number of a series, always in the same corner | a number in the title ("Episode 12", "#12") or `thumbnails.poster.number` |
+| `object` | one thing, large, its surroundings turned down | a frame in which one thing stands out |
+
+With `auto` there is one more when a local image model is ready ([staged scenes](#staged-scenes)): a made scene with the real
+person in it. It takes the place of the weakest thumbnail only when it wins against it (`staged` in `thumbnails.json`).
+
+`auto` picks layouts that fit and differ. A list such as `["number", "statement"]` names them, in that order. `formats` in
+`thumbnails.json` says for every layout whether the recording supports it and why, and each thumbnail's `design.why` says why
+it has the one it has. When fewer layouts fit than thumbnails are asked for, the others are the same layout with another
+picture, and `notices` says so.
+
+**3. Pictures.** Frames come from the edit, under the rules of [Only clean pictures of the edit](#only-clean-pictures-of-the-edit).
+Words that are said while something is shown stand on that picture. On a recorded screen the line that shows what is said is
+brought near; that needs the `ocr` extra, a screen with text that looks private is not used, and without a reader a screen is
+only shown whole. A clock or a counter that is burned into the edge of the footage is cut off.
+
+**4. People stay in their own picture.** The frame is cut so that the speaker stands large on one side. With a cut-out, what is
+behind them goes softly out of focus and is turned down for the words; the person is not touched. When they stand in the
+middle, the soft wall behind them is continued, so that they can move aside. A round may also put them before another picture
+of the video: then their light, colour and grain are moved towards it, the edge is cleaned, and they throw a shadow. No pixel
+of a face is ever made or reshaped. The frame has open eyes and a clear expression (`frame_flattering`). Without the large
+cut-out model the small one steps in, which is enough here.
+
+**5. Type** (`rushes.thumbs.lettering`). Few words, as large as they fit, broken by sense: no line ends on "the" or "of", and a
+number stays with what it counts. Lines align by their ink and keep the same margin on every side. White or a near-black in the
+picture's own hue, whichever changes the picture less, and one accent that is in the picture (blue for ice, never orange). No
+glow, outline or box. Nothing stands in the corner where the length of the video is shown.
+
+**6. Rounds** (`rushes.thumbs.rounds`). Each thumbnail is measured at 168 pixels wide, and its letters at 120, beside the
+others. The faults are named: the words are too small, they do not stand out, what lies behind them is restless, they lie on the
+subject, the picture is grey or flat, it looks like another one. For each fault some changes are tried (another side, size,
+ground or picture), and a change stays only when it wins a comparison that does not know which picture is new. A thumbnail that
+keeps a serious fault starts again from the next idea. After at most four rounds the bar decides. `rounds` in
+`thumbnails.json` has what was seen, tried and kept.
+
+**7. Fewer rather than a weak one.** `missing` and `summary` say when fewer than `thumbnails.count` passed, and why. One is always
+made; when even that one has a fault, it says which.
+
+**Cheap first.** Ideas are words, drafts are small and need no cut-out. Only people on chosen thumbnails are cut out, and only
+what is kept is drawn at full size. `steps` in `thumbnails.json` has the seconds of each step: `pick`, `ideas`, `drafts`,
+`cutout`, `rounds`, `finish` and `judge`.
+
+**What leaves the computer.** Pictures: nothing, unless `thumbnails.judge.send_frames` is on or the service you chose for
+judging may see them. Then a model that sees them may add a verdict and name faults; it can never let a serious fault win. Text
+goes only to the language model you set up.
+
+`scripts/thumb_blind.py` puts two runs of the same recordings beside each other in a random order, for a comparison by eye.
+
+## The older face-led design
+
+`thumbnails.style = "face"`, and what `formats = "off"` uses when somebody presents the video.
+
 The thumbnails stage picks distinct real frames and mattes each once. When this machine can run a local scene model
 and a concept model answers, it then makes **staged scenes** (below): one idea per thumbnail, a generated photographic
 scene, the real presenter placed in it, a few large words. Otherwise it keeps the frame-and-plate recipe: it offers
@@ -134,13 +220,18 @@ or optional OCR support also degrades without aborting the stage; the item expla
 
 ## Change one thumbnail
 
-In Outputs each thumbnail has its words and its picture: type other words, choose one of the good frames (`frames` in
-`thumbnails.json`, best first) or any other moment of the recording. The change is saved at once, is one step in the
+In Outputs each thumbnail has its idea, its layout, its words and its picture: choose another idea (`ideas` in
+`thumbnails.json`) or another layout that fits this video (`layouts`), type other words, choose one of the good frames
+(`frames`, best first) or any other moment of the recording. The change is saved at once, is one step in the
 history, and only the thumbnails are made again. In `edits.json`:
 
 ```json
-{"thumbnail": {"candidates": [{"candidate": 2, "text": "WHY ICE MELTS"}, {"candidate": 3, "frame": 41.2}]}}
+{"thumbnail": {"candidates": [{"candidate": 2, "text": "WHY ICE MELTS"}, {"candidate": 3, "frame": 41.2, "format": "statement"}]}}
 ```
+
+`format` is a layout and `idea` the `id` of an idea; another idea brings its own words and layout. Words you type stay in the
+layout when it can carry them (for two opposing words write `HOT / COLD`), else the thumbnail becomes a statement. Layout and
+idea belong to designed thumbnails; the fixed styles have neither.
 
 `candidate` counts from 1, `frame` is a moment of the recording in seconds. The older single form still works:
 `thumbnail.text` goes on every thumbnail and `thumbnail.frame` is the picture of the first; `candidates` go over it.
@@ -167,7 +258,7 @@ history, and only the thumbnails are made again. In `edits.json`:
 
 ## Staged scenes
 
-The default for the face-led design when the machine can run it. The method: understand the video, choose ONE idea
+Part of the face-led design (`thumbnails.style = "face"`), used when the machine can run it. The method: understand the video, choose ONE idea
 with a visual joke or a tension, write a prompt for a bright photographic scene with room for the person and the
 words, generate it locally, place the presenter's real cut-out in it with clean edges and matching light, set at most
 three large words, check, then rank.
@@ -292,8 +383,8 @@ never enlarged, and without a reader the whole screen is shown and `notices` say
 ## Headline-band style
 
 `thumbnails.style = "band"` swaps the face-led design for an editorial headline band, for commentary, news,
-reviews, tips lists and recurring series, where the subject's own imagery carries the thumbnail. The default is `face`,
-which takes the band when nobody presents the video; `auto` also takes it when no presenter frame passes the face gates.
+reviews, tips lists and recurring series, where the subject's own imagery carries the thumbnail. With `face` it is
+used when nobody presents the video.
 
 - **Frame:** one real frame per candidate, full bleed, cover-cropped to the canvas with a light grade (contrast 1.08,
   saturation 1.12). Presenter picks (only frames that pass `frame_flattering`, a medium close-up framed on the face)

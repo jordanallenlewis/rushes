@@ -55,7 +55,7 @@ from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
 from ..storyboard import pins
 from ..thumbs import assemble as assemble_module
-from ..thumbs import burned, offer
+from ..thumbs import burned, design_set, formats, offer
 from ..thumbs import own as typed
 from ..thumbs import staged as staged_module
 from ..thumbs import still as subject_still
@@ -75,8 +75,9 @@ from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutouts, cutout_lane, detect_faces, picture_map, picture_workers
+from ..thumbs.draw import subject_box
 from ..thumbs.judge import judge as judge_candidates
-from ..thumbs.judge import judge_promises
+from ..thumbs.judge import judge_promises, sees_faults, sees_pictures, which_is_better
 from ..thumbs.keep import (
     SET,
     Measured,
@@ -109,6 +110,7 @@ from ..thumbs.pick import (
 from ..thumbs.pictures import FULL_FACE, PLACES, SMALL_FACE, alike
 from ..thumbs.pictures import phash as _phash
 from ..thumbs.promise import nobody_does_it, says_nothing
+from ..thumbs.rounds import FAULTS
 from ..thumbs.score import Layout, expression_value, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
 from ..thumbs.screen_part import screen_part
@@ -1998,7 +2000,7 @@ READS = [
     "hardware.remote_families",
     "models.auto_fetch_core",
 ]
-VERSION = 21
+VERSION = 22
 
 
 @stage(
@@ -2167,6 +2169,9 @@ def moment_fault(ctx: Ctx, at: float) -> str | None:
 NO_PICTURE = "this thumbnail is a made scene and shows no picture of the recording: change its words, or choose another one"
 
 
+NO_LAYOUT = "this thumbnail was made in a fixed style: its layout and its idea cannot be changed"
+
+
 def shows_no_frame(card: dict | None) -> bool:
     """Whether a thumbnail is a generated scene that was thought of without the speaker: no frame can be put into it."""
     concept = ((card or {}).get("staged") or {}).get("concept") or {}
@@ -2176,11 +2181,14 @@ def shows_no_frame(card: dict | None) -> bool:
 def _possible(ctx: Ctx, change: dict, card: dict | None = None) -> tuple[dict, list[str]]:
     """The words and the frame of ``change`` that can be used, and why the others cannot."""
     text, at = typed.clean(change.get("text")), change.get("frame")
-    faults = [words_fault(ctx, text) if str(change.get("text") or "").strip() else None, None]
+    faults = [words_fault(ctx, text) if str(change.get("text") or "").strip() else None, None, None]
     if at is not None:
         faults[1] = moment_fault(ctx, float(at)) or (NO_PICTURE if shows_no_frame(card) else None)
     use = {} if not text or faults[0] else {"text": text}
     use |= {} if at is None or faults[1] else {"frame": float(at)}
+    if change.get("format") or change.get("idea"):
+        faults[2] = None if (card or {}).get("design") else NO_LAYOUT
+        use |= {name: change[name] for name in ("format", "idea") if change.get(name) and not faults[2]}
     return use, [why for why in faults if why]
 
 
@@ -2280,6 +2288,8 @@ def _still_changed(ctx: Ctx, changed: dict | None, use: dict, work: Path, number
     card = {**changed["card"], **_placed(ctx, work, changed["card"])}
     own, at = card["own"], card.get("take_t")
     words = ("text" in own) == ("text" in use) and use.get("text", card["text"]) == card["text"]
+    if any(name in own or name in use for name in ("format", "idea")):  # cheap to make again
+        return None
     picture = ("frame" in own) == ("frame" in use) and ("frame" not in use or abs(use["frame"] - (at or 0)) < 0.002)
     if not words or not picture:
         return None
@@ -2301,7 +2311,10 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
         use, said = _possible(ctx, wanted.get(number, {}), base)
         made = _still_changed(ctx, recipe.get("changed"), use, work, number)
         if use and made is None:
-            only = SimpleNamespace(number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"])
+            only = SimpleNamespace(
+                number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"],
+                format=use.get("format"), idea=use.get("idea"), ideas=kept.get("ideas") or [],
+            )  # fmt: skip
             try:
                 made = _make(ctx, {"text": use.get("text") or recipe.get("old_text", "")}, None, only)[0]["items"][0]
             except (RushesError, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -2312,13 +2325,16 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
             put_back(work, key, card)
             _say(card, said)
             continue
-        made["own"] = [name for name in ("text", "frame") if name in use]
+        made["own"] = [name for name in ("text", "frame", "format", "idea") if name in use]
         made["gates"]["one_promise"] = True  # a person chose it
         _say(made, said)
         cards[number - 1] = made
         redone = True
     for number in wanted.keys() - set(range(1, len(cards) + 1)):
         log(f"WARNING: thumbnails: edits.json changes thumbnail {number}, and there are {len(cards)}")
+    if redone and "steps" in doc and doc.get("ideas") is not None:
+        for card in cards:
+            card["score"].setdefault("rank", 1)
     if redone:
         if all(card.get("score") for card in cards):
             for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
@@ -2368,13 +2384,19 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     # No transcript at all says nothing about speech; an empty one says that nobody talks.
     spoken = bool(read_artifact(ctx.w("words.json"), "words")) if ctx.w("words.json").exists() else None
     faceless = not presenter_faces(presenter, windows, spoken)
-    style_setting = str(settings.get("style", "face") or "face")
+    style_setting = str(settings.get("style") or "auto")
+    designed = "design" in only.recipe if only else _designed(settings)
     title = _safe_title(ctx, _title(ctx))
     graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
     fixed_text = (edit.get("text") or "").strip()
     texts = fallback_headlines(list(graphics.get("cues") or []), title)
     fallback_texts = [row for row in texts if row[0] and _cleared(ctx, " ".join(row[0]))]
-    if style_setting not in ("band", "poster") and not fallback_texts and not (fixed_text and _cleared(ctx, fixed_text)):
+    if (
+        not designed
+        and style_setting not in ("band", "poster")
+        and not fallback_texts
+        and not (fixed_text and _cleared(ctx, fixed_text))
+    ):
         # The face design is built around words. Without any, a whole frame is the better picture.
         log("INFO: thumbnails: the video has no title and no words on screen: whole frames without words")
         style_setting = "band"
@@ -2434,12 +2456,19 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             ctx, work, rush, [] if faceless else face_samples, offset, limits, measured
         )
     still_candidates = still_candidates[:count]
-    if faceless and style_setting == "face" and not still_candidates and only is None:
+    if designed:
+        style_setting = "face"  # the search for the speaker and for pictures with room beside the subject
+    elif faceless and style_setting == "face" and not still_candidates and only is None:
         # That design cuts a person out. Without one, a whole frame on a drawn background would stand lost on it.
         log("INFO: thumbnails: nobody presents this video: whole pictures of the footage")
         style_setting = "band"
     # Without a presenter, people in the footage are pictures like any other: the best of all go on the covers.
-    pictures_only = style_setting != "face" and (faceless or (spoken is False and style_setting in ("band", "poster")))
+    pictures_only = (
+        designed
+        and faceless
+        or style_setting != "face"
+        and (faceless or (spoken is False and style_setting in ("band", "poster")))
+    )
     if faceless and not pictures_only:
         presenter["faces"] = []
     frames_wanted = count - len(still_candidates)
@@ -2477,9 +2506,8 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     outside: list[dict] = []  # a much better frame of the recording that the edit left out
     unusable: list[dict] = []  # shots whose best picture is black, washed out or blurred
     # Pictures come from the main recording: which of its pieces show a screen decides how they are framed and judged.
-    screens = (
-        [(p["src0"], p["src1"]) for p in _screen_pieces(ctx, edl, ingest)] if role == "main" and style_setting != "face" else []
-    )
+    wants_screens = role == "main" and (designed or style_setting != "face") and only is None
+    screens = [(p["src0"], p["src1"]) for p in _screen_pieces(ctx, edl, ingest)] if wants_screens else []
     detail = style_setting == "poster" and table(settings, "poster").get("crop") == "detail"
     minimum_distance = int(settings.get("min_phash_distance", 10))
 
@@ -2592,7 +2620,19 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         for card in document["items"]:
             at = card.get("source_t")
             card["take_t"] = None if at is None else round(float(at) - offset, 3)
-        return document, {"recipes": recipes, "rows": offered}
+        ideas = next((recipe["shots"].pop("ideas", []) for recipe in recipes if "shots" in recipe), [])
+        return document, {"recipes": recipes, "rows": offered, "ideas": ideas}
+
+    if designed:
+        lent = SimpleNamespace(
+            rows=rows, stills=still_candidates, manual=manual, more=more, search=search, faceless=faceless, windows=windows,
+            presenter=presenter, rush=rush, exposure=exposure, offset=offset, role=role, words=headline_words, title=title,
+            graphics=graphics, broll=broll_frames(broll_doc, ingest), size=(width, height), work=work, count=count, fault=fault,
+            unclean=unclean, screens=screens, text=fixed_text, report=report, steps_s=steps_s, threads=threads, settings=settings,
+            limits=limits, no_speaker=no_speaker, private=redacted, pick_s=time.monotonic() - pick_started, few=FEW_PICTURES if faceless else FEW_PORTRAITS,
+        )  # fmt: skip
+        document, offered = _designs(ctx, lent, better, still_records, only)
+        return finish(document, offered)
 
     chosen: dict = {}  # the frame of the one thumbnail that is made again
     if only is not None:
@@ -3326,6 +3366,640 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         },
         rows,
     )
+
+
+def _designed(settings: dict) -> bool:
+    """Whether the thumbnails are designed from ideas and layouts (`rushes.thumbs.design_set`): what ``auto`` does. A style
+    that a person named keeps its own look, and ``formats = "off"`` turns the layouts off."""
+    return str(settings.get("style") or "auto") == "auto" and settings.get("formats", "auto") != "off"
+
+
+SHOTS = 8  # pictures of the edit that ideas can be drawn on
+NEW_ON_SCREEN = 0.012  # share of a recorded screen that must have changed for it to be another picture
+SAME_VIEW = 0.80  # of `formats.same_place`: two frames of one camera shot, not a place before and after
+PRIVATE_SHOT = "a recorded screen is not used: it shows text that looks private"
+
+
+def _span(at: float, scenes: list[float], end: float) -> tuple[float, float]:
+    """The camera shot a moment lies in."""
+    return max([t for t in scenes if t <= at + 1e-3], default=0.0), min([t for t in scenes if t > at + 1e-3], default=end)
+
+
+def _without_text(path: Path, boxes: list, out: Path) -> bool:
+    """Cut the edge with a burned-in clock or counter off a frame. False when that text is not at an edge."""
+    with Image.open(path) as source:
+        image = source.convert("RGB")
+    w, h = image.size
+    x0, y0, x1, y1 = 0.0, 0.0, float(w), float(h)
+    for bx, by, bw, bh in boxes:
+        ways = {"top": by + bh, "bottom": h - by, "left": bx + bw, "right": w - bx}
+        side = min(ways, key=lambda name: ways[name] / (h if name in ("top", "bottom") else w))
+        if ways[side] > 0.2 * (h if side in ("top", "bottom") else w):
+            return False
+        if side == "top":
+            y0 = max(y0, by + bh)
+        elif side == "bottom":
+            y1 = min(y1, by)
+        elif side == "left":
+            x0 = max(x0, bx + bw)
+        else:
+            x1 = min(x1, bx)
+    image.crop((round(x0), round(y0), round(x1), round(y1))).save(out)
+    return True
+
+
+def _look_again(shot: dict, work: Path) -> dict | None:
+    """What a frame of the edit shows, measured on the frame itself: faces, text that is burned in or on a screen, and the
+    thing that stands out. None when it cannot be used."""
+    path = Path(shot["path"])
+    with Image.open(path) as source:
+        image = source.convert("RGB")
+    rgb = np.asarray(image, np.uint8)
+    if shot.get("kind") == "screen":
+        lines = ocr_lines(image)
+        if lines is None:  # nobody read it: it is only shown whole
+            return {**shot, "focus": [0.0, 0.0, 1.0, 1.0], "lines": [], "note": SCREEN_UNREAD}
+        area = image.width * image.height
+        hidden = [
+            box for text, sure, box in lines
+            if box and (is_private(text) or sure < 0.55 and (box[2] - box[0]) * (box[3] - box[1]) >= 0.01 * area)
+        ]  # fmt: skip
+        if hidden or any(is_private(text) for text, _sure, _box in lines):
+            return None
+        rows = [
+            (text, sure, [box[0] / image.width, box[1] / image.height, (box[2] - box[0]) / image.width, (box[3] - box[1]) / image.height])
+            for text, sure, box in lines
+            if box and sure >= 0.7
+        ]  # fmt: skip
+        tallest = max(rows, key=lambda row: row[2][3], default=None)
+        return {**shot, "lines": rows, "focus": tallest[2] if tallest else [0.1, 0.1, 0.6, 0.6]}
+    boxes = burned.text_boxes(rgb)
+    if boxes and shot.get("again"):  # a clock changes: a look a little earlier and later finds all of its digits
+        for more in shot["again"]():
+            boxes += burned.text_boxes(more)
+        boxes = [(x - 0.4 * h, y - 0.5 * h, w + 0.8 * h, 2 * h) for x, y, w, h in boxes]
+    if boxes:
+        clean = work / f"{path.stem}-clean.png"
+        if not _without_text(path, boxes, clean):
+            shot = {**shot, "strength": 0.6 * float(shot.get("strength") or 0)}
+        else:
+            shot, path = {**shot, "path": clean}, clean
+            with Image.open(path) as source:
+                rgb = np.asarray(source.convert("RGB"), np.uint8)
+    faces = [box for box in detect_faces(Image.fromarray(rgb)) or [] if len(box) < 5 or box[4] >= 0.7]
+    if faces and max(face[3] for face in faces) >= 0.14:
+        biggest = max(faces, key=lambda face: face[3])
+        return {**shot, "kind": "person", "face": [float(v) for v in biggest[:4]], "lines": []}
+    focus = subject_box(rgb)
+    size = focus[2] * focus[3]
+    return {**shot, "kind": "thing", "focus": list(focus), "one_thing": 0.06 <= size <= 0.42 and focus[2] < 0.72, "lines": []}
+
+
+def _cutter(ctx: Ctx, work: Path, settings: dict, threads: int, steps_s: dict[str, float]) -> Callable[[dict], Path | None]:
+    """Cuts the person out of a frame. The small matte steps in when the large one is not here: the person stays in their own
+    picture, so its softer edge does not show. None when neither can, or when a head is not whole."""
+    matte: BoundEngine | None = None
+    tried = False
+
+    def engine() -> BoundEngine | None:
+        nonlocal matte, tried
+        if not tried:
+            tried = True
+            matte, why = _cutout_engine(ctx)
+            if matte is None:
+                with contextlib.suppress(RushesError):
+                    matte = ctx.engines.select("matte", remote="off", choice="matte/mediapipe")
+                log(f"INFO: thumbnails: {why}" + ("; the small matte is used" if matte else ""))
+        return matte
+
+    def cut(shot: dict) -> Path | None:
+        bound = engine()
+        if bound is None or not shot.get("face"):
+            return None
+        with Image.open(shot["path"]) as image:
+            w, h = image.size
+        box = [shot["face"][0] * w, shot["face"][1] * h, shot["face"][2] * w, shot["face"][3] * h]
+        try:
+            ((path, info),) = cached_cutouts(
+                [Path(shot["path"])], bound, work / "matte-cache", face_boxes=[box], skin_strength=0.0,
+                accent=ctx.p("brand_values.accent_color", "#5965f2"), engine_params=_thumbnail_matte_params(ctx, bound),
+                defringe_px=float(settings.get("defringe_px", 40.0)), threads=threads, head_crop=True, workers=1, steps_s=steps_s,
+            )  # fmt: skip
+        except (RushesError, OSError, ValueError) as error:
+            log(f"INFO: thumbnails: no cut-out: {getattr(error, 'message', error)}")
+            return None
+        if info.get("reason"):
+            return None
+        with Image.open(path) as made:
+            alpha = np.asarray(made.getchannel("A"), np.float32) / 255
+        if broken := head_fault(alpha, box):
+            log(f"INFO: thumbnails: no cut-out: {broken}")
+            return None
+        return path
+
+    return cut
+
+
+def _design_card(ctx: Ctx, card: design_set.Card, number: int, work: Path, facts: dict) -> dict:
+    """One designed thumbnail as the artifact holds it, written to its files."""
+    design, idea, seen = card.design, card.idea, card.look
+    output, brief = ctx.o(f"thumbnail_{number}.jpg"), work / f"brief_{number}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    card.drawn.image.save(output, quality=94, subsampling=0)
+    brief.write_text(
+        json.dumps({"schema": "rushes.thumb-design/1", "idea": idea, "design": design}, indent=2, sort_keys=True, default=str)
+        + "\n",
+        encoding="utf-8",
+    )
+    spec = formats.BY_ID[idea["format"]]
+    drawn = card.drawn
+    size = drawn.image.size
+    face = subject = None
+    if drawn.face is not None:
+        face = np.zeros((size[1], size[0]), np.float32)
+        x0, y0, x1, y1 = (round(v) for v in drawn.face)
+        face[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)] = 1
+    elif drawn.subject is not None:
+        subject = np.zeros((size[1], size[0]), np.float32)
+        x0, y0, x1, y1 = (round(v) for v in drawn.subject)
+        subject[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)] = 1
+    heights = [box[3] - box[1] for box in drawn.metrics.get("ink") or []]
+    limits = {
+        **table(ctx.profile.section("thumbnails"), "score"),
+        "max_words": max(1, spec.words[1], len(drawn.words.split()) if design.get("exact") else 0),
+    }
+    main = design["pictures"][0]
+    looks = expression_value(facts.get("scores", {}).get(str(main.get("t")))) if main["kind"] == "person" else None
+    feed = score_candidate(
+        drawn.image,
+        Layout(
+            drawn.words, max(heights) * 320 / size[0] if heights else None, drawn.text if drawn.lines else None, subject, face
+        ),
+        limits,
+        expression=looks,
+        wordless=not drawn.lines,
+    )
+    serious = {name: name not in seen.faults for name, (_said, hard) in FAULTS.items() if hard}
+    gates = {name: feed["gates"][name] for name in ("readable_at_168", "readable_at_320", "headline_words")} | serious
+    feed["total"] = round(float(np.clip(seen.score, 0, 1)), 4)
+    feed["gates"] = gates
+    reasons = [f"look at it: {FAULTS[name][0]}" for name in seen.serious]
+    if not gates["readable_at_168"] or not gates["readable_at_320"]:
+        reasons.append("the words are hard to read in a list of videos")
+    shown = facts["shots"].get(str(main.get("t")), {})
+    if shown.get("fault"):
+        reasons.append(shown["fault"])
+    notices = [text for text in (shown.get("note"), None if shown.get("in_edit", True) else NOT_IN_EDIT) if text]
+    return {
+        "file": str(output),
+        "brief": str(brief),
+        "source_t": None if main.get("t") is None else round(float(main["t"]) + facts["offset"], 3),
+        "subject_role": facts["role"] if main["kind"] == "person" else None,
+        "layout": idea["format"],
+        "text": " ".join(drawn.words.split()),
+        "creative": {"tier": idea.get("by") or "rules", "model": facts.get("model") if idea.get("by") == "model" else None, "attempts": facts.get("attempts") or [], "flags": []},
+        "cutout": {"file": main["cutout"]} if main.get("cutout") else None,
+        "face_reason": None,
+        "plates": [{"id": f"picture-{i}", "kind": p["kind"], "description": _plate_description(p["kind"], Path(p["path"]), "a frame of the recording")} for i, p in enumerate(design["pictures"], 1)],
+        "panels": [],
+        "notices": notices,
+        "compositor": drawn.metrics,
+        "gate_results": {**drawn.metrics, "marks": seen.marks},
+        "gates": gates,
+        "pass": all(gates.values()),
+        "needs_a_look": bool(reasons),
+        "needs_a_look_reasons": list(dict.fromkeys(reasons)),
+        "frame_scores": facts.get("scores", {}).get(str(main.get("t"))) or {},
+        "score": feed,
+        "design": {
+            "format": idea["format"],
+            "name": spec.name,
+            "idea": idea.get("id"),
+            "promise": idea["promise"],
+            "why": _why_format(idea, facts),
+            "side": design.get("side"),
+            "faults": seen.said(),
+        },
+        RECIPE: {"design": design, "idea": idea, "shots": facts["material"]},
+    }  # fmt: skip
+
+
+def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str]]:
+    """What the recording offers for ideas: what is said, the edit's own cards, the speaker's good frames and the best
+    frames of its other shots. Times are take time."""
+    notes: list[str] = [WITHOUT_SPEAKER] if lent.no_speaker and not lent.rows and not lent.stills else []
+    scenes = [float(scene["t"]) for scene in lent.presenter.get("scenes") or []]
+    end = max((b for _a, b in lent.windows), default=0.0)
+    track = [sample for sample in lent.presenter.get("faces") or [] if sample.get("box")]
+
+    def frame(row: dict, name: str) -> dict:
+        """A frame of the recording as a shot, with its file."""
+        at = float(row["t"])
+        path = _grab(str(lent.rush), at, lent.work / f"{name}-{at:.3f}.png", lent.exposure)
+        t = round(at - lent.offset, 3)
+
+        def again() -> list[np.ndarray]:
+            found = []
+            for k, away in enumerate((-0.4, 0.4)):
+                with (
+                    contextlib.suppress(RushesError),
+                    Image.open(_grab(str(lent.rush), at + away, lent.work / f"look-{k}.png")) as image,
+                ):
+                    found.append(np.asarray(image.convert("RGB"), np.uint8))
+            return found
+
+        shot = {"t": t, "path": path, "span": _span(t, scenes, end), "manual": bool(row.get("manual")), "again": again}
+        return {
+            **shot,
+            "in_edit": row.get("in_edit", True),
+            "fault": row.get("fault"),
+            "strength": row.get("strength"),
+            "scores": row,
+        }
+
+    def speaker(row: dict) -> dict | None:
+        box = _face_at(track, float(row["t"]) - lent.offset)
+        return (
+            None
+            if box is None
+            else {**frame(row, "speaker"), "kind": "person", "face": [float(v) for v in box[:4]], "strength": 0.6, "again": None}
+        )
+
+    people: list[dict] = []
+    for still in lent.stills:
+        with Image.open(still["path"]) as image:
+            x, y, w, h = still["face_box"]
+            face = [x / image.width, y / image.height, w / image.width, h / image.height]
+        people.append(
+            {
+                "t": None,
+                "still": str(still["path"]),
+                "path": still["path"],
+                "kind": "person",
+                "face": face,
+                "strength": 0.7,
+                "scores": still["score"],
+                "in_edit": True,
+            }
+        )
+    good = (
+        [row for row in flattering_first(lent.rows) if "shot" not in row and not row.get("manual")] if not lent.faceless else []
+    )
+    for row in good:
+        if len(people) >= max(4, lent.count + 1):
+            break
+        if any(p["t"] is not None and abs(float(row["t"]) - lent.offset - p["t"]) < 0.45 for p in people) or lent.fault(row):
+            continue
+        if found := speaker(row):
+            people.append(found)
+    shots: list[dict] = []
+    previews: list[np.ndarray] = []
+
+    def is_screen(t: float) -> bool:
+        return any(a <= t <= b for a, b in lent.screens)
+
+    def add(shot: dict) -> None:
+        """Take a shot when it shows something that no other one shows."""
+        with Image.open(shot["path"]) as image:
+            small = np.asarray(image.convert("RGB").resize((192, 108), Image.Resampling.BOX), np.uint8)
+        for other, old in zip(shots, previews, strict=True):
+            if shot["kind"] == "screen" == other["kind"]:
+                if float((np.abs(small.astype(int) - old).max(axis=2) > 24).mean()) < NEW_ON_SCREEN:
+                    return
+            elif formats.same_place(small, old) > SAME_VIEW and not formats.looks_changed(small, old):
+                return
+        found = _look_again(shot, lent.work)
+        shot.pop("again", None)
+        if found is None:
+            notes.append(PRIVATE_SHOT)
+            return
+        found.pop("again", None)
+        shots.append(found)
+        previews.append(small)
+
+    # a recorded screen changes without a cut: it is looked at evenly, and only what is new on it counts
+    lengths = [(a, b) for a, b in lent.screens if b - a >= 1.0]
+    total = sum(b - a for a, b in lengths)
+    for k in range(SHOTS if total else 0):
+        at = total * (k + 0.5) / SHOTS
+        for a, b in lengths:
+            if at < b - a:
+                row = {"t": a + at + lent.offset, "strength": 0.3}
+                if not any(x <= a + at <= y for x, y in lent.private) and not lent.fault(row):
+                    add({**frame(row, "screen"), "kind": "screen"})
+                break
+            at -= b - a
+    if lent.faceless:
+        rows = [row for row in lent.rows if "shot" in row and not row.get("manual")]
+    else:  # the parts of the edit between two cuts that show no face
+        parts = [(max(a, x), min(b, y)) for a, b in lent.windows for x, y in itertools.pairwise([0.0, *scenes, max(end, 1e9)])]
+        seen = [float(sample["t"]) for sample in track]
+        parts = [(a, b) for a, b in parts if b - a >= 0.8 and not any(a + 0.3 < t < b - 0.3 for t in seen)]
+        rows = lent.search({**lent.presenter, "faces": []}, parts, 3 * SHOTS, True) if parts else lent.more(3 * SHOTS)
+    spans: dict[tuple, int] = {}
+    for row in rows:
+        if len(shots) >= SHOTS + 2:
+            break
+        t = float(row["t"]) - lent.offset
+        span = _span(t, scenes, end)
+        if is_screen(t) or spans.get(span, 0) >= 2 or lent.fault(row):
+            continue
+        spans[span] = spans.get(span, 0) + 1
+        add({**frame(row, "shot"), "kind": "thing"})
+    # a camera shot whose pictures are all weak alone can still be the "before" of another one
+    seen = [float(sample["t"]) for sample in track]
+    for a, b in [(max(a, x), min(b, y)) for a, b in lent.windows for x, y in itertools.pairwise([0.0, *scenes, max(end, 1e9)])]:
+        middle = (a + b) / 2
+        row = {"t": middle + lent.offset, "strength": 0.05}
+        if b - a < 0.8 or is_screen(middle) or any(a <= shot["t"] <= b for shot in shots if shot["t"] is not None):
+            continue
+        if len(shots) >= SHOTS + 4 or any(a + 0.3 < t < b - 0.3 for t in seen) or lent.fault(row):
+            continue
+        if any(x <= middle <= y for x, y in lent.private):
+            continue
+        add({**frame(row, "shot"), "kind": "thing"})
+    for row in lent.broll[:3]:
+        if lent.unclean(str(row["file"]), float(row["t"])) or len(shots) >= SHOTS + 4:
+            continue
+        path = _grab(str(row["file"]), float(row["t"]), lent.work / f"insert-{len(shots)}.png")
+        add({"t": None, "file": str(row["file"]), "path": path, "kind": "thing", "strength": 0.35, "in_edit": True, "scores": {}})
+    for shot in shots:
+        shot["strength"] = float(shot.get("strength") or 0.0)
+    pairs = []
+    for a in range(len(shots)):
+        for b in range(len(shots)):
+            one, other = shots[a], shots[b]
+            if one["t"] is None or other["t"] is None or one["t"] >= other["t"] or "screen" in (one["kind"], other["kind"]):
+                continue
+            if formats.same_place(previews[a], previews[b]) >= formats.SAME and formats.looks_changed(previews[a], previews[b]):
+                pairs.append((a, b))
+    cues = list(lent.graphics.get("cues") or [])
+    cards = [text for kind in ("stat-card", "title-card") for text in card_texts(cues, kind) if text and _cleared(ctx, text)]
+    number = formats.series_number(lent.title, str(table(lent.settings, "poster").get("number") or ""))
+    material = formats.Material(
+        lent.title,
+        lent.words,
+        cards,
+        shots,
+        people,
+        formats.chart_values(cues),
+        number,
+        pairs,
+        "it is offered beside these when a local image model is ready",
+    )
+    return material, list(dict.fromkeys(notes))
+
+
+def _eyes(ctx: Ctx, cfg: dict) -> tuple[Any, Any]:
+    """The two questions for a model that can see, or nothing: pictures leave this computer only when the setting for it is
+    on (``thumbnails.judge.send_frames``), or when the service a person chose for this job may see them."""
+    if not sees_pictures(cfg):
+        return None, None
+
+    def better(new: Any, old: Any, swapped: bool) -> str | None:
+        a, b = (old, new) if swapped else (new, old)
+        return which_is_better(a.drawn.image, b.drawn.image, a.drawn.words, b.drawn.words, cfg)
+
+    return better, lambda cards: sees_faults([card.drawn.image for card in cards], cfg)
+
+
+def _designs(
+    ctx: Ctx, lent: SimpleNamespace, better: dict, still_records: list[dict], only: SimpleNamespace | None
+) -> tuple[dict, list[dict]]:
+    """The thumbnails designed from ideas (`rushes.thumbs.design_set`), or ``only`` one of them again."""
+    started, work, cfg = time.monotonic(), lent.work, ctx.profile.tree()
+    cut = _cutter(ctx, work, lent.settings, lent.threads, lent.steps_s)
+    offset = lent.offset
+
+    def grab(shot: dict) -> Path:
+        path = Path(shot["path"]) if shot.get("path") else None
+        if path is None or not path.is_file():
+            path = _grab(str(lent.rush), float(shot["t"]) + offset, work / f"again-{float(shot['t']):.3f}.png", lent.exposure)
+        shot["path"] = path
+        return path
+
+    notes: list[str] = []
+    if only is None:
+        material, notes = _gather(ctx, lent)
+    else:
+        material = formats.Material(**{**only.recipe["shots"], "words": lent.words})
+
+    def chosen_frame(at: float, source_t: float | None = None) -> dict:
+        """The frame a person chose, as a shot."""
+        src = source_t if source_t is not None else _last_shown(lent.rush, at + offset, work)
+        row = {"t": src, "manual": True}
+        lent.fault(row)
+        path = _grab(str(lent.rush), src, work / f"own-{src:.3f}.png", lent.exposure)
+        t = round(src - offset, 3)
+        track = [sample for sample in lent.presenter.get("faces") or [] if sample.get("box")]
+        in_edit = any(a <= t <= b for a, b in lent.windows)
+        shot = {
+            "t": t,
+            "path": path,
+            "manual": True,
+            "in_edit": in_edit,
+            "fault": row.get("fault"),
+            "strength": 0.5,
+            "scores": {},
+        }
+        face = None if lent.faceless else _face_at(track, t)
+        if face is not None:
+            return {**shot, "kind": "person", "face": [float(v) for v in face[:4]]}
+        found = _look_again({**shot, "kind": "screen" if any(a <= t <= b for a, b in lent.screens) else "thing"}, work)
+        return found or {**shot, "kind": "whole", "focus": [0.1, 0.1, 0.8, 0.8], "fault": SCREEN_PRIVATE}
+
+    eyes, seen_faults = _eyes(ctx, cfg) if only is None else (None, None)
+    shop = design_set.Workshop(
+        material=material, grab=grab, cut=cut, cleared=lambda text: _cleared(ctx, text), size=lent.size, words=lent.text,
+        eyes=eyes, seen_faults=seen_faults, told=lambda f, what: lent.report(PICK_SHARE + (1 - PICK_SHARE) * f, what),
+    )  # fmt: skip
+    plain = {
+        name: getattr(material, name) for name in ("title", "cards", "shots", "people", "values", "number", "pairs", "staged")
+    }
+    # a frame of the recording can be taken again at any time: only the files that cannot are kept with the set
+    lasting = lambda shot: shot.get("t") is None or str(shot.get("path") or "").endswith("-clean.png")  # noqa: E731
+    for name in ("shots", "people"):
+        plain[name] = [shot if lasting(shot) else {k: v for k, v in shot.items() if k != "path"} for shot in plain[name]]
+    shots = {str(shot["t"]): shot for shot in [*material.shots, *material.people]}
+    facts: dict[str, Any] = {"offset": offset, "role": lent.role, "shots": shots, "material": plain}
+    facts["scores"] = {name: shot.get("scores") or {} for name, shot in shots.items()}
+
+    if only is not None:
+        change = {name: value for name, value in {"text": lent.text, "format": only.format, "idea": only.idea}.items() if value}
+        old = only.recipe.get("source_t")  # a thumbnail that an earlier version made keeps its moment
+        if only.at is not None:
+            change["shot"] = chosen_frame(float(only.at))
+        elif old is not None:
+            change["shot"] = chosen_frame(float(old) - offset, float(old))
+        ideas = only.ideas
+        facts["fits"] = formats.supported(material, ideas)
+        card, said = design_set.remake(shop, only.recipe, change, ideas)
+        if card is None:
+            raise RushesError("stage_failed", "; ".join(said) or "this change cannot be made")
+        if "shot" in change:
+            shots[str(change["shot"]["t"])] = change["shot"]
+        made = _design_card(ctx, card, only.number, work, facts)
+        _say(made, said)
+        return {"items": [made]}, []
+
+    if not (material.shots or material.people or lent.manual is not None):
+        return _no_frame(ctx, lent, better, still_records, notes), []
+    if lent.manual is not None:
+        shop.first = chosen_frame(float(lent.manual), next((float(row["t"]) for row in lent.rows if row.get("manual")), None))
+        shots[str(shop.first["t"])] = shop.first
+    result = design_set.make_set(shop, cfg, lent.count, lent.settings.get("formats", "auto"))
+    facts |= {"fits": result["formats"], "attempts": result["attempts"]}
+    facts["model"] = next((a.get("model") for a in reversed(result["attempts"]) if a.get("ok")), None)
+    cards = [_design_card(ctx, card, number, work, facts) for number, card in enumerate(result["cards"], 1)]
+    scene = _made_scene(ctx, lent, material, cards, shop, facts)
+    if notes:
+        for card in cards:
+            card["notices"] += notes
+    if result["few_formats"]:
+        fitting = sum(row["fits"] for row in result["formats"].values())
+        for card in cards:
+            card["notices"].append(
+                f"this recording supports {fitting} layout{'' if fitting == 1 else 's'}: the others are the same one with another picture"
+            )
+    for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
+        card["score"]["rank"] = position
+    spent = {"score": 0.0}
+    verdict = _judged(cards, cfg, spent, lent.title, True)
+    _record_scores(ctx, cards, verdict)
+    steps = {"pick": round(lent.pick_s, 3), **result["steps"], "judge": round(spent["score"], 3)}
+    log("thumbnails: " + ", ".join(f"{name} {value:.1f} s" for name, value in steps.items()))
+    weak = [
+        f"{formats.BY_ID[row['idea_format']].name.lower()}: {row['why']}" if row.get("idea_format") else row["why"]
+        for row in result["left_out"]
+    ]
+    timings = {
+        "pick": lent.pick_s,
+        "score": spent["score"],
+        "cutout": lent.steps_s["matte"] + lent.steps_s["finish"],
+        "render": time.monotonic() - started - spent["score"],
+    }
+    keep = ("id", "format", "words", "promise", "quote", "at", "by", "wins")
+    document = {
+        "items": cards,
+        "lane": "cpu",
+        "timings": timings,
+        "steps": steps,
+        "subject_stills": still_records,
+        "judge": verdict,
+        "ideas": [{name: idea.get(name) for name in keep} for idea in result["ideas"]],
+        "formats": result["formats"],
+        "layouts": design_set.layouts_for(material, result["ideas"]),
+        "rounds": result["rounds"],
+        **scene,
+        **better,
+        **_missing(ctx, cards, lent.count, lent.few if not weak else "", weak),
+    }
+    facts["material"]["ideas"] = result["ideas"]
+    return document, [row for row in lent.rows if "shot" not in row or lent.faceless]
+
+
+def _made_scene(
+    ctx: Ctx,
+    lent: SimpleNamespace,
+    material: formats.Material,
+    cards: list[dict],
+    shop: design_set.Workshop,
+    facts: dict,
+) -> dict:
+    """The staged layout, when a local image model can draw it: one made scene with the real person in it. It takes an empty
+    place, or the place of the weakest thumbnail when it wins against it; a person's own words, frame and layouts stay. Returns what the artifact says about it."""
+    chosen = design_set.wanted_formats(lent.settings.get("formats", "auto"))
+    ready, why = image_ready(ctx, local_only=True, prompted=True)
+    if not bool(ctx.p("thumbnails.provider_plate", True)) or chosen or lent.text or lent.manual is not None or ready is None:
+        reason = "a made scene was not asked for" if ready else "no scene generator: " + "; ".join(why)
+        facts["fits"]["staged"] = {"fits": False, "why": reason}
+        return {"staged": {"used": False, "reason": reason, **({"compared": True} if ready else {})}}
+    person = next((shot for shot in material.people if shot.get("face") and shot.get("path")), None)
+    candidate: dict[str, Any] = {
+        "t": None,
+        "path": None,
+        "cutout": None,
+        "cutout_reason": "nobody presents the video",
+        "score": {},
+    }
+    if person is not None and (made := design_set.cut_out(shop, person)) is not None:
+        with Image.open(person["path"]) as image:
+            w, h = image.size
+        box = [person["face"][0] * w, person["face"][1] * h, person["face"][2] * w, person["face"][3] * h]
+        at = None if person["t"] is None else float(person["t"]) + lent.offset
+        candidate |= {
+            "t": at,
+            "path": person["path"],
+            "cutout": (made, {"face": box}),
+            "cutout_reason": None,
+            "score": person.get("scores") or {},
+        }
+    attempts: list[dict] = []
+    files = {card["file"]: Path(card["file"]).read_bytes() for card in cards}
+    briefs = {card["brief"]: Path(card["brief"]).read_bytes() for card in cards}
+    staged, reason = _staged_thumbnails(
+        ctx, candidates=[candidate], title=lent.title, words=lent.words, graphics=lent.graphics, size=lent.size, work=lent.work,
+        count=1, attempts=attempts,
+    )  # fmt: skip
+    if not staged:
+        for name, content in (files | briefs).items():
+            Path(name).write_bytes(content)
+        facts["fits"]["staged"] = {"fits": False, "why": reason}
+        return {"staged": {"used": False, "reason": reason}}
+    card = staged[0]
+    with Image.open(card["file"]) as image:
+        picture = image.convert("RGB")
+    seen = design_set.silent(picture)
+    drawn, note = Path(card["file"]).read_bytes(), Path(card["brief"]).read_bytes()
+    for name, content in (files | briefs).items():
+        Path(name).write_bytes(content)
+    weakest = min(range(len(cards)), key=lambda k: cards[k]["score"]["total"])
+    room = len(cards) < lent.count
+    wins = card["pass"] and not seen.serious and (room or seen.score > cards[weakest]["score"]["total"])
+    facts["fits"]["staged"] = {"fits": True, "why": reason}
+    if not wins:
+        return {"staged": {"used": False, "compared": True, "reason": "a frame of the video won against the made scene"}}
+    number = len(cards) + 1 if room else weakest + 1
+    output, brief = ctx.o(f"thumbnail_{number}.jpg"), lent.work / f"staged_{number}.json"
+    output.write_bytes(drawn)
+    brief.write_bytes(note)
+    card |= {"file": str(output), "brief": str(brief)}
+    if room:
+        cards.append(card)
+    else:
+        cards[weakest] = card
+    return {"staged": {"used": True, "compared": True, "reason": reason}}
+
+
+def _no_frame(ctx: Ctx, lent: SimpleNamespace, better: dict, still_records: list[dict], notes: list[str]) -> dict:
+    """The cover when no frame can be used: a drawn background with the title, and the reason."""
+    cards, seconds, weak = _band_thumbnails(
+        ctx, rows=[], rush=lent.rush, exposure=lent.exposure, presenter=lent.presenter, offset=lent.offset, words=lent.words,
+        graphics=lent.graphics, broll=[], title=lent.title, canvas=lent.size, work=lent.work, count=lent.count, fixed_text=lent.text,
+        why_few=lent.few, pictures=True,
+    )  # fmt: skip
+    for card in cards:
+        card["notices"] += notes
+    timings = {"pick": lent.pick_s, "score": 0.0, "cutout": 0.0, "render": seconds}
+    verdict = _judged(cards, ctx.profile.tree(), timings, lent.title, True)
+    fewer = _missing(ctx, cards, lent.count, lent.few, weak)
+    return {
+        "items": cards,
+        "lane": "cpu",
+        "timings": timings,
+        "subject_stills": still_records,
+        "judge": verdict,
+        **better,
+        **fewer,
+    }
+
+
+def _why_format(idea: dict, facts: dict) -> str:
+    """Why a thumbnail has its layout, in one sentence."""
+    if idea.get("by") == "person":
+        return "you chose the words or the layout"
+    said = f"the video says “{idea['quote']}”" if idea.get("quote") else facts["fits"].get(idea["format"], {}).get("why", "")
+    return f"{formats.BY_ID[idea['format']].name}: {said}"
 
 
 def _check_scene(ctx: Ctx) -> None:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, gateLine, goodFrames, momentOf, momentText, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
+import { diskPath, exportChoices, fileUrl, gateLine, goodFrames, layoutChoices, momentOf, momentText, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -143,5 +143,24 @@ describe('the frames of a thumbnail (#1075)', () => {
     expect(goodFrames(JSON.stringify({ frames: [good, { t: 'x' }], outside: { ...good, why: 'better' } }))).toEqual({ frames: [good], outside: { ...good, why: 'better' } });
     expect(goodFrames('not json')).toEqual({ frames: [], outside: null });
     expect(goodFrames(undefined)).toEqual({ frames: [], outside: null });
+  });
+});
+
+describe('the layouts and ideas of a thumbnail (#1143)', () => {
+  it('offers the layouts of this video and the ideas that have words', () => {
+    const doc = {
+      layouts: [{ id: 'number', name: 'Giant number', shows: 'one number' }, { id: 'contrast', name: 'Two words', shows: 'two views' }],
+      ideas: [
+        { id: 'i1', format: 'number', words: ['only', '10°'], promise: 'p', by: 'rules' },
+        { id: 'i2', format: 'contrast', words: ['12 min', '40 sec'], promise: 'p', by: 'rules' },
+        { id: 'i3', format: 'cinematic', words: [], promise: 'p', by: 'rules' },
+      ],
+    };
+    const { layouts, ideas } = layoutChoices(JSON.stringify(doc));
+    expect(layouts.map((l) => l.name)).toEqual(['Giant number', 'Two words']);
+    expect(ideas.map((i) => [i.words, i.layout])).toEqual([['only 10°', 'Giant number'], ['12 min / 40 sec', 'Two words']]);
+  });
+  it('offers nothing for older or broken results', () => {
+    for (const text of [undefined, '', '{', '{}', 'null', '{"ideas":3}']) expect(layoutChoices(text)).toEqual({ layouts: [], ideas: [] });
   });
 });

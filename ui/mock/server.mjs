@@ -1875,19 +1875,25 @@ route('POST', '/api/takes/{take}/thumbnails', async (req, res, { take }, url) =>
   if (given.frame > 5000) return fail(res, 400, 'thumbnails change', 'usage', 'The moment you chose, 99:59.0, is not in the recording: it ends at 0:51.0.', 'Choose another moment.');
   if (/\p{Script=Han}/u.test(given.text ?? '')) return fail(res, 400, 'thumbnails change', 'usage', 'Your words cannot be drawn: no font on this computer has 氷.', 'Change these words.');
   const mine = new Map(thumbsOf(take, prof(url)));
-  mine.set(candidate, { ...mine.get(candidate), ...given, at: Date.now() });
+  const had = given.idea ? { ...mine.get(candidate), text: null, format: null } : mine.get(candidate); // another idea has its own words
+  mine.set(candidate, { ...had, ...given, at: Date.now() });
   thumbEdits.set(`${take}/${prof(url)}`, mine);
   send(res, 202, env('thumbnails change', { say: `Changed thumbnail ${candidate}`, changed: true, run: null, waiting: null }));
 });
+const THUMB_LAYOUTS = [['number', 'Giant number', 'one number as large as half the picture'], ['statement', 'Statement', 'a short sentence with one word underlined'], ['callout', 'Sticker', 'one surprising fact on a sticker'], ['cinematic', 'Picture alone', 'one strong frame without words'], ['object', 'One thing', 'one thing, large, with its surroundings turned down']].map(([id, name, shows]) => ({ id, name, shows }));
+const THUMB_IDEAS = [['number', '51 seconds of talk'], ['statement', 'Cuts land on words'], ['object', 'Nobody waits'], ['callout', '3 retakes']].map(([format, words], i) => ({ id: `i${i + 1}`, format, words: words.split(' '), promise: `“${words}”: the video shows it`, by: 'rules' }));
 function thumbDoc(take, profile, file) {
   const doc = readJson(file);
   doc.items.forEach((item, i) => {
     const c = thumbsBusy(take, profile) ? null : thumbsOf(take, profile).get(i + 1);
-    Object.assign(item, { take_t: c?.frame ?? THUMB_FRAMES[i]?.t ?? null, text: c?.text ?? item.text });
-    const own = ['text', 'frame'].filter((k) => c?.[k] != null);
+    const idea = THUMB_IDEAS.find((x) => x.id === c?.idea) ?? THUMB_IDEAS[i];
+    Object.assign(item, { take_t: c?.frame ?? THUMB_FRAMES[i]?.t ?? null, text: c?.text ?? (c?.idea ? idea.words.join(' ') : item.text) });
+    const format = c?.format ?? idea.format;
+    item.design = { format, name: THUMB_LAYOUTS.find((l) => l.id === format)?.name, idea: idea.id, promise: idea.promise, why: 'the video says it', faults: [] };
+    const own = ['text', 'frame', 'format', 'idea'].filter((k) => c?.[k] != null);
     if (own.length) item.own = own;
   });
-  return JSON.stringify({ ...doc, frames: THUMB_FRAMES, outside: { t: 71.2, picture: 'out/contact.jpg', why: 'not in the video' } });
+  return JSON.stringify({ ...doc, layouts: THUMB_LAYOUTS, ideas: THUMB_IDEAS, frames: THUMB_FRAMES, outside: { t: 71.2, picture: 'out/contact.jpg', why: 'not in the video' } });
 }
 // serve's _kind: by extension; `other` (HTML and SVG included) is sent as application/octet-stream
 const KINDS = [['video', /\.(mp4|mov|mkv|webm|m4v|avi|mts)$/i], ['image', /\.(jpe?g|png|webp|gif)$/i], ['audio', /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i], ['json', /\.json$/i], ['text', /\.(txt|srt|vtt|ass|ssa|md|csv|tsv|edl|log|xml|fcpxml|otio|ya?ml|toml)$/i]];
