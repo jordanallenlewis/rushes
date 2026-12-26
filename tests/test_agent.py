@@ -17,7 +17,15 @@ from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
-from .programs import RUN_WITH_PROGRAM, STUBBORN, fake_program, set_home, without_agent_programs
+from .programs import (
+    RUN_WITH_PROGRAM,
+    STUBBORN,
+    expires_once_written,
+    fake_program,
+    read_when_written,
+    set_home,
+    without_agent_programs,
+)
 from .programs import gone as _gone
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
@@ -372,13 +380,7 @@ def test_stop_group_kills_orphans_when_the_leader_exits_on_term(tmp_path):
         f"{STUBBORN}import time\nsignal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\nstubborn({str(gc)!r})\ntime.sleep(300)"
     )
     p = procs.popen([sys.executable, "-c", leader])
-    for _ in range(100):
-        if gc.exists() and gc.read_text().strip():
-            break
-        import time
-
-        time.sleep(0.05)
-    gpid = int(gc.read_text())
+    gpid = int(read_when_written(gc))
     procs.stop_group(p, grace=5.0)
     assert p.returncode is not None and _gone(gpid), "the grandchild survived"
 
@@ -447,22 +449,21 @@ def test_tool_children_die_with_a_killed_server(tmp_path):
 
 def test_tool_timeout_stops_the_whole_process_group(tmp_path, monkeypatch):
     """A tool child that outlives its timeout is stopped with everything it started (its process group)."""
-    import time
-
     from rushes.agent import procs, tools
 
-    pidfile = tmp_path / "grandchild.pid"
+    pidfile, ended = tmp_path / "grandchild.pid", tmp_path / "ended"
+    grandchild = f"import time; time.sleep(60); open({str(ended)!r}, 'w').close()"  # it holds the output open until then
     prog = (
         "import subprocess, sys, time; "
-        f"g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); open({str(pidfile)!r}, 'w').write(str(g.pid)); "
+        f"g = subprocess.Popen([sys.executable, '-c', {grandchild!r}]); open({str(pidfile)!r}, 'w').write(str(g.pid)); "
         "time.sleep(60)"
     )
     real = procs.popen
     monkeypatch.setattr(procs, "popen", lambda argv, **kw: real([sys.executable, "-c", prog], **kw))
     monkeypatch.setattr(procs, "GRACE_S", 2.0)
-    t0 = time.monotonic()
+    expires_once_written(monkeypatch, 1.5, pidfile)
     env = tools.call_tool("rushes_contract", {}, root=tmp_path, timeout=1.5)
-    assert time.monotonic() - t0 < 15
+    assert not ended.exists(), "the call waited for the grandchild"
     assert env["ok"] is False and "did not finish within 1.5 s" in env["error"]["message"]
     gpid = int(pidfile.read_text())
     assert _gone(gpid), "the grandchild survived the group stop"
@@ -867,25 +868,23 @@ def test_codex_adapter_runs_a_fake_cli(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("adapter", "exe", "sample"), HEADLESS)
 def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, adapter, exe, sample):
-    import time
-
     from rushes.agent import AgentSession, get_adapter, procs
 
     monkeypatch.setattr(procs, "GRACE_S", 1.0)
+    pidfile, ended = tmp_path / "gc.pid", tmp_path / "ended"
     # the stand-in ignores SIGTERM and keeps a grandchild: SIGKILL to the group after the grace must end both
     _fake_claude(
         tmp_path / "bin",
-        f"{STUBBORN}import time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nstubborn({str(tmp_path / 'gc.pid')!r})\n"
-        "sys.stdin.read(1)\ntime.sleep(300)\n",
+        f"{STUBBORN}import time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nstubborn({str(pidfile)!r})\n"
+        f"sys.stdin.read(1)\ntime.sleep(60)\nopen({str(ended)!r}, 'w').close()\n",
         exe,
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    limit = 8 if os.name == "nt" else 1.5  # both Pythons must have begun by then: on a busy Windows that takes seconds
-    t0 = time.monotonic()
-    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=limit))
-    assert time.monotonic() - t0 < limit + 13.5
-    assert not res.ok and f"did not finish within {limit} s" in res.error
-    gpid = int((tmp_path / "gc.pid").read_text())
+    expires_once_written(monkeypatch, 1.5, pidfile)  # both Pythons have begun by then
+    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=1.5))
+    assert not ended.exists(), "the call waited for the agent"
+    assert not res.ok and "did not finish within 1.5 s" in res.error
+    gpid = int(pidfile.read_text())
     assert _gone(gpid), "the agent's grandchild survived"
     assert procs.live() == []
 

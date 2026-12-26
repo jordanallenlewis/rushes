@@ -5,14 +5,15 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import time
 
 import pytest
 
 from rushes import procs
 
+from .programs import expires_once_written
 
-def test_a_timeout_kills_a_shim_and_its_child_and_returns(tmp_path):
+
+def test_a_timeout_kills_a_shim_and_its_child_and_returns(tmp_path, monkeypatch):
     """On Windows an npm program is a .cmd shim: cmd.exe starts node.exe, which holds the output pipe. A timeout must
     end both, and must not wait for the child to let go of the pipe."""
     started, survived = tmp_path / "started", tmp_path / "survived"
@@ -20,7 +21,7 @@ def test_a_timeout_kills_a_shim_and_its_child_and_returns(tmp_path):
     child.write_text(
         "import pathlib, sys, time\n"
         "pathlib.Path(sys.argv[1]).write_text('x')\n"
-        "time.sleep(5)\n"
+        "time.sleep(20)\n"
         "pathlib.Path(sys.argv[2]).write_text('x')\n"
     )
     args = f'"{sys.executable}" "{child}" "{started}" "{survived}"'
@@ -31,12 +32,10 @@ def test_a_timeout_kills_a_shim_and_its_child_and_returns(tmp_path):
         shim = tmp_path / "agent"
         shim.write_text(f"#!/bin/sh\n{args}\n")
         shim.chmod(0o755)
-    timeout = 3.0
-    t = time.monotonic()
+    expires_once_written(monkeypatch, 3.0, started)
+    # the drain ends when the pipe closes and never gives up first: a child left alive holds it until it has written
+    monkeypatch.setattr(procs, "_DRAIN_S", 60.0)
     with pytest.raises(subprocess.TimeoutExpired):
-        procs.run_group([str(shim)], timeout=timeout)
-    elapsed = time.monotonic() - t
+        procs.run_group([str(shim)], timeout=3.0)
     assert started.exists(), "the child never started: the test proves nothing"
-    assert elapsed < timeout + procs._DRAIN_S - 2  # the pipe closed because the child died, not because the drain gave up
-    time.sleep(4)
     assert not survived.exists(), "the shim's child outlived the timeout"

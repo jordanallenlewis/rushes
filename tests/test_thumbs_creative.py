@@ -11,7 +11,7 @@ import pytest
 from rushes.llm import reset_probes
 from rushes.thumbs.creative import CreativeRequest, build_prompt, select_creative, validate_creative, write_creative
 
-from .programs import STUBBORN, fake_program, gone
+from .programs import STUBBORN, expires_once_written, fake_program, gone
 
 
 def _option(**changes):
@@ -409,11 +409,12 @@ def test_codex_tier_closes_stdin_and_kills_its_group(tmp_path, monkeypatch):
     script = fake_program(
         tmp_path, "fake", f"import sys\nsys.stdin.read()\n{STUBBORN}stubborn({str(pidfile)!r})\nprint('done')\n"
     )
-    done = run_group([str(script)], timeout=10)  # stdin is /dev/null: cat returns at once
+    done = run_group([str(script)], timeout=60)  # stdin is /dev/null: the read returns at once
     assert done.returncode == 0 and "done" in done.stdout
 
     pidfile.unlink()
     hang = fake_program(tmp_path, "hang", f"{STUBBORN}import time\nstubborn({str(pidfile)!r})\ntime.sleep(60)\n")
+    expires_once_written(monkeypatch, 3, pidfile)
     with pytest.raises(subprocess.TimeoutExpired):
         run_group([str(hang)], timeout=3)
     pid = int(pidfile.read_text())

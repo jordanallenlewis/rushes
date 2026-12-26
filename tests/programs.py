@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -45,6 +46,76 @@ signal.signal(signal.SIGTERM, stop)
 subprocess.Popen([sys.executable, "-c", helper, str(ready), str(asked)], **quiet)
 time.sleep(300)
 """
+
+
+HANG_S = 60.0  # only ends a test that hangs: no test depends on how much of it is used
+
+
+def is_written(file: Path) -> bool:
+    try:
+        return file.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def read_when_written(file: Path) -> str:
+    """The text of a file that a program writes in one go, once it is there."""
+    end = time.monotonic() + HANG_S
+    while not is_written(file):
+        assert time.monotonic() < end, f"no program wrote {file.name}"
+        time.sleep(0.02)
+    return file.read_text()
+
+
+def expires_once_written(monkeypatch, limit: float, file: Path) -> None:
+    """Make a time limit of ``limit`` seconds (of ``Popen.communicate`` or a ``threading.Timer``) pass at the moment
+    ``file`` has text, however long the programs behind it take to start. Any other limit stays as it is, so code that
+    waits with a wrong one does not pass."""
+    communicate, timer = subprocess.Popen.communicate, threading.Timer
+
+    def communicate_until(self, input=None, timeout=None):  # noqa: A002
+        if timeout == limit:
+            end = time.monotonic() + HANG_S
+            while not is_written(file) and self.poll() is None:
+                assert time.monotonic() < end, f"no program wrote {file.name}"
+                time.sleep(0.02)
+            timeout = 0 if is_written(file) else timeout
+        return communicate(self, input, timeout)
+
+    class TimerUntil(timer):
+        def run(self) -> None:
+            if self.interval == limit:
+                end = time.monotonic() + HANG_S
+                while not is_written(file) and time.monotonic() < end and not self.finished.wait(0.02):
+                    pass
+                self.interval = 0
+            super().run()
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate_until)
+    monkeypatch.setattr(threading, "Timer", TimerUntil)
+
+
+class ClockUntilWritten:
+    """The ``time`` module for code that compares ``time.monotonic()`` with a limit: the clock stands still until
+    ``file`` has text, then ``limit`` seconds have passed, and no more: code with a longer limit does not get past it.
+    ``goes_on``: from then on it runs, for code that starts to count only when it first looks."""
+
+    def __init__(self, limit: float, file: Path, *, goes_on: bool = False) -> None:
+        self.limit, self.file, self.goes_on = limit, file, goes_on
+        self.begun, self.reached = time.monotonic(), None
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+    def monotonic(self) -> float:
+        now = time.monotonic()
+        if self.reached is None:
+            if not is_written(self.file):
+                assert now < self.begun + HANG_S, f"no program wrote {self.file.name}"
+                return self.begun
+            self.reached = now
+        assert now < self.reached + HANG_S, f"still waiting long after a limit of {self.limit:g} s"
+        return self.begun + self.limit + (now - self.reached if self.goes_on else 0.001)
 
 
 def fake_program(folder: Path, name: str, body: str) -> Path:
