@@ -1,15 +1,18 @@
 """The light read (rushes.storyboard.read): order of partial results, damage, cache, sound without speech."""
 
+import importlib.machinery
 import json
-import shutil
 import subprocess
+import sys
+import types
 
 import numpy as np
 import pytest
 
 from rushes.engines import asr
 from rushes.storyboard import read
-from rushes.storyboard.read import Reader, copy_fps, give_roles, material, model_name, pieces_of, shots_of
+from rushes.storyboard.propose import rules_plan
+from rushes.storyboard.read import Reader, copy_fps, give_roles, material, pieces_of, shots_of
 from tests.test_plan_package_text import _ctx
 
 SENTENCE = "The bridge was closed for nine years and nobody could say why .".split()
@@ -37,8 +40,13 @@ def heard(monkeypatch):
 
     from rushes import voice_activity
 
+    installed = types.ModuleType("faster_whisper")  # the recogniser above stands in for it, also where it is not installed
+    installed.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", None)
+    monkeypatch.setitem(sys.modules, "faster_whisper", installed)
     monkeypatch.setattr(voice_activity, "speech_spans", lambda wav: [(0.0, 3.0)])
     monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "aligned"))
+    monkeypatch.setattr("rushes.stages.transcribe.align_mode", lambda ctx, engine: ("none", "not in this test"))
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [])
     monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: Fake(), raising=False)
     return calls
 
@@ -94,7 +102,7 @@ def test_a_second_read_is_a_cache_hit(tmp_path, monkeypatch, heard):
     ctx = _ctx(tmp_path)
     _clip(ctx.take / "a.mp4")
     first = _reader(ctx, monkeypatch)[0].read()
-    assert len(heard) == 1 and heard[0].quick
+    assert len(heard) == 1 and heard[0].all_threads
     ran = []
     monkeypatch.setattr(read, "run", lambda *a, **k: ran.append(a))
     second = _reader(ctx, monkeypatch)[0].read()
@@ -112,24 +120,117 @@ def test_no_words_without_a_voice(tmp_path, monkeypatch, heard):
     assert row["words"] == [] and row["timing"] == "none" and not heard and row["role"] == "footage"
 
 
-def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path):
-    import soundfile as sf
+def test_the_sketch_reads_a_recording_in_its_own_language(tmp_path, monkeypatch):
+    """ "Er" and "um" are German words and English sounds: read as English, the sketch lost the first word."""
+    from rushes.storyboard import board
 
-    wav = tmp_path / "v.wav"
-    sf.write(wav, np.zeros(16000 * 12, "float32"), 16000)
-    words = [{"w": "The", "t0": 1.0, "t1": 1.2}, {"w": "red", "t0": 1.3, "t1": 4.0}, {"w": "end.", "t0": 8.0, "t1": 8.4}]
-    spans = [(0.9, 7.5), (7.9, 8.5)]
-    assert read.holes_of(words, spans) == [(1.2, 7.5)]
+    said = "Er geht um das Haus herum . Sie wohnt in der Sch- in der Schule .".replace(" .", ".").split()
+    words = [{"w": w, "t0": round(0.1 + 0.2 * k, 2), "t1": round(0.25 + 0.2 * k, 2)} for k, w in enumerate(said)]
+    ctx = _ctx(tmp_path)
+    ctx.profile.values.update({"transcribe.language": "de", "cut.fillers": "remove", "cut.false_starts": "remove"})
+    _clip(ctx.take / "a.mp4", seconds=4)
+    (ctx.take / "transcript.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    look = _reader(ctx, monkeypatch)[0].read()
+    board.number_shots(look)
+    text = " ".join(u["text"] for u in board.units_of(look, ctx.profile))
+    assert text == "Er geht um das Haus herum. Sie wohnt in der Schule."
+
+
+def test_the_read_measures_where_the_video_can_start_and_end(tmp_path, monkeypatch, heard):
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4")
+    (row,) = _reader(ctx, monkeypatch)[0].read()["files"]
+    assert row["edges"]["starts"].keys() <= {str(k) for k in range(len(row["words"]))} and row["edges"]["starts"]
+    assert read.edges_kept(ctx.take.__class__(row["dir"]), row["words"], read.edges_tag(ctx.profile)) == row["edges"]
+
+
+def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path, monkeypatch, heard):
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4", seconds=20)
+    late = [{"w": w, "t0": 4.2 + k, "t1": 4.8 + k} for k, w in enumerate("nobody saw the red boats".split())]
     asked = []
 
-    def hear(part):
-        asked.append(sf.info(part).duration)
-        return [{"w": "The", "t0": 1.0, "t1": 1.2}, {"w": "boats", "t0": 2.0, "t1": 2.4}, {"w": "were", "t0": 5.0, "t1": 5.3}]
+    class Drops:
+        def run(self, req, ctx):
+            asked.append(read.probe(req.audio)["format"]["duration"])
+            first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
+            return asr.AsrRes(late if len(asked) > 1 else first, "en")
 
-    got = read._refilled(words, spans, wav, hear)
-    assert [w["w"] for w in got] == ["The", "boats", "were", "end."] and len(asked) == 1
-    assert read._refilled(got[:1], [(0.9, 1.3)], wav, hear) == got[:1] and len(asked) == 1
-    assert [p.name for p in tmp_path.iterdir()] == ["v.wav"]
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.4)])
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.4)])
+    monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: Drops(), raising=False)
+    row = _reader(ctx, monkeypatch)[0].read()["files"][0]
+    assert [w["w"] for w in row["words"]] == [*SENTENCE, "nobody", "saw", "the", "red", "boats"]
+    assert len(asked) == 2 and float(asked[1]) < 11 and row["unclear"] == []
+
+
+def test_speech_nobody_understood_is_told(tmp_path, monkeypatch, heard):
+    from rushes.storyboard import board
+
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4", seconds=12)
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.0)])
+    first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
+    monkeypatch.setattr(
+        "rushes.stages.transcribe.faster_whisper", lambda ctx, wav, *a, **k: first if wav.stem == "heard16" else []
+    )
+    reader, told = _reader(ctx, monkeypatch)
+    look = reader.read()
+    assert look["files"][0]["unclear"] == [[6.0, 10.0]]
+    assert [d["message"] for k, d in told if k == "problem" and "understood" in d["message"]] == [
+        "Somebody speaks in a.mp4 at 0:06, but the words were not understood."
+    ]
+    board.number_shots(look)
+    units = board.units_of(look, ctx.profile)
+    doc = board.lay_out(look, units, rules_plan(look, units, ctx.profile), ctx.profile)
+    out = next(b for b in doc["left_out"] if b.get("title") == "Speech not understood")
+    assert (out["at"]["t0"], out["at"]["t1"], out["keep"]) == (6.0, 10.0, False)
+    assert out["why"] == "somebody speaks here, but the words were not understood"
+    assert "words were not understood" in " ".join(board.show(doc).split())
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (subprocess.CalledProcessError(3, ["whisper-cli"]), "the speech recognition tool failed"),
+        (RuntimeError("the sound file is damaged"), "RuntimeError"),
+        (KeyError("transcription"), "KeyError"),
+    ],
+)
+def test_a_recogniser_that_fails_on_one_file_does_not_stop_the_others(tmp_path, monkeypatch, heard, error, said):
+    """whisper-cli ends with an error on one recording: that one is named, the other still has its words."""
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4")
+    _clip(ctx.take / "b.mp4", seconds=4)
+    first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
+
+    def whisper(ctx, wav, *a, **k):
+        if "4." in read.probe(wav)["format"]["duration"][:2]:
+            raise error
+        return [dict(w) for w in first]
+
+    monkeypatch.setattr("rushes.stages.transcribe.asr_engine", lambda ctx, sidecar=True: "whisper.cpp")
+    monkeypatch.setattr("rushes.stages.transcribe.whisper_cpp", whisper)
+    reader, told = _reader(ctx, monkeypatch)
+    a, b = reader.read()["files"]
+    assert len(a["words"]) == len(SENTENCE) and a["problem"] is None
+    assert b["words"] == [] and b["problem"] == f"The words of b.mp4 could not be read: {said}."
+    assert b["shots"] and [k for k, _ in told][-1] == "read"
+
+
+def test_clean_speech_is_listened_to_once(tmp_path, monkeypatch, heard):
+    """Listening again costs a second storyboard: only a stretch with speech and no words is worth it."""
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4")
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6)])
+    assert _reader(ctx, monkeypatch)[0].read()["files"][0]["words"] and len(heard) == 1
+
+
+def test_a_drawn_out_uh_is_no_speech_that_was_not_understood():
+    uh = [{"w": "back,", "t0": 1.0, "t1": 1.4}, {"w": "uh,", "t0": 2.5, "t1": 2.52}, {"w": "then", "t0": 2.9, "t1": 3.1}]
+    assert read.unclear([{"t0": 1.4, "t1": 2.5, "speech_s": 1.1}], uh) == []
+    assert read.unclear([{"t0": 1.4, "t1": 4.5, "speech_s": 3.0}], uh) == [[1.4, 4.5]]
+    assert read.unclear([{"t0": 1.4, "t1": 2.5, "speech_s": 1.1}], uh[::2]) == [[1.4, 2.5]]
 
 
 def test_the_originals_are_never_written_to(tmp_path, monkeypatch, heard):
@@ -180,12 +281,6 @@ def test_a_slow_blend_is_a_new_shot_and_a_pan_is_not():
     assert read.blends_of(pan) == []
 
 
-def test_the_smaller_recogniser_reads_long_files_and_small_computers():
-    prof = type("P", (), {"get": lambda self, k, d=None: "en" if k == "transcribe.language" else d})()
-    assert model_name(prof, 8, 60.0) == "small.en"
-    assert model_name(prof, 4, 60.0) == "base.en" == model_name(prof, 8, 3600.0)
-
-
 def test_a_silent_picture_is_footage_and_a_voice_is_talk():
     base = {"shots": [], "problem": None, "sound": True, "duration": 9.0}
     rows = [
@@ -197,7 +292,73 @@ def test_a_silent_picture_is_footage_and_a_voice_is_talk():
     assert [r["role"] for r in rows] == ["talk", "footage", "still"]
 
 
-def test_quick_words_ask_for_one_guess(tmp_path, monkeypatch):
-    """``AsrReq.quick`` is the light read's: one beam, every thread it is given; the full run stays as it was."""
-    assert asr.AsrReq(tmp_path / "a.wav", "small.en", "en").quick is False
-    assert shutil.which("ffmpeg")
+def test_no_thread_is_left_over_while_words_and_pictures_are_read(tmp_path):
+    reader = Reader(_ctx(tmp_path), threads=3)
+    reader.rows = [{"kind": "video"}, {"kind": "sound"}]
+    assert (reader.share_of("words"), reader.share_of("pictures")) == (2, 1)
+    reader.seconds["pictures"] = 1.0
+    assert reader.share_of("words") == 3
+    for threads, words, pictures in ((1, 1, 1), (2, 1, 1), (4, 2, 2), (7, 4, 3)):
+        reader = Reader(_ctx(tmp_path), threads=threads)
+        reader.rows = [{"kind": "video"}]
+        assert (reader.share_of("words"), reader.share_of("pictures")) == (words, pictures)
+        reader.rows = [{"kind": "sound"}]
+        assert reader.share_of("words") == threads
+
+
+def test_a_sound_is_heard_with_the_model_loaded_once(tmp_path, monkeypatch):
+    """Listening again to a few seconds must not cost another load of the model; afterwards it is gone."""
+    import soundfile as sf
+
+    from rushes.stages import transcribe as T
+
+    loaded, asked, freed = [], [], []
+
+    class Model:
+        def __init__(self, *a, **k):
+            loaded.append(a)
+
+        def transcribe(self, audio, **k):
+            asked.append(len(audio))
+            word = types.SimpleNamespace(word=" hello", start=0.2, end=0.9, probability=1.0)
+            return iter([types.SimpleNamespace(words=[word])]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    monkeypatch.setattr(asr, "release_model", freed.append)
+    monkeypatch.setattr(asr, "cuda_devices", lambda: 0)
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda wav: [(0.1, 11.0)])
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.1, 1.0), (8.0, 11.0)])
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(16000 * 12, "float32"), 16000)
+    ctx = _ctx(tmp_path)
+    for n in (1, 2):
+        got = T.hear(ctx, wav, "faster-whisper", "none", local=True)
+        assert got["words"] and len(asked) == 3 * n and len(loaded) == n == len(freed)
+
+
+def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
+    """The storyboard takes every thread it is given; the recogniser is asked for the same search as in the full run."""
+    import soundfile as sf
+
+    from rushes.engines.ports import EngineCtx
+
+    seen = []
+
+    class Model:
+        def __init__(self, *a, **k):
+            seen.append(k)
+
+        def transcribe(self, audio, **k):
+            seen.append(k)
+            return iter([]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    seeds = []
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=seeds.append))
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(16000, "float32"), 16000)
+    for every in (False, True):
+        asr.faster_whisper.fn(asr.AsrReq(wav, "small.en", all_threads=every), EngineCtx("cpu", tmp_path, {}, lambda m: None))
+    assert seeds == [42, 42]  # its random guesses are the same every time
+    (load, ask), (load_all, ask_all) = seen[:2], seen[2:]
+    assert ask == ask_all and load_all == load | {"cpu_threads": 1}

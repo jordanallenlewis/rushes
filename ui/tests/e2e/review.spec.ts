@@ -309,8 +309,11 @@ test('an edge dragged out into a wait brings the wait back', async ({ page }) =>
 });
 
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
-  // an edge an earlier test saved opens the timeline, and what comes after it lies later there: drop it first
-  for (const x of await page.getByRole('button', { name: /^Drop Piece/ }).all()) await x.click();
+  // An edge an earlier test saved opens the timeline, and what comes after it lies later there. Dropping what is shown was
+  // not enough: right after the load it is not there yet, and comes later.
+  await resetFeedback(page);
+  await page.reload();
+  await expect(page.locator('.lane.wave')).toBeVisible();
   await expect(page.locator('.lane.wave [data-changed]')).toHaveCount(0);
   // a little later than where piece 5 starts: past the middle of no sentence
   await dragStart(page, 5, 17.3);

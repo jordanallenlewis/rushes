@@ -14,7 +14,7 @@ from rushes.engines import EngineCtx, EngineError, Port
 from rushes.engines import remote as rm
 from rushes.engines.ports import PORTS
 from rushes.engines.testing import FakeReq, FakeRes
-from rushes.worker import Worker, make_server
+from rushes.worker import MIN_LEASE_S, Worker, make_server
 
 TOKEN = "test-token-0123456789"
 
@@ -251,3 +251,38 @@ def test_a_client_with_cancel_reasons_still_pickles_for_a_spawned_process():
     client.cancel_all(owner, "why")
     copy = pickle.loads(pickle.dumps(client))
     assert len(copy._cancel_reasons) == 0 and copy._cancelled_here(owner, "x").message.startswith("cancelled by this Rushes")
+
+
+def test_an_idle_worker_rests_and_still_ends_a_lease_in_time(tmp_path):
+    """It looked at its (empty) list of jobs ten times a second, for as long as it was there, also after `close`."""
+    worker = Worker(token=TOKEN, root=tmp_path / "worker", engines=["leasetest/slow"], type_prefixes=("rushes.",))
+    looks = []
+
+    class Watched(dict):
+        def values(self):
+            looks.append(1)
+            return super().values()
+
+    watcher = next(t for t in reversed(threading.enumerate()) if t.name == "rushes-worker-leases")
+    worker.active = Watched(worker.active)
+    time.sleep(0.6)
+    assert len(looks) <= 2
+    control = worker._start_job({"job": "a" * 32, "lease_s": MIN_LEASE_S})
+    end = time.monotonic() + MIN_LEASE_S + 2
+    while not control.event.is_set() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert control.event.is_set(), "the watcher was asleep"
+    worker.close()
+    assert watcher.is_alive(), "a job that still runs keeps its lease"
+    worker._finish_job(control)
+    watcher.join(3)
+    assert not watcher.is_alive()
+
+
+def test_a_closed_worker_takes_no_job(tmp_path):
+    """Its watcher has gone, so nothing would end the lease of a client that is lost."""
+    worker = Worker(token=TOKEN, root=tmp_path / "worker", engines=["leasetest/slow"], type_prefixes=("rushes.",))
+    worker.close()
+    with pytest.raises(EngineError, match="the worker is stopping") as e:
+        worker._start_job({"job": "b" * 32, "lease_s": MIN_LEASE_S})
+    assert e.value.kind == "unavailable" and not worker.active

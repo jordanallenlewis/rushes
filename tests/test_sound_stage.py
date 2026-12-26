@@ -120,11 +120,13 @@ def test_explicit_unlicensed_track_is_used_and_recorded_unlicensed(ctx_factory, 
     lib = tmp_path / "lib"
     lib.mkdir()
     sf.write(str(lib / "mine.wav"), np.random.default_rng(1).standard_normal((SR * 4, 2)).astype(np.float32) * 0.05, SR)
+    (lib / "mine.wav.json").write_text('{"generated": true, "capability": "music"}')
     ctx = _ctx(ctx_factory, x, words, **{"sound.library": str(lib), "sound.music": "mine", "sound.ambience": "none"})
     assert run_stage(ctx, load_stages()["audio"])
     snd = read_artifact(ctx.w("audio.json"), "audio")["sound"]
     mine = [a for a in snd["assets"] if a["id"] == "mine"]
     assert mine and not mine[0]["licensed"] and mine[0]["problem"] == "no licence file"
+    assert mine[0]["made"] == "music"  # its record says it was generated (#1063)
 
 
 def test_music_swap_reruns_audio_only_among_the_early_stages(ctx_factory, take):

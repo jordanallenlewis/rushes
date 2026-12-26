@@ -1,6 +1,7 @@
 """The Shorts a person chooses in edits.json (#1074): exactly that passage, in the order of the finished video, or why not."""
 
 import json
+from pathlib import Path
 
 import pytest
 from hypothesis import given
@@ -75,7 +76,7 @@ def test_the_room_around_a_passage_has_no_word_of_its_neighbours():
 
 def _choose(ctx, *ranges) -> None:
     doc = {"schema": "rushes.edits/2", "shorts": [{"from": a, "to": b} for a, b in ranges]}
-    (ctx.take / "edits.json").write_text(json.dumps(doc))
+    (ctx.take / "edits.json").write_text(json.dumps(doc), encoding="utf-8")
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -85,7 +86,7 @@ def test_chosen_shorts_are_made_in_that_order_whatever_the_settings_say(tmp_path
     _choose(ctx, (2, 2), (1, 1), (1, 2))
     items = _run_shorts(ctx)
     assert [(i["from"], i["to"], i["chosen"]) for i in items] == [(2, 2, True), (1, 1, True), (1, 2, True)]
-    assert [i["file"].rsplit("/")[-1] for i in items] == ["short_1.mp4", "short_2.mp4", "short_3.mp4"]
+    assert [Path(i["file"]).name for i in items] == ["short_1.mp4", "short_2.mp4", "short_3.mp4"]
     where = {
         p["id"]: p
         for p in shorts_choice.places(
@@ -124,7 +125,7 @@ def test_a_moved_opening_and_a_backwards_range_in_the_default_style(tmp_path):
         assert (i["t0"], i["t1"]) == (t0, t1) and (ctx.out / i["file"].rsplit("/")[-1]).is_file()
         lo, hi = shorts_choice.room(words, t0, t1, 0.2, 0.35)
         assert abs(i["frames"] / 30 - (min(hi, t) - max(lo, 0))) <= 1.5 / 30, "no word of a neighbour"
-    [lost] = json.loads(ctx.o("shorts.json").read_text())["not_made"]
+    [lost] = json.loads(ctx.o("shorts.json").read_text(encoding="utf-8"))["not_made"]
     assert (lost["from"], lost["to"]) == (0, 2) and "comes after" in lost["message"]
 
 
@@ -140,7 +141,7 @@ def test_a_cut_sentence_says_so_and_makes_no_other_short(tmp_path, monkeypatch):
     assert _run_shorts(ctx) == [] and not list(ctx.out.glob("short_*.mp4"))
     [(kind, message, fix)] = said
     assert kind == "warning" and "sentence 1 (" in message and "is not in the finished video" in message and fix
-    [lost] = json.loads(ctx.o("shorts.json").read_text())["not_made"]
+    [lost] = json.loads(ctx.o("shorts.json").read_text(encoding="utf-8"))["not_made"]
     assert (lost["from"], lost["to"], lost["message"]) == (0, 1, message)
 
 

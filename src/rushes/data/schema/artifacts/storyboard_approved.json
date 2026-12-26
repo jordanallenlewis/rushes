@@ -43,6 +43,7 @@
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },
     "heard": { "type": "object", "description": "Recording -> every word as first heard, [text, t0, t1]: the full words are matched with these.", "additionalProperties": { "type": "array" } },
+    "without_words": { "type": "object", "description": "Recording -> the stretches without words the storyboard shows, [t0, t1]: loud moments, and speech nobody understood.", "additionalProperties": { "type": "array" } },
     "unsupported": {
       "type": "array",
       "description": "Parts the full words do not support, with the reason; accepted: a person approved the part knowing it.",

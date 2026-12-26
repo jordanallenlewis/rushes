@@ -37,6 +37,13 @@ def appeal(stats: dict[str, float]) -> float:
     return stats["colourfulness"] * float(np.log1p(stats["detail"])) * min(1.0, stats["luma"] / 60.0)
 
 
+def _generated(span: dict) -> bool | None:
+    """Whether a B-roll span shows generated media; None when nobody noted it (`rushes.made_facts`)."""
+    if span.get("generated"):
+        return True
+    return {"picture": True, "clip": True, "none": False}.get(str(span.get("made")))
+
+
 def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = BROLL_SAMPLES) -> list[dict]:
     """Return the strongest real frame from each B-roll insert used by the edit."""
     broll = broll or {}
@@ -59,6 +66,7 @@ def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = 
             stats = frame_stats(rgb)
             score = appeal(stats)
             row = {"insert": name, "file": path, "t": round(at, 3), **stats, "score": round(score, 3)}
+            row["generated"] = _generated(span)
             if name not in best or row["score"] > best[name]["score"]:
                 best[name] = row
     return sorted(best.values(), key=lambda row: -row["score"])

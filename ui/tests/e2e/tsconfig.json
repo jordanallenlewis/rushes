@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  // every spec takes `test` from mock.ts, which gives its file a mock server of its own (mock.ts says why)
+  "compilerOptions": { "paths": { "@playwright/test": ["./mock.ts"] } }
+}

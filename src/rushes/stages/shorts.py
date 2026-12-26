@@ -48,7 +48,7 @@ from pathlib import Path
 import numpy as np
 import pysubs2
 
-from .. import exposure_match, mezzanine, roles, shorts_choice
+from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -313,6 +313,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
+        *("work/audio.json", "work/broll.json", "work/cards.json"),  # what was generated in it
         *("work/skin.json", "work/skin/**"),  # skin's camera pieces: the base of a screen + camera take's Short
     ],
     writes=[
@@ -379,6 +380,7 @@ def shorts(ctx: Ctx) -> None:
         item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
         item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
         ids.add(item["id"])
+        item["generated"] = _generated(ctx, edl, item, S0, S1).record(Path(item["file"]))
         res.append(item)
         log(
             f"shorts: short_{k}.mp4 {T1 - T0:.1f}s ({'chosen' if choices else 'score ' + str(win['score'])}, {S['fit']}, {loud['lufs']:.1f} LUFS)"
@@ -394,6 +396,19 @@ def _drop_after(ctx: Ctx, made: int) -> None:
     for f in ctx.o("shorts.json").parent.glob("short_*.mp4"):
         if (m := re.fullmatch(r"short_(\d+)\.mp4", f.name)) and int(m[1]) > made:
             f.unlink(missing_ok=True)
+
+
+def _generated(ctx: Ctx, edl: dict, item: dict, f0: int, f1: int) -> made_facts.Facts:
+    """What the Short of output frames ``[f0, f1)`` shows and plays that was generated."""
+
+    def find() -> made_facts.Facts:
+        laid = {o["id"] for o in item.get("overlays") or []}  # what `render_reframe` drew; the other fits lay nothing over
+        overlays = [o for o in overlays_mod.composited(overlays_mod.load(ctx)) if o["id"] in laid] if laid else []
+        sting = _intro_run(ctx, edl, f0, f1)
+        pieces = [p for p in edl["pieces"] if "f0" not in p or (int(p["f0"]) < f1 and f0 < int(p["f1"]))]
+        return made_facts.in_video(ctx, overlays, *([Path(sting[1].path)] if sting else []), pieces=pieces)
+
+    return made_facts.safely(find)
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:
