@@ -457,14 +457,18 @@ mod tests {
             wheel_sha256: "another".into(),
             ..bundle()
         };
-        let other = hold(&python);
+        // it comes before the marker in the folder, so the removal ends there
+        let early = engines.folder("0.4.0").join("Lib").join("a.py");
+        fs::create_dir_all(early.parent().unwrap()).unwrap();
+        fs::write(&early, "").unwrap();
+        let other = hold(&early);
         let said = engines
             .install_steps(&rebuilt, Path::new("res"), Path::new("uv"))
             .unwrap_err()
             .to_string();
         assert!(said.contains("Another program"), "{said}");
         drop(other);
-        assert!(python.exists() && !engines.is_installed("0.4.0", None));
+        assert!(early.exists() && !engines.is_installed("0.4.0", None));
     }
 
     #[test]
