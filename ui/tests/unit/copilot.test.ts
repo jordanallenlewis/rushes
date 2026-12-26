@@ -41,7 +41,8 @@ it.each(['advise', 'run-it'])('shows the %s report and changes just one decision
     applied: applied ? [{ ...decision, reason: suggestion.reason }] : [], rounds: [[{ time: 3.2, kind: 'audio', reason: 'Quiet here' }]] };
   vi.spyOn(app.client, 'qa').mockResolvedValue({ copilot: report });
   const send = vi.spyOn(app.client, 'applyFeedback').mockResolvedValue({ edits_changed: true } as FeedbackApplied);
-  render(CopilotPanel, { ...project, seek });
+  const client = app.client.forFolder('folder/bread');
+  render(CopilotPanel, { ...project, seek, client });
   await fireEvent.click(await screen.findByText(/Co-pilot/));
   expect(screen.getByText('Making bread')).toBeVisible();
   expect(screen.getByText(suggestion.reason)).toBeVisible();
@@ -49,6 +50,7 @@ it.each(['advise', 'run-it'])('shows the %s report and changes just one decision
   expect(seek).toHaveBeenCalledWith(3.2);
   await fireEvent.click(screen.getByRole('button', { name: applied ? 'Undo' : 'Apply' }));
   expect(send).toHaveBeenCalledWith('bread', 'talking-head', { copilot: decision, action: applied ? 'undo' : 'apply' });
+  expect(send.mock.contexts[0]).toBe(client);
   expect(await screen.findByText(/run again/i)).toBeVisible();
 });
 

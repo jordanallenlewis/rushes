@@ -99,7 +99,9 @@
 
   async function rerun() {
     if (!selected) return;
-    try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
+    const request = s.runRequest();
+    if (!request) return;
+    try { await s.client.rerun(s.take, s.profile, selected, request); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
     catch (error) { app.error(error, `Could not restart this step`); }
   }
 </script>

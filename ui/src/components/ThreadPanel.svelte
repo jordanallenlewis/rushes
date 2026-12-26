@@ -38,6 +38,7 @@
     timed?: Snippet<[string]>;
     matchTake?: (text: string) => boolean;
   } = $props();
+  const client = $derived(s?.client ?? app.client);
   const enabled = $derived(!s || !!app.caps.thread);
   let messages = $state<ThreadMessage[]>([]);
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
@@ -71,7 +72,7 @@
   const during = $derived(!!app.caps.live_edit && !!s);
   /** another tab is sending one: the next waits for its turn */
   const elsewhere = $derived(queue.some(q => q !== sending && !!q.by));
-  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || elsewhere || !!app.lost || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
+  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || elsewhere || !!app.lost || (!!s && !s.canSend) || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
   /** said in another browser while the run works: the server holds them, so they are here too */
   const held = $derived((s?.live.waiting ?? []).filter(w => w.kind === 'chat' && w.state === 'waiting' && !queue.some(q => q.held === w.id || (q === sending && (q.words ?? q.text) === w.say))));
   const said = $derived(messages.length + queue.length + held.length > 0 || !!undecided);
@@ -123,7 +124,7 @@
     if (!enabled) return;
     phase = 'loading';
     try {
-      messages = (await app.client.thread(take)).messages;
+      messages = (await client.thread(take)).messages;
       if (!sending && !failed) {
         for (const turn of queue.filter(q => !q.held && !taken(q) && arrived(q, messages))) done(turn);
       }
@@ -285,21 +286,27 @@
   }
   /** Whether a message whose answer was lost is in the conversation: then it is not sent again. */
   async function here(turn: Turn): Promise<boolean> {
-    const now = await app.client.thread(take).then(r => r.messages, () => null);
+    const now = await client.thread(take).then(r => r.messages, () => null);
     if (!now || !arrived(turn, now)) return false;
     messages = now;
     done(turn);
     return true;
   }
   async function deliver(turn: Turn, confirmed = false) {
+    if (s && !s.canSend) return;
     sending = turn;
     let claimed = false;
     const claim = async () => (claimed ||= await line.claim($state.snapshot(turn) as Turn));
-    const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
+    const run = s && turn.mode !== 'ask' ? s.runRequest() : runRequestFor(profile, autonomy.level, app.caps.signoff);
+    if (!run) {
+      sending = null;
+      failed = turn;
+      return;
+    }
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
       if (turn.mode === 'change') {
-        if (turn.point?.part || board) { if (!(await claim())) return; }
+        if (turn.point?.part || board) { if (!(await claim()) || (s && !s.canSend)) return; }
         if (changeBoard(turn.text, turn)) return done(turn);
         if (turn.point?.part) {
           app.toast('info', 'Select a part and try “move this earlier”, “remove this” or “restore this”.');
@@ -310,7 +317,7 @@
         if (!confirmed && seconds >= 60 && s && !active) {
           // Only count the steps downstream of a known change. Unknown directions
           // use the last whole run as an upper estimate, before any write.
-          const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
+          const parsed = await client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
           const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
@@ -322,11 +329,11 @@
           }
         }
       }
-      if (!(await claim())) return;
+      if (!(await claim()) || (s && !s.canSend)) return;
       turn.sent ??= messages.length;
       turn.lost = undefined;
       line.write($state.snapshot(queue) as Turn[]); // before it goes out: the page may close at any moment
-      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) }, turn.key);
+      const said = await client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) }, turn.key);
       if (said.waiting) {
         turn.held = said.waiting.id;
         void s?.live.refresh();

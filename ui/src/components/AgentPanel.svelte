@@ -501,7 +501,7 @@
 {#snippet tail()}
   {#if app.caps.copilot && !s.active && s.review}
     <CopilotPanel take={s.take} profile={s.profile} list={s.review.list} seek={s.review.seek} bind:hasCopilot={s.hasCopilot}
-      readOnly={readOnly || !app.caps.feedback || s.fb.dirty || s.review.saving} />
+      client={s.client} readOnly={readOnly || !s.canSend || !app.caps.feedback || s.fb.dirty || s.review.saving} />
   {/if}
   {#if a.considering && !closed[a.considering.id]}{@render comparison(a.considering)}{/if}
   {#if settledOn.length}

@@ -1,0 +1,1 @@
+Continuing a run in another browser keeps its sign-offs. Restoring a vote keeps newer decisions and notes. Review remembers each change through repeated uses of Apply and shows which changes made it into the video after you reopen the project.

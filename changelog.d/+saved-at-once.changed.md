@@ -1,1 +1,1 @@
-Every decision, note and proposed change in the studio is saved by itself a moment after you make it, also when you close the tab. The Save button is gone, and the page says "Saving…", "Saved" or "Not saved. Trying again…" only when that is true.
+The studio saves decisions, notes and proposed changes as you work. Unsent work stays in this browser when you close the tab or the studio cannot confirm the project folder. The Save button is gone, and the page says "Saving…", "Saved" or "Not saved. Trying again…".

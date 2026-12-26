@@ -417,3 +417,77 @@ it('allows local undo and redo offline but leaves the saved edit alone', async (
     expect(s.fb.votes[d.id].action).toBe('reject');
   } finally { app.lost = false; s.saver.close(); }
 });
+
+it('checks the folder again before a retry or a closing save, even with the same file version', async () => {
+  const { app, s } = await session();
+  vi.spyOn(app.client, 'feedback').mockResolvedValue({ rev: 'none', decisions: [], notes: [] });
+  const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'b' });
+  const notice = vi.spyOn(app, 'toast').mockImplementation(() => {});
+  await s.loadFeedback();
+  s.edit((fb, changes) => ({ fb: addNote(fb, 1, 'Private note'), changes }));
+  app.back++;
+  s.reconnectNow();
+  for (const path of ['', ...Array.from({ length: 20 }, (_, i) => 'folder ' + i + '/t')]) {
+    s.restore(path);
+    s.saver.leave();
+    expect(await s.saveFeedback()).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+  }
+  expect(notice).toHaveBeenCalledWith('info', expect.stringContaining('folder'));
+  s.restore('folder/t');
+  expect(await s.saveFeedback()).toBe(true);
+  expect(save.mock.lastCall?.[2].notes).toEqual([{ t: 1, text: 'Private note' }]);
+  s.saver.close();
+});
+
+it.each(['loading', 'reopening'])('brings back only the conflicting vote after %s and keeps later edits', async (when) => {
+  const { app, s } = await session();
+  const toast = vi.spyOn(app, 'toast').mockImplementation(() => {});
+  const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [], notes: [], rev: 'none' });
+  const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'newest' });
+  if (when === 'reopening') await s.loadFeedback();
+  s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+  if (when === 'reopening') s.saver.close();
+  const next = when === 'reopening' ? (await session()).s : s;
+  read.mockResolvedValue({ decisions: [{ ...d, action: 'approve' }], notes: [], rev: 'first' });
+  await next.loadFeedback();
+  for (let i = 0; i < 20; i++) {
+    next.edit((fb, changes) => ({ fb: addNote(vote(fb, { ...d, id: 'cut:' + i }, 'approve'), i, 'Note ' + i), changes }));
+  }
+  await next.saveFeedback();
+  const latest = next.feedbackFile();
+  toast.mock.calls[0][3]!.run();
+  await next.saveFeedback();
+  expect(save.mock.lastCall?.[3]).toBe('newest');
+  expect(save.mock.lastCall?.[2]).toEqual({ ...latest, decisions: latest.decisions!.map(v => v.id === d.id ? { ...v, action: 'reject' } : v) });
+  next.undo();
+  expect(next.feedbackFile()).toEqual(latest);
+  next.saver.close();
+});
+
+it('does not restore a vote over a later change to that same choice', async () => {
+  const { app, s } = await session();
+  const toast = vi.spyOn(app, 'toast').mockImplementation(() => {});
+  vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [{ ...d, action: 'approve' }], rev: 'first' });
+  s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+  await s.loadFeedback();
+  s.edit((fb, changes) => ({ fb: vote(fb, d, 'approve'), changes }));
+  toast.mock.calls[0][3]!.run();
+  expect(s.fb.votes).toEqual({});
+  expect(toast).toHaveBeenCalledTimes(2);
+  s.saver.close();
+});
+
+it.each(['refresh', 'message', 'load theirs'])('ignores an older read from %s after a newer file arrives', async (source) => {
+  const { app, s } = await session();
+  const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [], rev: 'a' });
+  await s.loadFeedback();
+  let finish!: () => void;
+  read.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ decisions: [], rev: 'a' }); }));
+  const slow = source === 'load theirs' ? s.loadTheirs() : s.loadFeedback(source === 'message' ? d.id : undefined);
+  read.mockResolvedValue({ decisions: [{ ...d, action: 'approve' }], rev: 'b' });
+  await s.loadFeedback();
+  finish();
+  await slow;
+  expect(s.fb.votes[d.id]?.action).toBe('approve');
+});

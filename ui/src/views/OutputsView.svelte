@@ -318,7 +318,7 @@
   <div class="outputs" aria-busy={!out}>
     <nav class="olist" aria-label="Outputs">
       {#if !live && s.run.waitsFor?.waits_for === 'signoff' && out?.files.some((f) => f.path === 'out/master.mp4')}<p class="live">These are from the video before. The new one is made once you have answered.</p>{/if}
-      {#if live}<p class="live"><i></i>{s.applying?.stage === 'making' || s.applying?.stage === 'sending' ? 'These are from before your changes. The new video is being made.' : 'Still running: showing what exists so far'}</p>{/if}
+      {#if live}<p class="live"><i></i>{s.applying?.stage === 'making' || s.sending ? 'These are from before your changes. The new video is being made.' : 'Still running: showing what exists so far'}</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
         {#each GROUPS as group (group)}

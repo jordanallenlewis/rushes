@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, parse_qsl, urlencode
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode
 
 import anyio
 from starlette.applications import Starlette
@@ -398,6 +398,10 @@ def build_app(cfg: Config) -> Starlette:
         def deco(fn):  # noqa: ANN001, ANN202
             async def wrapped(request: Request) -> Response:
                 try:
+                    folder = request.headers.get("X-Rushes-Project")
+                    if folder is not None and "take" in request.path_params:
+                        if unquote(folder) != str(take_dir(request.path_params["take"])):
+                            raise _Answer(409, "locked", "The project folder changed.", "Open the original folder.")
                     with origin.acting(origin.PERSON):
                         return await fn(request)
                 except _NotFound as e:
@@ -3444,13 +3448,17 @@ def _standing(od: Path) -> dict:
     if p is None or not p.is_file():
         return {"status": "none"}
     try:
-        stages = project_desk.steps_of(jload(p))
+        state = jload(p)
+        stages = project_desk.steps_of(state)
     except (OSError, ValueError, RecursionError):
         return {"status": "none"}
+    values = state.get("profile_values") if isinstance(state, dict) else None
+    asks = values.get("review.signoff") if isinstance(values, dict) else None
+    settings = {"signoff": asks} if isinstance(asks, bool) else {}
     what, over = project_desk.hold(stages, od)
     if what and not over:
-        return {"status": "waiting", "waits_for": what}
-    ready = {"ready": what} if what else {}
+        return {"status": "waiting", "waits_for": what, **settings}
+    ready = {"ready": what, **settings} if what else settings
     if failed := project_desk.failed_steps(stages):
         checks = stages["qa"].get("failed_checks") if failed == ["qa"] else None
         last = max(failed, key=lambda n: str(stages[n].get("at") or ""))
@@ -3461,7 +3469,7 @@ def _standing(od: Path) -> dict:
     made = (f := _inside(od, "out/master.mp4")) and f.is_file()
     if not made or unchecked:
         return {"status": "partial"} | ready
-    return {"status": "done"} | ready | ({"warned": names} if (names := _warned(od)) else {})
+    return {"status": "done"} | (ready if what else {}) | ({"warned": names} if (names := _warned(od)) else {})
 
 
 @functools.lru_cache(maxsize=512)

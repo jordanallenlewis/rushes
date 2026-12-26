@@ -137,3 +137,99 @@ it('shows the fresh render even when the final check failed', async () => {
   expect(s.videoOf).toBe('r1');
   expect(s.newVideo).toBeNull();
 });
+
+it('reconciles a late folder with the completed render in either order', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { reduceAll } = await import('../../src/lib/runModel');
+  for (let i = 0; i < 20; i++) {
+    const take = 'take' + i, path = 'folder/' + take;
+    new Session(take, 'p', path).apply({ stage: 'making', ids: ['caption:a'], count: 1, before: 'previous' });
+    const s = new Session(take, 'p');
+    const end = ev(2, { type: 'run_end', ok: true });
+    if (i % 2) s.restore(path);
+    s.run = reduceAll([ev(0, { type: 'run_start', stages: ['render'] }), ev(1, { type: 'done', stage: 'render', cache: i % 3 ? 'miss' : 'hit', secs: i }), end] as never);
+    s['endOf'](end as never);
+    s.restore(path);
+    expect(s.placeOf('caption:a')).toBe('in');
+    expect(new Session(take, 'p', path).placeOf('caption:a')).toBe('in');
+  }
+});
+
+it('keeps each confirmed change through later pickups, refusals and the end of the same live run', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { reduceAll } = await import('../../src/lib/runModel');
+  const s = new Session('live', 'p', 'folder/live');
+  const end = ev(2, { type: 'run_end', ok: true, t: s.openedAt + 1 });
+  const events = [ev(0, { type: 'run_start', stages: ['render'] })];
+  s.run = reduceAll(events as never);
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const id = 'caption:' + i;
+    ids.push(id);
+    s.apply({ stage: 'making', ids: [id], count: 1, before: 'previous', ticket: id });
+    await s.written({ applied: [{ id, action: 'change' }], changes: [], conflicts: [], edits_changed: true, next: null, warnings: [] }, id);
+    expect(s.applying?.ids).toEqual(ids);
+  }
+  await s['pickedUp']({ kind: 'review', state: 'refused', id: 'other', say: '', why: 'Changed elsewhere', result: null });
+  expect(s.applying?.count).toBe(ids.length);
+  s.run = reduceAll([...events, ev(1, { type: 'done', stage: 'render', cache: 'miss', secs: 1 }), end] as never);
+  s['endOf'](end as never);
+  expect(s.newVideo?.changes).toBe(ids.length);
+  s.apply({ stage: 'failed', ids, count: ids.length, before: 'previous' });
+  for (const id of ids) expect(s.placeOf(id)).toBe('in');
+});
+
+it('a refusal belongs to just the request it answers, even after reopening', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const s = new Session('answers', 'p', 'folder/answers');
+  for (const id of ['a', 'b']) s.apply({ stage: 'making', ids: [id], rejects: [id], count: 1, before: 'previous', ticket: id });
+  const next = new Session('answers', 'p', 'folder/answers');
+  await next['pickedUp']({ id: 'b', kind: 'review', state: 'refused', say: '', why: 'Changed elsewhere', result: null });
+  expect(next.placeOf('a')).toBe('next');
+  expect(next.placeOf('b')).toBeNull();
+  expect(next.settledNow.has('b')).toBe(false);
+});
+
+it('ignores a preview that predates the confirmed edit', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { app } = await import('../../src/lib/app.svelte');
+  const s = new Session('late', 'p');
+  const preview = vi.spyOn(app.client, 'previewFeedback').mockResolvedValue({ already: [] } as never);
+  const pending = s.preview();
+  s.took([{ id: 'cut:a', action: 'reject' }]);
+  await pending;
+  expect(s.settledNow.has('cut:a')).toBe(true);
+  preview.mockRestore();
+});
+
+it('recognises a live confirmation on the first load after the render finished', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { app } = await import('../../src/lib/app.svelte');
+  const { reduceAll } = await import('../../src/lib/runModel');
+  const open = () => new Session('confirm', 'p', 'folder/confirm');
+  open().apply({ stage: 'making', ids: ['a'], count: 1, before: 'previous', ticket: 'ticket' });
+  const s = open();
+  const end = ev(2, { type: 'run_end', ok: true, t: s.openedAt + 1 });
+  s.run = reduceAll([ev(0, { type: 'run_start', stages: ['render'] }), ev(1, { type: 'done', stage: 'render', cache: 'miss' }), end] as never);
+  s['endOf'](end as never);
+  const result = { applied: [{ id: 'a', action: 'change' }], changes: [], conflicts: [] };
+  const live = vi.spyOn(app.client, 'planned').mockResolvedValue({ state: 'none', waiting: [{ kind: 'review', id: 'ticket', say: '', state: 'applied', result, why: null }] });
+  await s.live.refresh();
+  expect(s.placeOf('a')).toBe('in');
+  expect(s.newVideo?.changes).toBe(1);
+  live.mockRestore();
+});
+
+it('a late confirmation cannot remove a newer correction to the same caption', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const s = new Session('same', 'p', 'folder/same');
+  const id = 'caption:1234567';
+  for (const text of ['First', 'Second']) {
+    s.sent = s.changes = [{ id, label: text, fb: { text } }];
+    s.apply({ stage: 'making', ids: [id], count: 1, before: 'previous', ticket: text });
+  }
+  vi.spyOn(s, 'saveFeedback').mockResolvedValue(true);
+  await s.written({ applied: [{ id, action: 'change' }], changes: [], conflicts: [], edits_changed: true, next: null, warnings: [] }, 'First');
+  expect(s.changes[0]?.fb?.text).toBe('Second');
+  s.saver.close();
+});

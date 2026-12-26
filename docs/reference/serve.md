@@ -76,13 +76,17 @@ and `contract`. The HTTP status follows the error kind:
 | 400 | `usage`, `profile_invalid` |
 | 401 / 421 / 403 | no or wrong token / foreign Host / foreign Origin |
 | 404 | not there yet (the `fix` names the command that makes it), or outside the root |
-| 409 | `locked` (a run holds the folder), `gate_failed`, `needs_answer` (a person has to look first) |
+| 409 | `locked` (a run holds the folder or the project folder changed), `gate_failed`, `needs_answer` (a person has to look first) |
 | 501 | not in this build: pause on Windows |
 | 503 | `missing_tool` (ffmpeg, or no `xdg-open` for the open-folder endpoint) |
 | 415 | a POST without `Content-Type: application/json` |
 | 411 / 413 / 429 / 507 | an upload without `Content-Length` / over the upload limit / while 2 others run / that would leave under 1 GiB free |
 
 ## Endpoints in short
+
+On requests for a take, clients can send its percent-encoded `path` from `GET /api/takes` in
+`X-Rushes-Project`. If the folder differs, the server returns 409 and writes nothing.
+For an unfinished run, the project list includes `signoff` when the run recorded that setting.
 
 | Endpoint | Mirrors |
 |---|---|

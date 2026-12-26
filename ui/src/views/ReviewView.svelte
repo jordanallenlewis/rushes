@@ -8,7 +8,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
   import { changes as changesOf } from '../lib/runLine';
   import { commands } from '../lib/commands.svelte';
@@ -95,9 +95,11 @@
     return () => (dead = true);
   });
   async function keepStages(run: RunRequest) {
+    const request = s.runRequest();
+    if (!request) return;
     keeping = true;
     try {
-      await app.client.run(s.take, { ...run, profile: s.profile });
+      await s.start({ ...run, ...request });
       app.toast('ok', `Re-running ${(run.only ?? []).join(' and ')} and keeping their pictures for Before / after`);
       await s.refreshRun();
     } catch (e) {
@@ -530,34 +532,29 @@
   );
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
-    if (!app.caps.feedback || !pending || saving || app.away || readOnly) return;
+    if (!app.caps.feedback || !pending || saving || !s.canSend || readOnly) return;
     if (activeId && !app.caps.live_edit) return void (s.afterRun = true); // the run reads the same files: it follows
     saving = true;
     const before = s.run.run;
     const ids = s.waitingIds();
-    const sending = { stage: 'sending' as const, count: pending, ids, before };
-    const had = s.applying;
-    s.apply(sending);
+    s.sending = pending;
     try {
       s.sent = s.changes;
       const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
-      const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
+      await autonomy.ready(app.client);
+      const request = s.runRequest();
+      if (!request || !s.canSend) return;
+      const r = await s.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (!r) return;
       const accepted = s.confirmed(ids, r);
-      const making = { ...sending, ...accepted, stage: 'making' as const };
+      const making = { before, ...accepted, stage: 'making' as const };
       if (during && r.waiting !== undefined) {
         // the run picks it up; the picture shows it already
         if (r.waiting) {
           sent = as;
-          if (had?.stage === 'making' && activeId) {
-            making.ids = [...new Set([...had.ids, ...accepted.ids])];
-            making.count = making.ids.length;
-            making.rejects = [...(had.rejects ?? []), ...accepted.rejects];
-            making.before = had.before;
-          }
-          s.apply(making);
+          s.apply({ ...making, ticket: r.waiting.id });
         }
         else await s.written(r);
         const why = notApplied(r);
@@ -573,17 +570,14 @@
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r.edits_changed) {
-        await autonomy.ready(app.client);
-        // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
-        s.apply(making);
-        try { await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff)); } catch (e) { s.apply({ ...making, stage: 'failed' }); throw e; }
+        await s.start(request, making);
       } else if (!refused) app.toast('ok', 'The edit has this already, so nothing is made again.');
       await s.refreshRun();
       void s.edits.refresh();
     } catch (e) {
       app.error(e, s.applying?.stage === 'failed' ? 'Your change is saved. The video was not made' : 'Your change is saved but not applied');
     } finally {
-      if (s.applying?.stage === 'sending') s.apply(had?.stage === 'making' ? had : null);
+      s.sending = 0;
       saving = false;
     }
   }
@@ -591,7 +585,7 @@
   const afterRun = $derived(s.afterRun);
   $effect(() => { if (afterRun && s.promiseDue && !saving) untrack(() => { s.afterRun = false; if (pending) void apply(); }); });
   const readOnly = $derived(!!s.profileMissing);
-  const applyLabel = $derived(saving ? `Applying ${changesOf(s.applying?.count ?? pending)}` : !pending ? 'Apply' : waits ? 'Sent to the run' : activeId ? (afterRun ? `${pending} after this run` : `Apply ${pending} more`) : `Apply ${changesOf(pending)}`);
+  const applyLabel = $derived(saving ? `Applying ${changesOf(s.sending)}` : !pending ? 'Apply' : waits ? 'Sent to the run' : activeId ? (afterRun ? `${pending} after this run` : `Apply ${pending} more`) : `Apply ${changesOf(pending)}`);
   const applyOff = $derived(saving || !pending || waits || afterRun || readOnly || app.away);
   // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
   // sentences it keeps or leaves out. A drag that would change nothing is refused here, with the reason.

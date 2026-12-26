@@ -5,11 +5,11 @@
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { deviceSet, stageDevices } from '../lib/stageDevices.svelte';
-  import { Session } from '../lib/session.svelte';
+  import { Session, type Applying } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy } from '../lib/autonomy.svelte';
   import { runTime, interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize, type RemedyAction } from '../lib/runState';
@@ -190,6 +190,7 @@
   // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
   const heard = $derived(s.heard && ((!!run.run && (run.ended || s.runKnown)) || s.conn === 'norun' || (!!s.status && !Object.keys(s.status.stages ?? {}).length) || s.refused));
   const standing = $derived(row?.running ? undefined : row); // a list from while it ran says nothing of how it ended
+  s.standing = () => standing;
   // only a list from after this run started can say that what it waited for is over
   const holdOver = $derived(!!row && !row.running && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
@@ -211,8 +212,9 @@
 
   // A direct link mounts the take before the server has reported its capabilities.
   $effect(() => {
-    if (runs.path) untrack(() => s.restore(runs.path));
-    if (s.project && app.caps.feedback) untrack(() => void s.loadFeedback());
+    const path = runs.path;
+    if (runs.checked === app.back) untrack(() => s.restore(path));
+    if (s.project && s.canSend && app.caps.feedback) untrack(() => void s.loadFeedback());
   });
   onMount(() => {
     s.open(); runs.open(); mounted = now;
@@ -240,49 +242,43 @@
   // a part that would make the next edit better, while none is going
   $effect(() => { if (s.status && !s.active && !readOnly && !s.loadError) void forTheNextEdit(run.notices.flatMap((n) => n.models ?? [])); });
 
-  const noSignoff = () => app.toast('info', 'Rushes could not check the remaining sign-offs, so the run did not start.');
   /** `stay`: asked for in the one line, which says on every page how it goes. */
-  async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean; stay?: boolean; signed?: boolean }) {
-    if (app.away) return;
-    const continuing = opts?.signed || !!summary.needsYou?.group || run.waitsFor?.waits_for === 'signoff' || standing?.waits_for === 'signoff' || standing?.ready === 'signoff';
-    if (continuing && !app.caps.signoff) return noSignoff();
+  async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean; stay?: boolean; applied?: Applying }) {
+    if (!s.canSend) return;
     busy = asked = true;
     try {
       await Promise.all([autonomy.ready(app.client), stageDevices.ready]);
-      startedMode = continuing ? 'hands-on' : autonomy.level;
+      const request = s.runRequest(opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval);
+      if (!request || !s.canSend) return;
+      startedMode = request.signoff ? 'hands-on' : autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
-      await app.client.run(take, { ...runRequestFor(profile, startedMode, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
+      await s.start({ ...request, ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) }, opts?.applied);
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); if (!opts?.stay) app.go({ view: 'run' });
-      if (s.applying?.stage === 'failed') s.apply({ ...s.applying, stage: 'making' }); // these changes are in this one
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = asked = false; }
   }
-  // Rushes was stopped before the run that was to make them said anything: nothing will make them by itself.
-  const vanished = $derived(s.applying?.stage === 'making' && s.runKnown && !s.active && !app.away && s.conn !== 'retrying' && (s.run.run === s.applying.before || summary.kind === 'stopped'));
   $effect(() => {
-    if (!vanished) return;
-    const timer = setTimeout(() => { if (s.applying) s.apply({ ...s.applying, stage: 'failed' }); }, 10_000); // a run that was just asked for may take a moment
-    return () => clearTimeout(timer);
+    if (!onReview && s.canSend && s.awaitingPickup) return whileVisible(() => void s.live.refresh(), 1500);
   });
   // Changes promised to a run that could not take them (an older server), while Review is not open: made when it is over.
   $effect(() => {
     if (!s.afterRun || !s.promiseDue || onReview || app.away) return;
     untrack(() => {
       s.afterRun = false;
-      if (!s.toApply) return; // taken back meanwhile
+      if (!s.toApply || !s.runRequest()) return; // taken back meanwhile
       const ids = s.waitingIds(), before = s.run.run;
       s.sent = s.changes;
       void (async () => {
         try {
           if (s.fb.dirty && !(await s.saveFeedback())) return;
-          const r = await app.client.applyFeedback(take, profile);
+          if (!s.canSend) return;
+          const r = await s.client.applyFeedback(take, profile);
           if (!r) return;
           const accepted = s.confirmed(ids, r);
           if (accepted.count < ids.length) app.toast('info', 'Some changes could not be applied and are still waiting for review.');
           await s.written(r);
           if (!r.edits_changed) return;
-          s.apply({ ...accepted, before, stage: 'failed' }); // until it has started
-          await startRun({ stay: true });
+          await startRun({ stay: true, applied: { ...accepted, before, stage: 'making' } });
         } catch (error) { app.error(error, 'Your change is saved but not applied'); }
       })();
     });
@@ -356,7 +352,7 @@
     return taskTime(worked(s.active, tasks.now), pace?.text ?? '');
   });
   /** Nothing that needs the server can be done while it is gone. */
-  const off = $derived(busy || app.away);
+  const off = $derived(busy || !s.canSend);
   const versions = $derived(s.status?.versions ?? []);
   const line = $derived(lineOf({
     lostFor: app.lost === 'away' ? app.lostFor : null, refuses: app.known && (app.lost === 'link' || app.lost === 'error') ? app.lost : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
@@ -413,10 +409,10 @@
     finally { busy = false; }
   }
   async function approveBoard(seen: string) {
-    if (off || s.active) return;
+    if (off || s.active || !s.runRequest()) return;
     busy = true;
     try {
-      const result = await app.client.storyboardApprove(take, profile, seen);
+      const result = await s.client.storyboardApprove(take, profile, seen);
       if (!result.approved) return app.toast('info', 'The storyboard was not approved, so the run did not start.');
       await startRun({ stay: true });
     } catch (error) { app.error(error, 'Could not approve the storyboard'); }
@@ -425,11 +421,11 @@
   async function signOff() {
     const group = summary.needsYou?.group;
     if (!group || off) return;
-    if (!app.caps.signoff) return noSignoff();
+    if (!s.runRequest()) return;
     busy = true;
     try {
-      s.signoff = await app.client.sign(take, profile, group, '');
-      await startRun({ stay: true, signed: true });
+      s.signoff = await s.client.sign(take, profile, group, '');
+      await startRun({ stay: true });
     } catch (error) { app.error(error, `Could not sign off the ${group}`); }
     finally { busy = false; }
   }
@@ -438,7 +434,7 @@
   $effect(() => {
     void s.changes; void s.fb; void s.edits.view; void s.settledNow;
     untrack(() => { s.remakes = null; }); // what it said was about fewer changes
-    if (!app.caps.edits || !s.toApply || s.active || s.applying?.stage === 'sending') return void (s.remakes = null);
+    if (!app.caps.edits || !s.toApply || s.active || s.sending) return void (s.remakes = null);
     const timer = setTimeout(() => void untrack(() => s.preview()).catch(() => undefined), 600);
     return () => clearTimeout(timer);
   });
@@ -516,6 +512,8 @@
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
+    {:else if s.wrongFolder}
+      <p>Open the original project folder to continue.</p>
     {:else if !s.project && !onOutputs && !onRun}
       <p>{runs.loaded ? 'Rushes could not identify the project folder, so it left your drafts alone.' : 'Loading the project…'}</p>
     {:else if onBoard}<StoryboardView plain={lineAsks} {s} {take} {profile} {readOnly} finished={row?.status === 'done' && row.master && !row.draft && !s.active ? runTime(row) : null} title={called.untitled ? '' : called.name} onbuild={() => startRun()} />
@@ -526,7 +524,7 @@
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-    <div class="agent-panel">{#if s.project}<AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} />{/if}</div>
+    <div class="agent-panel">{#if s.project && !s.wrongFolder}<AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} />{/if}</div>
   {/snippet}
   {#snippet past()}<EditHistory {s} {readOnly} onupdate={() => { pastSheet?.close(); void startRun(); }} onclose={shell.phone ? () => pastSheet?.close() : undefined} />{/snippet}
   {#if shell.phone}

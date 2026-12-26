@@ -105,3 +105,20 @@ def test_an_older_choice_never_wins(root, monkeypatch):
     assert send(1, {"service": "local"}, page="another").status_code == 200  # another page has its own count
     assert c.post("/api/ai/choose", json={"service": "none"}, headers=AUTH).status_code == 200  # a page of before
     assert made == ["first", "none", "local", "none"]
+
+
+def test_a_request_for_another_folder_never_writes_here(root):
+    from urllib.parse import quote
+
+    c = make_client(root)
+    url = "/api/takes/take1"
+    note = EMPTY | {"notes": [{"t": 1, "text": "Private"}]}
+    for folder in ("old", "My work", "100%", "été"):
+        headers = AUTH | {"X-Rushes-Project": quote(str(root / folder / "take1"))}
+        for endpoint in ("feedback", "feedback/apply", "feedback/parse", "thread"):
+            response = c.post(f"{url}/{endpoint}?rev=none", json=note, headers=headers)
+            assert response.status_code == 409
+            assert "folder" in response.json()["error"]["message"]
+    assert not (root / "take1" / "feedback.json").exists()
+    headers = AUTH | {"X-Rushes-Project": quote(str(root / "take1"))}
+    assert c.post(f"{url}/feedback?rev=none", json=note, headers=headers).status_code == 200

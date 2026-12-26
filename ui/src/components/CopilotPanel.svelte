@@ -6,7 +6,8 @@
   import { fmtTime } from '../lib/runModel';
   import type { CopilotItem, CopilotReport } from '../lib/types';
 
-  let { take, profile, seek, list = [], hasCopilot = $bindable(false), readOnly = false }: {
+  let { take, profile, seek, client = app.client, list = [], hasCopilot = $bindable(false), readOnly = false }: {
+    client?: typeof app.client;
     take: string; profile: string; seek: (time: number) => void; list?: Decision[]; hasCopilot?: boolean; readOnly?: boolean;
   } = $props();
   let report = $state<CopilotReport>();
@@ -24,7 +25,7 @@
 
   onMount(async () => {
     try {
-      const qa = await app.client.qa(take, profile);
+      const qa = await client.qa(take, profile);
       const data = qa.copilot as CopilotReport | undefined;
       hasCopilot = !!data;
       if (!data) return;
@@ -47,7 +48,7 @@
     message = '';
     try {
       const action = item.active ? 'undo' : 'apply';
-      const result = await app.client.applyFeedback(take, profile, { copilot: item.decision, action });
+      const result = await client.applyFeedback(take, profile, { copilot: item.decision, action });
       if (!result.edits_changed) {
         message = result.conflicts[0]?.message ?? result.for_agent?.unmapped?.[0]?.reason ?? 'No change. Check the current edit and saved feedback.';
         return;

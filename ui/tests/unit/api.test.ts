@@ -57,3 +57,14 @@ describe('autonomy dial', () => {
     expect(runRequestFor('p', 'hands-on', false)).toEqual({ profile: 'p' }); // serve without capabilities.signoff
   });
 });
+
+it('binds feedback and messages to the folder the page opened', async () => {
+  const r = recorder();
+  const client = new Client({ base: location.href, fetch: r.fetch });
+  const folder = 'Family 100%/été';
+  const project = client.forFolder(folder);
+  await project.saveFeedback('été', 'talk', {}, 'none', true);
+  await project.say('été', { profile: 'talk', text: 'Why?' });
+  await client.takes();
+  expect(r.calls.map(c => new Headers(c.init.headers).get('X-Rushes-Project'))).toEqual([encodeURIComponent(folder), encodeURIComponent(folder), null]);
+});

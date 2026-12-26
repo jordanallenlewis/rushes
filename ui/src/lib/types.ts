@@ -258,6 +258,8 @@ export interface TakeRun {
   title?: string | null;
   /** A storyboard was made (#849). */
   storyboard?: boolean;
+  /** The sign-off setting the last run used, including a one-run override. */
+  signoff?: boolean;
   /** With status `waiting`: what a person has to look at first. */
   waits_for?: 'storyboard' | 'signoff';
   /** What the last run stopped for and a person has approved or signed since: the video can be made. */

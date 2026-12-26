@@ -123,13 +123,15 @@ the browser always reads current private data from `rushes serve`.
 
 There is no Save button. What you keep, reject, move or write is saved a moment after your last action, and the line
 under the toolbar says **Saving…**, **Saved** or **Not saved. Trying again…**. Until it is saved it is kept in your
-browser, even when you close the tab. Unsent notes and messages stay with that project folder in this browser.
-A message keeps the time, decision or storyboard part you picked.
+browser, even when you close the tab. After reconnecting, the studio checks the project folder before sending
+unsaved choices or queued messages. A message keeps the time, decision or storyboard part you picked.
+If two votes disagree, **Bring them back** restores your choices and keeps later votes and notes.
+If the same vote changed again, the studio leaves it alone and tells you why.
 
 The same line says on every page of a project what is happening and offers the one thing to do about it: how far the
 video is, **Pause** and **Resume**, a question that waits for you, why something failed, or that the new video is ready.
 When the storyboard needs approval, **Review and approve** shows the parts in order without leaving the page.
-Continuing a run that paused for sign-off keeps the remaining sign-offs, even in another browser.
+The run keeps its remaining sign-offs even if you approve the storyboard or press **Apply** in another browser.
 When Rushes itself stops answering, it says so there. Buttons that need Rushes rest until it is back.
 
 ## Play and change the edit before it is made

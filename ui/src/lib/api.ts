@@ -166,6 +166,13 @@ export class Client {
     this.f = opts.fetch ?? ((...a) => fetch(...a));
   }
 
+  private folder?: string;
+  forFolder(path: string): Client {
+    const client: Client = Object.create(this);
+    client.folder = encodeURIComponent(path);
+    return client;
+  }
+
   /** A same-origin URL for a relative path (no leading slash), with query parameters. */
   url(path: string, query: Record<string, string | number | undefined | null> = {}, withToken = false): string {
     const u = new URL(path, this.base);
@@ -178,6 +185,7 @@ export class Client {
 
   async request<T>(method: string, path: string, query: Record<string, string | number | undefined> = {}, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
+    if (this.folder) headers['X-Rushes-Project'] = this.folder;
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     // serve refuses a POST without a JSON content type (415), so every POST carries a JSON body.
     if (method === 'POST' && body === undefined) body = {};
@@ -269,8 +277,8 @@ export class Client {
   run(take: string, req: RunRequest): Promise<Run> {
     return this.post<Run>(`api/takes/${enc(take)}/run`, req);
   }
-  rerun(take: string, profile: string, stage: string): Promise<Run> {
-    return this.post<Run>(`api/takes/${enc(take)}/rerun`, { profile, stage });
+  rerun(take: string, profile: string, stage: string, request?: RunRequest): Promise<Run> {
+    return this.post<Run>(`api/takes/${enc(take)}/rerun`, { ...request, profile, stage });
   }
   /** Which version runs and what was last heard about newer ones. Asks nobody. */
   going(): Promise<Going> { return this.get<Going>('api/going'); }

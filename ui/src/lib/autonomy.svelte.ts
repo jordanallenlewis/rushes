@@ -9,7 +9,10 @@
 // Per-gate overrides (sign a group automatically) are kept here for the R4/R6 auto-sign endpoint; until it exists
 // they are shown as coming soon.
 import { readPref, writePref } from './prefs';
-import type { CopilotLevel, RunRequest } from './types';
+import { app } from './app.svelte';
+import { waitsForBoard, waitsForSignoff } from './runState';
+import type { RunView } from './runModel';
+import type { CopilotLevel, RunRequest, TakeRun } from './types';
 
 export type Autonomy = 'hands-off' | 'guided' | 'hands-on';
 
@@ -78,4 +81,21 @@ export function runRequestFor(profile: string, level: Autonomy = autonomy.level,
   if (level === 'hands-off') return { ...request, no_signoff: true };
   if (level === 'hands-on' && canSignoff) return { ...request, signoff: true };
   return request;
+}
+
+/** A held build keeps its own sign-offs. Older servers report the hold without the run's settings. */
+export function projectRun(profile: string, row: TakeRun | undefined, options: {
+  run?: RunView; held?: boolean; copilot?: CopilotLevel; board?: boolean;
+}): RunRequest | null {
+  const { run, held, copilot, board } = options;
+  const error = run?.failed ? run.stages[run.failed]?.error : null;
+  const gates = [run?.waitsFor?.waits_for, row?.waits_for, row?.ready];
+  const sign = held || gates.includes('signoff') || [run?.endError, error].some(waitsForSignoff);
+  const storyboard = gates.includes('storyboard') || [run?.endError, error].some(waitsForBoard);
+  const required = sign || (storyboard && row?.signoff !== false) || (row?.status !== 'done' && row?.signoff);
+  if (required && !app.caps.signoff) {
+    app.toast('info', 'Rushes could not check the remaining sign-offs, so the run did not start.');
+    return null;
+  }
+  return runRequestFor(profile, required ? 'hands-on' : autonomy.of(profile), app.caps.signoff, copilot, board);
 }

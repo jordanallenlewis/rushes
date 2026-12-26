@@ -567,3 +567,18 @@ it('says what is true of a run that waited: approve, sign, or that the video can
   expect(screen.getByTestId('agent-now')).toHaveTextContent('All signed');
   expect(screen.getByTestId('agent-now')).not.toHaveTextContent(/Approve|Sign off/);
 });
+
+it('holds a queued message until the original folder answers again', async () => {
+  const s = new Session('take', 'profile', 'first/take');
+  s.runKnown = true;
+  app.lost = 'away';
+  render(AgentPanel, { s, summary: { kind: 'done' } as RunSummary });
+  await send('Where do I say my name?');
+  app.back++;
+  app.lost = false;
+  s.restore('second/take');
+  await new Promise(resolve => setTimeout(resolve, 180));
+  expect(app.client.say).not.toHaveBeenCalled();
+  s.restore('first/take');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledOnce());
+});

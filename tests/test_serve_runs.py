@@ -714,3 +714,15 @@ def test_a_first_run_and_a_damaged_state_expect_nothing(tmp_path):
     for text in ("{", "[]", '{"stages": []}', '{"stages": {"cut": "x"}}', '{"stages": {"cut": {"status": "done", "secs": NaN}}}'):
         (tmp_path / "state.json").write_text(text)
         assert step_seconds(tmp_path) == {}
+
+
+@pytest.mark.parametrize("signoff", [True, False])
+def test_the_project_list_keeps_the_runs_signoff_choice_at_the_storyboard(root, signoff):
+    run = root / "take1" / "_rushes" / "talking-head"
+    run.mkdir(parents=True)
+    board = {"status": "held", "error": "The storyboard is waiting for your approval."}
+    state = {"stages": {"plan": board}, "profile_values": {"review.signoff": signoff}}
+    (run / "state.json").write_text(json.dumps(state))
+    row = make_client(root).get("/api/takes", headers=AUTH).json()["data"][0]["runs"][0]
+    assert row["waits_for"] == "storyboard"
+    assert row["signoff"] is signoff

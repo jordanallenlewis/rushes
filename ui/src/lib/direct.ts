@@ -15,12 +15,13 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
   const clean = text.trim();
   if (!clean) return false;
   const say = (tone: 'ok' | 'info', message: string) => { if (!quiet) app.toast(tone, message); return message; };
+  if (!s.canSend) return say('info', 'Rushes could not check the project folder, so it did not send your message.');
   if (!app.caps.feedback || s.fbAvailable === false) {
     asNote(s, clean);
     return say('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
   }
   try {
-    const a = await app.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
+    const a = await s.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
     if (a.understood && a.changes.length) {
       const got = fromDirection(a);
       const ids = new Set(got.map((c) => c.id));

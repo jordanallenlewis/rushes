@@ -5,7 +5,7 @@
   import { ApiError } from '../lib/api';
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { autonomy } from '../lib/autonomy.svelte';
+  import { autonomy, projectRun } from '../lib/autonomy.svelte';
   import { commands } from '../lib/commands.svelte';
   import { readPref, writePref } from '../lib/prefs';
   import type { Take, TrashEntry } from '../lib/types';
@@ -123,7 +123,17 @@
   function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }
 
   const hasSample = $derived(!!takes?.some((t) => t.take === 'sample-take'));
-  async function start(take: string, profile: string) { starting = take; try { await autonomy.ready(app.client); await app.client.run(take, { profile, ...(app.caps.storyboard_approval ? { storyboard: autonomy.of(profile) === 'hands-off' ? 'auto' : 'ask' } : {}) }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
+  async function start(take: string, profile: string, row?: RunRow) {
+    starting = take;
+    try {
+      await autonomy.ready(app.client);
+      const request = projectRun(profile, row, { board: app.caps.storyboard_approval });
+      if (!request) return;
+      await app.client.run(take, request);
+      app.go({ view: 'run', take, profile });
+    } catch (e) { app.error(e, `Could not start ${take}`); }
+    finally { starting = null; }
+  }
   const needsNew = (state: ProjectState) => (state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take;
   function act(r: Row) {
     const { t, state, profile } = r;
@@ -133,7 +143,7 @@
     if (state.action.id === 'watch' || state.action.id === 'checks') return app.go({ view: 'run', take: t.take, profile });
     // a finished project opens where its video plays and can be changed; the files are one tab further
     if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
-    return void start(t.take, profile);
+    return void start(t.take, profile, r.run);
   }
   async function tryExample() { trying = true; try { const r = await app.client.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
   function metaText(r: Row): string {
