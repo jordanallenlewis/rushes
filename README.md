@@ -33,7 +33,7 @@ No account, no AI plan needed.</p>
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="docs/README.md">Docs</a> ·
+  <a href="https://jordanallenlewis.github.io/rushes/">Docs</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
   <a href="https://rushes.cloud">Website</a>
