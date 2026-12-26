@@ -611,7 +611,7 @@
   ],
   "stages/graphics.py::_credit": [
    {
-    "message": "graphics: credit not shown: the credit line is 2100 px wide at 40 px, wider than the title-safe width; shorten graphics.credit.text",
+    "message": "graphics: credit not shown: The credit does not fit inside the title-safe width and height.",
     "say": "I left out the credit line, because it is too long for the screen."
    }
   ],

@@ -318,6 +318,32 @@ def test_only_the_chosen_pixels_show_throughout_the_move(tmp_path, out, band):
         assert green.getextrema() == (0, 255)
 
 
+def test_the_whole_selection_fits_during_the_move(tmp_path):
+    doc = P.own(tmp_path, _screenshot((1920, 1080)))
+    out = (640, 360)
+    for area in ([560, 140, 800, 800], [0, 0, 800, 600], [1320, 280, 600, 800], [10.2, 33.6, 1000, 800]):
+        shot = P.take_shot(tmp_path, doc["id"], out, area=area)
+        x, y, w, h = shot["area"]
+        assert shot["sharp"]
+        for band in (None, BAND, (0.1, 0.02, 0.8, 0.15)):
+            how = P.plan(shot, 60, 30, out, band)
+            vx, vy, vw, vh = how["page"]["view"]
+            top, bottom = P.F.usable_rows(band)
+            for scale, cx, cy in zip(*P.sample(P.F.segments(how["focus"]["moves"]), 60)):
+                left = vx + (cx - 0.5 / scale) * vw
+                right = left + vw / scale
+                above = vy + (cy + (top - 0.5) / scale) * vh
+                below = above + (bottom - top) * vh / scale
+                assert left - 1e-8 <= x and x + w <= right + 1e-8
+                assert above - 1e-8 <= y and y + h <= below + 1e-8
+
+
+def test_a_page_needs_at_least_one_row_clear_of_the_captions():
+    shot = {"width": 800, "height": 600, "area": [0, 0, 800, 600]}
+    with pytest.raises(P.PageError, match="The captions leave no room for the page."):
+        P.plan(shot, 60, 30, (640, 360), (0, 0, 1, 1))
+
+
 def test_a_selection_without_a_whole_pixel_changes_nothing(tmp_path):
     doc = P.own(tmp_path, _screenshot())
     for area in ([10.1, 50, 0.8, 400], [2500, 10, 500, 500]):

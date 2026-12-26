@@ -94,6 +94,8 @@ def test_less_than_the_minimum_at_the_end_still_skips_the_logo(show):
     [
         ("base", (), {"graphics.credit": {"text": "Images by Ocean Studio", "place": "top", "when": "always"}}),
         ("short-vertical", ([0.35, 0.15, 0.30, 0.21],), {}),
+        ("short-vertical", (), {}),
+        ("short-vertical", (), {"graphics.credit": {"text": "Images by Ocean Studio", "place": "top", "when": "always"}}),
         ("base", (), {"qa.overlay_margin": 0.13}),
     ],
 )
@@ -102,6 +104,8 @@ def test_the_logo_passes_the_overlay_checks(show, extends, faces, keys):
 
     ctx, doc = show(NAMES, said="Today I use Harbour Paint".split(), step=0.4, extends=extends, faces=faces, **keys)
     assert [r["name"] for r in doc["logos"]["shown"]] == ["Harbour Paint"]
+    if extends == "short-vertical":
+        assert doc["logos"]["shown"][0]["box"]["y"] * 1920 >= 150
     if "graphics.credit" in keys:
         assert doc["credit"]["shown"]
     gates, info = overlay_gates(

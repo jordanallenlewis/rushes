@@ -60,6 +60,7 @@ interval credited footage is on screen, drawn whether or not any card is; qa's `
 them.
 
 Invariants:
+- Keep credits inside the safe edges. Test: tests/test_credit.py::test_the_credit_fits_inside_the_platform_edges
 - Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
 - Warn with an install command when an old Node version prevents rendering. Test: tests/test_graphics.py::test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence
@@ -1210,6 +1211,15 @@ def _logo_home(ctx: Ctx) -> Path:
     return LG.folder(str(ctx.p("graphics.logo_dir", "") or ""), ctx.profile.path.parent)
 
 
+def _safe_edges(zone: tuple, W: int, H: int) -> tuple[float, float, float, float]:
+    """Keep both title and platform margins, rounded inward to even pixels."""
+    left = math.ceil(max(MARGIN_X, zone[0]) * W / 2) * 2 / W
+    top = math.ceil(max(MARGIN_Y, zone[1]) * H / 2) * 2 / H
+    right = math.floor(min(1 - MARGIN_X, zone[2]) * W / 2) * 2 / W
+    bottom = math.floor(min(1 - MARGIN_Y, zone[3]) * H / 2) * 2 / H
+    return left, top, right, bottom
+
+
 def _logos(ctx: Ctx) -> dict:
     """The logos of ``graphics.logos`` (`rushes.logos`), each once at the first mention that has room for it: beside the
     speaker, clear of the face, the captions, the other overlays and the text of the B-roll."""
@@ -1229,10 +1239,7 @@ def _logos(ctx: Ctx) -> dict:
     registered = overlays.floating(overlays.load(ctx, owners={"graphics"}))
     zone, boxes = overlay_layout(registered, W, H, float(ctx.p("qa.overlay_margin", 0.02)), list(ctx.profile.platforms.values()))
     taken = [(o["out0"], o["out1"], box) for o, box in boxes if o["kind"] != LG.KIND]
-    left = math.ceil(max(MARGIN_X, zone[0]) * W / 2) * 2 / W
-    top = math.ceil(max(MARGIN_Y, zone[1]) * H / 2) * 2 / H
-    right = math.floor(min(1 - MARGIN_X, zone[2]) * W / 2) * 2 / W
-    bottom = math.floor(min(1 - MARGIN_Y, zone[3]) * H / 2) * 2 / H
+    left, top, right, bottom = _safe_edges(zone, W, H)
     shown: list[dict] = []
     skipped: list[dict] = []
 
@@ -1315,6 +1322,7 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
     (`caption_band.clear_of`) and of the boxes of other overlays shown meanwhile (it takes the left side, else that
     interval is skipped with the reason, and qa's ``credit_shown`` gate fails). None without a credit text."""
     from .broll import load_spans  # noqa: PLC0415
+    from .qa import safe_zone  # noqa: PLC0415
 
     cfg = CR.config(ctx.p("graphics.credit", {}))
     if not cfg["text"]:
@@ -1335,8 +1343,10 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
         log(f"graphics: credit: {rec['reason']}")
         return rec
     w, h = CR.measure(cfg["text"], px)
-    if w > W * (1 - 2 * MARGIN_X) or h > H * MARGIN_Y * 2:
-        why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
+    zone = safe_zone(W, H, float(ctx.p("qa.overlay_margin", 0.02)), list(ctx.profile.platforms.values()))
+    left, top, right, bottom = _safe_edges(zone, W, H)
+    if w > round(W * (right - left)) or h > min(H * MARGIN_Y * 2, round(H * (bottom - top))):
+        why = "The credit does not fit inside the title-safe width and height."
         rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
         log(f"WARNING: graphics: {why}")
         ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text", video_t=plan[0][0])
@@ -1351,8 +1361,10 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
         ]
         box = None
         for side in ("right", "left"):
-            box0 = _anchor_box(f"{vert}-{side}", w / W, h / H)
-            moved_box, how = clear_of(box0, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+            x = right - w / W if side == "right" else left
+            y = top if vert == "top" else bottom - h / H
+            box0 = (x, y, w / W, h / H)
+            moved_box, how = clear_of(box0, band, top=top, left=left, right=right)
             if moved_box is not None and not any(_overlaps(moved_box, o) for o in others):
                 if how:
                     moved(ctx, f"credit line {i} ({vert}-{side})", how, box0, moved_box, band)

@@ -84,6 +84,34 @@ def test_the_credit_shows_over_credited_footage_clear_of_the_caption_band(ctx_fa
     assert _gate(ctx).gates["credit_shown"] is True
 
 
+@pytest.mark.parametrize("place", ["top", "bottom"])
+@pytest.mark.parametrize("size", [(1080, 1920), (720, 1280), (540, 960), (360, 640), (900, 1600)])
+@pytest.mark.parametrize("margin", [0.02, 0.13])
+def test_the_credit_fits_inside_the_platform_edges(ctx_factory, place, size, margin):
+    from rushes import profiles
+    from rushes.stages.qa import overlay_gates
+
+    w, h = size
+    cfg = {"text": "Images by Ocean Studio", "place": place, "when": "always"}
+    keys = {"render.width": w, "render.height": h, "graphics.credit": cfg, "qa.overlay_margin": margin}
+    ctx = _ctx(ctx_factory, **keys)
+    ctx.profile.platforms = profiles.load("short-vertical").platforms
+    (shown,) = _run(ctx)["credit"]["shown"]
+    box = shown["box"]
+    assert box["y"] >= 150 / 1920 and box["y"] + box["h"] <= 1500 / 1920
+    assert box["x"] + box["w"] <= 960 / 1080 + 1e-9
+    gates, info = overlay_gates(overlays.load(ctx), [], w, h, margin, list(ctx.profile.platforms.values()))
+    assert all(gates.values()), info
+
+
+def test_a_credit_too_wide_for_the_safe_edges_is_left_out(ctx_factory):
+    cfg = {"text": "Images by Ocean Studio", "when": "always"}
+    ctx = _ctx(ctx_factory, **{"graphics.credit": cfg, "qa.overlay_margin": 0.13, "render.width": 320, "render.height": 720})
+    rec = _run(ctx)["credit"]
+    assert not rec["shown"] and not overlays.load(ctx)
+    assert "title-safe width" in rec["skipped"][0]["reason"]
+
+
 def test_always_shows_the_whole_video_and_keeps_clear_of_a_card(ctx_factory, fake_graphics):  # noqa: F811
     sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
     lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": "Subtitle"}

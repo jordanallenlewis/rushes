@@ -5,7 +5,7 @@ only public addresses, the same limits on size and time) and keeps what the page
 with a picture of all of it and its lines. ``take_shot`` draws the chosen part again from what was kept, as sharp as the
 video needs it, into ``<take>/pages/``: a picture and beside it a ``.json`` with the address, the date and the place to
 go to. Nothing is fetched a second time, so the shot is the page the person looked at. ``frames`` moves the finished
-picture: from the page to the chosen part, there it rests and the line is marked.
+picture: closer to the chosen part, where it rests and the line is marked.
 
 A storyboard shows a shot like any other still, by the name of its file, so undo, removal and approval are the same.
 
@@ -14,6 +14,7 @@ Invariants:
 - A shot is made without the network, from what the page sent the first time. Test: tests/test_pages.py::test_a_shot_is_sharp_and_fetches_nothing
 - What a project keeps of a page is only ever its own files: a name that leads elsewhere, or a link, is not followed. Test: tests/test_pages.py::test_no_file_from_outside_is_drawn_into_a_shot
 - The marker changes nothing outside the line. Test: tests/test_pages.py::test_the_marker_stays_on_the_line
+- The whole selection stays in frame throughout the move. Test: tests/test_pages.py::test_the_whole_selection_fits_during_the_move
 - Only pixels inside the chosen area reach the video. Test: tests/test_pages.py::test_only_the_chosen_pixels_show_throughout_the_move
 - The line ends above the captions and the picture comes to rest. Test: tests/test_pages.py::test_the_move_is_calm_and_ends_clear_of_the_captions
 """
@@ -600,7 +601,7 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
         raise RushesError("usage", "the page has no such line", fix="use a line from `rushes storyboard page`")
     part = area_of(doc, size, line=line, area=area)
     chosen = area if area is not None else part
-    crop_box(chosen, doc["width"], doc["height"])
+    left, upper, right, bottom = crop_box(chosen, doc["width"], doc["height"])
     fw, fh = frame_of(doc, size)
     box = doc["lines"][line]["box"] if line is not None else None
     if box and not (box[0] >= chosen[0] - 1 and box[1] >= chosen[1] - 1 and box[0] + box[2] <= chosen[0] + chosen[2] + 1
@@ -612,6 +613,10 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
     top = _fitted(0, part[1] + part[3] / 2 - fh / 2, fw, fh, doc["width"], doc["height"])[1]
     x, y = math.floor(x), math.floor(max(0.0, top - room))
     wide, high = math.floor(fw), math.floor(min(float(doc["height"]), top + fh + room)) - y
+    # A selection of another shape can extend past the largest video-shaped frame on the page.
+    right, bottom = max(right, x + wide), max(bottom, y + high)
+    x, y = min(x, left), min(y, upper)
+    wide, high = right - x, bottom - y
     folder = Path(take) / KEPT / key
     out = Path(take) / FOLDER
     if doc["kind"] == "page":
@@ -619,7 +624,7 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
         clip = {"x": x, "y": y, "width": wide, "height": high}
     else:
         scale, clip = 1.0, {}
-    ident = [doc["id"], doc.get("sent"), doc["day"], chosen, line, list(size)]
+    ident = [doc["id"], doc.get("sent"), doc["day"], chosen, line, list(size), x, y, wide, high]
     name = f"page-{_slug(doc)}-{rev_of(ident)}.png"
     if (old := shot_of(out / name)) is not None:
         return old
@@ -642,7 +647,8 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
             "schema": "rushes.page/1", "file": name, "kind": doc["kind"], "address": doc["address"], "day": doc["day"],
             "title": doc["title"], "look": doc["look"], "width": got[0], "height": got[1], "area": [left, top, right - left, bottom - top],
             "line": {"text": doc["lines"][line]["text"], "box": rel(box)} if box else None, "notices": doc["notices"],
-            "sharp": bool(right - left >= size[0] * 0.98), "from": {"id": key, "area": chosen, "line": line, "sent": doc.get("sent", "")},
+            "sharp": max((right - left) / size[0], (bottom - top) / size[1]) >= 0.98,
+            "from": {"id": key, "area": chosen, "line": line, "sent": doc.get("sent", "")},
         }  # fmt: skip
         with atomic_write(out / f"{name}.json") as beside:
             beside.write_text(json.dumps(side, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -706,31 +712,21 @@ def file_of(take: Path, name: str) -> Path | None:
 
 # ------------------------------------------------------------------------------------------------------ in the video
 def plan(shot: dict, frames: int, fps: float, out: tuple[int, int], band: tuple | None) -> dict:
-    """How the shot moves in ``frames`` frames, in the words of ``broll_focus.plan`` (what qa reads), and under ``page``
-    what ``frames`` draws. ``band``: the strip of the captions. The chosen part is shown clear of it where it fits, and the
-    line always: the frame moves up or down for that, past the end of the page if it must. It never goes closer than the
-    chosen part, for which the picture was drawn: so it stays sharp."""
+    """Fit the whole selection, centred between the rows clear of the captions, from the first frame to the last."""
     shape = out[1] / out[0]
     rows = F.usable_rows(band)
+    middle = (rows[0] + rows[1]) / 2
+    if (rows[1] - rows[0]) * out[1] < 1:
+        raise PageError("The captions leave no room for the page.", "")
     ax, ay, aw, ah = shot["area"]
     line = shot["line"]["box"] if shot.get("line") else None
-    sw = min(float(shot["width"]), shot["height"] / shape)
-    w = min(sw, max(aw / max(0.2, rows[1] - rows[0]), aw))
+    w = max(aw, ah / (shape * (rows[1] - rows[0])))
     h = w * shape
-    x = min(max(0.0, ax + aw / 2 - w / 2), shot["width"] - w)
-    y = min(max(0.0, ay + ah / 2 - (rows[0] + rows[1]) / 2 * h), max(0.0, shot["height"] - h))
-    if line is not None and not (x <= line[0] and line[0] + line[2] <= x + w):  # a video of another shape than the picture's
-        x = min(max(0.0, line[0] + min(line[2], w) / 2 - w / 2), shot["width"] - w)
-    if line is not None:  # a little air between the marker and the captions
-        air = min(0.02 * h, max(0.0, ((rows[1] - rows[0]) * h - line[3]) / 2))
-        y = max(y, line[1] + line[3] + air - rows[1] * h)
-        y = min(y, line[1] - air - rows[0] * h)
+    sw = max(w, min(shot["width"], shot["height"] / shape, w * MOST_ZOOM))
     sh = sw * shape
-    # the frame it starts with: the page around the part, as much of it on the page as there is
-    vx = min(max(0.0, x + w / 2 - sw / 2), shot["width"] - sw)
-    vy = min(max(0.0, y + h / 2 - sh / 2), max(0.0, shot["height"] - sh))
-    vy = max(min(vy, y), y + h - sh)
-    end = (sw / w, (x + w / 2 - vx) / sw, (y + h / 2 - vy) / sh)
+    x, y = ax + (aw - w) / 2, ay + ah / 2 - middle * h
+    vx, vy = ax + (aw - sw) / 2, ay + ah / 2 - middle * sh
+    end = (sw / w, 0.5, (y + h / 2 - vy) / sh)
     want = IDENTITY if end[0] < 1.0 + 1e-6 else end
     rel = lambda b: [(b[0] - vx) / sw, (b[1] - vy) / sh, b[2] / sw, b[3] / sh]  # noqa: E731
     box = rel(line or shot["area"])
@@ -739,13 +735,11 @@ def plan(shot: dict, frames: int, fps: float, out: tuple[int, int], band: tuple 
     if move is not None and move.f1 + mark + round(SETTLED_S * fps) > frames:
         move = None  # no time to travel: it opens on the part
     still = move.f1 if move else 0
-    moves = [F._as_move(move)] if move else []
+    moves = [F._as_move(move, exact=True)] if move else []
     if want[0] > 1.0:
-        moves.append(F._as_move(F.Seg(still, max(frames, still + 1), want[0], want[0], want[1:], want[1:], "linear")))
-    clear = line is None or F.clear_of_rows(box, want, rows)
-    settled = F._settled({"t": 0.0, "frame": 0}, box, want, rows, clear, still)
-    if line is None:  # nothing is marked: the captions may lie over the lower end of a part that is as large as the frame
-        settled["clear_of_band"] = True
+        hold = F.Seg(still, max(frames, still + 1), want[0], want[0], want[1:], want[1:], "linear")
+        moves.append(F._as_move(hold, exact=True))
+    settled = F._settled({"t": 0.0, "frame": 0}, box, want, rows, True, still)
     settled["phone_px"] = max(settled["phone_px"], round(F.shown_box(rel(shot["area"]), want)[2] * F.PHONE_W, 1))
     return {
         "focus": {
@@ -754,7 +748,7 @@ def plan(shot: dict, frames: int, fps: float, out: tuple[int, int], band: tuple 
         },
         "page": {
             "crop": crop_box(shot["area"], shot["width"], shot["height"]),
-            "view": [round(v, 3) for v in (vx, vy, sw, sh)], "end": [round(v, 3) for v in (x, y, w, h)], "still": still,
+            "view": [vx, vy, sw, sh], "end": [x, y, w, h], "still": still,
             "mark": [min(frames - 1, still + (2 if move else round(0.2 * fps))), mark] if line else None,
             "line": F.shown_box(box, want) if line else None,
         },
@@ -769,21 +763,26 @@ def frames(picture: Path, how: dict, count: int, out: tuple[int, int], *, worker
     states = sample(F.segments(how["focus"]["moves"]), count)
     vx, vy, vw, vh = page["view"]
     with Image.open(picture) as im:
-        above, below = max(0, math.ceil(-vy)), max(0, math.ceil(vy + vh - im.height))
+        left, top, right, bottom = page["crop"]
         selected = im.crop(page["crop"]).convert("RGB")
-        row = selected.crop((0, 0, selected.width, 1))
-        ground = max(row.getcolors(row.width) or [(1, (0, 0, 0))])[1]
-        full = Image.new("RGB", (im.width, above + im.height + below), ground)
-        full.paste(selected, (page["crop"][0], page["crop"][1] + above))
+        sample_colours = selected.resize((64, 64), Image.Resampling.NEAREST)
+        ground = max(sample_colours.getcolors(64 * 64) or [(1, (0, 0, 0))])[1]
+        # One output pixel of ground lets the moving edges fall between pixels without padding a long page to video shape.
+        pad = math.ceil(max(vw / W, vh / H)) + 1
+        full = ImageOps.expand(selected, pad, fill=ground)
         selected.close()
-    vy += above
 
     def at(k: int) -> Image.Image:
         s, cx, cy = (float(v[k]) for v in states)
         w, h = vw / s, vh / s
         x, y = vx + cx * vw - w / 2, vy + cy * vh - h / 2
-        box = (max(0.0, x), max(0.0, y), min(full.width, x + w), min(full.height, y + h))
-        return full.resize((W, H), Image.Resampling.LANCZOS, box=box, reducing_gap=3.0)
+        x0, y0 = max(0, math.floor((left - x) * W / w)), max(0, math.floor((top - y) * H / h))
+        x1, y1 = min(W, math.ceil((right - x) * W / w)), min(H, math.ceil((bottom - y) * H / h))
+        x, y = x - left + pad, y - top + pad
+        box = (x + x0 * w / W, y + y0 * h / H, x + x1 * w / W, y + y1 * h / H)
+        frame = Image.new("RGB", out, ground)
+        frame.paste(full.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS, box=box, reducing_gap=3.0), (x0, y0))
+        return frame
 
     still = min(page["still"], count - 1)
     with ThreadPoolExecutor(workers) as pool:

@@ -79,6 +79,7 @@ Invariants:
 
 - Keep all speech findings. Test: tests/test_master_speech.py::test_full_speech_report_over_fifty
 - Check running caption text at cue start. Test: tests/test_master_speech.py::test_running_caption_uses_displayed_text_at_cue_start
+- Keep overlays below the top controls on vertical videos. Test: tests/test_qa_v2.py::test_vertical_overlays_stay_below_the_top_controls
 - Fail the caption clearance gate when an overlay overlaps a caption in space and time. Test: tests/test_qa_v2.py::test_overlay_over_a_caption_fails
 - Report below-threshold VMAF scores without creating a gate. Test: tests/test_qa_v2.py::test_vmaf_is_informational_never_a_gate
 """
@@ -3768,12 +3769,14 @@ def _full_frame(b: Box) -> bool:
 
 def safe_zone(W: int, H: int, margin: float, platforms: list[dict]) -> Box:
     """``(x0, y0, x1, y1)`` an overlay must stay inside: ``margin`` of the frame on every side and, on a vertical master,
-    clear of each vertical platform's UI bands (``safe_bottom_px`` / ``safe_right_px``, stated at 1080x1920)."""
+    clear of each vertical platform's UI bands (top, bottom and right, stated at 1080x1920)."""
     x0, y0, x1, y1 = margin, margin, 1 - margin, 1 - margin
     if H > W:
         for p in platforms:
             if p.get("aspect") != "9:16":
                 continue
+            if p.get("safe_top_px"):
+                y0 = max(y0, float(p["safe_top_px"]) / 1920)
             if p.get("safe_bottom_px"):
                 y1 = min(y1, 1 - float(p["safe_bottom_px"]) / 1920)
             if p.get("safe_right_px"):

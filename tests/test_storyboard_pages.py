@@ -263,6 +263,72 @@ def test_the_storyboard_preview_shows_only_the_chosen_area(take):  # noqa: F811
             assert preview.convert("L").getextrema() == (colour, colour)
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("out", [(192, 108), (108, 192), (144, 144), (160, 120)])
+@pytest.mark.parametrize(
+    ("x", "y", "w", "h"),
+    [
+        (280, 70, 400, 400),
+        (0, 0, 400, 300),
+        (660, 140, 300, 400),
+        (460, 0, 500, 400),
+        (0, 360, 320, 180),
+        (120, 100, 180, 320),
+        (0, 0, 960, 540),
+        (100, 0, 80, 540),
+        (0, 200, 960, 80),
+        (350, 79, 211, 157),
+        (500, 230, 120, 120),
+        (15, 65, 720, 360),
+    ],
+)
+def test_all_four_corners_show_in_the_preview_and_every_frame(take, out, x, y, w, h):  # noqa: F811
+    import io
+
+    from PIL import Image
+
+    from rushes.serve.storyboard import Boards, still
+
+    im = Image.new("RGB", (960, 540), "red")
+    im.paste("white", (x, y, x + w, y + h))
+    for i in (x, x + w - 24):
+        for j in (y, y + h - 24):
+            im.paste("black", (i, j, i + 24, j + 24))
+    im.save(data := io.BytesIO(), "PNG")
+    doc = pages.own(take, data.getvalue())
+    shot = pages.take_shot(take, doc["id"], out, area=[x, y, w, h])
+    assert shot["area"][2:] == [w, h]
+    path = take / pages.FOLDER / shot["file"]
+    board = Boards()
+    board._prepare(take, (str(take), "base"), [path])
+    key = board.files(take, "base")[path.name]["key"]
+
+    def corners(frame):
+        ink = frame.convert("L").point(lambda v: 255 if v < 128 else 0)
+        left, top, right, bottom = ink.getbbox()
+        for i in (left + 1, right - 2):
+            for j in (top + 1, bottom - 2):
+                assert ink.getpixel((i, j))
+        return left, top, right, bottom
+
+    with Image.open(io.BytesIO(still(take, key, 0))) as preview:
+        assert corners(preview) == (0, 0, *preview.size)
+        assert preview.width / preview.height == pytest.approx(w / h, rel=0.02)
+    W, H = out
+    for band in (None, (0.1, 0.79, 0.8, 0.13)):
+        how = pages.plan(shot, 60, 10, out, band)
+        top, bottom = pages.F.usable_rows(band)
+        for raw in pages.frames(path, how, 60, out):
+            frame = Image.frombytes("RGB", out, raw)
+            left, upper, right, lower = corners(frame)
+            assert abs(left + right - W) <= 1 and abs(upper + lower - (top + bottom) * H) <= 2
+            assert abs((right - left) * h - (lower - upper) * w) <= w + h
+            if left > 1 or upper > 1:
+                assert frame.getpixel((0, 0)) == (255, 255, 255)
+        scale = min(W / w, (bottom - top) * H / h)
+        assert (right - left, lower - upper) == pytest.approx((w * scale, h * scale), abs=1.1)
+
+
 # ------------------------------------------------------------------------------------------------------- the video
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

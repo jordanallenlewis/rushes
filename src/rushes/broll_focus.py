@@ -320,8 +320,8 @@ def plan(
     }
 
 
-def _as_move(g: Seg) -> dict:
-    r = lambda v: round(float(v), 6)  # noqa: E731
+def _as_move(g: Seg, *, exact: bool = False) -> dict:
+    r = lambda v: float(v) if exact else round(float(v), 6)  # noqa: E731
     return {
         "f0": g.f0,
         "f1": g.f1,
