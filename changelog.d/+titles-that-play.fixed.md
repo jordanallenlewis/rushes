@@ -1,1 +1,1 @@
-The title of the video and the names of its chapters are made only from sentences that play. A line you took out, or that Rushes left out, could still give its name to the video.
+The title of the video and the names of its chapters come from sentences that play. A line you took out, or that Rushes left out, could still give its name to the video. A title a model wrote in its own words is replaced when most of its words, or a name in it, are said only in lines that are out. Titles you wrote yourself stay.
