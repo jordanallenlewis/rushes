@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import re
 import sys
 import time
 import webbrowser
@@ -384,7 +385,7 @@ def _hub_copy(args: argparse.Namespace, out: Any, more: list[str]) -> int:
         raise RushesError("usage", "name one folder for the copy", fix="rushes profile hub copy my-copy")
     hub.must_be_offered()
     try:
-        if "://" in more[0]:
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]+://", more[0]):
             raise ValueError
         d = hub.copy_to(Path(more[0]).expanduser())
     except (RuntimeError, ValueError):  # ~nobody, a sign no file name can hold, a web address

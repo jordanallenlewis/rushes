@@ -71,6 +71,7 @@ MAX_NUMBER, TINY = 1e15, 1e-6
 
 SET = "set"
 MADE = "made"  # [share.made] of a style on this computer: the values its lock filled in
+CHECKS = "checks"  # [share.checks] there: the checks Rushes wrote with them (COUPLED), so that one the person changed is known
 
 _NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"  # no "--": it separates the two in a run folder's name
 HANDLE = re.compile(rf"(?=.{{3,30}}\Z){_NAME}\Z")
@@ -117,9 +118,6 @@ _ADDRESS = re.compile(
 # A web address or a file name. A part is digits and dashes, then its first letter, then anything: only one way to read
 # it, so a hostile text cannot make the search try every combination.
 _DOTTED = re.compile(r"(?<![\w.])(?:[\d-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)
-_PHONE = re.compile(r"\+[1-9](?:[ ()./-]{0,2}\d){7,14}(?!\d)")
-# signs a person, and some programs, read as a dot or a slash; the joiners show nothing
-_READ_AS = {0x3002: ".", 0x2215: "/", 0x2044: "/", 0x200C: None, 0x200D: None}
 _COMMON_NAMES = frozenset({"root", "user", "admin", "home", "runner", "ubuntu", "debian", "localhost", "rushes", "computer"})
 
 
@@ -191,7 +189,7 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
     """``(code, sentence)`` of the first private thing in ``text``, or None. The sentence never repeats the text."""
     from .secrets import SECRETS  # noqa: PLC0415
 
-    plain = unicodedata.normalize("NFKC", text).translate(_READ_AS)
+    plain = unicodedata.normalize("NFKC", text).replace("\u200c", "").replace("\u200d", "")
     if any(re.search(p, plain, re.I) for _n, p in SECRETS):
         return "secret", "looks like a password or an account key"
     if _URL.search(plain):
@@ -202,13 +200,28 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
         return "path", "holds a path of a file or folder"
     if _ADDRESS.search(plain):
         return "address", "holds the address of a computer"
-    if _PHONE.search(plain):
-        return "phone", "holds a telephone number"
     if _DOTTED.search(plain):
         return "url", "holds a web address or a file name"
     if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", plain, re.I) for n in names):
         return "name", "holds the name of this computer or of its user"
     return None
+
+
+_PHONE = re.compile(r"\+[1-9](?:[ ()\u2010-\u2015-]{0,3}\d){8,14}(?!\d)")  # with its country: other numbers are too much like any
+
+
+def sent_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | None:
+    """``text_problem`` for a text that is about to leave this computer, and more: a telephone number, and an address written
+    with signs that only look like a dot or a slash. A style that is already public is not held to these: it would stop
+    working for the people who have it, and the full stop of Chinese and Japanese is one of the signs."""
+    if bad := text_problem(text, names):
+        return bad
+    plain = unicodedata.normalize("NFKC", text)
+    if _PHONE.search(plain):
+        return "phone", "holds a telephone number"
+    return text_problem(
+        re.sub("[\u2215\u2044]", "/", re.sub(r"(?<=[A-Za-z0-9])[\u3002\u2027](?=[A-Za-z0-9])", ".", plain)), names
+    )
 
 
 # Names that lead somewhere only inside one home or company, and what routers and private networks add to a machine's name.
@@ -1016,10 +1029,11 @@ class Shared:
         there, and today's count until the person says otherwise (``profiles.kept_as``)."""
         made = filled(self, lock) if lock else {}
         notes = ("[share.made] holds the other settings as they were made. What you write above it wins.",) if lock else ()
-        text = Shared({**self.values, **derived({**made, **self.values})}, self.share).text(*notes)
+        checks = derived({**made, **self.values})
+        text = Shared({**self.values, **checks}, self.share).text(*notes)
         if lock and keep == "today":
             text = text.replace("\n[share]\n", '\n[share]\nkeep = "today"\n', 1)
-        return text + _made_text(made)
+        return text + _made_text(checks if made else {}, CHECKS) + _made_text(made)
 
 
 def _is(kind: type, ok: Callable[[Any], Any]) -> Callable[[Any], bool]:
@@ -1288,11 +1302,11 @@ def filled(shared: Shared, lock: Lock) -> dict[str, Any]:
     return {k: v for k, v in lock.shared.items() if k in _flat_rules() and left(k)}
 
 
-def _made_text(made: dict[str, Any]) -> str:
+def _made_text(made: dict[str, Any], table: str = MADE) -> str:
     from .profile_history import _toml_scalar  # noqa: PLC0415
 
     rows = [f"{json.dumps(k)} = {_toml_scalar(v)}" for k, v in sorted(made.items())]
-    return "\n".join(["", f"[share.{MADE}]", *rows, ""]) if made else ""
+    return "\n".join(["", f"[share.{table}]", *rows, ""]) if made else ""
 
 
 def _made(table: Any) -> dict[str, Any]:
@@ -1341,9 +1355,16 @@ def as_today(data: dict[str, Any], made: dict[str, Any]) -> dict[str, Any]:
         return data
     flat = P.flatten(data)
     own = {k: v for k, v in flat.items() if k not in {c.check for c in COUPLED}}
-    then, now = derived({**made, **own}), derived(own)
+    table = data.get("share")
+    then = table.get(CHECKS) if isinstance(table, dict) else None
+    if not isinstance(then, dict):  # a file from before CHECKS
+        all_of_it = _over_builtin({**made, **own, "extends": data["extends"]})
+        then = {c.check: min(c.cap, round(max(float(all_of_it[k]) for k in c.settings) + c.margin, 3)) for c in COUPLED}
+        if not any(flat.get(k) == v for k, v in then.items()):
+            then = derived({**made, **own})
+    now = derived(own)
     out = copy.deepcopy(data)
-    for key in [k for k, v in then.items() if flat.get(k) == v]:
+    for key in [c.check for c in COUPLED if c.check in then and flat.get(c.check) == then[c.check]]:
         table, name = key.split(".")
         out[table].pop(name)
         if key in now:
@@ -1377,7 +1398,18 @@ def since_made(name: str, paths: list[str] | None = None) -> list[tuple[str, Any
     """What the installed Rushes changed under a profile that builds on a shared style or holds an imported one, whichever
     of the two the person chose: ``(key, as it was made, today)``. Empty for every other profile."""
     then = P.load(name, paths, validate_it=False, keep="made")
-    return P.diff(then, P.load(name, paths, validate_it=False, keep="today")) if then.made else []
+    if not then.made:
+        return []
+    builtin = P.BUILTIN.resolve()
+    usual = _usual(builtin, next(f.stem for f in then.chain if f.resolve().parent == builtin))
+    same = then.get("platforms") == usual.get("platforms") and all(then.get(k) == usual.get(k) for k in then.made)
+    return [] if same else P.diff(then, P.load(name, paths, validate_it=False, keep="today"))
+
+
+@functools.lru_cache(maxsize=16)
+def _usual(_builtin: Path, base: str) -> dict[str, Any]:
+    """A built-in profile's own values, only to see quickly that a style's lock says the same."""
+    return P.load(f"builtin:{base}", validate_it=False).values
 
 
 def load_text(text: str) -> P.Profile:
@@ -1451,7 +1483,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
     problems = sifted.problems + [
         Problem(bad[0], key, bad[1])
         for key in ("description", "brand_values.font", "thumbnails.poster.font")
-        if (bad := text_problem(str(_at(sifted.tree, key) or ""), names)) and not any(p.key == key for p in sifted.problems)
+        if (bad := sent_problem(str(_at(sifted.tree, key) or ""), names)) and not any(p.key == key for p in sifted.problems)
     ]
     if problems:
         raise ShareError(problems, fix="change those values in your profile, then export again")

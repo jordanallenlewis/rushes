@@ -171,10 +171,11 @@ def _choice(f: Path) -> str:
 
 
 def _text(f: Path) -> str:
-    """A profile's text, without the mark some editors on Windows put first."""
+    """A profile's text, read as every profile is: without the mark some editors on Windows put first, and there also in the
+    computer's old code page."""
     from .cache import read_text_shared  # noqa: PLC0415
 
-    return read_text_shared(f, encoding="utf-8-sig")
+    return read_text_shared(f)
 
 
 def _wanted(text: str) -> tuple[str, list[str], hub.Index | None]:
@@ -251,11 +252,11 @@ def bring(text: str) -> Here:
     return _open(full, notes)
 
 
-def _write(f: Path, text: str) -> None:
+def _write(f: Path, text: str | bytes) -> None:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(f) as tmp:
-        Path(tmp).write_bytes(text.encode())
+        Path(tmp).write_bytes(text if isinstance(text, bytes) else text.encode())
 
 
 # ------------------------------------------------------------------------------------------------ saying what it is
@@ -568,6 +569,7 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
 def choose(name: str, keep: str) -> Plan:
     """Which values count in a profile of yours where a built-in one changed since its style was made: the ones of that day
     (``made``) or the installed Rushes' (``today``). For a style from the hub and for an imported one. Asks nobody."""
+    from .cache import decode_text  # noqa: PLC0415
     from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
     from .style_notes import label  # noqa: PLC0415
 
@@ -599,7 +601,7 @@ def choose(name: str, keep: str) -> Plan:
             return {"back": ""}
         before = f.read_bytes()
         put = lambda lines: _set_in_table(lines, "share", "keep", toml_value(keep))  # noqa: E731
-        want = tomllib.loads(before.decode("utf-8-sig"))
+        want = tomllib.loads(decode_text(before))
         _change(
             f, before, put, {**want, "share": {**want.get("share", {}), "keep": keep}}, f"before keeping it as {keep}", by_hand
         )
@@ -612,8 +614,9 @@ def _change(f: Path, before: bytes, put: Callable[[list[str]], list[str]], want:
     """Change lines of a profile file: it reads back as ``want`` and loads, or it stays as it was. The old one goes into its
     history."""
     from . import profile_history as H  # noqa: PLC0415
+    from .cache import decode_text  # noqa: PLC0415
 
-    lines = put(before.decode("utf-8-sig").splitlines())
+    lines = put(decode_text(before).splitlines())
     text = ("\r\n" if b"\r\n" in before else "\n").join([*lines, ""])  # the line ends of the person's editor, and its mark
     mark = "\ufeff" if before.startswith(b"\xef\xbb\xbf") else ""
     try:
@@ -627,16 +630,17 @@ def _change(f: Path, before: bytes, put: Callable[[list[str]], list[str]], want:
     try:
         P.load(str(f))
     except BaseException:
-        _write(f, before.decode("utf-8"))
+        _write(f, before)
         raise
 
 
 def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
     from . import profile_history as H  # noqa: PLC0415
+    from .cache import decode_text  # noqa: PLC0415
     from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
 
     before = f.read_bytes()
-    was = tomllib.loads(before.decode("utf-8-sig"))
+    was = tomllib.loads(decode_text(before))
     if was.get("extends") != P.HUB + old:
         raise RushesError("locked", f"{f.name} was changed in the meantime", fix="look at the update again")
     say_it = {"extends": P.HUB + new}
@@ -777,7 +781,7 @@ def _my_words(name: str, text: str | None, most: int, fix: str = "take it out: t
     said = share.clean(text or "")
     if len(said) > most:
         raise RushesError("usage", f"{name} is longer than {most} characters", fix="make it shorter")
-    if bad := share.text_problem(said, share.local_names()):
+    if bad := share.sent_problem(said, share.local_names()):
         raise RushesError("usage", f"{name} {bad[1]}", fix=fix)
     return said
 

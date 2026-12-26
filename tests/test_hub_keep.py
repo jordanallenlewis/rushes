@@ -163,33 +163,39 @@ def test_the_nearest_choice_counts(fake_hub, later):
     assert (P.load("child").get(FILLERS), P.load("mine").get(FILLERS)) == ("remove", "keep")
 
 
-@pytest.mark.parametrize("way", ["get", "fork", "import"])
-def test_the_pauses_check_follows_the_choice(fake_hub, tmp_path, monkeypatch, way):
+@pytest.mark.parametrize("usual", [None, 1.65, 2.0])
+@pytest.mark.parametrize("way", ["get", "fork", "import", "import of before"])
+def test_the_pauses_check_follows_the_choice(fake_hub, tmp_path, monkeypatch, way, usual):
     """``qa.max_pause`` belongs to the pauses the cut leaves (``share.COUPLED``): with today's longer one it is longer too."""
-    if way == "import":
+    if way.startswith("import"):
         _file("own").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
         _do("export", "own", "-o", str(tmp_path / "mine.rushes-profile.toml"))
         _do("import", str(tmp_path / "mine.rushes-profile.toml"))
     else:
         _do(way, REF, "mine", "--yes")
+    if way == "import of before":  # the file an earlier Rushes wrote does not say which checks are its own
+        head, _, rest = _file("mine").read_text().partition("\n[share.checks]\n")
+        _file("mine").write_text(head + "\n[share.made]\n" + rest.partition("[share.made]\n")[2])
+        assert "checks" not in tomllib.loads(_file("mine").read_text())["share"]
     there = tmp_path / "later" / "profiles"
     shutil.copytree(P.BUILTIN, there)
     base = (there / "base.toml").read_text(encoding="utf-8")
-    assert base.count("\nkey_pause = ") == 1
-    (there / "base.toml").write_text(base.replace("\nkey_pause = ", "\nkey_pause = 1.9 # was "), encoding="utf-8")
+    assert base.count("\nkey_pause = ") == base.count("\nmax_pause = 1.2") == 1
+    base = base.replace("\nkey_pause = ", "\nkey_pause = 1.9 # was ")
+    if usual:  # a later Rushes changes the pause and its check together
+        base = base.replace("\nmax_pause = 1.2", f"\nmax_pause = {usual}")
+    (there / "base.toml").write_text(base, encoding="utf-8")
     monkeypatch.setattr(P, "BUILTIN", there)
     seen = lambda: (P.load("mine").get("cut.key_pause"), P.load("mine").get("qa.max_pause"))  # noqa: E731
     before = seen()
-    assert before[1] == 1.6
+    assert before[1] == (max(1.6, usual or 0) if way == "get" else 1.6)
     _do("update", "mine", "--keep", "today", "--yes")
     assert seen() == (1.9, 2.0)
     _do("update", "mine", "--keep", "made", "--yes")
     assert seen() == before
     f = _file("mine")  # one the person set stays theirs
     text = f.read_text()
-    f.write_text(
-        text.replace("max_pause = 1.6", "max_pause = 1.7") if "max_pause = 1.6" in text else text + "\n[qa]\nmax_pause = 1.7\n"
-    )
+    f.write_text(text.replace("\nmax_pause = 1.6", "\nmax_pause = 1.7") if way != "get" else text + "\n[qa]\nmax_pause = 1.7\n")
     _do("update", "mine", "--keep", "today", "--yes")
     assert seen() == (1.9, 1.7)
 
@@ -220,6 +226,20 @@ def test_odd_files_of_a_person(fake_hub, later):
     assert code == 2 and "laid out in a way" in env["error"]["message"] and f.read_bytes().startswith(b'share = "x"')
     f.write_bytes(plain + b'\n[share]\nkeep = "Today"\n')
     assert "does nothing" in " ".join(call(["profile", "validate", "mine"])[0]["warnings"])
+
+
+def test_a_file_in_an_old_code_page(fake_hub, later, monkeypatch):
+    """On Windows a profile may be in the computer's old code page: it is read as that there."""
+    from rushes import cache
+
+    _do("get", REF, "mine", "--yes")
+    f = _file("mine")
+    f.write_bytes(f.read_bytes() + "# café\n".encode("cp1252"))
+    monkeypatch.setattr(cache, "_on_windows", lambda: True)
+    monkeypatch.setattr(cache.locale, "getencoding", lambda: "cp1252")
+    later()
+    _do("update", "mine", "--keep", "today", "--yes")
+    assert P.load("mine").get(FILLERS) == "keep" and "# café" in f.read_text(encoding="utf-8")
 
 
 def test_an_update_works_beside_something_else_that_is_broken(fake_hub):

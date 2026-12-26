@@ -374,8 +374,6 @@ HOSTILE = (
     "eyJa.",
     "@",
     "a@",
-    "+1 ",
-    "+1((",
 )
 
 
@@ -404,11 +402,31 @@ def test_a_number_or_a_sentence_is_no_address(text):
      ("example\uff61com", "url"), ("example\uff0ecom", "url"), ("in ~\u2215secret", "path"), ("in ~\u2044secret", "path")],
 )  # fmt: skip
 def test_a_number_to_call_and_signs_that_read_as_others_are_found(text, code):
-    assert share.text_problem(text)[0] == code
+    assert share.sent_problem(text)[0] == code
 
 
-@pytest.mark.parametrize(
-    "text", ["+10 % size", "+3 dB at 10 000 Hz", "1080 1920 2560 3840", "\u00bd speed", "+1 +2 +3 +4 +5 +6 +7 +8"]
-)
-def test_other_numbers_are_none(text):
-    assert share.text_problem(text) is None
+ORDINARY = [
+    "+10 % size", "+3 dB at 10 000 Hz", "1080 1920 2560 3840", "\u00bd speed", "+1 +2 +3 +4 +5 +6 +7 +8", "+10 20 30 40 pacing",
+    "Cuts at 24, +25/30/50/60 fps", "+1920 1080 wide", "since +2019-2024", "+100.000.000 views",
+    "\u3086\u3063\u304f\u308a\u3002\u843d\u3061\u7740\u3044\u305f", "\u8282\u594f\u5e73\u7a33\u3002\u5b57\u5e55\u6e05\u6670\u3002",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("text", ORDINARY)
+def test_ordinary_texts_may_be_shared(text):
+    """Also in Japanese and Chinese, whose full stop looks like a dot."""
+    assert share.text_problem(text) is None and share.sent_problem(text) is None
+
+
+def test_a_rule_for_what_is_sent_stops_no_style_that_people_have():
+    """What is public already loads as before; only an export of it asks for another text."""
+    for description in ("call +" + "49 170 1234567", "see example\u3002com"):
+        assert share.read(style(description=json.dumps(description)).encode()).values["description"] == description
+
+
+def test_a_text_that_is_sent_is_checked_as_fast():
+    begun = time.process_time()
+    for part in (*HOSTILE, "+1 ", "+1((", "a\u3002"):
+        for end in ("", "!", "@", ".b"):
+            share.sent_problem((part * 600)[:600] + end)
+    assert time.process_time() - begun < 3
