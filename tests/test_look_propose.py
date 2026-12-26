@@ -246,6 +246,8 @@ def test_the_size_that_is_set_is_the_size_that_is_drawn(face, tmp_path):
 
     family, bold = P.FACES[face][:2]
     file = fonts.BUNDLED.get(family.casefold()) or (fonts.BOLD if bold else fonts.REGULAR)
+    (tmp_path / "fonts").mkdir()  # beside it: a filter cannot take the colon of a Windows path as it is
+    shutil.copy(file, tmp_path / "fonts")
     size = P.caption_size(0.08, face, True) * 1000
     (tmp_path / "a.ass").write_text(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1600\nPlayResY: 1000\n[V4+ Styles]\n"
@@ -262,7 +264,7 @@ def test_the_size_that_is_set_is_the_size_that_is_drawn(face, tmp_path):
         "-i",
         "color=black:s=1600x1000:d=1",
         "-vf",
-        f"ass=a.ass:fontsdir={file.parent},format=gray",
+        "ass=a.ass:fontsdir=fonts,format=gray",
     ]
     got = subprocess.run([*cmd, "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, cwd=tmp_path, check=True).stdout
     lines = np.nonzero(np.frombuffer(got, np.uint8).reshape(1000, 1600).max(axis=1) > 128)[0]
