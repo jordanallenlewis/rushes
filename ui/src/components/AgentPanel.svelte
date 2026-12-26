@@ -330,7 +330,7 @@
   const modes = [
     ['hands-off', 'Hands-off', 'I decide everything, write down why, and skip sign-off.'],
     ['guided', 'Guided', 'I decide, and ask only what I cannot know.'],
-    ['hands-on', 'Hands-on', 'We decide together, one thing at a time. The final video waits for your sign-off.'],
+    ['hands-on', 'Hands-on', 'We decide together, one thing at a time. I wait for your sign-off after the cut and before the final video.'],
   ] as const;
 </script>
 

@@ -254,6 +254,17 @@ def test_the_time_of_a_look_change_ends_at_its_question(measured):
     assert "render" in fx.effect(measured, {}, words)["stages"]
 
 
+def test_an_agent_is_told_the_time_up_to_the_persons_question(measured, monkeypatch):
+    """The person asked for the sign-offs, and the style says nothing: the run stops for them, so the time ends there."""
+    from rushes import signoff
+
+    every = ["cut", "captions", "render"]
+    signoff.remember(measured.take, measured.profile.name, True)
+    assert fx.until_the_question(measured, every) == every  # the person's own run says itself what it asks
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert signoff.before(measured, "captions") == ("cut",) and fx.until_the_question(measured, every) == ["cut"]
+
+
 def test_the_time_before_go_ahead_is_of_the_touched_pieces(measured, monkeypatch):
     """What the person reads, not only the sums behind it."""
     monkeypatch.setattr(fx, "until_the_question", lambda ctx, names: ["bokeh"])

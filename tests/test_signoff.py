@@ -414,6 +414,18 @@ def test_what_only_a_held_render_says_is_written_down(tmp_path, monkeypatch):
     assert not signoff.asked(tmp_path, "vlog", mine)
 
 
+def test_a_video_an_older_rushes_held_for_the_storyboard_is_no_request(tmp_path, monkeypatch):
+    run = tmp_path / "_rushes" / "talking-head"
+    _folder(run, held=True)
+    state = json.loads((run / "state.json").read_text())
+    assert signoff.held_for_sign_off("render", state["stages"]["render"])
+    state["stages"]["render"]["error"] = "The storyboard is waiting for your approval."
+    (run / "state.json").write_text(json.dumps(state))
+    _as_agent(monkeypatch)
+    assert not signoff.held_for_sign_off("render", state["stages"]["render"])
+    assert not signoff.asked(tmp_path, "talking-head", run)
+
+
 def test_the_request_is_per_profile_and_a_damaged_one_holds(tmp_path, monkeypatch):
     from rushes.pipeline import Ctx
     from rushes.profiles import load

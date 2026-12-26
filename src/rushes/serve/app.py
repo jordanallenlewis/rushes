@@ -1108,7 +1108,7 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--force")
         if body.get("retry_model"):
             argv.append("--retry-model")
-        if "signoff" in body:  # hands-on: the render waits for sign-off. Only on: off is no_signoff
+        if "signoff" in body:  # hands-on: the run waits for sign-off. Only on: off is no_signoff
             if body["signoff"] is not True:
                 raise RushesError(
                     "usage", f"signoff {body['signoff']!r}", fix='"signoff": true, or "no_signoff": true to render without'

@@ -55,7 +55,7 @@ def check_publishable(outdir: Path) -> None:
             "publish needs a passed run (out/qa.json pass); run `rushes run` first",
             fix="rushes run <take> with the same profile",
         )
-    from ..pipeline import changed_since, finished_record, standing_record  # noqa: PLC0415
+    from ..pipeline import changed_since, finished_record, result_key, standing_record  # noqa: PLC0415
 
     qa, st_p = _record(qa_p), Path(outdir) / "state.json"
     state = _record(st_p) if st_p.exists() else {}
@@ -85,8 +85,11 @@ def check_publishable(outdir: Path) -> None:
         why = f"render is {r.get('status', 'not run')} and qa is {q.get('status', 'not run')} (both must be done)"
     elif not noted:
         why = "the record of what the master was made from is damaged"
+    elif old := [n for n in changed if r["made_with"][n] is None and result_key(standing_record(stages.get(n)))]:
+        why = f"the master was made with older results of {', '.join(old)}"
+        fix = "run `rushes run` without --from or --only until render and qa pass, then publish"
     elif changed:
-        why = f"{', '.join(changed)} changed or failed after the master was rendered, or did not fit the edit when it was"
+        why = f"{', '.join(changed)} changed or failed after the master was rendered"
     elif state.get("unsure"):
         why = "the edit changed after the master was rendered, and not every step before it was looked at again"
     elif not _looked_at(q, r):

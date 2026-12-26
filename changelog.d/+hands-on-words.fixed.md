@@ -1,0 +1,1 @@
+The time shown before a change counts up to your next sign-off for an agent program too, when you asked for the sign-offs. The studio and the tools say that a hands-on edit waits after the cut and before the final video.

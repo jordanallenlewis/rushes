@@ -1,1 +1,1 @@
-A second version that stops at its new cut no longer offers the look and the package of the version before for signing. An agent program is told what to do at that stop, and that the person is asked for the cut alone.
+A second version that stops at its new cut no longer offers the look and the package of the version before for signing. At that stop an agent program is told the next step, and asks you only for the cut.

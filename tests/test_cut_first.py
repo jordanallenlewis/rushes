@@ -128,6 +128,31 @@ def test_the_look_of_the_cut_before_cannot_be_signed(desk, schedule):
     assert can() == {"cut": True, "look": True, "package": False} and signoff.waiting(desk.ctx()) == set()
 
 
+def test_what_was_made_for_the_cut_before_waits_for_a_run(desk):
+    """The same when no step says that it waits: sign-off is switched on once the new cut is there."""
+    desk.values["review.signoff"] = False
+    desk.own.add("cut.fade_ms")
+    desk.go()
+    desk.values["cut.fade_ms"] = 9
+    assert run(desk.ctx(), stop="cut")
+    desk.values["review.signoff"] = True
+    desk.sign("cut")
+    rows = {r["group"]: r for r in signoff.standing(desk.ctx())[1]}
+    assert {r["status"] for r in load_state(desk.ctx())["stages"].values()} == {"done"}
+    assert not rows["look"]["can_sign"] and rows["look"]["waiting"] == ["matte"] and rows["package"]["waiting"] == ["captions"]
+
+
+def test_a_reused_result_ends_the_waiting(desk):
+    """Whatever a record says a step read: a run that finds the step finished answers it, so nobody waits for ever."""
+    desk.begin()
+    state = desk.take / "_rushes/t/state.json"
+    doc = json.loads(state.read_text())
+    doc["stages"]["matte"]["inputs"] = {"work/cut.json": "as another version noted it"}
+    state.write_text(json.dumps(doc))
+    assert "matte" in signoff.waiting(desk.ctx())
+    assert desk.go() == [] and signoff.waiting(desk.ctx()) == set()
+
+
 def test_a_step_that_fails_beside_the_question_is_a_failure(desk):
     desk.go()
     desk.sign("cut")
@@ -870,7 +895,8 @@ def test_a_video_made_around_steps_that_do_not_fit_is_not_published(desk, what, 
         (desk.take / "edits.json").write_text('{"captions": [{"t": 0, "text": "x"}]}')
     desk.ran.clear()
     assert run(desk.ctx(), **then) and desk.ran == ["render", "qa"]
-    assert "captions" in refused(desk)
+    old = "captions, matte" if what == "the cut" else "captions"
+    assert f"made with older results of {old} (" in refused(desk)
     assert run(desk.ctx(), **then)  # the same command again changes nothing about it
     assert "captions" in refused(desk)
     desk.ran.clear()

@@ -317,13 +317,13 @@ def remember(take: Path, prof: str, asks: bool | None) -> None:
 
 
 def held_for_sign_off(stage: str, record: Any) -> bool:
-    """Whether the record of a step says that it waits for a sign-off. One of an older Rushes says it only in words, and
-    had nothing but videos that waited for one."""
+    """Whether the record of a step says that it waits for a sign-off. One of an older Rushes says it only in words: there
+    a video waited for the sign-offs, or for the storyboard like any other step."""
     if not isinstance(record, dict) or record.get("status") != "held":
         return False
     if (asks := record.get("waits_for")) is not None:
         return asks in ORDER
-    return stage in VIDEOS
+    return stage in VIDEOS and str(record.get("error") or SAYS).startswith(SAYS)
 
 
 def _waits(run: Path, take: Path, prof: str) -> bool:

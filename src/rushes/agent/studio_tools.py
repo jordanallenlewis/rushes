@@ -45,7 +45,8 @@ BACKGROUND = _flag(
     "Start it and return at once with a job to follow with rushes_progress. Use it for anything longer than a minute."
 )
 HANDS_ON = _flag(
-    "Wait for the approval of the storyboard and, before the final video, for the sign-offs of cut, look and package. With "
+    "Wait for the approval of the storyboard, right after the cut for its sign-off, and before the final video for the "
+    "sign-offs of look and package. With "
     "tier draft it makes the small video to look at before signing.",
 )
 
@@ -253,8 +254,8 @@ _ALL = [
     ),
     StudioTool(
         "rushes_signoff",
-        "Sign off the cut, then the look, then the package (titles, captions, graphics), each after looking at it; the final video "
-        "waits for all three in a hands-on run. status: which are signed, by whom, and which changed since. A run with tier draft makes a small video to look at first. Refused where the "
+        "Sign off the cut, then the look, then the package (titles, captions, graphics), each after looking at it. A hands-on run "
+        "stops right after the cut until it is signed, and before the final video until all three are. status: which are signed, by whom, and which changed since. A run with tier draft makes a small video to look at first. Refused where the "
         "sign-off is the person's: then ask them.",
         "signoff",
         {
