@@ -37,6 +37,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 
 import jsonschema
 
+from . import hdr
 from .contract import ERROR_KINDS, RushesError
 from .util import log
 
@@ -1112,7 +1113,7 @@ def _grab(path: Path, t: float, gray: bool = False):  # noqa: ANN202
         im.load()
     else:
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(p), "-frames:v", "1",
-               "-vf", f"scale={LIVE_WIDTH}:-2", "-f", "image2pipe", "-vcodec", "png", "-"]  # fmt: skip
+               "-vf", f"scale={LIVE_WIDTH}:-2{hdr.then(p)}", "-f", "image2pipe", "-vcodec", "png", "-"]  # fmt: skip
         r = subprocess.run(cmd, capture_output=True, timeout=30, check=False)  # noqa: S603
         if r.returncode != 0 or not r.stdout:
             raise RuntimeError(f"ffmpeg read no frame of {p.name} at {t:.2f}s")

@@ -29,9 +29,9 @@ from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
+from .. import hdr, overlays
 from .. import join_style as J
 from .. import made_facts as G
-from .. import overlays
 from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
@@ -221,6 +221,7 @@ def clip_filter(
     src = str(sp["file"])
     L = max(1, min(int(clip_frames), int(sp.get("clip_f1") or clip_frames)))  # the window's end (a spoken year)
     g: list[str] = []
+    sdr = hdr.then(src)
     if sp.get("overrun") == "loop" and s0 + n > L:
         c = max(1, min(round(xfade_s * fps), L // 3))
         # copy 0 plays [s0, L), every later copy [0, L); each joins the one before with a c-frame crossfade
@@ -231,7 +232,7 @@ def clip_filter(
         for k, ln in enumerate(lens):
             a = s0 if k == 0 else 0
             g.append(
-                f"[{k}:v]{cfr_filter(fps)},trim=start_pts={a}:end_pts={a + ln},setpts=PTS-STARTPTS,{cfr_filter(fps)},format=yuv420p[s{k}]"
+                f"[{k}:v]{cfr_filter(fps)},trim=start_pts={a}:end_pts={a + ln},setpts=PTS-STARTPTS,{cfr_filter(fps)}{sdr},format=yuv420p[s{k}]"
             )
         cur, at = "s0", lens[0]
         for k in range(1, len(lens)):
@@ -244,14 +245,14 @@ def clip_filter(
         inputs = [["-i", src]]
         g.append(
             f"[0:v]{cfr_filter(fps)},trim=start_pts={s0}:end_pts={L},setpts=(PTS-STARTPTS)/{sp_:.6f},{cfr_filter(fps)},"
-            f"tpad=stop_mode=clone:stop={n + 2},trim=end_pts={n},setpts=PTS-STARTPTS,{colour_tag}[in]"
+            f"tpad=stop_mode=clone:stop={n + 2},trim=end_pts={n},setpts=PTS-STARTPTS{sdr},{colour_tag}[in]"
         )
     else:
         inputs = [["-i", src]]
         pad = max(0, s0 + n - L) + 2
         g.append(
             f"[0:v]{cfr_filter(fps)},trim=end_pts={L},tpad=stop_mode=clone:stop={pad},"
-            f"trim=start_pts={s0}:end_pts={s0 + n},setpts=PTS-STARTPTS,{colour_tag}[in]"
+            f"trim=start_pts={s0}:end_pts={s0 + n},setpts=PTS-STARTPTS{sdr},{colour_tag}[in]"
         )
     pic = sp.get("picture") or {}
     how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
@@ -288,7 +289,7 @@ def window_frames(sp: dict, clip_frames: int, fps: float, width: int = MEASURE_W
     v = video_stream(probe(str(sp["file"]))) or {}
     sw, sh = int(v.get("width") or 16), int(v.get("height") or 9)
     h = max(2, round(sh * width / max(1, sw) / 2) * 2)
-    vf = f"{cfr_filter(fps)},trim=start_frame={s0}:end_frame={e},scale={width}:{h}:flags=area,format=gray"
+    vf = f"{cfr_filter(fps)},trim=start_frame={s0}:end_frame={e},scale={width}:{h}:flags=area{hdr.then(sp['file'])},format=gray"
     raw = run(
         ["ffmpeg", "-v", "error", "-nostdin", "-i", str(sp["file"]), "-vf", vf, "-f", "rawvideo", "-"], capture_output=True
     ).stdout
@@ -305,7 +306,7 @@ def sample_frames(
 
     out = []
     fmt = "yuv444p" if border else "gray"
-    vf = f"{_crop(box)}scale={width}:-2:flags=area,format={fmt}"
+    vf = f"{_crop(box)}scale={width}:-2:flags=area{hdr.then(path)},format={fmt}"
     for k in range(n):
         t = max(0.0, float(duration)) * (k + 0.5) / n
         raw = run(
@@ -330,7 +331,7 @@ def render_clip(
     """Write one span's clip: exactly its frames, lossless FFV1 at the master size and colour."""
     W, H = size
     n = int(sp["f1"]) - int(sp["f0"])
-    inputs, graph = clip_filter(sp, clip_frames, fps, fit, W, H, colour.tag(), xfade_s)
+    inputs, graph = clip_filter(sp, clip_frames, fps, fit, W, H, colour.after(sp["file"]), xfade_s)
     enc = mezzanine_encoder("ffv1", "yuv420p")
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
@@ -368,7 +369,7 @@ def aroll_frame(path: str, t: float, fit: str, size: tuple[int, int]):  # noqa: 
 
     w = T.ANALYSIS_W
     h = max(2, round(size[1] * w / size[0] / 2) * 2)
-    graph = "[0:v]null[in];" + fit_chain(fit, w, h) + ";[out]format=rgb24[v]"
+    graph = "[0:v]null[in];" + fit_chain(fit, w, h) + f";[out]null{hdr.then(path)},format=rgb24[v]"
     raw = run(
         ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(path), "-frames:v", "1"]
         + ["-filter_complex", graph, "-map", "[v]", "-f", "rawvideo", "-"],

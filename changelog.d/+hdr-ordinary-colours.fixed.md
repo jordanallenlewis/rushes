@@ -1,0 +1,1 @@
+**HDR recordings of phones and cameras keep their colours.** The video, its thumbnails, the contact sheet, the Shorts and the storyboard are all made in ordinary colours (BT.709) with one conversion, so nothing looks washed out and the file says what it is. HDR and ordinary clips can be joined. 10-bit footage no longer stops at the thumbnails.

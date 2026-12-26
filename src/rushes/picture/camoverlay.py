@@ -40,7 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import exposure_match, redact
+from .. import exposure_match, hdr, redact
 from ..ffpipe import Pipe
 from ..util import put_in_place
 
@@ -860,7 +860,7 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
     seek, vf = conformed_read(src["path"], f0, fps, PREROLL_S, tail_clone)
     vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + n},setpts=PTS-STARTPTS,"
     vf += redact.camera_filters(src, "cam")
-    vf += f"crop={cw}:{chh}:{cx}:{cy},"
+    vf += f"crop={cw}:{chh}:{cx}:{cy}{hdr.then(src['path'])},"
     if pix == "rgb24":
         m, r = src.get("matrix") or "bt709", src.get("range") or "tv"
         correction = exposure_match.source_filter(src.get("exposure") or "", (src.get("grade_offset", 0) + f0) / fps, n, fps)

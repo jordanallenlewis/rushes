@@ -51,6 +51,7 @@ from typing import ClassVar
 
 import numpy as np
 
+from .. import hdr
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, conformed_read, fps_rational, probe_media, video_stream
@@ -418,6 +419,7 @@ def decode_range(
     if size is not None and tuple(size) != (w, h):
         w, h = size
         vf += f",scale={w}:{h}:flags=bilinear+accurate_rnd+full_chroma_int"
+    vf += hdr.then(rush)
     from ..compute import split  # noqa: PLC0415
 
     dec, filt, enc = split((1, 1, 1), total=threads(threads_))

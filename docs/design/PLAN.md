@@ -780,7 +780,7 @@ viewers notice mostly missing. Fixes, in the audit's ranked order:
 | PF9 auto WB / exposure (backlog) | measured per-take white balance and face-referenced exposure (face median 60-70 IRE) as a gated pre-grade | planted colour cast is neutralised within tolerance; no change on a neutral take |
 | PF10 4:4:4 overlay compositing (backlog) | composite overlays in yuva444p/gbrap, one conversion to 4:2:0 at the end | chroma fringe metric on a red-on-white lower third below threshold |
 | PF11 delivery encoder settings (backlog) | x264 High, closed GOP of fps/2, 2 B-frames, CRF 18; VAAPI QVBR with the same GOP; stereo AAC 384 kbps | ffprobe of the master shows the profile, GOP and B-frames |
-| PF12 HDR sources (backlog) | detect HLG/PQ at ingest and tone-map to BT.709, or fail with a clear message | an HLG test clip delivers SDR-tagged, not HDR-tagged 8-bit |
+| PF12 HDR sources (done, #1006) | detect HLG/PQ and tone-map to BT.709 at every picture read (`rushes.hdr`) | an HLG test clip delivers SDR-tagged, not HDR-tagged 8-bit |
 | PF13 blur depth default (backlog) | `depth/vda-small` by default when fetched (flat fallback with a log line); band composite in linear light | default run with the model present records vda-small |
 | PF14 safe-area nits (backlog) | long-form caption baseline about 0.88; graphics margin 5 %; camoverlay margin 3.5-4 %; opt-in "presence" EQ preset | layout tests at the new values |
 

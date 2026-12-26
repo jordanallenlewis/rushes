@@ -52,13 +52,14 @@ def cut_chain(
     colour: Colour | None = None,
     dissolves: Mapping[int, int] | frozenset[int] = frozenset(),
     tail_clone: int = TAIL_CLONE,
+    path: str = "",
 ) -> str:
     """``[inp]`` -> the runs back to back -> ``[out]`` with PTS N / rate (one decode, split per piece)."""
     r = fps_rational(fps)
     k = len(runs)
     g = [f"[{inp}]split={k}" + "".join(f"[{prefix}s{i}]" for i in range(k))] if k > 1 else [f"[{inp}]null[{prefix}s0]"]
     for i, (a, n, *held) in enumerate(runs):
-        g.append(run_chain(f"{prefix}s{i}", a, n, fps, f"{prefix}p{i}", colour, tail_clone=tail_clone, hold=any(held)))
+        g.append(run_chain(f"{prefix}s{i}", a, n, fps, f"{prefix}p{i}", colour, tail_clone=tail_clone, hold=any(held), path=path))
     labels = [f"[{prefix}p{i}]" for i in range(k)]
     if dissolves:  # cut covers: the joins at these output frames pass through two blended frames
         labels = apply_dissolves(g, labels, [r[1] for r in runs], 0, dissolves, prefix)
@@ -87,17 +88,20 @@ def video_graph(
     main_tail_clone: int = TAIL_CLONE,
     cam_tail_clone: int = TAIL_CLONE,
     mark: str | None = None,
+    main_path: str = "",
+    cam_path: str = "",
 ) -> str:
     """The whole fast-path filter graph, ``[0:v]`` (and ``[1:v]`` for the camera) to ``[v]``. ``moves`` apply to the
     main picture only, never to the camera picture-in-picture or the captions. ``fades``: ``compose.edge_fades``
     filters, the last step before the pixel format (captions fade with the picture). ``start_pad_frames`` prepends
     clones of the uncaptioned first frame; captions stay on the edit branch and are shifted once by the concat.
-    ``mark``: a `rushes.render.watermark.chain` laid over the captioned picture, before the fades."""
+    ``mark``: a `rushes.render.watermark.chain` laid over the captioned picture, before the fades.
+    ``main_path``, ``cam_path``: the files behind the two inputs, for `run_chain`."""
     W, H = plan["width"], plan["height"]
     total = sum(p.frames for p in pieces)
     mv = move_filter(moves or [], 0, total)  # on output frames, after the picture plan, before the fit (window path)
     g = [
-        cut_chain("0:v", piece_starts(pieces, fps, main_offset), fps, "cut", "m", colour, dissolves, main_tail_clone),
+        cut_chain("0:v", piece_starts(pieces, fps, main_offset), fps, "cut", "m", colour, dissolves, main_tail_clone, main_path),
         "[cut]null"
         + "".join("," + x for x in plan["pre"])
         + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total)
@@ -114,7 +118,14 @@ def video_graph(
         y = {"bottom-right": f"H-h-{m}", "bottom-left": f"H-h-{m}", "top-right": f"{m}", "top-left": f"{m}"}[pp["corner"]]
         g.append(
             cut_chain(
-                "1:v", piece_starts(pieces, fps, pp["offset"], holds=False), fps, "camcut", "c", colour, tail_clone=cam_tail_clone
+                "1:v",
+                piece_starts(pieces, fps, pp["offset"], holds=False),
+                fps,
+                "camcut",
+                "c",
+                colour,
+                tail_clone=cam_tail_clone,
+                path=cam_path,
             )
         )
         cam_pre = "".join("," + x for x in plan.get("cam_pre") or [])

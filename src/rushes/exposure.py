@@ -20,6 +20,8 @@ from typing import Callable, Sequence
 import numpy as np
 from PIL import Image
 
+from . import hdr
+
 BLACK, WHITE = 16.0, 235.0
 MAX_STOPS = 1.2
 TARGET_SUBJECT = 148.0
@@ -73,7 +75,7 @@ def decode_frame(path: Path, at: float, width: int = 480) -> np.ndarray:
         "-frames:v",
         "1",
         "-vf",
-        f"scale={width}:-2:flags=area",
+        f"scale={width}:-2:flags=area{hdr.then(path)}",
         "-c:v",
         "png",
         "-f",

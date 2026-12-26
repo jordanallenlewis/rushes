@@ -21,7 +21,7 @@ from math import ceil
 from pathlib import Path
 from types import MappingProxyType
 
-from .. import exposure_match
+from .. import exposure_match, hdr
 from .. import redact as redact_mod
 from ..hardware import EncoderChoice
 from ..holds import split as split_holds
@@ -214,6 +214,7 @@ def run_chain(
     *,
     tail_clone: int = TAIL_CLONE,
     hold: bool = False,
+    path: str = "",
 ) -> str:
     """``[inp]`` -> exactly ``frames`` frames from index ``start`` of the CFR stream -> ``[out]`` (PTS from 0).
 
@@ -222,8 +223,9 @@ def run_chain(
     ``tpad`` clones the last frame through the caller's delay-aware tail allowance so a run that ends on or just past
     the file's last frame is never short;
     ``colour`` tags the frames with the master's colour (and converts full range to limited).
-    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still)."""
-    tag = f",{colour.tag()}" if colour else ""
+    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still). ``path``: the file behind ``[inp]``, whose
+    pictures are brought to ordinary colours first when it is HDR."""
+    tag = hdr.then(path) + (f",{colour.after(path)}" if colour else "")
     start_s = grid_start_s(start - tail_clone - 1, fps)
     end, still = (start + 1, f",tpad=stop_mode=clone:stop={frames - 1}") if hold else (start + frames, "")
     return (
@@ -504,7 +506,7 @@ def _write_window(
                 inputs[i] = [*hwdec[r.path][0], *inputs[i]]
                 g.append(f"[{i}:v]format={hwdec[r.path][1]}[{pfx}sw]")
                 inp = f"{pfx}sw"
-            g.append(run_chain(inp, r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone, hold=r.hold))
+            g.append(run_chain(inp, r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone, hold=r.hold, path=r.path))
             g.append(_labels(per_run(at, r.frames) if callable(per_run) else per_run, pfx))
             labels.append(f"[{pfx}out]")
             counts.append(r.frames)
@@ -727,7 +729,7 @@ def conform_bumper(src: Path, sources: WindowSources, enc: EncoderChoice, dst: P
         own = output_colour(vs)  # tagged, or BT.709 for HD / BT.601 for SD when untagged (as the master decides)
         conv = f"in_color_matrix={own.matrix}:in_range={'pc' if own.src_range == 'pc' else 'tv'}:{conv}"
     vf = (
-        f"{cfr_filter(S.fps)},trim=end_frame={planned},setpts=N/({S.rate})/TB,"
+        f"{cfr_filter(S.fps)},trim=end_frame={planned},setpts=N/({S.rate})/TB{hdr.then(src)},"
         f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos:{conv},"
         f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,{S.col.setparams()},"
         f"format={enc.pix_fmt or S.pix_fmt}"

@@ -56,7 +56,11 @@ recording was replaced by a shorter one. The camera in the corner may stop befor
 picture is held to the end. The fast path hands an edit whose recording ends early to the window path.
 
 **Colour** is decided once per render: the source's tags when it has a known matrix, otherwise BT.709 for HD (720 lines
-and up) and BT.601 (smpte170m) for SD, always limited range. Every picture run is tagged with it, RGB(A) overlays are
+and up) and BT.601 (smpte170m) for SD, always limited range. An HDR recording (HLG or PQ) is delivered as BT.709: every
+step that reads its pictures converts them with one table (`rushes.hdr`, a `.cube` file in the user cache for FFmpeg's
+`lut3d`), so the video, thumbnails, contact sheet, Shorts and storyboard look the same and no converted copy fills the disk.
+The table follows BT.2100, BT.2390 and BT.2408: a grey card and skin keep their brightness, diffuse white stays bright, and the
+lights above it are pressed together. Every picture run is tagged with it, RGB(A) overlays are
 converted into it, and the master carries `colorspace`, `color_primaries`, `color_trc` and `color_range`.
 
 The picture plan's measured exposure curve is role-aware: the main camera and a separate camera picture-in-picture use their own recorded constant curve. Camera overlays and presenter clips consume that same record before render, while a screen base remains unchanged.

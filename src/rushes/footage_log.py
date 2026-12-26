@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import hdr
 from .artifacts import read_artifact
 from .ffpipe import Pipe
 from .media import VIDEO_EXT, audio_streams, format_duration, probe, video_stream
@@ -170,7 +171,7 @@ def _frames(clip: Path, size: tuple[int, int]) -> Iterator[np.ndarray]:
     """Grey frames of ``clip``, ``MOTION_FPS`` a second, ``TILT_WIDTH`` wide (its shown ``size``'s aspect, even
     height), as ``(h, w)`` float32, one at a time: an hour of footage never sits in memory."""
     w, h = TILT_WIDTH, max(2, 2 * round(TILT_WIDTH * size[1] / max(1, size[0]) / 2))
-    vf = f"fps={MOTION_FPS:g},scale={w}:{h},format=gray"
+    vf = f"fps={MOTION_FPS:g},scale={w}:{h}{hdr.then(clip)},format=gray"
     for frame in _raw_frames(clip, vf, (h, w)):
         yield frame.astype(np.float32)
 

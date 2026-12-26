@@ -706,6 +706,8 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
         main_tail_clone=video_tail_clone_frames(ing, "main", fps),
         cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
         mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(ctx)) else None,
+        main_path=ing["main"],
+        cam_path=ing["cam"] if cam else "",
     )
     frames = sum(p.frames for p in pieces if p.frames > 0)
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames):  # one long encode

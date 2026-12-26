@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import hdr
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, fps_rational, probe_media, video_stream
@@ -100,7 +101,7 @@ def decode(path: Path, fps: float, width: int, pix_fmt: str = "rgb24") -> Iterat
     w, h = proxy_size(display_size(path), width)
     ch = {"rgb24": 3, "gray": 1}[pix_fmt]
     r = fps_rational(fps)
-    vf = f"fps={r.numerator}/{r.denominator},scale={w}:{h}:flags=area,format={pix_fmt}"
+    vf = f"fps={r.numerator}/{r.denominator},scale={w}:{h}:flags=area{hdr.then(path)},format={pix_fmt}"
     cmd = ["ffmpeg", "-v", "error", "-nostdin", *MEDIA_INPUT, "-i", str(path), "-map", "0:v:0", "-an"]
     cmd += ["-vf", vf, "-f", "rawvideo", "-"]
     proc = Pipe(cmd, stdout=True)  # stderr to a file: it can never fill a pipe and stall the stream

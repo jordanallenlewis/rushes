@@ -44,6 +44,7 @@ from .. import (
     cold_open,
     damage,
     decisions,
+    hdr,
     highlights,
     loud_moments,
     pauses,
@@ -195,7 +196,7 @@ def highlight_look(ctx: Ctx, duration: float) -> dict[str, np.ndarray] | None:
     src = str(ing["main"])
     offset = video_offset_s(ing, "main")
     w, h = highlights.LOOK_SIZE
-    vf = f"setpts=PTS-STARTPTS-({offset})/TB,fps={1 / highlights.STEP:g}:start_time=0,scale={w}:{h}:flags=area,format=rgb24"
+    vf = f"setpts=PTS-STARTPTS-({offset})/TB,fps={1 / highlights.STEP:g}:start_time=0,scale={w}:{h}:flags=area{hdr.then(src)},format=rgb24"
     size = w * h * 3
     pipe = Pipe(
         ["ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0:v:0", "-an", "-t", f"{duration:.3f}", "-vf", vf]

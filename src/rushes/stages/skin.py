@@ -48,7 +48,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 
-from .. import mezzanine
+from .. import hdr, mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
@@ -416,7 +416,7 @@ def _vf(rush: Path, rush_fps: float, f0: int, f1: int, convert: str, *, tail_clo
     """Seek arguments and the conform filter for frames ``[f0, f1)`` (render's grid, as `engines.matte.decode_range`),
     ending in ``convert``."""
     seek, vf = conformed_read(rush, f0, rush_fps, PREROLL_S, tail_clone)
-    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS,"
+    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS{hdr.then(rush)},"
     return seek, vf + convert
 
 

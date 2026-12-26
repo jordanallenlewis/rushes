@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import hdr
 from .util import put_in_place
 
 STEP_S = 0.25  # candidate clean frames lie this far apart
@@ -120,7 +121,7 @@ def extract(path: str, file_t: float, box: dict, size: tuple[int, int], dst: Pat
             "-frames:v",
             "1",
             "-vf",
-            f"crop={w}:{h}:{x}:{y}",
+            f"crop={w}:{h}:{x}:{y}{hdr.then(path)}",
             str(tmp),
         ]
     )

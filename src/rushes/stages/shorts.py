@@ -48,7 +48,7 @@ from pathlib import Path
 import numpy as np
 import pysubs2
 
-from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice
+from .. import exposure_match, hdr, made_facts, mezzanine, roles, shorts_choice
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -630,6 +630,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
     pre = "".join("," + x for x in plan["pre"])
     pre += exposure_match.filters(exposure_match.timeline(plan, "main", sp, fps), 0, length)
+    sdr = hdr.first(ing["main"])
     graph = (  # redaction blurs run on the source frame, before the plan and the fit
         cut_chain(
             "0:v",
@@ -639,7 +640,11 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
             "m",
             tail_clone=video_tail_clone_frames(ing, "main", fps),
         )
-        + (f";[cut]{colour.tag()}[bin];{';'.join(blur)};[bout]null{pre}[in];" if blur else f";[cut]{colour.tag()}{pre}[in];")
+        + (
+            f";[cut]{sdr}{colour.tag()}[bin];{';'.join(blur)};[bout]null{pre}[in];"
+            if blur
+            else f";[cut]{sdr}{colour.tag()}{pre}[in];"
+        )
         + fit_chain(S["fit"], W, H)
     )
     inputs = [["-i", ing["main"]]]
@@ -654,7 +659,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
             else:
                 graph += f";[out]trim=end_frame={before},setpts=PTS-STARTPTS[before]"
             labels.append("[before]")
-        graph += ";" + run_chain("1:v", src.start, src.frames, fps, "sting_in", colour)
+        graph += ";" + run_chain("1:v", src.start, src.frames, fps, "sting_in", colour, path=src.path)
         graph += ";" + fit_chain("pad", W, H).replace("[in]", "[sting_in]").replace("[out]", "[sting]")
         labels.append("[sting]")
         if after:

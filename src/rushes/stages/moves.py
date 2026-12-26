@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .. import hdr
 from .. import join_style as J
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
@@ -429,7 +430,7 @@ REGION_SHARE = (0.002, 0.2)  # a frame change over this share range is a local e
 def _gray_frames(path: Path, t0: float, dur: float, fps: float, width: int, src: tuple[int, int]) -> list[np.ndarray]:
     """Small gray frames of ``path`` from ``t0`` (seconds, file time) for ``dur`` seconds at ``fps``: one ffmpeg run."""
     h = max(2, round(src[1] * width / max(1, src[0]) / 2) * 2)
-    vf = f"fps={fps:g},scale={width}:{h}:flags=area,format=gray"
+    vf = f"fps={fps:g},scale={width}:{h}:flags=area{hdr.then(path)},format=gray"
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t0):.6f}", "-t", f"{dur:.6f}", "-i", path, "-map", "0:v:0", "-an"]
     try:
         raw = run([*cmd, "-vf", vf, "-f", "rawvideo", "-"], capture_output=True).stdout

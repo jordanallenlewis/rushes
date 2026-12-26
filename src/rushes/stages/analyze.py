@@ -41,7 +41,7 @@ from typing import Callable
 
 import numpy as np
 
-from .. import damage, ffprogress
+from .. import damage, ffprogress, hdr
 from ..artifacts import read_artifact, write_artifact
 from ..cache import code_fingerprint, hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
@@ -301,7 +301,7 @@ def refine_cut(
     f1 = int(np.ceil(t1 * src_fps)) + 1
     w, h = proxy_size(size, 160)
     ss = max(0.0, (f0 - 0.25) / src_fps)
-    vf = f"scale={w}:{h}:flags=area,format=gray"
+    vf = f"scale={w}:{h}:flags=area{hdr.then(rush)},format=gray"
     raw = _ffmpeg(
         ["-ss", f"{ss:.6f}", "-i", rush, "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", f1 - f0 + 1, "-f", "rawvideo", "-"],
         slots=slots,
@@ -362,7 +362,8 @@ def proxy_args(
     r = fps_rational(fps)
     dec_threads, filter_threads, encode_threads = _thread_caps(threads)
     rate = f"fps={r.numerator}/{r.denominator}"
-    vf = f"{rate},scale={w}:{h}:in_range=auto:out_range=full:flags=area,format=yuvj420p"
+    sdr = lambda w, h: f"scale={w}:{h}:flags=area{to}," if (to := hdr.then(rush)) else ""  # noqa: E731 - small first: fewer to convert
+    vf = f"{rate},{sdr(w, h)}scale={w}:{h}:in_range=auto:out_range=full:flags=area,format=yuvj420p"
     head = [
         "ffmpeg",
         "-v",
@@ -385,7 +386,7 @@ def proxy_args(
     args = [*head, "-c:v", "mjpeg", "-q:v", "2", "-threads", str(encode_threads), str(out)]
     if src_fps is None:
         return args
-    tiny = f"{cfr_filter(src_fps)},scale={damage.WIDTH}:{damage.HEIGHT}:in_range=auto:out_range=full:flags=area,format=gray"
+    tiny = f"{cfr_filter(src_fps)},{sdr(damage.WIDTH, damage.HEIGHT)}scale={damage.WIDTH}:{damage.HEIGHT}:in_range=auto:out_range=full:flags=area,format=gray"
     grey = ["-map", "0:v:0", "-an", "-filter_threads", str(filter_threads), "-vf", tiny, "-fps_mode", "passthrough"]
     return [*args, *grey, "-f", "rawvideo", str(grey_file(out))]
 

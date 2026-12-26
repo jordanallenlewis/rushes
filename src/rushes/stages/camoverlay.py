@@ -41,8 +41,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import hdr, overlays, redact
 from .. import join_style as J
-from .. import overlays, redact
 from ..artifacts import read_artifact, write_artifact
 from ..broll_text import covers_text
 from ..cache import read_text_shared
@@ -164,7 +164,7 @@ def screen_samples(path: Path, offset: float, last_t: float) -> Iterator[np.ndar
     w, h = proxy_size(display_size(path), SCORE_WIDTH)
     r = fps_rational(SCORE_FPS)
     until = max(0.0, last_t + offset) + 2 / SCORE_FPS
-    vf = f"fps={r.numerator}/{r.denominator},scale={w}:{h}:flags=area,format=gray"
+    vf = f"fps={r.numerator}/{r.denominator},scale={w}:{h}:flags=area{hdr.then(path)},format=gray"
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-t", f"{until:.3f}", "-i", str(path), "-map", "0:v:0", "-an", "-sn"]
     cmd += ["-vf", vf, "-f", "rawvideo", "-"]
     proc = Pipe(cmd, stdout=True)  # stderr to a file: it can never fill a pipe and stall the stream

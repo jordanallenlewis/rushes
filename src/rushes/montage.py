@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import made_facts
+from . import hdr, made_facts
 from .contract import RushesError
 from .ffpipe import Pipe
 from .util import put_in_place, restore_replaced
@@ -439,6 +439,7 @@ def _frame_of(path: str, at: float, w: int, h: int) -> Image.Image:
             path,
             "-frames:v",
             "1",
+            *(["-vf", sdr] if (sdr := hdr.filters(path)) else []),
             "-f",
             "image2pipe",
             "-vcodec",

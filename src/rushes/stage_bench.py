@@ -30,6 +30,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from . import hdr
+
 DEVICES = ("cpu", "gpu", "remote")
 STAGES = ("skin", "bokeh", "render")
 
@@ -81,7 +83,7 @@ def _encode_request(rush: Path, f0: int, frames: int, fps: float, pix: str, colo
     from .util import run  # noqa: PLC0415
 
     part, audio, enc = work / "part.mkv", work / "silence.wav", mezzanine_encoder("ffv1", pix)
-    vf = f"{cfr_filter(fps)},trim=start_frame={f0}:end_frame={f0 + frames},setpts=PTS-STARTPTS"
+    vf = f"{cfr_filter(fps)},trim=start_frame={f0}:end_frame={f0 + frames},setpts=PTS-STARTPTS{hdr.then(rush)}"
     run(["ffmpeg", "-v", "error", "-y", "-i", str(rush), "-vf", vf, "-an", *enc.cargs, "-pix_fmt", enc.pix_fmt or pix, str(part)])
     silence = f"anullsrc=r=48000:cl=stereo:d={frames / fps:.6f}"
     run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", silence, str(audio)])

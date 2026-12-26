@@ -26,7 +26,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from .. import disclosure, privacy
+from .. import disclosure, hdr, privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
@@ -124,7 +124,7 @@ def scene_times(src: str, t0: float, t1: float, offset: float, threshold: float)
     a = max(0.0, t0 + offset)
     err = stderr_of(
         ["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{a:.3f}", "-t", f"{t1 + offset - a:.3f}", "-i", src, "-an"]
-        + ["-vf", f"scale=160:-2,select='gt(scene,{threshold:g})',showinfo", "-f", "null", "-"]
+        + ["-vf", f"scale=160:-2{hdr.then(src)},select='gt(scene,{threshold:g})',showinfo", "-f", "null", "-"]
     )
     out: list[float] = []
     for m in re.finditer(r"pts_time:\s*([0-9.]+)", err):
@@ -327,7 +327,7 @@ def _patch(ctx: Ctx, r: dict, src: str, offset: float) -> dict:
         try:
             raw = subprocess.run(
                 ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t + offset):.6f}", "-i", src, "-map", "0:v:0", "-frames:v", "1",
-                 "-vf", f"scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"],
+                 "-vf", f"scale={w}:{h}:flags=area{hdr.then(src)},format=gray", "-f", "rawvideo", "-"],
                 capture_output=True, check=True,
             ).stdout  # fmt: skip
         except (OSError, subprocess.CalledProcessError):

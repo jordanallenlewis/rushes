@@ -10,13 +10,21 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image
 
+from .. import hdr
+
 BROLL_SAMPLES = 6
 BROLL_SCORE_W = 480
 
 
 def _grab_rgb(src: str, at: float, width: int | None) -> np.ndarray | None:
     command = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
-    command += (["-vf", f"scale='min({width},iw)':-2"] if width else []) + ["-f", "image2pipe", "-c:v", "png", "-"]
+    command += ["-vf", (f"scale='min({width},iw)':-2" if width else "null") + hdr.then(src)] + [
+        "-f",
+        "image2pipe",
+        "-c:v",
+        "png",
+        "-",
+    ]
     raw = subprocess.run(command, capture_output=True).stdout
     return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB")) if raw else None
 

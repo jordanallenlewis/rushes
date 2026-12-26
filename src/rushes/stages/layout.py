@@ -26,9 +26,9 @@ import json
 import shutil
 from pathlib import Path
 
+from .. import hdr, overlays, redact
 from .. import join_style as J
 from .. import layout as LAY
-from .. import overlays, redact
 from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
@@ -197,7 +197,7 @@ def render_face(
         cmd += [*seek, "-i", str(s["path"])]
         vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
         vf += "setpts=PTS-STARTPTS," + redact.camera_filters(s, f"face{k}")
-        vf += f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
+        vf += f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1{hdr.then(s['path'])},{colour.after(s['path'])}"
         correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps)
         vf += (f",{correction}" if correction else "") + ",format=yuv420p"
         chains.append(f"[{k}:v:0]{vf}[s{k}]")

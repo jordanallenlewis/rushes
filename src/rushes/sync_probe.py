@@ -34,6 +34,7 @@ from typing import Any
 
 import numpy as np
 
+from . import hdr
 from .ffpipe import Pipe
 from .mediapipe_runtime import mediapipe_available, model_option
 
@@ -77,7 +78,7 @@ def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
     st = json.loads(probe)["streams"][0]
     h = round(int(st["height"]) * WIDTH / int(st["width"]) / 2) * 2
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:v:0",
-           "-vf", f"fps={FPS},scale={WIDTH}:{h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]  # fmt: skip
+           "-vf", f"fps={FPS},scale={WIDTH}:{h}{hdr.then(path)}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]  # fmt: skip
     pipe, size, done = Pipe(cmd, stdout=True), h * WIDTH * 3, False
     assert pipe.stdout is not None
     try:

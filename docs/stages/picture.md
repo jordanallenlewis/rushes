@@ -58,7 +58,7 @@ Alternatives:
 | `picture.pip_corner` | `"bottom-right"` | Corner for the camera: `bottom-right`, `bottom-left`, `top-right`, `top-left`. |
 | `picture.pip_size` | `0.22` | Camera width as a share of the frame width. |
 | `picture.pip_margin` | `0.025` | Gap to the frame edges as a share of the frame width. |
-| `picture.fit` | `"pad"` | `crop` fills the frame, `pad` adds black bars, `blur` fills the bars with a blurred copy. |
+| `picture.fit` | `"pad"` | `crop` fills the frame around the middle (a run says first when a fifth or more of the picture goes), `pad` adds black bars, `blur` fills the bars with a blurred copy. |
 | `picture.denoise` | `"off"` | `off`, `light` or `medium` (ffmpeg `hqdn3d`). |
 | `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video. The stage fails if the file is missing. |
 | `picture.eq` | `""` | Extra ffmpeg `eq` arguments, for example `contrast=1.03:saturation=1.05`. |

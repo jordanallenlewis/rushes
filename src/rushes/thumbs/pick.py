@@ -61,6 +61,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .. import hdr
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..util import fitting_command, log
 from . import burned, pictures
@@ -248,7 +249,7 @@ def scale_filter(w: int, work_height: int = 0) -> str:
 def grab_rgb(src: Path | str, t: float, w: int = MEASURE_W, work_height: int = 0) -> np.ndarray | None:
     """The frame at rush time ``t`` as RGB, ``w`` px wide (never upscaled; at most ``work_height`` tall when set)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(src), "-frames:v", "1"]
-    cmd += ["-vf", scale_filter(w, work_height), "-f", "image2pipe", "-c:v", "png", "-"]
+    cmd += ["-vf", scale_filter(w, work_height) + hdr.then(src), "-f", "image2pipe", "-c:v", "png", "-"]
     raw = subprocess.run(cmd, capture_output=True).stdout
     if not raw:
         return None
@@ -432,7 +433,7 @@ def _grab_run(
         "0:v:0",
         "-an",
         "-vf",
-        f"select='{_select([k - base for k in order])}',{scale_filter(w, work_height)}",
+        f"select='{_select([k - base for k in order])}',{scale_filter(w, work_height)}{hdr.then(src)},format=rgb24",  # 10-bit footage else comes as 16-bit PPM
         "-fps_mode",
         "passthrough",
     ]

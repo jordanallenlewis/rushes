@@ -32,7 +32,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, made_facts, privacy, redact
+from .. import decisions, gatehelp, hdr, made_facts, privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..cache import read_text_shared
 from ..contract import RushesError
@@ -370,7 +370,8 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
     """The frame at ``at`` as a PNG; with ``work_height`` at most that many lines tall (aspect kept)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
     exposure = source_filter(exposure, at)
-    filters = [f"scale=out_range=tv,setparams=range=tv,{exposure}"] if exposure else []
+    filters = [sdr] if (sdr := hdr.filters(src)) else []
+    filters += [f"scale=out_range=tv,setparams=range=tv,{exposure}"] if exposure else []
     if work_height > 0:
         filters.append(f"scale=-2:'min({int(work_height)},ih)'")
     if filters:

@@ -63,7 +63,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import hardware, mezzanine
+from .. import hardware, hdr, mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
@@ -238,7 +238,7 @@ def _planes(
     `engines.matte.decode_range`), in ``lay``'s pixel format (no conversion when the file already is)."""
     w, h = size
     seek, vf = conformed_read(path, f0, fps, PREROLL_S, tail_clone)
-    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
+    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS{hdr.then(path)}"
     from ..compute import split  # noqa: PLC0415
 
     dec, filt, enc = split((DECODE_WEIGHT, 1, 1), total=threads_)  # rawvideo out: the decoder is the work

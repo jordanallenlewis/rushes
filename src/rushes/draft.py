@@ -305,6 +305,8 @@ def render_draft(dctx: Ctx) -> dict:
                 main_tail_clone=video_tail_clone_frames(ing, "main", fps),
                 cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
                 mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(dctx)) else None,
+                main_path=ing["main"],
+                cam_path=ing["cam"] if cam else "",
             )
             inputs = [["-i", ing["main"]]] + ([["-i", ing["cam"]]] if cam else [])
             edit_frames = sum(p.frames for p in pieces if p.frames > 0)

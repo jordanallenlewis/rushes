@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import hdr
 from .media import probe, video_stream
 from .util import filter_script_flag, log
 
@@ -67,7 +68,7 @@ def decode_frames(
     for name, at in targets.items():
         source = f"in{name}" if len(targets) > 1 else "0:v:0"
         select = _first_at_or_after(sorted(set(at.values())))
-        graph.append(f"[{source}]select='{select}',{groups[name][1]},showinfo@{name}[{name}]")
+        graph.append(f"[{source}]select='{select}'{hdr.then(src)},{groups[name][1]},showinfo@{name}[{name}]")
         cmd += ["-map", f"[{name}]", "-an", "-fps_mode", "passthrough", "-start_number", "0", str(d / f"{name}%06d.png")]
     gf.write_text(";".join(graph), encoding="utf-8")
     with err.open("wb") as log_f:

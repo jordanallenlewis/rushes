@@ -33,6 +33,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from . import hdr
 from .made_facts import KINDS, look, mark, safely, sha256_of
 from .util import run
 
@@ -219,7 +220,8 @@ def build(
 
     under = safely(lambda: look(recording, filmed=True))  # its own sound is not used
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]
-    cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
+    graph = hold_filter(plan["holds"], frames, fps).removesuffix("[v]") + f"{hdr.then(recording)}[v]"
+    cmd += ["-filter_complex", graph, "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
     cmd += [*DROP, "-metadata:s:a:0", "title=voice", *mark(under, "voice")]
     cmd += [str(out / TAKE_VIDEO)]

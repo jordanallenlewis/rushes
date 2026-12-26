@@ -31,7 +31,7 @@ The whole `[ingest]` and `[rushes]` sections.
 | Key | Default | Meaning |
 |---|---|---|
 | `ingest.main` | `""` | Glob (relative to the take folder) for the main video. Empty means the largest video file. |
-| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. Clips with different numbers of audio tracks are refused, and so is a mix of HDR and standard clips. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
+| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. An HDR clip is brought to ordinary colours. Clips with different numbers of audio tracks are refused. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
 | `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |
@@ -64,6 +64,23 @@ To override the choice:
 The choice applies to the file the voice comes from: the main file, or the `ingest.audio` file when one is set.
 
 The choice and the reason are logged and recorded in `work/ingest.json` under `audio_track`: file, index, title, mode, reason, every candidate with its score, the decision id `track:<10 hex>`, and `override_key: "ingest.audio_track"`. When the file has more than one audio stream, the stage also emits a `considering` / `decided` event pair, so the web UI can show the choice. `ingest.audio_track` is a safe set key, so a take's `edits.json`, an agent or the web UI can override it.
+
+## What a run says about a recording first
+
+With its first step a run says what will happen to a recording because of how it was made, and what else can be done
+(`rushes.recordings`; on the event stream as a `notice`, in the log as `NOTE`, in the studio and in the storyboard). Nothing
+stops: end the run if you want the other way.
+
+- **Its shape.** A style with `picture.fit = "crop"` cuts a recording of another shape down to the video's, around the
+  middle. From a fifth of the picture on, the run says how much goes and from which sides, and how much the rest is enlarged.
+  To keep all of it set `picture.fit = "blur"`; for an upright video use an upright style such as `short-vertical`. The final
+  check says it once more (`info.cut_away` in `out/qa.json`).
+- **HDR** (HLG of phones, PQ of cameras). The video is made in ordinary colours (BT.709), see [render](render.md).
+- **AVI.** The format has no place to say when a picture is shown. With H.264 or MPEG-4 FFmpeg then shows each picture some
+  frames late and may read twice the frame rate. Ingest works the times out and reads a copy that says them:
+  `work/clips/<name>-<6 hex>.mkv`, as large as the recording, with nothing encoded again (a file that cannot be put right this
+  way is encoded once, near-lossless). `ingest.json` `originals` names the recording. Motion JPEG needs none of this.
+- **An AVI file that was cut off** is used as far as it goes.
 
 ## Inputs and outputs
 

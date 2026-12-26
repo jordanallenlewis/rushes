@@ -16,6 +16,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+from . import hdr
 from .artifacts import read_artifact
 from .contract import RushesError
 from .pipeline import Ctx
@@ -89,7 +90,7 @@ def render_proxy(ingest: dict, voice: Path, edl: dict, dst: Path, height: int, b
         fades += [f"afade=t=out:st={max(0.0, b - a - FADE_S):.3f}:d={FADE_S}"] if not p.sound1 else []
         fade = ",".join([*fades, "aresample=48000"])
         blur = blur_lines(boxes or [], p, sw, sh, fps, "0:v", "bl")
-        video = [*blur, f"[{'bl' if blur else '0:v'}]scale=-2:{height},format=yuv420p[v]"]
+        video = [*blur, f"[{'bl' if blur else '0:v'}]scale=-2:{height}{hdr.then(src)},format=yuv420p[v]"]
         audio = ["-map", "1:a:0", "-af", fade]
         if len(sound) > 1:
             parts = "".join(f"[{n}:a:0]" for n in range(1, len(sound) + 1))
