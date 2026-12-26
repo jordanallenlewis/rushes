@@ -155,7 +155,7 @@ def test_how_much_sound_a_broken_off_word_needs(broken_s, sure, stays):
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("after", ["raw", "word"])
 def test_a_real_voice_that_holds_a_word_is_heard_as_one_sound(tmp_path, after):
-    """The "a" of the sample take, three times as long: its sound ends where the next word begins."""
+    """The "a" of the sample take, ten times as long: its sound ends before the next word begins."""
     import subprocess
     from pathlib import Path
 
@@ -163,8 +163,8 @@ def test_a_real_voice_that_holds_a_word_is_heard_as_one_sound(tmp_path, after):
 
     take = Path(__file__).parent.parent / "examples" / "sample-take"
 
-    def sound(start: float, seconds: float, tempo: str = "anull") -> np.ndarray:
-        out, part = tmp_path / "part.wav", f"atrim={start}:{start + seconds},asetpts=PTS-STARTPTS,{tempo}"
+    def sound(start: float, seconds: float) -> np.ndarray:
+        out, part = tmp_path / "part.wav", f"atrim={start}:{start + seconds},asetpts=PTS-STARTPTS"
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(take / "take.mp4"), "-vn", "-af", part, "-ac", "1", "-ar", "16000"]
         subprocess.run([*cmd, str(out)], check=True)
         return sf.read(out)[0]
@@ -173,11 +173,12 @@ def test_a_real_voice_that_holds_a_word_is_heard_as_one_sound(tmp_path, after):
     words = doc.get("words", doc)
     k = next(i for i, w in enumerate(words) if w["w"] == "a" and words[i + 1]["w"].startswith(after))
     t0, t1 = words[k]["t0"], words[k]["t1"]
-    held = sound(t0, t1 - t0, "atempo=0.5,atempo=0.6667")
+    held = np.tile(sound(t0, t1 - t0), 10)
     x = np.concatenate([held, sound(t1, 0.4)])
     start, end = round(0.45 * len(held) / align.HOP), len(held) / align.HOP
     timbre = align._timbre(x[start * align.HOP :])
-    assert align._held(timbre, np.ones(len(timbre), bool), 0) + start == pytest.approx(end, abs=2)
+    goes_on = (words[k + 1]["t0"] - t1) * 16000 / align.HOP  # the voice still holds it a moment after its letters
+    assert end - 1 <= align._held(timbre, np.ones(len(timbre), bool), 0) + start <= end + goes_on
 
 
 @pytest.mark.parametrize("sure", [True, False], ids=["heard", "guessed"])
