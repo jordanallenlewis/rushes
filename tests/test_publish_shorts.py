@@ -568,12 +568,41 @@ def test_only_a_setting_that_is_unknown_is_left_out(publish, repaired, project):
     assert "captions.max_chars=21" in fix and "no.such" not in fix and "gone" not in fix
 
 
+@pytest.mark.parametrize("off", [["shorts.enabled=false"], ["shorts.count=0"], ['stages.skip=["shorts", "broll"]']])
+def test_a_setting_that_is_unknown_beside_one_that_switches_off(publish, repaired, project, off):
+    project.state(lambda d: d["newest_run"].update(set=["no.such=1", *off]))
+    fix = repaired(publish("--short", "1"), "cannot tell")
+    assert "no.such" not in fix and "shorts." not in fix and ("broll" in fix) == ("broll" in off[0])
+
+
+@pytest.mark.parametrize(
+    ("given", "left"),
+    [
+        (["shorts.min_s=50", "shorts.max_s=40"], ["shorts.max_s=40"]),  # they contradict: the newer one counts
+        (["shorts.min_s=70", "shorts.max_s=90", "no.such=1"], ["shorts.min_s=70", "shorts.max_s=90"]),
+        (["shorts.max_s=90", "shorts.min_s=70", "no.such=1"], ["shorts.max_s=90", "shorts.min_s=70"]),
+    ],
+)
+def test_the_command_keeps_what_loads_together(publish, repaired, project, given, left):
+    project.state(lambda d: d["newest_run"].update(set=given))
+    fix = repaired(publish("--short", "1"), "cannot tell")
+    assert [w for w in shlex.split(fix) if w.startswith(("shorts", "no."))] == left
+
+
+def test_a_hardware_file_that_is_no_preset(publish, repaired, project, tmp_path):
+    (tmp_path / "hw.toml").write_bytes(b"\xff\xfe")
+    project.state(lambda d: d["newest_run"].update(hardware=str(tmp_path / "hw.toml")))
+    assert "hw.toml" not in repaired(publish("--short", "1"), "cannot tell").split("rushes run")[1]
+
+
 def test_a_file_of_the_settings_that_is_gone(publish, project, tmp_path):
     """A run with the same settings would stop on it, so no such command is printed."""
     (tmp_path / "m.wav").write_bytes(b"one")
     project.finish(given=[f"audio.music={tmp_path / 'm.wav'}"])
     (tmp_path / "m.wav").unlink()
     assert "rushes run" not in refused(publish("--short", "1"), "no longer there")
+    (tmp_path / "new.wav").write_bytes(b"two")
+    assert "new.wav" in refused(publish("--short", "1", "--set", f"audio.music={tmp_path / 'new.wav'}"))
     (tmp_path / "m.wav").write_bytes(b"one")
     assert publish("--short", "1") is None
 

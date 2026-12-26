@@ -108,7 +108,6 @@ class Shorts:
 
     def _judged(self, asked: Callable[[dict], bool]) -> dict[str, str] | None:
         from ..pipeline import load_state  # noqa: PLC0415
-        from ..profiles import ProfileError  # noqa: PLC0415
 
         try:
             ctx = self._switched_on()
@@ -117,27 +116,35 @@ class Shorts:
         except Exception as e:  # noqa: BLE001 - run and status end as they would without this check
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
-            if isinstance(e, ProfileError) and (self.sets or self.hardware):
-                fix = self._command(*self._known())  # a run without what this Rushes no longer has helps
+            if known := self._known():
+                fix = self._command(*known)  # a run without what this Rushes no longer has helps
             return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
 
-    def _known(self) -> tuple[list[str], str | None]:
-        """The settings and the hardware preset that still load, each by itself."""
-        from ..profiles import ProfileError, load  # noqa: PLC0415
+    def _known(self) -> tuple[list[str], str | None] | None:
+        """What still loads together of the settings, the newest first, and the hardware preset; none that switches the
+        Shorts off. None when all of it loads, or the profile itself does not."""
+        from ..profiles import load  # noqa: PLC0415
 
-        def loads(sets: list[str], hardware: str | None) -> bool:
+        def loads(sets: Sequence[str], hardware: str | None) -> bool:
             try:
-                return bool(load(self.profile, list(self.paths), hardware, sets))
-            except ProfileError:
+                return bool(load(self.profile, list(self.paths), hardware, list(sets)))
+            except Exception:  # noqa: BLE001 - a preset can be any file
                 return False
 
-        return [v for v in self.sets if loads([v], None)], self.hardware if loads([], self.hardware) else None
+        if loads(self.sets, self.hardware) or not loads([], None):
+            return None
+        hardware, sets = self.hardware if loads([], self.hardware) else None, _switched(self.sets)[0]
+        keep: set[int] = set()
+        for i in [*reversed(range(len(sets))), *range(len(sets))]:  # twice: one may need another one
+            if loads([v for k, v in enumerate(sets) if k in keep | {i}], hardware):
+                keep.add(i)
+        return [v for k, v in enumerate(sets) if k in keep], hardware
 
     def _gone(self) -> list[str]:
         """Files and folders that a --set names in full and that are not there any more."""
         from ..profiles import PATH_KEYS, setting  # noqa: PLC0415
 
-        named = [str(v) for k, v in map(setting, self.sets) if k in PATH_KEYS and v]
+        named = [str(v) for k, v in dict(map(setting, self.sets)).items() if k in PATH_KEYS and v]  # the last one wins
         return [v for v in named if not Path(v).expanduser().exists()]
 
     def _ctx(self) -> Ctx:
@@ -162,12 +169,8 @@ class Shorts:
         def like_these(c: Ctx) -> bool:
             return own_key(c, st, record) == record.get("own_key")
 
-        given = [(text, *setting(text)) for text in self.sets]
-        dropped = {k: v for _, k, v in given if _off(k, v)}
         as_given = _with(ctx, {"stages.skip": _without_shorts(ctx.p("stages.skip"))})
-        self.sets = [text for text, k, v in given if not _off(k, v)]
-        if "stages.skip" in dropped:  # what else it skips stays skipped
-            self.sets.append(_said("stages.skip", _without_shorts(dropped["stages.skip"])))
+        self.sets, dropped = _switched(self.sets)
         if dropped:
             ctx = self._ctx()
         wanted: dict[str, Any] = {}
@@ -374,6 +377,23 @@ def _off(key: str, value: Any) -> bool:
     if key == "shorts.count":
         return not isinstance(value, str) and int(value or 0) <= 0
     return key == "stages.skip" and "shorts" in (value or [])
+
+
+def _switched(sets: Sequence[str]) -> tuple[list[str], set[str]]:
+    """The settings without the ones that switch the Shorts off, and the keys of those. What else a list of steps skips
+    stays skipped."""
+    from ..profiles import setting  # noqa: PLC0415
+
+    out, dropped = [], set()
+    for text in sets:
+        k, v = setting(text) if "=" in text else (text, None)
+        if not _off(k, v):
+            out.append(text)
+            continue
+        dropped.add(k)
+        if k == "stages.skip":
+            out.append(_said(k, _without_shorts(v)))
+    return out, dropped
 
 
 def _without_shorts(skip: list[str] | None) -> list[str]:
