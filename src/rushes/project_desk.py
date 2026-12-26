@@ -179,8 +179,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
         files = [(n, st.st_size) for n, st in files_beneath(run, "out") if not n.startswith(".")]
         old = Shorts(take, run, str(prof.path or prof.name)).outdated_files([n for n, _ in files])
         out["outputs"] = [{"path": f"out/{n}", "bytes": size, **({"outdated": old[n]} if n in old else {})} for n, size in files]
-    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages)) if stages else []
-    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
+    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages), signoff.waiting(ctx)) if stages else []
+    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "waiting", "changed")} for r in signed]
     out["next"] = _next(out)
     return out
 

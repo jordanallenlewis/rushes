@@ -129,41 +129,46 @@ class Shorts:
 
     def _switched_on(self) -> Ctx:
         """The run that makes Shorts: ``sets`` without the ones that switch them off, and with what it takes to switch
-        them on where the profile does. How many were asked for before is told by the Shorts that are there."""
+        them on where the profile does. How many were asked for before is told by the Shorts that are there. Shorts that
+        a person chose (``edits.json``) are made whatever ``shorts.enabled`` and ``shorts.count`` say."""
+        from ..artifacts import chosen_shorts  # noqa: PLC0415
         from ..pipeline import load_stages, load_state, own_key  # noqa: PLC0415
         from ..profiles import load, setting  # noqa: PLC0415
 
-        given, self._first = [(text, *setting(text)) for text in self.sets], ""
-        less = [(text, k, v) for text, k, v in given if not _off(k, v)]
-        self.sets = [text for text, _, _ in less]
-        if any(k == "stages.skip" and _off(k, v) for _, k, v in given):  # what else it skips stays skipped
-            last = [v for _, k, v in given if k == "stages.skip"][-1]
-            self.sets.append(_said("stages.skip", [n for n in last if n != "shorts"]))
-        ctx = self._ctx()
-        uncounted = any(k == "shorts.count" and _off(k, v) for _, k, v in given) or _off("shorts.count", ctx.p("shorts.count"))
+        ctx, self._first = self._ctx(), ""
+        chosen, st = bool(chosen_shorts(ctx.take)), load_stages()["shorts"]
+        record = load_state(ctx)["stages"].get("shorts") or {}
+
+        def like_these(c: Ctx) -> bool:
+            return own_key(c, st, record) == record.get("own_key")
+
+        given = [(text, *setting(text)) for text in self.sets]
+        dropped = {k: v for _, k, v in given if _off(k, v)}
+        as_given = _with(ctx, {"stages.skip": _without_shorts(ctx.p("stages.skip"))})
+        self.sets = [text for text, k, v in given if not _off(k, v)]
+        if "stages.skip" in dropped:  # what else it skips stays skipped
+            self.sets.append(_said("stages.skip", _without_shorts(dropped["stages.skip"])))
+        if dropped:
+            ctx = self._ctx()
         wanted: dict[str, Any] = {}
-        if _off("shorts.enabled", ctx.p("shorts.enabled")):
-            wanted["shorts.enabled"] = True
         if _off("stages.skip", ctx.p("stages.skip")):
-            wanted["stages.skip"] = [n for n in ctx.p("stages.skip") if n != "shorts"]
-        if uncounted:
-            now = int(ctx.p("shorts.count") or 0)
+            wanted["stages.skip"] = _without_shorts(ctx.p("stages.skip"))
+        if _off("shorts.enabled", ctx.p("shorts.enabled")) and not chosen:
+            wanted["shorts.enabled"] = True
+        now = int(ctx.p("shorts.count") or 0)
+        if "shorts.count" in dropped or (now <= 0 and not chosen):
             usual = now if now > 0 else int(load("builtin:base").get("shorts.count"))
-            record, st = load_state(ctx)["stages"].get("shorts") or {}, load_stages()["shorts"]
-            like = (
-                n
-                for n in dict.fromkeys([usual, *range(1, 11)])
-                if own_key(_with(ctx, {**wanted, "shorts.count": n}), st, record) == record.get("own")
-            )
-            if (count := next(like, usual)) != now:
+            tried = (n for n in dict.fromkeys([usual, *range(1, 11)]) if like_these(_with(ctx, {**wanted, "shorts.count": n})))
+            if (count := next(tried, usual)) != now:
                 wanted["shorts.count"] = count
-        if not wanted:
-            return ctx
-        self.sets = [text for text in self.sets if setting(text)[0] not in wanted] + [_said(k, v) for k, v in wanted.items()]
-        ctx = self._ctx()
-        if own := [k for k, v in wanted.items() if ctx.p(k) != v]:  # this video's own settings come after every --set
-            self._first = f'take {" and ".join(own)} out of the "profile" part of edits.json, then '
-        return _with(ctx, wanted)
+        if wanted:
+            self.sets = [text for text in self.sets if setting(text)[0] not in wanted]
+            self.sets += [_said(k, v) for k, v in wanted.items()]
+            ctx = self._ctx()
+            if own := [k for k, v in wanted.items() if ctx.p(k) != v]:  # this video's own settings come after every --set
+                self._first = f'take {" and ".join(own)} out of the "profile" part of edits.json, then '
+            ctx = _with(ctx, wanted)
+        return as_given if chosen and like_these(as_given) else ctx
 
     def _outdated(self, ctx: Ctx, state: dict) -> dict[str, str] | None:
         from ..project_desk import sources  # noqa: PLC0415
@@ -234,7 +239,7 @@ class Shorts:
             )
         if not (items := self.items()):  # they were switched off, or no part of the video was fit for one
             again = self._judged(lambda state: True)
-            none = "drop --short: no part of this video can stand on its own as a Short (shorts.min_s, shorts.max_s)"
+            none = "drop --short, or choose other sentences for the Shorts: none could be made of this video"
             raise RushesError("usage", "there are no Shorts in this run", fix=again["fix"] if again else none)
         if not 1 <= n <= len(items):
             have = "only --short 1" if len(items) == 1 else f"--short 1 to {len(items)}"
@@ -295,7 +300,7 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
         if (n, key) not in owns:
             record = (records.get(n) or {}) if n == "shorts" else finished_record(records.get(n))
             record = record if key and record.get("key") == key else kept.record(ctx, n, key)
-            owns[n, key] = bool(record.get("own")) and record["own"] == own_key(ctx, stages[n], record, asks)
+            owns[n, key] = bool(record.get("own_key")) and record["own_key"] == own_key(ctx, stages[n], record, asks)
         return owns[n, key]
 
     def in_place(made: dict[str, str]) -> bool:
@@ -338,6 +343,10 @@ def _off(key: str, value: Any) -> bool:
     if key == "shorts.count":
         return not isinstance(value, str) and int(value or 0) <= 0
     return key == "stages.skip" and "shorts" in (value or [])
+
+
+def _without_shorts(skip: list[str] | None) -> list[str]:
+    return [n for n in skip or [] if n != "shorts"]
 
 
 def _said(key: str, value: Any) -> str:

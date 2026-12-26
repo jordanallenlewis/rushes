@@ -57,7 +57,7 @@ class Finished:
             meta = {"video": str(self.run / "out/master.mp4"), "snippet": {"title": "The film", "description": "d"}}
             (self.run / "out/meta.json").write_text(json.dumps(meta))
         if n == "shorts":
-            on, items = ctx.p("shorts.enabled") and ctx.p("shorts.count") > 0, []
+            on, items = ctx.edits().get("shorts") or (ctx.p("shorts.enabled") and ctx.p("shorts.count") > 0), []
             for k in (1, 2) if on else ():
                 f = self.run / f"out/short_{k}.mp4"
                 f.write_bytes(os.urandom(4 + k))
@@ -451,6 +451,22 @@ def test_a_whole_run_without_shorts(publish, project, told, key):
             assert publish("--short", "1") is None
 
 
+@pytest.mark.parametrize("key", OFF[:2])
+def test_shorts_that_somebody_chose(publish, repaired, project, key):
+    """They are made whatever the settings say, so these switch nothing off."""
+    project.edits(shorts=[{"from": 1, "to": 2}])
+    project.finish(given=[key])
+    assert publish("--short", "1") is None
+    project.finish(but=("package", "thumbnails", "shorts"))
+    refused(publish("--short", "1"))
+    project.finish()
+    assert publish("--short", "1") is None
+    project.finish(but=("package", "thumbnails", "shorts"), given=[key])
+    assert publish("--short", "1") is None
+    project.edits(shorts=[{"from": 2, "to": 3}])
+    assert key not in repaired(publish("--short", "1"))
+
+
 @pytest.mark.parametrize("off", ["enabled = false", "count = 0"])
 def test_switched_off_by_the_profile(project, tmp_path, off):
     """Then the command switches them on, as many as there were."""
@@ -646,7 +662,7 @@ def test_a_video_with_no_part_for_a_short(publish, project, monkeypatch):
     monkeypatch.setattr(Finished, "_write", none)
     project.finish("shorts")
     said = publish("--short", "1")
-    assert "no Shorts" in said["message"] and "stand on its own" in said["fix"] and "rushes run" not in said["fix"]
+    assert "no Shorts" in said["message"] and "choose other sentences" in said["fix"] and "rushes run" not in said["fix"]
 
 
 def test_the_outputs_page_gets_the_reason_with_each_short(project):

@@ -44,7 +44,11 @@
         "properties": {
           "title": { "type": "string" },
           "detail": { "type": "string" },
-          "reportable": { "type": "boolean" }
+          "reportable": { "type": "boolean" },
+          "edits": {
+            "type": "string",
+            "description": "Digests of what edits.json asked of the stage when it finished, or when its result was last reused: a change that is not in it yet comes before a sign-off."
+          }
         },
         "additionalProperties": true
       }

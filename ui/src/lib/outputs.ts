@@ -134,7 +134,7 @@ export async function loadOutputs(c: Client, take: string, profile: string, f: F
 
 // ---- the outputs screen: one row per thing the run made, the selected one previewed beside the list
 
-export type ItemKind = 'video' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
+export type ItemKind = 'video' | 'choose' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
 export type ItemGroup = 'Video' | 'Package' | 'Files';
 export interface OutputItem {
   id: string;
@@ -150,7 +150,7 @@ const FILE_LABEL: Record<string, string> = { 'out/contact.jpg': 'Contact sheet',
 export const fileName = (path: string): string => path.replace(/^out\//, '');
 
 /** The rows of the outputs list, in order: the videos, what goes with the upload, then every other file. */
-export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
+export function outputItems(files: OutputFile[], draft = false, choose = false): OutputItem[] {
   const g = grouped(files);
   const first = g.thumbnails?.[0]?.path ?? null;
   const items: OutputItem[] = [];
@@ -158,6 +158,7 @@ export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
   if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });
   if (draft) items.push({ id: 'draft', kind: 'video', label: 'Draft', group: 'Video', files: [], thumb: null });
   (g.shorts ?? []).forEach((f, i) => items.push({ id: f.path, kind: 'video', label: `Short ${i + 1}`, group: 'Video', files: [f], thumb: null }));
+  if (choose && files.length) items.push({ id: 'choose-shorts', kind: 'choose', label: 'Choose the Shorts', group: 'Video', files: [], thumb: null });
   if (g.thumbnails?.length) items.push({ id: 'thumbnails', kind: 'thumbnails', label: 'Thumbnails', group: 'Package', files: g.thumbnails, thumb: first });
   if (g.captions?.length) items.push({ id: 'captions', kind: 'captions', label: 'Captions', group: 'Package', files: g.captions, thumb: null });
   if (g.words?.length) items.push({ id: 'words', kind: 'words', label: GROUP_TITLE.words, group: 'Package', files: g.words, thumb: null });
@@ -168,6 +169,7 @@ export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
 
 /** The right-hand end of a row: the size of one file, or how many there are. */
 export function itemSize(item: OutputItem): string {
+  if (item.kind === 'choose') return '';
   if (item.kind === 'thumbnails') return `${item.files.length} ${item.files.length === 1 ? 'picture' : 'pictures'}`;
   if (item.kind === 'captions') return item.files.map((f) => (/\.(\w+)$/.exec(f.path)?.[1] ?? '').toUpperCase()).join(', ');
   if (item.kind === 'words') return `${item.files.length} ${item.files.length === 1 ? 'file' : 'files'}`;
