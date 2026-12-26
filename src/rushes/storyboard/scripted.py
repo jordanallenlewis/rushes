@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ..scenes import say as Y
     from .board import Plan
 
+WHY = "It is a line of the script."
 CLIP_S = 8.0  # a clip over a line shows at most this long
 NOTE = {
     "rules": "Every part is a line of the script.",
@@ -120,7 +121,7 @@ def fill(plan: Plan, look: dict, units: list[dict], doc: dict) -> Plan:
         done.add(u["file"])
         plan.starts.add(u["n"])
         why = [ln.get("why") or "", f"Source: {ln['source']}." if ln.get("source") else ""]
-        note: dict[str, Any] = {"title": ln.get("title") or "", "why": " ".join(w for w in why if w)}
+        note: dict[str, Any] = {"title": ln.get("title") or "", "why": " ".join(w for w in why if w) or WHY}
         if seen := _over(ln, rows):
             note["seen"] = seen
         plan.notes[u["n"]] = note

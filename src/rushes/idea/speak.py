@@ -41,6 +41,7 @@ FOLDER = ".idea"  # <project>/_rushes: what was spoken, and the person's own rec
 RECIPE = 1
 FPS = 30
 LEAD_S, TAIL_S = 0.3, 0.45
+LAST_S = 2.1  # after the last word of the film: its drawing is finished and stands for a moment (``cut.tail`` of the style)
 READ_S = 1.6  # a silent line stays at least this long
 READ_WORDS_S = 2.4
 SPEECH_DB = -21.0  # every line's speech at this level, whoever says it
@@ -151,20 +152,20 @@ def _rounded(y: np.ndarray, most: float) -> np.ndarray:
     return (y * uniform_filter1d(minimum_filter1d(need, n), n)).astype(np.float32)
 
 
-def framed(y: np.ndarray, span: tuple[float, float]) -> tuple[np.ndarray, tuple[float, float], int]:
+def framed(y: np.ndarray, span: tuple[float, float], tail: float = TAIL_S) -> tuple[np.ndarray, tuple[float, float], int]:
     """The speech with a breath before and after it, in whole frames: (sound, where the words are, frames)."""
     a, b = max(0, round(span[0] * SR)), min(len(y), round(span[1] * SR))
     said = y[a:b]
-    frames = int(np.ceil((LEAD_S + len(said) / SR + TAIL_S) * FPS))
+    frames = int(np.ceil((LEAD_S + len(said) / SR + tail) * FPS))
     out = np.zeros(frames * SR // FPS, np.float32)
     at = round(LEAD_S * SR)
     out[at : at + len(said)] = said
     return out, (LEAD_S, LEAD_S + len(said) / SR), frames
 
 
-def silent(say: str) -> tuple[np.ndarray, tuple[float, float], int]:
+def silent(say: str, tail: float = TAIL_S) -> tuple[np.ndarray, tuple[float, float], int]:
     long = max(READ_S, len(say.split()) / READ_WORDS_S)
-    frames = int(np.ceil((LEAD_S + long + TAIL_S) * FPS))
+    frames = int(np.ceil((LEAD_S + long + tail) * FPS))
     return np.zeros(frames * SR // FPS, np.float32), (LEAD_S, LEAD_S + long), frames
 
 
@@ -297,7 +298,7 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
         notices.append(f"No voice program is set up here ({reasons[0]}), so the video is silent and its words are on the screen.")
     out: list[Line] = []
     spoken: list[str] = []
-    todo: list[tuple[dict, str, Any]] = []
+    todo: list[tuple[dict, str, Any, float]] = []
     for ln in doc["lines"]:
         name = script.file_of(ln)
         if ln["n"] in theirs:
@@ -310,17 +311,18 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
                 "bad_input", f"Your recording {ln['record']} is gone.", fix="give it again with `rushes idea change`"
             )
         sound = sha256_of(own or res.path) if own or res else "silent"
-        key = vhash([RECIPE, ln["say"], sound, size, ground if own is None else "", FPS])
+        last = ln is doc["lines"][-1]
+        key = vhash([RECIPE, last, ln["say"], sound, size, ground if own is None else "", FPS])
         row = known.get(str(ln["n"])) or {}
         if row.get("key") == key and (take / name).is_file() and (take / name).stat().st_size == row.get("bytes"):
             continue
-        todo.append((ln, key, own or res))
+        todo.append((ln, key, own or res, LAST_S if last else TAIL_S))
     behind = folder(take) / f"ground-{size[0]}x{size[1]}-{ground.lstrip('#')}.png"
     if todo and not behind.is_file():
         ground_picture(behind, size, ground)
     with ThreadPoolExecutor(AT_ONCE) as pool:
         rows = list(pool.map(lambda t: _line(ctx, *t, size, behind), todo))
-    for (ln, _, _), row in zip(todo, rows):
+    for (ln, *_), row in zip(todo, rows):
         known[str(ln["n"])] = row
         spoken.append(script.file_of(ln))
     removed = _tidy(take, doc, known)
@@ -345,7 +347,7 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
     }  # fmt: skip
 
 
-def _line(ctx: Any, ln: dict, key: str, source: Any, size: tuple[int, int], ground: Path) -> dict:
+def _line(ctx: Any, ln: dict, key: str, source: Any, tail: float, size: tuple[int, int], ground: Path) -> dict:
     take, own = Path(ctx.take), source if isinstance(source, Path) else None
     dst, film, facts = take / script.file_of(ln), None, Facts()
     if own is not None:
@@ -357,13 +359,13 @@ def _line(ctx: Any, ln: dict, key: str, source: Any, size: tuple[int, int], grou
             frames = max(FPS, int(len(y) / SR * FPS))
             y = np.pad(y, (0, SR))[: frames * SR // FPS]
         else:
-            y, span, frames = framed(level(y, span), span)
+            y, span, frames = framed(level(y, span), span, tail)
     elif source is not None:
         y = _sound(source.path)
         span, by = speech_span(y), "voice"
-        y, span, frames = framed(level(y, span, made=True), span)
+        y, span, frames = framed(level(y, span, made=True), span, tail)
     else:
-        (y, span, frames), by = silent(ln["say"]), "silent"
+        (y, span, frames), by = silent(ln["say"], tail), "silent"
     _write(dst, y, frames, size, ground, film, facts, by == "voice", f"{dst.stem} {vhash([ln['say']])[:12]}")
     side = dst.with_name(dst.name + ".json")
     row = {"key": key, "bytes": dst.stat().st_size, "sha256": sha256_of(dst), "seconds": frames / FPS,

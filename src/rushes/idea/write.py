@@ -148,11 +148,10 @@ def by_rule(idea: str, seconds: float = script.SECONDS, why: str = "") -> dict:
     lines = [ln[:1].upper() + ln[1:] + ("" if ln[-1:] in ".!?…" else ".") for ln in lines if re.search(r"\w", ln)]
     first = lines[0].rstrip(".!?…") if lines else idea
     title = first if len(first) <= 70 else first[:70].rsplit(" ", 1)[0].rstrip(",;:")
-    note = (
-        "This says only your own words: nothing was written for you"
-        + (f" ({why})" if why else "")
-        + ". Add lines, or let an agent or an AI service write."
-    )
+    note = "This says only your own words: nothing was written for you" + (f" ({why})" if why else "") + "."
+    note += " Add lines, or let an agent or an AI service write."
+    if (more := len(lines) - script.LINES_MOST) > 0:
+        note += f" A script holds {script.LINES_MOST} lines: the last {more} of your text are not in it."
     rows: list[dict] = [{"say": ln} for ln in lines[: script.LINES_MOST]]
     return script.complete(script.new(idea, title=title, lines=rows, by="rules", note=note))
 

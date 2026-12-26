@@ -185,6 +185,18 @@ def test_two_silent_lines_are_two_recordings(made):
     """The storyboard keeps what it knows of a file under its content: one line showed the words of the other."""
     from rushes.cache import rush_hash
 
-    made(voice=False, lines=["Rain falls down.", "It fills up."])
+    made(voice=False, lines=["Rain falls down.", "It fills up.", "The end is near."])  # the last one is longer anyway
     a, b = (rush_hash(made.take / f"line-0{n}00.mov", made.tmp / "memo.json") for n in (1, 2))
     assert a != b
+
+
+def test_the_last_line_has_room_to_rest(made):
+    """The film ended while its last drawing was still being drawn."""
+    _, doc, got = made(lines=["Rain falls down.", "Rain falls here."])
+    a, b = (r["seconds"] for r in got["lines"])
+    assert b - a == pytest.approx(speak.LAST_S - speak.TAIL_S, abs=0.05)
+    script.change(doc, [{"do": "add", "text": "Rain falls there."}])
+    script.save(made.take, doc)
+    _, _, got = made()
+    assert got["made"] == ["line-0200.mov", "line-0300.mov"]  # it is not the last one any more
+    assert got["lines"][1]["seconds"] == pytest.approx(a, abs=0.05)

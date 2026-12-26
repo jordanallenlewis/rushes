@@ -17,7 +17,11 @@ with log.open("a", encoding="utf-8") as f: f.write(text + "\\n")
 if "CANNOT" in text: sys.exit(3)
 n = int(22050 * 0.28 * len(text.split()))
 w = wave.open(out, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
-w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(k * 0.06) * (0.6 + 0.4 * math.sin(k / 900)))) for k in range(n)))
+def sample(k):  # a buzz in the pitch of a voice, one swell per word: peaks stand over its level as in speech
+    t = k / 22050
+    buzz = sum(math.exp(-600 * p) * math.sin(6.283 * f * p) for p in [t % (1 / 110)] for f in (500, 1500))
+    return int(14000 * buzz * abs(math.sin(math.pi * t / 0.28)))
+w.writeframes(b"".join(struct.pack("<h", sample(k)) for k in range(n)))
 w.close()
 """
 

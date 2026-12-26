@@ -90,6 +90,11 @@ def test_a_very_long_sentence_is_taken_apart():
     assert len(doc["lines"]) > 2 and not [p for p in script.problems(doc) if p["must"]]
 
 
+def test_what_does_not_fit_is_told():
+    doc = write.by_rule(" ".join(f"Rain falls on roof {k}." for k in range(45)))
+    assert len(doc["lines"]) == 40 and "the last 5" in doc["note"]
+
+
 def test_a_persons_script_as_text_and_as_json():
     doc = write.from_file(IDEA, "# Night shift\nThe village sleeps.\n\n# a remark\nThe oven is hot.\n", "person", 12)
     assert doc["title"] == "Night shift" and [ln["n"] for ln in doc["lines"]] == [100, 200] and doc["seconds"] == 12

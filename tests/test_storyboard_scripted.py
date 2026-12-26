@@ -48,7 +48,11 @@ def test_every_line_is_a_part(project):
     assert [b["at"]["file"] for b in doc["beats"]] == [f"line-0{n}00.mov" for n in (1, 2, 3, 4)]
     assert doc["title"] == "Night shift" and doc["made"]["by"] == "script" and "Read every line" in doc["made"]["note"]
     assert doc["left_out"] == [] and not doc["waiting"] and doc["questions"] == []
-    assert doc["beats"][0]["why"] == "how quiet it is" and "the baker's own book" in doc["beats"][1]["why"]
+    assert (
+        doc["beats"][0]["why"] == "how quiet it is"
+        and doc["beats"][3]["why"] == scripted.WHY
+        and "the baker's own book" in doc["beats"][1]["why"]
+    )
     assert "drawing" in doc["beats"][1]["seen"]["shows"] and doc["beats"][3]["seen"]["shows"] == "The words, large"
     assert doc["beats"][2]["seen"]["kind"] == "missing" and doc["beats"][2]["seen"]["say"] == "a lit window at night"
     assert steer.view(project.take, project.run, project.prof)["parts"][2]["shot_needed"] == "a lit window at night"

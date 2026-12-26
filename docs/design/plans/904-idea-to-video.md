@@ -45,6 +45,9 @@ never changes, the words that are said, why it is there, and what is seen:
 The script is no second storyboard. It holds what has to be known before there is a recording: which words are said. Order,
 length, cuts, what is left out, and any later change of a picture belong to the storyboard.
 
+When the lines are spoken, the script they were made from is kept beside them (`_rushes/.idea/made.json`). Storyboard, drawings and
+video follow that one, so a change nobody has seen on a storyboard is never rendered.
+
 **One recording per line** is what makes every piece replaceable. A changed line is spoken again; the others keep their
 file, and so their part of the storyboard, its edits and its approval. A person can put a recording of their own in the
 place of any line. The run joins the lines with `ingest.clips`, which exists.
@@ -78,6 +81,8 @@ itself, so no caption lies on it.
 - Speaking lines and making pictures on paired computers. The steps of `rushes run` already go there.
 - A screen recording as a maker. A person can lay one over a line as a file.
 - A short loop.
+- In the studio: other words for a line, and everything the storyboard changes. A new line, a line of your own voice and the
+  pictograms of a line are changed in the terminal or by the agent.
 - The rules that find things to draw read English. In another language the words stand large.
 - Clips made by a model and footage from public libraries come in through the storyboard, where `cloud/make-pictures` and
   `cloud/find-footage` add them. A line with `make` or `find` leaves exactly the "shot needed" both of them fill.

@@ -21,6 +21,7 @@ chapters = false
 max_pause = 0.9
 pre_roll = 0.2
 post_roll = 0.35
+tail = 1.7                  # the last drawing is finished and stands for a moment
 fillers = "keep"
 repeats = "keep"
 false_starts = "keep"
