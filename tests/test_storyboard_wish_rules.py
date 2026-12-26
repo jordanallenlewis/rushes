@@ -1,6 +1,7 @@
 """Three rules a request about the storyboard keeps to, whatever its words are (#1034), each tried with many sentences."""
 
 import json
+import re
 from time import perf_counter
 
 import pytest
@@ -13,7 +14,7 @@ from rushes.storyboard import steer, wish
 
 from . import storyboard_interview as interview
 from .storyboard_look import profile
-from .storyboard_rule_sentences import CITY, FATHER, HARD, OPENS, SNOW, STAYS, TRUE_ALREADY
+from .storyboard_rule_sentences import CITY, FATHER, HARD, OPENS, SNOW, STAYS, TRUE_ALREADY, UNSURE
 from .test_storyboard_wish import QUESTION, answer, build, change, it, over, reads, switch  # noqa: F401 - ``it`` is a fixture
 
 
@@ -21,7 +22,22 @@ def test_every_rule_is_tried_with_many_sentences():
     assert min(len({x[0] for x in HARD}), len({x[1] for x in TRUE_ALREADY}), len({x[0] for x in OPENS} | set(STAYS))) >= 60
 
 
-# --------------------------------------------------------- what is not understood and names a part takes nothing of it out
+# ------------------------------------------------- what speaks for a part keeps it; what is not understood stops nothing
+@pytest.mark.parametrize("say, names", UNSURE)
+def test_what_is_not_understood_is_named_and_stops_nothing(it, say, names):  # noqa: F811
+    end = "" if say[-1] in ".!?" else "."
+    got = it.ask(f"{say}{end} Make it 2 minutes. Leave out {names[0].lower()}.")
+    assert names[0] not in it.titles() and it.view()["seconds"] < 138
+    assert say.rstrip(".!?") in got["text"] and re.search(rf"“{names[0]}”.* (?:is|are) out: ", got["text"])
+
+
+@pytest.mark.parametrize("say, names", [x for x in UNSURE if len(x[1]) == 1])
+def test_a_part_that_is_named_goes_after_the_others(it, say, names):  # noqa: F811
+    """Nobody is sure what was asked, so a length that has a choice takes something else."""
+    got = it.ask(f"Make it 1 minute. {say}")
+    assert it.view()["seconds"] < 75 and f"“{names[0]}” stays" in got["text"]
+
+
 def stays_and_is_named(it, got, names):  # noqa: F811
     assert set(names) <= set(it.titles()), (got["text"], it.titles())
     assert got["moved"] or "I could not do" in got["text"]
@@ -30,18 +46,18 @@ def stays_and_is_named(it, got, names):  # noqa: F811
 
 
 @pytest.mark.parametrize("say, names", HARD)
-def test_what_is_not_understood_takes_no_part_out(it, say, names):  # noqa: F811
+def test_what_somebody_speaks_for_is_not_taken_out(it, say, names):  # noqa: F811
     stays_and_is_named(it, it.ask(f"Make it 1 minute. {say}"), names)
 
 
 @pytest.mark.parametrize("say, names", HARD[::3])
-def test_what_is_not_understood_counts_wherever_it_stands(it, say, names):  # noqa: F811
+def test_what_somebody_speaks_for_counts_wherever_it_stands(it, say, names):  # noqa: F811
     end = "" if say[-1] in ".!?" else "."
     stays_and_is_named(it, it.ask(f"{say}{end} No longer than 90 seconds!"), names)
 
 
 @pytest.mark.parametrize("say, names", [x for x in HARD if CITY in x[1]])
-def test_what_is_not_understood_stops_what_was_asked_to_go(it, say, names):  # noqa: F811
+def test_what_somebody_speaks_for_stops_what_was_asked_to_go(it, say, names):  # noqa: F811
     got = it.ask(f"Leave out the city. {say}")
     assert CITY in it.titles() and CITY.lower() in got["text"].lower() and not got["moved"], got["text"]
 
@@ -368,3 +384,52 @@ def test_nice_the_first_answer_of_a_wrong_kind_is_no_error_of_ours(it, words):  
     except RushesError:
         pass
     assert it.titles()[0] == "The institute" and QUESTION in it.titles() and json.dumps(it.view())
+
+
+# ---------------------------------------------------------------------------------- how long: a goal, and a limit beside it
+def lengths(*asks):
+    """Which of these still count; (seconds, side) or (seconds, "within", how far)."""
+    rows = [{"do": "length", "text": "x", "seconds": a[0], **({"within": a[2]} if a[1:2] == ("within",) else {"side": a[1]} if a[1:] else {})} for a in asks]  # fmt: skip
+    return [asks[n] for n in sorted(wish._lengths(list(zip(rows, range(len(rows))))))]
+
+
+@pytest.mark.parametrize(
+    "asks, stand",
+    [
+        ([(120,), (360, "most")], [0, 1]), ([(60,), (45, "least")], [0, 1]), ([(120,), (180,)], [1]), ([(120, "most"), (180,)], [1]), ([(300, "most"), (120,)], [0, 1]),
+        ([(240,), (120, "most")], [1]), ([(120,), (360, "most"), (300, "most")], [0, 2]), ([(120,), (60, "least"), (180, "most")], [0, 1, 2]),
+        ([(180, "least"), (120, "most")], [1]), ([(120,), (120, "within", 60)], [0, 1]), ([(300,), (120, "within", 60)], [1]), ([(120, "within", 60), (150,)], [1]),
+        ([(120, "within", 60), (300,)], [1]), ([], []),
+    ],
+)  # fmt: skip
+def test_a_newer_length_replaces_only_one_of_its_kind(asks, stand):
+    assert lengths(*asks) == [asks[n] for n in stand]
+
+
+def test_a_goal_and_its_limit_reach_a_new_storyboard(it):  # noqa: F811
+    from rushes.storyboard import propose
+
+    it.ask("make it 2 minutes")
+    it.ask("cut it to 6 minutes")
+    asked = wish.asked(it.take, it.run, it.prof.name)
+    assert propose._said_by(asked) == "make it 2 minutes. no longer than 6:00"
+    assert propose.length_asked(asked, 0, 288) == 120
+
+
+def test_words_that_went_out_of_a_part_can_come_back(it):  # noqa: F811
+    line = "“and the newspapers wrote that the warming was over”"
+    part = lambda: next(p for p in it.view()["parts"] if p["title"] == SNOW)["text"]  # noqa: E731
+    whole = part()
+    it.ask(f"leave out {line}")
+    assert part() != whole and "does this already" in it.ask(f"leave out {line}")["text"]
+    assert "Brought the words back into “Snow in May”" in it.ask(f"bring back {line}")["text"] and part() == whole
+
+
+def test_it_in_the_next_request_is_the_part_of_the_last_one(it):  # noqa: F811
+    it.ask("leave out the city")
+    it.ask("Actually, keep it. We live there.")
+    assert CITY in it.titles()
+    it.ask("leave out the city")
+    it.by_hand("Title", title="Mine")  # something else came between
+    got = it.ask("put it back")
+    assert CITY not in it.titles() and "which part you mean" in got["text"]

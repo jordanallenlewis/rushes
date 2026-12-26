@@ -221,6 +221,25 @@ def test_a_model_reads_what_rules_cannot(it, monkeypatch):
     assert 165 <= it.view()["seconds"] <= 195
 
 
+def test_a_model_may_say_that_a_sentence_is_a_remark(it, monkeypatch):
+    asked = reads(monkeypatch, {"changes": [change(1, "remark")]})
+    got = it.ask("Leave out the city. The mayor paid for a new roof.")
+    assert "remark" in asked[0].user and "The city" not in it.titles() and not got["left"]
+    assert "I took “The mayor paid for a new roof” as a remark" in got["text"]
+
+
+def test_a_wish_that_was_read_is_no_remark(it, monkeypatch):
+    reads(monkeypatch, {"changes": [change(1, "remark")]})
+    got = it.ask("Leave out the penguins")
+    assert not got["ops"] and "did not take this for a wish" in got["text"]
+
+
+def test_a_reason_is_read_without_a_model(it, monkeypatch):
+    asked = reads(monkeypatch)
+    it.ask("Leave out the satellites. They are boring.")
+    assert not asked and "The satellites" not in it.titles()
+
+
 def test_the_model_can_bring_back_open_and_end(it, monkeypatch):
     reads(monkeypatch, {"changes": [
         change(1, "bring_back", [18]), change(1, "open", [16], line="And even when it is cooler than normal"),
@@ -420,6 +439,28 @@ def test_another_answer_takes_the_opening_back(it):
     assert it.titles()[0] == "The institute" and wish.asked(it.take) == []
 
 
+@pytest.mark.parametrize("second, title, line", [
+    ("My father kept a diary of the first frost", "My father", "My father kept a diary"), ("Water warms more slowly than land", "Sea and land", "Water warms"),
+    ("It should feel like a walk in the rain", "The institute", "The institute was founded"),
+])  # fmt: skip
+@pytest.mark.parametrize("by_page", [True, False])
+def test_a_second_answer_to_the_first_question_counts(it, by_page, second, title, line):
+    """The page sends along what takes the first answer back, and so does an agent."""
+    for words in ("Water warms more slowly than land", second):
+        if by_page:
+            t = steer.Table(it.take, it.run, it.prof)
+            d = next(r for r in strategy.decisions(t.doc, t.said, t.history, t.prof) if r["id"] == "point")
+            rest = [c for c in d["clear"] if c["entry"] not in ("brief", "strategy/point")]
+            to = {"choice": "own", "by": "person", "words": words, "entries": ["brief"]}
+            row = {"op": f"answer{len(words)}{len(it.ops())}", "say": words, "set": [*rest, {"entry": "brief", "to": words}, {"entry": "strategy/point", "to": to}]}  # fmt: skip
+            page.edit(page.Boards(), it.take, it.run, it.prof.name, {"operations": [row]})
+        else:
+            steer.change(it.take, it.run, it.prof, [{"do": "answer", "question": "point", "text": words}])
+    assert it.titles()[0] == title and it.view()["parts"][0]["text"].startswith(line)
+    assert it.entries()["brief"] == second and ("opens" if title != "The institute" else "stays as it is") in it.ops()[-1]["say"]
+    assert len([w for w in wish.asked(it.take) if w["do"] == "open"]) == (title != "The institute")
+
+
 def test_own_words_nobody_said_leave_the_opening_and_say_so(it):
     answer(it, "It should feel like a walk in the rain")
     assert it.titles()[0] == "The institute" and "The opening stays as it is" in it.ops()[-1]["say"]
@@ -557,8 +598,10 @@ def test_it_is_what_was_named_before(it):
     got = it.ask("bring back the way home and put it at the end", selected=it.id("The city"))
     assert it.titles()[-1] == "The way home" and not got["left"]
     before = it.titles()
-    got = it.ask("part 5 is dull, cut it", selected=it.id("The city"))
-    assert it.titles() == before and "what “it” means" in got["text"]
+    got = it.ask("part 5 is dull, cut it", selected=it.id("The city"))  # the part that was named, not the selected one
+    assert [t for t in before if t not in it.titles()] == ["Thousands of stations"] and not got["left"]
+    got = it.ask("make it 2 minutes and move it after part 3")
+    assert "what “it” means" in got["text"]
 
 
 def test_an_exception_stays(it):
@@ -816,6 +859,9 @@ def test_an_aim_for_a_new_storyboard():
     )
     assert aim(0, 290, seconds=240, side="least") == 0 and aim(60, 290, seconds=240, side="least") == 240
     assert propose.length_asked([], 45, 100) == 45
+    goal, most, least = {"seconds": 120}, {"seconds": 360, "side": "most"}, {"seconds": 45, "side": "least"}
+    both = lambda *rows: propose.length_asked([{"do": "length", "text": "x", **w} for w in rows], 0, 290)  # noqa: E731
+    assert both(goal, most) == both(most, goal, least) == 120 and both(most, least) == 0
 
 
 def over(it, op, **how):
@@ -1249,11 +1295,13 @@ def test_what_goes_and_what_stays_with_one_and_too_many_is_asked(it):
     assert not it.ops() and "not sure" in got["text"]
 
 
-@pytest.mark.parametrize(
-    "text", ["Make it 1 minute. I would like the snow to stay.", "Make it 1 minute. Keep the part about warm satellites."]
-)
-def test_a_length_waits_when_what_should_stay_is_not_found(it, text):
-    got = it.ask(text)
+def test_a_length_keeps_what_somebody_would_like_to_stay(it):
+    it.ask("Make it 1 minute. I would like the snow to stay.")
+    assert "Snow in May" in it.titles() and it.view()["seconds"] < 75
+
+
+def test_a_length_waits_when_what_should_stay_is_not_found(it):
+    got = it.ask("Make it 1 minute. Keep the part about warm satellites.")
     assert it.view()["seconds"] > 280 and "have to stay" in got["text"]
 
 

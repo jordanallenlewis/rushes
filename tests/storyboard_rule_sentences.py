@@ -3,7 +3,7 @@
 FATHER, CITY, SNOW, SEA, MODELS = "My father", "The city", "Snow in May", "Sea and land", "The models"
 SATELLITES, OLD = "The satellites", "Old satellites"
 
-# (a sentence that is hard to read, the parts it names): none of them may go because of the rest of the request
+# (a sentence that speaks for something, the parts it names): none of them may go because of the rest of the request
 HARD = [
     ("The city should stay and so should my father.", (CITY, FATHER)),
     ("My father should stay where it is.", (FATHER,)),
@@ -42,30 +42,22 @@ HARD = [
     ("The city can be shorter but it can't be missing.", (CITY,)),
     ("I'm fond of the city.", (CITY,)),
     ("The city belongs in it.", (CITY,)),
-    ("The sponsor paid for the city.", (CITY,)),
     ("The city ought to make it into the final cut.", (CITY,)),
     ("The city and the snow are both essential.", (CITY, SNOW)),
     ("The city is essential, the snow too.", (CITY, SNOW)),
     ("The snow is my favourite.", (SNOW,)),
     ("The snow is what people will talk about.", (SNOW,)),
     ("The newspapers are worth telling.", (SNOW,)),
-    ("Whatever you do, the snow.", (SNOW,)),
     ("Only the snow is really needed.", (SNOW,)),
     ("The snow has got to be in there somewhere.", (SNOW,)),
     ("The sea is not to be forgotten.", (SEA,)),
     ("The coast is something I care about.", (SEA,)),
     ("The sea and the snow are why we made this.", (SEA, SNOW)),
     ("The models are the reason we made this.", (MODELS,)),
-    ("Our models pay the bills.", (MODELS,)),
     ("The satellites are my life's work.", (SATELLITES, OLD)),
-    ("Satellites, satellites, satellites!", (SATELLITES, OLD)),
     ("The old satellites are why he agreed to talk.", (OLD,)),
     ("The clouds are lovely.", (SATELLITES,)),
     ("My boss insists on the satellites.", (SATELLITES, OLD)),
-    ("If the city goes, I go.", (CITY,)),
-    ("Leave out the city or my father.", (CITY, FATHER)),
-    ("Make the city a bit louder.", (CITY,)),
-    ("Is the city any good?", (CITY,)),
     ("Everything from my father to the snow is needed.", (FATHER, CITY, SEA, SNOW)),
     ("All the parts after the models are needed.", (FATHER, CITY, SEA, SNOW)),
     ("The parts between the models and the snow are needed.", (FATHER, CITY, SEA)),
@@ -103,6 +95,18 @@ HARD = [
     ("The Sattelites are a must.", (SATELLITES, OLD)),
     ("The part What a normal is, is a must.", ("What a normal is",)),
 ]  # fmt: skip
+
+# (a sentence nobody can be sure about, the parts it names): it stops nothing that is asked beside it, and the answer names it
+UNSURE = [
+    ("The sponsor paid for the city.", (CITY,)),
+    ("If the city goes, I go.", (CITY,)),
+    ("Leave out the city or my father.", (CITY, FATHER)),
+    ("Make the city a bit louder.", (CITY,)),
+    ("Is the city any good?", (CITY,)),
+    ("Satellites, satellites, satellites!", (SATELLITES, OLD)),
+    ("Our models pay the bills.", (MODELS,)),
+    ("Whatever you do, the snow.", (SNOW,)),
+]
 
 # (a request that comes first, one that is true already, what it asks: the kind and what has to be so on a version that would undo it)
 TRUE_ALREADY = [
@@ -169,6 +173,8 @@ LINE = "Water warms more slowly than land"
 # (an answer to "What should somebody remember from this video?", the part it opens then)
 OPENS = [
     (LINE, SEA),
+    (f"I think people should remember that {LINE.lower()}", SEA),
+    (f"We believe that viewers must know that {LINE.lower()}", SEA),
     ("“Water warms more slowly than land”", SEA),
     ("water warms more slowly than land.", SEA),
     (f"People should remember that {LINE.lower()}", SEA),
@@ -212,6 +218,8 @@ OPENS = [
 
 # answers that say more than a line, or something else, or only the middle of a sentence: the opening stays
 STAYS = [
+    "I think that water warms more slowly than land",
+    "I think people should not remember that water warms more slowly than land",
     "It is a myth that last summer was the warmest one we have ever measured",
     "I doubt that last summer was the warmest one we have ever measured",
     "Anything other than: water warms more slowly than land",

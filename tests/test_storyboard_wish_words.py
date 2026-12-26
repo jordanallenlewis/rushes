@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from rushes.storyboard.wish_sense import senses
 from rushes.storyboard.wish_words import part_numbers, read, seconds_in
 
 from .storyboard_interview import REQUEST
@@ -116,3 +117,85 @@ def test_part_numbers():
 def test_private_letters_do_no_harm():
     assert brief(read("leave out \ue0007\ue001 part 5")[0]) in ("?", "out 7 part 5")
     assert [brief(w) for w in read("leave out \ue000part 5\ue001 and end on “part 2”")] == ["out part 5", "end part 2"]
+
+
+# --------------------------------------------------------------------------- what a sentence is that asks for no change
+REASONS = [
+    "They are boring", "It repeats part 6", "It is too long", "Nobody cares about it", "I never liked it", "It has nothing to do with the topic",
+    "We can use it another time", "I will use it in another video", "It doesn't fit", "My wife hates it", "It's about something else", "I look terrible there",
+    "That's from last year", "It confuses people", "We have enough weather", "It belongs in another video", "I'll keep it for another video",
+    "I want to keep the video short", "It must be shorter", "It needs work", "The story is better without it", "We don't need it", "It is not needed",
+    "It is not important", "It adds nothing", "I don't like it", "It's not my favourite", "Nobody will miss it", "I won't miss it", "It doesn't go with the rest",
+    "It goes on forever", "I need the time for something else", "It does not matter", "We said that already", "It is only interesting for experts", "I hate it",
+    "It takes too much time", "The sound is bad there", "You can hear a car", "He stutters", "It was raining", "Everybody knows that", "It makes no sense there",
+    "It's a different story", "The second half drags", "People will stop watching", "Nobody stays until the end", "It should stay interesting",
+    "I need it by tomorrow", "It should keep people watching", "Make it less boring", "The ending should be warmer", "Don't make it boring", "It is good for another video",
+]  # fmt: skip
+TO_STAY = [
+    "It must be in it", "They have to stay", "We can't lose it", "It must not go", "I don't want to lose it", "It should not be cut", "It needs to stay in", "Hands off",
+    "We need it", "It is a must", "They are essential", "It is needed", "Keep it", "Please don't cut it", "It belongs in it", "It deserves its place", "Under no circumstances cut it",
+    "Nobody touches it", "I would miss it", "I hope we can keep it", "There is no video without it", "It has to be in there somewhere", "But not the city",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("said", REASONS)
+def test_a_reason_keeps_nothing(said):
+    assert not {kind for kind, _ in senses(said)} & {"stay", "need", "praise"}
+
+
+@pytest.mark.parametrize("said", TO_STAY)
+def test_what_has_to_stay(said):
+    assert {kind for kind, _ in senses(said)} <= {"stay", "need"}
+
+
+@pytest.mark.parametrize(
+    "said, kinds",
+    [
+        ("Everybody loves the city", ["praise"]), ("It is good, but too long", ["praise", "remark"]), ("It is long, but we need it", ["remark", "need"]),
+        ("Thanks, that would be great", ["remark"]), ("Paint it blue", [""]), ("Our models pay the bills", [""]), ("Make the city louder", [""]),
+    ],
+)  # fmt: skip
+def test_the_kinds_of_a_sentence(said, kinds):
+    assert [kind for kind, _ in senses(said)] == kinds
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("Make it 3 minutes. Leave out the city. Scratch that.", "length 180 | ? | ?"), ("Make it 3 minutes. Leave out the city. Never mind.", "? | ? | ?"),
+        ("Leave out the city. Scratch that. Make it 3 minutes.", "? | ? | length 180"), ("Make it 3 minutes. No, 2 minutes.", "? | length 120"),
+        ("Leave out the city. Sorry, it is boring.", "out the city | ?"), ("Make it 3 minutes. Actually, leave out the city.", "length 180 | out the city"),
+        ("Leave out the city. No, leave out the snow.", "? | out the snow"), ("Leave out the city. Actually, leave out the snow too.", "out the city | out the snow"),
+        ("Leave out the city and the snow. No, keep the snow.", "out the city + the snow | keep the snow"), ("Leave out the city. Actually, leave out the snow.", "? | ?"),
+        ("Leave out the city. Or not.", "? | ?"), ("Leave out the city. Hmm, never mind, it's charming.", "? | ?"),
+    ],
+)  # fmt: skip
+def test_what_is_taken_back(text, want):
+    assert " | ".join(brief(w) for w in read(text)) == want
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("Leave out the city because it is boring", "out the city | ?"), ("Leave out the city, it is boring", "out the city | ?"),
+        ("Leave out the city since nobody cares", "out the city | ?"), ("Leave the city as it is", "keep the city"),
+        ("Tell it in the order it was filmed", "order"), ("Leave out the city, my father stays", "out the city | keep my father"),
+        ("Don't touch the snow, my wife loves it", "keep the snow | ?"), ("Make it 2 minutes, we have no time", "length 120 | ?"),
+        ("The city is boring so leave it out", "? | out it"), ("Would you mind cutting the city?", "out the city"), ("He wants the city gone", "out the city"),
+        ("Start with part 4 instead", "open part 4"), ("I'd open with part 4", "open part 4"),
+        ("Three minutes would be perfect", "length 180"), ("We can do without the city", "out the city"), ("The city can go first", "out the city"),
+    ],
+)  # fmt: skip
+def test_a_reason_and_other_everyday_words(text, want):
+    assert " | ".join(brief(w) for w in read(text)) == want
+
+
+@pytest.mark.parametrize(
+    "text, numbers",
+    [
+        ("the 5th and 6th parts", [5, 6]), ("the fifth part and the sixth part", [5, 6]), ("the 5th, 6th and 9th part", [5, 6, 9]),
+        ("the 5th to 8th parts", [5, 6, 7, 8]), ("number 3", [3]), ("no. 3", [3]), ("the first frost and the second frost", None),
+    ],
+)  # fmt: skip
+def test_parts_by_their_place(text, numbers):
+    assert part_numbers(text) == numbers
