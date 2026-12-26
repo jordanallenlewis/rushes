@@ -13,9 +13,9 @@ export const ABOUT_MOST = 2000;
 
 export const shapeOf = (f: StyleFacts | undefined): Shape => (Number(f?.['render.height'] ?? 0) > Number(f?.['render.width'] ?? 0) ? 'upright' : 'wide');
 
-const UPRIGHT = /\b(upright|vertical|portrait|9 ?: ?16|for (my |your |the )?phones?|(a|for) shorts?|reels?|stor(y|ies) format)\b/i;
-const WIDE = /\b(wide(screen)?|landscape|horizontal|16 ?: ?9|for (the )?(tv|television|big screen))\b/i;
-const NOT = /\b(not|no|never|don'?t|without|instead of|rather than)\b[^.,;!?]*$/i;
+const UPRIGHT = /\b(upright|vertical(ly)?|portrait (format|mode|video|shape|size|format)|9 ?: ?16|for (my |your |the |a )?(smart)?phones?|for shorts|as a short(?! \w)|for reels|reel format|story format)\b/i;
+const WIDE = /\b(wide(screen)?|landscape (format|mode|video|shape)|horizontal(ly)?|16 ?: ?9|for (the |my )?(tv|television|big screen|projector))\b/i;
+const NOT = /\b(not|no|never|don'?t|without|instead of|rather than)\b(?! (longer|more) than)[^.,;!?]*$/i;
 const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, ninety: 90 };
 const meant = (text: string, what: RegExp): boolean => { const m = what.exec(text); return !!m && !NOT.test(text.slice(0, m.index)); };
 
@@ -25,18 +25,31 @@ export function shapeInWords(text: string): Shape | null {
   return up === wide ? null : up ? 'upright' : 'wide';
 }
 
+// A time in a text is mostly something that happened ("we waited twenty minutes"). It is the wanted length only beside a
+// word that says so, or when it is all that a part of the sentence says.
+const FILM = 'video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|story|piece|short';
+const BEFORE = new RegExp(`\\b(about|around|roughly|approximately|max|maximum|most|under|than|below|${FILM}|length|last|lasts|lasting|be|to|into|is)\\W+(?:(?:of|a|an|the|with|in|that|is|about|around)\\W+){0,3}$`);
+const AFTER = new RegExp(`^\\W{0,3}(?:long\\b|max\\b|maximum\\b|at most\\b|or (?:so|less|shorter)\\b|(?:[a-z]+\\W+){0,3}(?:${FILM})s?\\b)`);
+const PART = /\b(first|last|after|from|cut|remove|skip|drop|at|between|until|for|every)\s+(?:out\s+)?(?:the\s+|a\s+)?(?:first\s+|last\s+)?$/;
+
 /** The length somebody asked for, in seconds: "about 30 seconds", "a two minute video", "half a minute", "1:30 long". */
 export function lengthInWords(text: string): number | null {
   const t = text.toLowerCase();
   const found: number[] = [];
-  const take = (at: number, s: number) => { if (!NOT.test(t.slice(0, at)) && !/\b(first|last|after|at|from|cut|remove|skip|for)\s+(the\s+)?$/.test(t.slice(0, at)) && s >= 10 && s <= 3600) found.push(Math.round(s)); };
-  for (const m of t.matchAll(/\bhalf a minute\b/g)) take(m.index, 30);
-  for (const m of t.matchAll(/\b(\d{1,2}):([0-5]\d)\s*(?:long|minutes?|min)\b/g)) take(m.index, Number(m[1]) * 60 + Number(m[2]));
+  const take = (at: number, all: string, s: number) => {
+    const start = Math.max(...['.', ',', ';', '\n', '!', '?'].map((c) => t.lastIndexOf(c, at - 1))) + 1;
+    const lead = t.slice(start, at); const rest = t.slice(at + all.length);
+    const alone = !lead.trim() && /^\s*(please|thanks)?\s*([.,;!?\n]|$)/.test(rest);
+    if (NOT.test(t.slice(0, at)) || PART.test(lead) || !(alone || BEFORE.test(lead) || AFTER.test(rest))) return;
+    if (s >= 10 && s <= 3600) found.push(Math.round(s));
+  };
+  for (const m of t.matchAll(/\bhalf a minute\b/g)) take(m.index, m[0], 30);
+  for (const m of t.matchAll(/(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])/g)) take(m.index, m[0], Number(m[1]) * 60 + Number(m[2]));
   const n = `(\\d+(?:[.,]\\d+)?|${Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join('|')})`;
-  for (const m of t.matchAll(new RegExp(`(?<![:\\d])\\b${n}[ -]?(and a half )?(seconds?|secs?|s|minutes?|mins?)\\b`, 'g'))) {
+  for (const m of t.matchAll(new RegExp(`(?<![:\\d])\\b${n}[ -]?(and a half )?(seconds?|secs?|s|minutes?|mins?|hours?)\\b`, 'g'))) {
     const many = NUMBERS[m[1]] ?? Number(m[1].replace(',', '.'));
     if (/^(a|an)$/.test(m[1]) && (/^s/.test(m[3]) || /\bhalf $/.test(t.slice(0, m.index)))) continue; // "a second camera" is no length
-    take(m.index, (many + (m[2] ? 0.5 : 0)) * (/^m/.test(m[3]) ? 60 : 1));
+    take(m.index, m[0], (many + (m[2] ? 0.5 : 0)) * (/^m/.test(m[3]) ? 60 : /^h/.test(m[3]) ? 3600 : 1));
   }
   return new Set(found).size === 1 ? found[0] : null;
 }
@@ -49,7 +62,7 @@ export function lengthChoices(footage: number | null, wanted: number | null): Le
   // it takes the place of the nearest one, so that the page stays where it is while somebody types
   const near = wanted && !sensible.includes(wanted) ? [...sensible].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0] : null;
   const all = [...sensible.filter((s) => s !== near), ...(wanted && !sensible.includes(wanted) ? [wanted] : [])].sort((a, b) => a - b);
-  return [{ id: 0, label: 'As needed', says: 'Only pauses and slips go', share: 1 },
+  return [{ id: 0, label: 'As needed', says: 'Rushes decides', share: 1 },
     ...all.map((s) => ({ id: s, label: `About ${clock(s)}`, says: footage && s >= footage ? 'Longer than your recording' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
 }
 

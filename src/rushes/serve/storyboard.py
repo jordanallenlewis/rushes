@@ -294,7 +294,7 @@ def view(
     boards.prepare(take, run, p, laid | {o["file"] for o in offered}, files)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
-    frame = _frame(p, entries)
+    frame = _frame(p, entries, _first(doc, files))
     return {
         "state": "ready",
         "stamp": rev_of(
@@ -320,11 +320,11 @@ def view(
     }
 
 
-def _frame(p: Any, entries: dict) -> dict | None:
-    """The shape the video gets: what was chosen for it, else an upright style's. None: that of its recording."""
-    own = [entries.get(f"profile/render.{k}") for k in ("width", "height")]
-    size = own if all(own) else [p.get(f"render.{k}") for k in ("width", "height")] if p is not None else []
-    if len(size) != 2 or not all(size) or (not all(own) and size[1] <= size[0]):
+def _frame(p: Any, entries: dict, first: dict) -> dict | None:
+    """The shape the video gets: what was chosen for it, else the style's. None: it is that of its recording."""
+    size = [entries.get(f"profile/render.{k}") or (p.get(f"render.{k}") if p is not None else 0) for k in ("width", "height")]
+    seen = [first.get("width") or 0, first.get("height") or 0]
+    if not all(size) or not all(seen) or (size[1] > size[0]) == (seen[1] > seen[0]):
         return None
     return {"width": int(size[0]), "height": int(size[1])}
 
@@ -520,6 +520,11 @@ class Makers:
     def count_going(self) -> int:
         with self._lock:
             return sum(not made.over for made in self._all.values())
+
+    def waiting(self) -> int:
+        """How many storyboards wait for something before they can begin."""
+        with self._lock:
+            return sum(m.proc is None and not m.over and not m.stopped for m in self._all.values())
 
     def start(
         self, take: str, prof: str, flags: list[str], first: Callable[[Making], None] | None = None,

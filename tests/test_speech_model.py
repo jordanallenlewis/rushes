@@ -20,12 +20,14 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes import copies, readiness
+from rushes import copies, profiles, readiness
 from rushes import speech_model as S
 from rushes.contract import RushesError
 from rushes.engines.asr import ASR, MODEL_REVISIONS, AsrReq
 from rushes.engines.ports import EngineCtx, EngineError
 from tests.test_storyboard_read import _clip
+
+from .conftest import has_ffmpeg
 
 hub = pytest.importorskip("huggingface_hub")
 for _part_of in ("constants", "errors"):
@@ -410,3 +412,18 @@ def test_a_run_says_it_too(tmp_path, ctx_factory, refused):
 
 def test_the_error_is_one_of_the_known_kinds():
     assert isinstance(S.NoSpeechModel(S.NO_NETWORK), RushesError)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_recording_without_sound_needs_no_model(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(S, "cached", lambda model: False)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=s=64x64:r=5:d=1"]
+    subprocess.run([*cmd, str(tmp_path / "a.mp4")], check=True)
+    assert S.state(profiles.load("talking-head"), tmp_path)["state"] == "ready"
+    subprocess.run(
+        [*cmd[:-2], "-f", "lavfi", "-i", "color=s=64x64:r=5:d=1", "-f", "lavfi", "-i", "sine=d=1", str(tmp_path / "b.mp4")],
+        check=True,
+    )
+    assert S.state(profiles.load("talking-head"), tmp_path)["state"] in ("missing", "none")

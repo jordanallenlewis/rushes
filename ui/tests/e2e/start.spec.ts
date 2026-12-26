@@ -70,7 +70,7 @@ test('a drop on the first screen starts a project; what is no recording starts n
     await page.getByTestId('drop-zone').dispatchEvent('drop', { dataTransfer: data });
   };
   await drop('notes.pdf', 'application/pdf');
-  await expect(page.getByText('notes.pdf is not a video or a sound recording', { exact: true })).toBeVisible();
+  await expect(page.getByText('notes.pdf is not a kind of file Rushes can read', { exact: true })).toBeVisible();
   await expect(page.getByTestId('drop-zone')).toBeVisible();
   await drop('Übung am See (1).mp4', 'video/mp4');
   await expect(page.getByLabel('Project name')).toHaveValue('Übung am See (1)');
@@ -128,6 +128,20 @@ test('choices are there after a reload, and the storyboard gets them', async ({ 
   await expect(page.getByTestId('asked')).toHaveText('For my family. Keep the harbour.');
   await page.reload();
   await expect(page.getByTestId('asked')).toHaveText('For my family. Keep the harbour.');
+});
+
+test('the button waits for choices that are still on their way, and writes over none', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await page.getByRole('radio', { name: /Vlog/ }).check();
+  await page.getByLabel('What should this video be?').fill('Keep the harbour');
+  await expect(page.getByTestId('saved')).toHaveText('Saved');
+  let asked = 0;
+  await page.route('**/api/takes/take/start', async (r) => { if (r.request().method() !== 'GET') return r.continue(); if (!asked++) return r.fulfill({ status: 503, body: '' }); await r.continue(); });
+  await page.reload();
+  await make(page).click();
+  await expect(page).toHaveURL(/\/vlog\/storyboard$/, { timeout: 10_000 });
+  await expect(page.getByTestId('asked')).toHaveText('Keep the harbour');
 });
 
 test('typing and closing the tab at once loses nothing', async ({ page, context }) => {

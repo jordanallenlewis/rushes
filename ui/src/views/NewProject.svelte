@@ -76,7 +76,7 @@
   function add(list: FileList | File[] | null | undefined) {
     if (!take || !list?.length) return;
     const no = uploads.add(take, [...list]);
-    refused = no.length ? `${no.join(', ')} ${no.length === 1 ? 'is' : 'are'} not a video or a sound recording.` : '';
+    refused = no.join(' ');
   }
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 
@@ -101,13 +101,14 @@
   let gone = false;
   const waits = $derived(!!take && starting.is(take));
   const waitsFor = $derived(sending ? 'your file' : growing.size || importing ? 'the copy' : '');
-  const why = $derived(blocked ? blocked : !all.length ? (importing ? 'Your recording is being copied.' : 'Add a recording first.') : '');
+  const broken = $derived(serverFiles.filter((f) => f.broken && !growing.has(f.name)));
+  const why = $derived(blocked ? blocked : broken.length && broken.length === all.length ? 'Rushes cannot open this recording. Is the file whole?' : !all.length ? (importing ? 'Your recording is being copied.' : 'Add a recording first.') : '');
   const left = $derived(leftText(mine.reduce<number | null>((n, u) => (u.left === null ? n : (n ?? 0) + u.left), null)));
   async function go(what: 'board' | 'run') {
     if (!take || !s || why || waits || saving) return;
-    const profile = s.styleNow;
     saving = true;
     try { await s.settle(); } catch (e) { app.error(e, 'Your choices could not be saved'); return; } finally { saving = false; }
+    const profile = s.styleNow; // after the choices are known
     const board = what === 'board' && app.caps.storyboard;
     void starting.begin({ take, name: s.name, profile, ...(board ? {} : { run: runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval) }) });
   }
@@ -140,8 +141,8 @@
 
 {#snippet recordings()}
   <div class="files" data-testid="take-files">
-    {#each all.length > 1 || growing.size ? serverFiles : [] as f (f.name)}
-      <p class="file"><Icon name={f.kind === 'audio' ? 'sound' : 'film'} size={14} /><span title={f.name}>{f.name}</span><small class="num">{growing.has(f.name) ? 'being copied' : [longText(f.duration), fmtBytes(f.size)].filter(Boolean).join(', ')}</small></p>
+    {#each all.length > 1 || growing.size || broken.length ? serverFiles : [] as f (f.name)}
+      <p class="file"><Icon name={f.kind === 'audio' ? 'sound' : 'film'} size={14} /><span title={f.name}>{f.name}</span><small class="num">{growing.has(f.name) ? 'being copied' : f.broken ? 'cannot be opened' : [longText(f.duration), fmtBytes(f.size)].filter(Boolean).join(', ')}</small></p>
     {/each}
     {#each mine as u (u.id)}<UploadRow {u} />{/each}
     {#if filesFailed && !all.length}<p role="alert">The recordings could not be listed. <button class="btn sm" onclick={poll}>Try again</button></p>{/if}

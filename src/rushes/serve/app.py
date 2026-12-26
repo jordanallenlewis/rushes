@@ -1531,7 +1531,8 @@ def build_app(cfg: Config) -> Starlette:
         first = (
             None if silent or speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
         )
-        return makers.start(take, prof, profile_flags(), first, speech.stop)
+        # the download serves every storyboard that waits: it ends with the last one
+        return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop())
 
     def _load_profile(prof: str) -> Any:
         from ..profiles import load  # noqa: PLC0415
@@ -1541,13 +1542,17 @@ def build_app(cfg: Config) -> Starlette:
     def await_speech(made: story_mod.Making, prof: Any, t: Path) -> None:
         """The speech model is fetched before the storyboard begins, and the page sees how far it is."""
         begun = speech.start(prof)
+        if made.stopped and not makers.waiting():
+            speech.stop()
         while not made.stopped:
             made.waits = begun if begun["state"] == "failed" else speech.view(prof, t)
             if made.waits["state"] in ("ready", "none"):
                 return
             if made.waits["state"] != "downloading":
                 raise RushesError(
-                    "missing_tool", str(made.waits.get("message") or "The speech model is not here."), fix="Try again."
+                    "missing_tool",
+                    str(made.waits.get("message") or "The download of the speech model was stopped. Your footage is safe."),
+                    fix="Try again.",
                 )
             time.sleep(0.25)
 
@@ -1578,7 +1583,7 @@ def build_app(cfg: Config) -> Starlette:
     async def speech_ep(request: Request) -> Response:
         """The speech model: whether it is here, how large it is, how far its download is; POST fetches or stops it."""
         body = await _small_body(request) if request.method == "POST" else {}
-        if set(body) - {"profile", "stop"}:
+        if set(body) - {"profile", "stop"} or not isinstance(body.get("stop", False), bool):
             raise RushesError("usage", "speech takes a profile, or stop", fix='send {"profile": "talking-head"}')
         prof = profile_of(body.get("profile") or request.query_params.get("profile"))
         take = request.query_params.get("take")
@@ -1751,7 +1756,7 @@ def build_app(cfg: Config) -> Starlette:
         rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
         if request.query_params.get("facts") == "1":
             facts = await anyio.to_thread.run_sync(drawn_from, paths)
-            rows = [r | {"facts": facts.get(r["name"], {})} for r in rows]
+            rows = [r | {"facts": facts.get(r["name"], {}), "length": facts.get(r["name"], {}).pop("length", 0)} for r in rows]
         return _ok("profile list", rows)
 
     drawn_kept: dict[str, tuple[int, dict]] = {}  # profile file -> (when it changed, what a card is drawn from)
@@ -1765,8 +1770,9 @@ def build_app(cfg: Config) -> Starlette:
             with contextlib.suppress(RushesError, ProfileError, OSError, ValueError):
                 changed = path.stat().st_mtime_ns
                 if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
-                    kept = drawn_kept[str(path)] = (changed, _facts(_load_profile(name).values, DRAWN))
-                out[name] = kept[1]
+                    values = _load_profile(name).values
+                    kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | {"length": start_mod.own_length(values)})
+                out[name] = dict(kept[1])
         return out
 
     def new_take_name(name: object) -> str:
@@ -1836,6 +1842,8 @@ def build_app(cfg: Config) -> Starlette:
                 kind = "video" if ext in VIDEO_EXT else "audio"
                 seen = await anyio.to_thread.run_sync(_probe, t / name)
                 facts = {k: seen[k] for k in ("duration", "width", "height")}
+                if seen.get("broken") or not st.st_size:
+                    facts["broken"] = True  # it does not open: an unfinished copy, or no recording at all
                 files.append({"name": name, "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": kind, **facts})
             else:
                 other += 1
@@ -1977,13 +1985,24 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve upload")
     async def upload_ep(request: Request) -> Response:
         take, name = request.path_params["take"], request.path_params["name"]
-        own_words = name in start_mod.TRANSCRIPTS  # what was said, written down by the person: no speech model is needed
-        if not own_words and (not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT):
-            raise RushesError(
-                "usage",
-                f"{name!r} is not a video or audio file name",
-                fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
-            )
+        if name in start_mod.TRANSCRIPTS:  # what was said, written down by the person: no speech model is needed
+            text = start_mod.transcript(await _bounded_body(request, start_mod.TRANSCRIPT_MOST, "the transcript", 413), name)
+
+            def put() -> None:
+                with open_take(take) as folder:
+                    temp, fd = folder.create_temp(name)
+                    try:
+                        home.write_all(fd, text)
+                    finally:
+                        os.close(fd)
+                    for old in start_mod.TRANSCRIPTS:  # a corrected one takes the place of the one before
+                        if folder.regular(old):
+                            folder.remove(old)
+                    folder.publish(temp, name)
+
+            await anyio.to_thread.run_sync(put)
+            return _ok("serve upload", {"take": take, "file": name, "size": len(text)}, 201)
+        _upload_name(name)
         n = request.headers.get("content-length")
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
@@ -1993,7 +2012,7 @@ def build_app(cfg: Config) -> Starlette:
                 expire_uploads(folder, take)
         if request.headers.get("content-range") is not None:
             return await _resume_chunk(request, take, name, length, request.headers["content-range"])
-        if length > (start_mod.TRANSCRIPT_MOST if own_words else cfg.upload_max):
+        if length > cfg.upload_max:
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
             )
@@ -3409,7 +3428,7 @@ def _probe(p: Path) -> dict:
     except RushesError:  # too slow: listed without its numbers this time, tried again next time
         return {"duration": None, "width": None, "height": None, "fps": None, "audio": None}
     except Exception:  # noqa: BLE001 (an unreadable file is listed without its numbers)
-        info = {"duration": None, "width": None, "height": None, "fps": None, "audio": None}
+        info = {"duration": None, "width": None, "height": None, "fps": None, "audio": None, "broken": True}
     _PROBES.put(key, info)
     return info
 
@@ -3448,7 +3467,7 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
     for p in media:
         role = roles.get(p.name) or guess_role(p.name, p.suffix.lower() in VIDEO_EXT)
         row = {"file": p.name, "role": role, "size": p.stat().st_size, "from": "ingest" if p.name in roles and ingest else "name"}
-        row |= _probe(p)
+        row |= {k: v for k, v in _probe(p).items() if k != "broken"}
         if role in offsets:
             row["offset"] = offsets[role]
         if role in video_delays:

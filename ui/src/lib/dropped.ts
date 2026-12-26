@@ -17,7 +17,7 @@ let starting = false;
 /** Start a project from files and open its page. What is no recording is named, and starts nothing. */
 export async function projectFromFiles(files: File[]): Promise<void> {
   const good = files.filter((f) => MEDIA.test(f.name));
-  if (files.length && !good.length) app.toast('error', files.length === 1 ? `${files[0].name} is not a video or a sound recording` : 'None of these files is a video or a sound recording', 'Choose a recording, for example an MP4 or MOV file.');
+  if (files.length && !good.length) app.toast('error', files.length === 1 ? `${files[0].name} is not a kind of file Rushes can read` : 'Rushes cannot read any of these files', 'Choose a recording, for example an MP4 or MOV file.');
   if (!good.length || !app.caps.new_take || starting) return;
   starting = true;
   // the longest picture is what the project is about; its own list keeps the order the files were chosen in

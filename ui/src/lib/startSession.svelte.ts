@@ -38,11 +38,23 @@ export class StartSession {
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
   readonly lengthSaid = $derived(this.length !== null ? null : lengthInWords(this.about));
-  readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? 0);
+  readonly styleLength = $derived(this.styles?.find((p) => p.name === this.styleNow)?.length ?? 0); // some styles have one of their own
+  readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? this.styleLength);
 
-  async load(): Promise<void> {
-    if (app.caps.start) {
-      try { const there = await app.client.start(this.take); this.show(Object.fromEntries(Object.entries(there).filter(([k]) => !this.touched.has(k === 'named' ? 'name' : k)))); } catch (e) { if (e instanceof ApiError && e.status === 404) throw e; this.saving = 'Not saved, trying again'; }
+  private loading: Promise<void> | null = null;
+  private closed = false;
+  /** What was chosen before. Asked for until there is an answer: nothing is written over choices this page has not seen. */
+  load(): Promise<void> { return (this.loading ??= this.read()); }
+  private async read(): Promise<void> {
+    for (let n = 0; app.caps.start && !this.closed; n++) {
+      try {
+        const there = await app.client.start(this.take);
+        this.show(Object.fromEntries(Object.entries(there).filter(([k]) => !this.touched.has(k === 'named' ? 'name' : k))));
+        break;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) throw e;
+        await new Promise((go) => setTimeout(go, AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]));
+      }
     }
     const typed = local.read(this.take); // from before a closed tab, or chosen while the answer was on its way
     if (Object.keys(typed).length) { this.show(typed); this.put(typed, 0); }
@@ -78,28 +90,41 @@ export class StartSession {
       if (this.saving !== 'Not saved, trying again') this.saving = 'Saving';
       try {
         await app.client.saveStart(this.take, now);
-        // what was typed meanwhile is still to be sent
-        this.unsent = Object.fromEntries(Object.entries(this.unsent).filter(([k, v]) => now[k as keyof Some] !== v));
-        local.write(this.take, this.unsent);
-        this.fails = 0;
-        this.saving = Object.keys(this.unsent).length ? 'Saving' : 'Saved';
+        this.sent(now);
       } catch (e) {
         this.saving = 'Not saved, trying again';
-        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { this.unsent = {}; local.write(this.take, {}); throw e; } // it will never be taken
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { // it will never be taken: say which, and keep the others
+          const fields = Object.keys(now) as (keyof Some)[];
+          if (fields.length > 1) { for (const k of fields) await app.client.saveStart(this.take, { [k]: now[k] }).catch((x) => app.error(x, 'This could not be saved')); this.sent(now); return; }
+          this.sent(now); throw e;
+        }
         this.timer = setTimeout(() => void this.send(), AGAIN_MS[Math.min(this.fails++, AGAIN_MS.length - 1)]);
       }
     })();
     try { await this.sending; } catch (e) { app.error(e, 'This could not be saved'); this.saving = ''; } finally { this.sending = null; }
     if (Object.keys(this.unsent).length && this.saving === 'Saving') await this.send();
   }
-  /** Everything as it stands, likely choices too, is on the server: the storyboard is made from exactly what the page shows. */
+  /** These are with the server; what was typed meanwhile is still to be sent. */
+  private sent(now: Some): void {
+    this.unsent = Object.fromEntries(Object.entries(this.unsent).filter(([k, v]) => now[k as keyof Some] !== v));
+    local.write(this.take, this.unsent);
+    this.fails = 0;
+    this.saving = Object.keys(this.unsent).length ? 'Saving' : 'Saved';
+  }
+  /** What the page shows is on the server, with what it worked out by itself marked as that. Fields nobody touched here
+   *  are not sent: another page may have changed them since. */
   async settle(): Promise<void> {
     if (!app.caps.start) return;
+    await this.load();
     clearTimeout(this.timer);
     await this.sending?.catch(() => undefined);
+    const mine = { ...this.unsent };
+    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthNow };
     const likely = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
-    await app.client.saveStart(this.take, { ...this.unsent, likely, style: this.styleNow, shape: this.shapeNow, length: this.length ?? this.lengthSaid, about: this.about });
-    this.unsent = {}; local.write(this.take, {}); this.saving = 'Saved';
+    try {
+      await app.client.saveStart(this.take, { ...mine, likely, ...Object.fromEntries(likely.map((k) => [k, now[k]])) });
+      this.sent(mine);
+    } catch (e) { if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); throw e; }
   }
-  close(): void { if (this.timer && Object.keys(this.unsent).length) void this.send(); }
+  close(): void { this.closed = true; if (Object.keys(this.unsent).length) void this.send(); }
 }

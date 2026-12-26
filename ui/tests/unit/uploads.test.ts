@@ -3,7 +3,7 @@ import { ApiError } from '../../src/lib/api';
 import { app } from '../../src/lib/app.svelte';
 import { uploads, warnOnClose } from '../../src/lib/uploads.svelte';
 
-const file = (name = 'cut.mp4', size = 4) => new File(['x'.repeat(size)], name);
+const file = (name = 'cut.mp4', size = 4) => new File(['x'.repeat(size)], name, { lastModified: 1 });
 const settled = () => vi.waitFor(() => expect(uploads.active).toEqual([]));
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
 afterEach(() => { uploads.forget('a'); uploads.forget('b'); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -24,16 +24,26 @@ it('takes a recording that is there already for what it is', async () => {
   uploads.add('a', [file()]);
   await settled();
   expect(uploads.of('a')[0].state).toBe('here');
-  files.mockResolvedValue({ take: 'b', path: '', other: 0, files: [{ name: 'cut.mp4', size: 99, mtime: 1, kind: 'video' }] });
-  uploads.add('b', [file()]);
+});
+
+it('gives another recording of the same name one of its own, and loses neither', async () => {
+  const there = [{ name: 'recording.mp4', size: 4, mtime: 1, kind: 'video' as const }, { name: 'clip.mp4', size: 9, mtime: 1, kind: 'video' as const }];
+  vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: there });
+  const sent: string[] = [];
+  vi.spyOn(app.client, 'upload').mockImplementation(async (_t, f) => { if (there.some((x) => x.name === f.name)) throw new ApiError(409, null); sent.push(f.name); return { file: f.name, size: f.size }; });
+  uploads.add('a', [file('山.mp4'), file('clip.mp4', 5), file('clip.mp4', 6)]);
   await settled();
-  expect(uploads.of('b')[0]).toMatchObject({ state: 'failed', error: expect.stringContaining('Another recording called cut.mp4') });
+  expect(sent).toEqual(['recording 2.mp4', 'clip 3.mp4', 'clip 2.mp4']);
+});
+
+it('says why a file is not taken', () => {
+  expect(uploads.add('a', [file('old.3gp'), new File([], 'none.mp4')])).toEqual(['old.3gp is not a kind of file Rushes can read.', 'none.mp4 is empty.']);
 });
 
 it('sends one file after the other, each once, under a name of its own', async () => {
   const sent: string[] = [];
   vi.spyOn(app.client, 'upload').mockImplementation(async (_take, f) => { sent.push(f.name); return { file: f.name, size: f.size }; });
-  expect(uploads.add('a', [file('é.mp4'), file('e.mp4', 5), file('notes.pdf'), file('é.mp4')])).toEqual(['notes.pdf']);
+  expect(uploads.add('a', [file('é.mp4'), file('e.mp4', 5), file('notes.pdf'), file('é.mp4')])).toEqual(['notes.pdf is not a kind of file Rushes can read.']);
   await settled();
   expect(sent).toEqual(['e.mp4', 'e 2.mp4']);
 });

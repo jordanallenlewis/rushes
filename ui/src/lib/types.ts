@@ -228,7 +228,7 @@ export interface SetupCheck {
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
 /** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
-export interface ProfileRow { name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts }
+export interface ProfileRow { name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
 /** GET /api/speech: the model that turns speech into words. `tools`: what is missing here altogether, in words. */
 export interface SpeechModel {
   state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
@@ -247,7 +247,7 @@ export interface ProfilePreview {
   picture: { take: string; profile: string; stage: string; at: number } | null; message?: string;
 }
 export interface NewTake { take: string; path: string; created: boolean; name?: string; }
-export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; }
+export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; /** It does not open. */ broken?: boolean; }
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 

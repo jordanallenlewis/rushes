@@ -136,6 +136,25 @@ def cached(model: str) -> bool:
     return all(map(there, needed)) and any(map(there, ("vocabulary.txt", "vocabulary.json")))
 
 
+_SOUND: dict[tuple, bool] = {}  # (path, size, time) -> whether there is a sound track
+
+
+def _has_sound(p: Path) -> bool:
+    """Unknown counts as yes. Probed once for every file."""
+    from .media import audio_streams, probe_media  # noqa: PLC0415
+
+    st = p.stat()
+    key = (str(p), st.st_size, st.st_mtime_ns)
+    if key not in _SOUND:
+        try:
+            _SOUND[key] = bool(audio_streams(probe_media(p)))
+        except Exception:  # noqa: BLE001 - a file that does not open yet
+            return True
+        if len(_SOUND) > 2000:
+            _SOUND.clear()
+    return _SOUND.get(key, True)
+
+
 def _written_down(take: Path) -> bool:
     """Whether the storyboard finds the words of every recording in a file, as its reader does (``storyboard.read``)."""
     from .footage_log import sidecar_of  # noqa: PLC0415
@@ -144,7 +163,7 @@ def _written_down(take: Path) -> bool:
     from .storyboard.read import material  # noqa: PLC0415
 
     found = material(take) if take.is_dir() else []
-    recorded = [p for p in found if p.suffix.lower() in VIDEO_EXT | AUDIO_EXT]
+    recorded = [p for p in found if p.suffix.lower() in VIDEO_EXT | AUDIO_EXT and _has_sound(p)]
     if len(recorded) == 1 and _sidecar(take) is not None:
         return True
     return bool(found) and all(sidecar_of(p) is not None for p in recorded)

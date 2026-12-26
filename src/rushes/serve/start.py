@@ -14,10 +14,15 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import json
 import os
 import re
+import tempfile
+import time
 import unicodedata
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -52,11 +57,42 @@ SHAPE_KEYS: dict[str, dict[str, Any]] = {
         "captions.max_chars": 32, "captions.size": 0.078, "captions.outline": 0.05, "captions.position": 0.879,
     },
 }  # fmt: skip
+BUSY_S = 120  # a partial file written to since then belongs to an upload that is going on
 SAY = "Changed what the video should be"
 
 
 def _bad(message: str, fix: str) -> RushesError:
     return RushesError("usage", message, fix=fix)
+
+
+def _text(value: str) -> str:
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        raise _bad("This text has a broken character in it.", "Type it again.") from None
+    return value
+
+
+def transcript(raw: bytes, name: str) -> bytes:
+    """A transcript of the person's own as the transcribe step reads it, in UTF-8; refused when it holds no timed words."""
+    from ..stages.transcribe import read_sidecar  # noqa: PLC0415
+
+    codes = ("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252", "latin-1")
+    for code in codes:
+        with contextlib.suppress(UnicodeDecodeError):
+            text = raw.decode(code).encode()
+            break
+    else:
+        text = b""
+    with tempfile.TemporaryDirectory() as d:
+        (p := Path(d) / name).write_bytes(text)
+        try:
+            words = read_sidecar(p)
+        except (ValueError, StopIteration):
+            words = []
+    if not words:
+        raise _bad("There are no words with times in this file.", "Choose an .srt or .vtt file of what is said in the recording.")
+    return text
 
 
 # ---------------------------------------------------------------------------------------------------------------- names
@@ -76,10 +112,19 @@ def folder_name(name: str, today: date | None = None) -> str:
     return plain
 
 
+def _numbered(name: str) -> Iterator[str]:
+    yield name
+    yield from (f"{name} {n}" for n in itertools.count(2))
+
+
 def create(root: Path, file: str) -> dict:
     """A new project for one recording. The first free name wins, by the ``mkdir`` itself."""
-    name = called(file)
+    name = called(_text(file))
     base = folder_name(name)
+    plain = folder_name(name) == name  # the folder's own number is the name's, too
+    names = (
+        set() if plain else {(name_of(d) or {}).get("name", d.name) for d in root.iterdir() if d.is_dir() and not d.is_symlink()}
+    )
     for n in range(1, 1000):
         folder = base if n == 1 else f"{base} {n}"
         if home.is_link(root, folder):
@@ -89,7 +134,7 @@ def create(root: Path, file: str) -> dict:
                 continue
         except home.Exists:
             continue
-        shown = (name or base) if n == 1 else f"{name or base} {n}"
+        shown = folder if plain or not name else next(x for x in _numbered(name) if x not in names)
         _write(root / folder, {"schema": SCHEMA, "created": now(), "name": shown, "named": "file"})
         return {"take": folder, "path": str(root / folder), "created": True, "name": shown}
     raise RushesError("locked", "There are too many projects with this name.", fix="Rename the recording and add it again.")
@@ -98,7 +143,7 @@ def create(root: Path, file: str) -> dict:
 # ----------------------------------------------------------------------------------------------------------- the record
 def _path(take: Path) -> Path:
     folder = take / "_rushes"
-    if folder.is_symlink() or (folder / FILE).is_symlink():
+    if any(p.is_symlink() for p in (folder, folder / FILE, (folder / FILE).with_suffix(".lock"))):
         raise _bad("The project's own folder is a link.", "Remove the link by hand.")
     return folder / FILE
 
@@ -109,7 +154,12 @@ def read(take: Path) -> dict:
         doc = json.loads(_path(take).read_text(encoding="utf-8"))
     except (OSError, ValueError, RushesError):
         return {}
-    return doc if isinstance(doc, dict) and doc.get("schema") == SCHEMA else {}
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
+        return {}
+    done = doc.get("applied")
+    if done is not None and not (isinstance(done, dict) and all(isinstance(done.get(k), dict) for k in ("chosen", "values"))):
+        doc.pop("applied")  # damaged by hand: the choices are handed on once more
+    return doc
 
 
 def _write(take: Path, doc: dict) -> None:
@@ -122,6 +172,8 @@ def _write(take: Path, doc: dict) -> None:
 def _checked(field: str, value: Any) -> Any:
     if value is None:
         return None
+    if isinstance(value, str):
+        _text(value)
     if field == "name":
         return projects.check_name(value)
     if field == "style" and isinstance(value, str) and _STYLE.fullmatch(value):
@@ -204,6 +256,11 @@ def shape_of(prof: Any) -> str:
     return "upright" if int(prof.get("render.height") or 0) > int(prof.get("render.width") or 0) else "wide"
 
 
+def own_length(values: dict[str, Any]) -> int:
+    """The length a style asks for itself, in seconds; 0: none."""
+    return round(float(values.get("cut.selector_target_s") or 0)) if values.get("cut.selector", "off") != "off" else 0
+
+
 def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     """This video's own settings for the shape and the length that were chosen; nothing for a shape the style has anyway."""
     shape, length = doc.get("shape"), doc.get("length")
@@ -241,6 +298,12 @@ def apply(take: Path, prof: Any) -> None:
 # -------------------------------------------------------------------------------------------------------------- remove
 def discard(take: Path) -> None:
     """Remove a project that holds nothing but this record: never a recording, a run or anything somebody else put there."""
+    if not read(take):
+        raise _bad(f"{take.name} was not begun here, so it stays.", "Remove it from the list instead.")
+    if any(
+        p.name[0] == "." and p.suffix in (".part", ".resume") and time.time() - p.stat().st_mtime < BUSY_S for p in take.iterdir()
+    ):
+        raise _bad(f"A recording is on its way to {take.name}.", "Cancel it first, or wait two minutes.")
     own = {FILE, "start.lock", "hashes.json", "hashes.json.lock"}
     parts = {"_rushes", edit_log.LOG, ".edit-log.lock", ".edits.lock", ".edits.lock.d"}
     inside = take / "_rushes"

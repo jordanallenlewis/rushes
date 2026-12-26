@@ -2,6 +2,7 @@
 """The start page's server side: a project named after its recording, its choices, and what the storyboard gets of them."""
 
 import json
+import os
 import sys
 import threading
 import time
@@ -220,6 +221,10 @@ def test_a_link_is_never_followed(beach, tmp_path):
     (outside / "keep.txt").write_text("x")
     (beach.root / "linked").mkdir()
     (beach.root / "linked" / "_rushes").symlink_to(outside)
+    (beach.take / "_rushes" / "start.lock").unlink(missing_ok=True)
+    (beach.take / "_rushes" / "start.lock").symlink_to(outside / "made")
+    with pytest.raises(RushesError):
+        start.save(beach.take, {"about": "x"})
     for call in (lambda: start.save(beach.root / "linked", {"about": "x"}), lambda: start.discard(beach.root / "linked")):
         with pytest.raises(RushesError):
             call()
@@ -326,6 +331,85 @@ def test_the_words_are_shown_before_there_is_a_storyboard(waiting):
     post(w.c, w.url.replace("storyboard", "start"), about="For my family")
     post(w.c, f"{w.url}/make", profile="talking-head")
     assert w.c.get(f"{w.url}?profile=talking-head", headers=AUTH).json()["data"]["brief"] == "For my family"
+
+
+SRT = "1\n00:00:00,000 --> 00:00:01,000\nHéllo there\n"
+
+
+@pytest.mark.parametrize("raw", [b"", b"just a text without times", b"\x00\x01\x02", b"1\n00:00:00,000 --> 00:00:01,000\n\n"])
+def test_a_transcript_without_timed_words_is_refused(waiting, raw):
+    url = waiting.url.replace("storyboard", "upload")
+    got = waiting.c.put(f"{url}/transcript.srt", content=raw, headers=AUTH)
+    assert got.status_code == 400 and "no words with times" in got.json()["error"]["message"]
+    assert waiting.c.get("/api/speech?take=a", headers=AUTH).json()["data"]["transcript"] == ""
+
+
+@pytest.mark.parametrize("code", ["utf-8", "utf-8-sig", "utf-16", "latin-1"])
+def test_a_transcript_is_read_in_the_ways_programs_write_it_and_can_be_replaced(waiting, root, code):
+    url = waiting.url.replace("storyboard", "upload")
+    assert waiting.c.put(f"{url}/transcript.vtt", content=SRT.encode(), headers=AUTH).status_code == 201
+    assert waiting.c.put(f"{url}/transcript.srt", content=SRT.encode(code), headers=AUTH).status_code == 201
+    assert sorted(p.name for p in (root / "a").glob("*.*") if p.name[0] != ".") == ["transcript.srt"]
+    assert (root / "a" / "transcript.srt").read_text(encoding="utf-8") == SRT
+
+
+def test_one_storyboard_stopped_leaves_the_others_waiting(waiting):
+    w = waiting
+    other = post(w.c, "/api/takes", file="b.mp4").json()["data"]["take"]
+    for url in (w.url, f"/api/takes/{other}/storyboard"):
+        post(w.c, f"{url}/make", profile="talking-head")
+    w.making(lambda m: m.get("waits"))
+    post(w.c, f"/api/takes/{other}/storyboard/make", profile="talking-head", stop=True)
+    assert w.speech.stopped == 0
+    w.speech.now = {"state": "ready"}
+    assert w.making(lambda m: m["state"] != "running")["state"] == "done"
+
+
+def test_stop_is_yes_or_no(waiting):
+    assert waiting.c.post("/api/speech", json={"stop": "yes"}, headers=AUTH).status_code == 400
+    assert waiting.speech.started == 0
+
+
+def test_a_name_is_numbered_only_when_it_is_taken(root):
+    names = [start.create(root, f)["name"] for f in ("海.mp4", "山.mp4", "海.mp4", "CON.mp4", "beach.mp4", "beach.mp4")]
+    assert names == ["海", "山", "海 2", "CON", "beach", "beach 2"]
+
+
+def test_broken_text_makes_nothing(beach):
+    before = {p.name for p in beach.root.iterdir()}
+    raw = {"content": b'{"file": "\\ud800.mp4"}', "headers": {**AUTH, "Content-Type": "application/json"}}
+    assert beach.c.post("/api/takes", **raw).status_code == 400
+    raw["content"] = b'{"about": "\\ud800"}'
+    assert beach.c.post(f"{beach.url}/start", **raw).status_code == 400
+    assert {p.name for p in beach.root.iterdir()} == before
+
+
+def test_a_damaged_record_is_no_error(beach):
+    p = beach.take / "_rushes" / "start.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "applied": [1]}))
+    assert beach.c.get(f"{beach.url}/start", headers=AUTH).status_code == 200
+    start.apply(beach.take, prof())
+
+
+def test_removing_waits_for_an_upload_and_spares_what_was_not_begun_here(beach):
+    (beach.root / "empty").mkdir()
+    assert post(beach.c, "/api/takes/empty/discard").status_code == 400
+    part = beach.take / ".clip.mp4.resume"
+    part.write_bytes(b"x")
+    assert post(beach.c, f"{beach.url}/discard").status_code == 400
+    os.utime(part, (time.time() - 600, time.time() - 600))
+    assert post(beach.c, f"{beach.url}/discard").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "own, seen, want", [((1080, 1920), (1920, 1080), 1080), ((0, 0), (360, 640), 1920), ((0, 0), (1920, 1080), None)]
+)
+def test_the_storyboard_is_drawn_in_the_shape_the_video_gets(own, seen, want):
+    from rushes.serve import storyboard
+
+    entries = {"profile/render.width": own[0], "profile/render.height": own[1]} if own[0] else {}
+    got = storyboard._frame(prof(), entries, {"width": seen[0], "height": seen[1]})
+    assert (got or {}).get("width") == want
 
 
 def test_a_transcript_of_ones_own_can_be_sent(waiting):
