@@ -140,7 +140,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             sents, set(prof.get("retakes.filler_words") or []), prof.get("retakes.editor_phrases") or [],
             int(prof.get("retakes.min_shared_words", 3)),
         ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
-        gone = removed_words(r, sents, prof)
+        gone, made_up = removed_words(r, sents, prof), set(r.get("made_up") or [])
         # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
         no_start, no_end = (
             {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
@@ -151,7 +151,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
             if not idx:
                 continue
-            flag = (flags.get(s["id"]) or [None])[0]
+            flag = "made_up" if made_up.issuperset(range(s["w0"], s["w1"] + 1)) else (flags.get(s["id"]) or [None])[0]
             if s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
             whole = _apart(words, idx, r.get("unclear") or [])
@@ -183,17 +183,20 @@ def units_of(look: dict, prof: Any) -> list[dict]:
 
 def speaks(units: list[dict]) -> bool:
     """Whether anybody speaks in the material. A part without words may stand among the spoken ones: a loud moment."""
-    return any(u["text"] for u in units)
+    return any(u["text"] and u["flag"] != "made_up" for u in units)
 
 
 def _loud(r: dict, said: list[dict]) -> list[dict]:
     """The loud moments nobody talks over, each a part of its own; what the cut would not play of them is left out: the rest
     of a long one, and one between two lines (of ``said``) that are left out themselves."""
     out = []
+    said = [u for u in said if u["flag"] != "made_up"]  # nobody said it: it says nothing about the moment
     for m in r.get("loud") or []:
-        near = [u for u in said if u["t1"] <= m["kept"][0] + 0.5][-1:] + [u for u in said if u["t0"] >= m["kept"][1] - 0.5][:1]
+        first, last = m["kept"] or (m["rest"][0][0], m["rest"][-1][1])
+        near = [u for u in said if u["t1"] <= first + 0.5][-1:] + [u for u in said if u["t0"] >= last - 0.5][:1]
         around = "around" if near and all(u["flag"] for u in near) else None
-        for t0, t1, why in sorted([(*m["kept"], None), *map(tuple, m["rest"])], key=lambda x: x[0]):
+        plays = [(*m["kept"], None)] if m["kept"] else []
+        for t0, t1, why in sorted([*plays, *map(tuple, m["rest"])], key=lambda x: x[0]):
             flag = around if why is None else "black" if why == loud_moments.BLACK else "more"
             out.append(
                 {
@@ -219,7 +222,11 @@ def _apart(words: list[dict], idx: list[int], unclear: list[list[float]]) -> lis
 def _unclear(r: dict) -> list[dict]:
     """Where somebody speaks and no words were understood: a part of its own, left out with the reason, so that it can be
     listened to and brought back. What is a loud moment in it is a part already; what is left around it is a part each."""
-    loud = [(float(a), float(b)) for m in r.get("loud") or [] for a, b in (m["kept"], *(x[:2] for x in m["rest"]))]
+    loud = [
+        (float(a), float(b))
+        for m in r.get("loud") or []
+        for a, b in ([m["kept"]] if m["kept"] else []) + [x[:2] for x in m["rest"]]
+    ]
     left = [s for a, b in r.get("unclear") or [] for s in minus([(a, b)], loud) if s[1] - s[0] >= UNCLEAR_MIN_S]
     return [
         {
@@ -235,6 +242,18 @@ def not_understood(r: dict, most: int = 3) -> str:
     at = [clock_text(a) for a, _ in r.get("unclear") or []]
     more = f" and {len(at) - most} more" if len(at) > most else ""
     return f"Somebody speaks in {r['name']} at {', '.join(at[:most])}{more}, but the words were not understood." if at else ""
+
+
+def nobody_heard(r: dict, most: int = 3) -> str:
+    """Where words stand over something loud with no voice under them, or nothing: they play, and a person decides."""
+    at = [clock_text(a) for a in r.get("doubted") or []]
+    more = f" and {len(at) - most} more" if len(at) > most else ""
+    where = f"in {r['name']} at {', '.join(at[:most])}{more}"
+    return (
+        f"No voice can be heard under the words {where}, only something loud. If nobody says them, leave that part out."
+        if at
+        else ""
+    )
 
 
 def _looks(look: dict, prof: Any) -> list[dict]:
@@ -253,7 +272,8 @@ def _looks(look: dict, prof: Any) -> list[dict]:
             part = length / n
             hold = min(part, most) if still or part <= most else most
             starts = [0.0 if still else s["t0"] + k * part + (part - hold) / 2 for k in range(n)]
-            event = next((m["kept"][0] for m in r.get("loud") or [] if s["t0"] <= m["kept"][0] < s["t1"] - 1.0), None)
+            starting = [m["kept"][0] for m in r.get("loud") or [] if m["kept"]]
+            event = next((t for t in starting if s["t0"] <= t < s["t1"] - 1.0), None)
             if event is not None:
                 k = min(n - 1, int((event - s["t0"]) / part))
                 starts[k] = max(s["t0"], min(event, s["t1"] - hold))
@@ -623,7 +643,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
-        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m],
+        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r), nobody_heard(r)) if m],
         "questions": [],
         "review": [],
         "made": {"by": plan.by},
@@ -756,6 +776,7 @@ FLAG_WHY = {
     "cut_off": "the recording stops in the middle of it",
     "empty": "a black or empty picture",
     "short": "over before anyone can see what it is",
+    "made_up": "no voice can be heard here, and the words are the hint Rushes gives the speech recogniser",
     "unclear": "somebody speaks here, but the words were not understood",
     "around": loud_moments.AROUND_OUT,
     "more": loud_moments.MORE,

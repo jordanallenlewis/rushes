@@ -21,13 +21,13 @@ import sys
 import threading
 import warnings
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import hearing, signs, voice_activity
+from .. import hearing, loud_moments, signs, voice_activity
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
@@ -754,10 +754,11 @@ def _check_transcript(
     local: bool = False,
     voice: list[tuple[float, float]] | None = None,
     letters: _Letters | None = None,
+    loud: Sequence[tuple[float, float]] = (),
 ) -> tuple[list[dict], list[dict]]:
     """``(words, gaps)``: stretches with speech and no words are listened to again. ``tries``: how much of the sound before
     and after a stretch each try hears as well (s); a few words on their own are often not enough to understand them.
-    ``voice``: where a voice was heard; no word is taken from elsewhere."""
+    ``voice``: where a voice was heard; no word is taken from elsewhere, but for where something ``loud`` hides one."""
     import tempfile  # noqa: PLC0415
 
     import soundfile as sf  # noqa: PLC0415
@@ -793,7 +794,7 @@ def _check_transcript(
             for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
                 if key in word:
                     word[key] += first
-        new = voice_activity.spoken(new, voice)
+        new = voice_activity.spoken(new, voice, loud)
         middle = [(w["t0"] + w["t1"]) / 2 for w in new]  # only what lies in the stretch itself; a word at its edge ends there
         lead = [w for w, m in zip(new, middle) if m < start]
         trail = [w for w, m in zip(new, middle) if m > end]
@@ -816,7 +817,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 2  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 3  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -831,7 +832,9 @@ def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False)
     """Listen to one sound: ``{words, gaps, left, record, ran}``. The storyboard and the full edit both listen with this, so
     both have the same words. ``gaps``: speech that was not understood (``t0``, ``t1``, ``speech_s``). ``local``: on this
     computer only, not on a worker. Words are never taken from sound in which nobody speaks: a recogniser makes them up
-    there (engines, wind, music); ``left`` are the words left out for this."""
+    there (engines, wind, music); ``left`` are the words left out for this. Where something much louder than the voice
+    hides it (``loud_moments``), nobody heard is no proof: those lines stay, and the cut and the storyboard judge them by
+    ``voice_activity.made_up``."""
     from ..engines.asr import kept_loaded  # noqa: PLC0415
 
     spans = voice_activity.speech_spans(wav16) if wav16.is_file() else None
@@ -875,11 +878,17 @@ def _hear(
         words = _in_time(words, sf.info(wav16).duration)
     if amode == "ctc" and words:
         words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
-    said = voice_activity.spoken(words, spans)  # after the aligner, which hears a voice too quiet for the detector
+    loud: list[tuple[float, float]] = []
+    if spans is not None and words and wav16.is_file():
+        import soundfile as sf  # noqa: PLC0415
+
+        y, rate = sf.read(str(wav16), dtype="float32")
+        loud = loud_moments.hides_a_voice(y, rate, voice_activity.near(words, spans))
+    said = voice_activity.spoken(words, spans, loud)  # after the aligner, which hears a voice too quiet for the detector
     left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
     words, gaps = said, []
     if wav16.is_file():
-        words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local, spans, letters)
+        words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local, spans, letters, loud)
         near = {(norm(w["w"]), round(w["t0"] + d)) for w in words for d in (-0.5, 0.5)}
         left = [w for w in left if not {(norm(w["w"]), round(w["t0"] + d)) for d in (-0.5, 0.5)} & near]  # a retry heard it
     return {"words": words, "gaps": gaps, "left": left, "record": record, "ran": ran}

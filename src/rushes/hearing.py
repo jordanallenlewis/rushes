@@ -185,6 +185,9 @@ def transcript(path: Path) -> dict | None:
         if not isinstance(heard.get("left", []), list):
             return None
         rows += [(heard["gaps"], ()), *((heard.get(k, []), ("w",)) for k in ("words", "left"))]
+    silent = doc.get("unvoiced", [])
+    if not isinstance(silent, list) or not all(isinstance(i, int) and 0 <= i < len(doc["words"]) for i in silent):
+        return None
     pairs = doc.get("unclear") or []
     if not isinstance(pairs, list) or not all(isinstance(p, list) and len(p) == 2 for p in pairs):
         return None

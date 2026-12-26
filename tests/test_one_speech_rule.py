@@ -1,0 +1,170 @@
+"""One rule says which words are speech, from the recogniser to the storyboard and the finished cut (#1019).
+
+The recogniser, the aligner and the detector are stood in for; the sound, the loud moments and every rule are real."""
+
+import json
+import sys
+import types
+
+import pytest
+import soundfile as sf
+
+from rushes import loud_moments
+from rushes.artifacts import write_artifact
+from rushes.engines import asr
+from rushes.stages import transcribe as T
+from rushes.stages.cut import build_edl
+from rushes.storyboard import board, edits, propose, read
+
+from .storyboard_look import profile, row, shot
+from .test_edges import _cut_ctx
+from .test_loud_moments import COUNT, HINT, RATE, _noise, _played, _said, _silent
+
+COUNTDOWN = COUNT[:3]
+VOICE = [(a, b) for _, a, b in COUNTDOWN]
+REAL = _said("There it goes right over the tower now.", 18.0, 0.4, 0.35)  # a person says it, and the engine hides the voice
+ECHO = _said(HINT, 18.0, 0.3, 0.02)
+ROAR = [(14.0, 33.0)]
+SECONDS = 34.0
+
+
+@pytest.fixture
+def heard(tmp_path, monkeypatch):
+    """``heard(extra)`` -> the context of a take in which the recogniser writes the countdown and ``extra``, with everything
+    ``hear`` made of it on disk, as the full edit has it."""
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(__version__="1.2"))
+    monkeypatch.setattr(T, "asr_engine", lambda ctx, sidecar=True: "faster-whisper")
+    monkeypatch.setattr(T, "align_mode", lambda ctx, engine, exact=False: ("none", "not in this test"))
+    monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "aligned"))
+
+    def make(extra, spans=VOICE, loud=ROAR, edits=None, count=COUNTDOWN):
+        written = sorted([*count, *extra], key=lambda w: w[1])
+        said = lambda *_: asr.AsrRes([{"w": w, "t0": a, "t1": b} for w, a, b in written], "en", version="1")  # noqa: E731
+        monkeypatch.setattr(
+            "rushes.engines.Engines.select", lambda self, *a, **k: type("Fake", (), {"run": said})(), raising=False
+        )
+        for where in (
+            "rushes.voice_activity.speech_spans",
+            "rushes.transcript_fit.speech_spans",
+            "rushes.stages.cut.speech_spans",
+        ):
+            monkeypatch.setattr(where, lambda _wav: spans)
+        ctx = _cut_ctx(tmp_path, COUNTDOWN, [], SECONDS, edits=edits)
+        ctx.profile.values["cut.end_complete_within_s"] = 0.0
+        for name in ("voice.wav", "voice16.wav"):
+            sf.write(ctx.w(name), _noise(loud, SECONDS, VOICE if count else []), RATE)
+        got = T.hear(ctx, ctx.w("voice16.wav"), "faster-whisper", "none")
+        words = [dict(w, i=i) for i, w in enumerate(got["words"])]
+        write_artifact(ctx.w("words.json"), "words", words)
+        write_artifact(ctx.w("sentences.json"), "sentences", T.sentences_from_words(words))
+        return ctx, got
+
+    return make
+
+
+def _storyboard(tmp_path, ctx):
+    """The storyboard the light read makes of the same sound."""
+    folder = tmp_path / "look"
+    folder.mkdir()
+    for name in ("voice24.wav", "heard16.wav"):
+        sf.write(folder / name, sf.read(ctx.w("voice16.wav"))[0], RATE)
+    r = row(
+        "take.mp4", "talk", [], [shot(0.0, SECONDS, 0.0)], SECONDS, dir=str(folder), path=str(folder / "take.mp4"), kind="sound"
+    )
+    got = read.hear_words(r, ctx.for_stage("storyboard"), 1)
+    r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "unvoiced": got.get("unvoiced", [])}
+    r["loud"] = read.loud_parts(r, 8.0)
+    look, prof = {"files": [r], "library": []}, profile()
+    units = board.units_of(look, prof)
+    return got, board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+
+
+def _text(words):
+    return " ".join(w["w"] for w in words)
+
+
+def test_a_line_the_noise_hides_is_not_lost_on_the_way_to_the_cut(heard):
+    """The detector misses a voice under an engine, and the aligner finds no letters: that is no proof that nobody spoke."""
+    ctx, got = heard(REAL)
+    assert _text(got["words"]) == "Three. Two. One. There it goes right over the tower now." and got["left"] == []
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 1, 2, 3] and [u["sid"] for u in edl["unsure"]] == [3]
+    assert _played(edl, 18.0, 21.1) == pytest.approx(3.1, abs=0.1)
+
+
+def test_shouts_in_an_action_clip_in_which_nobody_is_heard_all_stay(heard):
+    """There is no voice to measure the roar against; most of the clip is loud, and the start is quiet."""
+    ctx, got = heard(REAL, spans=[], count=[])
+    assert _text(got["words"]) == "There it goes right over the tower now."
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0] and [u["sid"] for u in edl["unsure"]] == [0]
+    _, got = heard(REAL, spans=[], count=[], loud=[(0.0, SECONDS)])
+    assert got["words"] == [] and "tower" in _text(got["left"])  # an even noise all through: nothing says that it hides anybody
+
+
+def test_a_line_written_where_it_is_quiet_is_left_out_as_before(heard):
+    """Nothing hides a voice there: the detector is to be believed."""
+    _, got = heard([*_said("Thank you for watching this.", 8.0, 0.3, 0.25), *REAL])
+    assert _text(got["left"]) == "Thank you for watching this." and "tower" in _text(got["words"])
+
+
+def test_the_hint_is_listed_and_can_be_brought_back_in_the_cut_and_in_the_storyboard(tmp_path, heard):
+    ctx, _ = heard(ECHO)
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 1, 2] and edl["cut_sentences"] == [3]
+    _, doc = _storyboard(tmp_path, ctx)
+    parts = [b["at"] for b in doc["beats"] if not b["heard"]["text"]]
+    assert [(p["t0"], p["t1"]) for p in parts] == [pytest.approx((p["src0"], p["src1"]), abs=0.1) for p in _silent(edl)] != []
+    assert not any("data" in b["heard"]["text"] for b in doc["beats"])
+    (hint,) = [b for b in doc["left_out"] if b["heard"]["text"]]
+    assert "the hint Rushes gives" in hint["why"] and not doc["problems"]
+    back = edits.resolve(doc, edits.words_of(doc, {}), {f"beats/{hint['id']}/keep": {"keep": True}})["parts"]
+    assert hint["id"] in [p["id"] for p in back if p["keep"]]
+
+
+def test_the_storyboard_shows_a_doubtful_line_and_the_moment_around_it(tmp_path, heard):
+    """The same words and the same loud moment as in an edit without a storyboard, and it says what to listen to."""
+    ctx, full = heard(REAL)
+    edl = build_edl(ctx)
+    got, doc = _storyboard(tmp_path, ctx)
+    assert _text(got["words"]) == _text(full["words"])
+    assert "There it goes right over the tower now." in " ".join(b["heard"]["text"] for b in doc["beats"])
+    mine = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["beats"] if not b["heard"]["text"]]
+    theirs = [(p["src0"], p["src1"]) for p in _silent(edl)]
+    assert len(mine) == len(theirs) and all(m == pytest.approx(t, abs=0.55) for m, t in zip(mine, theirs))
+    (problem,) = doc["problems"]
+    assert "0:18" in problem and "No voice can be heard" in problem
+
+
+def test_lines_all_through_a_moment_leave_its_rest_under_left_out(tmp_path, heard):
+    """Somebody may be shouting all the time: the lines play, and what the cut would leave out is still listed."""
+    ctx, _ = heard(_said("The door is off now. Somebody has to close that valve. Water runs over both bridges.", 13.2, 0.6, 0.58))
+    _, doc = _storyboard(tmp_path, ctx)
+    assert " ".join(b["heard"]["text"] for b in doc["beats"]).count(".") == 6
+    (rest,) = [b for b in doc["left_out"] if not b["heard"]["text"]]
+    assert rest["why"] == loud_moments.MORE and rest["at"]["t1"] == pytest.approx(33.0, abs=0.1)
+    edl = build_edl(ctx)
+    assert [(r["src0"], r["src1"]) for r in edl["left_out"]] == [pytest.approx((rest["at"]["t0"], rest["at"]["t1"]), abs=0.6)]
+
+
+def test_a_no_to_that_line_leaves_the_countdown_and_the_launch(heard):
+    ctx, _ = heard(REAL, edits={"schema": "rushes.edits/2", "cut": [3]})
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 1, 2] and _played(edl, 18.0, 21.1) == 0 and _silent(edl)
+
+
+def test_an_ordinary_level_is_no_excuse(heard):
+    """Music as loud as the voice is no loud moment: words written over it with no voice in them go, as before."""
+    _, got = heard(REAL, loud=[])
+    assert "tower" in _text(got["left"]) and "tower" not in _text(got["words"])
+    assert loud_moments.find(_noise([], SECONDS, VOICE), RATE, got["words"]) == []
+
+
+def test_a_damaged_list_of_unheard_words_counts_as_none(tmp_path):
+    from rushes import hearing
+
+    word = {"w": "Now", "t0": 1.0, "t1": 1.2}
+    for k, (silent, good) in enumerate([([0], True), ([1], False), (["0"], False), (3, False), ([], True)]):
+        path = tmp_path / f"{k}.json"
+        path.write_text(json.dumps({"words": [word], "unvoiced": silent}), encoding="utf-8")
+        assert (hearing.transcript(path) is not None) is good

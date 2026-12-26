@@ -70,10 +70,16 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody are left out, in the
-storyboard and here, unless the aligner found their letters; one or two words of a spoken sentence always stay. A notice and
-`no_voice` in `transcribe.json` name what the first listening left out for this: a voice far below the noise can be among it. Without the detector
-(it comes with faster-whisper) everything stays.
+A recogniser makes words up over an engine or music. One rule (`rushes.voice_activity`) judges them for the storyboard, this
+stage and the cut. A line stays when the voice detector hears somebody under it or the aligner found its letters; one or two
+words of a spoken sentence always stay. Any other line is left out here (`spoken`): nobody speaks there. A notice and
+`no_voice` in `transcribe.json` name what the first listening left out for this. The exception is a line in or right beside
+a [loud moment](cut.md#loud-moments-without-words), or, in a recording in which nobody is heard at all, where it is 20 dB
+louder than its quiet parts. The detector misses real voices there, so the line stays in the transcript and `made_up`
+judges it: only the recogniser's own hint written back is left out, listed, and can be brought back; everything else plays
+and you are asked about it (in Review, or by a note in the storyboard). Under an even noise all through a recording, a
+voice the detector and the aligner both miss is still left out, with the notice. Without the detector (it comes with
+faster-whisper) everything stays.
 
 Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,

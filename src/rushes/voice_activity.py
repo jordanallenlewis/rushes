@@ -11,6 +11,8 @@ Invariants:
 - What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
+- Where something much louder than the voice hides it, that nobody is heard proves nothing: the line stays in the transcript
+  and is asked about. Test: tests/test_one_speech_rule.py::test_a_line_the_noise_hides_is_not_lost_on_the_way_to_the_cut
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
 - A sentence over loud sound is made up only when no voice is heard and it is the recogniser's own hint written back
   (``rushes.primers``). Anything less is doubted, never taken out. Test: tests/test_loud_moments.py::test_real_words_over_loud_sound_stay_and_are_listed
@@ -21,7 +23,9 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections.abc import Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -70,10 +74,16 @@ def near(words: list[dict], spans: list[tuple[float, float]] | None, pad: float 
     return [w for w, k in zip(words, at) if k < len(spans) and w["t1"] > spans[k][0] - pad]
 
 
-def spoken(words: list[dict], spans: list[tuple[float, float]] | None) -> list[dict]:
+def beside(t0: float, t1: float, loud: Sequence[tuple[float, float]]) -> bool:
+    """Whether a line lies in a loud moment or reaches to one: no voice under it proves nothing there."""
+    return any(t0 < b + NEAR_S and t1 > a - NEAR_S for a, b in loud)
+
+
+def spoken(words: list[dict], spans: list[tuple[float, float]] | None, loud: Sequence[tuple[float, float]] = ()) -> list[dict]:
     """``words`` without what a recogniser made up where nobody speaks. That is a line of its own ("Look at that."). One or
     two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause. So was
-    a line in which the aligner found the letters of most words: the voice was only too quiet for the detector."""
+    a line in which the aligner found the letters of most words: the voice was only too quiet for the detector. A line at a
+    ``loud`` moment stays as well: the detector misses real voices under an engine, so ``made_up`` judges it later."""
     if spans is None:
         return words
     there = {id(w) for w in near(words, spans)}
@@ -89,13 +99,13 @@ def spoken(words: list[dict], spans: list[tuple[float, float]] | None) -> list[d
         found = sum(bool(w.get("aligned")) for w in run) > len(run) / 2
         if id(run[0]) in there or found or (len(run) <= 2 and goes_on):
             out += run
+        else:
+            while run:
+                line = run[: next((j for j, w in enumerate(run) if ends(w)), len(run)) + 1]
+                out += line if beside(line[0]["t0"], line[-1]["t1"], loud) else []
+                run = run[len(line) :]
         k = n
     return out
-
-
-def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
-    """``near``, and none at all in a file with too little voice for speech."""
-    return [] if spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S else near(words, spans, pad)
 
 
 def hinted(words: list[dict], sents: list[dict], lang: str) -> set[int]:
@@ -120,6 +130,25 @@ def over_noise(path: Path, words: list[dict], sents: list[dict]) -> set[int]:
     return out
 
 
+class Voice(NamedTuple):
+    words: list[dict]  # the words that are the voice a loud moment is measured against
+    nobody: set[int]  # sentences over noise in a recording in which nobody is heard and no line is softer
+    hint: set[int]  # those of them that are the recogniser's own hint
+
+
+def voice_of(path: Path, words: list[dict], sents: list[dict], heard: list[dict], lang: str) -> Voice:
+    """``heard``: the words with a voice under them (``near``). Where the detector hears nobody, the voice is what does not lie
+    over something loud, if anything does not."""
+    if heard or not words:
+        return Voice(heard, set(), set())
+    over = over_noise(path, words, sents)
+    hint = over & hinted(words, sents, lang)
+    apart = over if any(s["id"] not in over for s in sents) else hint
+    return Voice(
+        [w for s in sents if s["id"] not in apart for w in words[s["w0"] : s["w1"] + 1]], over if apart is hint else set(), hint
+    )
+
+
 AS_LOUD_DB = 10.0
 NEAR_S = 1.0  # a recogniser puts made-up words a little beside the sound it made them of
 DOUBTED = "no voice can be heard there, only something loud"
@@ -131,7 +160,7 @@ def made_up(
     words: list[dict], sents: list[dict], heard: list[dict], loud: list[tuple[float, float]], lang: str
 ) -> tuple[set[int], dict[int, str]]:
     """``(made up, doubted)``: the ids of the sentences a recogniser surely made up over something loud, and the ones it
-    may have made up, each with why. ``heard``: the words with a voice under them (``voiced``); ``loud``: the loud moments.
+    may have made up, each with why. ``heard``: the words with a voice under them (``voice_of``); ``loud``: the loud moments.
 
     That no voice is heard is no proof: the detector misses real ones about 10 dB under an engine that the recogniser
     still writes down. Nor are words of no length (the aligner gives them to real words in noise) or a line that comes
@@ -145,7 +174,7 @@ def made_up(
             return False
         t0, t1 = ws[0]["t0"], ws[-1]["t1"]
         if near:
-            return any(t0 < b + NEAR_S and t1 > a - NEAR_S for a, b in loud)
+            return beside(t0, t1, loud)
         return any(min(b, t1) - max(a, t0) >= (t1 - t0) / 2 for a, b in loud)
 
     def moment(ws: list[dict]) -> int:

@@ -25,6 +25,7 @@ import numpy as np
 from .cut_spans import minus
 
 OVER_DB = 8.0  # measured on 11 takes with speech: at most +4 dB between their words; engines lighting: +29 dB
+OVER_QUIET_DB = 20.0  # a room, a street or a hum all through a recording stays under this
 LEAST_S = 1.0
 LEAD_S = 0.3  # quiet kept before the sound rises
 CLEAR_S = 0.15  # the edges of a word are the voice's, not the moment's
@@ -68,15 +69,17 @@ def _edge(level: np.ndarray, k: int, stop: int, step: int) -> int:
     return k
 
 
-def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Span]]:
-    """``[((start, end), (gap start, gap end))]`` in seconds: each moment, and the stretch without words it lies in."""
+def find(y: np.ndarray, rate: int, words: Sequence[dict], over: float | None = None) -> list[tuple[Span, Span]]:
+    """``[((start, end), (gap start, gap end))]`` in seconds: each moment, and the stretch without words it lies in.
+    ``over``: the level (dB) it must reach, instead of ``OVER_DB`` over the voice."""
     level = _levels(y, rate)
     spoken = np.zeros(len(level), bool)
     for w in words:
         spoken[int(w["t0"] / HOP) : int(w["t1"] / HOP) + 1] = True
     if not len(level):
         return []
-    over = float(np.median(level[spoken] if spoken.any() else level)) + OVER_DB  # nobody speaks: louder than the rest of it
+    if over is None:
+        over = float(np.median(level[spoken] if spoken.any() else level)) + OVER_DB  # nobody speaks: louder than the rest
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
     ends, gaps = 0.0, []
     for w in sorted(words, key=lambda w: w["t0"]):
@@ -102,6 +105,15 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
             a, b = _edge(level, lo + int(run[0]), lo, -1), _edge(level, lo + int(run[-1]), hi, 1) + 1
             out.append(((max(g0 + CLEAR_S if g0 else 0.0, a * HOP - LEAD_S), b * HOP), (g0, g1)))
     return out
+
+
+def hides_a_voice(y: np.ndarray, rate: int, heard: Sequence[dict]) -> list[Span]:
+    """Where it is so loud that the speech detector can miss somebody. ``heard``: the words with a voice under them. With
+    none there is no voice to measure against: then it is what stands far over the quiet of the recording itself."""
+    level = _levels(y, rate)
+    if not len(level):
+        return []
+    return [span for span, _ in find(y, rate, heard, None if heard else float(np.percentile(level, 10)) + OVER_QUIET_DB)]
 
 
 def held(y: np.ndarray, rate: int, span: Span, most: float) -> float:

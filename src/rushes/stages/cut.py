@@ -83,8 +83,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import NEAR_S as BESIDE_S
-from ..voice_activity import NOBODY, hinted, made_up, over_noise, speech_spans, voice_envelope
+from ..voice_activity import NOBODY, beside, made_up, speech_spans, voice_envelope, voice_of
 from ..voice_activity import near as with_a_voice
 
 CUT_REPAIR = "Cut repair: "
@@ -2109,13 +2108,11 @@ def build_edl(
     nobody: set[int] = set()  # the sentences of a take in which every word is made up
     if hear_loud:
         heard_words = with_a_voice(words, speech_spans(ctx.w("voice.wav")))
-        if not heard_words and words:  # the detector hears nobody: the voice is what is not over something loud, if anything is
-            over = set() if own_transcript(ctx) else over_noise(ctx.w("voice.wav"), words, sents)
-            hint = over & hinted(words, sents, lang)
-            apart = over if any(s["id"] not in over for s in sents) else hint
-            no_voice_at_all = over if apart is hint else set()
-            heard_words = [w for s in sents if s["id"] not in apart for w in words[s["w0"] : s["w1"] + 1]]
-            if not heard_words and not pins.asks(ctx, "cut"):
+        if own_transcript(ctx):
+            heard_words = heard_words or words
+        else:
+            heard_words, no_voice_at_all, hint = voice_of(ctx.w("voice.wav"), words, sents, heard_words, lang)
+            if not heard_words and words and not pins.asks(ctx, "cut"):
                 log(
                     "cut: every word is the hint the speech recogniser was given, and no voice is heard; using the silence engine"
                 )
@@ -2160,8 +2157,7 @@ def build_edl(
     turned_down = doubted.keys() & (by_person | said_out.keys())
     hand_words = asked_out | {i for s in sents if s["id"] in by_person for i in range(s["w0"], s["w1"] + 1)}
     E["by_hand"] = hand_words
-    near_loud = lambda s: any(s["t0"] < b + BESIDE_S and s["t1"] > a - BESIDE_S for a, b in loud_at)  # noqa: E731
-    by_noise = {s["id"] for s in sents if s["id"] in turned_down and near_loud(s)}
+    by_noise = {s["id"] for s in sents if s["id"] in turned_down and beside(s["t0"], s["t1"], loud_at)}
     # in a take in which nobody is heard a line far from anything loud is only a line they cut: what it leaves over goes too
     nobody_said = unsaid | by_noise | {sid for sid in turned_down if doubted[sid] != NOBODY}
 
@@ -2821,7 +2817,18 @@ def build_edl(
     if board is not None and board.chapters:
         plan = {**plan, "chapters": board.chapter_rows(words)}
     chs, ch_probs = (
-        chapters_out(plan, pieces, every, kept, total, ctx, quotes.all_private()) if plan.get("chapters") else ([], [])
+        chapters_out(
+            plan,
+            pieces,
+            every,
+            kept,
+            total,
+            ctx,
+            quotes.all_private(),
+            named=plan.get("source") == "edits.json" or bool(board is not None and board.chapters),
+        )
+        if plan.get("chapters")
+        else ([], [])
     )
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
