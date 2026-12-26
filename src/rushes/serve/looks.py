@@ -140,19 +140,19 @@ def _words(take: Path, dst: Path) -> None:
     from ..stages.transcribe import read_sidecar  # noqa: PLC0415
 
     f = next((take / n for n in SIDECARS if (take / n).is_file()), None)
-    text = ""
+    text, name = "", "transcript.json"
     if f is not None:
         try:
             words = [w for w in read_sidecar(f) if w["t1"] <= SECONDS]
             if f.suffix == ".json" or not words:
                 text = json.dumps({"words": words if f.suffix == ".json" else []})
-            else:
+            else:  # by the file's ending, not by how it begins: subtitles may start with a brace, as in {\\an8}
+                name = f.name
                 text = _cues(f.read_text(encoding="utf-8-sig", errors="replace"))
         except (ValueError, KeyError, TypeError, AttributeError):
             raise RushesError(
                 "bad_input", f"{f.name} beside the recording cannot be read", fix="repair it or take it away"
             ) from None
-    name = "transcript.json" if f is None or text.startswith("{") else f.name
     for n in SIDECARS:  # one that is gone from the project is gone here
         if f is None or n != name:
             (dst / n).unlink(missing_ok=True)
