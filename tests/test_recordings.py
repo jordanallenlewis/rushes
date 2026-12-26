@@ -58,7 +58,7 @@ def test_a_large_part_that_is_cut_away_is_said_with_its_share(size, style, gone,
         if size[0] * load(style).get("render.height") > size[1] * load(style).get("render.width")
         else "above and below"
     ) in note.text
-    assert "set picture.fit to blur" in note.way
+    assert "--set picture.fit=blur" in note.way
     assert ("short-vertical" in note.way) == (size[1] > size[0]) and ("talking-head" in note.way) == (style == "short-vertical")
 
 
@@ -102,11 +102,12 @@ def test_hdr_avi_and_a_cut_off_file_are_said_in_plain_words(tmp_path):
     whole = film(tmp_path / "cam.avi", "320x180", "-c:a", "pcm_s16le")
     cut = tmp_path / "cut.avi"
     cut.write_bytes(whole.read_bytes()[: whole.stat().st_size * 6 // 10])
-    assert [n.text.split(".")[1].split(" ", 1)[1] for n in hdr] == ["mp4 was recorded in HDR"] or hdr[0].text.startswith(
-        "phone.mp4 was recorded in HDR."
-    )
-    assert [n.text.split(" ", 1)[1][:20] for n in R.of_file(whole)] == ["does not say when eac"[:20]]
-    assert [n.text.split(" ", 1)[1][:15] for n in R.of_file(cut)] == ["is not complete", "does not say wh"]
+    assert [n.text for n in hdr] == [
+        "phone.mp4 was recorded in HDR, with extra bright colours. The video is made in ordinary colours, which look right on "
+        "every screen. Very bright places lose a little detail."
+    ]
+    assert len(R.of_file(whole)) == 1 and R.of_file(whole)[0].text.startswith("cam.avi is a kind of file in which lips and voice")
+    assert [n.text.partition(":")[0] for n in R.of_file(cut)][0] == "cut.avi is not complete" and len(R.of_file(cut)) == 2
     for note in [*hdr, *R.of_file(cut)]:
         assert note.way and not any(x in str(note) for x in ("BT.", "tone", "PTS", "codec", "ffmpeg", "stream"))
 
@@ -123,7 +124,7 @@ def test_several_files_with_the_same_thing_are_named_once(tmp_path):
     ctx = _ctx(take)
     ctx.profile.values["ingest.clips"] = "line*"
     (note,) = R.told(ctx)
-    assert note.text.startswith("line0.mp4 (and 2 more like it) was recorded in HDR.")
+    assert note.text.startswith("line0.mp4 (and 2 more like it) was recorded in HDR, with")
 
 
 def test_an_agents_linked_file_is_not_opened(tmp_path, monkeypatch):
@@ -163,9 +164,7 @@ def test_a_run_says_it_with_its_first_step(tmp_path):
     assert env["ok"], env["error"]
     events = _said(tmp_path / "run")
     told = [e for e in events if e["type"] == "notice" and "cut away" in e["message"]]
-    assert (
-        len(told) == 1 and "68% of the picture is cut away" in told[0]["message"] and "picture.fit to blur" in told[0]["message"]
-    )
+    assert len(told) == 1 and "68% of the picture is cut away" in told[0]["message"] and "picture.fit=blur" in told[0]["message"]
     before = events[: events.index(told[0])]
     assert not [e for e in before if e["type"] in ("done", "progress")]
     assert [e["stage"] for e in before if e["type"] == "start"] == ["ingest"]
@@ -213,7 +212,9 @@ def test_the_storyboard_says_it_before_anything_is_approved(tmp_path):
 def test_the_final_check_says_what_was_cut_away(tmp_path):
     from types import SimpleNamespace
 
-    from rushes.stages.qa import shape_notice
+    from rushes.stages.qa import GATE_FAMILIES, shape_notice
+
+    assert shape_notice in GATE_FAMILIES
 
     take = tmp_path / "take"
     take.mkdir()

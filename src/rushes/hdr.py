@@ -12,7 +12,7 @@ brought in towards their own grey, and the light to the signal of an ordinary sc
 
 Invariants:
 - Grey stays grey; a grey card and diffuse white come out where BT.2408 has them. Test: tests/test_hdr.py::test_grey_card_and_white_come_out_where_the_standard_has_them
-- Every picture read of an HDR recording in a whole run carries the conversion. Test: tests/test_hdr.py::test_every_picture_read_of_a_run_is_converted
+- Every picture read of an HDR recording carries the conversion. Test: tests/test_hdr.py::test_every_function_that_reads_pictures_converts_them_or_says_why_not
 - An ordinary recording is read exactly as before. Test: tests/test_hdr.py::test_an_ordinary_recording_is_read_as_before
 """
 

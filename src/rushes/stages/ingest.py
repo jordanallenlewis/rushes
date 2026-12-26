@@ -478,8 +478,8 @@ CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (
 
 
 def in_time(ctx: Ctx, path: Path) -> Path:
-    """``path``, or its copy in ``work/clips`` when the file does not say when its pictures are shown (`display_times`)."""
-    if not display_times.missing(path, probe(path)):
+    """``path``, or its copy in ``work/clips`` when a file does not say when its pictures are shown, or was cut off (`display_times`)."""
+    if not display_times.needs_copy(path, probe(path)):
         return path
     own = hashlib.sha256(str(path).encode()).hexdigest()[:6]  # two folders may each hold a take.avi
     return display_times.repaired(path, ctx.w(CLIPS_DIR) / f"{path.name}-{own}.mkv")

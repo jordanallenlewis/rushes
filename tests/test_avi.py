@@ -125,6 +125,21 @@ def test_an_avi_that_was_cut_off_is_told_from_a_whole_one(tmp_path, film):
     assert D.cut_off(broken)
 
 
+def test_a_cut_off_motion_jpeg_file_is_read_up_to_its_last_whole_picture(tmp_path, film, ctx_factory):
+    """It says its times, but it ends in the middle of a picture: the step that looks at it stops at the first error."""
+    src, part = tmp_path / "take.avi", tmp_path / "part.avi"
+    ff("-i", film, "-c:v", "mjpeg", "-c:a", "pcm_s16le", src)
+    whole = ing.in_time(ctx_factory(), src)
+    assert whole == src  # an ordinary one is read as it is
+    part.write_bytes(src.read_bytes()[: src.stat().st_size * 6 // 10])
+    copy = ing.in_time(ctx_factory(), part)
+    assert copy != part
+    strict = ["ffmpeg", "-v", "error", "-xerror", "-i", str(copy), "-map", "0:v:0", "-f", "null", "-"]
+    done = subprocess.run(strict, capture_output=True, text=True)
+    assert done.returncode == 0 and done.stderr == ""
+    assert pictures(copy) == pictures(src)[: len(pictures(copy))] and len(pictures(copy)) > 60
+
+
 def test_a_file_whose_blocks_cannot_be_put_right_is_encoded_again(tmp_path, film, monkeypatch):
     src = tmp_path / "take.avi"
     _copied(film, src)

@@ -106,7 +106,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, cut_spans, damage, privacy, word_over_scene
+from .. import cold_open, cut_spans, damage, hdr, privacy, word_over_scene
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -1289,7 +1289,7 @@ def yuv_means(path: Path, start_s: float, size: tuple[int, int] = (64, 36), fram
     raw = run(
         ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start_s):.3f}", "-i", path, "-map", "0:v:0", "-an",
          *(["-frames:v", str(frames)] if frames else []),
-         "-vf", f"scale={w}:{h}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
+         "-vf", f"scale={w}:{h}:flags=area{hdr.then(path)},format=yuv444p", "-f", "rawvideo", "-"],
         capture_output=True,
     ).stdout  # fmt: skip
     n = len(raw) // (3 * w * h)

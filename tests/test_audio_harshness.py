@@ -224,8 +224,8 @@ def _over(bus: Path, x: np.ndarray) -> dict[str, float]:
 
 @pytest.mark.parametrize("air", [0.0, 2.0])
 def test_one_short_clean_sentence_is_not_made_harsh(tmp_path, air):
-    """The peaks of its vowels are caught and its bass is taken back after the brightness was matched: 1.07 dB over, 1.0 is
-    allowed."""
+    """The peaks of its vowels are caught and its bass is taken back after the brightness was matched: in a whole run that
+    left it 1.07 dB over, with 1.0 allowed."""
     from rushes.audio.chain import finish
 
     x, words, src = _one_sentence(tmp_path)

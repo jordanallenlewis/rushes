@@ -80,7 +80,7 @@ stops: end the run if you want the other way.
   frames late and may read twice the frame rate. Ingest works the times out and reads a copy that says them:
   `work/clips/<name>-<6 hex>.mkv`, as large as the recording, with nothing encoded again (a file that cannot be put right this
   way is encoded once, near-lossless). `ingest.json` `originals` names the recording. Motion JPEG needs none of this.
-- **An AVI file that was cut off** is used as far as it goes.
+- **An AVI file that was cut off** is used up to its last whole picture, from such a copy.
 
 ## Inputs and outputs
 

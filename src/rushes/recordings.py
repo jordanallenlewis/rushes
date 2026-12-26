@@ -48,9 +48,9 @@ def of_file(path: str | Path) -> list[Note]:
         if hdr.curve(video_stream(pr)):
             out.append(
                 Note(
-                    f"{path.name} was recorded in HDR. The video, its thumbnails and Shorts are made in ordinary colours, "
-                    "which look right on every screen; very bright places lose a little detail.",
-                    "To choose the colours yourself, export the recording in ordinary colours (SDR) first and use that file.",
+                    f"{path.name} was recorded in HDR, with extra bright colours. The video is made in ordinary colours, "
+                    "which look right on every screen. Very bright places lose a little detail.",
+                    "To decide yourself how it looks, export the recording without HDR and use that file.",
                 )
             )
         if avi := str((pr.get("format") or {}).get("format_name")) == "avi":
@@ -64,9 +64,9 @@ def of_file(path: str | Path) -> list[Note]:
         if avi and display_times.missing(path, pr):
             out.append(
                 Note(
-                    f"{path.name} does not say when each of its pictures is shown. Rushes works it out and edits a copy that "
-                    "does; your file stays as it is.",
-                    "If lips and voice do not fit in the video, convert the recording to MP4 with a video program and use that.",
+                    f"{path.name} is a kind of file in which lips and voice can come out of step. Rushes corrects that in a "
+                    "copy; your file stays as it is.",
+                    "If they still do not fit in the video, convert the recording to MP4 with a video program and use that.",
                 )
             )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):  # ingest says what is wrong with it
@@ -101,11 +101,11 @@ def shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
     text = f"{name} {apart}: {round(100 * share)}% of the picture is cut away, {sides} the middle." + (
         f" What stays is enlarged {larger:.1f} times and looks softer." if larger >= SOFT else ""
     )
-    way = "To keep the whole picture with soft sides, set picture.fit to blur"
+    way = "To keep the whole picture with soft sides, add --set picture.fit=blur"
     if own == "upright" and film != "upright":
-        way += "; for an upright video, use an upright style such as short-vertical"
+        way += "; for an upright video, use an upright style, such as --profile short-vertical"
     elif own == "wide" and film == "upright":
-        way += "; for a wide video, use a wide style such as talking-head"
+        way += "; for a wide video, use a wide style, such as --profile talking-head"
     return Note(text, way + ".")
 
 

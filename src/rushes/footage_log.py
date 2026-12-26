@@ -483,10 +483,10 @@ def find_shot(folder: Path, description: str, limit: int = 10, min_score: float 
     seconds is scored, and neighbours that score at least half as much as the best one next to them are one range."""
     score = _shot_scorer(description)
     hits: list[dict] = []
-    vf = f"fps=1/{SHOT_STEP_S}:start_time=0:round=up,scale=224:224,format=rgb24"
     for clip in clips_in(folder):
         duration = format_duration(probe(clip), clip)
         scores: list[float] = []
+        vf = f"fps=1/{SHOT_STEP_S}:start_time=0:round=up,scale=224:224{hdr.then(clip)},format=rgb24"
         frames = _raw_frames(clip, vf, (224, 224, 3))
         while batch := list(itertools.islice(frames, SHOT_BATCH)):
             scores += score(batch)

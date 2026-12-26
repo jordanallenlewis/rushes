@@ -293,3 +293,121 @@ def test_the_steps_that_need_a_model_see_the_same_colours(tmp_path):
         assert yuv[0].mean() == pytest.approx(luma, abs=3) and yuv[1].mean() == pytest.approx(512, abs=2), name
     render_face([{"path": str(f), "f0": 5, "frames": 2}], (0, 0, 160, 90), (160, 90), 30.0, col, tmp_path / "face.mkv")
     assert _pixels(tmp_path / "face.mkv", "null", 160, 90)[45, 80] == pytest.approx([want] * 3, abs=2)
+
+
+@pytest.mark.e2e
+@needs_ffmpeg
+def test_a_pq_recording_is_finished_in_ordinary_colours(tmp_path):
+    from rushes.cli import call
+
+    take = tmp_path / "take"
+    take.mkdir()
+    grey = "drawbox=0:0:320:200:color=gray:t=fill"
+    ff("-f", "lavfi", "-i", f"testsrc2=s=640x360:r=30:d=6,format=yuv420p10le,{grey}", "-i", SAMPLE / "take.mp4", "-t", 6,
+       "-map", "0:v", "-map", "1:a", *TEN, *TAGS, CURVE["pq"], "-c:a", "aac", take / "take.mov")  # fmt: skip
+    words = json.loads((SAMPLE / "transcript.json").read_text(encoding="utf-8"))["words"]
+    (take / "transcript.json").write_text(json.dumps({"words": [w for w in words if w["t1"] < 5.9]}), encoding="utf-8")
+    out = tmp_path / "out"
+    env, _ = call(["run", str(take), "--profile", "talking-head", "--hardware", "cpu", "--no-report", "--out", str(out)])
+    assert env["ok"], env["error"]
+    vs = media.video_stream(media.probe(out / "out/master.mp4"))
+    assert [vs.get(k) for k in ("color_space", "color_primaries", "color_transfer", "pix_fmt")] == ["bt709"] * 3 + ["yuv420p"]
+    want = 255 * _grey(0.502, "pq")[0]
+    seen = _pixels(out / "out/master.mp4", "scale=640:360", 640, 360, 0.5)[40:100, 40:140].mean((0, 1))
+    assert abs(want - 128) > 30 and seen == pytest.approx([want] * 3, abs=5)
+    sheet = _pixels(out / "out/contact.jpg", "crop=320:180:4:4", 320, 180)  # its first picture
+    assert sheet[20:50, 20:70].mean((0, 1)) == pytest.approx([want] * 3, abs=8)
+    # nothing converted lies about: the work folder is far smaller than a lossless copy (640 x 360 x 1.5 x 180 pictures)
+    big = [
+        p for p in (out / "work").rglob("*") if p.is_file() and p.suffix in (".mkv", ".mov", ".mp4") and p.stat().st_size > 5e6
+    ]
+    assert big == []
+
+
+# Functions that hand a file to FFmpeg and do not convert it, because no picture of a recording reaches a person or a
+# decision through them.
+NOT_A_RECORDING = {
+    "the sound only": """audio/chain.py::denoise footage_log.py::transcript look/frames.py::Video.voice media.py::r128 pipeline.py::_sound
+        render/compose.py::join_audio render/compose.py::trim_audio render/sound_peaks.py::hold render/sound_peaks.py::hold.heard
+        serve/media.py::_base_peaks speech_check.py::transcribe_master stages/audio.py::splice stages/audio.py::loudnorm_2pass
+        stages/audio.py::_audio stages/audio.py::lay_music stages/cut.py::silence_pieces stages/ingest.py::_voice_track
+        stages/ingest.py::ingest stages/qa.py::sound_gates stages/transcribe.py::align_ctc stages/transcribe.py::transcribe
+        storyboard/check.py::Film._wave storyboard/read.py::voice_files sync_probe.py::_audio
+        vendor/video_use/timeline_view.py::compute_envelope stages/qa.py::voice_lead_gate""",
+    "a test picture, or a question to the graphics card": """bench.py::synthetic_clip devices.py::_check_encode hardware.py::_encoder_works
+        hardware.py::gpu_vram_gb hardware.py::gpu_memory_mib hardware.py::gpu_programs engines/graphics.py::fake_engine.run
+        serve/live_plan.py::grade.through""",
+    "pictures Rushes drew or converted itself, on their way into a file": """engines/graphics.py::conform
+        engines/graphics_cinetic.py::render_brief engines/matte.py::write_alpha engines/matte.py::write_rgb generate/__init__.py::_normalise_media
+        generate/lumen.py::_child montage.py::_encode picture/camoverlay.py::render_run picture/camoverlay.py::render_morph
+        stages/bokeh.py::_encoder stages/broll.py::bake_seams stages/graphics.py::_trim_clip stages/graphics.py::_slot_alpha
+        stages/graphics.py::_over_backdrop stages/ingest.py::_generated_still stages/scenes.py::_draw stages/skin.py::_encoder
+        stages/spokentype.py::quick_people stages/spokentype.py::faces_at stages/spokentype.py::draw_scene sting.py::render
+        storyboard/films.py::paint thumbs/cutout.py::_still_clip thumbs/cutout.py::_still_batch_clip""",
+    "a file Rushes made: a piece, a matte, an overlay, the master or a light copy": """draft_review.py::sample engines/matte.py::read_alpha
+        engines/matte.py::read_rgb montage.py::hold_hashes montage.py::_decoded_frame render/compose.py::soften_part_join
+        render/compose.py::hold_frame render/compose.py::encode_delivery risks.py::clips serve/live_plan.py::make_clip
+        serve/storyboard.py::still showcase.py::assemble stages/broll.py::clip_rgb stages/qa.py::_qa_gray_frames stages/qa.py::_camera_moves
+        stages/qa.py::gray_frames stages/qa.py::_screen_sample stages/qa.py::privacy_reocr_gate stages/qa.py::join_sheet
+        stages/qa.py::edges_gates stages/qa.py::_overlay_alphas stages/qa.py::_alpha_health_pictures stages/qa.py::_master_frame
+        stages/qa.py::_overlay_frame stages/qa.py::vmaf_scores stages/qa.py::contact_sheet storyboard/check.py::_rgba
+        storyboard/read.py::still_of vendor/video_use/timeline_view.py::extract_frames""",
+    "a still picture": "montage.py::mask_alpha stages/broll.py::_board_found",
+    "streams copied, times or checksums: the colours do not matter, or stay what the file says": """display_times.py::_in_order
+        display_times.py::_encoded media.py::_first_shown media.py::conformed_frame_count media.py::detect_runs render/hwdec.py::_pictures
+        serve/looks.py::_start_of source_tags.py::without_source_tags source_tags.py::clean_copy stages/ingest.py::fit_rate
+        stages/ingest.py::join_clips""",
+    "the command around a filter graph that converts (run_chain) or filters its callers give": """draft.py::render_draft
+        render/compose.py::_input render/compose.py::_write_window.add render/fastpath.py::encode stages/render.py::fast_path
+        footage_log.py::_raw_frames stages/skin.py::_decode stages/skin.py::_decode_yuv""",
+    "somebody else's finished video, looked at for its style": """look/frames.py::Video.each style_reference.py::shot_changes
+        style_reference.py::edge_frames""",
+}  # fmt: skip
+
+
+def _unconverted() -> set[str]:
+    import ast
+
+    src, found = Path(hdr.__file__).parent, set()
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+    def own(node: ast.AST) -> list[ast.AST]:
+        out, todo = [], list(ast.iter_child_nodes(node))
+        while todo:
+            x = todo.pop()
+            if not isinstance(x, kinds):
+                out.append(x)
+                todo += ast.iter_child_nodes(x)
+        return out
+
+    def walk(node: ast.AST, text: str, rel: str, path: tuple[str, ...]) -> None:
+        for c in ast.iter_child_nodes(node):
+            here = (*path, c.name) if isinstance(c, (*kinds, ast.ClassDef)) else path
+            if isinstance(c, kinds) and any(isinstance(x, ast.Constant) and x.value == "-i" for x in own(c)):
+                if "hdr." not in str(ast.get_source_segment(text, c)):
+                    found.add(f"{rel}::{'.'.join(here)}")
+            walk(c, text, rel, here)
+
+    for f in src.rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        if '"-i"' in text:
+            walk(ast.parse(text), text, f.relative_to(src).as_posix(), ())
+    return found
+
+
+def test_every_function_that_reads_pictures_converts_them_or_says_why_not():
+    known = {name for names in NOT_A_RECORDING.values() for name in names.split()}
+    found = _unconverted()
+    assert len(found) > 50
+    assert not (new := sorted(found - known)), (
+        f"{new}: put hdr.then(path) into the filters, or say above why it reads no recording"
+    )
+    assert not (gone := sorted(known - found)), f"{gone} are gone, or convert now: take them out of the list"
+
+
+@needs_ffmpeg
+def test_the_storyboard_check_compares_an_hdr_recording_as_the_video_shows_it(patches):
+    from rushes.storyboard.check import _still
+
+    seen = _still(patches, 0.0, None)
+    assert seen[32, 64 * 2 + 32] == pytest.approx(255 * PATCHES[2], abs=5)

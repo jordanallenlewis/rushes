@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import holds
+from .. import hdr, holds
 from ..timeline import video_offset_s
 from ..trims import envelope
 from . import bind, follow
@@ -115,7 +115,8 @@ def _voice_band(x: np.ndarray) -> np.ndarray:
 def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndarray | None:
     """The picture of ``path`` at ``t`` (None: a still image) as RGB."""
     seek = [] if t is None else ["-ss", f"{max(0.0, t - EARLY_S):.6f}"]
-    scale = ["-vf", f"scale={size[0]}:{size[1]}"] if size else []
+    filters = ",".join(filter(None, [f"scale={size[0]}:{size[1]}" if size else "", hdr.filters(path)]))
+    scale = ["-vf", filters] if filters else []
     cmd = [
         "ffmpeg",
         "-v",

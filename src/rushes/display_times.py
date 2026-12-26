@@ -53,6 +53,12 @@ def missing(path: str | Path, pr: dict) -> bool:
     return any(r[0] == "N/A" for r in rows)
 
 
+def needs_copy(path: str | Path, pr: dict) -> bool:
+    """Whether the steps have to read a copy (`repaired`): the file does not say its times, or it is an AVI file that ends in
+    the middle of a picture, which stops a decoder that reports errors."""
+    return missing(path, pr) or (str((pr.get("format") or {}).get("format_name")) == "avi" and cut_off(path))
+
+
 def real_rate(path: str | Path) -> Fraction | None:
     """Pictures per second by the distance from packet to packet, which is right where the file's own number is not."""
     rows = _stamps(Path(path), "packet=dts_time", "-read_intervals", f"%+#{LOOK_PACKETS * 5}")
@@ -175,8 +181,10 @@ def _in_order(src: Path, dst: Path, rate: Fraction, end: float | None = None) ->
         raise ValueError("its pictures do not come back one by one")
     if len(seen) < MOST_LOST * len(stored):
         raise ValueError(f"only {len(seen)} of {len(stored)} pictures can be read")
-    if end is None and max(stored) > max(seen):  # the last packet of a file that was cut off is half a picture: nobody can
-        return _in_order(src, dst, rate, max(seen) / 1000 + 0.5 / float(rate))  # show it, and the file would claim it
+    if end is None and (max(stored) > max(seen) or cut_off(src)):
+        # the last packet of a file that was cut off is half a picture: no decoder shows it, or only with an error
+        whole = max(t for t in stored if t <= max(seen) and (t < max(stored) or len(stored) == 1))
+        return _in_order(src, dst, rate, whole / 1000 + 0.5 / float(rate))
     shown = dict(zip(seen, sorted(seen)))
     _write_times(dst, {t: shown.get(t, t) for t in stored}, rate)  # a packet that shows nothing keeps its time
     if (after := told(_stamps(dst, "frame=pts_time"))) != sorted(seen):
@@ -208,7 +216,7 @@ def repaired(src: Path, dst: Path) -> Path:
     with atomic_write(dst) as tmp:
         try:
             _in_order(src, tmp, rate)
-            log(f"ingest: {src.name} does not say when its pictures are shown: worked out, {float(rate):.3f} a second")
+            log(f"ingest: {src.name} is read from a copy with the right times, {float(rate):.3f} pictures a second")
         except (ValueError, KeyError, IndexError, OverflowError, StopIteration, subprocess.CalledProcessError) as e:
             log(f"ingest: {src.name} is encoded again to put its pictures in time ({e})")
             _encoded(src, tmp, rate)
