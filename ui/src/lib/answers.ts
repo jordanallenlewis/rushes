@@ -21,10 +21,14 @@ export const asked = (f: Feedback): { id: string; as: string }[] => [
   ...(f.notes ?? []).map((n) => ({ id: noteKey(n), as: noteKey(n) })),
 ];
 /** The file without some of what it asks for. */
-export const leftOut = (f: Feedback, ids: string[]): Feedback => ({
-  ...f, decisions: f.decisions?.filter((d) => !ids.includes(d.id)), notes: f.notes?.filter((n) => !ids.includes(noteKey(n))),
-  ...(f.profile ? { profile: Object.fromEntries(Object.entries(f.profile).filter(([k]) => !ids.includes(`profile:${k}`))) } : {}),
-});
+export function leftOut(f: Feedback, ids: string[]): Feedback {
+  const { profile, ...rest } = f;
+  const values = Object.entries(profile ?? {}).filter(([k]) => !ids.includes(`profile:${k}`));
+  return {
+    ...rest, decisions: f.decisions?.filter((d) => !ids.includes(d.id)), notes: f.notes?.filter((n) => !ids.includes(noteKey(n))),
+    ...(values.length ? { profile: Object.fromEntries(values) } : {}),
+  };
+}
 
 /** The file as text to compare: the same decisions in another order are the same file. */
 export const sameKey = (f: Feedback): string => JSON.stringify({ ...f, decisions: [...(f.decisions ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) });
@@ -80,7 +84,15 @@ export function merged(mine: Answers, base: Feedback, theirs: Feedback, said: st
   const fresh = (c: Change) => { const line = lineOf(c); return line !== null && !linesWas.has(line) && !linesHere.has(line); };
   const old = (c: Change) => { const line = lineOf(c); return line !== null && linesWas.has(line) && !linesNow.has(line); };
   changes.splice(0, changes.length, ...changes.filter((c) => !old(c)));
-  changes.push(...added.filter((c) => fresh(c) || gone.has(c.id) || Object.keys(c.profile ?? {}).some((k) => theirKeys.has(k))));
+  const ids = new Set(changes.map((c) => c.id));
+  const apart = (c: Change): Change => { // a line has its place in the file as its id: here it can be taken already
+    let id = c.id;
+    for (let n = 2; ids.has(id); n++) id = `${c.id}:${n}`;
+    ids.add(id);
+    return id === c.id ? c : { ...c, id };
+  };
+  changes.push(...added.filter((c) => fresh(c) && !(c.answer && ids.has(c.id))).map(apart)); // one answer to a question: mine
+  changes.push(...added.filter((c) => gone.has(c.id) || Object.keys(c.profile ?? {}).some((k) => theirKeys.has(k))));
   const known = new Set(fromFeedback(base).notes.map(noteKey));
   const held = new Set(saved.notes.map(noteKey));
   const own = mine.fb.notes.filter((n) => held.has(noteKey(n)) || !known.has(noteKey(n)));

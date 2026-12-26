@@ -350,7 +350,7 @@ describe('the last answer about a decision counts, whatever it is about (#394)',
     s.edit((fb) => ({ fb: { ...fb, notes: [{ ...note }] }, changes: [value()] }));
     expect(s.fb.dirty).toBe(true);
     await s.saveFeedback();
-    expect(save.mock.calls.map((c) => [c[2].profile, c[2].notes])).toEqual([[{}, []], [{ 'sound.music_start': 2 }, [note]]]);
+    expect(save.mock.calls.map((c) => [c[2].profile, c[2].notes])).toEqual([[undefined, []], [{ 'sound.music_start': 2 }, [note]]]);
     expect(s.fb.dirty).toBe(false);
   });
 
@@ -359,6 +359,30 @@ describe('the last answer about a decision counts, whatever it is about (#394)',
     s.changes = [{ id: 'music', label: 'x', profile: { 'captions.position': 0.8 } }];
     await s.dropApplied(['profile:captions.position'], []);
     expect(s.changes).toEqual([]);
+  });
+
+  it('a value changed again while Apply was on its way stays', async () => {
+    const at = (v: number) => ({ id: 'profile:captions.position', label: 'x', profile: { 'captions.position': v } });
+    for (const [ids, applied] of [[['profile:captions.position'], []], [[], [{ path: 'profile.captions.position', op: 'set' as const, value: 0.7, source: 'profile' }]]] as const) {
+      const { s } = await open();
+      s.changes = [at(0.7)];
+      s.sent = s.changes;
+      s.changes = [at(0.9)];
+      await s.dropApplied(ids, [...applied]);
+      expect(s.changes).toEqual([at(0.9)]);
+    }
+  });
+
+  it('lines of words keep a name of their own, and a question has one answer', async () => {
+    const line = (id: string, label: string, answer = false) => ({ id, label, ...(answer ? { answer } : {}) });
+    const { withChanges } = await import('../../src/lib/changes');
+    const file = (...changes: ReturnType<typeof line>[]) => withChanges({ schema: 'rushes.feedback/1' }, changes);
+    const { s, read } = await open(file(line('a', 'A'), line('b', 'B')));
+    s.edit((fb, changes) => ({ fb, changes: [...changes, line('q1', 'yes', true)] }));
+    read.mockResolvedValue({ ...file(line('b', 'B'), line('c', 'C'), line('q1', 'no', true)), rev: 'b' } as never);
+    await s.loadFeedback([]);
+    expect(s.changes.map((c) => c.label).sort()).toEqual(['B', 'C', 'yes']);
+    expect(new Set(s.changes.map((c) => c.id)).size).toBe(3);
   });
 
   it('lines of words another page wrote come along, and what it took out goes', async () => {

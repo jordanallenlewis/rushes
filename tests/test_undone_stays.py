@@ -372,10 +372,12 @@ def test_a_log_from_before_still_knows_what_was_applied(project: Project) -> Non
     assert not p.edits()
 
 
-def test_an_answer_from_before_that_a_page_wrote_again(project: Project) -> None:
-    """The page left out the key the old name was made with, and added a note."""
+@pytest.mark.parametrize("kind", ["caption", "clip length"])
+@pytest.mark.parametrize("note", [{}, {"note": "longer"}])
+def test_an_answer_from_before_that_a_page_wrote_again(project: Project, kind: str, note: dict) -> None:
+    """The page left out the key the old name was made with, wrote 2 for 2.0, and added a note where there was none."""
     p = project
-    entry = p.entries["caption"] | {"key": p.pack["captions"][0]["key"]}
+    entry = p.entries[kind] | note
     write_artifact(p.take / feedback.FILE, "feedback", {"decisions": [entry], "notes": []})
     p.apply()
     path = p.run / feedback.LOG_FILE
@@ -383,7 +385,7 @@ def test_an_answer_from_before_that_a_page_wrote_again(project: Project) -> None
     p.step("undo")
     p.page(p.other)
     p.apply()
-    assert "ROBOT WORDS" not in str(p.edits())
+    assert "ROBOT WORDS" not in str(p.edits()) and "broll" not in p.edits()
 
 
 def test_a_value_from_before_that_another_one_replaced_can_be_given_again(project: Project) -> None:

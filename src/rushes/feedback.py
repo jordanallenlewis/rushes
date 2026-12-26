@@ -223,9 +223,10 @@ def _old_names(*docs: dict, keys: dict[str, Any] | None = None) -> dict[str, str
     was = {}
     for d in [d for doc in docs for d in doc.get("decisions") or []]:
         bare, i = {k: v for k, v in d.items() if k not in ("note", "key")}, d["id"]
-        keyed = [bare | {"key": k} for k in (d.get("key"), (keys or {}).get(i)) if k is not None]
-        noted = [x | {"note": d["note"]} for x in [bare, *keyed] if "note" in d]
-        was |= {digest(x)[:16]: entry_fp(d) for x in [bare, *keyed, *noted]}
+        rows = [bare, _floats(bare)]  # a page writes 2 where the entry said 2.0
+        rows += [x | {"key": k} for x in rows for k in (d.get("key"), (keys or {}).get(i)) if k is not None]
+        rows += [x | {"note": d["note"]} for x in rows if "note" in d]
+        was |= {digest(x)[:16]: entry_fp(d) for x in rows}
     values = [(k, v) for doc in docs for k, v in (doc.get("profile") or {}).items()]
     was |= {f"profile.{k}:" + digest(v)[:16]: setting_fp(k, v) for k, v in values}
     return {old: new for old, new in was.items() if old != new}
