@@ -476,7 +476,7 @@ def _base_peaks(src: Path | Src, rel: str, stamp: dict, stream: int | None = Non
     arg, fds = _arg(src)
     # of two channels the louder sample is drawn: their mix can be silent (one is upside down) while the voice is there
     sides = 2 if stream is not None and _channels(src, stream) == 2 else 1
-    cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-i", arg, *pick, "-vn", "-ac", str(sides), "-ar", str(PEAK_RATE),
+    cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-i", arg, *pick, "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", str(sides), "-ar", str(PEAK_RATE),
            "-f", "s16le", "-"]  # fmt: skip
     agg, odd = PeakAgg(PEAK_BASE), [b""]
 

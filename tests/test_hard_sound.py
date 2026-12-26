@@ -362,17 +362,18 @@ def test_no_word_is_cut_where_only_the_clock_of_a_recorder_shakes(tmp_path, when
     late=st.floats(0, 1),
 )
 def test_every_hole_is_found_where_it_is(lost, shake, drift, late):
-    from rushes.stages import ingest as I
+    from rushes import sound_clock
 
     size, dice = 1024 / 48000, np.random.default_rng(1)
     kept = [k for k in range(400) if k not in lost]
     times = [late + k * size * (1 + drift) + shake * dice.uniform(-1, 1) for k in kept]
     text = "\n".join(f"[x] n:0 pts:0 pts_time:{t:.7g} fmt:fltp channels:1 rate:48000 nb_samples:1024 x" for t in times)
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(I, "stderr_of", lambda _cmd: text)
-        holes = I.sound_holes(Path("x.mp4"), 0)
+        mp.setattr(sound_clock, "stderr_of", lambda _cmd: text)
+        clock = sound_clock.sound_holes(Path("x.mp4"), 0)
+        holes = clock.holes
     starts = [k for k in sorted(lost) if k - 1 not in lost]
-    assert len(holes) == len(starts) and all(t == pytest.approx(k * size, abs=0.03) for (t, _), k in zip(holes, starts))
+    assert len(holes) == len(starts) and all(t == pytest.approx(late + k * size, abs=0.03) for (t, _), k in zip(holes, starts))
     assert sum(s for _, s in holes) == pytest.approx(len(lost) * size, abs=0.03)
 
 
@@ -440,14 +441,15 @@ def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at,
 @settings(max_examples=60, deadline=None)
 @given(seed=st.integers(0, 999), shake=st.floats(0, 0.2), late=st.floats(0, 0.5))
 def test_never_more_silence_is_put_in_than_the_clock_has_gained(seed, shake, late):
-    from rushes.stages import ingest as I
+    from rushes import sound_clock
 
     size, dice = 1024 / 48000, np.random.default_rng(seed)
     times = np.arange(400) * size + shake * dice.uniform(-1, 1, 400) + late * (np.arange(400) % 150 > 90)
     text = "\n".join(f"[x] n:0 pts:0 pts_time:{t:.7g} fmt:fltp channels:1 rate:48000 nb_samples:1024 x" for t in times)
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(I, "stderr_of", lambda _cmd: text)
-        holes = I.sound_holes(Path("x.mp4"), 0)
+        mp.setattr(sound_clock, "stderr_of", lambda _cmd: text)
+        clock = sound_clock.sound_holes(Path("x.mp4"), 0)
+        holes = clock.holes
     gained = (times - times[0] - np.arange(400) * size)[-1]
     assert sum(s for _, s in holes) <= max(0.0, gained) + 2 * shake + 0.02
 
@@ -525,3 +527,14 @@ def test_the_final_check_knows_that_nobody_listened(tmp_path, monkeypatch):
     ctx.w("transcribe.json").write_text(json.dumps({"schema": "rushes.transcribe/1", "engine": "none", "timing": "none"}))
     monkeypatch.setattr(listened, "speech_spans", lambda _p: [(0.4, 3.0)])
     assert qa.QARun(ctx=ctx, Q={}, master=tmp_path / "none.mp4", probe={}).transcript is None
+
+
+def test_what_the_decoder_said_is_kept_when_it_gives_up(tmp_path):
+    """The message says why (a full disk, a codec it does not know); only its number was left."""
+    from rushes import sound_clock
+
+    f = tmp_path / "take.mp4"
+    shutil.copy(SAMPLE / "take.mp4", f)
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        sound_clock.decode(f, 0, ["-ac", "1"], [(tmp_path / "voice.wav", ("-c:a", "no_such_codec"))])
+    assert "no_such_codec" in str(e.value.stderr) and "pts_time" not in str(e.value.stderr)

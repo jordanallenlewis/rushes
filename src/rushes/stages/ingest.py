@@ -21,12 +21,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from numbers import Real
 from pathlib import Path
-from tempfile import TemporaryFile
 
 import numpy as np
 import soundfile as sf
 from scipy.signal import fftconvolve
 
+from .. import sound_clock
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError, name_error
@@ -48,7 +48,7 @@ from ..media import (
     video_stream,
 )
 from ..pipeline import Ctx, StageFailed, stage
-from ..util import log, run, stderr_of
+from ..util import log, run
 
 # auto track choice: words in a stream's title (or handler name) that mark the voice to edit, strongest first, and words
 # that mark a track that is not the voice (a finished mix, the desktop, a game, music)
@@ -392,6 +392,7 @@ def delay_record(
     model_reason: str | None = None,
     *,
     role: str = "main",
+    voice: Path | None = None,
 ) -> dict:
     """Resolve one ``rushes.<role>.video_delay_ms`` setting into its ingest record.
 
@@ -400,6 +401,7 @@ def delay_record(
     correction relative to ``NATURAL_LEAD_MS``. The mouth-motion fallback is diagnostic only and is never auto-applied.
     A reading not applied but agreeing across most windows becomes ``advice`` (``sync_probe.suggested_delay_ms``): the
     setting to try, logged and kept in the record; qa's ``lip_sync`` judges only what the render adds (#425).
+    ``voice``: the sound that belongs to the picture, where the file's own is not in step (joined clips).
     """
     if isinstance(setting, Real) and not isinstance(setting, bool):
         return {"video_delay_ms": float(setting), "source": "override", "reason": "profile override"}
@@ -416,7 +418,7 @@ def delay_record(
     from ..sync_probe import measure, measurement_summary, suggested_delay_ms, video_delay_ms  # noqa: PLC0415
 
     try:
-        result = measure(rush, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False)
+        result = measure(rush, voice, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False)
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         return _no_delay(f"face-landmarker probe unavailable: {e}")
     summary = measurement_summary(result)
@@ -472,7 +474,8 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
             else:
                 stream = video_stream(probe(rush)) or {}
                 fps = fps_of(stream) if stream else main_fps
-            rec = delay_record(setting, rush, fps, landmarker, model_reason, role=role)
+            voice = ctx.w("voice.wav") if rush.parent == ctx.w(CLIPS_DIR) else None
+            rec = delay_record(setting, rush, fps, landmarker, model_reason, role=role, voice=voice)
         records[role] = rec
         detail = f" ({rec['reason']})" if rec.get("reason") else ""
         log(f"ingest: {role} picture delay {float(rec['video_delay_ms']):+g} ms [{rec['source']}]{detail}")
@@ -587,8 +590,14 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path, asked: float
             k = one_side(c, j) if audio_streams(pr) else None
             side = f"pan=stereo|c0=c{k}|c1=c{k}," if k is not None else ""
             src = f"[{i}:a:{j}]{side}" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
+            clock = sound_clock.sound_holes(c, j) if audio_streams(pr) else sound_clock.Clock()
+            to = ""
+            if clock.holes or (clock.drift and not clock.odd):
+                to = f":async={1000 if clock.drift and not clock.odd else 1}:min_hard_comp={sound_clock.HOLE_S}:first_pts=0"
+            elif clock.late:
+                to = f",adelay={round(clock.late * 48000)}S:all=1"
             graph.append(
-                f"{src}aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
+                f"{src}aresample=48000{to},aformat=sample_rates=48000:channel_layouts={lay},apad,"
                 f"atrim=end_sample={round(d * 48000)},asetpts=N/SR/TB[a{i}_{j}]"
             )
             legs.append(f"[a{i}_{j}]")
@@ -758,7 +767,6 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
             rejected=[c for c in cands if c["index"] != track],
             confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
         )
-    mono = mono_args(src_audio, track)
     if (k := one_side(src_audio, track)) is not None:
         side = ("left", "right")[k]
         msg = (
@@ -766,22 +774,6 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
         )
         info["warnings"].append(msg)
         log("ingest: WARNING: " + msg)
-
-    def decode(how: list[str], dst: Path) -> str:
-        cmd = ["ffmpeg", "-v", "error", "-y", "-i", src_audio, "-map", f"0:a:{track}", *how, "-ar", "48000", "-c:a", "pcm_f32le"]
-        with TemporaryFile() as told:
-            try:
-                run([*cmd, dst], stderr=told)
-            except subprocess.CalledProcessError as e:
-                told.seek(0)
-                e.stderr = told.read()
-                raise
-            finally:
-                told.seek(0)
-                said = told.read().decode("utf-8", "replace").strip()
-                if said:
-                    log("ingest: " + said.splitlines()[0][:200])
-        return said
 
     def tell(msg: str) -> None:
         info["warnings"].append(msg)
@@ -798,114 +790,89 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
             detail="Too much of the sound is damaged. Copy the recording again.",
         )
 
-    away = 0.0  # seconds nobody can read
-    said = decode(mono, ctx.w("voice.wav"))
-    if said or clips:  # damaged, or joined from clips whose sound can be shorter than their picture
-        holes = sound_holes(src_audio, track)
-        fill_holes(ctx.w("voice.wav"), holes)
-        if said and holes:
-            away = sum(s for _, s in holes)
-            enough_left(away)
-            at = ", ".join(f"{t:.1f}" for t, _ in holes[:5]) + (" and later" if len(holes) > 5 else "")
-            tell(f"{away:.1f} s of the sound of {src_audio.name} cannot be read (damaged at {at} s): silent there")
-    sources = [src_streams] if clips is None else [audio_streams(probe(c)) for c in clips]
-    if all(str(st.get("codec_name")) in EXACT_SOUND for streams in sources for st in streams[track : track + 1]):
+    voice = ctx.w("voice.wav")
+    if clips:  # each clip's own sound at its own time: joined, it comes earlier or later with every clip
+        parts = [(c, float(at["t0"]), float(at["t1"])) for c, at in zip(clips, info["clips"])]
+        clock, said, lost = _one_after_another(voice, parts, track)
+    else:
+        clock, said, lost = _sound_of(src_audio, track, src_streams, voice)
+    if said:
+        log("ingest: " + said.splitlines()[0][:200])
+    gone = sum(s for _, s in clock.holes)
+    at = ", ".join(f"{t:.1f}" for t, _ in clock.holes[:5]) + (" and later" if len(clock.holes) > 5 else "")
+    if said and clock.holes:
+        enough_left(gone)
+        tell(f"{gone:.1f} s of the sound of {src_audio.name} cannot be read (damaged at {at} s): silent there")
+    elif gone >= TOLD_S:
+        tell(f"{gone:.1f} s of the sound of {src_audio.name} are missing (at {at} s): silent there")
+    if clock.late >= TOLD_S:
+        log(f"ingest: the sound of {src_audio.name} starts {clock.late:.2f} s after the file: silent until then")
+    if clock.odd:
+        tell(f"the sound of {src_audio.name} may not fit its picture: the two differ by {abs(clock.drift):.1f} s at the end")
+    elif clock.drift:
+        log(f"ingest: the sound of {src_audio.name} is {clock.drift:+.2f} s off its clock at the end: stretched to fit")
+    if not lost:
         return
+    where = ", ".join(f"from {a:.1f} to {b:.1f} s" for a, b in lost[:5]) + (" and later" if len(lost) > 5 else "")
+    enough_left((gone if said else 0.0) + sum(b - a for a, b in lost))
+    tell(f"the sound of {src_audio.name} is damaged {where} (louder than any recording can be): silenced there")
+
+
+def _sound_of(src: Path, track: int, streams: list[dict], wav: Path) -> tuple[sound_clock.Clock, str, list[tuple[float, float]]]:
+    """Write an audio stream of ``src`` as the voice (one channel, on the file's clock) to ``wav``: its clock, what the
+    decoder said of errors, and where a burst out of a damaged packet was silenced."""
+    mono = mono_args(src, track)
+    clock, said = sound_clock.decode(src, track, mono, [(wav, sound_clock.VOICE)])
+    if str(streams[track].get("codec_name")) in EXACT_SOUND:
+        return clock, said, []
 
     def again(start: float, seconds: float) -> Iterator[np.ndarray]:
         """The same sound from ``start`` on, in blocks, by a decoder that has not seen what comes before."""
-        side = [f"{x}," for x in mono if x.startswith("pan=")]
-        how = ["-af", "".join(side) + "aresample=async=1:first_pts=0", "-ac", "1"]
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start + late:.6f}", "-t", f"{seconds:.6f}", "-i", str(src_audio)]
-        cmd += ["-map", f"0:a:{track}", *how, "-ar", "48000", "-f", "f32le", "-"]
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.6f}", "-t", f"{seconds:.6f}", "-i", str(src)]
+        cmd += ["-map", f"0:a:{track}", *sound_clock.on_clock(mono), "-ar", "48000", "-f", "f32le", "-"]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             assert proc.stdout is not None
             while data := proc.stdout.read(4 << 20):
                 yield np.frombuffer(data[: len(data) // 4 * 4], np.float32)
 
-    # voice.wav starts with the first sound, which can come after the first picture
-    pr = probe(src_audio)
-    late = float(audio_streams(pr)[track].get("start_time") or 0.0) - float((pr.get("format") or {}).get("start_time") or 0.0)
-    lost = silence_bursts(ctx.w("voice.wav"), again)
-    if not lost:
-        return
-    where = ", ".join(f"from {a:.1f} to {b:.1f} s" for a, b in lost[:5]) + (" and later" if len(lost) > 5 else "")
-    enough_left(away + sum(b - a for a, b in lost))
-    tell(f"the sound of {src_audio.name} is damaged {where} (louder than any recording can be): silenced there")
+    return clock, said, silence_bursts(wav, again)
+
+
+def _one_after_another(
+    wav: Path, clips: list[tuple[Path, float, float]], track: int
+) -> tuple[sound_clock.Clock, str, list[tuple[float, float]]]:
+    """`_sound_of` of clips that are joined, each ``(file, from, to)`` at its own time and exactly as long as there."""
+    whole, said, lost, part = sound_clock.Clock(), [], [], wav.with_name(f".{wav.stem}.part.wav")
+    step = 1 << 20
+    try:
+        with sf.SoundFile(wav, "w", 48000, 1, "FLOAT") as out:
+            for src, start, end in clips:
+                if streams := audio_streams(probe(src)):
+                    clock, told, bangs = _sound_of(src, track, streams, part)
+                    whole.holes += [(start + t, s) for t, s in clock.holes if s >= TOLD_S]
+                    lost += [(start + a, start + b) for a, b in bangs]
+                    said += [told] if told else []
+                    if clock.odd and abs(clock.drift) > abs(whole.drift):
+                        whole.odd, whole.drift = True, clock.drift
+                    with sf.SoundFile(part) as f:
+                        while (left := round(end * 48000) - out.tell()) > 0 and len(
+                            block := f.read(min(left, step), dtype="float32")
+                        ):
+                            out.write(block)
+                while (left := round(end * 48000) - out.tell()) > 0:  # a clip without sound, or with less than its picture
+                    out.write(np.zeros(min(left, step), np.float32))
+    finally:
+        part.unlink(missing_ok=True)
+    return whole, "\n".join(said), lost
 
 
 # Codecs that give back the very numbers a recorder wrote, which may lie over full scale: loud there is no damage.
 EXACT_SOUND = ("pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be", "wavpack")
+TOLD_S = 0.1  # less than this missing nobody hears
 BURST = 4.0  # times full scale: hard-clipped noise at full scale comes out of a lossy codec at up to 3.4
 BURST_PAD_S = 0.05  # silenced on each side: a damaged packet spoils the one next to it as well
 PROBE_S = 0.25  # a confused decoder is loud within its first few packets
 MOST_LOST = 0.25  # more of the sound than this lost: no film
-
-
-HOLE_S = 0.015  # less than one packet of any codec
-
-
-def sound_holes(src: Path, track: int) -> list[tuple[float, float]]:
-    """Where the decoder left sound out of ``src``, as ``(second of the whole sound, seconds missing)``. A hole moves the
-    file's clock away from the samples for good. A packet that comes late, or a clock that shakes, is caught up with, so
-    only what is still there at every later packet counts, and never more is found than that adds up to."""
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-nostats",
-        "-nostdin",
-        "-i",
-        src,
-        "-map",
-        f"0:a:{track}",
-        "-af",
-        "ashowinfo",
-        "-f",
-        "null",
-        "-",
-    ]
-    rows = re.findall(r" pts_time:(\S+) .*? rate:(\d+) nb_samples:(\d+)", stderr_of(cmd))
-    if len(rows) < 4:
-        return []
-    pts, rate, n = (np.array(c, np.float64) for c in zip(*rows))
-    played = np.concatenate([[0.0], np.cumsum(n / rate)[:-1]])  # when each packet comes in the samples alone
-    behind = pts - pts[0] - played
-    lag = min(12, len(behind) // 2)
-    apart = behind[lag:] - behind[:-lag]  # its low values: stretches without a hole in them
-    low, mid, high = np.quantile(apart, (0.02, 0.05, 0.1))
-    shake = float(high - low)
-    drift = float(mid) / lag if shake < 0.002 and abs(mid) / lag < 0.002 * float(np.median(n / rate)) else 0.0
-    behind = behind - drift * np.arange(len(behind))
-    rise = np.diff(np.minimum.accumulate(behind[::-1])[::-1])
-    if shake >= 0.002:
-        rise[-48:] = 0  # too close to the end to tell
-    found, filled = [], 0.0
-    for k in np.flatnonzero(rise >= max(HOLE_S, 2 * shake)).tolist():
-        found.append((float(played[k + 1]) + filled, float(rise[k])))
-        filled += float(rise[k])
-    return found
-
-
-def fill_holes(wav: Path, holes: list[tuple[float, float]]) -> None:
-    """Put silence into ``wav`` where `sound_holes` found nothing, so that what follows stays at its time."""
-    if not holes:
-        return
-    whole = wav.with_name(f".{wav.stem}.whole.wav")
-    try:
-        with sf.SoundFile(wav) as f, sf.SoundFile(whole, "w", f.samplerate, f.channels, f.subtype) as out:
-
-            def copy(left: int) -> None:
-                while left > 0 and len(block := f.read(min(left, 1 << 20), dtype="float32")):
-                    out.write(block)
-                    left -= len(block)
-
-            for t, seconds in holes:
-                copy(round(t * f.samplerate) - out.tell())
-                out.write(np.zeros(round(seconds * f.samplerate), np.float32))
-            copy(f.frames)
-        os.replace(whole, wav)
-    finally:
-        whole.unlink(missing_ok=True)
 
 
 def _bursts(x: np.ndarray, start: int, stop: int, apart: int) -> list[list[int]]:
@@ -1122,26 +1089,7 @@ def ingest(ctx: Ctx) -> None:
                 log(f"ingest: {role} has no audio; offset 0 assumed")
                 continue
             tmp = ctx.w(f"{role}_audio.wav")
-            run(
-                [
-                    "ffmpeg",
-                    "-v",
-                    "error",
-                    "-y",
-                    "-i",
-                    f,
-                    "-map",
-                    "0:a:0",
-                    *mono_args(f),
-                    "-ar",
-                    "8000",
-                    "-t",
-                    "180",
-                    "-c:a",
-                    "pcm_f32le",
-                    tmp,
-                ]
-            )
+            sound_clock.decode(f, 0, mono_args(f), [(tmp, ("-ar", "8000", "-t", "180", "-c:a", "pcm_f32le"))])
             if silent or holds_nothing(tmp):  # nothing to line up: a peak in silence or hiss is a random offset
                 info["offsets"][role] = 0.0
                 log(f"ingest: {role} or the main sound is silent; offset 0 assumed")

@@ -27,10 +27,11 @@ from pathlib import Path
 
 import numpy as np
 
+from . import sound_clock
 from .artifacts import read_artifact
 from .ffpipe import Pipe
 from .media import VIDEO_EXT, audio_streams, format_duration, mono_args, probe, video_stream
-from .util import log, norm_words, run
+from .util import log, norm_words
 
 LOG_DIR = Path("_rushes") / "log"
 SCHEMA = "rushes.footage_log/1"
@@ -84,8 +85,7 @@ def transcript(
 
     ctx = Ctx(take=work, outdir=work, profile=prof)  # the clip's own folder: no take sidecar, no edits.json
     ctx.stage = "transcribe"
-    run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-map", "0:a:0", *mono_args(clip), "-ar", "48000", "-c:a", "pcm_f32le"]
-        + [ctx.w("voice.wav")])  # fmt: skip
+    sound_clock.decode(clip, 0, mono_args(clip), [(ctx.w("voice.wav"), ("-ar", "48000", "-c:a", "pcm_f32le"))])
     transcribe(ctx)
     rec = read_artifact(ctx.w("transcribe.json"), "transcribe")
     words = read_artifact(ctx.w("words.json"), "words")

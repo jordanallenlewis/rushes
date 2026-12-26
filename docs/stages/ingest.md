@@ -77,7 +77,10 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
   each of its pictures is shown several frames long (`fps` in `work/ingest.json`, with a warning). Not when `render.fps`
   asks for such a slow film.
 - `work/voice.wav`: the master audio, 48 kHz mono. Where the two channels of a stereo recording cancel each other out (one
-  is upside down), only the louder one is used, with a warning. A damaged packet can decode to a noise many times louder
+  is upside down), only the louder one is used, with a warning; what counts is the voice, so a hum that cancels is mixed
+  away as before. The sound lies on the clock of its file: silence stands where it starts later than the picture and
+  where the recorder left a piece out (a warning says where), sound that runs by a slightly other clock (up to 0.5 %) is
+  stretched to fit, and in a take joined from clips each clip's own sound starts with its picture. A damaged packet can decode to a noise many times louder
   than a recording can be (over 4 times full scale), and keep the decoder confused to the end of the file: that place is
   silenced, the sound behind it is decoded afresh, and a warning says from when to when. Where the decoder leaves a
   damaged piece out, silence of the same length takes its place, so the voice behind it stays with its picture. More

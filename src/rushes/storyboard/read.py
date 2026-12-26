@@ -30,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import sound_clock
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
@@ -43,7 +44,6 @@ from ..media import (
     fps_of,
     fps_rational,
     mono_args,
-    one_side,
     picture_end,
     probe,
     video_stream,
@@ -164,21 +164,18 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
-            one = ["-map", "0:a:0", *mono_args(row["path"]), "-c:a", "pcm_s16le", "-f", "wav"]
             # by the same steps as the full edit (``ingest``, then ``transcribe``): several channels mixed at 48 kHz without
             # rounding, then 16 kHz. Mixed in 16 bits they come out 3 dB quieter, and another level is heard differently.
-            mixed = ["-af", "aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"]
-            if (k := one_side(row["path"])) is not None:  # the two channels cancel each other out: one of them alone
-                mixed[1] = f"pan=mono|c0=c{k}," + mixed[1]
-            # a broken stream still gives its good part; -xerror would throw that away
-            r = subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
-                + [*one, *mixed, "-ar", "16000", str(b)],
-                capture_output=True,
-                check=False,
-            )
+            mixed = "aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"
+            out = ("-c:a", "pcm_s16le", "-f", "wav")
+            said: Any = ""
+            try:
+                src, mono = Path(row["path"]), mono_args(row["path"])
+                sound_clock.decode(src, 0, mono, [(a, ("-ar", "24000", *out)), (b, ("-ar", "16000", *out))], mixed=mixed)
+            except subprocess.CalledProcessError as e:  # a broken stream still gives its good part
+                said = str(e.stderr or "")
             if a.stat().st_size <= 44 if a.is_file() else True:
-                raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
+                raise OSError(said[-300:] or "no sound came out")
     return play, hear
 
 

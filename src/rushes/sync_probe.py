@@ -35,6 +35,7 @@ import numpy as np
 from .ffpipe import Pipe
 from .media import mono_args
 from .mediapipe_runtime import mediapipe_available, model_option
+from .sound_clock import on_clock
 
 FPS = 30.0
 WIDTH = 640
@@ -92,7 +93,7 @@ def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
 def _audio(path: Path, start: float, dur: float, mono: list[str]) -> np.ndarray:
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:a:0",
-         *mono, "-ar", str(SR), "-f", "f32le", "-"],
+         *on_clock(mono), "-ar", str(SR), "-f", "f32le", "-"],
         capture_output=True,
         check=True,
     ).stdout  # fmt: skip
