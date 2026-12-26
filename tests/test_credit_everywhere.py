@@ -36,6 +36,13 @@ OWED = {
 }  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _in_step(monkeypatch):
+    """The runs here are put together by hand, without the records of a real one: whether the text belongs to the edit is
+    tested in test_publish_in_step.py."""
+    monkeypatch.setattr("rushes.publish.in_step.outdated", lambda ctx, command: None)
+
+
 def _doc(name: str) -> dict:
     maker, label, _, page = OWED[name]
     licence = dict(Space.TERMS) if label == "Public domain" else of(label)[0]
@@ -82,7 +89,6 @@ def _finished(tmp_path: Path, *, portrait: bool = False, **values):  # noqa: ANN
         spans.append(sp | {"overlay": f"broll-{n:04d}", "clip": str(clip), "file": str(sources.folder(ctx.take) / name)})
     doc = {"spans": spans, "dropped": [], "inserts": {sp["insert"]: {"file": sp["file"]} for sp in spans}, "fps": 30.0}
     write_artifact(ctx.w("broll.json"), "broll", doc | {"sources": _found(ctx.take)})
-    write_artifact(ctx.w("words.json"), "words", [{"w": "robot", "t0": 0.6, "t1": 1.0, "p": 1.0}])
     ctx.stage = "graphics"
     load_stages()["graphics"].fn(ctx)
     ctx.stage = "shorts"
@@ -204,7 +210,7 @@ def test_a_rendered_short_names_whom_it_owes(tmp_path, capsys):
     write_artifact(ctx.o("shorts.json"), "shorts", items)
     _names_all(_published(ctx, capsys, "--short", 1))
     for n in (0, -1, 2):
-        assert _cli(capsys, "publish", ctx.take, "--dry-run", "--short", n)[0] == (0 if n == 0 else 2)
+        assert _cli(capsys, "publish", ctx.take, "--dry-run", "--short", n)[0] == 2
 
 
 @needs_ffmpeg

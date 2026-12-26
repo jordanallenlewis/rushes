@@ -296,7 +296,7 @@ def get(
     stop: Callable[[], bool] | None = None, seconds: float | None = None, word: str = "",
 ) -> dict[str, Any]:  # fmt: skip
     """Bring a result into the project and say which seconds of it fit the part: ``{file, kind, stretches, source, ...}``."""
-    from ..storyboard import steer  # noqa: PLC0415
+    from ..storyboard import in_time, steer  # noqa: PLC0415
 
     row = kept(take, key)
     if words and words != row["words"]:
@@ -309,7 +309,7 @@ def get(
         beat = table.part(part)
         hold = beat["s"]
         if word:
-            hold -= steer.played(beat["spans"], table.picture_start(beat, word)["t"])
+            hold -= in_time.played(beat["spans"], table.picture_start(beat, word)["t"])
     if seconds is not None:
         if not math.isfinite(seconds) or seconds <= 0:
             raise RushesError("usage", "Choose a length greater than zero.")

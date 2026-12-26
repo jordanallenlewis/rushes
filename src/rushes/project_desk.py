@@ -124,7 +124,8 @@ def add(take: Path, files: list[str]) -> dict:
             raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
     if any(len({p.name.casefold() for p in some}) < len(some) for some in (found, tables)):
         raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
-    notes = [(p, _notes(p, Path(f).expanduser())) for p, f in zip(found, files, strict=True)]
+    given = [f for f in (Path(f).expanduser() for f in files) if f.resolve() not in tables]
+    notes = [(p, _notes(p, f)) for p, f in zip(found, given, strict=True)]
     names = [n for _, ns in notes for n in ns]
     if taken := [
         n
