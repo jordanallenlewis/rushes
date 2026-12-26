@@ -21,6 +21,7 @@ from rushes.util import jsave
 
 from .kills import at_every_step, needs_fork
 from .test_credit_everywhere import _cli, _doc, _finished, _package, _pass, needs_ffmpeg
+from .test_generated_media import WORDS
 
 LOST = [(3, 0), (0, 99)]  # runs backwards; no such sentence
 
@@ -219,6 +220,7 @@ def test_an_undo_stopped_after_every_file_step(tmp_path, monkeypatch, capsys):
     assert said == {"running", "done"} and record["key"] == "key 0" and all(goes)
 
 
+@pytest.mark.parametrize("went_back", [False, True], ids=["", "after going back to a version"])
 @pytest.mark.parametrize(
     "fails",
     [
@@ -230,7 +232,7 @@ def test_an_undo_stopped_after_every_file_step(tmp_path, monkeypatch, capsys):
     ],
 )
 @needs_ffmpeg
-def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path, monkeypatch):
+def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, went_back, tmp_path, monkeypatch):
     """Ctrl-C or a bad disk after the files moved: the step may say it is done only where all of them are the ones it made."""
     from rushes import kept, stage_store
 
@@ -266,13 +268,16 @@ def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path,
             move(*a)
 
         monkeypatch.setattr(stage_store, "_move", breaks)
+    state = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))
+    state["stages"]["shorts"]["key"] = key = None if went_back else "key 1"
+    jsave(ctx.outdir / "state.json", state)
     try:
         kept.bring_one(ctx, load_stages()["shorts"], "key 0")
     except KeyboardInterrupt:
         pass
     record = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))["stages"]["shorts"]
     if fails in ("before it began", "at a list that has not come"):  # all of it is as it was
-        assert (record["status"], record["key"]) == ("done", "key 1") and not _is_true(ctx, truth)
+        assert (record["status"], record["key"]) == ("done", key) and not _is_true(ctx, truth)
     elif fails == "with a note it cannot touch":
         assert (record["status"], record["key"]) == ("done", "key 0") and not _is_true(ctx, truth)
     else:
@@ -282,7 +287,7 @@ def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path,
 @needs_fork
 @needs_ffmpeg
 def test_going_back_to_a_version_stopped_after_every_file_step(tmp_path, monkeypatch, capsys):
-    from rushes import history
+    from rushes import agent_rights, history
 
     ctx, truth = _two_results(tmp_path, monkeypatch, lambda ctx, n: history.keep(ctx.outdir, ctx.take, n))
     turns = [{"n": n, "run": None, "at": "x", "stages": [], "decisions": [], "outputs": [], "log_n": 0} for n in (1, 2)]
@@ -297,6 +302,9 @@ def test_going_back_to_a_version_stopped_after_every_file_step(tmp_path, monkeyp
             continue
         seen.add(now)
         _is_true(ctx, truth), _master_is_true(ctx, truth)
+        first = ctx.o("master.mp4").is_file() and ctx.o("master.mp4").read_bytes().startswith(b"1st")
+        covers = agent_rights.video_steps(ctx.outdir, ctx.take) or {}
+        assert not first or not covers, "a sign-off of the later version would count for the earlier video"
         goes = _publish_tells(ctx, capsys, truth, 3)
         code, _said = _cli(capsys, "publish", ctx.take, "--dry-run")
         videos = {p.read_bytes()[:3] for p in ctx.o("x").parent.glob("*.mp4") if not p.name.startswith(".")}
@@ -417,6 +425,11 @@ def test_a_wall_stopped_after_every_file_step(old, new, tmp_path):
     )
 
 
+def _card(file: Path, generated: bool) -> dict:
+    words = {"file": str(file), "brief": "b", "compositor": {}, "gates": {}, "needs_a_look": False, "needs_a_look_reasons": []}
+    return {**words, "creative": WORDS, "generated": generated, "source_t": 1.0}
+
+
 @needs_ffmpeg
 @pytest.mark.parametrize("generated", [True, False])
 def test_a_reel_and_a_copy_say_whether_they_were_generated(generated, tmp_path, monkeypatch, capsys):
@@ -437,6 +450,11 @@ def test_a_reel_and_a_copy_say_whether_they_were_generated(generated, tmp_path, 
     assert made_facts.look(ctx.take.parent / "reel.mp4").generated is generated
     other = tmp_path / "other"
     other.mkdir()
+    picture = ctx.o("thumbnail_1.jpg")
+    picture.write_bytes(b"a picture")
+    write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": [_card(picture, generated)]})
+    project_desk.add(other, [str(picture)])
+    assert made_facts.look(other / picture.name).generated is generated
     for file in (ctx.o("short_1.mp4"), ctx.take.parent / "reel.mp4"):
         project_desk.add(other, [str(file)])
         assert made_facts.look(other / file.name).generated is generated

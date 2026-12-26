@@ -276,7 +276,8 @@ def _stands_put_back(ctx: Any, stages: dict[str, Any]) -> bool:
         at = _put_back(ctx)
     except (RushesError, OSError, ValueError, KeyError, TypeError):
         return False  # a file of another version of Rushes
-    return bool(at) and all(str(s.get("at") or "") <= at for s in stages.values())
+    begun = any(s.get("status") == "running" for s in stages.values())  # a step was stopped since, in the middle of its work
+    return bool(at) and not begun and all(str(s.get("at") or "") <= at for s in stages.values())
 
 
 def _newer(take: Path, stages: dict[str, Any], approved: str) -> bool:

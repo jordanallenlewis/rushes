@@ -300,8 +300,8 @@ def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict
         return turn.get(field) or {}
     stages = _stages(run)
     made = stages.get("render" if kind == "main" else "shorts") or {}
-    if made.get("status") != "done" or _made_after(stages, str(made.get("at") or "")):
-        return {}
+    if made.get("status") != "done" or not made.get("key") or _made_after(stages, str(made.get("at") or "")):
+        return {}  # without a key it is a version somebody went back to, and what the other steps say is about another video
     made_of = steps(run, take)
     if kind == "main":
         made_of.pop("vertical cuts", None)

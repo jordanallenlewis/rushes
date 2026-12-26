@@ -339,6 +339,9 @@ def test_going_back_for_real_is_done(tmp_path, monkeypatch):
     history.revert(run, take, 1)
     assert step() == "done"
     assert step("2999-01-01T00:00:00Z") != "done"  # something ran since
+    stopped = {"cut": {"status": "done"}, "shorts": {"status": "running", "at": "2025-01-01T00:00:00Z"}}
+    (run / "state.json").write_text(json.dumps({"schema": STATE_SCHEMA, "stages": stopped}))
+    assert project_desk.show(take, load("talking-head"), run)["step"] == "run"  # an undo that was stopped since
 
 
 def test_a_version_put_back_asks_for_no_new_sign_off(tmp_path, monkeypatch):

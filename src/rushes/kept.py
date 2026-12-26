@@ -230,11 +230,11 @@ def _say(ctx: Ctx, name: str, record: dict | None, *, whole: bool = False) -> di
     return was
 
 
-def _untouched(ctx: Ctx, name: str, record: dict | None) -> bool:
-    """Whether every file of the result ``record`` stands for is still the one its step wrote."""
-    p, key = _pipeline(), (record or {}).get("key")
+def _ids(ctx: Ctx, name: str, more: list[str]) -> dict[str, Any]:
+    """Which files lie where step ``name`` has written some, and at ``more``."""
+    p = _pipeline()
     files = p.load_state(ctx).get("files") or {}
-    return all(p._file_id(ctx.outdir / r) == f["id"] for r, f in files.items() if f["stage"] == name and f["key"] == key)
+    return {r: p._file_id(ctx.outdir / r) for r in {*more, *(r for r, f in files.items() if f["stage"] == name)}}
 
 
 def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
@@ -243,12 +243,14 @@ def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     if man is None:
         return False
     before_writing(ctx, st)  # what is there now stays available for a redo
+    paths = [str(f["path"]) for f in man["files"]]
+    there = _ids(ctx, st.name, paths)
     was = _say(ctx, st.name, {"status": "running"})  # killed from here on, its files are of two results: none is finished
     record = None
     try:
         record = stage_store.restore(ctx, st.name, man["key"], home=ctx.outdir)
     finally:
-        if record is None and _untouched(ctx, st.name, was):  # nothing was moved, or all of it is back
+        if record is None and _ids(ctx, st.name, paths) == there:  # nothing was moved, or all of it is back
             _say(ctx, st.name, was, whole=True)
     if record is None:
         return False
