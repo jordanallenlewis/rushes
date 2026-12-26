@@ -235,6 +235,7 @@ def test_blind_nothing_says_which_is_which(tmp_path):
     assert len(fake.seen) == 6
     for q in fake.seen:
         assert not re.search(r"\b(old|new|version|versions|today|rushes)\b", f"{q.system} {q.user}", re.I)
+        assert "r1" not in q.user + q.system  # the id of the pair
         assert len(q.pictures) == 2 and all(p.startswith(b"\xff\xd8") for p in q.pictures)
 
 
@@ -489,6 +490,16 @@ def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
         r"r\d|known|sides|expect",
         " ".join(json.dumps(p["left"]) + json.dumps(p["right"]) + p["judges"] + p["kind"] for p in without_pictures(doc)),
     )
+    assert set(doc) == {"id", "ask", "pairs"}  # and not a word more that could tell which side is which
+    for p in doc["pairs"]:
+        assert set(p) == {"kind", "about", "credit", "left", "right", "judges"}
+        assert (p["kind"], p["about"], p["credit"], p["judges"]) == ("talk", "A bridge that swayed.", "", "")
+        for side in (p["left"], p["right"]):
+            assert set(side) == {"parts", "long"}
+            assert all(set(x) == {"when", "heard", "seen", "words", "join", "picture"} for x in side["parts"])
+    page.write("thumbnails", [pair(thumbs("red"), thumbs("blue"))], 7, tmp_path / "t.html")
+    data = re.search(r'<script id="data" type="application/json">(.*?)</script>', (tmp_path / "t.html").read_text(), re.S)[1]
+    assert set(json.loads(data)["pairs"][0]["left"]) == {"pictures"}
     votes = "".join("l" if any("NEW" in x["heard"] for x in p["left"]["parts"]) else "r" for p in doc["pairs"])
     got = page.read(f" {key['id'].upper()}-{votes}\n", key)
     assert [got[f"r{k}"] for k in range(5)] == ["new"] * 5

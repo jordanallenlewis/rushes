@@ -63,8 +63,9 @@ def _checks(known: list[dict], needed: set[str], rng: random.Random) -> list[dic
     return best
 
 
-def write(what: str, pairs: list[dict], seed: int, dst: Path) -> dict:
-    """Write the page and return its key: ``{id, pairs: [{pair, sides}]}``, sides from left to right."""
+def write(what: str, pairs: list[dict], seed: int, dst: Path, believed: bool = True) -> dict:
+    """Write the page and return its key: ``{id, pairs: [{pair, sides}]}``, sides from left to right. ``believed``: the judges
+    passed their check; what the others said is not shown."""
     rng = random.Random(f"page {seed}")  # draws of its own: the known pairs use the bare seed
     real = [p for p in pairs if not p["known"] and not p["settled"]]
     known = [p for p in pairs if p["known"] and p["expect"] != "same"]
@@ -75,7 +76,7 @@ def write(what: str, pairs: list[dict], seed: int, dst: Path) -> dict:
         sides = ("new", "old") if rng.random() < 0.5 else ("old", "new")
         key.append({"pair": p["id"], "sides": list(sides)})
         rows.append({"kind": p["kind"], "about": p["about"], "left": _side(p[sides[0]]), "right": _side(p[sides[1]]),
-                     "credit": p["credit"], "judges": _judges(p, sides)})  # fmt: skip
+                     "credit": p["credit"], "judges": _judges(p, sides) if believed else ""})  # fmt: skip
     content = json.dumps([[r["kind"], r["about"], r["left"], r["right"]] for r in rows])
     page_id = hashlib.sha256((str(seed) + content).encode()).hexdigest()[:6]
     data = json.dumps({"id": page_id, "ask": ASK[what], "pairs": rows}, ensure_ascii=False).replace("<", "\\u003c")

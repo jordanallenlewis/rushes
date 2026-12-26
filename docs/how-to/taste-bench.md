@@ -39,7 +39,8 @@ You get three things in the folder it names at the end:
 
 **What is missing never wins.** A recording is not measured, and the report says why, when a version made nothing (it
 crashed twice, the computer stopped it, it took too long or did not know a setting), when a result cannot be read, when one
-side was made without the model that the other side had, or when no more than half of the judges gave a usable answer. A
+side was made without the model that the other side had, even in part, when the service refused a question about it, or
+when no more than half of the judges gave a usable answer. A
 version that only works on some recordings is not called better, though, when it would not be with the others lost.
 
 ## The judge
@@ -70,13 +71,14 @@ The command ends with:
 | 0 | at least one recording was decided, or both versions made exactly the same; the report says whether it is clear |
 | 1 | the judge stopped answering half way, or the command could not start (the message says why) |
 | 2 | the command was written wrongly |
-| 3 | no verdict: nobody could judge, the judge failed its check, or nothing was decided |
+| 3 | no verdict: nobody could judge or was asked to (`--no-judge`), the judge failed its check, or nothing was decided |
 | 130 | you stopped it |
 
 The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
-`--set llm.provider=none` compares the built-in rules alone; the judge stays the connected model.
+`--set llm.provider=none` compares the built-in rules alone. The judge stays the connected model whatever you set here;
+only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`) holds for it as well.
 
-Ten recordings need up to about 175 short questions. A model on your computer gets them one at a time, a service four at a
+Ten recordings need up to about 180 short questions. A model on your computer gets them one at a time, a service four at a
 time (`--at-once`). `--judges 1` asks a third. Stopped half way, or a limit reached? The same command goes on where it was.
 
 Recordings, frozen versions and results are kept in the `taste-bench` folder of the Rushes cache (`--work` names another
@@ -110,8 +112,8 @@ with `CC0` or `public domain`.
 ## What it does not tell
 
 - Ten recordings show a clear difference, not a small one. "Not clear" does not mean "equally good".
-- A model never plans the same storyboard twice. Two commits with the same storyboard code have given 3 losses and no win on
-  four recordings. (Name one version twice to see what chance does on yours.) The range allows for that, a
-  glance at the wins does not: believe the sentence, not the count.
+- A model never plans the same storyboard twice. So the same code can win and lose against itself. (Name one
+  version twice to see what chance does.) The range allows for that, a glance at the wins does not: believe the sentence,
+  not the count.
 - A storyboard is judged as a plan and thumbnails as pictures, not the finished video.
 - A model has its own taste. When much depends on it, let a few people vote as well.

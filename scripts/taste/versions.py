@@ -301,7 +301,7 @@ def make(
     nothing = {"ok": False, "files": [], "folder": str(folder), "seconds": None, "by": None}
     with file_lock(folder.with_name(f"{key}.lock")):
         old = load(folder / "made.json")
-        if old and all((folder / f).is_file() for f in old["files"]) and not (model and old["by"] == "rules"):
+        if old and all((folder / f).is_file() for f in old["files"]) and not (model and "rules" in old["by"].split(", ")):
             return {**old, "folder": str(folder)}
         for last in (False, True):
             shutil.rmtree(folder, ignore_errors=True)

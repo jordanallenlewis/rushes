@@ -136,6 +136,9 @@ def test_a_judge_that_only_measures_brightness_names_no_winner(run, tmp_path, mo
     assert code == bench.NO_VERDICT and "result" not in doc and "clearly" not in report.split("## How")[0]
     assert "| Recording | Better (does not count) |" in report
     assert report.count("| the same thing twice | - | right |") == 2
+    assert "The judges chose" not in (tmp_path / "out" / "page.html").read_text(encoding="utf-8")
+    key = json.loads((tmp_path / "out" / "key.json").read_text())
+    assert "The judges" not in bench._count_votes([f"{key['id']}-{votes_for(key, 'new')}"], key, doc)["summary"]
 
 
 def test_a_plain_thing_no_known_pair_covers_is_named_and_gives_no_verdict():
@@ -211,11 +214,12 @@ def test_a_crash_is_never_a_win(run, tmp_path, how):
 
 def test_too_slow_is_not_a_loss(tmp_path):
     version = versions.freeze(str(stand_in(tmp_path / "v", GOOD)), tmp_path / "w", QUIET)
-    (version.folder / MAIN).write_text("import time; time.sleep(60)")
+    main = version.folder / MAIN  # it has written something already: that may be half done
+    main.write_text(main.read_text() + "\nimport time; time.sleep(60)\n")
     (tmp_path / "own").mkdir()
     (tmp_path / "own" / "take.mp4").write_bytes(b"x")
-    slow = versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 0.01)
-    assert not slow["ok"] and "not done after 0.01 minutes" in slow["error"]
+    slow = versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 0.05)
+    assert not slow["ok"] and "not done after 0.05 minutes" in slow["error"]
     row = {"recording": NOBODY, "take": tmp_path, "old": slow, "new": made_by(tmp_path / "good")}
     (got,) = bench.real_pairs("storyboards", [row], tmp_path)
     assert got["outcome"] is None and got["missing"] == "old"
@@ -270,7 +274,10 @@ def test_with_and_without_the_model_is_not_compared(tmp_path, what):
         return folder
 
     row = {"recording": NOBODY, "take": tmp_path, "old": made("a", "rules"), "new": made("b", "some model")}
-    (got,) = bench.real_pairs(what, [row], tmp_path / "stills")
+    mixed = row | {"old": row["old"] | {"by": "rules, some model"}}  # a part of it by rules is enough
+    for one in (mixed, row):
+        (got,) = bench.real_pairs(what, [one], tmp_path / "stills")
+        assert got["settled"] and got["outcome"] is None
     assert got["settled"] and got["outcome"] is None and "without the model" in got["why"]
 
 
@@ -580,6 +587,56 @@ def test_a_server_that_has_another_model_than_the_named_one_is_said(tmp_path):
         http.shutdown()
 
 
+def test_what_is_set_for_making_neither_chooses_nor_frees_the_judge(mine, monkeypatch, tmp_path):
+    got = {}
+    settings_for((), provider="anthropic", model="mine")
+    monkeypatch.setattr(bench.examples, "_safe_destination", lambda p: Path(p).resolve())
+    monkeypatch.setattr(bench.versions, "freeze", lambda *_a: SimpleNamespace(key="k" * 20, name="n"))
+    monkeypatch.setattr(bench, "_compare", lambda _args, _recs, _own, _both, cfg, *_a: got.update(cfg) or 0)
+    go = lambda *sets: bench.main(
+        ["storyboards", "a", "b", "--work", str(tmp_path / "w"), *[x for s in sets for x in ("--set", s)]]
+    )  # noqa: E731
+    go("llm.provider=openai", "llm.model=other", "llm.frames=true")
+    assert (got["provider"], got["model"], got["frames"]) == ("anthropic", "mine", False)
+    go("llm.routing=local")
+    assert got["routing"] == "local" and all("127.0.0.1" in r["base_url"] for r in judge.services(got)[0])
+
+
+def test_a_judge_of_words_only_gets_own_recordings_as_own_too(tmp_path, monkeypatch):
+    asked = []
+
+    def find(_cfg, kept, own, pictures, *_a):
+        asked.append((own, pictures))
+        if pictures:
+            raise judge.NoJudge("it sees nothing")
+        return Fake(kept, by_quality)
+
+    monkeypatch.setattr(judge, "find", find)
+    bench._find(SimpleNamespace(what="storyboards", at_once=0), {}, tmp_path, True, [])
+    assert asked == [(True, True), (True, False)]
+
+
+def test_the_report_has_the_notes_about_the_judge_and_the_seconds(run, tmp_path, monkeypatch):
+    fake = Fake(tmp_path / "answers", by_quality)
+    fake.notes.append("Another one judged.")
+    monkeypatch.setattr(judge, "find", lambda *_a: fake)
+    _, doc, report = run()
+    seconds = [p[f"made_{k}"]["seconds"] for p in doc["pairs"] if not p["known"] for k in ("old", "new")]
+    assert "- Another one judged." in report and all(s is not None and f"| {s} s, rules |" in report for s in seconds)
+
+
+def test_a_secret_in_the_reason_of_a_judge_is_not_on_the_page(run, tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    from rushes import settings  # noqa: PLC0415
+
+    settings.write({"llm.base_url": "http://me:secret-word@127.0.0.1:9/v1"})
+    judged(tmp_path, monkeypatch, lambda _u, usual: usual.replace("the opening line", "secret-word"))
+    code, _, report = run()
+    assert code == 0 and "differ in ***" in report
+    text = (tmp_path / "out" / "page.html").read_text(encoding="utf-8")
+    assert "The judges chose" in text and "secret-word" not in text + report
+
+
 def test_own_recordings_reach_the_judge_as_own(run, tmp_path, monkeypatch, capsys):
     """The command itself has to say that a recording is the person's: the far model then gets nothing from the judge."""
     asked = []
@@ -592,11 +649,19 @@ def test_own_recordings_reach_the_judge_as_own(run, tmp_path, monkeypatch, capsy
     assert told in report and told in capsys.readouterr().err
 
 
-def test_an_address_in_a_list_of_your_own_is_yours():
+def test_an_address_in_a_list_of_your_own_is_yours(tmp_path, monkeypatch):
     row = {"id": "a", "kind": "talk", "profile": "p", "about": "A.", "url": "https://me:hunter22@nas.example.com/a.mp4", "size": 5, "sha256": "0" * 64,
            "parts": [[0, 5]], "words": "words/talk-globe.json"}  # fmt: skip
     private, public = (recordings._row(row | more, Path()) for more in ({}, {"licence": "CC0-1.0"}))
     assert private.own and not public.own and "hunter22" not in private.source
+
+    def offline(url, *_a):
+        raise OSError(f"no way to {url}")
+
+    monkeypatch.setattr(recordings.examples, "_download", offline)
+    with pytest.raises(recordings.Unavailable, match="could not be fetched") as left_out:
+        recordings.ready(private, tmp_path, QUIET)
+    assert "hunter22" not in str(left_out.value)
     assert not any(r.own for r in recordings.listed())
 
 

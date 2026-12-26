@@ -149,7 +149,7 @@ def twice(takes: list[tuple[Recording, Path]]) -> str | None:
 
 def ready(rec: Recording, work: Path, tell: Callable[[str], None] = print) -> Path:
     """The take folder of a recording, made or fetched the first time."""
-    if rec.own:
+    if "folder" in rec.raw:
         return Path(rec.raw["folder"])
     if "made" in rec.raw:
         recipe = f"{rec.raw['made']} {made.VERSION}"

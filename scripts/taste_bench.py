@@ -42,7 +42,7 @@ from rushes.util import user_cache_dir
 KNOWN_LEAST = 10  # every way to spoil something once: pairs with a known answer, however few recordings there are
 TWICE = 2  # pairs of one thing with itself: nobody may win
 RIGHT_LEAST = 0.8  # of the worse sides a judge has to find, and it may never prefer one
-NO_VERDICT = 3  # exit code: everything was made, but nobody able to judge was there
+NO_VERDICT = 3  # exit code: nobody could judge, the judge failed its check, or nothing was decided
 
 
 def some(n: int, word: str) -> str:
@@ -95,16 +95,16 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
                     pair[k] = sides[k] = views.side(what, row[k], row["take"], kept)
             except views.Unknown as e:
                 pair[k], broken[k] = None, str(e)
-        by = {k: row[k]["by"] for k in ("new", "old")}
+        ruled = {k: "rules" in str(row[k]["by"]).split(", ") for k in ("new", "old")}  # all of it or a part
         if len(broken) == 2:
             pair |= {"settled": f"not measured, neither made something that can be shown: {broken['new']}", "outcome": None}
         elif broken:  # a crash, a limit of this computer, an unknown shape: none of them says anything about taste
             ((k, error),) = broken.items()
             pair |= {"settled": f"not measured, {{{k}}} made nothing that can be shown: {error}", "outcome": None, "missing": k}
-        elif by["new"] != by["old"] and "rules" in by.values():
-            k = "new" if by["new"] == "rules" else "old"
+        elif ruled["new"] != ruled["old"]:
+            k = "new" if ruled["new"] else "old"
             pair |= {
-                "settled": f"not measured, {{{k}}} was made without the model; start again when it is there",
+                "settled": f"not measured, {{{k}}} was made without the model, or a part of it; start again when it is there",
                 "outcome": None,
             }
         elif views.same(sides["new"], sides["old"]):
@@ -233,7 +233,8 @@ def report(doc: dict) -> str:
             + (
                 f"not ruled out for the side that is {', '.join(check['open'])}."
                 if check["open"]
-                else "ruled out for everything measured."
+                else "ruled out for everything measured"
+                + ("." if doc.get("judge_sees", True) else " in the words; it saw no pictures.")
             ),
             f"- The same thing twice: a tie in {check['twice_same']} of {check['twice']}. All have to be, and answered.",
             f"- Same opinion in both orders: {check['agreed']} of {check['looks']}. An opinion that changed counts as a tie.",
@@ -328,17 +329,22 @@ def compare(args: argparse.Namespace) -> int:
     own = any(r.own for r in recs)
     say(f"{some(len(recs), 'recording')} of {some(len({r.kind for r in recs}), 'kind')}")
     maker = profiles.load("talking-head", overrides=args.set).section("llm")
-    # "made by rules" does not mean "not judged"; every other setting, such as "nothing leaves this computer", stays
-    sets = [s for s in args.set if s.split("=")[0].strip() != "llm.provider" or maker.get("provider") != "none"]
+    # --set is about making: it neither chooses the judge nor allows it anything, but what it forbids holds for both
+    sets = [s for s in args.set if not s.strip().startswith("llm.")]
+    sets += [
+        f"llm.{k}={v}"
+        for k, v, off in (("routing", "local", "local"), ("frames", "false", False), ("detect", "false", False))
+        if maker.get(k) == off
+    ]
     usual = profiles.load("talking-head", overrides=sets).section("llm")
     cfg = _judge_settings(args, usual, sets)
     tidy = clean.cleaner(maker, usual, cfg)
     both = {"old": versions.freeze(args.old, work, say), "new": versions.freeze(args.new, work, say)}
     connected = judging.services(maker)[0]
     notes = []
-    if own and (far := [j.name for j in (judging.Judge(r, work) for r in connected) if not j.here]):
-        what = "words, and pictures," if maker.get("frames") else "words"
-        notes.append(f"Making the {args.what} sends the {what} of your own recordings to {' or '.join(far)}, as your settings allow. "
+    if own and (far := [j for j in (judging.Judge(r, work) for r in connected) if not j.here]):
+        what = "words, and pictures," if any(j.cfg.get("frames") for j in far) else "words"
+        notes.append(f"Making the {args.what} sends the {what} of your own recordings to {' or '.join(j.name for j in far)}, as your settings allow. "
                      "--set llm.provider=none keeps them on this computer.")  # fmt: skip
         say(notes[-1])
     choice = json.dumps([[r.id for r in recs], args.set, args.hardware, sorted(args.judge), args.judges, args.no_judge])
@@ -399,7 +405,8 @@ def _compare(
     if lost := [p["id"] for p in pairs if not p["known"] and p.get("outcome", "") is None]:
         notes.append(f"Not measured, so no win for anybody: {', '.join(lost)}. The table says why.")
     count_line = f"uv run python scripts/taste_bench.py count {quoted} LINE"
-    key = page.write(args.what, pairs, kept["seed"], out / "page.html")
+    believed = bool(judge and not stopped and check_of(pairs, judge.pictures)["trusted"])
+    key = page.write(args.what, pairs, kept["seed"], out / "page.html", believed)
     recordings.store(out / "key.json", key)
     doc = {
         "schema": "rushes.taste-result/1", "what": args.what, "old": both["old"].name, "new": both["new"].name,
@@ -514,7 +521,7 @@ def _count_votes(lines: list[str], key: dict, doc: dict) -> dict:
             continue
         outcome = next((k for k in ("new", "old") if votes.count(k) * 2 > len(people or everybody)), "same")
         outcomes.append(outcome)
-        if pair.get("looks") and pair.get("outcome"):
+        if (doc.get("check") or {}).get("trusted") and pair.get("looks") and pair.get("outcome"):
             both, alike = both + 1, alike + (outcome == pair["outcome"])
     t = verdict(doc["pairs"], outcomes)
     out, trick = len(everybody) - len(people), "the known pairs, in which one side is deliberately worse"
