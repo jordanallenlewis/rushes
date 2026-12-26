@@ -107,6 +107,7 @@ Nothing is rendered: you still approve the storyboard.
   you asked just before in the same message, "never mind" the whole message so far. "No, 2 minutes" puts the new length in
   place of the old one. To take back an earlier message, press **Undo** or say "keep it" or "put it back".
 - When a sentence says that something has to stay and Rushes finds no such part, the length waits.
+- Part numbers are those of the parts that play now. A part that is out has none: bring it back by what it is about.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
   when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
 - Words you had taken out of a part ("leave out “and it was over”") stay out when you ask for the part to stay. Ask for the

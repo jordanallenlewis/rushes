@@ -39,14 +39,18 @@ _THE = rf"(?:{_IT}\b|(?:the|my|our|his|their|your|every|all|parts?|number|#|\d+)
 _IN = (
     r"(?:in(?: (?:it|this|there|here|the (?:final |finished )?(?:video|film|movie|story|cut|edit|version|mix)))?|there|somewhere)"
 )
-_GONE = r"(?:go|goes|going|gone|cuts?|remove[ds]?|drop(?:s|ped)?|lost|loses?|losing|touch(?:ed|es)?|delete[ds]?|skip(?:s|ped)?|forget|forgotten|left out|leave out|leave|taken out|taken away|take out|throw(?:n)? (?:out|away)|missing|missed|sacrificed?|change[ds]?|disappear|vanish)"
+_GONE = r"(?:go|goes|going|gone|cuts?|remove[ds]?|drop(?:s|ped)?|lost|loses?|losing|touch(?:ed|es)?|delete[ds]?|skip(?:s|ped)?|forget|forgotten|left out|leave out|leave|taken out|taken away|take out|throw(?:n)? (?:out|away)|missing|missed|sacrificed?|disappear|vanish)"
 _HAS_TO = r"(?:must|should|shall|has to|have to|has got to|have got to|needs? to|ought to|got to|will|may|can|could|is to|are to|wants? .+ to|(?:would )?like .+ to|love .+ to)"
 # after "stay": "the city stays in", but not "it should stay interesting"
-_SO = r"(?=$|,|;| (?:in|as|there|here|put|too|untouched|please|of course|no matter|whatever|whatsoever|because|since|where|and|but|for sure|at|with us|the way)\b)"
+_SO = r"(?=$|,|;| in(?=$|,| (?:it|this|here|there|too|please|though|of course|at all|no matter|because|since|for|the (?:final |finished )?(?:video|film|movie|story|cut|edit|version|mix))\b)| (?:as|there|here|put|too|untouched|please|of course|no matter|whatever|whatsoever|because|since|where|and|but|for sure|at|with us|the way)\b)"
+
+# what people keep that is in no video: "I need to keep my job"
+_IDIOM_KEPT = r"people|job|costs?|change|voice|eyes?|mind|attention|audience|viewers?|interest|promise|word|peace|track|time|distance|cool|calm|balance|spirits?|hopes?|budget"
+KEPT_ELSEWHERE = re.compile(rf"keep (?:(?:the|my|our|his|her|their|your|an|a) )?(?:\w+ )?(?:{_IDIOM_KEPT})\b", re.I)
 
 _ELSEWHERE = re.compile(  # it is good, and not for this video
     r"\b(?:another|other|different|separate|next|later|its own|second|new|follow-up|sequel|longer) (?:video|film|movie|time|day|one|story|project|place|occasion|episode|clip|cut|version)\b|"
-    r"\b(?:elsewhere|some ?day|for later|for another|on its own|used? (?:it|them|that|this) (?:later|before|already))\b|\b(?:keep|save|need|want|use) \S+(?: \S+)? for (?:later|another|a|my|the next|some)\b"
+    r"\b(?:elsewhere|some ?day|for later|for another|on its own|used? (?:it|them|that|this) (?:later|before|already))\b|\b(?:keep|save|put) (?:it|them|him|her|this|that) (?:for|in) (?:the|my|our) (?!(?:whole |final |finished )?(?:video|film|movie|story|cut|edit|version|beginning|start|end|middle)\b)|\b(?:keep|save|need|want|use) \S+(?: \S+)? for (?:later|another|a|my|the next|some)\b"
 )
 _STAYS = re.compile(
     rf"(?<!nobody )(?<!no one )(?<!not )(?<!never )\b(?:stays?|remains?|survives?|be kept|is kept|are kept){_SO}|"
@@ -63,7 +67,7 @@ _STAYS = re.compile(
     r"\bput (?:it|them|him|her) back\b|^show (?:it|them|him|her) \w+|"
     # what somebody would miss, or asks to keep
     rf"(?<!not )\b(?<!no one )(?<!nobody )would (?:\w+ )?miss {_THE}|(?<!not )\bwould (?:\w+ )?(?:hate|be (?:sorry|sad|a (?:shame|pity)|lost))\b.*?(?:\b{_GONE}\b|\bout\b|\bwithout\b)|\bwould kill\b|\bcould (?:not|never) do without\b|\bcan not do without\b|\bpromised?\b.*\bin (?:it|there|the (?:video|film))$|"
-    rf"(?<!not )(?<!never )\b(?:keep|protect|preserve|hold on to|hang on to|spare) {_THE}(?!.*\b(?:short|shorter|simple|light|lively|moving|going|under|below|quiet|calm|brief|out|away|up|tight|in mind|minutes?|seconds?|repeat\w*|talking|saying|coming|asking|video|film|length|pace|energy|tone|flow)\b)|"
+    rf"(?<!not )(?<!never )\b(?:keep|protect|preserve|hold on to|hang on to|spare) {_THE}(?!.*\b(?:short|shorter|simple|light|lively|moving|going|under|below|quiet|calm|brief|out|away|up|tight|in mind|down|low|high|minutes?|seconds?|repeat\w*|talking|saying|coming|asking|video|film|length|pace|energy|tone|flow|{_IDIOM_KEPT})\b)|"
     r"\b(?:want|like|love|hope|rather|need|wish|have) to keep$|^(?:but |and |just |only )*not (?:the|my|our|his|her|part|parts|this-one)\b"
 )
 _NEEDED = re.compile(
@@ -125,7 +129,7 @@ def _kind(said: str) -> str:
 
 # words of staying that ask for nothing to stay: "I know you like it", "no reason to keep it", "I'd love that", "keep it up"
 _NO_WISH = re.compile(
-    r"^(?:no|without) (?:doubt|a doubt|any doubt|problem|worries|rush|hurry|reason|need|point|way|sense|idea|offen[cs]e|question|matter|kidding)\b|\b(?:no|not any) (?:reason|need|point|sense) (?:to|in|for)\b|"
+    r"^(?:the )?(?:rest|others?)\b|^everything else\b|^(?:no|without) (?:doubt|a doubt|any doubt|problem|worries|rush|hurry|reason|need|point|way|sense|idea|offen[cs]e|question|matter|kidding)\b|\b(?:no|not any) (?:reason|need|point|sense) (?:to|in|for)\b|"
     r"\byou (?:\w+ )?(?:like|love|want|enjoy|need|prefer)\b|\b(?:\w+) would (?:\w+ )?(?:love|like|appreciate|prefer|enjoy) (?:that|this|it)\b(?! (?:to stay|in|back))|"
     r"^(?:that|this) (?:would|will|could|might)\b|^(?:that|this) is (?:\w+ )?(?:important|essential|crucial|vital|necessary|needed|a must|key)(?: (?:to|for) (?:me|us|him|her|them))?$|"
     r"\byour favou?rite\b|\bknows? (?:that )?(?:it|they|he|she|this|that)\b|^(?:do not|never) forget(?: (?:it|that|this)\b.*)?$|^keep it up\b|^keep up\b|\b(?:should|must|could|would) (?:not|never) have\b|"

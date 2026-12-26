@@ -29,7 +29,7 @@ from collections.abc import Callable
 from itertools import islice
 from typing import Any
 
-from .wish_sense import points, senses
+from .wish_sense import KEPT_ELSEWHERE, points, senses
 
 _ONES = (
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
@@ -582,6 +582,8 @@ _TITLE_LIKE = "you did not say what the title should be. Put it in quotation mar
 def _one(c: str) -> dict | None:
     if got := _length(c):
         return got
+    if KEPT_ELSEWHERE.match(c):
+        return None  # "I need to keep my job"
     for pattern, make in _RULES:
         if (m := pattern.fullmatch(c)) and (got := make(m)):
             return got
