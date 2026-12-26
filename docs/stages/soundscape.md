@@ -67,12 +67,13 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   and at lively or energetic density, `work/sfx.json` records the zero-based peak `frame`, event `ref`, `kind`,
   `reason` and `asset`. Legacy sparse runs keep their existing records. QA checks frame-tagged effects for changes
   between the pre-effects and effects mixes during words within 300 ms of a sound. In the 300–3400 Hz band,
-  changes above −60 dBFS must be at least 12 dB below the pre-effects audio for that word.
+  changes above −60 dBFS must be at least 12 dB below the pre-effects audio for that word. With a family,
+  the reference is the voice alone.
   - **Limits.** The shipped profiles allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
     graphic, then transition or content, then punch-in, then move. A plain cut never gets a sound.
     `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
-    a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. At every density a
-    sound stays off the words.
+    a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. Without a family,
+    sounds stay off the words at every density.
   - **Sounds that belong together.** `sound.sfx_family` (`off` by default) gives the edit one family of sounds: `soft`,
     `clean` or `deep`. Each kind of moment has one sound, and it comes back for the same kind of moment. The sounds are
     made for their place and replace the pack and generated ones.
@@ -87,8 +88,9 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     - A movement is heard when it arrives, not when it starts. For cards, camera cards and drawn changes Rushes measures
       that on the drawn clip: a card stands about 4 frames after its cue at 30 fps, the end card about 8. For the large
       words and quick camera moves it is worked out from the plan.
-    - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The smallest is 11 dB quieter than the
-      largest. The heavier moment is placed first.
+    - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The heavier moment is placed first.
+      A small layout sweep aims for 11 dB below the main reveal. If speech would put the gap outside 8 to 12 dB,
+      Rushes leaves out the small sweep and records the gap in `work/sfx.json`.
     - The most important sentence (highest score in `work/salience.json`) is the main message. Of the moments at it, one gets
       the full weight. After it 0.6 s pass before an important change is heard, and 1.5 s before any other.
     - An important click or pop has 4 frames of quiet before it: the music goes down 12 to 20 dB and the room stays.
@@ -97,7 +99,8 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
       counts as one sound for the limits. Other repeats vary a little in pitch and level.
     - Changes less than 3 frames apart are one sound.
     - Speech comes first. A sound goes into a pause if there is one within its frames. Else it lies under the words, at
-      least 12 dB below each of them, softer than its weight says if need be. It never touches the first 2 frames
+      least 12 dB below each word on the voice track alone. If Rushes cannot measure the voice separately, it
+      leaves out the sound and says why. It never touches the first 2 frames
       (60 ms) of a stressed word. A word is stressed when it is long enough and as loud as most words around it. Without
       such a place, or under words that are too quiet, the sound is left out. Punchlines and laughter keep to a pause.
     - `scenes` and `type` in `sound.sfx_on` add the changes of the drawn scenes and the large spoken words.
@@ -210,8 +213,9 @@ To change a choice, set a profile key: from the command line with `--set`, or fr
 key except `sound.library` is in the safe-set allowlist). Only `audio` and `sfx` read these keys, so a swap re-runs
 audio, sfx, render and what follows the master, never a picture stage.
 
-Feedback on the review pack works too: `reject` on a `sfx:` id adds it to `sound.sfx_mute`, on `music:` sets
-`sound.music = "none"`, on `ambience:` sets `sound.ambience = "none"` (docs/how-to/feedback.md). Feedback writes the
+Rejecting an effect in the review pack adds its `sfx:` id to `sound.sfx_mute` and leaves its place quiet.
+Rejecting `music:` sets `sound.music = "none"` and rejecting `ambience:` sets `sound.ambience = "none"`
+([feedback](../how-to/feedback.md)). Feedback writes the
 take's `edits.json`, which every stage from `plan` on reads, so a feedback veto re-runs more than a `--set` does.
 
 ```sh

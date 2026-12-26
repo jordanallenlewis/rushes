@@ -954,7 +954,7 @@ GATE_HELP: dict[str, GateHelp] = {
     "sfx_speech_band": GateHelp(
         "A sound effect may make a nearby word hard to hear.",
         "sound.sfx",
-        "During a word, the change in speech-band audio came within 12 dB of the original mix.",
+        "During a word, the sound changed by too much in the range where speech is clearest.",
         'Remove the nearby sound in Studio or set sound.sfx = "off" and run the sfx stage again.',
         rerun_from="sfx",
     ),

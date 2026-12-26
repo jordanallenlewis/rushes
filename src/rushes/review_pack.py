@@ -786,7 +786,11 @@ def pack(
         elif name == "moves":
             assign_ids(entries, lambda e: "cover" if e["kind"] in ("cut-cover", "dissolve") else "move")
         elif name == "sound":
-            assign_ids(entries, lambda e: e["kind"])
+            # Only the stage saw all the candidates that share an anchor.
+            for e in entries:
+                if e["kind"] == "sfx" and e["ref"].startswith("sfx:"):
+                    e["id"] = e["ref"]
+            assign_ids([e for e in entries if "id" not in e], lambda e: e["kind"])
         elif name in PREFIX:
             assign_ids(entries, lambda e, p=PREFIX[name]: p)
         else:

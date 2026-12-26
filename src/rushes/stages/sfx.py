@@ -27,9 +27,11 @@ its sound lands in the pause after it. ``sound.sfx_density`` sets the cap and th
 (``soundscape.SFX_DENSITY``); ``sparse`` keeps ``sound.sfx_max_per_min`` and the 1.5 s gap and writes the same record.
 
 Invariants:
+- A rejected sound leaves its place empty. Test: tests/test_sound_stage.py::test_rejecting_a_sound_leaves_its_frame_empty
 - Kept moments peak on their output frame or are dropped for speech. Test: tests/test_sfx_content.py::test_moment_peaks_follow_kept_frames_and_skip_words
 - A family's sweep arrives with its card, not when the card starts to move. Test: tests/test_sfx_family.py::test_a_sweep_arrives_when_the_drawn_card_does
-- A family's sound under words is 12 dB below each and off the first frames of a stressed one. Test: tests/test_sfx_family.py::test_a_run_puts_sounds_under_the_words_and_passes
+- A family's sound under words is 12 dB below the voice alone. Test: tests/test_sfx_family.py::test_a_family_needs_the_voice_alone_even_without_a_music_dip
+- A family's sound stays off the first frames of a stressed word. Test: tests/test_sfx_family.py::test_a_run_puts_sounds_under_the_words_and_passes
 - A punchline's sound starts on the frame after the line, off the words. Test: tests/test_sfx_content.py::test_a_pop_lands_in_the_pause_right_after_each_punchline
 - Without a family the stage has the key, the record and the mix it had before. Test: tests/test_sfx_family.py::test_without_a_family_nothing_changes
 - The sparse density keeps the record and the mix from before the presets. Test: tests/test_sfx_content.py::test_sparse_is_the_record_from_before_the_presets
@@ -246,12 +248,11 @@ def sfx(ctx: Ctx) -> None:
         e["_ord"] = [e["t"], e["ref"]]
     assign_ids(cands, lambda e: "sfx")
     mute = {str(x) for x in ctx.p("sound.sfx_mute") or []}
-    live = [e for e in cands if e["id"] not in mute]
     if family:
-        muted = [{**e, "reason": "muted (sound.sfx_mute)"} for e in cands if e["id"] in mute]
-        return _family_mix(ctx, doc, family, live, muted, edl, fps, cap, gap)
-    kept, dropped = ss.cap_events(live, cap, gap)
-    dropped += [{**e, "reason": "muted (sound.sfx_mute)"} for e in cands if e["id"] in mute]
+        return _family_mix(ctx, doc, family, cands, mute, edl, fps, cap, gap)
+    kept, dropped = ss.cap_events(cands, cap, gap)
+    dropped += [{**e, "reason": "muted (sound.sfx_mute)"} for e in kept if e["id"] in mute]
+    kept = [e for e in kept if e["id"] not in mute]
     ctx.events.considering(
         f"sounds on {len(cands)} event(s), at most {cap} a minute",
         [{"id": e["id"], "kind": e["kind"], "t": round(e["t"], 3)} for e in cands],
@@ -376,7 +377,7 @@ def _main_message(ctx: Ctx, edl: dict) -> tuple[float, float] | None:
 
 
 def _family_mix(
-    ctx: Ctx, doc: dict, family: str, live: list[dict], dropped: list[dict], edl: dict, fps: float, cap: int, gap: float
+    ctx: Ctx, doc: dict, family: str, live: list[dict], mute: set[str], edl: dict, fps: float, cap: int, gap: float
 ) -> None:
     """The sounds of a family on ``live``, into work/mix_sfx.wav and work/sfx.json."""
     from .audio import _words_out
@@ -386,7 +387,6 @@ def _family_mix(
 
     mix, sr = sf.read(str(ctx.w("mix.wav")), dtype="float32", always_2d=True)
     said = [(a, b) for a, b, *_ in _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))]
-    words = [(*w, s) for w, s in zip(said, sfxfamily.stressed(said, mix, sr), strict=True)]
     main = _main_message(ctx, edl)
     for e in live:
         if e["kind"] == "punchline":  # its moment is the first frame after the line
@@ -399,22 +399,27 @@ def _family_mix(
     )
     aj = read_artifact(ctx.w("audio.json"), "audio") if ctx.w("audio.json").exists() else {}
     ref = ((aj.get("stages") or {}).get("voice_bus") or {}).get("M_p95")
-    ref = float(ref) if ref is not None else float(np.percentile(ss.momentary(mix, sr), 95))
-    under = float(ss.SFX_STYLES[doc["style"]]["under_db"])
-    if ref < SILENT_LUFS:  # no voice and no sound to lie under
-        dropped, live = [*dropped, *({**e, "reason": "the video is silent there"} for e in live)], []
     gain, keep = None, None
     if live and (bus := ctx.w("voice_bus.wav")).exists():
         voice, vsr = sf.read(str(bus), dtype="float32", always_2d=True)
         voice = voice.mean(1)
         if vsr == sr and (gain := sfxfamily.voice_gain(mix, voice, said, sr)) is not None:
-            keep = np.zeros(len(mix), np.float32)
-            n = min(len(mix), len(voice))
-            keep[:n] = voice[:n] * np.float32(gain)
-    out, recs, hushes, left = sfxfamily.compose(clean(live), words, fps, cap, gap, main, mix, sr, family, ref, under, keep)
+            keep = voice * np.float32(gain)
+    stress = sfxfamily.stressed(said, keep, sr) if keep is not None else [False] * len(said)
+    words = [(*w, s) for w, s in zip(said, stress, strict=True)]
+    if ref is None:
+        ref = np.percentile(ss.momentary(keep if keep is not None else mix, sr), 95)
+    ref = float(ref)
+    under = float(ss.SFX_STYLES[doc["style"]]["under_db"])
+    dropped = []
+    if ref < SILENT_LUFS:  # no voice and no sound to lie under
+        dropped, live = [{**e, "reason": "the video is silent there"} for e in live], []
+    out, recs, hushes, left = sfxfamily.compose(clean(live), words, fps, cap, gap, main, mix, sr, family, ref, under, keep, mute)
     doc["skipped"] = sorted([*clean(dropped), *left], key=lambda e: e["t"])
     if not recs:
         doc["reason"] = "no picture event to sound" if not live and not dropped else "no event has room for a sound"
+        if len(doc["skipped"]) == 1:
+            doc["reason"] = doc["skipped"][0]["reason"]
         write_artifact(ctx.w("sfx.json"), "sfx", doc)
         log(f"sfx: nothing placed ({doc['reason']})")
         return
@@ -444,7 +449,7 @@ def _family_mix(
         "events": recs,
         "assets": [sfxfamily.record(family, role) for role in sorted({r["role"] for r in recs})],
         "hushes": hushes,
-        **({"voice_gain": round(gain, 6)} if gain is not None and hushes else {}),
+        **({"voice_gain": round(gain, 6)} if gain is not None else {}),
         "limiter_max_db": round(float(gr.max()), 2),
         "ref_m": round(ref, 1),
         "under_db": under,

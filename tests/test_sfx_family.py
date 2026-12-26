@@ -87,6 +87,31 @@ def test_the_range_holds_as_it_is_heard_for_every_repeat():
             assert 8 <= info["main_over_small_db"]["sweep"] <= 12, (small, n)
 
 
+def test_a_quiet_word_cannot_make_the_gap_between_sweeps_too_wide():
+    voice = voiced(5 * SR) * 0.024
+    base = np.repeat(voice[:, None], 2, 1)
+    events = [ev(1.5, "sweep", 0.0), ev(3.5, "sweep", 1.0)]
+    words = [(1.0, 1.9, False)]
+    out, recs, _, left = fam.compose(events, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0, voice)
+    assert [e["id"] for e in recs] == [events[1]["id"]]
+    assert left[0]["id"] == events[0]["id"] and "dB" in left[0]["reason"]
+    assert np.array_equal(out[: 2 * SR], base[: 2 * SR])
+
+
+@pytest.mark.parametrize("change", [-2.0, 4.0])
+def test_the_check_uses_the_heard_gap_for_every_small_sweep(change):
+    base, out, doc, *_ = finished([ev(1, "sweep", 0), ev(2, "sweep", 0), ev(3, "sweep", 1)], bed=0, end=4)
+    small = doc["events"][1]
+    a, b = (round(t * SR) for t in small["span"])
+    out[a:b] *= 10 ** (change / 20)
+    small["M_max"] += change
+    small["eased_db"] = max(-change, 0)
+    doc["events"][2]["eased_db"] = max(change, 0)
+    kept, info = fam.check(out, base, SR, doc, [], FPS)
+    assert not kept["loudness_follows_weight"], info
+    assert not 8 <= info["main_over_small_db"]["sweep"] <= 12
+
+
 @pytest.mark.parametrize("role", ["sweep", "grow"])
 def test_a_sweep_of_another_family_is_found(role):
     base, out, doc, kept, _ = finished([ev(5.0, role), ev(9.0, role), ev(13.0, role)], bed=0.001)
@@ -135,13 +160,31 @@ def test_a_sound_under_words_is_12_db_below_each_of_them():
         base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
     sounds, _ = fam.arrange([ev(1.5, "sweep", 0.5), ev(3.3, "answer"), ev(5.3, "answer")], words, FPS, 12.0, 9, 0.5, None)
     assert all(e["under"] for e in sounds) and len(sounds) == 3
-    out, recs, hushes, left = fam.mix(base, SR, sounds, "soft", -14.0, 11.0)
+    out, recs, hushes, left = fam.mix(base, SR, sounds, "soft", -14.0, 11.0, base[:, 0])
     assert [e["reason"] for e in left] == ["the words over it are too quiet"] and recs[0]["eased_db"] > 1
-    kept, info = fam.check(out, base, SR, {"events": recs, "hushes": hushes, "ref_m": -14.0}, words, FPS)
+    kept, info = fam.check(out, base, SR, {"events": recs, "hushes": hushes, "ref_m": -14.0}, words, FPS, base[:, 0])
     assert kept["under_the_voice"] and kept["off_stressed_words"] and kept["loudness_follows_weight"], info
     assert -14 <= info["rows"][0]["in_words_db"] <= -12 and info["rows"][1]["in_words_db"] <= -12
     louder = base + (out - base) * 1.6  # 4 dB more is heard over the quiet word
-    assert not fam.check(louder, base, SR, {"events": recs, "hushes": []}, words, FPS)[0]["under_the_voice"]
+    assert not fam.check(louder, base, SR, {"events": recs, "hushes": []}, words, FPS, base[:, 0])[0]["under_the_voice"]
+
+
+def test_music_cannot_hide_a_quiet_word_from_the_mixer_or_the_check():
+    words = [(1.0, 1.9, False)]
+    voice = voiced(3 * SR) * 0.024
+    base = np.repeat((voice + 0.08 * voiced(len(voice), 44))[:, None], 2, 1)
+    sounds, _ = arrange([ev(1.5, "sweep", 0.0)], words)
+    out, recs, _, _ = fam.mix(base, SR, sounds, "soft", -14.0, 11.0, voice)
+    (e,) = recs
+    a, b = (round(t * SR) for t in e["span"])
+    fx = out - base
+    assert fam.against(fx[a:b, 0], voice[a:b], SR) <= -12
+    doc = {"events": recs, "family": "soft", "ref_m": -14.0}
+    kept, info = fam.check(base + 10 ** (1.1 / 20) * fx, base, SR, doc, words, FPS, voice)
+    assert not kept["under_the_voice"] and info["in_words_db"] > -12
+    for missing in (None, voice[:SR]):
+        kept, info = fam.check(out, base, SR, doc, words, FPS, missing)
+        assert not kept["under_the_voice"] and "voice" in info["rows"][0]["reason"]
 
 
 def test_the_place_of_a_sound_nobody_would_hear_goes_to_the_next():
@@ -150,7 +193,7 @@ def test_the_place_of_a_sound_nobody_would_hear_goes_to_the_next():
     for (a, b, _), loud in zip(words, (0.0004, 0.2), strict=True):
         base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
     events = [ev(1.3, "answer", 0.5), ev(3.3, "answer", 0.4)]
-    out, recs, _, left = fam.compose(events, words, FPS, 1, 1.5, None, base, SR, "soft", -14.0, 11.0)
+    out, recs, _, left = fam.compose(events, words, FPS, 1, 1.5, None, base, SR, "soft", -14.0, 11.0, base[:, 0])
     assert [e["ref"] for e in recs] == ["e3.3"] and np.any(out != base)
     assert [e["reason"] for e in left] == ["the words over it are too quiet"]
 
@@ -261,11 +304,11 @@ def test_a_list_does_not_fade_while_it_climbs():
     for (a, b, _), loud in zip(words, (0.3, 0.2, 0.15), strict=True):  # each word quieter than the one before
         base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
     steps = [ev(1.2 + i, "answer", 0.5) | {"step": i, "list": "l"} for i in range(3)]
-    out, recs, _, _ = fam.compose(steps, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0)
+    out, recs, _, _ = fam.compose(steps, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0, base[:, 0])
     assert len(recs) == 3 and recs[2]["eased_db"] > 0
     assert max(e["M_max"] for e in recs) - min(e["M_max"] for e in recs) <= 1.0  # no more than the small variation
     doc = {"events": recs, "hushes": [], "ref_m": -14.0, "family": "soft"}
-    kept, info = fam.check(out, base, SR, doc, words, FPS)
+    kept, info = fam.check(out, base, SR, doc, words, FPS, base[:, 0])
     assert all(kept.values()), info
 
 
@@ -275,10 +318,10 @@ def test_the_main_sound_stays_and_stays_the_biggest():
     for (a, b, _), loud in zip(words, (0.09, 0.3), strict=True):  # the main one lies under a quiet word
         base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
     events = [ev(1.5, "sweep", 1.0), ev(3.5, "sweep", 0.0)]
-    out, recs, _, left = fam.compose(events, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0)
+    out, recs, _, left = fam.compose(events, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0, base[:, 0])
     assert not left and recs[0]["eased_db"] > 3  # more than a small one would forgive without following it
     doc = {"events": recs, "hushes": [], "ref_m": -14.0, "family": "soft"}
-    kept, info = fam.check(out, base, SR, doc, words, FPS)
+    kept, info = fam.check(out, base, SR, doc, words, FPS, base[:, 0])
     assert all(kept.values()) and 8 <= info["main_over_small_db"]["sweep"] <= 12, info
 
 
@@ -290,10 +333,10 @@ def test_the_quiet_is_judged_at_the_level_a_counter_ends_up_with():
     steps = [ev(4.0 + i, "answer", 0.7) | {"step": i, "list": "l"} for i in range(3)] + [
         ev(7.2, "answer", 0.7) | {"step": 3, "list": "l"}
     ]
-    out, recs, hushes, _ = fam.compose(steps, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 16.0)
+    out, recs, hushes, _ = fam.compose(steps, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 16.0, base[:, 0])
     assert len(recs) == 4 and len({e["weight"] for e in recs}) == 1  # one of them has no quiet: all are small ones
     doc = {"events": recs, "hushes": hushes, "ref_m": -14.0, "family": "soft"}
-    kept, info = fam.check(out, base, SR, doc, words, FPS)
+    kept, info = fam.check(out, base, SR, doc, words, FPS, base[:, 0])
     assert all(kept.values()), info
 
 
@@ -386,6 +429,20 @@ def test_nothing_new_sounds_right_after_the_main_message():
         assert (len(sounds) == 2) is heard, at
 
 
+@pytest.mark.parametrize("role", fam.HITS)
+def test_the_check_rejects_a_list_that_repeats_the_first_step(role):
+    steps = [ev(1 + i, role, 0.3, step=i, list="items") for i in range(3)]
+    base, out, doc, *_ = finished(steps, bed=0, end=4)
+    for i in (2, 3):
+        out[i * SR - SR // 2 : i * SR + SR // 2] = out[SR // 2 : 3 * SR // 2]
+    kept, info = fam.check(out, base, SR, doc, [], FPS)
+    assert not kept["steps_rise"] and info["step_errors_semitones"] == [-1, -1]
+    for e in doc["events"]:
+        e["semis"] = 0
+    kept, _ = fam.check(out, base, SR, doc, [], FPS)
+    assert not kept["steps_rise"] and not kept["repeats_vary"]
+
+
 def test_the_check_sees_each_broken_rule():
     base, out, doc, *_ = finished([ev(5.0, "contact", 1.0), ev(9.0, "contact", 0.2), ev(13.0, "contact", 0.2)], bed=0.0005)
 
@@ -429,7 +486,8 @@ def test_whatever_it_makes_of_an_edit_passes_its_own_check(seed):
         t = b + float(r.uniform(0.3, 2) if r.random() < 0.15 else r.uniform(0, 0.08))
     voice += (r.standard_normal(len(voice)) * 10 ** (r.uniform(-75, -50) / 20)).astype(np.float32)  # the room
     music = np.stack([voiced(len(voice), 91), voiced(len(voice), 92)], 1) * np.float32(10 ** (r.uniform(-60, -15) / 20))
-    base = master_limit(voice[:, None] * np.float32(10 ** (r.uniform(-3, 9) / 20)) + music, SR, -1.5)[0]
+    source = voice * np.float32(10 ** (r.uniform(-3, 9) / 20))
+    base = master_limit(source[:, None] + music, SR, -1.5)[0]
     events = [
         ev(round(float(r.uniform(0, end - 0.5)) * fps) / fps, str(r.choice(fam.ROLES)), round(float(r.random()), 2))
         | {"kind": str(r.choice(["graphic", "punchline"])), "ref": f"e{i}", "id": f"e{i}"}
@@ -440,7 +498,7 @@ def test_whatever_it_makes_of_an_edit_passes_its_own_check(seed):
     main = (5.0, 7.0) if r.random() < 0.6 else None
     marked = [(*w, s) for w, s in zip(words, fam.stressed(words, base, SR), strict=True)]
     gain = fam.voice_gain(base, voice, words, SR)
-    keep = None if gain is None else voice * np.float32(gain)
+    keep = source if gain is None else voice * np.float32(gain)
     ref = float(np.percentile(momentary(base, SR), 95))
     cap, gap = [(6, 1.0), (12, 0.6)][seed % 2]
     out, recs, hushes, left = fam.compose(
@@ -521,6 +579,35 @@ def test_a_run_gives_one_family_that_passes_its_checks(ctx_factory):
     json.dumps(r.info["sfx_family"])
 
 
+@pytest.mark.parametrize("rate", [SR, 44100, None])
+def test_a_family_needs_the_voice_alone_even_without_a_music_dip(ctx_factory, rate):
+    from rushes.stages.qa import QARun, sfx_clear_of_speech_gate, sfx_family_gate
+
+    ctx = _sfx_ctx(ctx_factory, events_at=(3.0,), **{"sound.sfx": "energetic", "sound.sfx_family": "soft"})
+    voice = voiced(5 * SR) * 0.2
+    voice[2 * SR :] *= 0.15
+    base = np.repeat((voice + 0.05 * voiced(len(voice), 44))[:, None], 2, 1)
+    sf.write(ctx.w("mix.wav"), base, SR, subtype="FLOAT")
+    if rate:
+        sf.write(ctx.w("voice_bus.wav"), 2 * voice, rate, subtype="FLOAT")
+    words = [{"w": "first", "t0": 0.1, "t1": 2.0}, {"w": "second", "t0": 2.9, "t1": 3.4}]
+    write_artifact(ctx.w("words.json"), "words", words)
+    assert run_stage(ctx, load_stages()["sfx"])
+    doc = read_artifact(ctx.w("sfx.json"), "sfx")
+    if rate != SR:
+        assert doc["mix"] == "work/mix.wav" and "voice" in doc["skipped"][0]["reason"]
+        return
+    assert not doc["hushes"] and doc["voice_gain"] == pytest.approx(0.5, abs=0.01)
+    out = sf.read(ctx.w("mix_sfx.wav"), dtype="float32")[0]
+    for factor, passes in [(1, True), (2, False)]:
+        sf.write(ctx.w("mix_sfx.wav"), base + factor * (out - base), SR, subtype="FLOAT")
+        r = QARun(ctx, {}, ctx.w("master.mp4"), {})
+        sfx_family_gate(r)
+        sfx_clear_of_speech_gate(r)
+        assert r.gates["sfx_family"] is passes, r.info
+        assert r.gates["sfx_speech_band"] is passes, r.info
+
+
 @pytest.mark.parametrize("loud", [0.5, 1.0, 2.0])  # the last one is pressed hard against the ceiling
 def test_a_run_puts_sounds_under_the_words_and_passes(ctx_factory, loud):
     """Somebody speaks all the time, as in most videos: the moments still get their sound."""
@@ -537,6 +624,7 @@ def test_a_run_puts_sounds_under_the_words_and_passes(ctx_factory, loud):
         mix[k] += (voiced(k.stop - k.start, i) * (0.25 if i % 3 == 0 else 0.12))[:, None]
     mix = master_limit(mix * loud, SR, -1.5)[0]  # as the audio step hands it over
     sf.write(str(ctx.w("mix.wav")), mix, SR, subtype="FLOAT")
+    sf.write(ctx.w("voice_bus.wav"), mix.mean(1), SR, subtype="FLOAT")
     write_artifact(ctx.w("words.json"), "words", words)
     assert run_stage(ctx, load_stages()["sfx"])
     doc = read_artifact(ctx.w("sfx.json"), "sfx")

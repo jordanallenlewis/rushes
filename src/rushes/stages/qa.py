@@ -70,6 +70,7 @@ Invariants:
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Fail a job a model did without its editing skills. Test: tests/test_toolreport.py::test_a_job_without_its_skills_fails_the_proof
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
+- Measure family effects against the voice alone. Test: tests/test_sfx_family.py::test_a_family_needs_the_voice_alone_even_without_a_music_dip
 - Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
@@ -884,8 +885,8 @@ def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tupl
     return not on, {"sounds": len(spans), "on_speech": on[:10], **({"under_words": measured} if measured else {})}
 
 
-def _sfx_band_change(ctx: Ctx, events: list[dict], words: list) -> float | None:
-    """Worst speech-band residual relative to the pre-effects mix during words near an accent."""
+def _sfx_band_change(ctx: Ctx, events: list[dict], words: list, voice: sfxfamily.File | None = None) -> float | None:
+    """Worst speech-band change during words near an accent, relative to the voice for a family."""
     import soundfile as sf
     from scipy import signal
 
@@ -907,6 +908,10 @@ def _sfx_band_change(ctx: Ctx, events: list[dict], words: list) -> float | None:
             after.seek(start)
             x = before.read(n, always_2d=True).mean(axis=1)
             delta = after.read(n, always_2d=True).mean(axis=1) - x
+            if voice is not None:
+                x = voice[start : start + n]
+                if len(x) != n:
+                    return None
             ref, diff = signal.sosfilt(band, np.stack([x, delta]))
             # Ignore inaudible changes below -60 dBFS.
             power = np.mean(diff**2)
@@ -926,7 +931,10 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
     r.gates["sfx_clear_of_speech"] = ok
     r.info["sfx_clear_of_speech"] = info
     if any("frame" in e for e in doc["events"]):
-        change = _sfx_band_change(r.ctx, doc["events"], r.speech_words)
+        voice = _family_voice(r, doc)
+        if doc.get("family") and voice is None:
+            return
+        change = _sfx_band_change(r.ctx, doc["events"], r.speech_words, voice)
         if change is not None:
             r.gates["sfx_speech_band"] = change <= -12
             r.info["sfx_speech_band_db"] = round(change, 2)
@@ -935,7 +943,11 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
 def _family_voice(r: QARun, doc: dict) -> sfxfamily.File | None:
     """The voice as it is in the mix, which stays while the music goes down for a sound of a family."""
     bus = r.ctx.w("voice_bus.wav")
-    return sfxfamily.File(bus, float(doc["voice_gain"])) if doc.get("voice_gain") is not None and bus.exists() else None
+    if doc.get("voice_gain") is not None and bus.exists():
+        voice = sfxfamily.File(bus, float(doc["voice_gain"]))
+        if r.ctx.w("mix.wav").exists() and voice.rate == sfxfamily.File(r.ctx.w("mix.wav")).rate:
+            return voice
+    return None
 
 
 def sfx_family_gate(r: QARun) -> None:
