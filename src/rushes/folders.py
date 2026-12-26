@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import sys
 import time
@@ -115,6 +116,13 @@ def _discard(path: Path) -> None:
         remove_folder(path, seconds=1.0)
 
 
+def left_behind(dest: Path, kind: str) -> list[Path]:
+    """The folders of ``dest`` that a maker which was killed left: ``new`` (half made) or ``old`` (moved aside), newest first."""
+    ours = re.compile(rf"\.{re.escape(dest.name)}\.[0-9a-f]{{32}}\.{kind}")
+    found = [p for p in dest.parent.glob(f".*.{kind}") if ours.fullmatch(p.name)]
+    return sorted(found, key=lambda p: p.lstat().st_mtime, reverse=True)
+
+
 def make_folder(dest: Path, whole: Callable[[Path], bool], build: Callable[[Path], object], *, lock: Path | None = None) -> Path:
     """``dest``, made once by ``build(<temporary folder>)`` unless ``whole(dest)`` already holds. One maker at a time
     across threads and processes (``lock``, else ``.<name>.lock`` beside it, freed by the system when its process ends).
@@ -126,14 +134,14 @@ def make_folder(dest: Path, whole: Callable[[Path], bool], build: Callable[[Path
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(lock or dest.with_name(f".{dest.name}.lock")):
-        for old in sorted(dest.parent.glob(f".{dest.name}.*.old"), key=lambda p: p.lstat().st_mtime, reverse=True):
+        for old in left_behind(dest, "old"):
             if os.path.lexists(dest):
                 _discard(old)
             else:
                 move_folder(old, dest)
         if whole(dest):  # made while this one waited
             return dest
-        for left in dest.parent.glob(f".{dest.name}.*.new"):  # a killed maker's: a live one would hold the lock
+        for left in left_behind(dest, "new"):  # a killed maker's: a live one would hold the lock
             _discard(left)
         tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.new")
         tmp.mkdir()

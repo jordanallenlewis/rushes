@@ -256,13 +256,27 @@ def test_a_link_and_a_file_in_its_place_are_replaced_never_followed(root, tmp_pa
 @pytest.mark.skipif(os.name == "nt", reason="a folder's mode stops nobody there")
 def test_a_skill_from_a_read_only_package_is_installed(root, tmp_path):
     """The copy takes over the folder's mode; root may write all the same, so the test looks at the mode."""
-    _big(root)
-    (root / "ours").chmod(0o555)
+    refs = _big(root) / "refs"
+    refs.mkdir()
+    (refs / "a.md").write_text("a")
+    for p, mode in ((refs / "a.md", 0o444), (refs, 0o555), (root / "ours", 0o555)):
+        p.chmod(mode)
     try:
         si.install(["ours"], dest=str(tmp_path / "d"), root=root)
     finally:
-        (root / "ours").chmod(0o755)
-    assert (tmp_path / "d" / "ours").stat().st_mode & 0o700 == 0o700
+        for p in (root / "ours", refs):
+            p.chmod(0o755)
+    new = tmp_path / "d" / "ours"
+    assert all(p.stat().st_mode & 0o700 == 0o700 for p in (new, new / "refs")), "the next install could not replace it"
+    assert (new / "refs" / "a.md").stat().st_mode & 0o200
+
+
+def test_an_install_needs_no_cache_folder(root, tmp_path, monkeypatch):
+    (tmp_path / "a-file").write_text("")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "a-file" / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "a-file"))
+    si.install(["ours"], dest=str(tmp_path / "d"), root=root)
+    assert (tmp_path / "d" / "ours" / "SKILL.md").is_file()
 
 
 @pytest.mark.parametrize("replaced", [False, True])
@@ -270,9 +284,13 @@ def test_a_replacement_that_was_killed_is_put_right_by_the_next_install(root, tm
     """Killed between the two renames the older skill has no name of its own; killed after them it is there twice."""
     d = tmp_path / "d"
     si.install(["ours"], dest=str(d), root=root)
-    (d / "ours").rename(d / ".ours.0123.old")
+    (d / "ours").rename(d / f".ours.{'0' * 32}.old")
     if replaced:
         si.install(["ours"], dest=str(tmp_path / "other"), root=root)
         (tmp_path / "other" / "ours").rename(d / "ours")
-    si.install(["ours"], dest=str(d), root=root, force=True)
-    assert [f.name for f in d.iterdir()] == ["ours"] and _files(d / "ours") == _files(root / "ours")
+    neighbour = d / f".ours.2.{'0' * 32}.old"  # of a skill called "ours.2"
+    neighbour.mkdir()
+    _big(root)
+    si.install(["ours"], dest=str(d), root=root, force=replaced)  # not in the way: the older one was to be replaced
+    assert _files(d / "ours") == _files(root / "ours")
+    assert sorted(f.name for f in d.iterdir()) == sorted([neighbour.name, "ours"])

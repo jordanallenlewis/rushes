@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 from .contract import RushesError
-from .folders import make_folder
+from .folders import left_behind, make_folder
 
 # Default skills folder per agent (user level); --dest overrides it.
 AGENT_DIRS: dict[str, str] = {
@@ -112,7 +112,8 @@ def _copy(skill: Skill, extra: list[str], target: Path, to: Path) -> None:
         return {"__pycache__", head.name} if Path(folder) == skill.path else {"__pycache__"}
 
     shutil.copytree(skill.path, to, dirs_exist_ok=True, ignore=later)
-    to.chmod(to.stat().st_mode | 0o700)  # it has the mode of the folder it came from, which may be read-only
+    for p in (to, *to.rglob("*")):  # a package may be read-only; the next install has to be able to replace this one
+        p.chmod(p.stat().st_mode | (0o700 if p.is_dir() else 0o200))
     for f in extra:
         shutil.copy2(skill.licence_dir / f, to / f)  # type: ignore[operator]
     shutil.copy2(head, to / head.name)
@@ -120,11 +121,18 @@ def _copy(skill: Skill, extra: list[str], target: Path, to: Path) -> None:
         target.unlink()  # a link is moved aside with what was there, never followed
 
 
-def _lock(target: Path) -> Path:
-    """One install of a skill at a time. The lock is not kept in the agent's folder, which people sync and version."""
+def _lock(target: Path) -> Path | None:
+    """One install of a skill at a time. The lock is not kept in the agent's folder, which people sync and version, unless
+    nothing can be written elsewhere (None)."""
     from .util import user_cache_dir  # noqa: PLC0415
 
-    return user_cache_dir() / "locks" / f"skill-{hashlib.sha256(str(target.absolute()).encode()).hexdigest()[:16]}.lock"
+    lock = user_cache_dir() / "locks" / f"skill-{hashlib.sha256(str(target.absolute()).encode()).hexdigest()[:16]}.lock"
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.touch()
+    except OSError:
+        return None
+    return lock
 
 
 def install(
@@ -155,7 +163,11 @@ def install(
         rows.append({"name": s.name, "to": str(target), "replaced": str(target) in clashes, "licence": extra})
         if dry_run:
             continue
-        make_folder(target, lambda there: not force and there.exists(), partial(_copy, s, extra, target), lock=_lock(target))
+        # an older skill that a killed install had moved aside comes back first, and is then replaced as it was meant to be
+        over = force or bool(left_behind(target, "old"))
+        make_folder(
+            target, lambda there, over=over: not over and there.exists(), partial(_copy, s, extra, target), lock=_lock(target)
+        )
     offered = [s.name for s in editing_skills(available) if s.vendored_from] if not names else []
     return {"dest": str(to), "dry_run": dry_run, "installed": rows, "offered": offered}
 
