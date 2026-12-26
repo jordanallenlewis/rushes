@@ -423,6 +423,43 @@ def test_delayed_picture_holds_the_last_recorded_frame(ctx_factory):
     assert _otio_spans(otio)["A4 untreated voice"] == [(15, 90)]
 
 
+def test_fade_continues_across_the_picture_hold(ctx_factory):
+    ctx = _run(ctx_factory)
+    update(ctx, "ingest", picture_end={"main": 1531 / 30}, offsets={"main": 0.2})
+    piece = dict(rush="main", src0=48, src1=51, out0=0, out1=3, f0=0, f1=90)
+    update(ctx, "edl", pieces=[piece], runtime=3, fade_out_s=0.4)
+    finish(ctx, frames=105)
+    tl = nle.build(ctx)
+    fcp = ET.fromstring(nle.fcpxml(tl)).findall(".//spine/asset-clip")
+    xml = ET.fromstring(nle.xmeml(tl)).findall(".//track[name='V1 cut']/clipitem")
+    items = json.loads(nle.otio_json(tl))["tracks"]["children"][0]["children"]
+    for i, first, last in [(1, 78, 85), (2, 85, 90)]:
+        expected = [(90 - f) / 12 for f in range(first, last + 1)]
+        keys = fcp[i].findall("adjust-blend//keyframe")
+        assert [float(k.get("value")) for k in keys] == pytest.approx(expected)
+        keys = xml[i].findall(".//parameter[parameterid='opacity']/keyframe")
+        assert [float(k.findtext("value")) / 100 for k in keys] == pytest.approx(expected, abs=1e-6)
+        meta = items[i]["metadata"]["rushes"]
+        assert meta["fade_out_frames"] == last - first
+        assert [meta["frame"] + k["frame"] for k in meta["opacity_keyframes"]] == [15 + f for f in range(first, last + 1)]
+        assert [k["opacity"] for k in meta["opacity_keyframes"]] == pytest.approx(expected)
+
+
+def test_shot_reason_stays_at_the_start_even_when_held(ctx_factory):
+    ctx = _run(ctx_factory)
+    pieces = json.loads(ctx.w("edl.json").read_text())["pieces"]
+    pieces[0].update(hold=[[0, 2], [90, 95]], reason="Keep the opening")
+    pieces[1].update(reason="Keep the pause")
+    update(ctx, "edl", pieces=pieces)
+    update(ctx, "ingest", picture_end={"main": 24})
+    tl = nle.build(ctx)
+    assert tl.tracks[0].clips[-1].speed == 0
+    assert [m for m in tl.markers if m.text.startswith("Keep")] == [
+        nle.Marker(15, "Keep the opening"),
+        nle.Marker(615, "Keep the pause"),
+    ]
+
+
 def test_recorded_picture_end_applies_to_both_cameras(ctx_factory):
     ctx = _run(ctx_factory)
     ctx.w("voice.wav").touch()
@@ -514,6 +551,41 @@ def test_word_cuts_at_the_join_in_all_writers(ctx_factory):
     assert {m.get("value") for m in fcp.findall(".//spine/asset-clip[@offset='41/2s']/marker[@start='24s']")} == names
     stack = json.loads(nle.otio_json(tl))["tracks"]
     assert {m["name"] for m in stack["markers"] if m["marked_range"]["start_time"]["value"] == 615} == names
+
+
+@pytest.mark.parametrize(
+    "line,index",
+    [("Well we caught the train.", 0), ("We caught the train yesterday.", 4), ("We, um, caught the train.", 1)],
+)
+@pytest.mark.parametrize("duration,gap", [(0.3, 0.1), (0.4, 0.15)])
+def test_manual_word_cut_has_one_marker(tmp_path, line, index, duration, gap):
+    from .test_edges import _cut_ctx
+    from .test_storyboard_bind import script
+    from .test_word_cuts import again, ref_of
+
+    words, spans = script([line], word=duration, gap=gap)
+    ctx = _cut_ctx(tmp_path, words, spans, spans[-1][1] + 1)
+    update(ctx, "transcribe", timing="aligned")
+    ctx.profile.values["cut.fillers"] = "remove"
+    edl, _ = again(ctx, [ref_of(ctx, index)])
+    assert not edl["reject"] and index in edl["trimmed_words"]
+    tl = nle.build(ctx)
+    body = [c for c in tl.tracks[0].clips if "piece" in c.meta]
+    frame = body[-1].end - 1 if index == len(words) - 1 else body[index].start
+    assert [m for m in tl.markers if m.text.startswith("Removed")] == [
+        nle.Marker(frame, f"Removed “{words[index][0]}” (by hand)")
+    ]
+    assert not any("word" in s and "marker" in s for s in tl.notes)
+
+
+def test_unplaced_hand_cut_without_cut_points_warns(ctx_factory):
+    ctx = _run(ctx_factory)
+    hand = dict(ref="word:main:3000-4000", words=["well"], t0=3, t1=4, w0=2, w1=2)
+    absent = dict(ref="word:main:22000-23000", words=["then"], t0=22, t1=23, w0=8, w1=8)
+    write_artifact(ctx.w("trims.json"), "trims", dict(timing="sidecar", kinds=[], items=[], hand=[hand, absent]))
+    tl = nle.build(ctx)
+    assert not any("Removed" in m.text for m in tl.markers)
+    assert len([s for s in tl.notes if "word" in s and "marker" in s]) == 1
 
 
 def test_unplaced_word_cut_warns_without_guessing(ctx_factory):

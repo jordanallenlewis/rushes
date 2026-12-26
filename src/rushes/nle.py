@@ -24,12 +24,15 @@ sidecar. What each format keeps is listed in docs/how-to/nle-export.md.
 Invariants:
 - The available media and source offsets survive the handoff. Test: tests/test_nle_handoff.py::test_holds_dissolves_markers_titles_links_and_handles
 - Delayed picture holds the last recorded frame without moving sound. Test: tests/test_nle_handoff.py::test_delayed_picture_holds_the_last_recorded_frame
+- A picture hold continues the fade. Test: tests/test_nle_handoff.py::test_fade_continues_across_the_picture_hold
+- A shot has one reason marker at its start even when held. Test: tests/test_nle_handoff.py::test_shot_reason_stays_at_the_start_even_when_held
 - A move maps a source point to the same pixel as the render. Test: tests/test_nle_handoff.py::test_rates_and_vertical_camera_math
 - Music gain follows the mix across speech and overlapping sections. Test: tests/test_nle_handoff.py::test_music_levels_follow_the_speech_in_all_writers
 - Both Resolve files use the same portable media. Test: tests/test_nle_handoff.py::test_caption_alpha_and_portable_resolve_archive
 - Delivery holds, bumpers and overlapping beds retain master frames across formats. Test: tests/test_nle_export.py::test_finished_master_round_trip
 - Intro and outro fit inside the canvas at their own aspect ratio. Test: tests/test_nle_handoff.py::test_bumpers_fit_even_when_the_main_picture_is_cropped
 - A removed word gets a marker at the sound join in master time. Test: tests/test_nle_handoff.py::test_word_cuts_at_the_join_in_all_writers
+- A word removed by hand gets one marker, including at either end. Test: tests/test_nle_handoff.py::test_manual_word_cut_has_one_marker
 - Offline media keep relative relink targets. Test: tests/test_nle_export.py::test_missing_media_stays_relative
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
 - In FCPXML every connected clip sits at its plan frame through its parent's local time, on a frame boundary. Test: tests/test_nle_export.py::test_fcp_zip_fcpxml_round_trip_with_relative_media
@@ -98,6 +101,7 @@ class Clip:
     available: int = 0  # full source length, including unused frames
     fit: float = 1.0  # scale from native pixels to canvas
     extent: tuple[float, float] = (1.0, 1.0)  # fitted dimensions in canvas units
+    fade_span: tuple[int, int] | None = None  # master frames of the edit for picture fades
 
     @property
     def end(self) -> int:
@@ -539,21 +543,34 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
 
 
 def _word_markers(trims: dict, edl: dict, tl: Layered, off: int) -> list[Marker]:
-    cuts = [row for row in trims.get("items", []) if row["action"] == "cut"]
-    cuts.extend(row for row in trims.get("hand", []) if "cut0" in row)
+    cuts = {(row["rush"], row["w0"], row["w1"]): row for row in trims.get("items", []) if row["action"] == "cut"}
+    for row in trims.get("hand", []):
+        if row.get("join") != "silent":
+            cuts["main", row["w0"], row["w1"]] = row
     if not cuts:
         return []
     pieces = [heard(p) for p in from_dicts(edl["pieces"], tl.fps) if not p.copy]
     gaps = [(a.src1, b.src0, b.out0) for run in runs(pieces) for a, b in zip(run, run[1:]) if a.src1 < b.src0]
     marks = []
     skipped = False
-    for row in cuts:
+    removed = set(edl.get("trimmed_words", []))
+    edges = edl.get("edges") or {}
+    for row in cuts.values():
         start, end = row.get("cut0", row["t0"]), row.get("cut1", row["t1"])
-        frames = {round(at * tl.fps) for left, right, at in gaps if max(left, start) < min(right, end)}
-        if pieces and abs(pieces[0].src0 - end) * tl.fps < 0.5:
-            frames.add(pieces[0].f0)
-        if pieces and abs(pieces[-1].src1 - start) * tl.fps < 0.5:
-            frames.add(pieces[-1].f1 - 1)
+        if "ref" in row and "cut0" not in row:
+            # Review removes outer words before the cut adds quiet around the surviving words.
+            frames = set()
+            if pieces and removed.issuperset(range(row["w0"], row["w1"] + 1)):
+                if end <= edges.get("first_word_t0", pieces[0].src0):
+                    frames.add(pieces[0].f0)
+                if start >= edges.get("last_word_t1", pieces[-1].src1):
+                    frames.add(pieces[-1].f1 - 1)
+        else:
+            frames = {round(at * tl.fps) for left, right, at in gaps if max(left, start) < min(right, end)}
+            if pieces and abs(pieces[0].src0 - end) * tl.fps < 0.5:
+                frames.add(pieces[0].f0)
+            if pieces and abs(pieces[-1].src1 - start) * tl.fps < 0.5:
+                frames.add(pieces[-1].f1 - 1)
         if len(frames) != 1:
             skipped = True
             continue
@@ -568,9 +585,14 @@ def _markers(ctx: Ctx, edl: dict, master: dict | None, tl: Layered, off: int) ->
     tracks, fps = tl.tracks, tl.fps
     marks = [Marker(round(q["t"] * fps), q["title"], True) for q in master_chapters(edl, master)]
     marks.extend(_word_markers(_read(ctx, "trims.json"), edl, tl, off))
+    starts = {}
     for track in tracks:
         for c in track.clips:
-            if (reason := c.meta.get("reason")) and c.meta.get("hold") != "picture":
+            if "piece" in c.meta:
+                if c.meta["piece"] in starts:
+                    continue
+                starts[c.meta["piece"]] = c.start - off
+            if reason := c.meta.get("reason"):
                 marks.append(Marker(c.start, str(reason)))
     moves = _read(ctx, "moves.json")
     rows = [
@@ -586,7 +608,7 @@ def _markers(ctx: Ctx, edl: dict, master: dict | None, tl: Layered, off: int) ->
         if reason := row.get("reason"):
             frame = row.get("f0", row.get("f", row.get("at_frame")))
             if frame is None and "piece" in row:
-                frame = next((c.start - off for c in tracks[0].clips if c.meta.get("piece") == row["piece"]), None)
+                frame = starts.get(row["piece"])
             if frame is None:
                 frame = round(float(row.get("out0", row.get("t", row.get("t0", 0))) or 0) * fps)
             marks.append(Marker(off + frame, str(reason)))
@@ -663,18 +685,26 @@ def _picture(
     fit = max if plan.get("fit") == "crop" else min
     joins = {off + f: n for f, n in load_dissolves(ctx).items()}
     joins.update({e["frame"]: e["transition_frames"] // 2 for e in master.get("insert_edges", []) if not e.get("hard")})
-    pieces = [c for c in cut if "piece" in c.meta]
+    end = off + round(edl["runtime"] * fps)
+    fade_in = round(min(edl.get("fade_in_s", 0), edl["runtime"] / 2) * fps)
+    fade_out = round(min(edl.get("fade_out_s", 0), edl["runtime"] / 2) * fps)
+    if master.get("bumper_transition_s") and cut:
+        if cut[0].meta.get("intro") == "start":
+            fade_in = 0
+        if cut[-1].meta.get("outro"):
+            fade_out = 0
     for i, c in enumerate(cut):
         if i and c.start == cut[i - 1].end:
             c.dissolve = min(joins.get(c.start, 0), c.frames, cut[i - 1].frames)
         if "piece" in c.meta:
             c.fit = fit(W / sw, H / sh)
             c.extent = (sw * c.fit / W, sh * c.fit / H)
-    if pieces:
-        if not (master.get("bumper_transition_s") and cut[0].meta.get("intro") == "start"):
-            pieces[0].fade_in = min(pieces[0].frames, round(edl.get("fade_in_s", 0) * fps))
-        if not (master.get("bumper_transition_s") and cut[-1].meta.get("outro")):
-            pieces[-1].fade_out = min(pieces[-1].frames, round(edl.get("fade_out_s", 0) * fps))
+            if c.start < off + fade_in:
+                c.fade_in = fade_in
+            if c.end > end - fade_out:
+                c.fade_out = fade_out
+            if c.fade_in or c.fade_out:
+                c.fade_span = (off, end)
     tracks = [Track("V1 cut", "video", cut)]
     pip = plan.get("pip")
     if pip and ing.get("cam"):
@@ -950,7 +980,13 @@ def otio_json(tl: Layered, urls: dict[str, str] | None = None) -> str:
             if c.fit != 1:
                 r["fit_scale"] = c.fit
             if c.fade_in or c.fade_out:
-                r |= {"fade_in_frames": c.fade_in, "fade_out_frames": c.fade_out}
+                fade_in, fade_out = c.fade_in, c.fade_out
+                if c.fade_span:
+                    head, tail = c.fade_span
+                    fade_in = min(c.frames, max(0, head + fade_in - c.start))
+                    fade_out = min(c.frames, max(0, c.end - (tail - fade_out)))
+                    r["opacity_keyframes"] = [{"frame": f, "opacity": v} for f, v in _levels(c, False)]
+                r |= {"fade_in_frames": fade_in, "fade_out_frames": fade_out}
             if c.gain_db:
                 r["gain_db"] = round(c.gain_db, 2)
             if c.keyframes:
@@ -1068,9 +1104,11 @@ def _levels(c: Clip, audio: bool) -> list[tuple[int, float]]:
     """Combine gain and fades once. Sample the equal-power crossfade and eased opacity ramps."""
     volume = dict(c.volume)
     frames = set(volume)
-    for start, length in ((0, c.fade_in), (c.frames - c.fade_out, c.fade_out)):
+    head, tail = c.fade_span or (c.start, c.end)
+    head, tail = head - c.start, tail - c.start
+    for start, length in ((head, c.fade_in), (tail - c.fade_out, c.fade_out)):
         if length:
-            frames.update(range(start, start + length + 1))
+            frames.update(range(max(0, start), min(c.frames, start + length) + 1))
     result = []
     db = c.gain_db
     for f in sorted(frames):
@@ -1078,7 +1116,7 @@ def _levels(c: Clip, audio: bool) -> list[tuple[int, float]]:
             continue
         db = volume.get(f, db)
         gain = 10 ** (db / 20) if audio else 1
-        for at, length, curve in ((f, c.fade_in, "head_fade"), (c.frames - f, c.fade_out, "tail_fade")):
+        for at, length, curve in ((f - head, c.fade_in, "head_fade"), (tail - f, c.fade_out, "tail_fade")):
             if length and at < length:
                 x = at / length
                 if audio:

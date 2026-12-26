@@ -1,1 +1,1 @@
-Editor exports hold the last frame when delayed video runs out, fit intros and outros, mark word cuts and warn when the watermark stays in the finished video. Titles now follow the XML format for Final Cut and Resolve.
+Editor exports hold the last frame when delayed video runs out and keep the fade and the shot’s reason marker. Rushes marks words you remove at either end and avoids duplicate markers for words it also cuts. It fits intros and outros and warns when the watermark stays in the finished video. Titles now follow the XML format for Final Cut and Resolve.
