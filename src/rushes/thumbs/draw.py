@@ -487,13 +487,17 @@ class Canvas:
             cover = (amount * mask)[..., None]
             return (self.rgb if what is None else what) * (1 - cover) + to * cover
 
-        def reads(picture: np.ndarray, colour: tuple[int, int, int], worst: float) -> float:
-            part = cv2.resize(picture[area], (24, 24), interpolation=cv2.INTER_AREA).reshape(-1, 3)
+        here, share = self.rgb[area], mask[area][..., None]
+
+        def reads(to: np.ndarray, amount: float, colour: tuple[int, int, int], worst: float) -> float:
+            """The contrast of the words when the picture is turned so far; only the part behind them is worked out."""
+            cover = amount * share
+            part = cv2.resize(here * (1 - cover) + to * cover, (24, 24), interpolation=cv2.INTER_AREA).reshape(-1, 3)
             at = np.argsort(_luma(part))[round(worst * (len(part) - 1))]
             return contrast_ratio(colour, tuple(int(v) for v in part[at] * 255))  # type: ignore[arg-type]
 
         def need(to: np.ndarray, colour: tuple[int, int, int], worst: float) -> float:
-            return next((a for a in np.arange(0.0, 0.96, 0.06) if reads(turned(to, a), colour, worst) >= READS_WELL), 0.95)
+            return next((a for a in np.arange(0.0, 0.96, 0.06) if reads(to, a, colour, worst) >= READS_WELL), 0.95)
 
         for_white, for_ink = need(dark, WHITE, 0.96), need(light, ink, 0.04)
         plain = float(_luma(self.rgb[area]).std()) < 0.15
