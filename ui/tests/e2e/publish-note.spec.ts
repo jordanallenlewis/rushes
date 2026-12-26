@@ -44,7 +44,7 @@ test('the Run and Outputs pages say what is not of the finished video, and one b
 });
 
 test('Outputs says that changes wait, also those made while the page is open', async ({ page }) => {
-  const why = 'your last changes wait for the next run, so this video goes up without them';
+  const why = 'your last changes wait for the next run, so this video does not have them yet';
   let waits = false;
   let asked: Record<string, unknown> | null = null;
   await page.route(/\/api\/takes\/sample-take\/status/, async (route) => {
@@ -62,7 +62,7 @@ test('Outputs says that changes wait, also those made while the page is open', a
   await expect(page.locator('.phases button').first()).toBeVisible();
   waits = true;
   await page.evaluate((hash) => { location.hash = hash; }, `${RUN}/outputs`);
-  await expect(note).toContainText('Your last changes wait for the next run, so this video goes up without them.');
+  await expect(note).toContainText('Your last changes wait for the next run, so this video does not have them yet.');
   await shot(page, 'waits');
   await note.getByRole('button', { name: 'Update the video' }).click();
   await expect.poll(() => asked).not.toBeNull();

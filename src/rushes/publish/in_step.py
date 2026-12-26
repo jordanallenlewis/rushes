@@ -53,8 +53,8 @@ AGAIN = "were made again after the finished video"
 UNKNOWN = "were made by an older Rushes, which did not note the edit they belong to"
 UNFINISHED = "are not finished"
 WISH = "were made before your last change to them"
-WAITS = "your last changes wait for the next run, so this video goes up without them"
-PERHAPS = "parts of the edit were made again after this video, so it may go up without your last changes"
+WAITS = "your last changes wait for the next run, so this video does not have them yet"
+PERHAPS = "parts of the edit were made again after this video, so it may not have your last changes"
 SAME_S = 0.25  # the length of the file and the length of the edit differ by less than this
 DAMAGED = (AttributeError, LookupError, TypeError, ValueError, RecursionError)  # by records that somebody changed
 
