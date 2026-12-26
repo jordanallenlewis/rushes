@@ -287,7 +287,8 @@ graphics, people behind large words, pictures in drawn scenes, sound effects, vo
 B-roll, the video export, thumbnails and their cut-out. The simple audio chain also reports loudness. A kind of engine
 without a row has its reason in `rushes.toolreport`, and a test fails for a new one with neither. Tool versions come from the records saved during processing. The master must carry the voice
 mix directly or through the effects mix. Blurred shots must match the master’s processed pieces or a visible
-full-frame camera overlay.
+full-frame camera overlay. The speaker's cut-out counts if it reaches the finished video through a camera card,
+background blur or at least one frame of a [large words scene](spoken-type.md). Planning to use it is not enough.
 
 Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
 

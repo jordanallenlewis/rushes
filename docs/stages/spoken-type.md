@@ -32,6 +32,9 @@ from it, the captions leave out the lines it shows (the SRT and VTT files stay c
 measures the finished picture: 4.5:1 behind every word on every frame, no word on a face, a hand or on text in the
 footage, readable on a phone.
 
+Each scene records how many frames used the speaker's cut-out in `cut_out_frames`. The `cut_out` flag means
+every frame used it. A frame still counts during a fade until the B-roll fully covers the speaker.
+
 It is left out of Shorts, and stays away from cards, drawn scenes, full camera beats and screen
 recordings: a drawn scene fills the frame, so the captions say what is said meanwhile.
 

@@ -15,6 +15,7 @@ Invariants:
 - A word shows within two frames of being said. Test: tests/test_spokentype_stage.py::test_words_come_on_time
 - The shade keeps its depth over a cut inside one picture. Test: tests/test_spokentype_stage.py::test_the_shade_keeps_its_depth_where_the_picture_goes_on
 - The shade has no hole round text in the footage. Test: tests/test_spokentype_stage.py::test_the_shade_runs_evenly_over_text_in_the_footage
+- Count the frames drawn with the cut-out. Test: tests/test_spokentype_stage.py::test_cut_out_frames_exclude_only_opaque_broll
 - A sentence without a clear place stays with the captions. Test: tests/test_spokentype_stage.py::test_no_room_leaves_the_captions
 """
 
@@ -1114,7 +1115,7 @@ def spokentype(ctx: Ctx) -> None:
             under.lit[r["id"]] = maps.lit(r["f0"] - sc.f0, r["f1"] - sc.f0)
         shade, low = shade_for(sc, rows, maps, cfg, size, ink, under)
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
-        draw_scene(ctx, total, clip, sc, rows, cfg, size, fps, ink, shade, under, (done, frames_all))
+        cut_out_frames = draw_scene(ctx, total, clip, sc, rows, cfg, size, fps, ink, shade, under, (done, frames_all))
         done += sc.f1 - sc.f0
         boxes = np.array([r["box"] for r in rows])
         x0, y0 = boxes[:, 0].min(), boxes[:, 1].min()
@@ -1128,7 +1129,7 @@ def spokentype(ctx: Ctx) -> None:
             {
                 "id": f"spoken-type-{n:02d}", "f0": sc.f0, "f1": sc.f1, "lead": sc.lead, "tail": sc.tail,
                 "clip": f"work/{DIR}/{clip.name}", "dark": round(shade.side, 4), "contrast": round(low, 2),
-                "cut_out": all(maps.cut),
+                "cut_out": cut_out_frames == sc.f1 - sc.f0, "cut_out_frames": cut_out_frames,
                 "shots": [
                     {"f0": max(s.f0, sc.f0), "f1": min(s.f1, sc.f1), "side": {-1: "left", 1: "right"}.get(s.side, "none"),
                      "view": [round(v, 6) for v in (s.view.x, s.view.y, s.view.s)],
@@ -1530,8 +1531,8 @@ def shade_for(
 def draw_scene(
     ctx: Ctx, total: int, clip: Path, sc: Scene, rows: list[dict], cfg: dict, size: tuple[int, int], fps: float, ink: Any, amount: Shade,
     under: Under, progress: tuple[int, int],
-) -> None:  # fmt: skip
-    """The scene's transparent clip: exactly its frames, lossless."""
+) -> int:  # fmt: skip
+    """Draw the scene's lossless clip and return how many frames used the speaker's cut-out."""
     Wd, H = size
     sprites = []
     for r in rows:
@@ -1550,7 +1551,7 @@ def draw_scene(
         u = P.glide(f, sc.f0, sc.f1, sc.lead, sc.tail)
         view = P.between(P.WHOLE, s.view, u)
         hold = None
-        if alpha is not None and under.covered(f) < 1:
+        if alpha is not None:
             m = under.warp(alpha, f, view, size, soft=False)
             hold = D.smooth((m - 0.22) / 0.74) * (1 - under.covered(f))  # a hair inside the edge: no bright rim
         a = darkness(sc, f, rows, size, under, hold is not None, memo, amount) * u
@@ -1572,6 +1573,7 @@ def draw_scene(
     cmd += ["-pix_fmt", "bgra", str(tmp)]
     proc = Pipe(cmd, stdin=True)
     n = sc.f1 - sc.f0
+    cut_out_frames = 0
     try:
         with ThreadPoolExecutor(3) as pool:
             alphas = under.alphas(sc.f0, sc.f1)
@@ -1581,7 +1583,13 @@ def draw_scene(
                 for soft in (False, True):
                     darkness(sc, f, rows, size, under, soft, memo, amount)
             for k in range(n):
-                waiting.append(pool.submit(one, sc.f0 + k, next(alphas, None)))
+                f = sc.f0 + k
+                alpha = next(alphas, None)
+                if alpha is not None and under.covered(f) < 1:
+                    cut_out_frames += 1
+                else:
+                    alpha = None
+                waiting.append(pool.submit(one, f, alpha))
                 if len(waiting) >= 4:
                     proc.stdin.write(waiting.popleft().result())  # type: ignore[union-attr]
                 if k % 15 == 0:
@@ -1599,3 +1607,4 @@ def draw_scene(
             f"spokentype: {clip.name} could not be written: {err[-300:]}", detail="The large words could not be drawn."
         )
     put_in_place(tmp, clip)
+    return cut_out_frames

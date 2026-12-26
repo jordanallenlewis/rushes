@@ -28,7 +28,7 @@ ONE = [[0.43, 0.2, 0.14, 0.32]]
 def run(ctx_factory, monkeypatch):
     """The stage on a grey 4 s take with the given faces: (ctx, work/type.json)."""
 
-    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, vf="null", **keys):  # noqa: ANN001
+    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, vf="null", sentence=SENTENCE, **keys):  # noqa: ANN001
         ctx = ctx_factory(
             **{
                 "render.width": size[0],
@@ -59,7 +59,7 @@ def run(ctx_factory, monkeypatch):
         ends = [0.0, *cuts, 4.0]
         pieces = [{"rush": "main", "src0": a, "src1": b, "sids": []} for a, b in zip(ends, ends[1:])]
         timeline(pieces, FPS)
-        text = SENTENCE.split()
+        text = sentence.split()
         words = [
             {"i": i, "w": w, "t0": 0.5 + 0.22 * i, "t1": 0.7 + 0.22 * i, "asr_t0": 0.5 + 0.22 * i, "asr_t1": 0.7 + 0.22 * i}
             for i, w in enumerate(text)
@@ -91,7 +91,7 @@ def run(ctx_factory, monkeypatch):
             "edl": edl,
             "ingest": ingest,
             "words": words,
-            "sentences": [{"id": 0, "w0": 0, "w1": len(text) - 1, "t0": 0.5, "t1": end, "text": SENTENCE}],
+            "sentences": [{"id": 0, "w0": 0, "w1": len(text) - 1, "t0": 0.5, "t1": end, "text": sentence}],
             "analysis": {"fps": 5.0, "width": 640, "rushes": {"main": track}},
             "picture": {"layout": "single", "fit": "crop", "width": size[0], "height": size[1]},
         }.items():
@@ -314,6 +314,26 @@ def test_upright_the_border_of_the_picture_never_shows(run):
     assert a[: int(-y * k * 640) + 2].min() >= 253
 
 
+@pytest.mark.parametrize("fade, hidden", [(0, 18), (0.1, 11)])
+def test_cut_out_frames_exclude_only_opaque_broll(run, monkeypatch, fade, hidden):
+    def person(_self, f0, f1):
+        mask = np.zeros((360, 640), np.float32)
+        mask[:, 280:360] = 1
+        yield from (mask for _ in range(f0, f1))
+
+    def insert(ctx):
+        return [{"clip": str(ctx.take / "cam.mp4"), "f0": 24, "f1": 42, "fade": fade}]
+
+    monkeypatch.setattr(st.Under, "alphas", person)
+    monkeypatch.setattr(st, "_broll", insert)
+    monkeypatch.setattr(st, "_faces_in", lambda *_: [])
+    _, doc = run(cuts=(3.0,), sentence="The new telescope sees ten times further than before.")
+    (scene,) = doc["scenes"]
+    assert scene["f1"] - scene["f0"] == 90
+    assert scene["cut_out_frames"] == 90 - hidden
+    assert not scene["cut_out"]
+
+
 def test_a_hand_that_leaves_the_picture_goes_into_the_dark(run, monkeypatch):
     """The recording ends beside the words: an arm reaching out of it is not cut off upright."""
 
@@ -324,7 +344,9 @@ def test_a_hand_that_leaves_the_picture_goes_into_the_dark(run, monkeypatch):
 
     monkeypatch.setattr(st.Under, "alphas", person)
     ctx, doc = run(faces=[[0.42, 0.15, 0.14, 0.3]])
-    shot = doc["scenes"][0]["shots"][0]
+    scene = doc["scenes"][0]
+    assert scene["cut_out"] and scene["cut_out_frames"] == scene["f1"] - scene["f0"]
+    shot = scene["shots"][0]
     x, y, k = shot["view"]
     past = -x if x < 0 else x + 1 / k - 1
     assert past > 0.01  # the speaker was moved aside, so the frame reaches past the picture
@@ -353,6 +375,7 @@ def test_without_a_cut_out_words_keep_off_an_arm_that_is_held_still(run, monkeyp
 
     monkeypatch.setattr(st, "quick_people", seen)
     _, doc = run()
+    assert doc["scenes"][0]["cut_out_frames"] == 0
     arm = (x, y, w, 0.6 * h)
     assert doc["groups"] and not any(crosses(g["box"], arm) for g in doc["groups"])
 

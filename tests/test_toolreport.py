@@ -654,10 +654,11 @@ def test_generator_version_is_not_the_model(tmp_path):
 
 
 @pytest.mark.parametrize("other", ["bokeh", "spokentype"])
-def test_discarded_camera_matte_needs_another_use(tmp_path, other):
+@pytest.mark.parametrize("overlays", [[], [{"id": "cam", "style": "cutout"}]])
+def test_discarded_camera_matte_needs_another_use(tmp_path, other, overlays):
     piece = {"frames": 8, "consumers": ["camoverlay", other]}
     _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
-    _put(tmp_path, "work/camoverlay.json", {"overlays": []})
+    _put(tmp_path, "work/camoverlay.json", {"overlays": overlays})
     _put(tmp_path, "out/master.json", {"overlay_ids": []})
 
     def speaker():
@@ -673,6 +674,42 @@ def test_discarded_camera_matte_needs_another_use(tmp_path, other):
         assert speaker()["used"] is None
         _put(tmp_path, "out/master.json", {"overlay_ids": ["words"]})
     assert speaker()["status"] == "best"
+
+
+@pytest.mark.parametrize("camera", [False, True])
+@pytest.mark.parametrize(
+    "scenes, shown, used",
+    [
+        ([{"id": "words", "cut_out": False, "cut_out_frames": 72}], ["words"], True),
+        ([{"id": "words", "cut_out_frames": 1}], ["words"], True),
+        ([{"id": "words", "cut_out": True}], ["words"], True),
+        ([{"id": "words", "cut_out": False}], ["words"], False),
+        ([], [], False),
+        ([{"id": "words", "cut_out_frames": 0}], ["words"], False),
+        ([{"id": "words", "cut_out_frames": 72}], [], False),
+        ([{"id": "a", "cut_out_frames": 72}, {"id": "b", "cut_out_frames": 0}], ["b"], False),
+        ([{"id": "a", "cut_out_frames": 0}, {"id": "b", "cut_out_frames": 1}], ["b"], True),
+        ([{"id": "words", "cut_out_frames": "0"}], ["words"], False),
+    ],
+)
+def test_speaker_cut_out_needs_a_frame_in_a_shown_scene(ctx_factory, camera, scenes, shown, used):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"matte.enabled": True, "bokeh.enabled": False, "graphics.type": {"where": "all"}})
+    ctx._shared["tool_ready"] = ALL
+    consumers = ["spokentype", "camoverlay"] if camera else ["spokentype"]
+    piece = {"frames": 90, "consumers": consumers}
+    _put(ctx.outdir, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
+    _put(ctx.outdir, "work/camoverlay.json", {"overlays": []})
+    _put(ctx.outdir, "work/type.json", {"scenes": scenes})
+    _put(ctx.outdir, "out/master.json", {"overlay_ids": shown})
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    row = next(row for row in r.info["tools"] if row["job"] == "speaker cut-out")
+    assert r.gates["first_choice"] is used
+    assert row["used"] == ("matte/birefnet" if used else None)
+    if not used:
+        assert row["why"] and row["fix"]
 
 
 def test_blurred_camera_needs_the_matching_layout_overlay(tmp_path):

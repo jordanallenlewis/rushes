@@ -492,6 +492,22 @@ def test_matte_with_no_alpha_consumer_selects_no_engine(ctx_factory, tmp_path, f
     assert "engines" not in ctx.state["stages"].get("matte", {})
 
 
+@ffmpeg_only
+def test_matte_records_the_cut_out_for_large_words(ctx_factory, tmp_path, fake_matte, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.stages import spokentype
+
+    fake_matte()
+    main = _ramp_clip(tmp_path / "take.mp4")
+    settings = {"bokeh.enabled": False, "graphics.type": {"where": "all"}}
+    ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.2, 0.8)], **settings)
+    monkeypatch.setattr(spokentype, "chosen", lambda _: [SimpleNamespace(f0=0, f1=18)])
+    assert run_stage(ctx, load_stages()["matte"])
+    doc = read_artifact(ctx.w("matte.json"), "matte")
+    assert doc["pieces"]["0000"]["consumers"] == ["spokentype"]
+
+
 def test_birefnet_never_uses_rembg_default_model():
     from rushes.engines import EngineCtx, EngineError
     from rushes.engines.matte_birefnet import birefnet

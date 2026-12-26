@@ -566,6 +566,13 @@ def _faces(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     }
 
 
+def _scene_used_cut_out(scene: dict) -> bool:
+    if "cut_out_frames" not in scene:
+        return scene.get("cut_out") is True
+    frames = scene["cut_out_frames"]
+    return type(frames) is int and frames > 0
+
+
 def _speaker(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best = "speaker cut-out", "BiRefNet cut-out"
     if not cfg("matte.enabled", False):
@@ -577,23 +584,21 @@ def _speaker(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         why = doc.get("reason") or next((p["skipped"] for p in pieces if p.get("skipped")), "no part of the video needed one")
         return _row(job, best, None, "idle", str(why))
     camera = _load(outdir, "work/camoverlay.json")
-    shown = _load(outdir, "out/master.json").get("overlay_ids")
-    cut = [o.get("id") for o in camera.get("overlays") or [] if o.get("style") == "cutout"]
+    shown = _load(outdir, "out/master.json").get("overlay_ids") or []
+    cut = {o.get("id") for o in camera.get("overlays") or [] if o.get("style") == "cutout"}
+    camera_used = bool(cut) and cut <= set(shown)
     bokeh = _load(outdir, "work/bokeh.json")
     blurred = cfg("bokeh.enabled", False) and any(
         p.get("frames") and not p.get("skipped") for p in (bokeh.get("pieces") or {}).values()
     )
     consumers = {name for p in made for name in p.get("consumers") or []}
-    missing = shown is not None and not set(cut) <= set(shown)
-    if not cut and "camoverlay" in consumers and not ("bokeh" in consumers and blurred):
-        missing = "spokentype" not in consumers or not any(
-            scene.get("cut_out") and scene.get("id") in (shown or [])
-            for scene in _load(outdir, "work/type.json").get("scenes") or []
-        )
-    if missing:
-        return _row(job, best, None, "fallback", "the cut-out camera did not reach the master", "re-run camoverlay and render")
-    if blurred and not cut and not _blur_delivered(outdir, bokeh):
-        return _row(job, best, None, "fallback", "nothing cut out reached the master", "re-run bokeh and render")
+    words = "spokentype" in consumers and any(
+        scene.get("id") in shown and _scene_used_cut_out(scene) for scene in _load(outdir, "work/type.json").get("scenes") or []
+    )
+    if not (camera_used or words or (blurred and _blur_delivered(outdir, bokeh))):
+        why = "The records do not show that the speaker's cut-out reached the finished video."
+        step = "spokentype" if "spokentype" in consumers else "bokeh" if blurred or "bokeh" in consumers else "camoverlay"
+        return _row(job, best, None, "fallback", why, f"re-run {step} and render")
     engine = doc.get("engine")
     good = engine == "matte/birefnet"
     return _row(job, best, engine, "best" if good else "fallback", "" if good else "BiRefNet did not make the cut-out") | {

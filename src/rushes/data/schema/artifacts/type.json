@@ -158,6 +158,11 @@
             "type": "boolean",
             "description": "The shade follows the speaker's cut-out on every frame."
           },
+          "cut_out_frames": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of frames in this scene where the shade follows the speaker's cut-out."
+          },
           "shots": {
             "type": "array",
             "minItems": 1,
