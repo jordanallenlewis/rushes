@@ -534,6 +534,23 @@ def _clock(name: str, at: Sequence[float]) -> bool:
     return bool(_CLOCKS.search(_spaced(name))) and all(v == int(v) and 0 <= v <= 2400 and v % 100 < 60 for v in at)
 
 
+_PERIOD = re.compile(r"time(?: ?period)?", re.IGNORECASE)  # what statistics offices call the column of the years
+
+
+def _years(name: str, at: Sequence[float]) -> bool:
+    """Whether the numbers of a column are years, by its name: in a year's own, and in one called TIME or TIME_PERIOD. A small
+    "time" can hold the hours of a clock: full and half ones that go over more than one hour (2000, 2100, 1930) are no years."""
+    called = _spaced(name)
+    if not all(v == int(v) and 1000 <= v <= 2500 for v in at):
+        return False
+    if _YEARS_CALLED.search(called):
+        return True
+    if not _PERIOD.fullmatch(called) or max(at) >= 2200:
+        return False
+    hours = called.lower() == "time" and called != "TIME" and all(v % 100 in (0, 15, 30, 45) for v in at)
+    return not hours or len({v // 100 for v in at}) == 1
+
+
 def comes_again(name: str) -> bool:
     """Whether the year beside each row would settle the order of a column."""
     return _comes_again(name)
@@ -542,7 +559,10 @@ def comes_again(name: str) -> bool:
 def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
     """Where rows do not stand in the order of their numbers, and it is not sure which came first: 52, then 1. In a column of
     weeks, months, days or hours that is so wherever they fall. In any other one, when they look like one run that was cut in
-    two: they rise (or fall) all the time, but for one place, and go on beyond where they began. Years are sure."""
+    two: they rise (or fall) all the time, but for one place, and go on beyond where they began, and there are two rows and more
+    on either side of it: a single one is only out of its place. Years are sure."""
+    if _years(name, at):
+        return None
     steps = [b - a for a, b in zip(at, at[1:])]
     falls, rises = ([k for k, d in enumerate(steps) if d * way > 0] for way in (-1, 1))
     if not falls:
@@ -555,9 +575,7 @@ def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
     elif named and (max(at) <= 366 or _clock(name, at)):
         if not rises and (len(steps) > 1 or steps[0] == -1):
             return None  # from new to old
-    elif not (len(falls) == 1 and rises and max(at[back + 1 :]) < at[0]):
-        return None
-    if _YEARS_CALLED.search(_spaced(name)) and all(v == int(v) and 1000 <= v <= 2500 for v in at):
+    elif not (len(falls) == 1 and 0 < back < len(steps) - 1 and max(at[back + 1 :]) < at[0]):
         return None
     return at[back], at[back + 1]
 

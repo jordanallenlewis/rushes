@@ -748,3 +748,22 @@ def test_words_draw_long_and_not_short():
     t = T.parse("a.csv", b"city,latitude,temp\nRome,41,16\nOslo,59,6\n")
     assert wish.read("show this as bars, source NASA", t).doc["y"] == ["temp"]
     assert wish.read("the latitude as bars, source NASA", t).doc["y"] == ["latitude"]
+
+
+@pytest.mark.parametrize("lat, lon", [("lat", "lon"), ("Lat", "Long"), ("lat.", "lng")])
+def test_by_latitude_is_understood_when_the_column_is_called_lat(lat, lon):
+    t = T.parse("a.csv", f"city,{lat},{lon},temp\nRome,41,12,16\nOslo,59,10,6\nCairo,30,31,22\n".encode())
+    for text, x in (("temp by latitude", lat), ("bars of temp by the latitude", lat), ("temp by longitude as bars", lon)):
+        doc = wish.read(f"{text}, source NASA", t).doc
+        assert (doc["x"], doc["y"]) == (x, ["temp"]), text
+    t = T.parse("a.csv", f"{lat},temp\n41,16\n59,6\n30,22\n".encode())
+    assert wish.read("temp by latitude as bars, source NASA", t).doc["x"] == lat
+
+
+def test_by_latitude_names_no_column_that_is_none():
+    for raw in ("city,lat (ms),temp\nRome,41,16\nOslo,59,6\n", "city,lat,temp\nRome,4100,16\nOslo,5900,6\n"):
+        with pytest.raises(ValueError, match="latitude"):
+            wish.read("temp by latitude as bars, source NASA", T.parse("a.csv", raw.encode()))
+    two = b"city,start_lat,start_lon,end_lat,end_lon,temp\nRome,41,12,42,13,16\nOslo,59,10,58,11,6\n"
+    with pytest.raises(ValueError, match="start_lat or end_lat"):
+        wish.read("temp by latitude as bars, source NASA", T.parse("a.csv", two))

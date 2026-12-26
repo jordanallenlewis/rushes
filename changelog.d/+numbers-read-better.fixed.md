@@ -1,0 +1,1 @@
+In a table for a picture of numbers, years in a column called `TIME` or `TIME_PERIOD` are years, a single row out of its place no longer asks which came first, "by latitude" finds a column called `lat`, and a title that says how a column's name begins chooses it

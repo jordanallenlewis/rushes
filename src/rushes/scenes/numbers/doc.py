@@ -179,7 +179,15 @@ def _on_globe(table: Table, c: str, way: str) -> bool:
     return all(v is None or abs(v) <= most for v in col.values)
 
 
-def _default(doc: dict, table: Table, skip: Iterable[str]) -> tuple[str, list[str]]:
+def lies_on(table: Table, c: str, way: str) -> bool:
+    """Whether a column that is called after a place holds a latitude (or a longitude: ``way``)."""
+    return axis(c)[0] == way and _on_globe(table, c, way)
+
+
+_ORDERS = ("year", "date", "time", "month", "day")  # a column that is called so orders the rows
+
+
+def _default(doc: dict, table: Table, skip: Iterable[str], orders: Sequence[str] = _ORDERS) -> tuple[str, list[str]]:
     """The columns of a document, and the first that fit where it names none; one of ``skip`` never does by itself."""
     kinds = {c: table.kind(c) for c in table.columns}
     first, texts = table.columns[0], [c for c, k in kinds.items() if k == "text"]
@@ -187,7 +195,7 @@ def _default(doc: dict, table: Table, skip: Iterable[str]) -> tuple[str, list[st
     if ranks and kinds[first] == "number" and texts and "x" not in doc and doc["kind"] not in PLACES:
         doc = {**doc, "x": texts[0]}  # who is on a rank is what a bar is called
     x = doc.get("x") or next(
-        (c for c in table.columns if c.strip().lower() in ("year", "date", "time", "month", "day")),
+        (c for c in table.columns if " ".join(c.lower().replace("_", " ").split()) in orders),
         next((c for c, k in kinds.items() if k == "date"), next(iter(texts), first) if first in skip else first),
     )
     if doc["kind"] in PLACES:
@@ -199,7 +207,10 @@ def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
     """The columns that order the rows and that are drawn. `unsure` says when somebody has to name them."""
     if "sha256" in doc:  # a picture that was kept draws what it drew
         return _kept(doc, table) or _drew(doc, table)[0]
-    return _default(doc, table, places_of(table)[0])
+    x, y = _default(doc, table, places_of(table)[0], (*_ORDERS, "time period"))
+    if "y" not in doc and y and doc["kind"] not in PLACES and y[0] not in (begun := _begun(doc, table, x)) and len(begun) == 1:
+        y = list(begun)
+    return x, y
 
 
 def _drew(doc: dict, table: Table) -> tuple[tuple[str, list[str]], tuple[str, list[str]]]:
@@ -268,6 +279,30 @@ def _named(doc: dict, table: Table, x: str) -> set[str]:
     return out
 
 
+_COUNTS = set(  # a name that begins with one of these does not say yet what it is of
+    "a an the of in number numbers count total totals sum share rate ratio percent percentage average mean median value values amount level change "
+    "max min maximum minimum highest lowest new all no per".split()
+)
+
+
+def _begun(doc: dict, table: Table, x: str) -> dict[str, str]:
+    """The columns whose names begin with what the title says, when it names none in full: "Deaths are falling" for "deaths per
+    1000 people". Column -> the words the title has of it; the longest beginning counts."""
+    if _named(doc, table, x):
+        return {}
+    title, out, most = _words_of(str(doc.get("title", ""))), {}, 0
+    for c in table.columns:
+        if c == x or table.kind(c) != "number" or any(c in cs for cs in places_of(table)):
+            continue
+        words = _words_of(_BRACKETS.sub("", c)).split()
+        for k in range(len(words) - 1, 0, -1):
+            said = " ".join(words[:k])
+            if any(len(w) > 1 and w.lower() not in _COUNTS for w in words[:k]) and _said_at(said, title, True):
+                out[c], most = said, max(most, k)
+                break
+    return {c: said for c, said in out.items() if len(said.split()) == most}
+
+
 _BRACKETS = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$")
 _NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")  # Chinese and Japanese put none between words
 
@@ -327,7 +362,12 @@ def unsure(doc: dict, table: Table) -> str:
         return _other(table, named, y[0])
     if alike := [c for c in table.columns if c in named and c != y[0] and _BRACKETS.sub("", c) == _BRACKETS.sub("", y[0])]:
         return f"the title can name {' or '.join(repr(c) for c in (y[0], *alike))}. Name the column to draw as y"
-    if doc["kind"] == "lines" and len(named) > 1:
+    begun = _begun(doc, table, x)
+    if alike := [c for c in begun if c != y[0] and (y[0] not in begun or begun[c].lower() == begun[y[0]].lower())]:
+        return (
+            f"the title can name {' or '.join(repr(c) for c in begun if c == y[0] or c in alike)}. Name the column to draw as y"
+        )
+    if doc["kind"] == "lines" and len(named := named or set(begun)) > 1:
         return f"the title names {listed([repr(c) for c in table.columns if c in named])}. Name the lines to draw as y"
     others = [c for c in table.columns if table.kind(c) == "number" and c not in (x, y[0]) and c not in places_of(table)[0]]
     if y[0] in places_of(table)[1] and others and not named:

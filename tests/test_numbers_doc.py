@@ -457,12 +457,12 @@ def numbers_of(raw, **doc):
         ("week", "1 2 50 51", ""), ("week", "5 4 3 2", ""), ("month", "2 1", ""), ("hour", "0 6 12 18", ""), ("day", "9 8 6 1", ""),
         ("time", "20 23 2 5", "23, then 2"), ("Period", "50 52 1 2", "52, then 1"), ("Qtr", "3 4 1 2", "4, then 1"), ("mo", "9 11 2 4", "11, then 2"), ("DOY", "350 360 5 20", "360, then 5"),
         ("Kalendermonat", "9 11 2 4", "11, then 2"), ("day of the year", "350 360 5 20", "360, then 5"), ("ISO week no", "50 52 2 4", "52, then 2"),
-        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", "40, then 2"), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", "40, then 2"), ("day", "1 2 3 4", ""), ("date", "2001 2010 2005", ""), ("time", "2001 2010 2005", "2010, then 2005"), ("hours per year", "1200 1300 1000 1100", "1300, then 1000"), ("day", "1000 2000 500 700", "2000, then 500"),
+        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", "40, then 2"), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", "40, then 2"), ("day", "1 2 3 4", ""), ("date", "2001 2010 2005", ""), ("time", "2001 2010 2005", ""), ("hours per year", "1200 1300 1000 1100", "1300, then 1000"), ("day", "1000 2000 500 700", "2000, then 500"),
         ("time", "2200 2300 0 100", "2300, then 0"), ("hour", "2200 2300 0 100", "2300, then 0"), ("time", "2300 100", "2300, then 100"), ("time", "2330 2345 0 15 30", "2345, then 0"),
         ("clock", "2200 2300 100 200", "2300, then 100"), ("time", "2300 2400 100", "2400, then 100"), ("hour", "2100 0 2300 100 2200", "2300, then 100"), ("hhmmss", "220000 230000 0 10000", "230000, then 0"),
         ("time", "22.5 23.5 0.5 1.5", "23.5, then 0.5"), ("time", "0 600 1200 2359", ""), ("hour", "2200 1200 600 0", ""),
         ("Week starting", "51 52 2 3", "52, then 2"), ("weekofyear", "50 51 52 2 3", "52, then 2"), ("Month of sale", "10 12 2 3", "12, then 2"), ("Month of sale", "10 2 12 3", "12, then 3"),
-        ("hour", "18 12 19 13", "18, then 12"), ("hour", "22 0 23 1", "22, then 0"), ("step", "4 3 9 8", "3, then 9"), ("step", "3 1 2", "3, then 1"),
+        ("hour", "18 12 19 13", "18, then 12"), ("hour", "22 0 23 1", "22, then 0"), ("step", "4 3 9 8", "3, then 9"), ("step", "3 1 2", ""),
         ("step", "1 2 3 9", ""), ("step", "9 5 3 1", ""), ("step", "5 1 7 2", ""), ("step", "2 1", ""), ("year", "98 99 0 1", "99, then 0"),
     ],
 )  # fmt: skip
@@ -800,3 +800,62 @@ def test_a_name_without_a_value_is_not_left_out_without_a_word(last):
     assert "Line 5 of a.csv" in numbers_of("country,v\nPeru,3\nChad,4\nMali,6\nKenya,\n", kind="lines")[0]
     assert numbers_of("country,v\nPeru,3\nChad,\nMali,6\nKenya,5\n", kind="lines")[0] == ""  # an open line under its name
     assert numbers_of("year,v\n2001,1\n2002,\n2003,3\n")[0] == ""
+
+
+@pytest.mark.parametrize(
+    "columns, title, drawn",
+    [
+        ("births,deaths per 1000 people", "Deaths are falling", "deaths per 1000 people"), ("births,GDP_per_capita", "GDP since 2001", "GDP_per_capita"),
+        ("rain,windSpeed (km/h)", "The wind in Bergen", "windSpeed (km/h)"), ("rain,temp in the city", "Temp in the garden", "temp in the city"),
+        ("deaths,death rate", "Deaths", "deaths"), ("births,number of deaths", "The number of people", "births"), ("births,total cost", "In total", "births"),
+        ("births per 1000,deaths per 1000", "Births and deaths", "births per 1000"), ("rain,wind speed at noon,wind gusts at noon", "Wind gusts in May", "wind gusts at noon"),
+        ("rain,windmills built", "The wind in Bergen", "rain"), ("births,deaths per 1000", "A town", "births"),
+    ],
+)  # fmt: skip
+def test_a_title_that_names_the_start_of_a_name_chooses_that_column(columns, title, drawn):
+    cells = ["10", "20", "30"][: len(columns.split(","))]
+    raw = f"year,{columns}\n2001,{','.join(cells)}\n2002,{','.join(c + '.5' for c in cells)}\n"
+    found, s = numbers_of(raw, title=title)
+    assert found == "" and s.y == [drawn]
+    t = T.parse("a.csv", raw.encode())
+    assert D.settled({"kind": "bars", "file": "a.csv", "title": title, "source": "nobody"}, t)["y"] == [drawn]
+
+
+def test_a_start_that_two_names_share_is_asked():
+    raw = "year,{}\n2001,10,20,30\n2002,11,21,31\n"
+    for columns in ("temp max,temp min,rain", "rain,temp max,temp min"):
+        found, _ = numbers_of(raw.format(columns), title="The temp in May")
+        assert "'temp max' or 'temp min'" in found and "as y" in found
+        assert numbers_of(raw.format(columns), title="The temp in May", y=["temp min"])[1].y == ["temp min"]
+    found, _ = numbers_of(raw.format("rain,births per 1000,deaths per 1000"), title="Births and deaths", kind="lines")
+    assert "'births per 1000'" in found and "'deaths per 1000'" in found and "as y" in found
+
+
+def test_a_short_table_is_only_asked_about_when_both_runs_have_two_rows():
+    def rows(cells):
+        return numbers_of("share,v\n" + "".join(f"{c},{k + 1}\n" for k, c in enumerate(cells.split())))
+
+    for cells in ("30 40 10", "30 10 20", "30 10", "40 50 60 10", "50 10 20 30", "10 30 20", "20 40 10"):
+        found, s = rows(cells)
+        assert found == "" and s.at == sorted(s.at), cells
+    for cells in ("30 40 10 20", "30 40 50 10 20", "20 10 40 30"):
+        assert "which came first is not said" in rows(cells)[0], cells
+
+
+@pytest.mark.parametrize("name", ["TIME", "TIME_PERIOD", "Time period", "time_period", "time"])
+def test_years_in_a_column_called_time_are_years(name):
+    for years in ("2010 2011 2000 2001", "2019 2020 2021 2015 2016", "2020 2015 2010 2012", "1990 2000 1950 1960"):
+        found, s = numbers_of(f"{name},v\n" + "".join(f"{y},{k + 1}\n" for k, y in enumerate(years.split())))
+        assert found == "" and s.at == sorted(s.at), years
+    for hours in ("2200 2300 0 100", "51 52 1 2"):  # and what is no year is none
+        assert "which came first" in numbers_of(f"{name},v\n" + "".join(f"{h},{k + 1}\n" for k, h in enumerate(hours.split())))[0]
+
+
+def test_hours_of_the_evening_are_no_years():
+    assert "which came first" in numbers_of("time,v\n2000,1\n2100,2\n1800,3\n1930,4\n")[0]
+
+
+def test_the_years_of_a_table_of_the_statistics_office_order_its_rows():
+    raw = "geo,TIME_PERIOD,OBS_VALUE\nNorway,2002,3\nNorway,2003,5\nNorway,2001,4\n"
+    _, s = numbers_of(raw)
+    assert (s.x, s.y, s.at) == ("TIME_PERIOD", ["OBS_VALUE"], [2001.0, 2002.0, 2003.0])

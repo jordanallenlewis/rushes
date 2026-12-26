@@ -977,6 +977,17 @@ def _take_place(rest: Rest, table: Table) -> str:
         if m := re.search(rx, rest.text, re.IGNORECASE):
             rest.used(*m.span(), X)
             return c
+    if m := re.search(
+        r"\bby\s+(?:the\s+)?(latitude|longitude)s?(?![\w(])(?!\s*(?:and|or|,|&|/)\s*(?:by\s+)?(?:the\s+)?\w*l(?:at|on|ng))",
+        rest.text,
+        re.IGNORECASE,
+    ):
+        meant = [c for c in able if c in set().union(*D.places_of(table)) and D.lies_on(table, c, m[1].lower())]  # "lat"
+        if len(meant) > 1:
+            raise ValueError(f'"{m[0]}": say which column orders the rows, {" or ".join(meant)}')
+        if meant:
+            rest.used(*m.span(), X)
+            return meant[0]
     return ""
 
 
