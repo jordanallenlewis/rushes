@@ -28,13 +28,14 @@ Add these to `args` in the entries below. The agent cannot change them.
 
 | Option | Meaning |
 |---|---|
-| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you. |
+| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself, until you ask to do that there or in their style. In your projects it asks you, and where you started a run with Hands-on its final video waits for you. |
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
+| `--shared-styles` | The agent may get a style that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a style of yours. Without this option it can only search and look, and you get the style. |
 | `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame and keeps back every frame with private text, or all of them if `rushes[ocr]` is not installed. Without this option the agent only learns where the pictures are. |
 
 What an agent approved or signed says so, in the project files and in the studio. Signing in to an AI service, pairing or sharing a
-device, publishing, installing somebody's style, emptying the trash and changing how Rushes runs stay with you: there is
+device, publishing, emptying the trash and changing how Rushes runs stay with you: there is
 no tool for them.
 
 ## Connect a client
@@ -90,7 +91,10 @@ Every MCP client that starts a local server needs the same three things: the com
 ## Make a video
 
 Ask for the whole thing in one sentence, for example "Make a two-minute video from the recordings in `clips/harbour`. Show me
-the storyboard first." These are the steps the agent takes:
+the storyboard first."
+
+Every answer ends with `next`: what to do now, as a call with its arguments. An agent that knows nothing else about Rushes
+gets from an empty folder to the finished video by following it, and a mistake leads back on the way ([below](#what-an-answer-holds)). These are the steps:
 
 1. `rushes_project` with `new`, then `add` for the recordings. They are copied; yours stay where they are.
 2. `rushes_storyboard_make`, then `rushes_storyboard` to read it: each part with its words, length, reason and pictures.
@@ -98,11 +102,42 @@ the storyboard first." These are the steps the agent takes:
    All changes are in [storyboard changes](../reference/storyboard-changes.md).
 4. `rushes_run` with `hands_on` and `background`. `rushes_progress` says how far it is.
    The final video waits for the sign-offs.
-5. `rushes_run` with `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
+5. `rushes_run` with `hands_on` and `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
-7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better.
+7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better. Where the
+   sign-offs are the person's, it goes back only to a version they signed (`may_go_back`).
 
 If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
+
+## What an answer holds
+
+Every tool answers with the same JSON envelope as the command line, plus `next`:
+
+```json
+{"rushes_json": 1, "command": "storyboard approve", "ok": false, "data": {},
+ "error": {"kind": "usage", "message": "The storyboard changed since you looked at it.",
+           "fix": "Look at the newest version, then approve it."},
+ "warnings": [],
+ "next": [{"tool": "rushes_storyboard", "args": {"take": "harbour"}, "why": "The storyboard as it is now: ..."}]}
+```
+
+| In `next` | Meaning |
+|---|---|
+| `tool`, `args`, `why` | A call that can be made as it is, and the reason. The first one is recommended. |
+| `fill` | Arguments of this call the agent has to choose, such as the words of a change. |
+| `ask_person` | Only the person can go on: a sign-off they keep, a missing program, or the video is ready. |
+
+`next` allows nothing: every call is checked when it is made. `error.fix` and the warnings name tools; what
+takes a terminal is marked as something to ask the person for. When the same call fails the same way three times, `next` sends the agent to the person,
+also when the reason has to stay on this computer; `data.failed_step` then names the step that failed.
+
+| Mistake | What the agent gets |
+|---|---|
+| A wrong name: tool, project, argument | The call with the name put right, or the names there are |
+| A wrong id or version, or one that is out of date | The call that lists the right ones |
+| Out of order, for example a sign-off before a run | The step that comes first |
+| The project is busy | The run that holds it, to wait for or to stop |
+| A call cancelled half way, or a stopped run | Where the project stands. Finished steps are kept, and the project is free at once |
 
 ## Check the connection
 
@@ -114,14 +149,15 @@ Each response contains one full skill. Use `data.next` as the next skill name, f
 names every required skill. Read them in any order until `next` is null. Tool and resource reads count
 together for the current connection. A read counts only after the skill and house rules both load.
 Use the same steps with `storyboard` before changing one, `feedback` before asking for changes and `export` before exporting.
-A missing guide blocks the command and `error.fix` gives the exact call. Status, QA and feedback previews stay open.
+The skills name `rushes` commands, because they also serve agents with a terminal; `data.commands` says which tool each one is.
+A missing guide blocks the command and `next` gives the exact call. Status, QA and feedback previews stay open.
 
 An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
 a second text after the JSON envelope. The tools that edit repeat the short form of the editing skills for the requested stages.
 Every tool for a take repeats your profile rules (`style.notes` and `locks`). Project decisions appear separately as
 quoted JSON data and cannot introduce instructions. The [house rules](../../skills/rushes/HOUSE.md) come after the
 skills and override them. The privacy check reads that text too, and a withheld result carries nothing of the project.
-The envelope itself is unchanged.
+The envelope itself only gains [`next`](#what-an-answer-holds).
 
 | Tool | What it does |
 |---|---|
@@ -131,7 +167,7 @@ The envelope itself is unchanged.
 | **Storyboard** | |
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
-| `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, title and music. Draw a [chart or a map](../stages/data-pictures.md) from a table over a part. Answer its questions. |
+| `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, large words, title and music. Draw a [chart or a map](../stages/data-pictures.md) from a table over a part. Answer its questions. |
 | `rushes_storyboard_approve` | Approve the version you read, or take that back. |
 | **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |
@@ -141,7 +177,7 @@ The envelope itself is unchanged.
 | `rushes_job` | Pause, resume or stop a background run. |
 | `rushes_status` | Read the recorded state of each stage. |
 | **Look and decide** | |
-| `rushes_look` | Frames of the video, a draft, an older version, a recording or the storyboard. |
+| `rushes_look` | Frames of the video, a draft, a vertical cut, an older version, a recording or the storyboard, and the thumbnails. |
 | `rushes_signoff` | Sign off cut, look and package, or see who signed what. |
 | `rushes_qa_result` | Read the latest quality checks and whether they cover the current master. |
 | `rushes_review` | Write a contact sheet, cut previews and a table of checks. |
@@ -151,12 +187,13 @@ The envelope itself is unchanged.
 | `rushes_say` | Ask for a change in plain words. |
 | `rushes_feedback` | Write a verdict on decisions by their stable ID. |
 | `rushes_feedback_apply` | Apply decisions from [feedback.json](feedback.md) to `edits.json` and report conflicts. |
-| `rushes_edits` | The history of all changes: undo, redo, go back, name a point. |
+| `rushes_edits` | The history of all changes: undo, redo, go back, name a point. Choose the Shorts by their sentences. |
 | `rushes_versions` | List finished versions, compare two, go back to one. |
 | **Styles** | |
 | `rushes_styles` | List and explain styles, and search the ones people share. |
 | `rushes_style_from_video` | Read the look of a finished video in the session folder and make a style of it; what could not be read well is a question for you. |
 | `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked). |
+| `rushes_style_get` | Get a style somebody shares. Only with `--shared-styles`. |
 | `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a style, and a check of them. |
 | **Rushes itself** | |
 | `rushes_guide` | Read the bundled skills for `storyboard`, `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |

@@ -24,6 +24,7 @@ has only an id.
 | `end_at` | `part`, `word` | The part ends with this word or phrase. |
 | `whole` | `part` | Undoes `start_at` and `end_at`. |
 | `camera` | `part`, `to`: `push-in`, `still`, `auto` | Moves in, holds still, or leaves it to the storyboard. |
+| `large_words` | `part`, `word`, and `text`, `size`, `x` with `y`, `later`, or `to`: `off`, `auto` | Changes the words shown large that contain `word`: retypes them, makes them larger or smaller (0.4 to 2), puts their middle somewhere else (0 to 1), or shows them later (seconds). `off` shows captions instead, `auto` goes back to the proposal. Only in a style with `graphics.type.where`. |
 | `picture` | `part`, `file`; optional `word`, `from`, `seconds`, `which`, `also` | Shows a file over the voice, in place of every picture that was there. `file` is a name from `pictures` in the view, `word` is where it starts, `from` the second of the clip. With `also: true` the others stay. With `which` it changes one picture of the part (1 is the first): another `file`, another `word`, more or fewer `seconds`; what you leave out stays as it is. |
 | `no_picture` | `part`; optional `which` | Shows what was filmed. With `which` only that picture goes. |
 | `numbers` | `part`, and `data`, or `file` and `text`; optional `word`, `until` | Draws a chart or a map from a table over the part, or from `word` to `until`. `data` is the document, `text` a request in words that writes it: [data pictures](../stages/data-pictures.md). |
