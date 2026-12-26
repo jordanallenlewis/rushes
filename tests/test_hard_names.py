@@ -146,6 +146,16 @@ def test_a_refused_upload_says_what_is_wrong(studio):
     assert "Rushes cannot use the file name '_a.mp4'" in why("_a.mp4")
 
 
+def test_the_desk_gives_the_same_advice(tmp_path, video):
+    from rushes import project_desk
+
+    (tmp_path / "take").mkdir()
+    shutil.copy(video, tmp_path / "a\u00adb.mp4")
+    with pytest.raises(RushesError) as e:
+        project_desk.add(tmp_path / "take", [str(tmp_path / "a\u00adb.mp4")])
+    assert "nobody can see (U+00AD)" in e.value.fix
+
+
 @pytest.mark.parametrize(
     ("name", "says"),
     [

@@ -307,6 +307,7 @@ VTT = "WEBVTT - made by hand v1 --> v2\nKind: captions\n\n{extra}\n\n00:01.000 -
     [
         "NOTE changed v1 --> v2",
         "NOTE\nnumbers 10 --> 20 were wrong,\n1 --> 2 as well",
+        "NOTE\n00:05.000 --> 00:06.000\nan old line",
         "NOTE 00:00:05.000 --> 00:00:06.000 was cut",
         "STYLE\n::cue(b) { color: red }",
         "REGION\nid:fred\nwidth:40%",

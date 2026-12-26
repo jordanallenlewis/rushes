@@ -239,5 +239,6 @@ def test_the_rate_is_decided_once_and_a_new_one_for_the_cards_looks_at_no_pictur
     assert cache_key(ctx, REGISTRY["analyze"]) == key
     from rushes.stages.analyze import analyze
 
+    shutil.rmtree(ctx.w("analyze-roles"))  # looked at afresh, it still finds the same pictures
     analyze(ctx)
     assert read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]["scenes"] == main["scenes"]

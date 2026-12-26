@@ -4,6 +4,8 @@ and goes on where it stopped once there is room."""
 from __future__ import annotations
 
 import errno
+import io
+import json
 import os
 import shlex
 import shutil
@@ -103,6 +105,101 @@ def test_a_command_outside_a_run_says_it_too(monkeypatch, capsys):
     assert cli.main(["contract"]) == 1
     said = capsys.readouterr().err
     assert "Traceback" not in said and "the disk is full" in said and "fix: free some space" in said
+
+
+def test_what_ffmpeg_says_stays_with_the_error_and_on_the_screen(tmp_path, capsys):
+    from rushes import util
+
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        util.run(["ffmpeg", "-v", "error", "-y", "-i", tmp_path / "none.mp4", tmp_path / "x.wav"])
+    assert b"No such file" in e.value.stderr and "No such file" in capsys.readouterr().err
+
+
+class _Full:
+    """A file on a disk that is full: it cannot even be closed without a fuss."""
+
+    closed = 0
+
+    def write(self, _text: str) -> None:
+        raise FULL
+
+    def flush(self) -> None:
+        raise FULL
+
+    def close(self) -> None:
+        self.closed += 1
+        raise FULL
+
+
+def test_the_event_stream_lets_go_of_a_file_it_cannot_write(tmp_path):
+    """Else Python tries once more at the end of the program, and prints a trace."""
+    from rushes.events import Events
+
+    sink = _Full()
+    events = Events(sinks=[sink])
+    events.start_run(tmp_path, ["ingest"], take="t", profile="p", cut_mode="words", mode="serial", deps={})
+    assert sink.closed == 1 and events.sinks == []
+
+
+def test_a_run_that_cannot_even_note_its_failure_still_says_why(tmp_path, monkeypatch):
+    """The step fails on the full disk, and so does the note about it: the stream carries the plain words."""
+    from rushes import pipeline
+    from rushes.events import Events
+
+    take = tmp_path / "take"
+    take.mkdir()
+    shutil.copy(SAMPLE / "take.mp4", take)
+    ctx = Ctx(take=take, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    seen = io.StringIO()
+    ctx.events = Events(sinks=[seen])
+    real, state = pipeline.write_artifact, {"full": False}
+
+    def write(path, name, doc, **k):
+        if state["full"] and name == "state":
+            raise FULL
+        return real(path, name, doc, **k)
+
+    def full(_ctx):
+        state["full"] = True
+        raise FULL
+
+    monkeypatch.setattr(pipeline, "write_artifact", write)
+    monkeypatch.setattr(REGISTRY["ingest"], "fn", full)
+    with pytest.raises(OSError, match="No space left"):
+        run(ctx, None, "ingest")
+    errors = [e for e in map(json.loads, seen.getvalue().splitlines()) if e["type"] == "error"]
+    assert errors and all("the disk is full" in e["message"] and e["kind"] == "stage_failed" for e in errors)
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that is always full")
+def test_no_step_writes_into_a_mapped_file_there_is_no_room_for(tmp_path):
+    """The system ends a program that does that, without a word."""
+    import numpy as np
+
+    from rushes.stages.ingest import silence_bursts
+
+    x = np.zeros(48000, np.float32)
+    x[100] = 30.0
+    sf.write(tmp_path / "v.wav", x, 48000, subtype="FLOAT")
+    (tmp_path / ".v.raw").symlink_to("/dev/full")
+    with pytest.raises(OSError, match="No space left"):
+        silence_bursts(tmp_path / "v.wav", lambda _t, _s: [])
+
+
+def test_the_studio_says_it_too(tmp_path, monkeypatch):
+    pytest.importorskip("starlette")
+    from rushes.serve import home
+
+    from .test_serve_api import AUTH, make_client
+
+    def full(*_a):
+        raise FULL
+
+    (tmp_path / "root" / "take1").mkdir(parents=True)
+    studio = make_client(tmp_path / "root")
+    monkeypatch.setattr(home, "write_all", full)
+    r = studio.put("/api/takes/take1/upload/a.mp4", content=b"x", headers=AUTH)
+    assert r.status_code == 507 and "the disk is full" in r.json()["error"]["message"]
 
 
 def _own_mounts() -> list[str] | None:
