@@ -19,7 +19,7 @@ from .look import Look, rgb
 
 LEAN = (3.0, 5.0)  # of a 1920 (upright: 1080) wide frame: which way a shadow falls
 SOFT = 7.0
-GRAIN = 0.030
+GRAIN = 0.020  # how strong it is, the same at every size
 SMALL = 4  # a shadow is soft: it is worked out on a picture so many times smaller
 
 
@@ -28,6 +28,7 @@ class Sheet:
         self.k = w / (1080.0 if h > w else 1920.0)
         self.paper = np.round(paper).astype(np.uint8)
         grain = fibres(h, w, np.random.default_rng(11), max(0.6, 0.7 * self.k))
+        grain = np.clip(grain / float(grain.std()), -2.5, 2.5)
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         dim = 1 - 0.34 * np.clip(np.hypot((xx / w - 0.5) * 1.05, yy / h - 0.47) - 0.36, 0, 1) ** 1.5  # as `film.Film` does
         # lighter and darker in turn, as a share of 200: one multiplication paints it

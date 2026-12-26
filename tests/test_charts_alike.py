@@ -123,6 +123,17 @@ def test_the_sheet_is_the_same_on_every_frame(tmp_path):
     assert np.abs(a[:20, 300:340].astype(int) - one.frame(60)[:20, 300:340]).max() == 0
 
 
+@pytest.mark.parametrize("size", [(640, 360), (1920, 1080), (3840, 2160), (1080, 1920)])
+def test_the_grain_is_as_strong_at_every_size(size):
+    from rushes.scenes.tableau.sheet import GRAIN, Sheet
+
+    look = LOOKS["paper"]
+    paper = draw.rgb(look.sky[0])
+    img = Sheet(look, *size, paper).over(np.broadcast_to(paper.astype(np.uint8), (size[1], size[0], 3)).copy())
+    middle = img[size[1] // 2 - 60 : size[1] // 2 + 60, size[0] // 2 - 60 : size[0] // 2 + 60].astype(float) / paper
+    assert abs(middle.mean() - 1) < 0.02 and 0.7 * GRAIN < middle.std() < 1.3 * GRAIN
+
+
 # ------------------------------------------------------------------------------------------------------------ one rule
 def test_a_number_nobody_said_needs_its_source_and_shows_it():
     words = timed(TEXTS["solar"])
