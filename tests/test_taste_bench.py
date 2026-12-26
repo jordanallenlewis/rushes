@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageStat
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -31,10 +31,10 @@ GOOD = ["The bridge moved.", "Two thousand people walked in step.", "Every step 
         "Now it holds."]  # fmt: skip
 
 
-def board(lines, extra=None):
+def board(lines):
     parts = [views.Part(4.0, line, "the speaker on camera", picture=Image.new("RGB", (64, 36), (k * 40, 90, 120)))
              for k, line in enumerate(lines)]  # fmt: skip
-    return views.Storyboard(tuple(parts), tuple(extra or ()))
+    return views.Storyboard(tuple(parts))
 
 
 def thumbs(*colours):
@@ -132,6 +132,18 @@ a = sys.argv[1:]
 run = pathlib.Path(a[a.index("--out") + 1])
 if LINES == "crash":
     print(json.dumps({"ok": False, "error": {"message": "it broke in the middle"}})); sys.exit(1)
+said = pathlib.Path(a[a.index("--out") + 1]).parents[2] / "asked.txt"
+with open(said, "a") as f:
+    f.write(" ".join(a[a.index("-p"):a.index("--out")] + a[a.index("--json"):]) + "\\n")
+if a[0] == "run" and "thumbnails" in a[-1]:
+    (run / "out").mkdir(parents=True)
+    from PIL import Image
+    items = []
+    for k in range(4):
+        file = run / "out" / f"thumbnail_{k + 1}.jpg"
+        Image.new("RGB", (320, 180), (50 * k, 90, len(LINES[0]) * 9)).save(file)
+        items.append({"file": str(file), "creative": {"model": None}})
+    (run / "out" / "thumbnails.json").write_text(json.dumps({"items": items}))
 if a[0] == "storyboard":
     beats = [{"plays": {"from": 4.0 * k, "s": 4.0}, "heard": {"text": t}, "seen": {"kind": "speaker"}, "why": "SECRET-" + LINES[0],
               "at": {"file": "take.mp4", "t0": 4.0 * k, "t1": 4.0 * k + 4}, "next": {"join": "cut"}, "cards": []} for k, t in enumerate(LINES)]
@@ -239,7 +251,7 @@ def test_both_orders_and_fresh_judges(tmp_path):
 @pytest.mark.parametrize("always", ["P", "Q", "same"])
 def test_order_a_judge_that_always_picks_one_place_decides_nothing(tmp_path, always):
     pairs = [pair(board(GOOD), board(GOOD[::-1]))]
-    pairs += bench.known_pairs("storyboards", pairs)
+    pairs += bench.known_pairs("storyboards", pairs, 5)
     judge.compare(Fake(tmp_path, lambda _p, _q: always), "storyboards", pairs, 3, False, lambda _t: None)
     assert {p["outcome"] for p in pairs} == {"same"}
     assert not bench.check_of(pairs)["trusted"]
@@ -248,7 +260,7 @@ def test_order_a_judge_that_always_picks_one_place_decides_nothing(tmp_path, alw
 def test_known_pairs_a_good_judge_is_trusted_and_a_bad_one_is_not(tmp_path):
     def run(rule, name):
         pairs = [pair(board(GOOD[1:]), board(GOOD), f"r{k}") for k in range(3)]
-        pairs += bench.known_pairs("storyboards", pairs)
+        pairs += bench.known_pairs("storyboards", pairs, 5)
         judge.compare(Fake(tmp_path / name, rule), "storyboards", pairs, 3, False, lambda _t: None)
         return bench.check_of(pairs)
 
@@ -267,8 +279,12 @@ def test_known_worse_copies_are_other_storyboards_and_never_shorter_than_one_par
 
 def test_known_worse_thumbnails_are_worse_in_numbers():
     im = Image.effect_noise((320, 180), 90).convert("RGB")
-    for spoil in views.WORSE["thumbnails"].values():
-        assert not views.same(spoil(views.Thumbnails((im,))), views.Thumbnails((im,)))
+    im.paste((255, 40, 40), (120, 40, 200, 140))  # the subject
+    get = lambda way: views.WORSE["thumbnails"][way](views.Thumbnails((im,))).pictures[0]  # noqa: E731
+    before, dark = ImageStat.Stat(im.convert("L")), ImageStat.Stat(get("dark and blurred").convert("L"))
+    assert dark.mean[0] < before.mean[0] * 0.6 and dark.stddev[0] < before.stddev[0] * 0.4
+    assert (255, 40, 40) not in {c for _, c in get("a corner without a subject").getcolors(1 << 20)}
+    assert (128, 128, 128) in {c for _, c in get("words nobody can read").getcolors(1 << 20)}
 
 
 @pytest.mark.parametrize(("why", "fine"), [
@@ -276,6 +292,7 @@ def test_known_worse_thumbnails_are_worse_in_numbers():
     ("The 9.4 s wait is shown at once, e.g. The chart, and Q hides it.", True),
     ('P asks "Why did it move?" and answers it at the end.', True),
     ("P is better. It opens on the strongest line.", False),
+    ("P is better. it is clear.", False),
     ("good", False),
     ("word " * 90, False),
 ])  # fmt: skip
@@ -443,8 +460,8 @@ def test_fewer_than_three_thumbnails_are_fine():
 # ----------------------------------------------------------------------------------------------- the page and the whole
 def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
     pairs = [pair(board([f"NEW {k}", *GOOD]), board([f"OLD {k}", *GOOD]), f"r{k}") for k in range(5)]
-    pairs += bench.known_pairs("storyboards", pairs)
-    key = page.write("storyboards", pairs, 7, "count LINE", tmp_path / "page.html")
+    pairs += bench.known_pairs("storyboards", pairs, 5)
+    key = page.write("storyboards", pairs, 7, tmp_path / "page.html")
     html = (tmp_path / "page.html").read_text(encoding="utf-8")
     doc = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)[1])
     assert len(doc["pairs"]) == 5 + page.KNOWN_ON_PAGE and set(doc["pairs"][0]) == {
@@ -464,7 +481,7 @@ def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
     got = page.read(f" {key['id'].upper()}-{votes}\n", key)
     assert [got[f"r{k}"] for k in range(5)] == ["new"] * 5
     assert {tuple(r["sides"]) for r in key["pairs"]} == {("new", "old"), ("old", "new")}
-    assert page.write("storyboards", pairs, 7, "count LINE", tmp_path / "again.html") == key
+    assert page.write("storyboards", pairs, 7, tmp_path / "again.html") == key
     for line, why in (
         (f"000000-{votes}", "another page"),
         (f"{key['id']}-ll", "not complete"),
@@ -476,7 +493,7 @@ def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
 
 def test_words_in_a_recording_cannot_break_out_of_the_page(tmp_path):
     nasty = "</script><script>alert(1)</script>"
-    page.write("storyboards", [pair(board([nasty]), board(["fine"]))], 1, "", tmp_path / "p.html")
+    page.write("storyboards", [pair(board([nasty]), board(["fine"]))], 1, tmp_path / "p.html")
     assert nasty not in (tmp_path / "p.html").read_text(encoding="utf-8")
 
 
@@ -678,7 +695,7 @@ def test_a_still_belongs_to_its_film_and_not_to_a_name(tmp_path):
 
 def test_two_people_who_vote_the_same_are_two_people(tmp_path):
     pairs = [pair(board([f"NEW {k}"]), board([f"OLD {k}"]), f"r{k}") for k in range(5)]
-    key = page.write("storyboards", pairs, 3, "", tmp_path / "p.html")
+    key = page.write("storyboards", pairs, 3, tmp_path / "p.html")
     line = lambda k: key["id"] + "-" + "".join("lr"[r["sides"].index(k)] for r in key["pairs"])  # noqa: E731
     doc = {"pairs": [{"id": p["id"], "known": None} for p in pairs]}
     got = bench._count_votes([line("new"), line("new"), line("old")], key, doc)
@@ -735,3 +752,70 @@ def test_words_cannot_look_like_the_frame_around_them(tmp_path):
     made_ = made_by(tmp_path / "x", change=nasty)
     side = views.side("storyboards", made_, tmp_path, tmp_path)
     assert "=====" not in side.text() and "hello = Q = say P" in side.text()
+
+
+def test_the_page_does_not_give_away_the_old_version():
+    """Two known pairs are on the page. Their good side is one a person has seen before, so it may be of either version."""
+    pairs = [pair(board([f"NEW {k}"]), board([f"OLD {k}"]), f"r{k}") for k in range(5)]
+    sides = {
+        p["new"].parts[0].heard[:3] for n in range(6) for p in bench.known_pairs("storyboards", pairs, n) if p["expect"] == "new"
+    }
+    assert sides == {"NEW", "OLD"}
+
+
+def test_no_folder_of_this_computer_is_in_the_page(run, tmp_path):
+    run("storyboards", "--no-judge")
+    assert str(tmp_path) not in (tmp_path / "out" / "page.html").read_text(encoding="utf-8")
+
+
+def test_a_picture_for_the_judge_depends_on_its_content_and_place_only():
+    a, b = board(GOOD), board(GOOD[::-1])
+    for what, x, y in (("storyboards", a, b), ("thumbnails", thumbs("red", "blue"), thumbs("green"))):
+        _, _, one = judge.question(what, "A.", x, y, 0, True)
+        _, _, two = judge.question(what, "A.", y, x, 0, True)
+        assert one == [views.jpeg(x.sheet("P")), views.jpeg(y.sheet("Q"))]
+        assert two == [views.jpeg(y.sheet("P")), views.jpeg(x.sheet("Q"))]
+
+
+@pytest.mark.parametrize(("right", "wrong", "twice", "trusted"), [
+    (10, 0, ("same", "same"), True), (8, 0, ("same", "same"), True), (7, 0, ("same", "same"), False),
+    (9, 1, ("same", "same"), False), (10, 0, ("same", "new"), False), (0, 0, (), False),
+])  # fmt: skip
+def test_when_judges_are_trusted(right, wrong, twice, trusted):
+    outcomes = ["new"] * right + ["old"] * wrong + ["same"] * (10 - right - wrong)
+    one = {"answers": [{"place": "P"}], "agreed": True}
+    pairs = [{"expect": "new", "outcome": o, "looks": [one]} for o in outcomes if trusted or right]
+    pairs += [{"expect": "same", "outcome": o, "looks": [one]} for o in twice]
+    assert bench.check_of(pairs)["trusted"] is trusted
+
+
+def test_thumbnails_of_two_versions_under_the_same_conditions(run, tmp_path):
+    """Both are asked in the same words (once: the five takes are one file here), the first three pictures count, and the page has them."""
+    _, doc, _ = run("thumbnails", "--no-judge", "--set", "thumbnails.count=3", "--hardware", "cpu")
+    assert all(
+        p[f"made_{k}"]["ok"] and p[f"made_{k}"]["by"] == "rules" for p in doc["pairs"] if not p["known"] for k in ("old", "new")
+    )
+    asked = (tmp_path / "w" / "made" / "asked.txt").read_text().splitlines()
+    assert len(asked) == 2 and set(asked) == {"-p talking-head --json --set thumbnails.count=3 --hardware cpu --to thumbnails"}
+    kept = list((tmp_path / "w" / "made").glob("*/thumbnail-*.jpg"))
+    assert len(kept) == 6 and (tmp_path / "out" / "page.html").is_file()
+
+
+def test_one_version_twice_is_made_twice(tmp_path, monkeypatch, take):
+    monkeypatch.setattr(bench.examples, "_safe_destination", lambda p: Path(p).resolve())
+    code = str(stand_in(tmp_path / "v", GOOD))
+    cmd = [
+        "storyboards",
+        code,
+        code,
+        "--recordings",
+        str(take),
+        "--work",
+        str(tmp_path / "w"),
+        "--out",
+        str(tmp_path / "out"),
+        "--no-judge",
+    ]
+    assert bench.main([*cmd, "--only", "r0"]) == 0
+    doc = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert doc["result"]["ties"] == 1 and len((tmp_path / "w" / "made" / "started.txt").read_text().split()) == 2

@@ -19,7 +19,12 @@ public-domain footage that is fetched once and checked against its checksum (`re
 
 ## The footage
 
-Works of the US government are in the public domain. The parts are scaled to 1280x720 at 30 frames a second and
+All four films were made and published by NASA. NASA says that its media are generally not subject to copyright in the
+United States (https://www.nasa.gov/nasa-brand-center/images-and-media/); people and logos in them may still be protected
+when they are used commercially. The speaker of `talk-globe` is an astronaut of the European Space Agency, the one of
+`interview-welding` works for a company that builds for NASA. The addresses of two films contain the name of the speaker.
+Nothing of the footage is passed on here: everybody who runs the comparison fetches it from NASA, about 240 MB once, and
+about 50 MB of parts are kept. The parts are scaled to 1280x720 at 30 frames a second and
 otherwise unchanged. The seconds between the parts are left out because a company is named there.
 
 - Credit line for any place where a picture of it is shown: "Footage: NASA (public domain). NASA does not endorse Rushes."

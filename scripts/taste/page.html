@@ -124,7 +124,7 @@ function end() {
     try { await navigator.clipboard.writeText(code.textContent); copy.textContent = "Copied" }
     catch { getSelection().selectAllChildren(code); copy.textContent = "Marked: copy it now" }
   });
-  box.append(copy, el("p", "soft", D.count.replace("LINE", code.textContent)));
+  box.append(copy, el("p", "soft", "uv run python scripts/taste_bench.py count FOLDER " + code.textContent + " (FOLDER is where this page was written)"));
   if (done && !open && D.pairs.some(p => p.judges)) {
     box.append(el("p", "gap", "The judges have voted too. Once you see what they said, your votes stand."));
     box.append(button("Show what the judges said", "", () => { open = true; keep(); go(0) }));

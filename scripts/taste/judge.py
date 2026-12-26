@@ -96,6 +96,7 @@ def sentence_problem(why: str) -> str | None:
         return "the reason is too long: one short sentence"
     text = re.sub(r"\b(Dr|Mr|Mrs|Ms|St|No|vs|etc|e\.g|i\.e|approx)\.", r"\1", text)
     ends = re.findall(r"(?<!\b[A-Z])[.!?][\"')\]]*\s+(?=[\"'(]?[A-Z])", text)
+    ends += re.findall(r"[a-z]\.\s+[a-z]", text)
     return "the reason has more than one sentence" if ends else None
 
 

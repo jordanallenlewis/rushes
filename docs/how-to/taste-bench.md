@@ -22,14 +22,15 @@ You get three things in the folder it names at the end:
 1. **Both versions are frozen.** The code is copied aside, so you can go on working. Both get the same recordings, words,
    profile, model, settings and packages. Nothing learned from your own projects is used, and no usage report is sent.
 2. **Both make their result.** Ten recordings of five kinds: interview, screen recording, vlog, talk and product. See
-   [where they come from](../../examples/taste/MANIFEST.md) or run `taste_bench.py recordings`. For thumbnails only the steps
+   [where they come from](../../examples/taste/MANIFEST.md) or run `taste_bench.py recordings`. The first start fetches about
+   240 MB and draws the others, about a minute each. For thumbnails only the steps
    they depend on are run, by each version's own account.
 3. **Fresh judges compare.** Three for every pair, each with another way of looking. A judge gets two things called P and Q
    and is never told that there are versions. Every question is new and remembers nothing. Each judge is asked twice, with
    the places swapped; an opinion that changes with the order counts as a tie. More than half of the judges decide a recording.
-4. **The judges are checked.** Between the real pairs are pairs whose answer is known: a result of today's version beside a
+4. **The judges are checked.** Between the real pairs are pairs whose answer is known: a result of either version beside a
    deliberately spoiled copy. The spoiled one has to lose at least 8 times out of 10 and may never win. If the judges miss
-   that, there is **no verdict**. They also get the same thing twice; that has to be a tie.
+   that, there is **no verdict**. They also get the same thing twice; that has to be a tie, or there is no verdict either.
 5. **It is counted.** A recording counts once. The report gives the exact 90 % range of the share of decided recordings the
    new version wins. It is "clearly better" only when that whole range is above one half: 5 wins and no loss, 7 and 1, 9 and 2.
 
@@ -79,7 +80,7 @@ instead of `url`. Your own recordings are shown only to a judge on this computer
 ## What it does not tell
 
 - Ten recordings show a clear difference, not a small one. "Not clear" does not mean "equally good".
-- A model never plans the same storyboard twice. The same code compared with itself has given 3 losses and no win on four
-  recordings. The range allows for that, a glance at the wins does not: believe the sentence, not the count.
+- A model never plans the same storyboard twice. Two commits with the same storyboard code have given 3 losses and no win on
+  four recordings. (Name one version twice to see what chance does on yours.) The range allows for that, a glance at the wins does not: believe the sentence, not the count.
 - A storyboard is judged as a plan and thumbnails as pictures, not the finished video.
 - A model has its own taste. When much depends on it, let a few people vote as well.

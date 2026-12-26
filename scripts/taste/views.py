@@ -43,7 +43,6 @@ class Part:
 @dataclass(frozen=True)
 class Storyboard:
     parts: tuple[Part, ...]
-    left_out: tuple[Part, ...] = field(default=(), compare=False)  # only for the worse copies, never shown
 
     def text(self) -> str:
         rows, at = [f"{len(self.parts)} parts, {_clock(sum(p.seconds for p in self.parts))} long"], 0.0
@@ -206,13 +205,7 @@ def storyboard(doc: dict, folders: tuple[Path, ...], kept: Path) -> Storyboard:
         parts = tuple(part(b, float(b["plays"]["s"])) for b in doc["beats"])
     except (KeyError, TypeError, ValueError, AttributeError) as e:
         raise Unknown(f"its storyboard has a shape that cannot be read ({type(e).__name__}: {e})") from e
-    out = []
-    for b in doc.get("left_out") or []:  # only the worse copies need them
-        try:
-            out.append(Part(float(b.get("s") or 1.0), _one_line(b["heard"]["text"]), "the speaker on camera"))
-        except (KeyError, TypeError, ValueError, AttributeError):
-            continue
-    return Storyboard(parts, tuple(p for p in out if p.heard))
+    return Storyboard(parts)
 
 
 def side(what: str, made: dict, take: Path, kept: Path) -> Side:
@@ -239,7 +232,8 @@ def same(a: Side, b: Side) -> bool:
 
 
 # --------------------------------------------------------------------------------------------- deliberately worse copies
-# Each of these is worse whatever it starts from. (A changed order is not among them: it can repair a poor one.)
+# Each of these is worse whatever it starts from. A changed order is not among them, nor is anything that was left out put
+# back: with a poor storyboard either can be a repair.
 STRANGE = (
     "Please hold the line, somebody will be with you shortly.",
     "And that is how you get the stain out of the carpet.",
@@ -265,11 +259,8 @@ def _strangers_in(s: Storyboard) -> Storyboard:
     return replace(s, parts=tuple(parts))
 
 
-def _slips_kept(s: Storyboard) -> Storyboard:
-    """What was rightly left out is back in at the start, or lines are simply said twice."""
-    slips = s.left_out[:3]
-    if len(slips) >= 2:
-        return replace(s, parts=(*slips, *s.parts))
+def _said_twice(s: Storyboard) -> Storyboard:
+    """Every other part comes twice in a row."""
     return replace(s, parts=tuple(x for k, p in enumerate(s.parts) for x in ((p, p) if k % 2 == 0 else (p,))))
 
 
@@ -330,7 +321,7 @@ def worse(what: str, s: Side, number: int) -> tuple[str, Side]:
 WORSE: dict[str, dict] = {
     "storyboards": {
         "half sentences are swapped": _lines_mixed,
-        "slips and repeats are in": _slips_kept,
+        "parts come twice": _said_twice,
         "sentences are cut off": _cut_off,
         "lines of another recording are in": _strangers_in,
     },

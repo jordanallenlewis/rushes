@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import secrets
 import shlex
 import signal
@@ -98,9 +99,11 @@ def real_pairs(what: str, made: list[dict], kept: Path, model: bool = False) -> 
     return pairs
 
 
-def known_pairs(what: str, pairs: list[dict]) -> list[dict]:
-    """Pairs whose answer is known: something the version of today made beside a spoiled copy, and beside itself."""
-    there = [(p, "old" if p["old"] else "new") for p in pairs if p["old"] or p["new"]]
+def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
+    """Pairs whose answer is known: something a version made beside a spoiled copy, and beside itself. Which version is
+    left to chance: two of them are on the page, and a side seen twice must not tell which one it is."""
+    rng = random.Random(seed)
+    there = [(p, rng.choice([k for k in ("new", "old") if p[k]])) for p in pairs if p["old"] or p["new"]]
     ways, out = views.WORSE[what], []
     for n in range(min(max(KNOWN_LEAST, len(there)), len(there) * len(ways))):
         pair, k = there[n % len(there)]
@@ -125,7 +128,7 @@ def check_of(pairs: list[dict]) -> dict:
         "twice": len(twice), "twice_same": sum(p["outcome"] == "same" for p in twice),
         "agreed": sum(x["agreed"] for x in looks), "looks": len(looks),
         "first_place": picked.count("P"), "picked": len(picked),
-        "trusted": bool(worse) and not wrong and right >= RIGHT_LEAST * len(worse),
+        "trusted": bool(worse) and not wrong and right >= RIGHT_LEAST * len(worse) and all(p["outcome"] == "same" for p in twice),
     }  # fmt: skip
 
 
@@ -219,13 +222,14 @@ def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes
 
     with pool.workers(args.jobs) as at_work:
         takes = [t for t in at_work.map(fetch, recs) if t]
-        jobs = [(rec, take, k) for rec, take in takes for k in ("old", "new")]
+        jobs = [(rec, take, k) for n, (rec, take) in enumerate(takes) for k in (("old", "new") if n % 2 else ("new", "old"))]
+        twins = both["old"].key == both["new"].key  # the same code twice: made twice all the same, to see what chance does
         done: dict[tuple[str, str], dict] = {}
 
         def make(job: tuple) -> None:
             rec, take, k = job
             options = [x for s in args.set for x in ("--set", s)] + (["--hardware", args.hardware] if args.hardware else [])
-            got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model)
+            got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model, k if twins else "")
             done[rec.id, k] = got
             told = f"{got['seconds']:.0f} s, by {got['by']}" if got["ok"] else f"nothing: {got['error']}"
             say(f"made {len(done)} of {len(jobs)}: {rec.id}, {k} version ({told})")
@@ -258,13 +262,13 @@ def compare(args: argparse.Namespace) -> int:
 def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: dict, model: bool, work: Path, out: Path) -> int:
     notes: list[str] = []
     if both["old"].key == both["new"].key:
-        notes.append("Both versions are the same code. Differences come from the model alone.")
+        notes.append("Both versions are the same code. Every difference is chance: what the model does another time.")
     made = make_all(args, recs, both, work, notes, model)
     if not made:
         raise SystemExit("none of the recordings could be had, so there is nothing to compare")
     if len({r.kind for r in recs}) < recordings.KINDS_LEAST or len(made) < len(recs):
         notes.append(
-            f"Only {len(made)} recordings of {len({m['recording'].kind for m in made})} kinds: a proof needs all five kinds."
+            f"Only {some(len(made), 'recording')} of {some(len({m['recording'].kind for m in made}), 'kind')}: a proof needs all five."
         )
     pairs = real_pairs(args.what, made, work / "stills", model)
     plain = [f"{m['recording'].id} ({k})" for m in made for k in ("old", "new") if model and m[k]["by"] == "rules"]
@@ -274,7 +278,7 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
         notes.append(f"Not counted: {', '.join(lost)}. The table says why.")
     kept = recordings.load(out / "seed.json") or {"seed": secrets.randbelow(2**32)}  # the page stays the same when a run goes on
     recordings.store(out / "seed.json", kept)
-    pairs += known_pairs(args.what, pairs)
+    pairs += known_pairs(args.what, pairs, kept["seed"])
 
     judge, stopped, open_ = None, None, [p for p in pairs if not p["settled"]]
     if args.no_judge:
@@ -290,7 +294,7 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
 
     quoted = subprocess.list2cmdline([str(out)]) if os.name == "nt" else shlex.quote(str(out))
     count_line = f"uv run python scripts/taste_bench.py count {quoted} LINE"
-    key = page.write(args.what, pairs, kept["seed"], count_line, out / "page.html")
+    key = page.write(args.what, pairs, kept["seed"], out / "page.html")
     recordings.store(out / "key.json", key)
     doc = {
         "schema": "rushes.taste-result/1", "what": args.what, "old": both["old"].name, "new": both["new"].name,
@@ -328,7 +332,7 @@ def _result(doc: dict, judged: bool, stopped: str | None, open_: bool) -> int:
             c = doc["check"]
             doc["summary"] = (
                 f"No verdict: this judge cannot be trusted with this. Of {c['worse']} deliberately worse ones it found {c['right']} "
-                f"and preferred {c['wrong']}. Use a stronger model, or vote on the page."
+                f"and preferred {c['wrong']}; of {c['twice']} pairs of the same thing twice {c['twice_same']} were ties. Use a stronger model, or vote on the page."
             )
             return NO_VERDICT
         if doc["unusable"] > 0.2 * 2 * doc["judges"] * len([p for p in doc["pairs"] if not p["settled"]]):

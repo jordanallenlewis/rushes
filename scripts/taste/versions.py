@@ -249,14 +249,22 @@ def _why(r: subprocess.CompletedProcess) -> str:
 
 
 def make(
-    what: str, version: Version, take: Path, profile: str, options: list[str], work: Path, minutes: float, model: bool = False
+    what: str,
+    version: Version,
+    take: Path,
+    profile: str,
+    options: list[str],
+    work: Path,
+    minutes: float,
+    model: bool = False,
+    twin: str = "",
 ) -> dict:
     """``{ok, files, folder, seconds, by, error, lost}`` of one version on one recording. Made once, then reused.
 
     ``lost``: the version itself failed. A result that was not found, or one that took too long on this computer, says
     nothing about taste. ``model``: a model is connected; what was made without it is not remembered, so that the next
-    start tries again."""
-    given = [RECIPE, what, version.key, version.python, digest(take), profile, options]
+    start tries again. ``twin``: keeps two results of the same code apart."""
+    given = [RECIPE, what, version.key, version.python, digest(take), profile, options, twin]
     given.append(settings.path().read_text(encoding="utf-8") if settings.exists() else "")
     key = hashlib.sha256(json.dumps(given).encode()).hexdigest()[:20]
     folder = work / "made" / key

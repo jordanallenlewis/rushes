@@ -46,7 +46,7 @@ def _judges(pair: dict, sides: tuple[str, str]) -> str:
     return f"The judges chose {names.get(pair['outcome'], 'neither')}. {why[:1].upper()}{why[1:]}"
 
 
-def write(what: str, pairs: list[dict], seed: int, count: str, dst: Path) -> dict:
+def write(what: str, pairs: list[dict], seed: int, dst: Path) -> dict:
     """Write the page and return its key: ``{id, pairs: [{pair, sides}]}``, sides from left to right."""
     rng = random.Random(seed)
     real = [p for p in pairs if not p["known"] and not p["settled"]]
@@ -61,9 +61,7 @@ def write(what: str, pairs: list[dict], seed: int, count: str, dst: Path) -> dic
                      "credit": p["credit"], "judges": _judges(p, sides)})  # fmt: skip
     content = json.dumps([[r["kind"], r["about"], r["left"], r["right"]] for r in rows])
     page_id = hashlib.sha256((str(seed) + content).encode()).hexdigest()[:6]
-    data = json.dumps({"id": page_id, "ask": ASK[what], "count": count, "pairs": rows}, ensure_ascii=False).replace(
-        "<", "\\u003c"
-    )
+    data = json.dumps({"id": page_id, "ask": ASK[what], "pairs": rows}, ensure_ascii=False).replace("<", "\\u003c")
     html = Path(__file__).with_name("page.html").read_text(encoding="utf-8").replace("__DATA__", data)
     if rows:
         dst.write_text(html, encoding="utf-8")

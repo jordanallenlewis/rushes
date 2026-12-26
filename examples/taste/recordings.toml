@@ -7,14 +7,14 @@ schema = "rushes.taste/1"
 id = "interview-adapter"
 kind = "interview"
 profile = "talking-head"
-about = "An engineer tells what the part between two rocket stages does and how many years it took to build."
+about = "An engineer tells what the part between two rocket stages does and that it took several years to build."
 page = "https://images.nasa.gov/details/MSFC_SLS_07172020_LVSA_Rollout_Keith_Higginbotham"
 url = "https://images-assets.nasa.gov/video/MSFC_SLS_07172020_LVSA_Rollout_Keith_Higginbotham/MSFC_SLS_07172020_LVSA_Rollout_Keith_Higginbotham~medium.mp4"
 size = 26304333
 sha256 = "beb3d6e15e204caa4ef8909bf0eea211d8fc9d75b1eb1793582224419e9fb30d"
 parts = [[0.0, 45.6], [62.8, 87.4]]
 words = "words/interview-adapter.json"
-licence = "public domain (US government work)"
+licence = "public domain (NASA footage, conditions in MANIFEST.md)"
 credit = "Footage: NASA (public domain). NASA does not endorse Rushes."
 
 [[recording]]
@@ -28,21 +28,21 @@ size = 23664645
 sha256 = "a592ed43fcae3034f93c412485a2ca41b905670766b1f9aea3c6a7dc82d14388"
 parts = [[0.0, 20.4], [45.2, 78.2]]
 words = "words/interview-welding.json"
-licence = "public domain (US government work)"
+licence = "public domain (NASA footage, conditions in MANIFEST.md)"
 credit = "Footage: NASA (public domain). NASA does not endorse Rushes."
 
 [[recording]]
 id = "talk-globe"
 kind = "talk"
 profile = "talking-head"
-about = "An astronaut explains with a floating globe why a slow stop hurts less than a sudden one."
+about = "An astronaut pushes a floating globe against a hard wall and explains why a short hit means a large force."
 page = "https://images.nasa.gov/details/jsc2024m000115-STEMonstrations_Momentum_and_Impulse_social"
 url = "https://images-assets.nasa.gov/video/jsc2024m000115-STEMonstrations_Momentum_and_Impulse_social/jsc2024m000115-STEMonstrations_Momentum_and_Impulse_social~medium.mp4"
 size = 89603234
 sha256 = "bd02478e1ae570a1da0e72067519a449a630f5ef27af1bceb8119fd799041f4e"
 parts = [[111.4, 193.4]]
 words = "words/talk-globe.json"
-licence = "public domain (US government work)"
+licence = "public domain (NASA footage, conditions in MANIFEST.md)"
 credit = "Footage: NASA (public domain). NASA does not endorse Rushes."
 
 [[recording]]
@@ -56,5 +56,5 @@ size = 100510387
 sha256 = "02e23829475a24e49c18c843eb92bc165692a7eab18fedb95f1d18f13577d1df"
 parts = [[185.6, 257.2]]
 words = "words/vlog-washcloth.json"
-licence = "public domain (US government work)"
+licence = "public domain (NASA footage, conditions in MANIFEST.md)"
 credit = "Footage: NASA (public domain). NASA does not endorse Rushes."
