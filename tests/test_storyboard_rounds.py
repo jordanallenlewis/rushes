@@ -386,3 +386,147 @@ def test_silent_clips_nobody_saw_keep_the_makers_order(again, monkeypatch, tmp_p
         (tmp_path / "run/work/storyboard/proposal.json").unlink()
         _, asked = made(look)
         assert kind in asked
+
+
+def gone_from(m):
+    """Their storyboard, taken away again as if they were still at work on it."""
+    text = (m.dir / "proposal.json").read_text()
+    for name in ("proposal.json", best.FILE):
+        (m.dir / name).unlink()
+    return text
+
+
+HARBOUR = 'heard: "Nobody in the harbour'
+
+
+@pytest.mark.parametrize(
+    ("when", "dies"), [("words", False), ("words", True), ("promise", False), ("story", False), ("editor", False)]
+)
+def test_one_that_was_finished_meanwhile_stays(make, when, dies):
+    """Before the first version of this one was written, or while its model went away."""
+    m, _, _, theirs = make(Model(likes=HARBOUR))
+    text = gone_from(m)
+
+    def meanwhile(req):
+        if req["label"].endswith(when):
+            (m.dir / "proposal.json").write_text(text)
+            if dies:
+                return None
+        return None if dies else Model(likes=HARBOUR, ideas=None)(req)
+
+    make(meanwhile)
+    assert on_disk(m)["beats"] == theirs["beats"]
+
+
+def test_a_small_model_does_not_write_over_one_that_was_finished_meanwhile(make):
+    m, _, _, theirs = make(Model(likes=HARBOUR))
+    text, looked = gone_from(m), []
+    likes = Model(likes=HARBOUR, finds=[[fault()]])
+
+    def meanwhile(req):
+        label = req["label"].removeprefix("storyboard ")
+        if label == "second look":
+            looked.append(1)
+            (m.dir / "proposal.json").write_text(text)
+            return {"check": "repeats", "beat": 1, "what": "The greeting adds nothing", "fix": "drop", "first": 1, "last": 1, "after": 0,
+                    "picture": "", "from_word": "", "say": ""} if len(looked) == 1 else None  # fmt: skip
+        if label == "comparison" and "STORYBOARD A" in req["user"]:
+            return {
+                "difference": "d",
+                "better": "B" if "Hello" in req["user"].split("STORYBOARD A")[1].split("STORYBOARD B")[0] else "A",
+            }
+        return likes(req)
+
+    make(meanwhile, SMALL)
+    assert looked and on_disk(m)["beats"] == theirs["beats"]
+
+
+def test_a_slow_model_still_gives_its_first_storyboard(make, monkeypatch):
+    """The time is for making it better. The first one takes what it takes, as before there were rounds."""
+    clock = [time.monotonic()]
+    monkeypatch.setattr(rounds.time, "monotonic", lambda: clock[0])
+
+    def slow(req):
+        clock[0] += min(130.0, req["cfg"]["timeout"])
+        return Model()(req) if req["cfg"]["timeout"] >= 130 else None
+
+    _, _, _, doc = make(slow, SMALL, **{"llm.timeout": 300})
+    assert doc["made"]["by"] != "rules" and doc["title"] and doc["made"]["ended"] == "time"
+    assert all(b["why"] for b in doc["beats"])
+
+
+WRONG = {
+    "where": "reason",
+    "beat": 1,
+    "words": "kept its shape",
+    "what": "Nobody says that",
+    "true_is": "It floats",
+    "matters": True,
+}
+
+
+def test_a_reason_is_written_anew_and_the_video_stays(make, monkeypatch):
+    looks, look = [{"faults": [WRONG]}, {"faults": []}], []
+
+    def facts(req):
+        look.append(1)
+        return looks.pop(0) if len(looks) > 1 else looks[0]
+
+    def pictures(req):  # asked about pictures again, it would choose others
+        got = Model()(req | {"label": "storyboard reasons"})
+        return {"beats": [b | {"move_in": bool(look)} for b in got["beats"]]}
+
+    _, told, _, doc = make(Model(facts=facts, beats=pictures))
+    assert doc["made"]["rounds"] == 2 and not any(b["camera"] for b in doc["beats"][:1])
+
+
+def test_a_false_reason_nobody_can_write_anew_is_taken_out_and_told_so(make):
+    there = [True]
+
+    def model(req):
+        if there[0] and req["label"].endswith("facts"):
+            there[0] = False
+            return {"faults": [WRONG]}
+        return Model()(req) if there[0] else None
+
+    _, _, _, doc = make(model)
+    row = next(r for r in doc["review"] if r["what"] == "Nobody says that")
+    assert doc["beats"][0]["why"] == "" and row["did"] == "took it out"
+
+
+def test_a_first_proposal_alone_does_not_replace_a_better_one(make, again, monkeypatch):  # noqa: F811
+    _, _, _, one = make(Model(likes=HARBOUR))
+    m, _ = again(spoken(LONG), **{"retakes.enabled": False})
+    answers(monkeypatch, *[Model(likes=HARBOUR)] * 200)
+    assert first_line(m.make(improve=False)) == first_line(one) == first_line(on_disk(m))
+
+
+def test_an_old_note_does_not_stay_when_a_model_answers_again(make):
+    m, _, _, _ = make(Model(likes=HARBOUR))
+    make(lambda req: None)
+    doc = on_disk(m)
+    assert doc["made"]["note"].startswith("No model answered")
+    doc["beats"][0]["at"]["t0"] = round(doc["beats"][0]["at"]["t0"] - 0.3, 2)  # the parts fall in another way now
+    (m.dir / "proposal.json").write_text(json.dumps(doc))
+    _, _, _, two = make(Model(likes=HARBOUR))
+    assert "note" not in two["made"] and two["made"]["ended"] == "kept"
+
+
+def test_silent_clips_somebody_saw_are_not_ordered_blind_later(again, monkeypatch):  # noqa: F811
+    from tests.storyboard_look import silent
+    from tests.test_storyboard_propose import ABOUT
+
+    monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
+
+    def made(look, order):
+        m, _ = again(look)
+        m.prof.values["style.notes"], m.prof.source["style.notes"] = ABOUT, "--set"
+        ideas_ = [{"first": n, "title": "The boat"} for n in order]
+        answers(monkeypatch, *[Model(story=understood(ending=4, ideas=ideas_, point="It floats."), ideas=None)] * 300)
+        return [(b["at"]["file"], b["at"]["t0"]) for b in m.make()["beats"]]
+
+    look = silent()
+    for r in look["files"]:
+        for s in r["shots"]:
+            s["shows"] = f"A boat in {r['name']} at {s['t0']}"
+    assert made(look, (4, 1, 2)) == made(silent(), (1, 2, 4))

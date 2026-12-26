@@ -196,3 +196,10 @@ def test_a_line_that_leans_on_a_line_elsewhere_is_a_fault(tmp_path):
     assert [(f["check"], f["beat"]) for f in leaning()] == [("order", 6)]
     plan.drop[2] = "left out"  # what it leaned on is gone: that is for the readers to say
     assert not leaning()
+
+
+def test_lines_that_play_twice_keep_their_own_copies(boat):
+    st, _ = boat
+    a, b = st.again([1, 2]), st.again([2, 3])
+    assert st.again([1, 2]) == a and st.again([2, 3]) == b and not set(a) & set(b)
+    assert all(st.by_n[x[-1]]["last"] for x in (a, b))

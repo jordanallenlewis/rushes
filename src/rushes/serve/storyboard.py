@@ -512,12 +512,15 @@ class Makers:
         """Make one. Pressed twice it is the same one, unless something else was said about what the video is for: then it
         starts again with that, and the best version so far stays on the page meanwhile."""
         asked = self._purpose(take)
+        while (old := self._going(take, prof)) is not None:
+            if old.asked == asked:
+                return old.view()
+            old.stopped = True
+            self._end(old)  # without the lock: it can take some seconds
+            old.over = True
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:
-                if old.asked == asked:
-                    return old.view()
-                old.stopped = True
-                self._end(old)
+                return old.view()  # pressed twice at the same moment
             argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
             proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                 argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -527,6 +530,11 @@ class Makers:
             made = self._all[(take, prof)] = Making(proc, asked=asked)
         threading.Thread(target=self._follow, args=(made,), daemon=True).start()
         return made.view()
+
+    def _going(self, take: str, prof: str) -> Making | None:
+        with self._lock:
+            made = self._all.get((take, prof))
+            return made if made and not made.over else None
 
     def _purpose(self, take: str) -> str:
         """What the maker said the video is for, as a storyboard that starts now will read it."""

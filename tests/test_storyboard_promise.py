@@ -193,3 +193,10 @@ def test_another_way_to_open_shows_whole_sentences(tmp_path):
     ]
     text = " ".join(board.show({**doc, "openings": rows, "opening": 1}).split())
     assert '"The hull was painted red.": Clear.' in text and '"We went out one ...": Clear.' in text
+
+
+def test_nothing_that_can_be_used_is_no_promise(tmp_path):
+    st, _ = story(tmp_path)
+    for u in st.units:
+        u["flag"] = "cut_off"
+    assert promise.find(st) is None

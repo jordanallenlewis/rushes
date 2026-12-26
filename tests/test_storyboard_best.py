@@ -1,6 +1,7 @@
 """The best storyboard so far stays: when it is made again, when no model answers, and when it is stopped half way."""
 
 import json
+import shutil
 
 import pytest
 
@@ -126,3 +127,15 @@ def test_a_version_is_another_video_and_says_what_is_different(again, monkeypatc
     other["beats"][0]["seen"] = {"kind": "clip", "file": "boat.mp4", "from": 0.0, "hold": 2.0, "otherwise": seen}
     m.write(other)
     assert best.versions(m.dir)[0]["say"] == "Another title, other pictures"
+
+
+def test_another_version_of_rushes_left_one_that_can_be_opened_again(again, monkeypatch):
+    """A project from before there was a list of versions, and one that was stopped between two files."""
+    m, _ = again()
+    by_kind(monkeypatch, story=understood(ending=6))
+    m.make(improve=False)
+    (m.dir / best.FILE).unlink()
+    shutil.rmtree(m.dir / best.FOLDER)
+    old = best.rev(best.there(m.dir))
+    m.write(best.there(m.dir) | {"title": "The oak"})
+    assert [v["say"] for v in best.versions(m.dir)] == ["Another title", "From before"] and best.versions(m.dir)[1]["rev"] == old

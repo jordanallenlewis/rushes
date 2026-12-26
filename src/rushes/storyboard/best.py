@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 FILE, FOLDER = "versions.json", "boards"
 MOST = 20  # versions in the list
+ROW = ("rev", "at", "title", "seconds", "parts", "say")
 MOVED = ("Moved to the start.", "Moved from its original place.")
 TWICE = "It plays first here and again in its own place."
 
@@ -79,8 +80,8 @@ def versions(folder: Path) -> list[dict]:
     """``{rev, at, title, seconds, parts, say}`` of every version that can still be opened, newest first."""
     try:
         rows = json.loads(read_text_shared(folder / FILE))
-        return [r for r in rows if (folder / FOLDER / f"{r['rev']}.json").is_file()]
-    except (OSError, ValueError, KeyError, TypeError):
+        return [r for r in rows if r.keys() >= set(ROW) and (folder / FOLDER / f"{r['rev']}.json").is_file()]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
 
 

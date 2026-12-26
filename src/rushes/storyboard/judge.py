@@ -161,6 +161,7 @@ class Look:
     faults: list[dict] = field(default_factory=list)
     answered: set[str] = field(default_factory=set)
     about: str = ""
+    unplaced: set[str] = field(default_factory=set)  # readers who found something and could not say where
     skipped: set[str] = field(default_factory=set)  # lines of the bar nobody was asked about
 
     @property
@@ -185,7 +186,8 @@ EDITOR_TASK = """You see this finished video for the first time{stretch}:
 
 Name the faults that hurt it, the worst first, at most {most}. Look for:
 {checks}
-For each: beat = its number, check = which of these, words = 3 to 8 words of that beat, copied exactly, what = what is wrong \
+For each: beat = its number (0 when it is about the whole video), check = which of these, words = 3 to 8 words of that beat, copied \
+exactly ("" for the whole video), what = what is wrong \
 there and why, in at most 25 plain words, matters = true only when somebody would stop watching, lose the thread or feel \
 cheated because of it; false when it is a matter of taste. An empty list is a good answer when nothing hurts it. Do not \
 name what cannot be helped with these recordings, such as a missing picture."""
@@ -229,9 +231,19 @@ misled or put off. An empty list is a good answer."""
 
 
 def _in(words: str, text: str) -> bool:
-    """Whether the quoted words are there, whatever the commas and capitals."""
-    want, have = ([w for w in (broll.norm(x) for x in t.split()) if w] for t in (words, text))
-    return len(want) >= 1 and any(have[k : k + len(want)] == want for k in range(len(have) - len(want) + 1))
+    """Whether the quoted words are there, whatever the commas, capitals and apostrophes, and also in a script that puts no
+    spaces between words."""
+    want, have = ([w for w in (broll.norm(x.replace("’", "'")) for x in t.split()) if w] for t in (words, text))
+    if want and any(have[k : k + len(want)] == want for k in range(len(have) - len(want) + 1)):
+        return True
+    letters = "".join(want)
+    return len(letters) >= 2 and not letters.isascii() and letters in "".join(have)
+
+
+class Found(list):
+    """The findings of one reader. ``lost``: how many that matter to him could not be found where he said."""
+
+    lost = 0
 
 
 def _finding(story: Story, doc: dict, lens: str, check: str, row: dict, text: str) -> dict | None:
@@ -239,7 +251,8 @@ def _finding(story: Story, doc: dict, lens: str, check: str, row: dict, text: st
     what = no_numbers(" ".join(row["what"].split()).rstrip("."))
     if not 0 <= row["beat"] <= len(doc["beats"]) or len(what) < 8:
         return None
-    if not _in(row["words"], text):
+    whole = lens == "editor" and row["beat"] == 0  # "it never comes to its point" has no place
+    if not whole and not _in(row["words"], text):
         story.refuse(f'the finding "{what}": "{row["words"]}" is not there')
         return None
     return {"lens": lens, "check": check, "beat": row["beat"], "what": what, "words": " ".join(row["words"].split()),
@@ -288,13 +301,15 @@ def editor(
     got = story.ask("editor", user, schema, most=120 + 130 * most, system=WATCHER)
     if got is None:
         return None
-    out = []
+    out = Found()
     for r in got["faults"]:
         heard = doc["beats"][r["beat"] - 1]["heard"]["text"] if 1 <= r["beat"] <= len(doc["beats"]) else ""
         if not heard and 1 <= r["beat"] <= len(doc["beats"]):  # nobody speaks there: the picture is what can be named
             heard = r["words"] = board.seen_text(doc["beats"][r["beat"] - 1]["seen"])
         if f := _finding(story, doc, "editor", r["check"], r, heard):
             out.append(f)
+        else:
+            out.lost += bool(r["matters"])
     return out
 
 
@@ -318,7 +333,7 @@ def facts(story: Story, doc: dict, only: range | None = None) -> list[dict] | No
     got = story.ask("facts", user, schema, most=120 + 180 * most, system=WATCHER)
     if got is None:
         return None
-    out = []
+    out = Found()
     for r in got["faults"]:
         whole = r["where"] in ("title", "point")
         r["beat"] = 0 if whole else r["beat"]
@@ -336,6 +351,8 @@ def facts(story: Story, doc: dict, only: range | None = None) -> list[dict] | No
             continue
         if f := _finding(story, doc, "facts", "promise" if r["where"] == "title" else "truth", r, text):
             out.append(f | {"where": r["where"], "true_is": " ".join(r["true_is"].split())})
+        else:
+            out.lost += bool(r["matters"])
     return out
 
 
@@ -455,6 +472,8 @@ def look(together: Callable, story: Story, plan: Plan, doc: dict, *, sees: bool,
         out.answered.add(lens)
         rows, out.about = got if lens == "stranger" else (got, out.about)
         out.faults += rows
+        if getattr(rows, "lost", 0) and not any(f["matters"] for f in rows):
+            out.unplaced.add(lens)
     out.answered -= silent  # half a reading is none
     out.skipped = {"one point"} if len(windows) > 1 else set()  # nobody who reads a few beats can tell
     return out
@@ -465,7 +484,7 @@ def bar(seen: Look | None) -> list[dict]:
     out = []
     for check, (lens, say) in BAR.items():
         fault = next((f for f in (seen.open if seen else []) if f["check"] == check), None)
-        read = seen is not None and check not in seen.skipped and (not lens or lens in seen.answered)
+        read = seen is not None and check not in seen.skipped and (not lens or lens in seen.answered - seen.unplaced)
         state = "weak" if fault else "met" if read else "open"
         out.append(
             {"check": check, "say": say, "state": state} | ({"why": fault["what"], "beat": fault["beat"]} if fault else {})
@@ -475,4 +494,4 @@ def bar(seen: Look | None) -> list[dict]:
 
 def good_enough(seen: Look) -> bool:
     """The bar is met: everybody who has to read it has, and nothing that matters was found."""
-    return not seen.open and all(lens in seen.answered for lens in NEEDED)
+    return not seen.open and not seen.unplaced and all(lens in seen.answered for lens in NEEDED)

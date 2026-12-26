@@ -364,7 +364,9 @@ class Story:
         self.heard = False  # the words were read once more (``hear_again``)
         self.until: float | None = None  # no question is asked after this moment
         self.at: tuple[str | None, ...] = (None, None, None, None)  # (tier, provider, address, model) that answered last
+        self.slowest = 0.0  # seconds of the longest question that was answered
         self._lock = threading.Lock()  # of the parts, which grow when a line plays twice
+        self.twins: dict[tuple[int, ...], list[int]] = {}  # a line -> the parts it plays as when it plays first as well
 
     def fork(self) -> Story:
         """The same story for a question that is asked beside others: its own notes, the same parts."""
@@ -378,6 +380,7 @@ class Story:
             self.refused += o.refused
             self.calls += o.calls
             self.model_s += o.model_s
+            self.slowest = max(self.slowest, o.slowest)
             self.who, self.at = o.who or self.who, o.at if o.at[0] else self.at
             self.why_not = o.why_not or self.why_not
 
@@ -410,6 +413,7 @@ class Story:
         if got.data is None:
             self.why_not = got.why
             return None
+        self.slowest = max(self.slowest, time.monotonic() - t)
         self.who, self.at = got.model or got.provider, (got.tier, got.provider, got.url, got.model)
         return got.data
 
@@ -458,10 +462,9 @@ class Story:
     def again(self, part: list[int]) -> list[int]:
         """Copies of parts that play first and once more in their place. They get numbers of their own."""
         with self._lock:
-            twins = {u["again"]: u["n"] for u in self.units if u.get("again")}
-            if set(part) <= set(twins):
-                return [twins[n] for n in part]
-            out = []
+            if out := self.twins.get(tuple(part)):
+                return list(out)
+            out = self.twins[tuple(part)] = []
             for n in part:
                 twin = {**self.by_n[n], "n": self.units[-1]["n"] + 1, "again": n, "flag": None}
                 twin["sentence"] = ("again", self.by_n[n]["sentence"])
@@ -469,7 +472,7 @@ class Story:
                 self.by_n[twin["n"]] = twin
                 out.append(twin["n"])
             self.by_n[out[-1]]["last"] = True  # a statement of its own, even when its sentence goes on later
-            return out
+            return list(out)
 
     @property
     def speech(self) -> bool:
@@ -1276,6 +1279,7 @@ LOOK_PICTURES_TASK = """The maker told you what this is. For every beat:
 
 # -------------------------------------------------------------------------------------------------------------- make
 BLIND_NOTE = "Nobody speaks, and nobody could look at the pictures, so they stay in the order you told."
+UNSEEN_NOTE = "Nobody could look at the pictures this time, so this is the storyboard from before."
 KEPT_NOTE = "No model answered this time, so this is the storyboard from before."
 
 
@@ -1322,34 +1326,49 @@ class Maker:
         self.reader = Reader(self.ctx, tell, threads)
         self.tell = self.reader.tell
         self.seconds: dict[str, float] = {}
-        self.look: dict = {"files": []}
-        self.old = best.there(self.dir)  # the storyboard from before: it stays until something better is there
+        self.look: dict | None = None  # what the light read found, once all of it is there
         self.task = ""  # the question this one answers (``best.question``)
+        self.known: set[str] = set()  # the versions on disk that this one wrote, or was compared with
+        self.anew = False  # the sketch of the rules was asked for, whatever there is
+        self.kept = False  # what it ends with is one from before
 
     def mark(self, name: str) -> None:
         self.seconds[name] = round(time.monotonic() - self.reader.started, 2)
 
-    def write(self, doc: dict, *, kept: bool = False) -> dict:
-        """``doc`` is the best storyboard so far: on disk, and in the list of versions when a model made it. ``kept``: it is
-        the one from before, so what it says about how and for what it was made stays."""
+    def earlier(self) -> dict | None:
+        """The finished storyboard on disk, from before or made by somebody else meanwhile: it stays until something better is
+        there. Until everything is read, one that a model made counts as finished."""
+        doc = best.there(self.dir)
+        if self.anew or doc is None or doc["made"]["by"] == "rules" or doc.get("waiting") or not doc["beats"]:
+            return None
+        return doc if self.look is None or best.finished(doc, self.look) else None
+
+    def write(self, doc: dict) -> dict:
+        """``doc`` is the best storyboard so far: on disk, and in the list of versions when a model made it. The one it takes
+        the place of can be opened again."""
         from ..artifacts import write_artifact  # noqa: PLC0415
         from .read import edges_tag  # noqa: PLC0415
         from .steer import style_of  # noqa: PLC0415
 
         read = [r["name"] for r in self.reader.rows]  # a file that comes later is offered (``offers``)
         took = {**self.reader.seconds, **self.seconds}
-        if not kept:
+        if not self.kept:  # one from before says itself how and for what it was made
             doc["made"] |= {"seconds": took, "files": read, "edges": edges_tag(self.prof), **style_of(self.ctx)}
-            doc["made"] |= {"prints": best.prints(self.look), "task": self.task}
-        before = best.there(self.dir)
+            doc["made"] |= {"prints": best.prints(self.look or {"files": []}), "task": self.task}
+        before, words = best.there(self.dir), {r["name"]: r["words"] or [] for r in self.reader.rows}
+        if before and before["made"]["by"] != "rules" and not before.get("waiting"):
+            best.keep(
+                self.dir, "From before", words
+            )  # from before there was a list, or it was stopped right after it was written
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
-        if doc["made"]["by"] != "rules" and not doc["waiting"]:
-            best.keep(self.dir, best.changed(before, doc), {r["name"]: r["words"] or [] for r in self.look["files"]})
+        self.known.add(best.rev(best.there(self.dir) or doc))
+        if doc["made"]["by"] != "rules" and not doc.get("waiting"):
+            best.keep(self.dir, best.changed(before, doc), words)
         return doc
 
     def write_sketch(self, doc: dict) -> dict:
         """The sketch, unless there is something better to look at; -> what is there."""
-        return self.old if self.old is not None else self.write(doc)
+        return self.earlier() or self.write(doc)
 
     def _for_disclosure(self, look: dict) -> None:
         """What the check before any outside service, or an agent program, reads: this take's words, and what the run's scan found."""
@@ -1392,8 +1411,7 @@ class Maker:
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
         early: list[dict] = []
-        if not model or (self.old and (self.old["made"]["by"] == "rules" or self.old.get("waiting"))):
-            self.old = None  # nothing to keep, or the sketch is what somebody asked for
+        self.anew = not model
 
         def on_words() -> None:  # the words are there, some pictures are not: already something to play
             if any(r["words"] for r in self.reader.rows):
@@ -1407,8 +1425,6 @@ class Maker:
         units, plan, story, doc = self.sketch(look)
         self.look = look
         self.task = best.question(look, story.maker_words, style_of(self.ctx))
-        if not best.finished(self.old, look):
-            self.old = None  # it plays something that is not there any more
         self.seconds.setdefault("sketch", self.reader.seconds["read"])
         self.mark("sketch_with_pictures")
         self.tell("sketch", board=self.write_sketch(doc), complete=True)
@@ -1418,7 +1434,7 @@ class Maker:
         self._scenes(doc, look)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")
-        self.tell("done", board=self.write(doc, kept=str(doc["made"].get("note") or "").startswith(KEPT_NOTE)))
+        self.tell("done", board=self.write(doc))
         return doc
 
     def _scenes(self, doc: dict, look: dict) -> None:
@@ -1434,25 +1450,32 @@ class Maker:
         self.mark("scene_pictures")
 
     def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:
-        from . import review, rounds  # noqa: PLC0415
+        from . import judge, review, rounds  # noqa: PLC0415
 
         def document(p: Plan, **extra: Any) -> dict:
             made = {"by": story.who or "model", "calls": story.calls, "model_seconds": round(story.model_s, 1),
                     "refused": list(story.refused)}  # fmt: skip
             return self.document(look, units, p, made=made, **extra)
 
+        def stay(note: str = "") -> dict:
+            """The storyboard from before."""
+            self.kept = True
+            return {**old, "made": {**old["made"], **({"note": note} if note else {})}}
+
         story.describe()
-        compare = improve and not plan.waiting and rounds.comparable(story)
-        if compare:
+        old, compare = self.earlier(), rounds.comparable(story)
+        same = old is not None and old["made"].get("task", self.task) == self.task
+        if same and not compare:
+            return stay(UNSEEN_NOTE)  # another order would only be a guess
+        if improve and compare and not plan.waiting:
             doc = rounds.strongest(self, story, plan, document)
             new = plan
         else:
             doc, new = None, story.understand(plan)
         if doc is not None:
             return doc
-        if new is plan and self.old is not None:
-            why = f" ({story.why_not})" if story.why_not else ""
-            return {**self.old, "made": {**self.old["made"], "note": f"{KEPT_NOTE}{why}"}}
+        if new is plan and (old := self.earlier()) is not None:
+            return stay(f"{KEPT_NOTE} ({story.why_not})" if story.why_not else KEPT_NOTE)
         if new is plan:
             if plan.waiting:  # the pictures may have been described before the model went away
                 sketch = self.document(look, units, plan)
@@ -1462,6 +1485,8 @@ class Maker:
         new = story.apply_house(story.pictures(new))
         new = story.wishes(new)
         doc = document(new)
+        if same and judge.blind(rounds.one_by_one, story, old, doc) != 1:
+            return stay()
         self.mark("story")
         self.tell("story", board=self.write(doc))
         if improve and not new.waiting:

@@ -196,3 +196,26 @@ def test_a_small_model_reads_a_few_beats_at_a_time(tmp_path, monkeypatch):
     assert all(
         r["user"].count("  heard: ") <= judge.WINDOW and r["schema"]["properties"]["faults"]["maxItems"] == 1 for r in editors
     )
+
+
+def test_a_quote_is_found_as_people_write_it():
+    assert judge._in("don't stop", "We don’t stop here.") and judge._in("古い船", "これは古い船です。")
+    assert not judge._in("the storm in Bergen", "This boat was under water.") and not judge._in("", "Anything")
+
+
+def test_a_fault_of_the_whole_needs_no_words_and_a_lost_one_is_no_praise(two, monkeypatch):
+    st, plan, old, _ = two
+    whole = {"beat": 0, "check": "one point", "words": "", "what": "It never comes to its point at all", "matters": True}
+    answers(monkeypatch, {"faults": [whole]})
+    assert [(f["beat"], f["what"]) for f in judge.editor(st, old)] == [(0, "It never comes to its point at all")]
+    lost = {"beat": 1, "check": "order", "words": "words nobody says there", "what": "It comes out of nowhere", "matters": True}
+
+    def reply(req):
+        if "stranger" in req["label"]:
+            return {"about": "a boat", "stays": True, "why": "", "words": ""}
+        return {"faults": [lost] if "editor" in req["label"] else []}
+
+    answers(monkeypatch, *[reply] * 9)
+    seen = judge.look(rounds.one_by_one, st, plan, old, sees=False, small=False)
+    assert not seen.open and not judge.good_enough(seen)
+    assert next(r["state"] for r in judge.bar(seen) if r["check"] == "order") == "open"

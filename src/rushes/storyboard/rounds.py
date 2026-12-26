@@ -30,6 +30,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import combinations
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from ..agent.detect import TEXT_PROGRAMS
@@ -132,7 +133,6 @@ class Work:
     seen: judge.Look = field(default_factory=judge.Look)
     fresh: bool = False  # the last look was at the best version as it is now
     took: float = 0.0  # seconds of the longest round so far
-    own_rev: str = ""  # what this work wrote last
     lost: set[tuple] = field(default_factory=set)  # pictures that were tried and did not win
 
     # -- small things
@@ -157,22 +157,36 @@ class Work:
 
     def other(self, doc: dict) -> dict | None:
         """The storyboard somebody else made meanwhile, unless ``doc`` wins against it."""
-        there = best.there(self.maker.dir)
-        if there is None or not self.own_rev or best.rev(there) == self.own_rev or not best.finished(there, self.maker.look):
+        there = self.maker.earlier()
+        if there is None or best.rev(there) in self.maker.known or there["made"].get("task") != self.maker.task:
             return None
-        if there["made"].get("task") != self.maker.task or self.beats(there, doc) == 1:
+        if self.beats(there, doc) == 1:
+            self.maker.known.add(best.rev(there))
             return None
         log("storyboard: a better one was made somewhere else meanwhile; it stays")
         return there
 
-    def write(self, v: Version) -> bool:
-        """``v`` is the best so far, on disk and on the page; not over a better one somebody else made meanwhile."""
-        if self.other(v.doc) is not None:
-            return False
+    def write(self, v: Version) -> None:
+        """``v`` is the best so far: on disk and on the page, but not over a better one somebody else made meanwhile. The work
+        goes on with ``v``, and at the end the two are compared once more."""
         self.best, self.fresh = v, False
-        self.maker.write(v.doc)
-        self.own_rev = best.rev(best.there(self.maker.dir) or v.doc)
-        return True
+        if self.other(v.doc) is None:
+            self.maker.write(v.doc)
+
+    def write_small(self, doc: dict) -> dict:
+        """The same for ``review.improve``, which has compared ``doc`` itself."""
+        return doc if self.other(doc) is not None else self.maker.write(doc)
+
+    def timed(self, st: Story) -> Story:
+        """This question is about more than the first storyboard: it has to fit into the time."""
+        st.until = self.until
+        return st
+
+    @staticmethod
+    def untimed(st: Story) -> Story:
+        """This one belongs to the first storyboard, and takes what it takes."""
+        st.until = None
+        return st
 
     # -- the ideas
     def ideas(self, plan: Plan) -> bool:
@@ -195,9 +209,12 @@ class Work:
             if self.means.small and plain is not plan:
                 others = self._few(plain, found["rest"] if found else [{"what": plain.point}])
         else:
-            plain, others = self.together([lambda st: st.understand(plan, found), lambda st: ideas.different(st, plan)])
+            plain, others = self.together(
+                [lambda st: st.understand(plan, found), lambda st: ideas.different(self.timed(st), plan)]
+            )
         if plain is plan:
             return False
+        self.timed(story)
         first = self.version(self.story.apply_house(plain), "as it was recorded")
         if self.old is None:
             self.maker.mark("story")
@@ -269,12 +286,12 @@ class Work:
         """The winner gets its pictures and reasons, and beside that a version with what the others do better."""
         story = self.story
         if won.old:
-            self.best, self.own_rev = won, best.rev(won.doc)
+            self.best = won
         if won.stuck:
             return  # it cannot be worked on with these recordings, and it is the better one: it stays as it is
         self.say("Choosing the pictures and writing the reasons")
         losers = [review.board_text(story, v.plan) for v in lost if not v.stuck]
-        jobs: list[Callable] = [lambda st: self.dress(st, won.plan)]
+        jobs: list[Callable] = [lambda st: self.dress(self.untimed(st), won.plan)]
         if losers and not self.means.small and story.speech:
             jobs.append(lambda st: self.anew(st, won.plan, "carry", [], losers))
         dressed, *more = self.together(jobs)
@@ -353,7 +370,7 @@ class Work:
             if judge.good_enough(self.seen):
                 self.ended = "bar"
                 return
-            if not self.seen.open:  # nothing was found, and not everybody could read it
+            if not self.seen.open and not self.seen.unplaced:  # nothing was found, and not everybody could read it
                 self.ended = "model"
                 return
             if spent or self.rounds >= self.means.rounds:
@@ -362,6 +379,8 @@ class Work:
             if self.left() <= self.took * 0.6:
                 self.ended = "time"
                 return
+            if not self.seen.open:  # somebody found something and could not say where: it is read once more
+                continue
             before = len(misses)
             won = self.mend_small(misses) if self.means.small else self.mend(misses)
             idle = 0 if won else idle + (len(misses) == before)
@@ -406,7 +425,7 @@ class Work:
         )
         of = "the title and the pictures" if titled or done else "a part that is over at once" if short else "the reasons"
         self.say(f"Round {self.rounds}: mending " + (f"what readers stumbled over: “{rest[0]['what']}”" if rest else of))
-        jobs: list[Callable] = [lambda st: self.dress(st, plan)] if written else []
+        jobs: list[Callable] = [lambda st: review._reasons(st, plan)] if written else []
         if titled or done or short:
 
             def small(st: Story) -> Version | None:
@@ -420,8 +439,11 @@ class Work:
         jobs += [lambda st, w=w: self.anew(st, plan, w, rest) for w in ways]
         got = self.together(jobs)
         if written:  # nobody who watches the video sees these: they are put right without a comparison
-            self.write(self.version(got.pop(0), self.best.way))
-            self._note(written, True, "wrote it anew", "")
+            new = got.pop(0)
+            self.write(self.version(new, self.best.way))
+            for f in written:
+                there = new.notes.get(groups[f["beat"] - 1][0], {}).get("why" if f["where"] == "reason" else "title")
+                self._note([f], True, "wrote it anew" if there else "took it out", "")
         won = self._duel([v for v in got if v is not None], [f for f in faults if f not in written], "")
         if not won:
             misses += ways
@@ -493,8 +515,9 @@ class Work:
         for v in ready:
             if not winners or v is not winners[0]:
                 self._note(v.mends or faults, False, f"{v.way}: not kept, it was no better", v.way)
-        if not winners or not self.write(winners[0]):
+        if not winners:
             return False
+        self.write(winners[0])
         row = self._note(winners[0].mends or faults, True, did or winners[0].way, winners[0].way)
         row["at"] = round(time.monotonic() - self.maker.reader.started, 2)
         self.maker.tell("improved", fault=row, board=self.best.doc)
@@ -513,14 +536,15 @@ class Work:
     def mend_small(self, misses: list[str]) -> bool:
         """For a model that reads little: one fault and one repair at a time, and when that brings nothing another order."""
         story, before = self.story, judge.watched(self.best.doc)
-        self.say(f"Round {self.rounds}: mending one thing at a time")
-        doc = review.improve(
-            story, self.best.plan, self.document, self.maker, looks=LOOKS_SMALL, hint=ideas.said_of(self.seen.open)
+        guarded = SimpleNamespace(
+            tell=self.maker.tell, write=self.write_small, reader=self.maker.reader, seconds=self.maker.seconds
         )
+        self.say(f"Round {self.rounds}: mending one thing at a time")
+        doc = review.improve(story, self.best.plan, self.document, guarded, looks=LOOKS_SMALL, hint=ideas.said_of(self.seen.open))
         self.found += [{**f, "round": self.rounds} for f in doc["review"] if f.get("did") != "still open"]
         plan = best.plan_of(story, doc)
         if plan is not None:
-            self.best, self.own_rev = Version(plan, doc, self.best.way), best.rev(best.there(self.maker.dir) or doc)
+            self.best = Version(plan, doc, self.best.way)
         if judge.watched(self.best.doc) != before:
             return True
         if "order" in misses or not story.speech or self.left() <= 0:
@@ -540,7 +564,7 @@ class Work:
         """What is still missing around the best version, and the honest account of how it was made."""
         story, v = self.story, self.best
         # a few short questions, without which it would be shown half done; not many minutes for a model that is gone
-        story.until = time.monotonic() + LAST_S
+        story.until = time.monotonic() + (LAST_S if self.ended == "model" else max(LAST_S, 4 * story.slowest))
         if v.stuck:
             return self._account(dict(v.doc))
         self.say("Writing down what is left to know")
@@ -563,6 +587,7 @@ class Work:
                 {k: f[k] for k in ("check", "beat", "what")} for f in judge.provable(self.story, self.best.plan) if f["matters"]
             ]
         doc["weak"] = weak[:WEAK_MOST]
+        doc["made"].pop("note", None)  # of a time when no model answered
         doc["made"] = {**doc["made"], "ideas": self.compared, "rounds": self.rounds, "bar": judge.bar(seen), "ended": self.ended,
                        "small": self.means.small, "saw_pictures": bool(seen and "pictures" in seen.answered)}  # fmt: skip
         return doc
@@ -616,11 +641,13 @@ def strongest(maker: Maker, story: Story, plan: Plan, document: Callable[..., di
     """The best storyboard these recordings and this model give in the time there is; None: no model answered."""
     minutes = float(maker.prof.get("review.storyboard_minutes", 6.0) or 6.0)
     started = time.monotonic()
-    story.until = started + 60 * minutes
     if story.speech:
         story.hear_again()
-    old = maker.old if maker.old and maker.old["made"].get("task", maker.task) == maker.task else None
-    work = Work(maker, story, document, means_of(story), story.until, old)
+    old = maker.earlier()
+    old = old if old and old["made"].get("task", maker.task) == maker.task else None
+    if old:
+        maker.known.add(best.rev(old))
+    work = Work(maker, story, document, means_of(story), started + 60 * minutes, old)
     if not work.ideas(plan):
         story.until = None
         return None
@@ -629,7 +656,10 @@ def strongest(maker: Maker, story: Story, plan: Plan, document: Callable[..., di
     doc = work.finish()
     story.until = None
     maker.seconds["improving"] = round(time.monotonic() - started, 2)
-    return work.other(doc) or doc
+    if (there := work.other(doc)) is not None:
+        maker.kept = True
+        return there
+    return doc
 
 
 # --------------------------------------------------------------------------------------------------------- in words
