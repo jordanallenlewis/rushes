@@ -1330,7 +1330,6 @@ def test_the_real_nasa_ending_is_never_impacts_in_even_with_a_full_stop_and_a_so
         "at",
         "on",
         "from",
-        "that",
         "which",
         "because",
         "is",
@@ -1343,6 +1342,63 @@ def test_property_a_function_word_never_ends_a_sentence(w):
     sents = [{"id": 0, "w0": 0, "w1": 0}, {"id": 1, "w0": 1, "w1": 2}, {"id": 2, "w0": 3, "w1": 3}]
     assert edges.sentence_complete(sents, 1, words) is False
     assert edges.incomplete_ending(sents, words, within=15.0, cut={2}) == [1]
+
+
+def test_that_ends_a_sentence_only_with_a_full_stop_and_a_pause_after_it():
+    sents = [{"id": 0, "w0": 0, "w1": 0}, {"id": 1, "w0": 1, "w1": 2}, {"id": 2, "w0": 3, "w1": 3}]
+    of = lambda w, nxt: words_of([("Fine.", 1.0, 1.5), ("Track", 3.0, 3.3), (w, 3.4, 3.7), ("Next", nxt, nxt + 0.3)])  # noqa: E731
+    assert edges.sentence_complete(sents, 1, of("that.", 4.14)) is True
+    assert edges.sentence_complete(sents, 1, of("that.", 3.9)) is False  # the voice runs straight on
+    assert edges.sentence_complete(sents, 1, of("that", 6.0)) is False  # and without a full stop it is a joining word
+    assert edges.sentence_complete(sents[:2], 1, of("that.", 9.0)[:3], end_t=3.8) is False  # the recording stops there
+
+
+def _past_the_end(last="we"):
+    """A picture of 9.02 s that stops inside its last word, which the recogniser ends 0.3 s later, near the end of the sound:
+    a sound track can run a little longer than its recording."""
+    spec = [*TAKE[:-6], ("track", 5.8, 6.2), ("of", 6.25, 6.4), ("that.", 6.45, 6.9), *TAKE[-3:-1], (last, 8.99, 9.32)]
+    return spec, [(2.0, 3.6), (5.0, 6.9), (8.0, 9.3)], 9.02
+
+
+def test_a_last_word_timed_past_the_recording_end_is_a_fragment():
+    spec, voiced, duration = _past_the_end()
+    words = words_of(spec)
+    sents = sentences_from_words(words, end_t=duration)
+    env = env_of(duration + 0.33, voiced)
+    assert edges.edge_fragments(words, sents, env, duration, edges.floor_db(env))["end"] == sents[-1]["id"]
+
+
+def test_the_text_alone_never_chooses_an_ending_the_check_refuses():
+    words = words_of([("All", 1.0, 1.2), ("done.", 1.3, 1.8), ("And", 1.9, 2.2), ("more.", 2.3, 2.7)])
+    sents = [{"id": 0, "w0": 0, "w1": 1}, {"id": 1, "w0": 2, "w1": 3}]
+    runs_on = {"within": 15.0, "pause": lambda w: False}
+    assert edges.incomplete_ending(sents, words, end_t=2.8, **runs_on) == [1]
+    assert edges.incomplete_ending(sents, words, end_t=2.9, **runs_on) == []  # 0.2 s are enough for the check
+    assert edges.incomplete_ending(sents[1:], words, end_t=2.8, **runs_on) == []  # nothing else in reach
+
+
+@pytest.mark.parametrize("last", ["we", "we."])
+def test_a_recording_that_stops_inside_its_last_word_ends_on_the_sentence_before(tmp_path, last):
+    import pysubs2
+
+    from rushes.stages.captions import active_colour, build_subs, chunk_words
+    from rushes.stages.cut import build_edl
+    from rushes.stages.qa import caption_alignment_errors
+
+    spec, voiced, duration = _past_the_end(last)
+    ctx = _cut_ctx(tmp_path, spec, voiced, duration + 0.33)
+    ctx.w("ingest.json").write_text(json.dumps({"main": str(tmp_path / "take.mp4"), "duration": duration, "fps": 30.0}))
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 1] and edl["edges"]["last_word_t1"] == 6.9
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    assert ok, info
+    said = [list(w)[:3] for w in json.loads(ctx.w("words_out.json").read_text())["words"]]
+    captions = ctx.profile.section("captions")
+    subs = build_subs(
+        chunk_words(said, captions["max_chars"], captions["lines"]), {"captions": captions, "brand": {}}, 1920, 1080
+    )
+    back = pysubs2.SSAFile.from_string(subs.to_string("ass"))
+    assert said[-1][2] == "that." and not caption_alignment_errors(back, said, active_colour({}), True)
 
 
 @settings(max_examples=40, deadline=None)

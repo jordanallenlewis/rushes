@@ -86,6 +86,7 @@ def _run(tmp_path: Path, profile: Path) -> Path:
 @ffmpeg_only
 def test_a_spoken_idea_gets_a_generated_still(tmp_path, illustrator):
     from rushes.artifacts import read_artifact
+    from rushes.made_facts import look
     from rushes.media import probe, video_stream
 
     work = _run(tmp_path, _profile(tmp_path))
@@ -97,6 +98,9 @@ def test_a_spoken_idea_gets_a_generated_still(tmp_path, illustrator):
     assert (work / made["image"]).is_file() and made["image"].endswith(".png")
     assert 1.9 <= rec["duration"] <= 2.1
     assert video_stream(probe(work / made["asset"])) is not None
+    alone = tmp_path / "sky.mp4"
+    alone.write_bytes((work / made["asset"]).read_bytes())
+    assert look(alone).found == {"sky.mp4": "picture"}  # its mark says so where somebody copies it
     assert FakeIllustrator.calls and "red evening sky" in FakeIllustrator.calls[0]
     spans = read_artifact(work / "broll.json", "broll")["spans"]
     assert len(spans) == 1 and spans[0]["generated"]["capability"] == "image"

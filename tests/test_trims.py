@@ -573,7 +573,8 @@ def test_sample_take_keys_off_unchanged(sample_take, tmp_path, monkeypatch):
     prof.values.update(KEYS_OFF)
     prof.values.update({"cut.max_pause": 0.75, "cut.pre_roll": 0.25, "cut.post_roll": 0.32})  # the pacing of that golden
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
-    words = read_sidecar(sample_take / "transcript.json")
+    # the words that golden was built from: the sample's own transcript has better times since (#1070)
+    words = read_sidecar(Path(__file__).parent / "fixtures" / "sample-take-rough-words.json")
     for i, w in enumerate(words):
         w["i"] = i
     ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))

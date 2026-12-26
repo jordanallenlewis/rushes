@@ -53,7 +53,7 @@ import numpy as np
 
 from ..events import tick
 from ..ffpipe import Pipe
-from ..media import MEDIA_INPUT, cfr_filter, fps_rational, probe_media, video_stream
+from ..media import MEDIA_INPUT, conformed_read, fps_rational, probe_media, video_stream
 from ..picture.alpha import TEMPORAL_VERSION
 from ..picture.dropout import DROPOUT_VERSION, recovered
 from ..picture.strands import STRAND_VERSION, drop_strands
@@ -413,13 +413,8 @@ def decode_range(
     ``PREROLL_S`` before ``f0`` and ``setpts`` adds the seek back. Like render, ``tail_clone`` frames past the end of
     the rush are clones of its last frame; fewer frames come out only beyond that."""
     w, h = display_size(rush)
-    ss = max(0.0, f0 / fps - PREROLL_S)
-    seek = ["-ss", f"{ss:.6f}"] if ss > 0 else []
-    vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
-    vf += (
-        f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
-        f"trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
-    )
+    seek, vf = conformed_read(rush, f0, fps, PREROLL_S, tail_clone)
+    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
     if size is not None and tuple(size) != (w, h):
         w, h = size
         vf += f",scale={w}:{h}:flags=bilinear+accurate_rnd+full_chroma_int"

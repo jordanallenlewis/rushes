@@ -26,10 +26,15 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import dataclasses
 import functools
 import importlib.util
+import math
 import os
 import sys
+import types
+from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,7 +53,9 @@ class AsrReq:
     hotwords: str | None = field(default=None, metadata={"wire_optional": True})
     # "on": decode in batches (BatchedInferencePipeline); "auto": only on CUDA; "off": one window after another
     batched: str = field(default="off", metadata={"wire_optional": True})
-    # one guess per window instead of a search, on every thread of the caller's share: the storyboard's light read
+    # on every thread of the caller's share: the storyboard, which somebody waits for. It never changes what is heard.
+    all_threads: bool = field(default=False, metadata={"wire_optional": True})
+    # one guess per window instead of a search: the check that hears the finished video again, never a transcript
     quick: bool = field(default=False, metadata={"wire_optional": True})
 
 
@@ -197,6 +204,26 @@ def cuda_libs_missing() -> tuple[str, ...]:
     return tuple(missing)
 
 
+_KEPT: ContextVar[dict | None] = ContextVar("asr_kept", default=None)
+
+
+@contextlib.contextmanager
+def kept_loaded() -> Iterator[None]:
+    """Requests made inside share one loaded model on the CPU: a sound is listened to in several requests, and loading the
+    model again takes as long as hearing ten seconds. A graphics card is handed back after every request, as before."""
+    if _KEPT.get() is not None:
+        yield
+        return
+    models: dict = {}
+    token = _KEPT.set(models)
+    try:
+        yield
+    finally:
+        _KEPT.reset(token)
+        for model in models.values():
+            release_model(model)
+
+
 @ASR.engine("asr/faster-whisper", licence="MIT", backends=("cuda", "cpu"), params={}, mem_gb=2.0)
 def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     try:
@@ -215,15 +242,22 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         from ctranslate2 import set_random_seed  # noqa: PLC0415
 
         set_random_seed(42)
-    with _quiet_hub():
-        model = _aligned_model_class(WhisperModel)(
-            req.model,
-            device=device,
-            compute_type=ctype,
-            download_root=os.environ.get("RUSHES_MODELS"),
-            revision=MODEL_REVISIONS.get(req.model),
-            **({"cpu_threads": ctx.threads} if req.quick and device == "cpu" else {}),
-        )
+    threads = {"cpu_threads": ctx.threads} if req.all_threads and device == "cpu" else {}
+    loaded = _KEPT.get() if device == "cpu" else None
+    which = (req.model, *threads.values())
+    model = loaded.get(which) if loaded is not None else None
+    if model is None:
+        with _quiet_hub():
+            model = _aligned_model_class(WhisperModel)(
+                req.model,
+                device=device,
+                compute_type=ctype,
+                download_root=os.environ.get("RUSHES_MODELS"),
+                revision=MODEL_REVISIONS.get(req.model),
+                **threads,
+            )
+    if loaded is not None:
+        loaded[which] = model
     try:
         # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
         # changed under it (av 19 dropped metadata_errors) and broke clean installs.
@@ -278,7 +312,8 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         version = getattr(sys.modules["faster_whisper"], "__version__", "")
         return AsrRes(words, language, decode, version=version)
     finally:
-        release_model(model)
+        if loaded is None:
+            release_model(model)
 
 
 def release_model(model: object) -> None:
@@ -297,6 +332,13 @@ def release_model(model: object) -> None:
 
 # Whisper's encoder halves the mel frames, so a window under 2 frames has no encoder frame to align a token to.
 MIN_ALIGN_FRAMES = 2
+# What is left of a recording after its last whole segment is one more window, often under a second of a cut-off word.
+# The recogniser can go round in circles there ("The, the, the, ..."), up to 448 tokens in 25 more guesses: 48 s on four
+# cores for 0.9 s of sound. A window under SHORT_WINDOW_S may hold as much text as anybody can say in it, and is guessed at
+# three times in all, not 26 times.
+SHORT_WINDOW_S = 10.0
+TOKENS_AT_LEAST, TOKENS_PER_S = 24, 12
+MEL_FRAMES_PER_S = 100
 
 
 @functools.cache
@@ -306,9 +348,32 @@ def _aligned_model_class(base: type) -> type:
     When a segment ends a frame or two before the end of the audio, faster-whisper decodes the remainder as one more
     window (``num_frames`` 1). The model can still emit a token there, CTranslate2's ``align`` returns no alignment
     pairs for it, and faster-whisper 1.2 indexes that empty array (``IndexError: boolean index did not match``),
-    failing the whole transcript. Such a window holds no word that could be timed, so it gets no words."""
+    failing the whole transcript. Such a window holds no word that could be timed, so it gets no words. A short window
+    also gets no more text than fits in it, and fewer guesses (``SHORT_WINDOW_S``)."""
 
     class AlignedWhisperModel(base):
+        window_s = float("inf")  # how much of the window being heard is sound
+
+        def encode(self, features, *args, **kwargs):
+            sound = (features != 0).any(axis=tuple(range(features.ndim - 1)))  # the rest is filled up with zeros
+            self.window_s = (len(sound) - int(sound[::-1].argmax())) / MEL_FRAMES_PER_S if sound.any() else 0.0
+            return super().encode(features, *args, **kwargs)
+
+        def generate_with_fallback(self, encoder_output, prompt, tokenizer, options):
+            # tokens in a second of speech: counted for English only, other scripts need several for one letter
+            if self.window_s >= SHORT_WINDOW_S or options.max_new_tokens is not None or tokenizer.language_code != "en":
+                return super().generate_with_fallback(encoder_output, prompt, tokenizer, options)
+            fits = TOKENS_AT_LEAST + math.ceil(TOKENS_PER_S * self.window_s)
+            guesses = list(options.temperatures[::2])
+            while guesses:
+                few = dataclasses.replace(options, max_new_tokens=fits, best_of=1, temperatures=guesses)
+                got = super().generate_with_fallback(encoder_output, prompt, tokenizer, few)
+                if len(got[0].sequences_ids[0]) < fits:
+                    return got
+                guesses = [t for t in guesses if t > got[2]]
+            # every guess ran on without an end: there is no such text, and the window counts as one without speech
+            return types.SimpleNamespace(no_speech_prob=1.0, sequences_ids=[[]], scores=[0.0]), -math.inf, 0.0, 0.0
+
         def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):
             if isinstance(num_frames, (list, tuple)):  # the batched pipeline: one frame count per clip in the batch
                 # the batch shares one encoder output, so no item can be left out; a clip that short holds no word

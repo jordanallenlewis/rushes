@@ -1,1 +1,1 @@
-Captions raised over a clip with its own text no longer land on other text in that clip, also in vertical videos, over big headlines and where two clips meet: when there is no clear room low in the picture they go to the top, and stay at the bottom only when nothing is clear.
+A caption that shows over two clips stays clear of the text of both: just above it, or at the top when nothing lower is clear. A caption that starts or ends exactly where two clips meet counts for its own clip only.

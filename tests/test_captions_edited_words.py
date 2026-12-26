@@ -2,6 +2,8 @@
 raw transcript. Property: for random takes, EDLs and trims, every caption word is a kept word, in take order, each
 kept word is shown once, and every cue's source range (w0..w1) holds exactly its words and no removed word."""
 
+import subprocess
+
 import pysubs2
 import pytest
 from hypothesis import given, settings
@@ -537,16 +539,18 @@ def test_the_slot_and_its_reason_reach_captions_json(caption_take, monkeypatch, 
     ctx.profile.values.update({"captions.place": "band", "captions.pause_split": 0.3})
     words = [("Look", 0.0, 0.3), ("here.", 0.3, 0.6), ("And", 1.2, 1.4), ("there.", 1.4, 1.8)]
     write_artifact(ctx.w("words.json"), "words", [{"i": i, "w": w, "t0": a, "t1": b} for i, (w, a, b) in enumerate(words)])
-    clip = tmp_path / "span.mkv"
-    clip.write_bytes(b"x")
+    clip = tmp_path / "span.mkv"  # one dark colour: a place surely without anything in it
+    dark = ["-f", "lavfi", "-i", "color=0x121216:s=640x360:r=10:d=1.2"]
+    subprocess.run(["ffmpeg", "-v", "error", *dark, "-preset", "ultrafast", str(clip)], check=True)
     monkeypatch.setattr(C, "load_spans", lambda _: [{"out0": 0.0, "out1": 1.2, "clip": str(clip)}])
     monkeypatch.setattr(C, "_probe", lambda *a: None)
     monkeypatch.setattr(screen, "tesseract_available", lambda: True)
     monkeypatch.setattr(bt, "span_text", lambda s, *a, **_: {0: [(0.1, y / 100, 0.8, 0.03) for y in range(62, 96, 4)]})
     C.captions(ctx)
     over, after = read_artifact(ctx.w("captions.json"), "captions")["placement"]["cues"]
-    assert over["slot"] == "top" and over["slot_why"] == "the clip has text at the bottom and above it"
-    assert over["baseline"] < 0.3 and "slot" not in after
+    assert over["slot"] == "top" and over["baseline"] < 0.3
+    assert over["slot_why"] == "the text of the clip is under the usual place, with no clear room just above it"
+    assert (after["slot"], after["slot_why"]) == ("bottom", "the usual place")
 
 
 @pytest.mark.parametrize("ending", ["...", "…", "...”"])
