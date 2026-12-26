@@ -582,6 +582,12 @@ def test_only_approved_services_are_asked(mine):
     ]  # noqa: E731
     assert names(services=[]) == ["openai-compatible"] and set(names(services=["openai"])) == {"openai", "openai-compatible"}
     assert names(services=["openai"], pins=["judge=local"]) == ["openai-compatible"]
+    for more in ({"services": []}, {"services": ["openai"], "pins": ["judge=local"]}):  # naming a model approves no service
+        assert judge.services(settings_for(["model=big"], provider="openai", routing="first", **more))[0] == []
+    assert [
+        r["provider"]
+        for r in judge.services(settings_for(["provider=openai"], provider="openai", routing="first", services=[]))[0]
+    ] == ["openai"]
 
 
 def test_settings_for_making_by_rules_do_not_drop_a_restriction(mine, monkeypatch, tmp_path):
@@ -603,7 +609,7 @@ def test_a_named_judge_is_never_replaced(mine, tmp_path):
         rows, _ = judge.services(settings_for(given, provider="auto", services=[PROGRAM], routing="first"))
         assert [r["provider"] for r in rows] == ["openai" if "openai" in given[0] else "openai-compatible"], given
         assert "127.0.0.1" not in rows[0]["base_url"] or rows[0]["provider"] == "openai"
-    (row,) = judge.services(settings_for(["model=big"], provider="anthropic", model="small", api_key_env="K"))[0]
+    (row,) = judge.services(settings_for(["model=big"], provider="anthropic", model="small", api_key_env="K", routing=""))[0]
     assert (row["provider"], row["model"], row["api_key_env"]) == ("anthropic", "big", "K")
     (row,) = judge.services(settings_for(["model=big"], provider="auto", local_model="small"))[0]
     assert row["model"] == "big"
@@ -656,6 +662,9 @@ def test_what_is_set_for_making_neither_chooses_nor_frees_the_judge(mine, monkey
     )  # noqa: E731
     go("llm.provider=openai", "llm.model=other", "llm.frames=true")
     assert (got["provider"], got["model"], got["frames"]) == ("anthropic", "mine", False)
+    args = ["storyboards", "a", "b", "--work", str(tmp_path / "w"), "--set", "llm.routing=local", "--judge", "provider=openai"]
+    bench.main(args)
+    assert got["routing"] == "local" and judge.services(got)[0] == []
     go("llm.routing=local")
     assert got["routing"] == "local" and all("127.0.0.1" in r["base_url"] for r in judge.services(got)[0])
 

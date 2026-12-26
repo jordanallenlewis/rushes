@@ -329,10 +329,11 @@ def make_all(
 
 
 def _judge_settings(args: argparse.Namespace, usual: dict, sets: list[str]) -> dict:
-    """The ``llm`` section for the judge. A named judge steps past the routing of Rushes, but not past "nothing leaves
-    this computer": that takes a ``--judge routing=`` of its own."""
+    """The ``llm`` section for the judge. Who names a service steps past the choice of Rushes among the approved ones, but
+    not past "nothing leaves this computer": that takes a ``--judge routing=`` of its own. Naming a model alone changes
+    nothing about who may be asked."""
     keys = {j.split("=")[0].strip() for j in args.judge}
-    if keys & {"provider", "base_url", "model", "local_model"} and "routing" not in keys and usual.get("routing") != "local":
+    if keys & {"provider", "base_url"} and "routing" not in keys and usual.get("routing") != "local":
         sets = [*sets, "llm.routing="]
     cfg = profiles.load("talking-head", overrides=[*sets, *(f"llm.{j}" for j in args.judge)]).section("llm")
     return judging.named(cfg, usual, args.judge)

@@ -665,6 +665,10 @@ def test_what_was_made_without_the_connected_model_is_made_again_and_never_mixed
     for model in (False, False, True, True):
         versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1, model)
     assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"] * 3
+    for kept in (tmp_path / "w" / "made").glob("*/made.json"):  # and so is what was made without it in part
+        kept.write_text(kept.read_text().replace('"by": "rules"', '"by": "a model, rules"'))
+    versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1, True)
+    assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"] * 4
     one, two = made_by(tmp_path / "a", "rules"), made_by(tmp_path / "b", "some model", GOOD[1:])
     assert settled(tmp_path, one, two)["outcome"] is None and "without the model" in settled(tmp_path, one, two)["why"]
     assert settled(tmp_path, two, made_by(tmp_path / "c", "some model"))["settled"] is None

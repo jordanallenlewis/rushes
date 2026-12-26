@@ -39,11 +39,14 @@ You get three things in the folder it names at the end:
 5. **It is counted.** A recording counts once. The report gives the exact 90 % range of the share of decided recordings the
    new version wins. It is "clearly better" only when that whole range is above one half: 5 wins and no loss, 7 and 1, 9 and 2.
 
-**What is missing never wins.** A recording is not measured, and the report says why, when a version made nothing (it
-crashed twice, the computer stopped it, it took too long or did not know a setting), when a result cannot be read, when one
-side was made without the model that the other side had, even in part, when the service refused a question about it, or
-when no more than half of the judges gave a usable answer. A
-version that only works on some recordings is not called better, though, when it would not be with the others lost.
+**What is missing never wins.** These recordings are not measured, and the report says why:
+
+- a version made nothing: it crashed twice, the computer stopped it, it took too long or did not know a setting;
+- its result cannot be read;
+- one side was made without the model that the other side had, even in part;
+- the service refused a question about it, or no more than half of the judges gave a usable answer.
+
+A version that made nothing on some recordings is not called better when it would not be with those lost.
 
 ## The judge
 
@@ -58,8 +61,10 @@ uv run python scripts/taste_bench.py thumbnails main my-branch --judge provider=
 You get the judge you name or none. If you name none and the first connected model cannot judge, the next one does; the
 report then says which one and why. A key is used only for the service your settings have it for: name the variable that
 holds another one with `--judge api_key_env=NAME`. When your settings say that nothing leaves this computer
-(`llm.routing = local`), that holds for the judge as well, unless you add `--judge routing=`. And when Rushes picks a
-service per job, only services you approved there (`llm.services`) are asked.
+(`llm.routing = local`), that holds for the judge as well, unless you add `--judge routing=`. And when Rushes picks
+a service per job (`llm.routing = first` or `best`), only services you approved (`llm.services`) are asked, and none when
+you keep judging here (`llm.pins` with `judge=local` or `judge=off`). Naming a service with `--judge provider=` approves it
+for this run.
 
 **Pictures are shown only when you allow it**: with `llm.frames` in your settings, or for the judge alone with `--judge
 frames=true`. Signed-in programs get words only, as everywhere in Rushes, until you add that to the command. Then it is
@@ -74,7 +79,7 @@ The command ends with:
 | 0 | at least one recording was decided, or both versions made exactly the same; the report says whether it is clear |
 | 1 | the judge stopped answering half way, or the command could not start (the message says why) |
 | 2 | the command was written wrongly |
-| 3 | no verdict: nobody could judge or was asked to (`--no-judge`), the judge failed its check, or nothing was decided |
+| 3 | no verdict: nobody could judge, you wished for no judge (`--no-judge`), the judge failed its check, or nothing was decided |
 | 130 | you stopped it |
 
 The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
@@ -115,10 +120,10 @@ with `CC0` or `public domain`.
 ## What it does not tell
 
 - Ten recordings show a clear difference, not a small one. "Not clear" does not mean "equally good".
-- A model never plans the same storyboard twice. So the same code can win and lose against itself. (Name one
+- A model often plans another storyboard the next time. So the same code can win and lose against itself. (Name one
   version twice to see what chance does.) The range allows for that, a glance at the wins does not: believe the sentence,
   not the count.
 - A storyboard is judged as a plan and thumbnails as pictures, not the finished video.
-- The check finds judges that go by something plain. It cannot find every liking a model may have: when all winners have
-  such a thing in common, the report says so.
+- The check finds judges that go by something plain. It cannot find every other liking a model may have.
+  When five or more were decided and all winners are, say, longer, the report tells you.
 - A model has its own taste. When much depends on it, let a few people vote as well.

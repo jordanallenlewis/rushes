@@ -415,7 +415,7 @@ def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
             out.append({**llm.local_cfg(plain, url, model)})
     if provider != "auto":
         out.append({**plain, "provider": provider})
-    if cfg.get("routing") in ("first", "best") and not cfg.get("named"):  # only services the person approved in the settings
+    if cfg.get("routing") in ("first", "best"):  # only services the person approved in the settings
         # a job the person pinned to this computer, or switched off, goes to no service
         approved = [] if {"judge=local", "judge=off"} & set(cfg.get("pins") or []) else cfg.get("services") or []
         out = [
@@ -424,7 +424,7 @@ def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
             if r["provider"] in approved or is_loopback(str(r.get("base_url") or "")) and r["provider"] == "openai-compatible"
         ]
         why = why or "llm.services approves none"
-        names = [s for s in approved if s in detect.TEXT_PROGRAMS and s != provider]
+        names = [s for s in approved if not cfg.get("named") and s in detect.TEXT_PROGRAMS and s != provider]
         out += [{**plain, "provider": s, "model": "", "base_url": "", "api_key_env": ""} for s in names]
     if cfg.get("routing") == "local":  # the person's rule: nothing leaves this computer
         here = [c for c in out if c["provider"] == "openai-compatible" and is_loopback(str(c.get("base_url") or ""))]
