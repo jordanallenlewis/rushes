@@ -6,7 +6,7 @@ use rushes_desktop_core::environment::{self, Os};
 use rushes_desktop_core::files;
 use rushes_desktop_core::managed::{Bundle, Engines};
 use rushes_desktop_core::restarts::Restarts;
-use rushes_desktop_core::state::State;
+use rushes_desktop_core::state::{self, State};
 use rushes_desktop_core::{http, runs};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -14,6 +14,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -83,6 +84,10 @@ pub struct Shared {
     pub updating: AtomicBool,
     /// The person was told that the app's choices are not saved now.
     unsaved: AtomicBool,
+    /// The background tries to save them.
+    saving: AtomicBool,
+    /// A change since then was not saved.
+    missed: AtomicBool,
     app: AppHandle,
 }
 
@@ -138,20 +143,59 @@ impl Shared {
             stays: AtomicBool::new(false),
             updating: AtomicBool::new(false),
             unsaved: AtomicBool::new(false),
+            saving: AtomicBool::new(false),
+            missed: AtomicBool::new(false),
             app: app.clone(),
         })
     }
 
-    /// Change the saved state. A file that cannot be written is never fatal: the change holds until the app ends, the
-    /// next change saves it too, and the person is told once.
+    /// Change the saved state. The change holds from here on. A file that another program has open is waited for in the
+    /// background: the window never waits for it. One that stays closed to the app is told once, and tried again with the
+    /// next change.
     pub fn change(&self, f: impl FnOnce(&mut State)) {
-        let result = lock(&self.state).change(&self.state_path, f);
-        let Err(e) = result else {
+        let saved = {
+            let mut state = lock(&self.state);
+            f(&mut state);
+            state.save(&self.state_path)
+        };
+        if saved.is_ok() {
+            self.unsaved.store(false, Ordering::SeqCst);
+            return;
+        }
+        self.missed.store(true, Ordering::SeqCst);
+        if self.saving.swap(true, Ordering::SeqCst) {
+            return; // the thread that is at it sees `missed`
+        }
+        let app = self.app.clone();
+        thread::spawn(move || {
+            // the first change comes before the app knows its `Shared`
+            while app.try_state::<Shared>().is_none() {
+                thread::sleep(Duration::from_millis(20));
+            }
+            let shared = app.state::<Shared>();
+            loop {
+                shared.missed.store(false, Ordering::SeqCst);
+                shared.save_again();
+                shared.saving.store(false, Ordering::SeqCst);
+                let done = !shared.missed.load(Ordering::SeqCst);
+                if done || shared.saving.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn save_again(&self) {
+        let Err(e) = state::save_again(&self.state, &self.state_path, thread::sleep) else {
             return self.unsaved.store(false, Ordering::SeqCst);
         };
-        self.log(&format!("the app's state was not saved: {e}"));
+        let (mut why, file) = (e.to_string(), self.state_path.display().to_string());
+        if !why.contains(&file) {
+            why = format!("{file}: {why}");
+        }
+        self.log(&format!("the app's state was not saved: {why}"));
         if !self.unsaved.swap(true, Ordering::SeqCst) {
-            self.notify("Rushes could not save your choices", &e.to_string());
+            self.notify("Rushes could not save your choices", &why);
         }
     }
 
@@ -331,6 +375,9 @@ impl Shared {
         self.stop_engine_within(SYSTEM_GRACE);
         if !self.failed.load(Ordering::SeqCst) {
             self.change(|state| state.starting = None); // it ran until it was closed: not a failed start
+        }
+        if self.saving.load(Ordering::SeqCst) || self.unsaved.load(Ordering::SeqCst) {
+            self.save_again(); // here, for the thread ends with the app
         }
     }
 }

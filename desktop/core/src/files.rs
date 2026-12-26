@@ -11,9 +11,13 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-const TRIES: u32 = 12;
-const FIRST_WAIT: Duration = Duration::from_millis(5);
-const LONGEST_WAIT: Duration = Duration::from_millis(400);
+/// The pauses between the tries, in milliseconds: a scanner is done after a few of them.
+const WAITS: [u64; 11] = [5, 10, 20, 40, 80, 160, 320, 400, 400, 400, 400];
+
+/// The pauses to make between tries at something that is refused.
+pub fn waits() -> impl Iterator<Item = Duration> {
+    WAITS.into_iter().map(Duration::from_millis)
+}
 
 /// What Windows says about a file or folder that something still uses. "Access is denied" is among them: it is the
 /// answer when the name to replace is open, and also when the account has no right to it, so it may last.
@@ -37,27 +41,22 @@ fn is_refusal(e: &io::Error) -> bool {
     )
 }
 
-/// `op`, tried again while Windows refuses it. `sleep` is a parameter so that a test does not wait.
+/// `op`, tried again after each of `waits` while Windows refuses it. `sleep` is a parameter so that a test does not wait.
 fn patiently<T>(
     path: &Path,
     windows: bool,
+    mut waits: impl Iterator<Item = Duration>,
     mut sleep: impl FnMut(Duration),
     mut op: impl FnMut() -> io::Result<T>,
 ) -> io::Result<T> {
-    let mut wait = FIRST_WAIT;
-    let mut tries = 1;
     loop {
         match op() {
-            Err(e) if windows && is_refusal(&e) => {
-                if tries == TRIES {
-                    return Err(io::Error::new(e.kind(), in_use(path, &e)));
-                }
-            }
+            Err(e) if windows && is_refusal(&e) => match waits.next() {
+                Some(wait) => sleep(wait),
+                None => return Err(io::Error::new(e.kind(), in_use(path, &e))),
+            },
             result => return result,
         }
-        sleep(wait);
-        wait = (wait * 2).min(LONGEST_WAIT);
-        tries += 1;
     }
 }
 
@@ -69,24 +68,49 @@ fn in_use(path: &Path, e: &io::Error) -> String {
 }
 
 fn here<T>(path: &Path, op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    patiently(path, cfg!(windows), thread::sleep, op)
+    patiently(path, cfg!(windows), waits(), thread::sleep, op)
+}
+
+fn once<T>(path: &Path, op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    patiently(path, cfg!(windows), std::iter::empty(), thread::sleep, op)
 }
 
 pub fn read(path: &Path) -> io::Result<String> {
     here(path, || fs::read_to_string(path))
 }
 
+/// `read` without waiting, where the window waits for the answer.
+pub fn read_now(path: &Path) -> io::Result<String> {
+    once(path, || fs::read_to_string(path))
+}
+
 /// `path` holds `content` afterwards, or what it held before: never a part of it.
 pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    replace_after(path, content, true)
+}
+
+/// `replace` without waiting, where the window waits for the answer.
+pub fn replace_now(path: &Path, content: &[u8]) -> io::Result<()> {
+    replace_after(path, content, false)
+}
+
+fn replace_after(path: &Path, content: &[u8], wait: bool) -> io::Result<()> {
+    let waits = || waits().take(if wait { WAITS.len() } else { 0 });
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let temporary = path.with_file_name(name);
-    let written = here(&temporary, || File::create(&temporary))
-        .and_then(|mut file| {
-            file.write_all(content)?;
-            file.sync_all()
+    let written = patiently(path, cfg!(windows), waits(), thread::sleep, || {
+        File::create(&temporary)
+    })
+    .and_then(|mut file| {
+        file.write_all(content)?;
+        file.sync_all()
+    })
+    .and_then(|()| {
+        patiently(path, cfg!(windows), waits(), thread::sleep, || {
+            fs::rename(&temporary, path)
         })
-        .and_then(|()| rename(&temporary, path));
+    });
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -144,6 +168,7 @@ pub(crate) mod tests {
             let got = patiently(
                 Path::new("state.json"),
                 true,
+                super::waits(),
                 |d| waits.push(d),
                 refusing(4, code),
             );
@@ -160,13 +185,14 @@ pub(crate) mod tests {
         let got: io::Result<()> = patiently(
             &path,
             true,
+            waits(),
             |d| waited += d,
             || {
                 asked += 1;
                 Err(io::Error::from_raw_os_error(32))
             },
         );
-        assert_eq!(asked, TRIES);
+        assert_eq!(asked, WAITS.len() + 1);
         assert!(waited > Duration::from_secs(2) && waited < Duration::from_secs(3));
         let said = got.unwrap_err().to_string();
         assert!(said.contains(&path.display().to_string()), "{said}");
@@ -176,9 +202,9 @@ pub(crate) mod tests {
     #[test]
     fn any_other_error_and_any_other_system_come_back_at_once() {
         let never = |_| panic!("nothing to wait for");
-        let full = patiently(Path::new("a"), true, never, refusing(1, 112)).unwrap_err();
+        let full = patiently(Path::new("a"), true, waits(), never, refusing(1, 112)).unwrap_err();
         assert_eq!(full.raw_os_error(), Some(112)); // the disk is full
-        let real = patiently(Path::new("a"), false, never, refusing(1, 5)).unwrap_err();
+        let real = patiently(Path::new("a"), false, waits(), never, refusing(1, 5)).unwrap_err();
         assert_eq!(real.raw_os_error(), Some(5));
     }
 
@@ -260,6 +286,9 @@ pub(crate) mod tests {
             let path = folder.join("a.json");
             replace(&path, b"one").unwrap();
             let other = hold(&path);
+            let began = std::time::Instant::now();
+            assert!(replace_now(&path, b"two").is_err() && read_now(&path).is_err());
+            assert!(began.elapsed() < Duration::from_secs(1)); // replace waits for two
             let said = replace(&path, b"two").unwrap_err().to_string();
             assert!(said.contains("Another program") && said.contains("a.json"));
             drop(other);

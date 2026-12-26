@@ -6,6 +6,8 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::background::OnClose;
 use crate::files;
@@ -108,9 +110,10 @@ pub struct State {
     /// The next start shows the window even when the computer started Rushes: an update restarts it with the
     /// arguments it had.
     pub show_next: bool,
-    /// The file is there and could not be read, so this is not what it holds: `change` reads it before it saves.
+    /// The file is there and could not be read, so this is not what it holds: here is what the app began with instead.
+    /// `save` first reads the file, and adds to it what was chosen since.
     #[serde(skip)]
-    pub unread: bool,
+    unread: Option<Box<State>>,
 }
 
 impl Default for State {
@@ -131,7 +134,7 @@ impl Default for State {
             on_close: OnClose::Ask,
             told_no_icon: false,
             show_next: false,
-            unread: false,
+            unread: None,
         }
     }
 }
@@ -143,17 +146,20 @@ fn random() -> u64 {
 
 impl State {
     /// The saved state. It must never keep the app from opening: a file with something else in it is set aside and the
-    /// app starts fresh, and one that another program keeps for itself is read later (`change`).
+    /// app starts fresh, and one that another program keeps for itself is read later (`save`).
     pub fn load(path: &Path) -> State {
-        State::read(path).unwrap_or_else(|_| State {
-            unread: true,
-            ..State::default()
+        State::parse(path, files::read(path)).unwrap_or_else(|_| {
+            let fresh = State::default();
+            State {
+                unread: Some(Box::new(fresh.clone())),
+                ..fresh
+            }
         })
     }
 
     /// An error: the file is there, and what it holds is not known.
-    fn read(path: &Path) -> io::Result<State> {
-        let text = match files::read(path) {
+    fn parse(path: &Path, text: io::Result<String>) -> io::Result<State> {
+        let text = match text {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => String::new(), // no text at all
             result => result?,
@@ -164,26 +170,29 @@ impl State {
         }))
     }
 
-    /// Change it and save it. After an error it holds for this start of the app, and the next change saves it too.
-    pub fn change(&mut self, path: &Path, f: impl FnOnce(&mut State)) -> io::Result<()> {
-        if self.unread {
-            match State::read(path) {
-                Ok(saved) => *self = saved,
-                Err(e) => {
-                    f(self);
-                    return Err(e); // saving now would replace every choice in the file with the defaults
-                }
-            }
+    /// Save it, without waiting for a program that has the file open (`save_again` does).
+    pub fn save(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(began) = &self.unread {
+            // saving now would replace every choice in the file with the defaults
+            let saved = State::parse(path, files::read_now(path))?;
+            *self = self.chosen_since(began, &saved)?;
         }
-        f(self);
-        self.save(path)
-    }
-
-    fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        files::replace(path, &serde_json::to_vec_pretty(self)?)
+        files::replace_now(path, &serde_json::to_vec_pretty(self)?)
+    }
+
+    /// `saved`, with what changed here since `began`.
+    fn chosen_since(&self, began: &State, saved: &State) -> io::Result<State> {
+        let (now, began) = (serde_json::to_value(self)?, serde_json::to_value(began)?);
+        let mut all = serde_json::to_value(saved)?;
+        for (key, value) in now.as_object().into_iter().flatten() {
+            if began.get(key) != Some(value) {
+                all[key] = value.clone();
+            }
+        }
+        Ok(serde_json::from_value(all)?)
     }
 
     /// This app version starts. Saved before anything else happens, so a start that crashes is counted too.
@@ -231,6 +240,27 @@ impl State {
     }
 }
 
+/// Save the newest state while another program has the file open, for as long as `files::waits` says. The state is free
+/// between the tries: the window reads it all the time.
+pub fn save_again(
+    state: &Mutex<State>,
+    path: &Path,
+    mut sleep: impl FnMut(Duration),
+) -> io::Result<()> {
+    let mut result = Ok(());
+    for wait in files::waits() {
+        sleep(wait);
+        result = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .save(path);
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -259,7 +289,7 @@ pub(crate) mod tests {
     #[test]
     fn the_studios_theme_survives_a_restart() {
         let path = folder("theme").join("state.json");
-        let state = State {
+        let mut state = State {
             theme: Theme::from_studio("light"),
             ..State::default()
         };
@@ -287,7 +317,7 @@ pub(crate) mod tests {
     #[test]
     fn what_closing_does_survives_a_restart() {
         let path = folder("on-close").join("state.json");
-        let state = State {
+        let mut state = State {
             on_close: OnClose::Keep,
             ..State::default()
         };
@@ -308,64 +338,89 @@ pub(crate) mod tests {
     fn a_file_that_is_no_text_is_set_aside() {
         let path = folder("no-text").join("state.json");
         fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
-        assert!(!State::load(&path).unread);
+        assert!(State::load(&path).unread.is_none());
         assert!(!path.exists() && path.with_extension("json.bad").exists());
     }
 
     /// A file that cannot be read must not be replaced with the defaults: every choice in it was lost.
     #[test]
-    fn a_file_that_could_not_be_read_is_never_overwritten_with_defaults() {
+    fn a_file_that_could_not_be_read_keeps_its_choices_and_gets_the_new_ones() {
         let path = folder("unread").join("state.json");
         fs::create_dir(&path).unwrap(); // stands for a file that another program keeps: it is there, and unreadable
         let mut state = State::load(&path);
-        assert!(state.unread && !state.welcomed);
-        assert!(state.change(&path, |s| s.told_no_icon = true).is_err());
-        assert!(
-            state.told_no_icon,
-            "the choice holds for this start of the app"
-        );
+        assert!(state.unread.is_some() && !state.welcomed);
+        state.root = Some("/new".into());
+        assert!(state.save(&path).is_err());
+        assert_eq!(state.root, Some("/new".into()));
         // the other program is done
         fs::remove_dir(&path).unwrap();
-        fs::write(&path, r#"{"install_id": 7, "welcomed": true}"#).unwrap();
-        state.change(&path, |s| s.theme = Theme::Dark).unwrap();
+        fs::write(
+            &path,
+            r#"{"install_id": 7, "welcomed": true, "root": "/old"}"#,
+        )
+        .unwrap();
+        state.theme = Theme::Dark;
+        state.save(&path).unwrap();
         let saved = State::load(&path);
         assert_eq!((saved.install_id, saved.welcomed), (7, true));
-        assert_eq!(saved.theme, Theme::Dark);
+        assert_eq!(
+            (&saved.root, saved.theme),
+            (&Some("/new".into()), Theme::Dark)
+        );
         assert_eq!(state, saved);
     }
 
     #[test]
-    fn a_change_that_was_not_saved_is_saved_with_the_next() {
-        let path = folder("later").join("state.json");
-        let mut state = State::load(&path);
+    fn a_state_that_was_not_saved_is_tried_again_for_a_bounded_time() {
+        let path = folder("again").join("state.json");
         fs::create_dir_all(path.join("in-the-way")).unwrap();
-        assert!(state.change(&path, |s| s.welcomed = true).is_err());
-        fs::remove_dir_all(&path).unwrap();
-        state.change(&path, |s| s.theme = Theme::Light).unwrap();
-        assert!(State::load(&path).welcomed);
+        let state = Mutex::new(State {
+            welcomed: true,
+            ..State::default()
+        });
+        assert!(state.lock().unwrap().save(&path).is_err());
+        let mut waited = Duration::ZERO;
+        assert!(save_again(&state, &path, |d| waited += d).is_err());
+        assert!(waited > Duration::from_secs(2) && waited < Duration::from_secs(3));
+        let mut tries = 0;
+        let saved = save_again(&state, &path, |_| {
+            tries += 1;
+            assert!(state.try_lock().is_ok(), "the window waits for the state");
+            if tries == 3 {
+                fs::remove_dir_all(&path).unwrap();
+            }
+        });
+        assert!(saved.is_ok() && tries == 3 && State::load(&path).welcomed);
     }
 
     #[cfg(windows)]
     #[test]
     fn a_choice_is_saved_and_read_while_another_program_looks_at_the_file() {
         use crate::files::tests::held::{hold, hold_for};
-        use std::time::Duration;
         let path = folder("state-held").join("state.json");
-        let mut state = State::load(&path);
-        state.change(&path, |s| s.welcomed = true).unwrap();
-        let other = hold_for(&path, Duration::from_millis(300));
-        state.change(&path, |s| s.theme = Theme::Dark).unwrap();
+        let moment = Duration::from_millis(300);
+        let state = Mutex::new(State::load(&path));
+        let choose = |theme| {
+            state.lock().unwrap().theme = theme;
+            state.lock().unwrap().save(&path)
+        };
+        choose(Theme::Light).unwrap();
+        let other = hold_for(&path, moment);
+        assert!(choose(Theme::Dark).is_err());
+        save_again(&state, &path, std::thread::sleep).unwrap();
         other.join().unwrap();
-        let other = hold_for(&path, Duration::from_millis(300));
-        assert_eq!(State::load(&path), state);
+        let other = hold_for(&path, moment);
+        assert_eq!(State::load(&path), *state.lock().unwrap());
         other.join().unwrap();
         let other = hold(&path);
         let mut late = State::load(&path);
-        assert!(late.unread);
-        assert!(late.change(&path, |s| s.show_next = true).is_err());
+        late.welcomed = true;
+        let said = late.save(&path).unwrap_err().to_string();
+        assert!(said.contains("Another program"), "{said}");
         drop(other);
-        late.change(&path, |s| s.show_next = false).unwrap();
-        assert!(State::load(&path).welcomed);
+        late.save(&path).unwrap();
+        let saved = State::load(&path);
+        assert_eq!((saved.theme, saved.welcomed), (Theme::Dark, true));
     }
 
     #[test]
