@@ -96,8 +96,8 @@ subject elsewhere comes and goes, it is left alone, so that putting lost parts b
 On doubt nothing is done: the patch stays half see-through, exactly as without this step, and the final check reports it.
 That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
 enough on both sides of a moving arm, when the gap is shut for two frames or more of the doubt while the sleeve still moves, when
-the arm turns or moves fast, is smeared a lot by its movement, shows a side that was not seen or moves on by more than its own
-width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the doubt,
+the arm turns or moves fast, now and then when it is smeared by its movement, when it shows a side that was not seen or moves on
+by more than its own width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the doubt,
 when the camera moves or a screen plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is
 somewhere within about 30 of 255 steps of the room behind it. Three mistakes are left. If the model is surely wrong for 8 frames
 or more, the patch follows it. A sleeve within about 1 of 255 steps of the room behind it cannot be told from that room; it is a

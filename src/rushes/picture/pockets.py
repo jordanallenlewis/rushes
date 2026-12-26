@@ -28,7 +28,7 @@ real thing looks like that: each point of the patch shows either the subject or 
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So these are left half
 see-through: a doubt of more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), one
 with no lasting answer beside it, something in front of a gap that the model never gets sure of, a sleeve that moves on under
-the doubt for two frames or more while the gap is shut, an arm that turns or moves fast, is smeared a lot, shows a side
+the doubt for two frames or more while the gap is shut, an arm that turns or moves fast, now and then one that is smeared by its movement, one that shows a side
 nobody saw or moves on by more than its own width (its first place was room before and is room after), a sleeve that moves
 and is somewhere within about 30 of 255 steps of the room behind it, and a room that moves (a moving camera, a screen).
 
@@ -444,7 +444,7 @@ def _tinted(
     usual = np.where(times[..., None] > 0, (np.take_along_axis(stack, low, 0) + np.take_along_axis(stack, high, 0))[0] / 2, 0)
     whole = ~_near(~_near(where, px), px)  # noise makes it full of small holes
     # Without the edge of what covers or uncovers it. The outline of the patch stands still: a narrow strip there counts.
-    solid = where & (times > 1) & ~_near(here & ~whole, 2 * px)
+    solid = where & (times > 1) & ~_near(here & ~whole, 4 * px)
     if not solid.any():
         return out
 
