@@ -132,7 +132,7 @@ export async function loadOutputs(c: Client, take: string, profile: string, f: F
 
 // ---- the outputs screen: one row per thing the run made, the selected one previewed beside the list
 
-export type ItemKind = 'video' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
+export type ItemKind = 'video' | 'choose' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
 export type ItemGroup = 'Video' | 'Package' | 'Files';
 export interface OutputItem {
   id: string;
@@ -148,7 +148,7 @@ const FILE_LABEL: Record<string, string> = { 'out/contact.jpg': 'Contact sheet',
 export const fileName = (path: string): string => path.replace(/^out\//, '');
 
 /** The rows of the outputs list, in order: the videos, what goes with the upload, then every other file. */
-export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
+export function outputItems(files: OutputFile[], draft = false, choose = false): OutputItem[] {
   const g = grouped(files);
   const first = g.thumbnails?.[0]?.path ?? null;
   const items: OutputItem[] = [];
@@ -156,6 +156,7 @@ export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
   if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });
   if (draft) items.push({ id: 'draft', kind: 'video', label: 'Draft', group: 'Video', files: [], thumb: null });
   (g.shorts ?? []).forEach((f, i) => items.push({ id: f.path, kind: 'video', label: `Short ${i + 1}`, group: 'Video', files: [f], thumb: null }));
+  if (choose && files.length) items.push({ id: 'choose-shorts', kind: 'choose', label: 'Choose the Shorts', group: 'Video', files: [], thumb: null });
   if (g.thumbnails?.length) items.push({ id: 'thumbnails', kind: 'thumbnails', label: 'Thumbnails', group: 'Package', files: g.thumbnails, thumb: first });
   if (g.captions?.length) items.push({ id: 'captions', kind: 'captions', label: 'Captions', group: 'Package', files: g.captions, thumb: null });
   if (g.words?.length) items.push({ id: 'words', kind: 'words', label: GROUP_TITLE.words, group: 'Package', files: g.words, thumb: null });
@@ -166,6 +167,7 @@ export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
 
 /** The right-hand end of a row: the size of one file, or how many there are. */
 export function itemSize(item: OutputItem): string {
+  if (item.kind === 'choose') return '';
   if (item.kind === 'thumbnails') return `${item.files.length} ${item.files.length === 1 ? 'picture' : 'pictures'}`;
   if (item.kind === 'captions') return item.files.map((f) => (/\.(\w+)$/.exec(f.path)?.[1] ?? '').toUpperCase()).join(', ');
   if (item.kind === 'words') return `${item.files.length} ${item.files.length === 1 ? 'file' : 'files'}`;
@@ -203,6 +205,24 @@ export function momentOf(text: string): number | null {
 export function momentText(t: number): string {
   const tenths = Math.round(t * 10);
   return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, '0')}.${tenths % 10}`;
+}
+/** What `out/meta.json` says about generated pictures, clips and voices, in one sentence; empty when it says nothing. A
+ *  video from before Rushes looked says that nobody did, unless the person had marked it. A mark that somebody changed in
+ *  the file is the one that is sent. */
+export function generatedNote(text: string | undefined): string {
+  try {
+    const meta = JSON.parse(text ?? '{}') as { generated?: { answer?: unknown; text?: unknown } | null; status?: { containsSyntheticMedia?: unknown } } | null;
+    const said = meta?.generated?.text;
+    const word = String(meta?.status?.containsSyntheticMedia).trim().toLowerCase(); // a person may write it as text
+    const mark = ['true', 'yes', '1'].includes(word) ? true : ['false', 'no', '0'].includes(word) ? false : undefined;
+    const answer = meta?.generated?.answer;
+    if (typeof answer === 'string' && typeof mark === 'boolean' && mark !== (answer === 'yes')) return `${mark ? 'Marked' : 'Not marked'} as containing generated media, because you set it so.`;
+    if (typeof said === 'string') return said;
+    if (mark === true) return 'Marked as containing generated media, because you set it so.';
+    return mark === false ? 'Not known whether it has generated media: it was made before Rushes looked. Check it before you upload.' : '';
+  } catch {
+    return '';
+  }
 }
 
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */

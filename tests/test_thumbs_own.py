@@ -645,6 +645,20 @@ def test_a_renamed_project_finds_its_set_again(ctx_factory, tmp_path, monkeypatc
     assert now[0] == first[0] and now[2] == first[2] and now[1] != first[1]
 
 
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "poster"])
+def test_a_changed_thumbnail_still_says_that_it_shows_a_generated_recording(ctx_factory, tmp_path, monkeypatch, style):
+    from rushes import made_facts
+
+    monkeypatch.setattr(made_facts, "pictures_of", lambda *_a: made_facts.Facts(found={"the recording": "clip"}))
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, style)
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    cards = _doc(ctx)["items"]
+    assert cards[1]["text"] == "Ice melts" and [card["generated"] for card in cards] == [True] * 3
+    assert [card["sha256"] for card in cards] == [made_facts.sha256_of(Path(card["file"])) for card in cards]
+
+
 def _with_broll(ctx) -> None:  # noqa: ANN001
     """The files of a b-roll picture as the steps before write them: the made clip lies in the folder of the run, the
     picture it was made of in the project."""

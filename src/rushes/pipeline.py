@@ -43,11 +43,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
+from .skill_guides import one_look
 from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
 if TYPE_CHECKING:
@@ -454,6 +455,7 @@ class Ctx:
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
+    own: dict = field(default_factory=dict, repr=False)  # this video's own settings in force, as edits.json has them
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
@@ -473,6 +475,7 @@ class Ctx:
                 from .profiles import with_take_values  # noqa: PLC0415
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
+                self.own = own_values(self, {"profile": values})
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
@@ -604,8 +607,9 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
-    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on."""
-    return ctx.p(f"{st.name}.enabled", True) is not False
+    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
+    are Shorts that somebody chose."""
+    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
 
 
 def _will_run(ctx: Ctx, st: Stage) -> bool:
@@ -682,6 +686,7 @@ def _retried(ctx: Ctx, record: dict) -> bool:
     return ctx.retry_model and bool(record.get("without_model"))
 
 
+@one_look()
 def _standing(
     ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], of: Callable[[str], bool] | None = None
 ) -> set[str]:
@@ -773,13 +778,13 @@ def _maker(ctx: Ctx, produced: dict, p: Path, consumer: str | None) -> str | Non
     return None
 
 
-def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
+def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None) -> str:
     """The key of the take's edits.json for a stage that reads ``sections`` of it (None: all). With nothing in force
     there it is the key of no file at all, so undoing the last edit finds the results from before it; two orders of a
     list whose order means nothing are the same. A file that does not parse is keyed whole, so the stage that reads it
-    reports the error."""
+    reports the error. ``data``: what the file will hold, in place of what it holds."""
     try:
-        data = json.loads(read_text_shared(p))
+        data = json.loads(read_text_shared(p)) if data is None else data
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
@@ -797,6 +802,36 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
     if not view:
         return fhash([p.with_name(".none") / p.name])
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def own_values(ctx: Ctx, edits: dict) -> dict:
+    """This video's own settings that ``edits`` puts in force: a lock of the style refuses one."""
+    return {k: v for k, v in (edits.get("profile") or {}).items() if k not in (ctx.p("locks") or [])}
+
+
+def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
+    """What the take's edits.json asks of ``st``, as two digests of 16 digits, one after the other. *Said*: the sections it reads, and
+    this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
+    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
+    stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
+    without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
+    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
+    had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
+    had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
+    values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
+    # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
+    values = {k: v for k, v in values.items() if not k.startswith("review.")}
+    said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
+    return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
+
+
+def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
+    """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
+    then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
+    if not (then := str(record.get("edits") or "")):
+        return False
+    now = edits_asked(ctx, st, coming)
+    return then[:16] != now[:16] and then[16:] != now[16:]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
@@ -1060,6 +1095,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
+            if name in REGISTRY:
+                s["edits"] = edits_asked(ctx, REGISTRY[name])
         s.update(status=status, at=now(), **info)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
@@ -1067,6 +1104,16 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st["history"] = st["history"][-500:]
         st["schema"] = STATE_SCHEMA
         write_artifact(state_path(ctx), "state", st)
+
+
+def _edits_seen(ctx: Ctx, st: Stage) -> None:
+    """A reused result is the answer to the edits as they are now: a change that changes nothing waits no longer."""
+    with STATE_LOCK:
+        state, asked = load_state(ctx), edits_asked(ctx, st)
+        record = state["stages"].get(st.name) or {}
+        if record.get("status") == "done" and record.get("edits") != asked:
+            record["edits"] = asked
+            write_artifact(state_path(ctx), "state", state)
 
 
 def add_note(ctx: Ctx, note: str) -> None:
@@ -1077,6 +1124,7 @@ def add_note(ctx: Ctx, note: str) -> None:
         write_artifact(state_path(ctx), "state", cur)
 
 
+@one_look()
 def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None) -> bool:
     prev_running = running_stage()
     _RUNNING.stage = st.name
@@ -1144,6 +1192,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if not force and prev.get("status") == "done" and prev.get("key") == key and have_outputs:
         if st.name not in ctx.events.unneeded():
             log(f"{st.name}: cached")
+        _edits_seen(ctx, st)
         if st.idle:
             st.idle(ctx)
         _stage_done(ctx, st, "hit")
@@ -1162,6 +1211,11 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     ctx._shared.setdefault("ran", set()).add(st.name)
     if force:  # asked for by hand: a stage that keeps parts of its result makes them again
         ctx._shared.setdefault("forced", set()).add(st.name)
+    if st.name in ("render", "thumbnails"):  # what is said about the files it replaces holds no longer
+        from . import generated_media  # noqa: PLC0415
+
+        with as_runner(), _still_made_by(ctx, "out/meta.json"):  # the runner's own file work, not the step's
+            generated_media.reopen(ctx)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
     t = time.time()
@@ -1321,7 +1375,7 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         before = old if old.get("status") == "done" else old.get("before")
         mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
         log(f"{name}: held: {err.message}")
-        ctx.events.error(err.kind, err.message, err.fix, title="The storyboard comes first", detail=err.message)
+        ctx.events.held("storyboard", err.message, err.fix)
         return False
     _unhold(ctx, name)
     return True
@@ -1350,6 +1404,7 @@ def _signoff_gate(ctx: Ctx) -> bool:
         return True
     mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
     log(f"render: held: {err.message}")
+    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx)[0]["group"])
     return False
 
 
@@ -2023,9 +2078,10 @@ def _run(
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it; neither does one whose
         # earlier result is still kept (an undone edit, #850)
-        if not force:
-            _bring_back(ctx, stages, names, deps)
-        done = set() if force else _standing(ctx, stages, names, deps)
+        with one_look():
+            if not force:
+                _bring_back(ctx, stages, names, deps)
+            done = set() if force else _standing(ctx, stages, names, deps)
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:
             gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
@@ -2157,9 +2213,12 @@ def _run(
         plan.watch(back.extend)
     try:
         out = ex.run()
-        ctx.failed = out.failed
+        ctx.failed = ctx.events.really_failed(out.failed)
         ok = out.ok
-        from . import job_report  # noqa: PLC0415
+        from . import generated_media, job_report  # noqa: PLC0415
+
+        with _still_made_by(ctx, "out/meta.json"):  # the video and the thumbnails came after it: now all is known
+            generated_media.finish(ctx)
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)
         check = "qa" in names or (jobs and ctx.o("qa.json").exists())
@@ -2213,6 +2272,7 @@ def _run(
                 mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
                      kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
         ctx.events.abort(e)
+        ctx.failed = ctx.events.really_failed(ctx.failed)  # not the step that only waited for a person
         raise
     finally:
         if plan is not None:

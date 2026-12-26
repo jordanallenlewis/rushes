@@ -208,7 +208,7 @@
         ],
         "additionalProperties": false
       },
-      "description": "sentence-id ranges (from <= to) to cut as vertical shorts"
+      "description": "the vertical Shorts to make, in this order: each from the start of sentence `from` to the end of sentence `to` in the finished video. They win over the score, the number and the length settings; a sentence that is not in the finished video, or one that comes after `to`, gives a message"
     },
     "captions": {
       "type": "array",

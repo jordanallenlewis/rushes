@@ -40,7 +40,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, media, privacy, redact
+from .. import decisions, gatehelp, made_facts, media, privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..cache import code_fingerprint, read_text_shared
 from ..contract import RushesError
@@ -719,7 +719,7 @@ def _offered_assets(
             notes.append(f"{asset_id}: skipped unusable plate: {reason}")
             path.unlink(missing_ok=True)
             continue
-        plates[asset_id] = {"path": path, "kind": "broll"}
+        plates[asset_id] = {"path": path, "kind": "broll", "generated": row.get("generated")}
         offered_plates.append(
             {
                 "id": asset_id,
@@ -952,7 +952,8 @@ def _band_frames(
             path.unlink(missing_ok=True)
             continue
         hashes.append(value)
-        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert")})
+        made = row.get("generated")
+        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert"), "generated": made})
     picked: list[dict] = []
     left_out: list[dict] = []
 
@@ -1552,6 +1553,7 @@ def _band_thumbnails(
                 "file": str(output),
                 "brief": str(brief_file),
                 "source_t": item["t"],
+                "generated": item.get("generated", False),
                 "subject_role": None,
                 "layout": style,
                 "text": headline,
@@ -1798,6 +1800,7 @@ def _staged_card(
         "file": str(output),
         "brief": str(record_file),
         "source_t": candidate.get("t") if person is not None else None,
+        "generated": True,
         "subject_role": None,
         "layout": composite.layout,
         "text": composite.words,
@@ -2612,7 +2615,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             document["frames"] = _offered_frames(ctx, offered, fault, rush, offset, exposure)
             _number_briefs(document["items"], work)
         measured.keep("clean", clean_key, faults)
-        recipes = [card.pop(RECIPE, {}) for card in document["items"]]
+        recipes = [card.pop(RECIPE, {}) for card in _noted(ctx, ingest, document["items"])]
         for card in document["items"]:
             at = card.get("source_t")
             card["take_t"] = None if at is None else round(float(at) - offset, 3)
@@ -3067,7 +3070,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
                 usable_plate, reason = _plate_usable(generated.path, footage=False)
                 if usable_plate:
                     provider_id = "provider"
-                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic}
+                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic, "generated": True}
                     offered_plates.insert(
                         0,
                         {
@@ -3114,10 +3117,12 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             face_box=candidate.get("face_box") if has_matte else None,
         )
         fallback_used = creative.source == "fallback"
+        plate_shown = str(creative_brief.get("plate"))
         try:
             assembled = assemble(creative_brief, inputs)
         except (ValueError, OSError) as error:
             fallback_used = True
+            plate_shown = next(iter(plates))  # as ``plain_brief`` picks
             asset_notes.append(f"creative assembly fell back: {error}")
             headline = headline if fixed_text or not title else title
             assembled = plain_brief(headline, inputs)
@@ -3193,6 +3198,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             "file": str(output),
             "brief": str(brief_file),
             "source_t": candidate["t"],
+            "generated": (plates.get(plate_shown) or {}).get("generated", False),  # its background; the rest: `_noted`
             "subject_role": role if candidate["t"] is not None else None,
             "subject_source": _subject_source(candidate, still_records, role),
             "layout": "subject" if has_matte else "plain",
@@ -3350,6 +3356,27 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         },
         rows,
     )
+
+
+def _noted(ctx: Ctx, ingest: dict, cards: list[dict]) -> list[dict]:
+    """The cards with ``generated`` for everything their picture shows (True, False, or None when nobody can say) and the
+    hash of the file it was said of (`rushes.generated_media`)."""
+    stills = dict(subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx)))
+    for card in cards:
+        parts = [card["generated"]]
+        source = card.get("subject_source") or {}
+        used = str((card.get("concept_key") or {}).get("plate") or "")
+        at = card.get("source_t")
+        screen = not card.get("staged") and ("screen-" in used or "panel-" in used)
+        if at is not None or screen:
+            frames = lambda at=None if screen else float(at): made_facts.pictures_of(ingest, ctx.take, at)  # noqa: E731
+            parts.append(made_facts.safely(frames).generated)
+        if source.get("kind") == "still":
+            path = stills.get(source["path"]) or source["path"]
+            parts.append(made_facts.safely(lambda path=path: made_facts.look(path)).generated)
+        card["generated"] = True if True in parts else None if None in parts else False
+        card["sha256"] = made_facts.sha256_of(Path(card["file"]))
+    return cards
 
 
 def _check_scene(ctx: Ctx) -> None:
