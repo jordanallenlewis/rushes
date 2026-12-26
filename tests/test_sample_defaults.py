@@ -43,7 +43,9 @@ def test_the_sample_passes_every_final_check_with_the_defaults(tmp_path, monkeyp
     assert main(["run", str(take), "--to", "qa", "--json"]) == 0, capsys.readouterr().out
     out = take / "_rushes" / "talking-head"
     qa = json.loads((out / "out" / "qa.json").read_text())
-    assert qa["pass"] and [k for k, ok in qa["gates"].items() if not ok] == []
+    # its last sentence is "Thanks for watching.": the one tip a goodbye gets (docs/reference/editing-rules.md) is right
+    assert qa["pass"] and [k for k, ok in qa["gates"].items() if not ok] == ["ends_on_thought"]
+    assert qa["info"]["ends_on_thought"]["said"] == "Thanks for watching."
     assert {"frozen_under_speech", "edges_clean"} <= qa["gates"].keys()
     edl = json.loads((out / "work" / "edl.json").read_text())
     assert not edl["edges"].get("override") and edl["cut_sentences"] == [2, 4, 5, 6]  # the last sentence is in it
