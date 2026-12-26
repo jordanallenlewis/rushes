@@ -164,6 +164,55 @@ def test_a_step_that_waited_for_a_place_has_the_step_that_held_it_before_it():
     assert plan.doc["longest_chain"] == ["first", "other", "second"]
 
 
+def test_a_step_that_still_waits_for_a_switched_off_one_has_a_chain():
+    clock, written = [0.0], []
+    deps = {"cut": [], "matte": ["cut"], "skin": ["cut", "matte"], "qa": ["cut", "matte", "skin"]}
+    steps = _steps(cut=2, skin=50, qa=20) | {"matte": rp.Step("matte", 0.0, "off")}
+    plan = rp.RunPlan(
+        {n: steps[n] for n in deps}, deps, FILM, [], clock=lambda: clock[0], write=lambda d: written.append(d["longest_chain"])
+    )
+    plan.on_state("cut", "running")
+    clock[0] = 2.0
+    plan.on_state("cut", "done")  # matte is not marked as finished yet, and skin needs it
+    assert written == [["cut", "skin", "qa"]] and plan.rank() == ["matte", "skin", "qa"]
+
+
+def test_the_plan_follows_every_run_whatever_is_off_late_or_failed():
+    rng = random.Random(1022)  # noqa: S311
+    for _ in range(300):
+        names = [f"s{i}" for i in range(rng.randint(2, 12))]
+        deps = {n: rng.sample(names[:i], min(i, rng.randint(0, 3))) for i, n in enumerate(names)}
+        steps = {n: rp.Step(n, rng.choice([0, 0, 5, 60]), "budget", rng.choice(["cpu", "gpu:x"])) for n in names}
+        clock, written = [0.0], []
+        plan = rp.RunPlan(steps, deps, FILM, [], clock=lambda c=clock: c[0], write=written.append)
+        waiting, running, done = list(names), [], set()
+        while waiting or running:
+            ready = [n for n in waiting if set(deps[n]) <= done]
+            if ready and (not running or rng.random() < 0.5):
+                n = rng.choice(ready)
+                waiting.remove(n)
+                running.append(n)
+                plan.on_state(n, "running")
+                continue
+            clock[0] += rng.choice([0, 1, 30, 200])
+            plan.look()
+            n = running.pop(rng.randrange(len(running)))
+            before, ok = len(written), rng.random() < 0.9
+            plan.on_state(n, "done" if ok else "failed")
+            assert len(written) == before + 1  # the file follows every step that ends
+            chain = plan.doc["longest_chain"]
+            assert chain and len(chain) == len(set(chain)) and set(chain) <= set(names)
+            if ok:
+                done.add(n)
+                continue
+            lost = {n}
+            for m in [m for m in names if m in waiting]:  # as the runner does: what needs it never starts
+                if lost & set(deps[m]):
+                    lost.add(m)
+                    waiting.remove(m)
+                    plan.on_state(m, "cancelled")
+
+
 def test_a_computer_that_leaves_or_comes_back_plans_the_rest_again():
     clock, answers = [0.0], [{"id": "w1", "name": "Attic", "state": "unavailable"}]
     plan = _plan(clock, [], ask=lambda: [dict(a) for a in answers])

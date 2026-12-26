@@ -475,7 +475,8 @@ class RunPlan:
         last = self._latest(m for m, t in self.ended.items() if t <= at and m != n and m not in seen)
         if last is None:
             return None
-        needed = self._latest(m for m in self.deps.get(n, ()) if m not in seen and self.ended.get(m, math.inf) <= at)
+        # a step that has not begun may need ones that have not ended: the forecast leaves out those that take no time
+        needed = self._latest(m for m in self.deps.get(n, ()) if m in self.ended and m not in seen and self.ended[m] <= at)
         return needed if needed is not None and self.ended[last] - self.ended[needed] < 1.0 else last
 
     # ---- while the run goes
