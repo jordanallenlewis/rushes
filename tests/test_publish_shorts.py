@@ -13,7 +13,7 @@ import pytest
 
 from rushes import cache, kept, pipeline
 from rushes.cli import build_parser, main
-from rushes.profiles import PATH_KEYS, from_anywhere, load
+from rushes.profiles import PATH_KEYS, file_from_anywhere, from_anywhere, load
 from rushes.publish.gate import Shorts, newest_run
 
 P = "talking-head"
@@ -675,6 +675,31 @@ def test_only_the_steps_of_a_short_count_after_an_undone_edit(publish, project, 
     (project.run / "work/sfx.json").write_text("changed by hand")
     monkeypatch.setattr(pipeline, "_engine_fp", lambda ctx, st: "another" if st.name == "analyze" else today(ctx, st))
     assert publish("--short", "1") is None
+
+
+def test_a_path_that_is_a_link_stays_the_link(tmp_path, monkeypatch):
+    """What belongs to a file lies beside the link: its licence, the images of a template."""
+    from rushes.audio import soundscape
+
+    (tmp_path / "store/deep").mkdir(parents=True)
+    (tmp_path / "store/ab12.wav").write_bytes(b"one")
+    try:
+        (tmp_path / "bed.wav").symlink_to("store/ab12.wav")
+        (tmp_path / "way").symlink_to("store/deep", target_is_directory=True)
+    except OSError:
+        pytest.skip("this computer makes no links")
+    monkeypatch.chdir(tmp_path)
+    got = from_anywhere(["audio.music=bed.wav"])
+    assert got == [f"audio.music={tmp_path / 'bed.wav'}"]
+    assert load(P, overrides=["audio.music=bed.wav"]).get("audio.music") == str(tmp_path / "bed.wav")
+    beside = soundscape.licence_file(Path(got[0].split("=", 1)[1]))
+    assert beside == tmp_path / "bed.licence.json"
+    if os.name != "nt":  # up from a linked folder is up from where it leads, as the system reads it
+        through = Path(from_anywhere(["audio.music=way/../ab12.wav"])[0].split("=", 1)[1])
+        assert through.read_bytes() == b"one"
+    (tmp_path / "hw-real.toml").write_text('[hardware]\naccel = "cpu"\n')
+    (tmp_path / "hw.toml").symlink_to("hw-real.toml")
+    assert file_from_anywhere("hw.toml") == str(tmp_path / "hw.toml")
 
 
 def test_every_path_setting_is_noted_in_full(tmp_path, monkeypatch):

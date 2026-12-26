@@ -435,18 +435,19 @@ def setting(text: str) -> tuple[str, Any]:
 
 
 def from_anywhere(sets: list[str]) -> list[str]:
-    """``--set`` values that mean the same from every folder: a path beside this command is written out in full."""
+    """``--set`` values that mean the same from every folder: a path beside this command is written out in full. A link
+    stays the link: what belongs to the file (its licence) lies beside it."""
     out = []
     for text in sets:
         k, v = setting(text)
         near = k in PATH_KEYS and isinstance(v, str) and v and not Path(v).expanduser().is_absolute() and Path(v).exists()
-        out.append(f"{k}={Path(v).resolve()}" if near else text)
+        out.append(f"{k}={Path(v).absolute()}" if near else text)
     return out
 
 
 def file_from_anywhere(name: str | None) -> str | None:
     """The same for a preset that is a file beside this command, not the name of one."""
-    return str(Path(name).resolve()) if name and name.endswith(".toml") and Path(name).is_file() else name
+    return str(Path(name).absolute()) if name and name.endswith(".toml") and Path(name).is_file() else name
 
 
 def load(
