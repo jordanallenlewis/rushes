@@ -41,6 +41,8 @@ class Person:
             r = self.box.c.get("/api/takes/take1/feedback").json()["data"]
             doc = {"schema": "rushes.feedback/1", "decisions": r.get("decisions") or [], "profile": r.get("profile") or {}}
             doc["notes"] = r.get("notes") or []
+            listed = lambda d: json.dumps([sorted(d["decisions"], key=str), d["profile"]], sort_keys=True)  # noqa: E731
+            was = listed(doc)
             if what[0] == "profile":
                 doc["profile"][what[1]] = value
             else:
@@ -52,6 +54,8 @@ class Person:
                 doc["decisions"] = [*(d for d in doc["decisions"] if d["id"] != e["id"]), new]
                 if what[0] == "cam":  # the page has one corner in its list
                     doc["profile"].pop(CORNER, None)
+            if listed(doc) == was:
+                return  # the list has it already: that is no new choice, a message in between counts (docs/how-to/gui.md)
             saved = self.box.c.post(f"/api/takes/take1/feedback?rev={r['rev']}", json=doc)
             if saved.status_code == 200:
                 break
@@ -143,7 +147,7 @@ class Person:
     # ---- what the edit must have
     def wanted(self):
         """Wish after wish: an undo gives back what was there before its message, unless that was changed since."""
-        state, before, since = {}, {}, {}
+        state, before, since, last = {}, {}, {}, {}  # ``last``: which wish changed the place before this one did
         place = lambda what: "captions " + what[0] if what[0] in "ab" else what  # noqa: E731
         for n, w in enumerate(self.wishes):
             if w[0] == "undo":
@@ -153,11 +157,13 @@ class Person:
                 if refused:
                     assert since[place(what)] != w[1], ("refused for nothing", n, w, item)
                     continue
-                assert since[place(what)] == w[1], ("a newer change was undone", n, w, item)
+                same = state.get(what) == self.wishes[w[1]][1]  # said again since: an undo goes by the value (``_restore``)
+                assert since[place(what)] == w[1] or same, ("a newer change was undone", n, self.wishes, item)
                 state = {k: v for k, v in state.items() if k != what} | before[w[1]]
-                since[place(what)] = n
+                since[place(what)] = last[w[1]]  # as if it had never been said
             else:
                 before[n] = {w[0]: state[w[0]]} if w[0] in state else {}
+                last[n] = since.get(place(w[0]))
                 if state.get(w[0]) != w[1]:  # to say what is there already is no change
                     since[place(w[0])] = n
                 state[w[0]] = w[1]
