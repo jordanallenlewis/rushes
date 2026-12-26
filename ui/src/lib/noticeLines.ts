@@ -12,6 +12,8 @@ interface Rule { on: RegExp; say: Say | null; check?: string; about?: true }
 
 const many = (n: string | number, one: string, more = one + 's') => `${n} ${Number(n) === 1 ? one : more}`;
 const and = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+/** "12.3, 75.0" (seconds) as "0:12 and 1:15", each time once. */
+const moments = (list: string) => and([...new Set(list.split(',').map((t) => fmtTime(Number(t))))]);
 const slower = 'This can take longer.';
 
 const SKIN_LEFT = 'I left the skin as it is, because the tool for it wasn’t ready or didn’t work.';
@@ -76,6 +78,13 @@ const REPAIRED: Record<string, string> = { audio: 'the sound', edges: 'the start
 const RULES: Rule[] = [
   // first: it starts with the name of a file, which may read like anything below
   { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
+  // what is wrong with the sound: each of these starts or goes on with the name of a file, too
+  { on: /^[\d.]+ s of the sound of .+ cannot be read \(damaged at ([\d., ]+)(?: and later)? s\): silent there$/, say: (m) => `Some of the sound is damaged, so it is silent there. Listen to the recording at ${moments(m[1])}.` },
+  { on: /^[\d.]+ s of the sound of .+ are missing \(at ([\d., ]+)(?: and later)? s\): silent there$/, say: (m) => `The recording has no sound in some places, so it is silent there. Listen to it at ${moments(m[1])}.` },
+  { on: /^the sound of .+ is damaged ((?:from [\d.]+ to [\d.]+ s(?:, )?)+)(?: and later)? \(louder than any recording can be\): silenced there$/, say: (m) => `Some of the sound is damaged, so I made it silent there. Listen to the recording at ${moments([...m[1].matchAll(/from ([\d.]+)/g)].map((x) => x[1]).join(', '))}.` },
+  { on: /^the sound of .+ may not fit its picture: the two differ by [\d.]+ s at the end$/, say: 'The sound and the picture of this recording run at different speeds. Check that the lips fit the voice.' },
+  { on: /^(?!Storyboard: |expected feature ).+ is damaged inside: some of its pictures could not be read\. The rest is used\.$/, say: 'Some pictures of the recording are damaged, so the last good one stays on the screen there.' },
+  { on: /^(\d+) of \d+ words in .+ lie outside the recording \([\d.]+ s\) and are left out\.$/, say: (m) => `I left out ${many(m[1], 'word')} of your transcript, because the recording ends before ${m[1] === '1' ? 'it' : 'them'}. Check that it belongs to this recording.` },
   // the picture
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
@@ -107,6 +116,7 @@ const RULES: Rule[] = [
   { on: /^The edit heard words the storyboard does not have: (.+)$/, say: (m) => `The finished video has words that were not in the storyboard: ${m[1].replace(/"(.*?)" at/g, '“$1” at').replace(/, and (\d+ more)$/, ' and $1')}.` },
   { on: /^Nobody was heard speaking in the recording/, say: 'I heard nobody speaking in the recording, so there are no words to read.' },
   { on: /^Left out because nobody was heard speaking there: "(.+)" at (.+)\.$/, say: (m) => `I left “${m[1]}” at ${m[2]} out of the transcript, because I heard nobody speaking there.` },
+  { on: /^Nothing here listens to speech,/, say: 'I can’t read the words, because no speech recogniser is installed. I cut by the sound, and there are no captions.' },
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
 
   // cards, graphics and scenes

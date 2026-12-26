@@ -806,6 +806,10 @@
    {
     "message": "Left out because nobody was heard speaking there: \"Thank you for watching.\" at 1:15.",
     "say": "I left “Thank you for watching.” at 1:15 out of the transcript, because I heard nobody speaking there."
+   },
+   {
+    "message": "Nothing here listens to speech, so the edit goes by the sound and has no captions.",
+    "say": "I can’t read the words, because no speech recogniser is installed. I cut by the sound, and there are no captions."
    }
   ],
   "storyboard/offers.py::say": [
@@ -838,6 +842,36 @@
    {
     "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12, \"twice\" at 0:20, and 2 more",
     "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12, “twice” at 0:20 and 2 more."
+   }
+  ],
+  "stages/ingest.py::_voice_track": [
+   {
+    "message": "0.8 s of the sound of take.mp4 cannot be read (damaged at 12.3 s): silent there",
+    "say": "Some of the sound is damaged, so it is silent there. Listen to the recording at 0:12."
+   },
+   {
+    "message": "2.4 s of the sound of take.mp4 are missing (at 12.3, 75.0 s): silent there",
+    "say": "The recording has no sound in some places, so it is silent there. Listen to it at 0:12 and 1:15."
+   },
+   {
+    "message": "the sound of take.mp4 is damaged from 12.3 to 12.6 s (louder than any recording can be): silenced there",
+    "say": "Some of the sound is damaged, so I made it silent there. Listen to the recording at 0:12."
+   },
+   {
+    "message": "the sound of take.mp4 may not fit its picture: the two differ by 2.1 s at the end",
+    "say": "The sound and the picture of this recording run at different speeds. Check that the lips fit the voice."
+   }
+  ],
+  "stages/analyze.py::_proxy": [
+   {
+    "message": "take.mp4 is damaged inside: some of its pictures could not be read. The rest is used.",
+    "say": "Some pictures of the recording are damaged, so the last good one stays on the screen there."
+   }
+  ],
+  "stages/transcribe.py::_fitting": [
+   {
+    "message": "3 of 40 words in transcript.srt lie outside the recording (12.0 s) and are left out.",
+    "say": "I left out 3 words of your transcript, because the recording ends before them. Check that it belongs to this recording."
    }
   ]
  },
@@ -923,6 +957,9 @@
   ],
   "stages/transcribe.py::transcribe": [
    "hearing.py::told"
+  ],
+  "stages/ingest.py::_voice_track.tell": [
+   "stages/ingest.py::_voice_track"
   ]
  }
 }
