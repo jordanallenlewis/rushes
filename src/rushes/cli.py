@@ -1321,6 +1321,23 @@ def _pair_note(doc: dict[str, Any]) -> str:
     return "you may use each other"
 
 
+def _ready_after_pairing(worker_id: str) -> tuple[dict, str]:
+    """What the new device and this one can help with; that it cannot be said now takes nothing from the pair."""
+    from . import readiness  # noqa: PLC0415
+
+    reports, lines = {}, []
+    for wid, who in ((worker_id, "That device"), ("local", "This device")):
+        try:
+            reports[wid] = report = readiness.check(wid, readiness.Preparation())
+        except ValueError as e:
+            reports[wid] = {"message": str(e)}
+            continue
+        said = (report.get("summary") or {}).get("text") or f"{report.get('message', '')} {report.get('step', '')}".strip()
+        more = f" rushes worker prepare {wid}" if any(p["download"] for p in report.get("parts", [])) else ""
+        lines.append(f"{who}: {said}{more}")
+    return reports, "\n".join(lines)
+
+
 def _worker_both(args: argparse.Namespace) -> int:
     """Offer a device this one uses to use this one too, and wait for its owner's answer."""
     from . import lan, mesh, workers  # noqa: PLC0415
@@ -1350,7 +1367,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
         from . import readiness  # noqa: PLC0415
 
         try:
-            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json)
+            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json, getattr(args, "yes", False))
         except ValueError as e:
             raise RushesError("usage", str(e), fix="rushes worker check") from e
         _out(args, {"computers": reports}, readiness.describe(reports))
@@ -1416,7 +1433,9 @@ def cmd_worker(args: argparse.Namespace) -> int:
         else:
             entry = workers.pair(args.address, args.code)
             doc = {"id": entry["id"], "address": entry["url"], "both": bool(entry.get("link")), "reached": entry.get("reached")}
-            _out(args, doc, f"paired with {entry['url']} ({entry['id']}): {_pair_note(doc)}")
+            reports = _ready_after_pairing(entry["id"])
+            words = f"paired with {entry['url']} ({entry['id']}): {_pair_note(doc)}"
+            _out(args, {**doc, "computers": reports[0]}, f"{words}\n{reports[1]}" if reports[1] else words)
     except workers.PairError as e:
         raise RushesError("usage", str(e), fix="check the address, and that sharing is on there") from e
     return 0
@@ -3313,8 +3332,9 @@ def build_parser() -> argparse.ArgumentParser:
     w = wsub.add_parser("check", help="check this device and the paired ones for missing parts")
     w.add_argument("id", nargs="?", help="local or a paired computer id")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("prepare", help="review and request missing models")
+    w = wsub.add_parser("prepare", help="download what a device misses: all of it with one answer, or some")
     w.add_argument("id", help="local or a paired computer id")
+    w.add_argument("--yes", action="store_true", help="everything that is missing, without a question here")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("remove", help="end the pair with a device, here and there")
     w.add_argument("id", help="its id (rushes worker list)")

@@ -1,8 +1,9 @@
 """Model weights: hashed downloads, separate from `rushes run` (`rushes models list|fetch|path`).
 
 Rushes never hosts weights. ``components/registry.yaml`` (the ``models:`` list) points at the upstream release file of
-each model with a sha256 pin and a size. ``fetch`` is the only code that touches the network: it streams to a temp file
-next to the target, checks size and sha256, and renames into place, so a wrong or truncated download stores nothing.
+each model with a sha256 pin and a size. ``fetch`` is the only code that touches the network: it streams to a ``.part``
+file next to the target, checks size and sha256, and renames into place, so a wrong download stores nothing. One that breaks
+off keeps its ``.part``, and the next try goes on from there.
 ``model_path`` is offline: it returns the verified location or raises ``missing_tool`` with the fetch command.
 A plugin-tier model (non-permissive licence) needs ``accept_licence``. If upstream removes a file the entry is
 ``unavailable`` and engines report it (DESIGN section 19).
@@ -124,6 +125,24 @@ def model_path(id: str, *, registry: list[dict] | None = None) -> Path:
     return files[0] if len(files) == 1 else files[0].parent
 
 
+def remaining(id: str, *, registry: list[dict] | None = None) -> int:
+    """Bytes of a model that still have to arrive: without its finished files and what is kept of a broken download."""
+    m = _entry(id, registry)
+    left = 0
+    for p, f in zip(_files(m), m["files"], strict=True):
+        if not _intact(p, f, deep=False):
+            part = p.with_name(p.name + ".part")
+            left += max(0, f["size"] - (part.stat().st_size if part.is_file() else 0))
+    return left
+
+
+def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
+    """Delete what is kept of a model's broken download."""
+    for p in _files(_entry(id, registry)):
+        with contextlib.suppress(OSError):
+            p.with_name(p.name + ".part").unlink(missing_ok=True)
+
+
 def _check_url(url: str) -> None:
     u = urllib.parse.urlparse(url)
     loopback = u.hostname in {"127.0.0.1", "localhost", "::1"}
@@ -170,6 +189,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             _partial(part) if resume else atomic_write(dest) as tmp,
         ):
             h, n = hashlib.sha256(), 0
+            promised = str((getattr(r, "headers", None) or {}).get("content-length") or "")
             if held and r.status == 206:
                 with open(tmp, "rb") as there:
                     while chunk := there.read(CHUNK):
@@ -184,7 +204,8 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                         break
                     if progress is not None:
                         progress(mid, f["name"], n, f["size"])
-            if resume and n < f["size"]:
+            all_sent = promised.isdecimal() and int(promised) == n - (held if held and r.status == 206 else 0)
+            if resume and n < f["size"] and not all_sent:  # the connection broke; a file that is shorter there is wrong
                 raise RushesError("stage_failed", f"{mid}: {f['name']} stopped at {n} of {f['size']} bytes", fix="retry") from (
                     IncompleteRead(b"", f["size"] - n)
                 )
@@ -230,7 +251,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         )
     for p, f in zip(_files(m), m["files"], strict=True):
         if not _intact(p, f, deep=True):
-            retry_download(partial(_download, f, p, id, progress), f"{id}: {f['name']}")
+            retry_download(partial(_download, f, p, id, progress, resume=True), f"{id}: {f['name']}")
     return model_path(id, registry=registry)
 
 
