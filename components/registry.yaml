@@ -335,6 +335,7 @@ components:
   update_source:
     type: pypi
     id: nvidia-cudnn-cu13
+  auto_bump: false  # torch asks for one exact cuDNN: the pin moves with torch in uv.lock (see .github/dependabot.yml)
   install: 'optional: the desktop app downloads them from PyPI after the person agrees, or the desktop-cuda extra'
   used_by:
   - transcribe
