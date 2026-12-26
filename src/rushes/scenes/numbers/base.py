@@ -5,8 +5,8 @@ the note, the source and the first values stand from the first frame on. The res
 long as they are (`When.arrive`), and something keeps moving a little until the last of them (`Page.wave`, `Page.ring`).
 
 Invariants:
-- The first frame has values on it, and the last value comes with the last words. Test: tests/test_numbers_pace.py::test_the_first_frame_has_values,
-  ::test_the_drawing_takes_as_long_as_the_words
+- The first frame has values on it, and the last value comes with the last words. Test: tests/test_numbers_pace.py::test_the_first_frame_has_values
+  Test: tests/test_numbers_pace.py::test_the_drawing_takes_as_long_as_the_words
 - Something moves in every second while somebody speaks. Test: tests/test_numbers_pace.py::test_it_never_stands_still
 - Text is readable on every ground it can stand on, and a mark can be told from the paper, whatever the profile's
   colours. Test: tests/test_numbers_build.py::test_colours_are_readable_in_every_profile

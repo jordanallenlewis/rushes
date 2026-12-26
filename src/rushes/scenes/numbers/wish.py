@@ -8,8 +8,8 @@ Words that were used can still say something else together ("births over deaths"
 between two of them is looked at too (`_together`).
 
 Invariants:
-- No word of a request is left out in silence. Test: tests/test_numbers_wish.py::test_a_word_nothing_used_is_asked_about,
-  ::test_what_is_made_is_what_was_asked_for
+- No word of a request is left out in silence. Test: tests/test_numbers_wish.py::test_a_word_nothing_used_is_asked_about
+  Test: tests/test_numbers_wish.py::test_what_is_made_is_what_was_asked_for
 - A row is only shown or marked when the request names it. Test: tests/test_numbers_wish.py::test_the_same_wish_as_somebody_reads_it
 """
 
