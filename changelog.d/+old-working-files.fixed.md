@@ -1,0 +1,1 @@
+Working files of stopped runs and mattes of older settings no longer pile up in a project: the next run says what it removes and removes it. `rushes cache info <take>` shows them, `rushes cache gc <take>` clears them, and a run that is likely to need more space than is free says so before it starts.

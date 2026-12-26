@@ -21,6 +21,8 @@ export interface LivePiece {
   was?: number | null; off?: number;
   /** With `was`: where it lies in the mix that was made of the plan, and for how many frames. */
   mixed?: number; kept?: number;
+  /** Frames its recorded sound starts and ends after its picture (negative: before), where a join is split. */
+  sound0?: number; sound1?: number;
 }
 export interface LiveLayer {
   id: string; owner: string; kind?: string; out0: number; out1: number; box: [number, number, number, number]; z: number; base?: boolean;
@@ -493,7 +495,10 @@ export function soundOf(plan: LivePlan, urls: LiveUrls): SoundPiece[] {
   const recorded = (p: LivePiece, k: number, n: number) => voice && add(urls.light(voice, 'voice24.wav'), (p.at + k) / fps, n / fps, Math.max(0, p.src0 + offset + k / fps));
   plan.pieces.forEach((p) => {
     const at = p.was === undefined ? p.at : p.mixed;
-    if (!mix || at == null) return void recorded(p, 0, p.frames);
+    if (!mix || at == null) {
+      const [a, b] = p.was === undefined ? [p.sound0 ?? 0, p.sound1 ?? 0] : [0, 0]; // a changed piece plays its own sound
+      return void recorded(p, a, p.frames - a + b);
+    }
     const url = urls.sound(mix.replace('.wav', ''), stamp);
     const off = p.off ?? 0;
     const kept = p.kept ?? p.frames;
