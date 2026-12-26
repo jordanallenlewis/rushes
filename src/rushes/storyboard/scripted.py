@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from .board import Plan
 
 WHY = "It is a line of the script."
+LETTERS = str.maketrans("0123456789", "ghijklmnop")  # digits in a row look like a telephone number, which no agent is sent
 CUT_S = 0.5  # the first word of a line comes this soon after its cut
 CLIP_S = 8.0  # a clip over a line shows at most this long
 NOTE = {
@@ -82,7 +83,8 @@ def made(take: Path | str) -> dict | None:
 
 def mark(ln: dict) -> str:
     """What was approved about a line: its words, its picture and its sound, whatever their files are called."""
-    return vhash([ln["say"], ln["picture"], ln.get("_heard"), ln.get("_seen")])[:16]
+    found = vhash([ln["say"], ln["picture"], ln.get("_heard"), ln.get("_seen")])[:16]
+    return found.translate(LETTERS)
 
 
 def _print(take: Path, ln: dict) -> str:

@@ -200,17 +200,36 @@ def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
     assert P.validate(after) == []
 
 
+def _lines_of_an_idea(tmp_path):
+    from rushes.idea import film, script
+
+    from . import idea_help
+
+    take = tmp_path / "idea"
+    take.mkdir()
+    lines = [
+        {"say": s} for s in ("One roof waters 20 flowers.", "Then the sun comes up again.", "And the garden drinks all summer.")
+    ]
+    script.save(take, script.numbered(script.new("Rain", title="Rain", lines=lines)))
+    film.board(take, take / "_rushes" / "idea", idea_help.profile(tmp_path))
+    return take
+
+
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("name", [f"own-{n}" for n in BUILT_IN if n != "base"])
 def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, capsys, name):
-    """The sample through the imported style, with the settings of the session's sample run (tests/conftest.py)."""
+    """The sample through the imported style, with the settings of the session's sample run (tests/conftest.py). The styles of a
+    video from an idea get what they are made for: the spoken lines of a script. Where those lie is never shared."""
     d, dest = _copies(tmp_path), tmp_path / "dest"
     f = tmp_path / f"{name}.rushes-profile.toml"
     assert main(["profile", "export", name, "--profile-path", str(d), "-o", str(f)]) == 0
     assert main(["profile", "import", str(f), "--dir", str(dest)]) == 0
     capsys.readouterr()
-    prof = P.load(name, [str(dest)], hardware="cpu", overrides=SAMPLE_SET)
+    more = []
+    if name.startswith("own-idea"):
+        sample_take, more = _lines_of_an_idea(tmp_path), [f"ingest.clips={P.load('idea').get('ingest.clips')}"]
+    prof = P.load(name, [str(dest)], hardware="cpu", overrides=[*SAMPLE_SET, *more])
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
     run(ctx)
     qa = json.loads((ctx.outdir / "out" / "qa.json").read_text(encoding="utf-8"))

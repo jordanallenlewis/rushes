@@ -750,3 +750,9 @@ def test_short_scales(line, idea):
 
 def test_a_sentence_ends_after_its_quote():
     assert write.sentences("他说：「雨下了。」然后他走了。") == ["他说：「雨下了。」", "然后他走了。"]
+
+
+def test_the_mark_of_a_line_looks_like_no_telephone_number():
+    """An assistant approved its storyboard and got no answer: the mark held eight digits in a row."""
+    marks = {scripted.mark({"say": f"Line {k}.", "picture": {"kind": "auto"}}) for k in range(300)}
+    assert len(marks) == 300 and not any(c.isdigit() for m in marks for c in m)
