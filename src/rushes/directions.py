@@ -694,8 +694,9 @@ def still(was: Heard, pack: dict) -> dict:
             changes.append(c)
             continue
         if "move" in entry or "time" in entry and "on" not in entry:  # a second of that edit: it says nothing in another cut
-            cut = {c["id"]: c["out0"] for c in pack.get("cuts") or []}
-            if cut != {k: c["out0"] for k, c in was.pieces.items()}:
+            last = float(entry.get("time") or (entry.get("move") or {}).get("out1") or 0.0)
+            before = lambda cuts: {c["id"]: c["out0"] for c in cuts if float(c["out0"]) <= last}  # noqa: B023, E731
+            if before(pack.get("cuts") or []) != before(was.pieces.values()):
                 return {"understood": False, "changes": [], "message": f"the time you meant {GONE}", "unavailable": True}
         if hit := index.get(entry["id"]):
             now_ = [{**entry, "rev": hit[1]["rev"]}] if "rev" in entry else [entry]

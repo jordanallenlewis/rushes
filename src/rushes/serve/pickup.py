@@ -138,6 +138,7 @@ class PickUp:
                 if c["sent"].at > sent.at:  # pressed after this one, and read faster
                     return _told(c)
                 rows.remove(c)
+                sent = sent._replace(meant=sent.meant | c["sent"].meant)  # a note means what it meant when it was sent first
             said, turns = [c for c in rows if c["state"] == "waiting" and c["held"] is not None], {}
             rest = feedback.choices(sent.doc)
             self._seen(run.take, rest)
@@ -363,6 +364,7 @@ def reasons(result: dict) -> str | None:
     """Why a change, or a part of it, is not in the edit."""
     out = [f"{c['id'].split(':', 1)[0]}: it is no longer the same since you changed it" for c in result.get("conflicts") or []]
     out += [str(u.get("reason")) for u in (result.get("for_agent") or {}).get("unmapped") or [] if u.get("reason")]
+    out += [str(n["why"]) for n in result.get("notes") or [] if n.get("gone")]
     out += [w.split("; ")[0] for w in result.get("warnings") or [] if " is locked in the profile" in w]
     return "; ".join(dict.fromkeys(out)) or None
 

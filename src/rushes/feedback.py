@@ -1304,7 +1304,7 @@ def apply(
         if r := copy.deepcopy((meant or {}).get(fp)):
             if (about := r.get("reject") or r.get("change")) and about not in index:
                 r = {k: v for k, v in r.items() if k not in ("reject", "change", "hold")}
-                r |= {"status": "no_target", "why": "the run has planned what it was about anew"}
+                r |= {"status": "no_target", "gone": True, "why": f"“{n['text']}”: what it was about is not in the edit any more"}
         else:
             r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
@@ -1845,6 +1845,14 @@ def apply_to_run(
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
         # a message is no file: what the take's own file holds stays there
         marked = mark_left(log, doc, read_doc(take), again=again)
+        # a note that was taken out of the file is a new one when it comes back
+        written = {note_fp(n) for d in (doc, read_doc(take)) for n in d.get("notes") or []}
+        stays = [u for u in log.get("unresolved") or [] if u["entry"] in written]
+        marked = marked or len(stays) < len(log.get("unresolved") or [])
+        if stays:
+            log["unresolved"] = stays
+        else:
+            log.pop("unresolved", None)
         # an entry whose edit was undone in the history may be applied again; its row stays where versions count it
         undone = edit_history.undone(take)
         every = log.get("applied") or []

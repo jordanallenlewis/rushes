@@ -559,3 +559,65 @@ def test_a_second_a_model_read_says_nothing_in_another_cut():
         was = d.heard(parsed, None, pack, None, None)
         assert d.still(was, pack)["changes"][0]["decision"]["rev"] == "1" * 8
         assert d.still(was, {**pack, "cuts": [{**cuts[1], "out0": 0.0}]})["unavailable"]
+        after = [*cuts, {"id": "cut:cccccccccc", "out0": 20.0}]  # what comes later moves nothing
+        assert d.still(was, {**pack, "cuts": after})["changes"]
+
+
+def test_a_note_keeps_its_meaning_when_apply_is_pressed_again_after_a_new_cut(root):  # noqa: F811
+    box = Box(root, [["transcribe"]])
+    c = pack_of(box)["captions"][1]
+    box.start()
+    note = {"t": 0.9, "text": "cut this sentence", "scope": "video"}
+    during(box, notes=[note])
+    recut(box, 1, 2)
+    pack_of(box)  # the page looks at the new review
+    during(box, hand(c, hold=1.5), notes=[note])
+    finished(box)
+    quiet(box)
+    assert box.edits()["cut"] == [1]
+
+
+def test_a_note_about_something_that_is_gone_says_so_and_can_be_written_again(root):  # noqa: F811
+    box = Box(root, [["transcribe"]])
+    box.start()
+    note = {"t": 0.9, "text": "no caption here", "scope": "video"}
+    during(box, notes=[note])
+    recut(box, 0, 2)
+    finished(box)
+    (w,) = box.waiting()
+    assert (w["state"], w["why"]) == ("refused", "“no caption here”: what it was about is not in the edit any more")
+    plain = lambda **more: save(box, **more) or box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]  # noqa: E731
+    assert not plain(notes=[note])["edits_changed"]  # while it stays in the list it never means something else
+    plain()
+    pack_of(box)
+    assert plain(notes=[note])["edits_changed"] and box.edits()["captions"][0]["t"] == 2.262
+
+
+def test_a_model_that_answers_after_the_new_cut_was_asked_about_the_old_one(root, monkeypatch):  # noqa: F811
+    real, asked, answer = directions.parse_to_run, threading.Event(), threading.Event()
+    box = Box(root, [["transcribe"]])
+    g = box.graphic()
+    entry = {"id": g["id"], "rev": g["rev"], "action": "change", "time": 0.9}
+    got = {
+        "understood": True,
+        "changes": [{"decision": entry, "say": "Later", "stage": "graphics", "t": 0.9}],
+        "message": "Later",
+    }
+
+    def parse(*a, llm=False, **k):
+        if not llm:
+            return real(*a, **k)
+        asked.set()
+        answer.wait(20)
+        return got | {"via": "model", "text": "x"}
+
+    monkeypatch.setattr(directions, "parse_to_run", parse)
+    box.start()
+    body = {"mode": "change", "text": "that thing in the corner bothers me", "at": 0.9, "during": True}
+    assert box.c.post("/api/takes/take1/thread", json=body).status_code == 202
+    asked.wait(20)
+    recut(box, 1, 2)
+    pack_of(box)
+    answer.set()
+    finished(box)
+    assert not box.edits() and told(box)[-1]["status"] == "unchanged"

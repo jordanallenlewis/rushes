@@ -918,7 +918,7 @@ def build_app(cfg: Config) -> Starlette:
         from .. import thread as thread_mod  # noqa: PLC0415
         from ..artifacts import read_artifact  # noqa: PLC0415
         from ..conversation import turn  # noqa: PLC0415
-        from ..directions import MAX_TEXT, heard, parse_to_run, shown  # noqa: PLC0415
+        from ..directions import MAX_TEXT, heard, parse_to_run, review_now, shown  # noqa: PLC0415
 
         if len(body["text"]) > MAX_TEXT:
             raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
@@ -956,9 +956,9 @@ def build_app(cfg: Config) -> Starlette:
             try:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
                 log_so_far = thread_mod.load(t)["messages"]
+                pack = review_now(ctx)  # what the model is asked about: the run can cut anew before it answers
                 got = parse_to_run(ctx, base, text, at=at, selected=about, llm=True, structure_only=True, messages=log_so_far)
                 if got["understood"]:
-                    pack = read_artifact(ctx.outdir / "work/draft/review.json", "review_pack")
                     read["heard"] = heard(got, None, pack, at, None)._replace(spot=read["heard"].spot)
                     pickup.learn(live.take, item, got["changes"], steps(ctx, [c.get("stage") for c in got["changes"]]))
             except Exception as e:  # noqa: BLE001 - it is read again when the run picks it up, and answered then
