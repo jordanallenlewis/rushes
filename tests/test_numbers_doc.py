@@ -660,12 +660,17 @@ def test_a_small_letter_beside_a_place_is_its_side_or_asked():
 
 def test_a_minus_that_speaks_against_its_side_is_asked():
     found, _ = numbers_of("year,lat,lon\n2001,-25.1n,78.6w\n2002,26n,79w\n", kind="map")
-    assert found.startswith("Line 2 of a.csv says '-25.1n'") and "minus" in found
+    assert found.startswith("Line 2 of a.csv: '-25.1n'") and "minus" in found
+    found, _ = numbers_of("year,lat,lon\n2001,25.1N,78W\n2002,-26N,79W\n2003,-27N,80W\n", kind="map")
+    assert found.startswith("Lines 3 and 4 of a.csv: '-26N'")
+    assert numbers_of("year,lat,lon\n2001,95,1\n2002,26,2\n2003,200,3\n", kind="map")[0].startswith(
+        "Lines 2 and 4 of a.csv: the latitude 95 is"
+    )
     assert numbers_of("year,lat,lon\n2001,-25.1N,-78.6E\n2002,-26N,-79E\n", kind="map")[0]
     _, s = numbers_of("year,lat,lon\n2001,-25.1S,-78.6W\n2002,-26S,-79W\n", kind="map")
     assert s.table.column("lat").values == (-25.1, -26.0)
     assert (
-        "Line 3 of a.csv says '190w' in the column 'lon', which is not on the globe"
+        "Line 3 of a.csv: the longitude 190w is not on the globe"
         == numbers_of("year,lat,lon\n2001,25.1n,78.6w\n2002,26n,190w\n", kind="map")[0]
     )
 
@@ -703,6 +708,9 @@ def test_what_only_one_version_could_draw_is_drawn_as_it_was():
         ("births,birth", "Birth", ""), ("goals,goal", "Goal", ""), ("GDP (USD),GDP", "GDP", ""), ("temp (max),temp", "temp", ""), ("deaths,CO2Level", "CO2 level", ""),
         ("births,\u4eba\u53e3", "\u4eba\u53e3\u589e\u957f", ""), ("births,cafe\u0301", "Caf\u00e9", ""),
         ("birth,births", "Birth", "birth"), ("rate,rates (net)", "Rate", "rate"), ("GDP,GDP (EUR)", "GDP", "GDP"), ("birth,births", "Births", ""),
+        ("temp,temp (max)", "The max temp", ""), ("births,births (net)", "Net births", ""), ("GDP,GDP (EUR)", "GDP in EUR", ""), ("sales,sales net", "Net sales", ""),
+        ("people,loss", "Los Angeles grows", "people"), ("people,news", "New York grows", "people"), ("people,share of work", "Work is a share of life", "people"),
+        ("deathRate,death_rate", "death_rate", ""), ("pop,Pop", "Pop", ""), ("pop,Pop", "pop", "pop"), ("A (x),B (x)", "B", ""),
     ],
 )  # fmt: skip
 def test_the_very_name_counts_before_one_like_it(columns, title, drawn):
