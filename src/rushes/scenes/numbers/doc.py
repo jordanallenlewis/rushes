@@ -9,7 +9,8 @@ Invariants:
 - A file that is not the one the document was made for is refused. Test: tests/test_numbers_doc.py::test_a_changed_file_is_refused
 - The source is always named. Test: tests/test_numbers_doc.py::test_the_source_is_required
 - A column nobody named is drawn only when it is sure which one is meant, and never one the title does not name while it names
-  another. Test: tests/test_numbers_doc.py::test_long_beside_short_is_no_longitude, ::test_a_title_that_names_another_column_is_asked
+  another. Test: tests/test_numbers_doc.py::test_long_beside_short_is_no_longitude
+  Test: tests/test_numbers_doc.py::test_a_title_that_names_another_column_is_asked
 - A picture that was kept without the names of its columns draws what it drew. Where earlier versions drew different ones, the
   title decides, or somebody is asked. Test:
   tests/test_numbers_doc.py::test_a_saved_picture_of_a_place_is_drawn_or_asked_and_never_another
