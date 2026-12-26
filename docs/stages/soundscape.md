@@ -97,9 +97,9 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
       counts as one sound for the limits. Other repeats vary a little in pitch and level.
     - Changes less than 3 frames apart are one sound.
     - Speech comes first. A sound goes into a pause if there is one within its frames. Else it lies under the words, at
-      least 12 dB below each of them (softer than its weight says if need be), and never touches the first 2 frames (60 ms) of a stressed word. A word is stressed
-      when it is long enough and as loud as most words around it. Without such a place, or under words that are too quiet,
-      the sound is left out. Punchlines and laughter keep to a pause.
+      least 12 dB below each of them, softer than its weight says if need be. It never touches the first 2 frames
+      (60 ms) of a stressed word. A word is stressed when it is long enough and as loud as most words around it. Without
+      such a place, or under words that are too quiet, the sound is left out. Punchlines and laughter keep to a pause.
     - `scenes` and `type` in `sound.sfx_on` add the changes of the drawn scenes and the large spoken words.
 
     `qa` measures these rules on the finished mix (`sfx_family`, with the numbers of every sound in `qa.json`

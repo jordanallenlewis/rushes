@@ -551,6 +551,15 @@ def mix(
             rec["eased_db"], g = round(ease, 2), g - ease
         played.append((lo, hi, one * np.float32(undb(g))))
         recs.append(rec | {"gain_db": round(g, 2), "M_max": round(loud + g, 1)})
+    for name in {r["list"] for r in recs if "step" in r and "list" in r}:  # a list climbs: it must not fade from word to word
+        steps = [k for k, r in enumerate(recs) if r.get("list") == name]
+        most = max(recs[k].get("eased_db", 0.0) for k in steps)
+        for k in steps:
+            if (more := most - recs[k].get("eased_db", 0.0)) > 0:
+                lo, hi, one = played[k]
+                played[k] = lo, hi, one * np.float32(undb(-more))
+                recs[k] |= {"eased_db": most, "gain_db": round(recs[k]["gain_db"] - more, 2)}
+                recs[k]["M_max"] = round(recs[k]["M_max"] - more, 1)
     out = hushed(base, sr, hushes, keep=keep).copy()
     for lo, hi, one in played:
         out[lo:hi] += one[:, None]  # both sides alike

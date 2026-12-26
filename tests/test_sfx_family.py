@@ -255,6 +255,20 @@ def test_a_quiet_that_cannot_be_had_makes_the_sound_a_small_one():
         assert all(kept.values()) and info["played_small"] == small, info
 
 
+def test_a_list_does_not_fade_while_it_climbs():
+    base = np.zeros((round(6 * SR), 2), np.float32)
+    words = [(1.0, 1.4, False), (2.0, 2.4, False), (3.0, 3.4, False)]
+    for (a, b, _), loud in zip(words, (0.3, 0.2, 0.15), strict=True):  # each word quieter than the one before
+        base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
+    steps = [ev(1.2 + i, "answer", 0.5) | {"step": i, "list": "l"} for i in range(3)]
+    out, recs, _, _ = fam.compose(steps, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0)
+    assert len(recs) == 3 and recs[2]["eased_db"] > 0
+    assert max(e["M_max"] for e in recs) - min(e["M_max"] for e in recs) <= 1.0  # no more than the small variation
+    doc = {"events": recs, "hushes": [], "ref_m": -14.0, "family": "soft"}
+    kept, info = fam.check(out, base, SR, doc, words, FPS)
+    assert all(kept.values()), info
+
+
 def test_the_main_sound_does_not_give_way_until_it_is_a_small_one():
     base = np.zeros((round(6 * SR), 2), np.float32)
     words = [(1.0, 1.9, False), (3.0, 3.9, False)]

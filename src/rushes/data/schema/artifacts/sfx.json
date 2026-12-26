@@ -30,7 +30,7 @@
           "gain_db": {"type": "number"},
           "M_max": {"type": "number"},
           "role": {"enum": ["contact", "answer", "sweep", "grow"], "description": "with a family: the kind of moment, which has one sound"},
-          "weight": {"type": "number", "minimum": 0, "maximum": 1, "description": "with a family: how much the moment matters; 0 is 10 dB quieter than 1"},
+          "weight": {"type": "number", "minimum": 0, "maximum": 1, "description": "with a family: how much the moment matters; 0 is 11 dB quieter than 1"},
           "at": {"type": "number", "description": "with a family: the output time the picture lands (s): a hit when it appears, a movement when it has arrived; t is where the sound peaks"},
           "semis": {"type": "number", "description": "with a family: semitones from the sound's own pitch"},
           "step": {"type": "integer", "minimum": 0, "description": "with a family: the place in a list of like changes"},
