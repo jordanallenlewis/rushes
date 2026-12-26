@@ -322,7 +322,9 @@ def inventory(local: bool) -> dict:
         tasks.append(
             dict(id=ALIGN, name="Find every word's exact place", state="missing" if missing else "ready", missing=missing)
         )
-    out = dict(version=__version__, method=method, graphics_mb=graphics_mb, tasks=tasks, parts=list(parts.values()))
+    out: dict[str, Any] = dict(
+        version=__version__, method=method, graphics_mb=graphics_mb, tasks=tasks, parts=list(parts.values())
+    )
     out["summary"] = summary(tasks, out["parts"])
     if local and filters.ready() is not None:
         out["added"] = [dict(id=filters.ID, name=PACKAGES[filters.ID][0], size=filters.size())]
