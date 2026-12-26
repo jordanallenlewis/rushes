@@ -192,7 +192,24 @@ impl State {
                 all[key] = value.clone();
             }
         }
-        Ok(serde_json::from_value(all)?)
+        let mut all: State = serde_json::from_value(all)?;
+        all.skip = saved.skip.clone();
+        for version in &self.skip {
+            if !all.skip.contains(version) {
+                all.skip.push(version.clone());
+            }
+        }
+        // every start begins with `begin_start`: none now means that this one ended well, else it counts on
+        all.starting = self.starting.clone().map(|now| Starting {
+            tries: now.tries
+                + saved
+                    .starting
+                    .as_ref()
+                    .filter(|before| before.app == now.app)
+                    .map_or(0, |before| before.tries),
+            ..now
+        });
+        Ok(all)
     }
 
     /// This app version starts. Saved before anything else happens, so a start that crashes is counted too.
@@ -368,6 +385,31 @@ pub(crate) mod tests {
             (&Some("/new".into()), Theme::Dark)
         );
         assert_eq!(state, saved);
+    }
+
+    /// A version that keeps failing must be known by its tries, also when one start could not read them.
+    #[test]
+    fn starts_and_skipped_versions_are_counted_on() {
+        let path = folder("unread-starts").join("state.json");
+        let kept = r#"{"skip": ["0.5.1"], "starting": {"app": "0.5.0", "tries": 2}}"#;
+        for ended_well in [false, true] {
+            let _ = fs::remove_file(&path);
+            fs::create_dir(&path).unwrap();
+            let mut state = State::load(&path);
+            state.begin_start("0.5.0");
+            assert!(state.save(&path).is_err());
+            state.skip.push("0.6.0".into());
+            if ended_well {
+                state.starting = None;
+            }
+            fs::remove_dir(&path).unwrap();
+            fs::write(&path, kept).unwrap();
+            state.save(&path).unwrap();
+            let saved = State::load(&path);
+            assert_eq!(saved.skip, ["0.5.1", "0.6.0"]);
+            let tries = saved.starting.map(|s| s.tries);
+            assert_eq!(tries, if ended_well { None } else { Some(3) });
+        }
     }
 
     #[test]

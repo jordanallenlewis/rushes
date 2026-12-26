@@ -185,6 +185,13 @@ impl Shared {
         });
     }
 
+    /// What waits to be saved is saved here: the background ends with the app.
+    pub fn save_before_the_end(&self) {
+        if self.saving.load(Ordering::SeqCst) || self.unsaved.load(Ordering::SeqCst) {
+            self.save_again();
+        }
+    }
+
     fn save_again(&self) {
         let Err(e) = state::save_again(&self.state, &self.state_path, thread::sleep) else {
             return self.unsaved.store(false, Ordering::SeqCst);
@@ -376,8 +383,6 @@ impl Shared {
         if !self.failed.load(Ordering::SeqCst) {
             self.change(|state| state.starting = None); // it ran until it was closed: not a failed start
         }
-        if self.saving.load(Ordering::SeqCst) || self.unsaved.load(Ordering::SeqCst) {
-            self.save_again(); // here, for the thread ends with the app
-        }
+        self.save_before_the_end();
     }
 }

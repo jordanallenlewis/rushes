@@ -515,6 +515,7 @@ fn install(app: &AppHandle, update: &Update, file: Vec<u8>) -> Result<(), String
     shared.quitting.store(true, Ordering::SeqCst);
     shared.change(|s| s.show_next = true);
     shared.stop_engine(); // Windows cannot replace what is running, and its installer ends the app by itself
+    shared.save_before_the_end();
     match update.install(file) {
         Ok(()) => app.restart(),
         Err(e) => {
