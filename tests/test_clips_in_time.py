@@ -1416,6 +1416,74 @@ def test_a_map_that_runs_on_into_the_next_part_never_jumps():
     assert short["from"] + in_time.over(row_, [short], 0, 20.0)[2] == pytest.approx(on["from"], abs=0.03)
 
 
+CLIPS = {"map.mp4": {"file": "map.mp4", "kind": "clip", "seconds": 20.0, "fit": {"run": [[0, 1880], [1, 2023]]}}}
+
+
+def after(doc, said, *steps):
+    """The storyboard after these edits, one after the other, with what Rushes writes down besides; and its entries."""
+    was = {}
+    for step in steps:
+        now_ = {k: v for k, v in {**was, **step}.items() if v is not None}
+        now_ |= {x["entry"]: x["to"] for x in in_time.follow(doc, was, now_, said, lambda: CLIPS)}
+        for k, v in now_.items():
+            edit_log._check_value(k, v)
+        was = now_
+    return in_time.fitted(edits.pictured(doc, was), was, said), was
+
+
+def stretches(doc, said, entries):
+    """[from, to] of every showing of the map, as the parts play now."""
+    out, beats = [], {b["id"]: b for b in doc["beats"]}
+    for r in (r for r in edits.resolve(doc, said, entries)["parts"] if r["keep"] and r["id"] in beats):
+        shown = bind._shown(beats[r["id"]])
+        for i, s in enumerate(shown):
+            if s["file"] == "map.mp4":
+                out.append([s["from"], s["from"] + in_time.over(r, shown, i, 20.0)[2]])
+    return out
+
+
+@pytest.mark.parametrize(
+    "what", ["left out", "moved", "no picture", "shorter", "a boat over it", "longer again", "both", "undone"]
+)
+def test_whatever_happens_to_the_next_part_the_map_ends_with_its_year(what):
+    look, doc, _, _ = close_together(ACROSS)
+    said = edits.words_of(doc, {r["name"]: r["words"] for r in look["files"]})
+    one, two = (b["id"] for b in doc["beats"][-2:])
+    ws, boat = said[two]["words"], bind._shown(doc["beats"][-1])[1]
+    on = {k: v for k, v in bind._shown(doc["beats"][-1])[0].items() if k not in ("more", "otherwise")}
+    cut, short = {f"beats/{two}/end": {"t1": ws[2][2]}}, {f"beats/{one}/end": {"t1": said[one]["words"][-2][2]}}
+    early = {**boat, "start": {"word": ws[1][0], "t": ws[1][1]}}
+    steps = {
+        "left out": [{f"beats/{two}/keep": {"keep": False}}],
+        "moved": [{f"order/{two}": {"rank": -1.0}}],
+        "no picture": [{f"beats/{two}/seen": {"seen": {"kind": "filmed"}}}],
+        "shorter": [cut],
+        "a boat over it": [{f"beats/{two}/seen": offers.laid([on, early])}],
+        "longer again": [cut, {f"beats/{two}/end": None}],
+        "both": [short, cut],
+        "undone": [{f"beats/{two}/keep": {"keep": False}}, short, {f"beats/{two}/keep": None}],
+    }[what]
+    shown, entries = after(doc, said, *steps)
+    got = [x for x in stretches(shown, said, entries) if what != "moved" or x[1] - x[0] > 0.8]
+    assert got[-1][1] == pytest.approx(20.0, abs=0.06), "it ends with this year"
+    for a, b in zip(got, got[1:]):
+        assert a[1] == pytest.approx(b[0], abs=0.061), "and never jumps"
+    again = {f"beats/{one}/end": {"t1": said[one]["words"][-2][2]}}
+    shown, entries = after(doc, said, *steps, again)
+    got = [x for x in stretches(shown, said, entries) if what != "moved" or x[1] - x[0] > 0.8]
+    assert got[-1][1] == pytest.approx(20.0, abs=0.06), "nor is it taken for a part chosen by hand"
+
+
+def test_what_somebody_decides_about_the_first_half_holds_for_the_rest():
+    look, doc, _, _ = close_together(ACROSS)
+    said = edits.words_of(doc, {r["name"]: r["words"] for r in look["files"]})
+    one = doc["beats"][-2]["id"]
+    (pic,) = offers.pictures(doc["beats"][-2])
+    shown, _ = after(doc, said, {f"beats/{one}/seen": offers.laid([{**pic, "from": 2.0, "layout": "screen"}])})
+    first, on = maps_of(shown)
+    assert first["from"] == 2.0 and on["from"] == pytest.approx(2.0 + first["hold"], abs=0.02) and on["layout"] == "screen"
+
+
 @pytest.mark.parametrize("seed", range(60))
 def test_random_storyboards_with_maps_hold_both_promises(seed):
     """No flash of the speaker, no clip past its end, no jump where one runs on, and the last year is the one meant."""

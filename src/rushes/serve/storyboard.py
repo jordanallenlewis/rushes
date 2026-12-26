@@ -533,7 +533,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
     rows = [_operation(x) for x in given]
     if dirs is not None:
         _only_ours(rows)
-    about = re.compile(r"beats/[^/]+/(?:start|end|seen)|storyboard/.+")
+    about = re.compile(r"beats/[^/]+/(?:start|end|seen|keep)|order/.+|storyboard/.+")
     touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
     clips: dict[str, dict] | None = None
     if touch and dirs is not None:  # before the log is locked: looking for the style's clips reads the log as well

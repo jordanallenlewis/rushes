@@ -599,9 +599,10 @@ function afterwards(now: Clips[string] | null, old: Clips[string], f: PictureFil
   return { ...c, fit: still(c.fit, old.fit), ...(c.fits && { fits: c.fits.map((x) => ({ ...x, fit: still(x.fit, (old.fits?.find((o) => o.insert === x.insert) ?? old).fit) })) }) };
 }
 const says = (c: Pick<PictureFile, 'fit' | 'fits'>) => [c.fit ?? {}, ...(c.fits ?? []).map((x) => x.fit)].some((x) => Object.keys(x).length > 0);
-interface State { b: Beat; p: Part; /** The part while nobody shortened it. */ whole: Part; pics: Seen[] }
+interface State { b: Beat; p: Part; /** The part as it was proposed. */ whole: Part; pics: Seen[] }
 function states(doc: BoardDoc, words: Words, entries: Entries): Map<string, State> {
-  const [now, all] = [entries, {}].map((e) => new Map(resolve(doc, words, e).parts.map((p) => [p.id, p])));
+  const rows = (d: BoardDoc, e: Entries) => new Map(resolve(d, words, e).parts.map((p) => [p.id, p]));
+  const now = rows(doc, entries), all = rows(pictured(doc, {}), {});
   return new Map(beatsOf(doc).map((b) => [b.id, { b, p: now.get(b.id)!, whole: all.get(b.id)!, pics: pics(b, now.get(b.id)!) }]));
 }
 /** A part with these pictures over it. */
@@ -610,7 +611,7 @@ const under = (b: Beat, [first, ...more]: Seen[]): Beat => ({ ...b, seen: { ...f
  *  time and never written down, so nothing can take it for a choice; the same sum as `fitted` in
  *  src/rushes/storyboard/in_time.py, and tests/data/clip-refit.json holds the examples both must agree on. */
 export function fitted(doc: BoardDoc, words: Words, entries: Entries): BoardDoc {
-  if (!Object.keys(entries).some((k) => /^beats\/[^/]+\/fit$/.test(k))) return doc;
+  if (!Object.keys(entries).some((k) => /^beats\/[^/]+\/fit$/.test(k))) return goingOn(doc, words, entries);
   const all = states(doc, words, entries);
   const part = (b: Beat): Beat => {
     const files = asFiles(knownClips(entries, b.id)), { p, whole, pics: rows } = all.get(b.id)!, said = words[b.id];
@@ -628,7 +629,25 @@ export function fitted(doc: BoardDoc, words: Words, entries: Entries): BoardDoc 
     const { more, ...first } = b.seen!, one = put(first);
     return { ...b, seen: { ...one, ...(more && { more: more.map(put) }) }, proposed: 'proposed' in b ? b.proposed : b.seen };
   };
-  return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
+  return goingOn({ ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) }, words, entries);
+}
+/** A picture that runs on into the next part starts there where the one before stops, whatever moved that one, and the speaker
+ *  stays over it or not as before, where nobody chose the pictures of that next part (`_going_on` in in_time.py). */
+function goingOn(doc: BoardDoc, words: Words, entries: Entries): BoardDoc {
+  if (!doc.beats.some((b) => b.seen?.runs_on)) return doc;
+  const beats = new Map(doc.beats.map((b) => [b.id, b])), kept = resolve(doc, words, entries).parts.filter((p) => p.keep);
+  kept.slice(1).forEach((p, i) => {
+    const a = kept[i], one = beats.get(a.id), beat = beats.get(p.id);
+    if (a.on === undefined || !one || !beat) return;
+    const last = laidOver(one, a).at(-1)!, first = beat.seen!;
+    const stops = r3((last.seen.from ?? 0) + Math.min(last.seen.hold || a.s, a.s - last.at));
+    const from = first.kind !== 'still' && Math.abs(stops - (first.from ?? 0)) >= 0.06;
+    const layout = !Object.hasOwn(entries, `beats/${p.id}/seen`) && last.seen.layout !== first.layout;
+    if (!from && !layout) return;
+    const { layout: own, ...rest } = first, over = layout ? last.seen.layout : own;
+    beats.set(p.id, { ...beat, seen: { ...rest, ...(from && { from: stops }), ...(over && { layout: over }) }, proposed: 'proposed' in beat ? beat.proposed : first });
+  });
+  return { ...doc, beats: doc.beats.map((b) => beats.get(b.id)!) };
 }
 /** The pictures an edit lays on a part, each clip with `placed` (`_placed` in in_time.py). `was`: those that showed before, and
  *  whether the words may choose another part of each. */
@@ -648,8 +667,11 @@ function placed(b: Beat, p: Part, said: Said | undefined, rows: Seen[], was: { s
  *  src/rushes/storyboard/in_time.py. What another version of the storyboard shows is only known to the server. */
 export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: Entries, now: Entries): Change[] {
   const touched = new Set([...Object.keys(was), ...Object.keys(now)].filter((k) => /^beats\/[^/]+\/(start|end|seen)$/.test(k) && !same(was[k], now[k])).map((k) => k.split('/')[1]));
-  if (!touched.size) return [];
+  const runs = doc.beats.some((b) => b.seen?.runs_on || b.proposed?.runs_on);
+  if (!touched.size && !runs) return [];
   const first = states(pictured(doc, {}), words, {}), after = states(pictured(doc, now), words, now), before = states(fitted(pictured(doc, was), words, was), words, was);
+  // a part whose last picture runs on for another time now, or no more, because of what changed in the next one
+  if (runs) for (const [id, x] of after) if (x.p.on !== before.get(id)?.p.on) touched.add(id);
   const stored = states(pictured(doc, was), words, was);
   const out: Change[] = [];
   for (const id of [...touched].sort()) {
@@ -681,14 +703,14 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
 export function chosenByHand(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], entries: Entries): boolean {
   if (!Object.hasOwn(entries, `beats/${b.id}/seen`)) return false;
   const now = pics(b, p), first = pics({ ...b, seen: b.proposed }, p), what = (rows: Seen[]) => rows.map(({ placed: _, ...s }) => ({ ...s, from: 0 }));
-  return !same(what(now), what(first)) || !now.every((s, i) => s.from === first[i].from || (s.placed ? s.placed === 'words' : byItself(b, p, said, files, i))) || !now.length;
+  return !same(what(now), what(first)) || !now.every((s, i) => s.from === first[i].from || (s.runs_on && !s.start) || (s.placed ? s.placed === 'words' : byItself(b, p, said, files, i))) || !now.length;
 }
 /** The pictures with one of them showing an earlier or a later part of its clip; null when there is no more of it. */
 export function shiftPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: -1 | 1): Seen[] | null {
   const all = laidOver(b, p), one = all[i], f = files.find((x) => x.file === one?.seen.file);
   if (!one || one.seen.kind !== 'clip' || !f?.seconds) return null;
   const from = one.seen.from ?? 0, to = r3(Math.max(0, Math.min(f.seconds - (one.end - one.at), from + by * Math.max(0.5, f.seconds / 20))));
-  return (to - from) * by < 0.05 ? null : put(all, i, { ...one.seen, from: to });
+  return (to - from) * by < 0.05 ? null : put(all, i, { ...one.seen, from: to, runs_on: undefined }); // somebody chose this part of it
 }
 /** Whether the speaker stays over a picture: as decided here, else as the style has it for this picture. */
 export const speakerStays = (s: Seen, files: PictureFile[]): boolean => (s.layout ?? fitFor(s, files).layout ?? 'screen+cam') === 'screen+cam';

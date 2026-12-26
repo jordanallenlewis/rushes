@@ -490,6 +490,8 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     elif not old or old["file"] != clip["file"]:
         at = seen["start"]["t"] if "start" in seen else row["t0"]
         seen |= in_time.meant_insert(clip, t.said[row["id"]]["words"], at)
+    if old.get("runs_on") and old["file"] == clip["file"] and "start" not in seen and "from" not in asked:
+        seen["runs_on"] = True
     if "start" in seen:
         left -= in_time.played(row["spans"], seen["start"]["t"])
     if clip["kind"] == "clip":

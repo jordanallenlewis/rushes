@@ -108,6 +108,7 @@ class _Finder:
         marks = self.said.get(key, {}).get("times") or []
         free = lambda i, s: (
             s.get("placed") == "words"
+            or (s.get("runs_on") and not s.get("start"))  # it goes on where the one before stops
             or (  # noqa: E731
                 "placed" not in s and in_time.by_itself(row, now, i, self.clips.get(s["file"]), marks)
             )

@@ -9,6 +9,7 @@ the page does the same (both names in ui/src/lib/storyboard.ts).
 Invariants:
 - A clip that is fitted again is never written down as pictures somebody chose. Test: tests/test_clips_in_time.py::test_shortening_writes_no_picture_down
 - After a part or a picture beside it changed, a clip still shows the years that fit; one placed by hand stays. Test: tests/test_clips_in_time.py::test_a_shortened_part_still_shows_the_years_that_fit
+- A clip that runs on into the next part goes on there where it was, and is fitted again when that part changes. Test: tests/test_clips_in_time.py::test_whatever_happens_to_the_next_part_the_map_ends_with_its_year
 - A clip that wants more time takes none from the least time of the picture before it. Test: tests/test_clips_in_time.py::test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own
 - A clip with a running date shows the years that are said, and its end over words about now. Test: tests/test_clips_in_time.py::test_the_storyboard_shows_the_year_that_is_said
 - Years that were read in the picture and noted with an edit hold also while they cannot be found. Test: tests/test_clips_in_time.py::test_years_read_in_the_picture_hold_while_they_cannot_be_found
@@ -204,10 +205,10 @@ def _deciding(clip: dict) -> dict | None:
 
 
 def _states(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict[str, tuple[dict, dict, dict]]:
-    """Part -> (its beat, its row, its row while nobody shortened it)."""
-    from .edits import resolve  # noqa: PLC0415 - it reads this package's ``board``
+    """Part -> (its beat, its row, its row as it was proposed, while nobody changed anything)."""
+    from .edits import pictured, resolve  # noqa: PLC0415 - it reads this package's ``board``
 
-    now, whole = ({r["id"]: r for r in resolve(doc, said, e)["parts"]} for e in (entries, {}))
+    now, whole = ({r["id"]: r for r in resolve(d, said, e)["parts"]} for d, e in ((doc, entries), (pictured(doc, {}), {})))
     return {b["id"]: (b, now[b["id"]], whole[b["id"]]) for b in [*doc["beats"], *doc["left_out"]]}
 
 
@@ -235,7 +236,7 @@ def fitted(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict:
     from .offers import pictures  # noqa: PLC0415
 
     if not any(k.startswith("beats/") and k.endswith("/fit") for k in entries):
-        return doc
+        return _going_on(doc, entries, said)
     states = _states(doc, entries, said)
 
     def part(b: dict) -> dict:
@@ -254,7 +255,33 @@ def fitted(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict:
             seen = {**seen, "more": [put(s) for s in seen["more"]]}
         return {**b, "seen": seen, "proposed": b.get("proposed", b["seen"])}
 
-    return {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
+    new = {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
+    return _going_on(new, entries, said)
+
+
+def _going_on(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict:
+    """A picture that runs on into the next part (``run_on``) starts there where the one before stops, whatever moved that one,
+    and the speaker stays over it or not as before, where nobody chose the pictures of that next part."""
+    from .bind import _shown  # noqa: PLC0415
+    from .edits import r3, resolve  # noqa: PLC0415
+
+    if not any((b.get("seen") or {}).get("runs_on") for b in doc["beats"]):
+        return doc
+    beats, kept = {b["id"]: b for b in doc["beats"]}, [r for r in resolve(doc, said, entries)["parts"] if r["keep"]]
+    for a, b in zip(kept, kept[1:]):
+        if "on" not in a or a["id"] not in beats or b["id"] not in beats:
+            continue
+        last, beat = _shown(beats[a["id"]])[-1], beats[b["id"]]
+        first, new = beat["seen"], {}
+        stops = r3(float(last.get("from") or 0.0) + min(float(last.get("hold") or a["s"]), a["s"] - begins(a, last)))
+        if first["kind"] != "still" and abs(stops - float(first.get("from") or 0.0)) >= SAME_S:
+            new["from"] = stops
+        if f"beats/{b['id']}/seen" not in entries and last.get("layout") != first.get("layout"):
+            new["layout"] = last.get("layout")
+        if new:
+            seen = {k: v for k, v in {**first, **new}.items() if k != "layout" or v}
+            beats[b["id"]] = {**beat, "seen": seen, "proposed": beat.get("proposed", first)}
+    return {**doc, "beats": [beats[b["id"]] for b in doc["beats"]]}
 
 
 def _placed(
@@ -307,6 +334,8 @@ def follow(
         touched = {b["id"] for b in [*doc["beats"], *doc["left_out"]]}
     first, now = _states(pictured(doc, {}), {}, said), _states(pictured(doc, entries), entries, said)
     before = _states(fitted(pictured(doc, was), was, said), was, said)
+    # a part whose last picture runs on for another time now, or no more, because of what changed in the next one
+    touched |= {k for k in now if k in before and now[k][1].get("on") != before[k][1].get("on")}
     stored = {b["id"]: b for d in [pictured(doc, was)] for b in [*d["beats"], *d["left_out"]]}
     out = []
     for key in sorted(touched & set(first)):
