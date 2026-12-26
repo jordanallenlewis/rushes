@@ -1,6 +1,6 @@
 // The Storyboard tab (#849): watch the video before it is made, change it with the pointer or the keys, undo anything.
 // The API is a small stand-in in this file (the mock server has no storyboard); the media are real, made with ffmpeg.
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; unclean?: Record<string, object> }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; unclean?: Record<string, object>; versions?: { rev: string; [k: string]: unknown }[]; boards?: Record<string, unknown> }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -45,12 +45,13 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     await r.fulfill({ json: got });
   });
   await page.route('**/api/takes/sample-take/storyboard?**', (r) => {
-    const stamp = `${!!s.offer}:${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
+    const stamp = `${!!s.offer}:${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}:${s.versions?.length}`;
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
-    const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
+    const chosen = s.versions && (addUp({}, s.ops as unknown as Operation[]).entries['storyboard/talking-head'] as { rev: string } | undefined);
+    const pinned = s.versions ? (chosen?.rev ?? s.newest) : s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), captions: data.captions,
+      state: 'ready', stamp, making: s.making, rev: s.making && !s.versions ? s.newest : pinned, newest: s.newest, board: s.boards?.[pinned] ?? s.board, ...(s.versions && { versions: s.versions }), words: Object.fromEntries(Object.entries(data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style' })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
@@ -669,4 +670,181 @@ test('pictures of the style and new files are offered, to take or to leave', asy
   await page.getByText('1 new file in your footage').click();
   await page.getByText('2 pictures of your style are not in this storyboard').click();
   await expect(page.getByRole('region', { name: 'From your style' })).toBeVisible();
+});
+
+// ---- several ideas, compared and improved over rounds ----
+const VERSIONS = [
+  { rev: 'cccccccc', at: '2026-01-01T10:09:00Z', title: 'Low water', seconds: 14.2, parts: 4, say: 'It opens on the storm now' },
+  { rev: 'bbbbbbbb', at: '2026-01-01T10:05:00Z', title: 'Low water', seconds: 9.8, parts: 3, say: 'It ends on the empty harbour' },
+  { rev: 'aaaaaaaa', at: '2026-01-01T10:02:00Z', title: 'Low water', seconds: 6.1, parts: 2, say: 'The first version' },
+];
+const less = (n: number, more: object = {}) => ({ ...data.board, beats: data.board.beats.slice(0, n), questions: [], ...more });
+const improving = (o: object = {}) => ({ state: 'running', step: 'story', started: 5, files: [], improved: 1, problems: [], error: '', doing: '', round: 1, ...o });
+const grown = (o: Partial<Board> = {}): Partial<Board> => ({ newest: 'cccccccc', versions: VERSIONS, boards: { bbbbbbbb: less(3), aaaaaaaa: less(2) }, ...o });
+const LONG = 'Trying a calmer opening, where the storm is heard before anybody speaks and the old boat is only seen after the water went down that night';
+const picture = async (page: Page, name: string) => { if (process.env.SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); } };
+const phoned = async (browser: Browser) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', baseURL: test.info().project.use.baseURL });
+  return { context, page: await context.newPage() };
+};
+const wide = (page: Page) => (process.env.SHOTS ? page.setViewportSize({ width: 3840, height: 2160 }) : Promise.resolve());
+
+test('says in one line what is being improved, and stopping keeps the best version', async ({ page }) => {
+  await wide(page);
+  const s = await open(page, grown({ versions: [], making: improving() }));
+  const line = page.locator('.board .now');
+  await expect(line).toHaveText('Checking its own work'); // nothing said: the step
+  await expect(line).toHaveAttribute('role', 'status');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  s.versions = VERSIONS;
+  const stop = page.getByRole('button', { name: 'Stop and take this one' });
+  await expect(stop).toBeVisible();
+  const places = async () => [await stop.boundingBox(), await page.getByLabel('Title of the video').boundingBox(), await page.locator('.screen').boundingBox()];
+  const before = await places();
+  s.making = improving({ doing: LONG, round: 2 });
+  await expect(line).toHaveText(LONG);
+  await expect(line).toHaveAttribute('title', LONG);
+  expect(await places()).toEqual(before);
+  if (!process.env.SHOTS) expect(await line.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true); // cut with an ellipsis
+  await expect(page.locator('.cell')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await picture(page, 'making-3840');
+  await stop.click();
+  await expect(page.getByText('You stopped it. This is the best version so far.')).toBeVisible();
+  await expect(page.getByText('Ready for you')).toHaveCount(0);
+});
+
+test('"Ready for you" shows once for a finished storyboard', async ({ page }) => {
+  const s = await open(page, grown({ making: improving() }));
+  const ready = page.getByText('Ready for you');
+  await expect(page.locator('.board .now')).toBeVisible();
+  await expect(ready).toHaveCount(0);
+  s.making = improving({ state: 'done', step: 'done' });
+  await expect(ready).toBeVisible();
+  await page.waitForResponse((r) => r.url().includes('/storyboard?'), { timeout: 10_000 }); // a poll neither hides nor repeats it
+  await expect(ready).toHaveCount(1);
+  await part(page, TITLES[1]).click();
+  await expect(ready).toHaveCount(0);
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect.poll(() => s.ops.length).toBeGreaterThan(0);
+  await page.reload();
+  await expect(part(page, TITLES[0])).toBeVisible();
+  await expect(ready).toHaveCount(0);
+  // the next one finished while nobody was here
+  s.making = improving({ state: 'done', step: 'done', started: 9 });
+  await page.reload();
+  await expect(ready).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(ready).toHaveCount(0);
+  s.making = improving({ state: 'failed', error: 'The service did not answer.', started: 12 });
+  await page.reload();
+  await expect(page.getByRole('alert').getByText('The service did not answer.')).toBeVisible();
+  await expect(ready).toHaveCount(0);
+});
+
+const WEAK = [
+  { check: 'opening', beat: 2, what: 'The second part makes no sense without the first one' },
+  { check: 'ending', beat: 0, what: 'The video just stops' },
+  { check: 'repeats', beat: 4, what: 'The tractors are named twice' },
+  { check: 'order', beat: 9, what: 'One part comes too late' },
+  { check: 'truth', beat: 1, what: 'A fifth one' },
+];
+test('says what is still weak, and a press goes to the part', async ({ page }) => {
+  await wide(page);
+  const s = await open(page, grown({ board: { ...data.board, weak: WEAK }, making: improving(), approves: true }));
+  await expect(page.locator('.board .now')).toBeVisible();
+  await expect(page.getByText('Still weak:')).toHaveCount(0);
+  s.making = improving({ state: 'done', step: 'done' });
+  await expect(page.getByText('Still weak:')).toBeVisible();
+  await picture(page, 'ready-weak-3840');
+  await expect(page.locator('.weak li')).toHaveText(WEAK.slice(0, 4).map((w) => w.what));
+  await expect(page.locator('.weak button')).toHaveText([WEAK[0].what, WEAK[2].what]);
+  await page.getByRole('button', { name: WEAK[0].what }).click();
+  await expect(part(page, TITLES[1])).toHaveAttribute('aria-current', 'true');
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.locator('.weak button')).toHaveText([WEAK[2].what]); // that part is gone: only a line now
+  await expect.poll(() => s.ops.length).toBe(2);
+  s.approved = { ops: 2, by: 'person' };
+  await expect(page.locator('.approved')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Still weak:')).toHaveCount(0);
+});
+
+test('an earlier version opens from the history, and one undo takes it back', async ({ page }) => {
+  await wide(page);
+  const s = await open(page, grown());
+  await expect(page.locator('.cell')).toHaveCount(4);
+  await page.getByRole('tab', { name: 'History' }).click();
+  const rows = page.getByRole('region', { name: 'Versions' }).getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('It opens on the storm now');
+  await expect(rows.nth(0)).toContainText('0:14 long, 4 parts');
+  await expect(rows.nth(0)).toContainText('You see this one');
+  await expect(rows.nth(0).getByRole('button')).toHaveCount(0);
+  await rows.nth(2).getByRole('button', { name: 'Open: The first version' }).click();
+  await expect(page.locator('.cell')).toHaveCount(2, { timeout: 2000 }); // at once, not with the next poll
+  await expect(rows.nth(2)).toContainText('You see this one');
+  await picture(page, 'versions-3840');
+  expect(s.ops.map((o) => o.set)).toEqual([[{ entry: 'storyboard/talking-head', to: { rev: 'aaaaaaaa' } }]]);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.locator('.cell')).toHaveCount(4, { timeout: 2000 });
+  await rows.nth(1).getByRole('button', { name: /^Open/ }).click();
+  await expect(page.locator('.cell')).toHaveCount(3, { timeout: 2000 });
+  await expect(page.getByText('Rushes has a newer version.')).toBeVisible();
+  await page.getByRole('button', { name: 'Show it' }).click();
+  await expect(page.locator('.cell')).toHaveCount(4, { timeout: 2000 });
+  await expect(rows.nth(0)).toContainText('You see this one');
+});
+
+test('one version alone is no list', async ({ page }) => {
+  await open(page, grown({ versions: VERSIONS.slice(0, 1) }));
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(page.getByText('Nothing changed yet.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Versions' })).toHaveCount(0);
+});
+
+test('a question can be answered while a storyboard is being made', async ({ page }) => {
+  const s = await open(page, { talk: true, board: talked.board, versions: [{ ...VERSIONS[2] }], making: improving() });
+  await asked(page, 'Who tied the boat to the wall?');
+  await ask(page).getByRole('button', { name: 'Write an answer' }).click();
+  await page.getByLabel('Message to Rushes').fill('My grandfather.');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => s.making?.started).toBe(1); // started again with that answer
+});
+
+test('on a phone: the line, what is weak, and the versions', async ({ browser }) => {
+  const { context, page } = await phoned(browser);
+  const s = await open(page, grown({ board: { ...data.board, weak: WEAK }, making: improving({ doing: LONG }) }));
+  const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const stop = page.getByRole('button', { name: 'Stop and take this one' });
+  await expect(stop).toBeVisible();
+  const line = page.locator('.board .now');
+  expect(await line.evaluate((e) => e.scrollWidth > e.clientWidth && e.getBoundingClientRect().height < 24)).toBe(true);
+  const at = await stop.boundingBox();
+  s.making = improving({ doing: 'A new end' });
+  await expect(line).toHaveText('A new end');
+  expect(await stop.boundingBox()).toEqual(at);
+  s.making = improving({ doing: LONG });
+  await expect(line).toHaveText(LONG);
+  await picture(page, 'making-390');
+  await fits();
+  s.making = improving({ state: 'done', step: 'done' });
+  await expect(page.getByText('Ready for you')).toBeVisible();
+  await picture(page, 'ready-weak-390');
+  await fits();
+  for (const w of await page.locator('.weak button').all()) expect((await w.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.getByRole('button', { name: WEAK[2].what }).tap();
+  await expect(page.locator('.line').nth(3)).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.line').nth(3)).toBeInViewport();
+  await expect(page.getByText('Ready for you')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'History' }).tap();
+  const rows = page.getByRole('region', { name: 'Versions' }).getByRole('listitem');
+  await rows.nth(1).getByRole('button', { name: /^Open/ }).tap();
+  await expect(rows.nth(1)).toContainText('You see this one');
+  await picture(page, 'versions-390');
+  await fits();
+  await page.getByRole('tab', { name: 'Parts' }).tap();
+  await expect(page.locator('.line')).toHaveCount(3);
+  const small = await page.locator('.board button:visible').evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 40 && !b.classList.contains('link')).map((b) => b.textContent));
+  expect(small).toEqual([]);
+  await context.close();
 });

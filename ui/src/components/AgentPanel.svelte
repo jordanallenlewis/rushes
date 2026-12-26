@@ -73,7 +73,8 @@
   // person takes back into their own hands is asked at any level.
   const strategy = $derived(s.board?.strategy ?? null);
   const boardAsks = $derived.by((): Decision[] => {
-    if (!strategy || summary.needsYou?.group || !canWrite || s.board?.busy) return [];
+    // while a storyboard is made, an answer starts it again from there, once there is a version to ask about
+    if (!strategy || summary.needsYou?.group || !canWrite || (s.board?.busy && !s.board.versions.length)) return [];
     const by = new Map(strategy.decisions.map(d => [d.id, d]));
     const mine = s.board?.reopened;
     const ids = [...(mine ? [mine] : []), ...(strategy.ask[autonomy.level] ?? []).filter(id => id !== mine && !closed[id] && !waiting.includes(id))];

@@ -311,7 +311,7 @@
     </div>
   {/snippet}
   {#snippet trailing()}
-    {#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
+    {#if !s.loadError && !(own && shell.phone)}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
     {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>

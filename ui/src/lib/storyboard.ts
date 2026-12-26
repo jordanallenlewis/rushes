@@ -27,6 +27,8 @@ export interface BoardDoc {
   spelling?: { heard: string; write: string }[];
   music?: { mood?: string; where?: string; track?: string } | null;
   problems: string[];
+  /** What is still weak in the best version, when Rushes was done; `beat` counts the beats from 1, 0 is the whole video. */
+  weak?: { check: string; beat: number; what: string }[];
   /** What the video promises (#849): other titles and a picture for the thumbnail, when the engine proposes them. */
   alternative_titles?: string[];
   thumbnail?: { file: string; time: number; idea: string } | null;
@@ -41,7 +43,11 @@ export interface Making {
   started: number;
   files: { name: string; kind: string; duration: number; words: number | null; pictures: boolean }[];
   improved: number; problems: string[]; error: string;
+  /** What is being improved now, in one plain line; and how many rounds there were. Absent with an older server. */
+  doing?: string; round?: number;
 }
+/** A version that was the best so far; `say`: why it came. */
+export interface Version { rev: string; at: string; title: string; seconds: number; parts: number; say: string }
 export interface BoardAnswer {
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
@@ -54,6 +60,8 @@ export interface BoardAnswer {
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
   pictures?: PictureFile[]; offers?: Offer[];
+  /** Every version that was the best at its time, newest first. */
+  versions?: Version[];
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
@@ -397,6 +405,15 @@ export function tokens(doc: BoardDoc, b: Beat, said: Said | undefined, p: Part):
       const [, word, tail] = /^(.*?)([.,!?;:]*)$/.exec(w)!;
       return { text: (spelling.get(word.toLowerCase()) ?? word) + tail, t0: x, t1: y, out: (x + y) / 2 < p.t0 || (x + y) / 2 > p.t1 };
     });
+}
+
+const WEAK_MOST = 4;
+/** What is still weak, in words; `part`: the part a line is about, as long as it is in the video. */
+export function weakLines(doc: BoardDoc, parts: Part[]): { what: string; part: string | null }[] {
+  return (doc.weak ?? []).filter((w) => w.what).slice(0, WEAK_MOST).map(({ what, beat }) => {
+    const id = beat > 0 ? doc.beats[beat - 1]?.id : undefined;
+    return { what, part: parts.find((p) => p.keep && p.id === id)?.id ?? null };
+  });
 }
 
 /** What the video promises: the title and, only when the engine proposed them, other titles and a thumbnail picture. */

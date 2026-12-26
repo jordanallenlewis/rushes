@@ -175,6 +175,21 @@ draft](feedback.md)) and runs the take again; the captions, sound, B-roll and gr
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
 
+## Watch the storyboard get better
+
+**Make storyboard** shows a first version early. Rushes then makes others that tell it another way, compares them as somebody
+would who only sees the finished video, and improves the best one in rounds. The line beside the spinner says what it is
+working on. What you see is always the best version so far.
+
+- **Stop and take this one** ends it and keeps what you see.
+- Answer a question at any time: it starts again with your answer, and the best version stays on the page meanwhile.
+- **History** lists the versions. **Open** shows an earlier one, and one undo brings you back.
+- **Ready for you** appears once, when it is done. If something is still weak, a line under the title says what, and at most
+  two questions ask for what would help.
+
+It takes at most 6 minutes with a model (`review.storyboard_minutes` in the profile). Made again for the same recordings, a new
+storyboard takes the place of the one you had only when it is the better video.
+
 ## Choose the pictures over a part
 
 On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a

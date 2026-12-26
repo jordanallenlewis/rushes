@@ -222,3 +222,16 @@ describe('the pictures of a part', () => {
     expect(sb.pictured(sb.pictured(board, sb.lay(id, three)), sb.lay(id, [])).beats[0].seen).toEqual(board.beats[0].seen);
   });
 });
+
+describe('what is still weak', () => {
+  const weak = [{ check: 'opening', beat: 2, what: 'b' }, { check: 'ending', beat: 0, what: 'all' }, { check: 'order', beat: 99, what: 'x' }, { check: 'truth', beat: 1, what: 'a' }, { check: 'truth', beat: 1, what: 'fifth' }];
+  it('names the part by the proposal, also after a move, and at most four lines', () => {
+    const { parts } = sb.resolve(board, words, { [`order/${B}`]: { rank: 99 } });
+    expect(sb.weakLines({ ...board, weak }, parts)).toEqual([{ what: 'b', part: B }, { what: 'all', part: null }, { what: 'x', part: null }, { what: 'a', part: A }]);
+  });
+  it('has no part to go to once it was removed, and nothing with an older server', () => {
+    const { parts } = sb.resolve(board, words, { [`beats/${B}/keep`]: { keep: false } });
+    expect(sb.weakLines({ ...board, weak }, parts)[0]).toEqual({ what: 'b', part: null });
+    expect(sb.weakLines(board, parts)).toEqual([]);
+  });
+});

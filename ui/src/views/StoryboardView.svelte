@@ -10,12 +10,13 @@
   import { autonomy } from '../lib/autonomy.svelte';
   import { app } from '../lib/app.svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
+  import { announce, keepAnnounced, readAnnounced } from '../lib/boardReady';
   import { BoardSession } from '../lib/boardSession.svelte';
   import { commands } from '../lib/commands.svelte';
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, weakLines, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -33,6 +34,7 @@
   /** A phone: the part that is folded out. Playing moves on from part to part, but folds nothing. */
   let unfolded = $state<string | null>(null);
   let screen = $state<HTMLElement>();
+  let board = $state<HTMLElement>();
   let player = $state.raw<BoardPlayer | null>(null);
 
   const kept = $derived((b.now?.parts ?? []).filter((p) => p.keep));
@@ -212,7 +214,35 @@
     files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
-  const doing = $derived(STEPS[b.making?.step ?? 'files']);
+  const stepNow = $derived(STEPS[b.making?.step ?? 'files'] ?? STEPS.story);
+  const doing = $derived(b.making?.doing || stepNow);
+  const stopped = $derived(b.making?.state === 'stopped' && b.answer?.rev === b.answer?.newest && b.answer?.approval?.state !== 'approved');
+  const weak = $derived(b.doc && b.now && !b.busy && b.answer?.approval?.state !== 'approved' ? weakLines(b.doc, b.now.parts) : []);
+  async function toWeak(id: string) {
+    if (shell.phone) unfolded = id;
+    select(id);
+    await tick();
+    if (shell.phone) board?.querySelector(`[data-part="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+
+  // ---- "Ready for you": once per finished making, until the first press or key here ----
+  let told = $state<number | null>(null);
+  const ready = $derived(told !== null && b.making?.state === 'done' && b.making.started === told);
+  $effect(() => {
+    if (!b.doc || document.hidden) return; // nobody looks: the next poll tries again
+    const next = announce(readAnnounced(), take, profile, b.making);
+    if (!next) return;
+    keepAnnounced(next);
+    told = b.making!.started;
+  });
+  $effect(() => {
+    if (!ready) return;
+    const seen = (e: Event) => { if (e.target === document.body || board?.contains(e.target as Node)) told = null; };
+    // the click, not the press: nothing moves away under the finger
+    window.addEventListener('click', seen);
+    window.addEventListener('keydown', seen, true);
+    return () => { window.removeEventListener('click', seen); window.removeEventListener('keydown', seen, true); };
+  });
   $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
@@ -275,7 +305,7 @@
   {/if}
 {/snippet}
 {#snippet progress()}
-  <div class="doing" role="status"><span class="spin" aria-hidden="true"></span><span>{doing}</span><button class="btn sm ghost" onclick={stop}>Stop</button></div>
+  <div class="doing making"><span class="spin" aria-hidden="true"></span><span class="now" role="status" title={doing}>{doing}</span><button class="btn sm" class:ghost={!shell.phone} onclick={stop}>{b.versions.length ? 'Stop and take this one' : 'Stop'}</button></div>
 {/snippet}
 
 {#if !b.loaded}
@@ -286,8 +316,8 @@
   <!-- nothing to show yet: what is being read, file by file -->
   <div class="centre reading">
     <div class="read">
-      <h1>{doing}</h1>
-      <p class="muted">The first parts show up here as soon as there are any.</p>
+      <h1>{stepNow}</h1>
+      <p class="muted now" role="status" title={b.making?.doing || undefined}>{b.making?.doing || 'The first parts show up here as soon as there are any.'}</p>
       <ul>
         {#each b.making?.files ?? [] as f (f.name)}
           <li class="enter"><Icon name={f.kind === 'video' ? 'film' : f.kind === 'still' ? 'image' : 'sound'} /><span class="file">{f.name}</span>
@@ -309,7 +339,7 @@
     </div>
   </div>
 {:else}
-  <div class="board" class:phone={shell.phone}>
+  <div class="board" class:phone={shell.phone} bind:this={board}>
     <header class="top">
       <div class="promise">
         <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
@@ -319,7 +349,13 @@
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
           {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
+          <span role="status">{#if ready}<span class="ready enter"><Icon name="check" size={14} />Ready for you</span>{/if}</span>
         </p>
+        {#if weak.length}
+          <div class="weak"><span class="flag"><Icon name="warn" size={14} />Still weak:</span>
+            <ul>{#each weak as w, i (i)}<li>{#if w.part}<button class="btn sm" onclick={() => toWeak(w.part!)}>{w.what}</button>{:else}{w.what}{/if}</li>{/each}</ul>
+          </div>
+        {/if}
         {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
@@ -329,7 +365,10 @@
         {#if b.busy}{@render progress()}
         {:else if b.newer}<div class="doing"><span>Rushes has a newer version.</span><button class="btn sm" onclick={() => b.edit('Switched to the newer version', { [`storyboard/${profile}`]: { rev: b.answer!.newest } })}>Show it</button></div>
         {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" onclick={make}>Try again</button></div>
-        {:else if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={make}><Icon name="rerun" />Make again</button>{/if}
+        {:else}
+          {#if stopped}<p class="muted">You stopped it. This is the best version so far.</p>{/if}
+          {#if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={make}><Icon name="rerun" />Make again</button>{/if}
+        {/if}
       </div>
     </header>
 
@@ -421,7 +460,18 @@
   .approved { display: flex; align-items: center; gap: var(--s-3); }
   .approved > :global(svg) { color: var(--c-success); }
   .doing { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); color: var(--c-muted); }
-  .spin { width: 14px; height: 14px; border: 2px solid var(--c-line-strong); border-top-color: var(--c-text); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  .making { width: clamp(300px, 30vw, 900px); justify-content: flex-end; } /* one width for every line, so that nothing beside it moves */
+  .now { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .making .spin { order: 1; }
+  .making .btn { order: 2; }
+  .ready { display: inline-flex; align-items: center; gap: var(--s-2); margin-left: var(--s-4); color: var(--c-text); font-weight: 500; }
+  .weak { display: flex; align-items: flex-start; gap: var(--s-4); }
+  .weak .flag { flex: none; min-height: var(--h-xs); }
+  .weak ul { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); min-width: 0; margin: 0; padding: 0; list-style: none; }
+  .weak li { display: flex; align-items: center; min-width: 0; min-height: var(--h-xs); }
+  .weak .btn { flex: 0 1 auto; height: auto; min-height: var(--h-xs); padding: var(--s-1) var(--s-4); text-align: left; white-space: normal; }
+  @media (pointer: coarse) { .weak .btn { min-height: var(--h-touch); } }
+  .spin { flex: none; width: 14px; height: 14px; border: 2px solid var(--c-line-strong); border-top-color: var(--c-text); border-radius: 50%; animation: spin 0.9s linear infinite; }
 
   .middle { flex: 1; min-height: 0; container-type: size; }
   /* the picture as large as it fits, the words right beside it */
@@ -470,7 +520,13 @@
     .facts .btn:not(.offered) { margin: calc(-1 * var(--s-4)) 0; }
     .facts .offered { padding: 0; }
     .side-top:not(:has(*)) { display: none; }
-    .side-top { flex: 1; align-items: stretch; }
+    .side-top { flex: 1; align-items: stretch; min-width: 0; }
+    .making { flex-wrap: wrap; justify-content: flex-start; width: 100%; }
+    .making .spin { order: 0; }
+    .making .now { flex: 1; }
+    .making .btn { flex-basis: 100%; }
+    .weak { flex-direction: column; gap: var(--s-2); }
+    .weak ul { flex-direction: column; align-self: stretch; }
     .decide { max-width: none; align-items: stretch; text-align: left; }
     .title { min-height: var(--h-touch); margin: 0; padding: var(--s-3) 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
     .fit { gap: var(--s-6); }

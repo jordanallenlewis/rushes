@@ -62,6 +62,7 @@ export class BoardSession {
   readonly names: Names = $derived(Object.fromEntries([...this.beats].map(([id, b]) => [id, sb.nameOf(b)])));
   readonly steps = $derived(sb.nextSteps(this.operations, this.state.undone));
   readonly strategy = $derived(this.answer?.strategy ?? null);
+  readonly versions = $derived(this.answer?.versions ?? []);
   /** Whether the server has answered to every change: until then its options are those from before it. */
   readonly settled = $derived(this.answer?.log?.operations.length === this.operations.length);
   readonly busy = $derived(this.making?.state === 'running');
@@ -139,6 +140,11 @@ export class BoardSession {
   }
   async stop(): Promise<void> {
     this.making = (await this.client.storyboardMake(this.take, this.profile, true)).making;
+  }
+
+  /** Show another version. An edit like any other: it is in the history, and one undo takes it back. */
+  openVersion(v: sb.Version): void {
+    this.edit(v.say ? `Opened the version “${v.say.slice(0, 150)}”` : 'Opened another version', { [`storyboard/${this.profile}`]: { rev: v.rev } });
   }
 
   /** Approve what the page shows: every edit is sent first, and the server is asked what it adds up to there. */
