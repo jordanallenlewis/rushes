@@ -227,3 +227,74 @@ def test_a_copy_that_was_stopped_is_no_damaged_recording(run, monkeypatch, tmp_p
     note.write_text(json.dumps(old))
     monkeypatch.setattr(read, "in_the_background", real)
     assert read.light_copy(row, piece, 2)["bad"] == []
+
+
+@pytest.mark.parametrize(("yaw", "side"), [(-0.3, -1), (0.3, 1)])
+def test_the_sketch_puts_the_words_where_the_speaker_looks(board, monkeypatch, yaw, side):
+    """As the finished video does (#1047): the approved side is the one the page showed."""
+    real = large_type.make
+
+    def looking(*a):  # noqa: ANN002, ANN202
+        monkeypatch.setattr(large_type, "faces", lambda *_: [(round(k / 5, 2), [list(b) for b in ONE], yaw) for k in range(21)])
+        return real(*a)
+
+    monkeypatch.setattr(large_type, "make", looking)
+    _, got, _ = board()
+    assert {g["side"] for g in got["parts"]["b1"]} == {side}
+
+
+def test_the_look_of_a_face_is_kept_with_the_light_copies(tmp_path):
+    from rushes.engines.face import FaceRes
+
+    (tmp_path / "light").mkdir()
+    rows = tmp_path / "rows.jsonl"
+    rows.write_text(json.dumps({"t": 0.2, "boxes": [[0.4, 0.2, 0.1, 0.2, 0.9]], "yaw": -0.31}) + "\n")
+    asked = []
+
+    def run_(req, _ctx):  # noqa: ANN001, ANN202
+        asked.append(req)
+        return FaceRes(path=rows)
+
+    ctx = SimpleNamespace(engines=SimpleNamespace(select=lambda _kind: SimpleNamespace(run=run_)))
+    want = [(0.2, [[0.4, 0.2, 0.1, 0.2]], -0.31)]
+    assert large_type.faces(ctx, tmp_path, 1) == want and large_type.faces(ctx, tmp_path, 1) == want and len(asked) == 1
+
+
+def test_a_block_moved_in_time_plays_later_in_the_sketch_too(board):
+    """Its words come together, as in the finished video; the entry stays on the word it starts with."""
+    entry = {"beats/b1/type@500": {"type": {"shift": -0.2}}}
+    ctx, got, said = board(entry)
+    first = got["parts"]["b1"][0]
+    assert first["t"] == pytest.approx(0.5) and first["late"] == pytest.approx(-0.08, abs=0.04)  # its part starts there
+    doc, _ = follow(ctx, said, entry)
+    assert doc["groups"][0]["f0"] / FPS == pytest.approx(0.5 + first["late"], abs=0.05)
+
+
+def test_an_edited_block_moves_after_rejection_or_keeps_its_words_in_captions(board):
+    from rushes.profiles import load
+    from rushes.stages.captions import captions
+
+    text = "The train leaves at one."
+    entry = {"beats/b1/type@500": {"type": {"text": text, "words": 5}}}
+    ctx, _, said = board(entry, faces=())
+    doc, _ = follow(ctx, said, entry)
+    first = doc["groups"][0]
+    assert first.get("edited")
+    bad = {**first, "fault": "face"}
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [bad]}))
+    moved, rows = follow(ctx, said, entry)
+    g = moved["groups"][0]
+    assert " ".join(w["text"] for w in g["words"]) == text and g["box"] != first["box"]
+    assert next(r for r in rows if r["key"] == "b1/type0")["state"] == "adjusted"
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [{**bad, "box": [0, 0, 1, 1]}]}))
+    left, rows = follow(ctx, said, entry)
+    assert not left["groups"] and "caption" in left["skipped"][0]["why"]
+    ctx.stage = "captions"
+    ctx.profile = load(
+        "talking-head", hardware="cpu", overrides=["graphics.type.where=all", "render.width=640", "render.height=360"]
+    )
+    captions(ctx)
+    shown = read_artifact(ctx.w("words_out.json"), "words_out")
+    assert " ".join(w[2] for w in shown).startswith(text)
+    for ext in ("srt", "vtt"):
+        assert text in ctx.o(f"captions.{ext}").read_text(encoding="utf-8")
