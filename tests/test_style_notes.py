@@ -288,3 +288,30 @@ def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
         build_profile({"name": "Mine", "base_profile": "vlog"}, {"cut.fillers": "remove", "style.notes": "cut the ums"})
     )
     assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "value"),
+    [
+        ("Keep the whole picture", "picture.fit", "blur"),
+        ("never crop my recording", "picture.fit", "blur"),
+        ("never show the camera full screen", "layout.enabled", False),
+    ],
+)
+def test_the_phrases_the_notices_name_are_understood(text, key, value):
+    """The studio sends people here to keep all of a picture of another shape (rushes.recordings)."""
+    import json
+    from pathlib import Path
+
+    from rushes.llm import Provider
+    from rushes.profiles import load
+    from rushes.style_notes import propose
+
+    rows = propose(load("screen-tutorial" if key == "layout.enabled" else "talking-head"), text, Provider({"provider": "none"}))[
+        "rows"
+    ]
+    assert [(r["key"], r["proposed"]) for r in rows] == [(key, value)]
+    said = json.dumps(
+        json.loads((Path(__file__).parent / "data/notices.json").read_text(encoding="utf-8"))["writers"], ensure_ascii=False
+    )
+    assert text.lower().startswith("never crop") or f"“{text.lower()}”" in said.lower()

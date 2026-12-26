@@ -101,7 +101,7 @@ def shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
     text = f"{name} {apart}: {round(100 * share)}% of the picture is cut away, {sides} the middle." + (
         f" What stays is enlarged {larger:.1f} times and looks softer." if larger >= SOFT else ""
     )
-    way = "To keep the whole picture with soft sides, add --set picture.fit=blur"
+    way = "To keep the whole picture with blurred edges, add --set picture.fit=blur to the command"
     if own == "upright" and film != "upright":
         way += "; for an upright video, use an upright style, such as --profile short-vertical"
     elif own == "wide" and film == "upright":
@@ -117,9 +117,9 @@ def camera_shape(name: str, size: tuple[int, int], get: Callable) -> Note | None
     if min(w, h, W, H) <= 0 or (share := lost(size, (W, H))) < LOST:
         return None
     return Note(
-        f"{name} fills the whole picture now and then in this style, but has another shape: {round(100 * share)}% of the "
-        "camera's picture is cut away there.",
-        "To leave those moments out, add --set layout.enabled=false.",
+        f"{name} is shown full screen now and then in this style. Its picture has another shape, so {round(100 * share)}% "
+        "of it is cut away then.",
+        "To leave those moments out, add --set layout.enabled=false to the command.",
     )
 
 

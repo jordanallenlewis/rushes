@@ -1,1 +1,1 @@
-**Videos from HDR recordings no longer look washed out.** The video, its thumbnails, the Shorts and the storyboard all show the same ordinary colours, on every screen. HDR clips can also be joined with ordinary ones, and recordings with 10-bit colour no longer stop at the thumbnails.
+**Videos from HDR recordings no longer look washed out.** The video, its thumbnails, the Shorts and the storyboard are all made in the same ordinary colours. HDR clips can also be joined with ordinary ones, and recordings with 10-bit colour no longer stop at the thumbnails.

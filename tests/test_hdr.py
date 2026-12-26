@@ -382,7 +382,7 @@ NOT_A_RECORDING = {
         stages/graphics.py::_over_backdrop stages/ingest.py::_generated_still stages/scenes.py::_draw stages/skin.py::_encoder
         stages/spokentype.py::quick_people stages/spokentype.py::faces_at stages/spokentype.py::draw_scene sting.py::render
         storyboard/films.py::paint thumbs/cutout.py::_still_clip thumbs/cutout.py::_still_batch_clip""",
-    "a file Rushes made: a piece, a matte, an overlay, the master or a light copy": """draft_review.py::sample engines/matte.py::read_alpha
+    "a file Rushes made: a piece, a matte, an overlay, the master or a light copy (one also asks whether an intro is plain)": """draft_review.py::sample engines/matte.py::read_alpha
         engines/matte.py::read_rgb montage.py::hold_hashes montage.py::_decoded_frame render/compose.py::soften_part_join
         render/compose.py::hold_frame render/compose.py::encode_delivery risks.py::clips serve/live_plan.py::make_clip
         serve/storyboard.py::still showcase.py::assemble stages/broll.py::clip_rgb stages/qa.py::_qa_gray_frames stages/qa.py::_camera_moves
@@ -391,7 +391,7 @@ NOT_A_RECORDING = {
         stages/qa.py::_overlay_frame stages/qa.py::vmaf_scores stages/qa.py::contact_sheet storyboard/check.py::_rgba
         storyboard/read.py::still_of vendor/video_use/timeline_view.py::extract_frames""",
     "a still picture": "montage.py::mask_alpha stages/broll.py::_board_found",
-    "streams copied, times or checksums: the colours do not matter, or stay what the file says": """display_times.py::_in_order
+    "times and checksums, or a copy whose colours stay what the file says: whoever reads it converts them": """display_times.py::_in_order
         display_times.py::_encoded media.py::_first_shown media.py::conformed_frame_count media.py::detect_runs render/hwdec.py::_pictures
         serve/looks.py::_start_of source_tags.py::without_source_tags source_tags.py::clean_copy stages/ingest.py::fit_rate
         stages/ingest.py::join_clips""",
@@ -449,3 +449,17 @@ def test_the_storyboard_check_compares_an_hdr_recording_as_the_video_shows_it(pa
 
     seen = _still(patches, 0.0, None)
     assert seen[32, 64 * 2 + 32] == pytest.approx(255 * PATCHES[2], abs=5)
+
+
+@needs_ffmpeg
+def test_the_search_in_the_footage_sees_ordinary_colours(tmp_path, monkeypatch):
+    """`footage_log` hands its filters to one reader, so the list above cannot vouch for them."""
+    from rushes import footage_log
+
+    f, asked = tmp_path / "phone.mp4", []
+    ff("-f", "lavfi", "-i", "color=gray:s=320x180:r=10:d=2,format=yuv420p10le", *TEN, *TAGS, CURVE["hlg"], f)
+    want = 255 * _grey(0.502, "hlg")[0]
+    assert next(footage_log._frames(f, (320, 180))).mean() == pytest.approx(want, abs=3)
+    monkeypatch.setattr(footage_log, "_shot_scorer", lambda _d: lambda batch: asked.extend(batch) or [0.0] * len(batch))
+    footage_log.find_shot(tmp_path, "a wall")
+    assert asked and asked[0].mean() == pytest.approx(want, abs=3)

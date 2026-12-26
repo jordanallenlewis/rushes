@@ -135,9 +135,7 @@ def test_a_camera_of_another_shape_is_said_where_the_style_shows_it_in_the_whole
     ctx = _ctx(take, "screen-tutorial")
     ctx.profile.values |= {"ingest.cam": "cam*", "layout.enabled": True}
     (note,) = R.told(ctx)
-    assert (
-        note.text.startswith("cam.mp4 fills the whole picture now and then in this style") and "68% of the camera's" in note.text
-    )
+    assert note.text.startswith("cam.mp4 is shown full screen now and then in this style.") and "68% of it" in note.text
     ctx.profile.values["layout.enabled"] = False
     assert R.told(ctx) == []
 

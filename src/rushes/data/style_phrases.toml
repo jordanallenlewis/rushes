@@ -447,3 +447,18 @@ key = "shorts.count"
 op = "set"
 value = 1
 why = "how many vertical clips are made"
+
+# what a recording of another shape loses (rushes.recordings names these two phrases)
+[[phrase]]
+pattern = '\b(keep|show|see) (all of |the )*(whole|full|entire|complete) (picture|frame|recording|image)|\b(do not|don.t|never|no) crop'
+key = "picture.fit"
+op = "set"
+value = "blur"
+why = "nothing is cut away: blurred edges fill the rest of the frame"
+
+[[phrase]]
+pattern = '\b(no|never|without|do not|don.t)\b.*\b(camera|me|face|presenter)\b.*\bfull[ -]?screen'
+key = "layout.enabled"
+op = "set"
+value = false
+why = "the camera never fills the whole picture"
