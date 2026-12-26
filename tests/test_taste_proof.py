@@ -146,6 +146,18 @@ def test_a_plain_thing_no_known_pair_covers_is_named_and_gives_no_verdict():
     assert bench.check_of([real, *known], pictures=False)["trusted"]  # what it was not shown, it cannot go by
 
 
+def test_what_all_winners_have_in_common_is_told():
+    rows = [
+        {
+            "known": None,
+            "outcome": "new" if k % 2 else "old",
+            "differ": ["+seconds", "-light"] if k % 2 else ["-seconds", "-light"],
+        }
+        for k in range(6)
+    ]
+    assert bench.plain.of_all_winners(rows) == ["+seconds"] and bench.plain.of_all_winners(rows[:4]) == []
+
+
 def test_every_way_to_spoil_is_used_even_with_one_recording():
     for what in ("storyboards", "thumbnails"):
         rng = random.Random(3)

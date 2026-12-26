@@ -440,6 +440,9 @@ def _result(doc: dict, judged: bool, stopped: str | None, open_: bool) -> int:
             doc["notes"].append(
                 f"{some(unusable, 'answer')} could not be used and {'says' if unusable == 1 else 'say'} nothing: a stronger model helps."
             )
+        if shared := plain.of_all_winners(real):
+            doc["notes"].append(f"Every winner was also {', '.join(plain.told(s) for s in shared)} than the other side. The judge found worse sides like "
+                                "that, so this alone did not decide; look at a few pairs on the page all the same.")  # fmt: skip
     measured = [p["outcome"] for p in real if p.get("outcome")]
     if not measured:
         doc["summary"] = "No verdict: no recording could be counted."

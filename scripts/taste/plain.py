@@ -103,6 +103,14 @@ def told(sign: str) -> str:
     return thing.more if sign[0] == "+" else thing.less
 
 
+def of_all_winners(pairs: list[dict]) -> list[str]:
+    """What every winner has more of, or less of, than the side it won against; nothing when only a few were decided."""
+    won = [p for p in pairs if not p.get("known") and p.get("outcome") in ("new", "old") and "differ" in p]
+    flip = {"+": "-", "-": "+"}
+    rows = [{s if p["outcome"] == "new" else flip[s[0]] + s[1:] for s in p["differ"]} for p in won]
+    return sorted(set.intersection(*rows)) if len(rows) >= 5 else []
+
+
 def needed(pairs: list[dict]) -> set[str]:
     """Everything a judge could go by in the real pairs, in both directions. A small difference is enough here."""
     return {s + d[1:] for p in pairs if not p.get("known") and not p.get("settled") for d in p.get("differ", ()) for s in "+-"}
