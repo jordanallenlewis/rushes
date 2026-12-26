@@ -780,7 +780,7 @@ def ingest(ctx: Ctx) -> None:
     if vs is None:
         raise StageFailed(f"{main.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
     aud = audio_streams(pr)
-    info = {
+    info: dict = {
         "main": str(main),
         "cam": str(cam) if cam else None,
         "audio_file": str(ext_audio) if ext_audio else None,
