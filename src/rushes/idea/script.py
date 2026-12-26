@@ -344,7 +344,7 @@ def near_names(name: str, names: list[str], most: int = 4) -> list[str]:
 def view(doc: dict, take: Path, language: str) -> dict:
     """The script for a program or a page, with what is wrong with it."""
     found = problems(doc, take, language)
-    lines = [
+    lines: list[dict[str, Any]] = [
         {
             "line": k, "n": ln["n"], "say": ln["say"], "seconds": round(seconds_of(ln["say"]), 1), "why": ln.get("why", ""),
             "picture": ln["picture"], "shows": picture_text(ln), **{x: ln[x] for x in ("source", "record", "title") if x in ln},

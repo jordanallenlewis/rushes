@@ -1729,6 +1729,35 @@ components:
     # frames are paired by number: Matroska's millisecond timestamps do not equal the master's
     graph: "[0:v]trim=start_frame={a}:end_frame={b},settb=AVTB,setpts=N/{rate}/TB,scale={w}:{h}:flags=bicubic,format=yuv420p[d];\
       [1:v]settb=AVTB,setpts=N/{rate}/TB,scale={w}:{h}:flags=bicubic,format=yuv420p[r];[d][r]libvmaf"
+- id: espeak-ng
+  stage: audio
+  name: eSpeak NG (text-to-speech program, a voice for videos made from an idea)
+  repo: https://github.com/espeak-ng/espeak-ng
+  homepage: https://github.com/espeak-ng/espeak-ng
+  licence: GPL-3.0-or-later
+  licence_flags:
+  - gpl
+  licence_fit_for_core: plugin
+  pinned_version: 1.52.0
+  update_source:
+    type: github
+    id: espeak-ng/espeak-ng
+  install: optional, installed by the person (apt install espeak-ng); Rushes starts it as a separate program where it is there
+  used_by:
+  - audio
+  fallback: another voice program of [generate], the person's own recording, or a silent film with its words on the screen
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Never bundled, imported or installed by Rushes. Named in the style idea (rushes idea) after a WanGP server and the
+    voice of macOS. docs/how-to/idea.md.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_espeak_ng.py
+    entry: rushes.generate.cli_voice:CliVoiceProvider.generate
+    checked: "2026-12-26"
+    argv:
+      "-s": "150"
+      "-w": "{output}"
 - id: gitleaks
   stage: qa
   name: gitleaks (secrets on OCR text)

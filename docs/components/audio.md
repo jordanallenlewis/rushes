@@ -98,3 +98,15 @@ Ducking = VAD mask -> smoothed gain envelope (attack ~50 ms, release 300-500 ms,
 
 Plugin because weight licences vary per model.
 
+## eSpeak NG (text-to-speech program, a voice for videos made from an idea)
+
+- **Tier:** plugin (flags: gpl)
+- **Licence:** GPL-3.0-or-later
+- **Pinned:** `1.52.0`  **Update source:** `github:espeak-ng/espeak-ng`
+- **Repo:** https://github.com/espeak-ng/espeak-ng  **Home:** https://github.com/espeak-ng/espeak-ng
+- **Install:** `optional, installed by the person (apt install espeak-ng); Rushes starts it as a separate program where it is there`
+- **Used by:** audio  **Formats:** all  **Hardware:** cpu
+- **Fallback:** another voice program of [generate], the person's own recording, or a silent film with its words on the screen
+
+Never bundled, imported or installed by Rushes. Named in the style idea (rushes idea) after a WanGP server and the voice of macOS. docs/how-to/idea.md.
+

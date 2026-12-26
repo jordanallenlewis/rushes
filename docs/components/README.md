@@ -12,7 +12,7 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [plan](plan.md) | Local LLM via llama.cpp server, video-use packed transcript + hard rules, Claude Code CLI |
 | [screen](screen.md) | Screen-Studio-Effects, OpenScreen, Cap, Input event logger, Tesseract OCR |
 | [picture](picture.md) | SAM 3, MatAnyone 2, BiRefNet, Video Depth Anything, MediaPipe, ONNX Converter Common, colour-science + ffmpeg lut3d, Skin retouch, Gyroflow |
-| [audio](audio.md) | DeepFilterNet3, ffmpeg voice chain, LSP Plugins, pedalboard, ffmpeg-normalize, pyloudnorm, silero-vad, python-audio-separator |
+| [audio](audio.md) | DeepFilterNet3, ffmpeg voice chain, LSP Plugins, pedalboard, ffmpeg-normalize, pyloudnorm, silero-vad, python-audio-separator, eSpeak NG |
 | [sfx](sfx.md) | earshot, Kenney audio packs |
 | [music](music.md) | YouTube Audio Library, ACE-Step 1.5 |
 | [broll](broll.md) | WanGP, PySceneDetect, open_clip + SigLIP 2 |

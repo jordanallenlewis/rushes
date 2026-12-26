@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-42 of 42 components that Rushes calls have an invocation contract (100%). See [invocation contracts](../explanation/invocation-contracts.md).
+43 of 43 components that Rushes calls have an invocation contract (100%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -15,6 +15,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | ctranslate2 | contract | rushes.engines.asr:faster_whisper |
 | deepfilternet3 | contract | rushes.audio.chain:denoise |
 | earshot | contract | rushes.generate.earshot_sfx:EarshotProvider.generate |
+| espeak-ng | contract | rushes.generate.cli_voice:CliVoiceProvider.generate |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
 | ffmpeg-detectors | contract | rushes.media:detect_runs |

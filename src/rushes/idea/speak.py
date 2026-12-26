@@ -310,7 +310,8 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
             raise RushesError(
                 "bad_input", f"Your recording {ln['record']} is gone.", fix="give it again with `rushes idea change`"
             )
-        sound = sha256_of(own or res.path) if own or res else "silent"
+        heard = own or (res.path if res else None)
+        sound = sha256_of(heard) if heard else "silent"
         last = ln is doc["lines"][-1]
         key = vhash([RECIPE, last, ln["say"], sound, size, ground if own is None else "", FPS])
         row = known.get(str(ln["n"])) or {}
