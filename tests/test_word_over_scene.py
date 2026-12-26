@@ -36,7 +36,9 @@ def mended(tmp_path, spec=SAID, voiced=VOICE, duration=10.0, scenes=(SCENE,), **
 
 def final_check(ctx):
     arts = {
-        f"work/{n}.json": json.loads(ctx.w(f"{n}.json").read_text()) for n in ("edl", "analysis") if ctx.w(f"{n}.json").exists()
+        f"work/{n}.json": json.loads(ctx.w(f"{n}.json").read_text(encoding="utf-8"))
+        for n in ("edl", "analysis")
+        if ctx.w(f"{n}.json").exists()
     }
     return QARun(ctx=ctx, Q={"av_sync_ms": 80}, master=Path("x"), probe={}, _arts=arts)
 

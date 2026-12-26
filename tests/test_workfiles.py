@@ -281,6 +281,9 @@ def test_a_project_of_an_older_version_keeps_what_its_last_run_used(ctx_factory)
 
     row = {"status": "done", "secs": 1.0, "at": datetime.fromtimestamp(after + 6).astimezone().isoformat()}
     state(matte=row)
+    if os.name == "nt":  # a link changes no time there: nothing tells what the last run used, so all of it stays
+        assert WF.old_ranges(ctx.outdir, 0) == []
+        return
     assert [i.path for i in WF.old_ranges(ctx.outdir, 0)] == [old]
     state(matte={**row, "status": "running"})  # stopped part way: nothing tells which it will ask for again
     assert WF.old_ranges(ctx.outdir, 0) == []
