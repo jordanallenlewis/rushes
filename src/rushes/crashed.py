@@ -11,10 +11,76 @@ from pathlib import Path
 _LIBRARY = re.compile(r"([\w.+-]+\.so[\w.]*): cannot open shared object file")
 
 
-_FOLDER = r"(?:~|[A-Za-z]:|\\\\)?[\\/]"  # how a full path starts: /, ~/, C:\, \\server
-_QUOTED = re.compile(rf"""(['"]){_FOLDER}(?:(?!\1)[^\n])*[\\/]((?:(?!\1)[^\\/\n])*)\1""")
-_PART = r"""(?:[^\s'":\\/]|[':](?=\w))"""  # spaces only inside a folder name: " and /" is no folder
-_BARE = re.compile(rf"""(?<![\w/\\.~'"-])(?!(?<=:)//){_FOLDER}+(?:{_PART}(?:(?:{_PART}| )*{_PART})?[\\/]+)+""")
+_ROOT = r"(?:(?:~|\.{1,2}|[A-Za-z]:|\\\\)?[\\/])"  # how a path starts: /, ~/, ../, C:\, \\server
+_QUOTED = re.compile(rf"""(['"])({_ROOT}(?:(?!\1)[^\n])*)\1""")
+_PART = r"""(?:[^\s'":\\/|]|[':](?=\w))"""  # spaces only inside a folder name: " and /" is no folder
+_BEFORE = r"""(?:(?<![\w/\\.~'"-])|(?<![^\s'"=])(?P<flag>-{1,2}[A-Za-z][\w-]{0,40}?))"""  # -I/srv/x is a path too, and/or is none
+_BARE = re.compile(rf"""{_BEFORE}(?!(?<=:)//)(?P<root>{_ROOT}+)(?P<parts>(?:{_PART}(?:(?:{_PART}| )*{_PART})?[\\/]+)*)""")
+_FILE = re.compile(
+    r"""[^:,;'"\\/\n]{0,200}?\.(?P<kind>so(?:\.\d+)*|[A-Za-z0-9]{1,8})(?!\w|\.\w)"""
+)  # a file name at the start of what follows
+_NAME = re.compile(r"""[^\s:,;)'"\\/|]+(?: (?!(?:"""  # a folder name: up to a sign or a word that goes on with the sentence
+                   r"""to|from|into|and|or|in|on|for|is|are|was|has|does|did|could|cannot|not|failed|with|as|of|at|by)\b)"""
+                   r"""[^\s:,;)'"\\/|~]+){0,8}""")  # fmt: skip
+_WEB = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) $")  # what follows is an address on a server
+_PROGRAMS = re.compile(r"/(?:usr|bin|sbin|opt|lib|lib64|proc|dev|sys|etc|System|Library/Developer)/")  # nobody's own names
+_SPACE = re.compile(r"\s")
+_API = re.compile(r"/(?:v\d+|api|mcp)/")
+KINDS = frozenset(
+    "aac aiff ass avi bin bmp braw cfg conf csv cube db dll dng dylib exe exr ffconcat filter flac gguf gif gz heic html ini ipynb "
+    "jpeg jpg js json jsonl lock log m4a m4v md mkv mov mp3 mp4 mpg mts mxf nut ogg onnx opus otf part pdf pickle pkl png pt "
+    "pth py pyc r3d rs safetensors sh so sock sqlite srt svg tar tflite tif tiff tmp toml ts ttf txt vtt wav webm webp "
+    "wmv woff woff2 xml yaml yml zip".split()
+)
+UNKNOWN = "a file or folder"
+
+
+def _kind(name: str) -> str:
+    return "so" if re.search(r"\.so[.\d]*$", name) else name.rpartition(".")[2].lower() if "." in name else ""
+
+
+def _last(name: str, whole: str) -> str:
+    """The last part of a path as it may be told: a file's name, or a program's. The name of a folder is not: it can be the
+    client's."""
+    if _kind(name) in KINDS or _PROGRAMS.match(whole):
+        return name
+    try:
+        return "a folder" if Path(whole).is_dir() else name if Path(whole).is_file() else UNKNOWN
+    except (OSError, ValueError):
+        return UNKNOWN
+
+
+def _quoted(found: re.Match[str]) -> str:
+    sign, path = found[1], found[2]
+    name = re.split(r"[\\/]", path.rstrip("\\/"))[-1]
+    if _API.match(path) or not name or len(re.findall(r"[\\/]+", path.rstrip("\\/"))) < 2 and path.startswith("/"):
+        return found[0]  # "/mcp" and the like: one name at the root
+    told = _last(name, path)
+    return f"{sign}{told}{sign}" if told == name else told
+
+
+def _bare(said: str) -> str:
+    out, at = [], 0
+    while found := _BARE.search(said, at):
+        root, parts, end = found["root"], found["parts"], found.end()
+        flag = found["flag"] or ""
+        out.append(said[at : found.start()] + flag)
+        path = root + parts
+        if _WEB.search(said[max(0, found.start() - 8) : found.start()]) or _API.match(path):
+            end = next(_SPACE.finditer(said, end), None)
+            end = end.start() if end else len(said)
+            out.append(said[found.start("root") : end])
+        elif not parts and root == "/":  # a lone "/" or one name at the root
+            out.append(root)
+        else:
+            file = _FILE.match(said, end)
+            if not (_PROGRAMS.match(path) or file and _kind(file[0]) in KINDS):
+                name = _NAME.match(said, end)
+                told = _last(name[0], path + name[0]) if name else "a folder"
+                out.append(" " * bool(flag) + told)
+                end = name.end() if name else end
+        at = max(end, found.start() + 1)
+    return "".join(out) + said[at:]
 
 
 def why(error: BaseException) -> str:
@@ -24,8 +90,9 @@ def why(error: BaseException) -> str:
 
 
 def plain(said: str) -> str:
-    """``said`` with the name of each file and without the folders it is in: they name the person and the project."""
-    return _BARE.sub("", _QUOTED.sub(r"\1\2\1", _without_home(re.sub(r"\bfile:/+", "/", said))))
+    """``said`` with the name of each file and without the folders it is in: they name the person and the project. A path
+    that is itself a folder has no name to tell. An address on a server (``POST /v1/images``) stays."""
+    return _bare(_QUOTED.sub(_quoted, _without_home(re.sub(r"\bfile:/+", "/", said))))
 
 
 def _without_home(said: str) -> str:

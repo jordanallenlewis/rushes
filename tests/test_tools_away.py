@@ -574,6 +574,24 @@ def test_a_thumbnail_made_without_the_model_is_made_again_with_it(ctx_factory, m
         ("http://127.0.0.1:9/mcp/x is down", "http://127.0.0.1:9/mcp/x is down"),
         ("open D:\\Films\\a b\\c.mov failed", "open c.mov failed"),
         ("'graphics/hyperframes' and/or 'x'", "'graphics/hyperframes' and/or 'x'"),
+        # a path that is itself a folder: its last name is the client's
+        ("No such file or directory: '/srv/films/Secret Client'", "No such file or directory: a file or folder"),
+        ("cannot open /srv/films/Secret Client: gone", "cannot open a file or folder: gone"),
+        ("Secret is /srv/films/Client is full", "Secret is a file or folder is full"),
+        ("/srv/films/client/ is full", "a folder is full"),
+        ("~/Client is full", "a file or folder is full"),
+        ("C:\\Users\\ana\\Client: denied", "a file or folder: denied"),
+        ("cc -I/srv/client/include: bad", "cc -I a file or folder: bad"),
+        ("cc -I/srv/client/x.h.json, bad", "cc -Ix.h.json, bad"),
+        ("open ../client/x.mkv failed", "open x.mkv failed"),
+        ("open ../client: gone", "open a file or folder: gone"),
+        # a program and a library keep their names, and so does an address on a server
+        ("/usr/bin/ffmpeg exited 3", "ffmpeg exited 3"),
+        ("/srv/client/libGL.so.1: cannot open", "libGL.so.1: cannot open"),
+        ("see /srv/client/log.txt.", "see log.txt."),
+        ("POST /v1/images/generations: HTTP 500", "POST /v1/images/generations: HTTP 500"),
+        ("HTTP 404 for /v1/images/generations", "HTTP 404 for /v1/images/generations"),
+        ("https://h.example/a/b/c failed", "https://h.example/a/b/c failed"),
     ],
 )
 def test_only_the_folders_go(said, told):
