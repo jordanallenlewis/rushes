@@ -1,9 +1,10 @@
 """The local model is asked for one token as a run starts (``rushes.wake``), so that it is loaded when a step needs it."""
 
 import json
-import sys
 import threading
 import time
+from types import SimpleNamespace
+from urllib.error import URLError
 
 import pytest
 
@@ -14,7 +15,6 @@ from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
 from tests.fake_llm import FakeLLM, closed_port_url
 
-REAL_QUIET_S = wake.QUIET_S  # the tests wait a tenth of a second; how long a refusal takes is the system's own
 PLAN = json.dumps(
     {
         "topic": "How stations track temperature anomalies",
@@ -223,10 +223,28 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
 
 
 def test_nothing_answers_is_said_at_once(project, monkeypatch):
-    monkeypatch.setattr(wake, "QUIET_S", REAL_QUIET_S)
-    t0 = time.monotonic()
-    ctx, plan, events = project(closed_port_url())()
-    assert time.monotonic() - t0 < (10 if sys.platform == "win32" else 5)  # Windows takes 2 s to say that nobody listens
+    url = closed_port_url()
+    brief = 0.5
+    probes = []
+
+    def refuse(req, timeout):
+        probes.append((req.full_url, timeout))
+        raise URLError(ConnectionRefusedError())
+
+    # Run the wake probe and then its timer in order, so the plan sees the refusal even on a busy runner.
+    changed = threading.Condition()
+    monkeypatch.setattr(changed, "wait", lambda *_: pytest.fail("waited for a model after a refused connection"))
+    threads = SimpleNamespace(
+        Condition=lambda: changed,
+        Thread=lambda target, **kw: SimpleNamespace(start=target),
+        Timer=lambda delay, fn, args: SimpleNamespace(start=lambda: fn(*args)),
+    )
+    monkeypatch.setattr(wake, "threading", threads)
+    monkeypatch.setattr(llm._DIRECT, "open", refuse)
+    ctx, plan, events = project(url, **{"llm.detect_timeout": brief})()
+    assert set(probes) == {(f"{url}/models", brief)}
+    assert _state(url) == "down" and plan["text_tier"]["tier"] == "rules"
+    assert WAITS not in _said(events)
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 
