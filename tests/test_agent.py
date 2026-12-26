@@ -863,10 +863,11 @@ def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, a
         exe,
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    limit = 8 if os.name == "nt" else 1.5  # both Pythons must have begun by then: on a busy Windows that takes seconds
     t0 = time.monotonic()
-    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=1.5))
-    assert time.monotonic() - t0 < 15
-    assert not res.ok and "did not finish within 1.5 s" in res.error
+    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=limit))
+    assert time.monotonic() - t0 < limit + 13.5
+    assert not res.ok and f"did not finish within {limit} s" in res.error
     gpid = int((tmp_path / "gc.pid").read_text())
     assert _gone(gpid), "the agent's grandchild survived"
     assert procs.live() == []
