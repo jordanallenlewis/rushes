@@ -12,6 +12,8 @@ Where the skills come from: the copy packaged in the wheel (``rushes/data/skills
 Invariants:
 - An existing folder at the destination is never overwritten without ``force``; any clash stops the whole install
   before anything is copied (exit 2), and the clashes are listed.
+- A skill is there whole or not at all: it is copied beside its place and then renamed (``rushes.folders``). An install that
+  is cut short leaves an older skill as it was. Test: tests/test_skills_install.py::test_an_interrupted_copy_leaves_no_half_skill.
 - ``dry_run`` copies nothing and reports the same plan.
 """
 
@@ -20,11 +22,13 @@ from __future__ import annotations
 import re
 import shutil
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import yaml
 
 from .contract import RushesError
+from .folders import make_folder
 
 # Default skills folder per agent (user level); --dest overrides it.
 AGENT_DIRS: dict[str, str] = {
@@ -98,6 +102,22 @@ def destination(agent: str = "claude", dest: str | None = None) -> Path:
     return Path(AGENT_DIRS[agent]).expanduser()
 
 
+def _copy(skill: Skill, extra: list[str], target: Path, to: Path) -> None:
+    """The whole skill into the empty folder ``to``, which then takes the place of ``target``. ``SKILL.md`` comes last: a
+    copy that is cut short has none, so no agent takes it for a skill."""
+    head = skill.path / "SKILL.md"
+
+    def later(folder: str, _names: list[str]) -> set[str]:
+        return {"__pycache__", head.name} if Path(folder) == skill.path else {"__pycache__"}
+
+    shutil.copytree(skill.path, to, dirs_exist_ok=True, ignore=later)
+    for f in extra:
+        shutil.copy2(skill.licence_dir / f, to / f)  # type: ignore[operator]
+    shutil.copy2(head, to / head.name)
+    if target.is_file() and not target.is_symlink():
+        target.unlink()  # a link is moved aside with what was there, never followed
+
+
 def install(
     names: list[str],
     *,
@@ -126,13 +146,7 @@ def install(
         rows.append({"name": s.name, "to": str(target), "replaced": str(target) in clashes, "licence": extra})
         if dry_run:
             continue
-        if target.is_symlink() or target.is_file():
-            target.unlink()  # a link is replaced, never followed
-        elif target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(s.path, target, ignore=shutil.ignore_patterns("__pycache__"))
-        for f in extra:
-            shutil.copy2(s.licence_dir / f, target / f)  # type: ignore[operator]
+        make_folder(target, lambda there: not force and there.exists(), partial(_copy, s, extra, target))
     offered = [s.name for s in editing_skills(available) if s.vendored_from] if not names else []
     return {"dest": str(to), "dry_run": dry_run, "installed": rows, "offered": offered}
 

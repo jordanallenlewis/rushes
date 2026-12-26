@@ -3,15 +3,21 @@ with their LICENSE, never an overwrite without --force."""
 
 from __future__ import annotations
 
+import itertools
 import json
+import multiprocessing
+import os
+import shutil
 from pathlib import Path
 
 import pytest
 
+from rushes import folders
 from rushes import skills_install as si
 from rushes.cli import main
 from rushes.contract import RushesError
 
+from .in_use import in_use
 from .programs import set_home
 
 BUNDLED = Path(__file__).resolve().parents[1] / "skills"
@@ -138,3 +144,110 @@ def test_cli_list_and_install(tmp_path, capsys):
     capsys.readouterr()
     assert main(["skills", "install", "rushes", "--dest", str(dest), "--json"]) == 2  # a clash
     assert json.loads(capsys.readouterr().out)["error"]["kind"] == "bad_input"
+
+
+# ---------------------------------------------------------------------------------------- an install that is interrupted
+def _big(root: Path) -> Path:
+    for i in range(6):
+        (root / "ours" / f"guide-{i}.md").write_text(f"new {i}")
+    return root / "ours"
+
+
+def _files(d: Path) -> dict[str, str]:
+    return {f.name: f.read_text() for f in d.rglob("*") if f.is_file()}
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), OSError(28, "No space left on device")])
+@pytest.mark.parametrize("old", [False, True])
+def test_an_interrupted_copy_leaves_no_half_skill(root, tmp_path, monkeypatch, error, old):
+    """The copy went straight into its place: what was there of it looked like an installed skill (#955)."""
+    _big(root)
+    d = tmp_path / "d"
+    if old:
+        (d / "ours").mkdir(parents=True)
+        (d / "ours" / "SKILL.md").write_text("the older one")
+    real, copied = shutil.copy2, []
+
+    def cut_short(src, dst, **k):  # noqa: ANN001, ANN202
+        if len(copied) == 3:
+            raise error
+        copied.append(src)
+        return real(src, dst, **k)
+
+    with monkeypatch.context() as mp, pytest.raises((KeyboardInterrupt, OSError)):
+        mp.setattr(shutil, "copy2", cut_short)
+        mp.setattr(shutil, "copytree", _copytree_with(cut_short))
+        si.install(["ours"], dest=str(d), root=root, force=old)
+    assert len(copied) == 3
+    if old:
+        assert _files(d / "ours") == {"SKILL.md": "the older one"}
+    else:
+        assert not (d / "ours").exists()
+    assert not list(d.glob("*/SKILL.md")) or old
+    assert not [f for f in d.iterdir() if f.is_dir() and f.name != "ours"], "nothing of the copy stays"
+    si.install(["ours"], dest=str(d), root=root, force=old)
+    assert _files(d / "ours") == _files(root / "ours")
+
+
+def _copytree_with(copy):  # noqa: ANN001, ANN202
+    """`shutil.copytree` copies with the ``copy2`` it was defined with, so the test hands it another one."""
+    real = shutil.copytree
+    return lambda src, dst, **k: real(src, dst, copy_function=copy, **k)
+
+
+def _install_and_die(root: Path, dest: Path) -> None:
+    """The computer goes off, or somebody ends the program, after three files."""
+    copied = []
+
+    def copy(src, dst, **_k):  # noqa: ANN001, ANN202
+        if len(copied) == 3:
+            os._exit(9)
+        copied.append(shutil.copyfile(src, dst))
+
+    shutil.copytree = _copytree_with(copy)
+    si.install(["ours"], dest=str(dest), root=root)
+
+
+def test_an_install_whose_program_was_killed_leaves_no_skill_and_the_next_one_works(root, tmp_path):
+    _big(root)
+    d = tmp_path / "d"
+    p = multiprocessing.get_context("spawn").Process(target=_install_and_die, args=(root, d))
+    p.start()
+    p.join()
+    assert p.exitcode == 9
+    left = [f for f in d.iterdir() if f.is_dir()]
+    assert len(left) == 1 and left[0].name != "ours"
+    assert not (left[0] / "SKILL.md").exists(), "an agent would take the half copy for a skill"
+    si.install(["ours"], dest=str(d), root=root)  # no --force: nothing is there
+    assert _files(d / "ours") == _files(root / "ours")
+    assert [f.name for f in d.iterdir() if f.is_dir()] == ["ours"]
+
+
+def test_a_skill_in_use_stays_whole_and_the_reason_is_said(root, tmp_path, monkeypatch):
+    d = tmp_path / "d"
+    si.install(["ours"], dest=str(d), root=root)
+    _big(root)
+    with in_use(d / "ours" / "SKILL.md"):  # a moment, as a virus scanner does
+        si.install(["ours"], dest=str(d), root=root, force=True)
+    assert _files(d / "ours") == _files(root / "ours")
+    before = _files(d / "ours")
+    (root / "ours" / "guide-0.md").write_text("newer")
+    monkeypatch.setattr(folders, "_clock", itertools.count(0, 10).__next__)  # the wait is over at the third look
+    with in_use(d / "ours" / "guide-1.md", stays=True), pytest.raises(folders.FolderInUse, match="close the programs"):
+        si.install(["ours"], dest=str(d), root=root, force=True)
+    assert _files(d / "ours") == before
+
+
+@pytest.mark.parametrize("dangling", [False, True])
+def test_a_link_and_a_file_in_its_place_are_replaced_never_followed(root, tmp_path, dangling):
+    d, mine = tmp_path / "d", tmp_path / "mine"
+    d.mkdir()
+    if not dangling:
+        mine.mkdir()
+        (mine / "keep.txt").write_text("keep")
+    (d / "ours").symlink_to(mine, target_is_directory=True)
+    (d / "theirs-a").write_text("a file")
+    si.install(["ours", "theirs-a"], dest=str(d), root=root, force=True)
+    assert not (d / "ours").is_symlink() and (d / "ours" / "SKILL.md").is_file() and (d / "theirs-a" / "SKILL.md").is_file()
+    assert dangling or _files(mine) == {"keep.txt": "keep"}
+    assert sorted(f.name for f in d.iterdir() if not f.name.endswith(".lock")) == ["ours", "theirs-a"]
