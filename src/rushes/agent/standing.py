@@ -28,6 +28,7 @@ JOBS = {
     "rushes_storyboard_make": ("storyboard",),
     "rushes_storyboard_edit": ("storyboard",),
     "rushes_storyboard_page": ("storyboard",),
+    "rushes_footage": ("storyboard",),
     "rushes_say": ("notes",),
 }
 

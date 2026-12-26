@@ -126,6 +126,23 @@ def test_after_a_look_was_read_the_unsure_rows_go_to_the_person(ways):
         _can_be_called(steps)
 
 
+def test_footage_leads_from_its_words_to_the_picture_on_the_part(ways):
+    own, key = {"take": "harbour"}, "0123456789abcdef"
+    after = lambda args, d: ways().after("rushes_footage", {**own, **args}, envelope("footage", True, d))  # noqa: E731
+    words = after({"action": "words", "part": "2"}, {"words": "old boat"})
+    assert words[0]["args"] == {**own, "action": "find", "part": "2", "words": "old boat"}
+    found = after(words[0]["args"], {"results": [{"id": key}]})
+    assert found[0]["args"] == {**own, "action": "use", "part": "2", "id": key} and "fill" not in found[0]
+    loose = after({"action": "find", "words": "boat"}, {"results": [{"id": key}]})
+    assert loose[0]["fill"] == ["part"]
+    none = after({"action": "words", "part": "2"}, {"words": ""}) + after({"action": "find", "part": "2"}, {"results": []})
+    assert [s["fill"] for s in none] == [["words"], ["words"]]
+    used = after(found[0]["args"], {"file": "x.mkv"})
+    assert used[0]["tool"] == "rushes_look" and used[0]["args"]["part"] == "2"
+    for steps in (words, found, loose, none, used):
+        _can_be_called(steps)
+
+
 def test_every_tool_named_for_a_command_is_there():
     from rushes.cli import build_parser
 
@@ -154,6 +171,8 @@ KINDS = ("usage", "bad_input", "profile_invalid", "missing_tool", "stage_failed"
 ARGS = {
     "rushes_project": [{"take": "harbour", "action": a} for a in ("show", "new", "example", "add", "rename", "delete", "trash", "restore", "hide", "unhide")],
     "rushes_storyboard_edit": [{"take": "harbour", "changes": [{"do": "title", "text": "x"}]}],
+    "rushes_footage": [{"take": "harbour", "action": "find", "words": "old boat"}, {"take": "harbour", "action": "words", "part": "2"},
+                       {"take": "harbour", "action": "use", "part": "2", "id": "0123456789abcdef"}, {"take": "harbour", "action": "list"}],
     "rushes_signoff": [{"take": "harbour", "action": a} for a in ("cut", "look", "package", "status")],
     "rushes_edits": [{"take": "harbour", "action": a} for a in ("list", "undo", "back")],
     "rushes_versions": [{"take": "harbour", "action": "list"}, {"take": "harbour", "action": "compare", "versions": [1, 2]}],

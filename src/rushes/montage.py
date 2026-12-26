@@ -31,18 +31,18 @@ Invariants:
 - Touching tiles show different files. Test: tests/test_montage.py::test_touching_tiles_show_different_files
 - The final hold never changes. Test: tests/test_montage.py::test_the_clip_ends_on_a_still_hold_of_the_mark
 - No tile over a protected box. Test: tests/test_montage.py::test_no_tile_touches_the_protected_read
+- The credits of the outputs it is built from go along. Test: tests/test_credit_everywhere.py::test_every_way_out_names_whom_it_owes
 - Only supplied files, each listed. Test: tests/test_montage.py::test_a_file_from_outside_the_supplied_folder_is_refused
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import random
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -53,6 +53,7 @@ from PIL import Image
 from . import made_facts
 from .contract import RushesError
 from .ffpipe import Pipe
+from .footage import owed
 from .util import put_in_place, restore_replaced
 
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -670,6 +671,14 @@ def _decoded_frame(clip: Path, k: int) -> bytes:
     return subprocess.run(cmd, capture_output=True, check=False).stdout
 
 
+def sources_shown(files: Iterable[str | Path]) -> owed.Shown:
+    """The pictures of others in the files of the wall: a found file itself, or what an output of a run shows."""
+    out: owed.Shown = {}
+    for f in map(Path, files):
+        owed.join(out, owed.of_file(f))
+    return out
+
+
 def render(plan: Plan, out: Path) -> dict:
     """Encode the montage into ``out`` (.mp4, H.264 BT.709, a silent stereo track like any bumper) and write the
     manifest beside it (``out`` with ``.json``): the plan, every source file with its hash, and the gate results.
@@ -680,9 +689,11 @@ def render(plan: Plan, out: Path) -> dict:
     those frames is a copy of it."""
     n, h, fps = plan.frames, plan.hold_start, plan.fps
     out = Path(out)
+    tmp = owed.new_name(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    shown = sources_shown(dict.fromkeys(t.source for s in plan.steps for t in s.tiles))
+    owed.refuse_unknown(shown)
     restore_replaced(out.parent, below=False)
-    tmp = out.with_name(out.stem + ".part" + out.suffix)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
         head = Path(d) / "head.mp4"
         _encode(plan, (_yuv420(im) for im in frames(plan)), h + 1, head)
@@ -695,18 +706,22 @@ def render(plan: Plan, out: Path) -> dict:
             yield _yuv420(im) if k <= h else rebuilt
 
     made = made_facts.of_files(sorted({Path(t.source) for s in plan.steps for t in s.tiles}))
-    _encode(plan, pictures(), n, tmp, made_facts.mark(made))  # known again without its manifest
-    put_in_place(tmp, out)
-    result = gates(plan, hold_hashes(out, plan.hold_start))
-    manifest = out.with_suffix(".json")
-    data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
-    data["generated"] = made.record(out)
-    manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    try:
+        _encode(plan, pictures(), n, tmp, made_facts.mark(made))  # known again without its manifest
+        result = gates(plan, hold_hashes(tmp, plan.hold_start))
+        data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
+        data["generated"] = made.record(tmp)
+        data |= {"sources_shown": shown} if shown else {}  # a video that opens with this clip reads them here
+        with owed.goes_along(out, shown, data) as said:
+            put_in_place(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
     return {
         "path": str(out),
-        "manifest": str(manifest),
+        "manifest": str(out.with_suffix(".json")),
         "frames": n,
         "seconds": round(n / fps, 6),
         "steps": [len(s.tiles) for s in plan.steps],
         "gates": {k: v for k, v in result.items() if k != "info"},
+        **({"credits_file": str(owed.beside(out))} if said else {}),
     }

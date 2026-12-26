@@ -113,9 +113,8 @@ class Run:
             self.ctx.profile.values["render.watermark_image" if still else "render.outro"] = str(f)
             self.ctx.profile.values["render.watermark"] = still
         facts = R._generated(self.ctx, {"pieces": self.pieces})
-        write_artifact(
-            self.ctx.o("master.json"), "master", {"file": str(master), "runtime": 5.0, "generated": facts.record(master)}
-        )
+        made = {"file": str(master), "runtime": 5.0, "generated": facts.record(master), "shown": {}}
+        write_artifact(self.ctx.o("master.json"), "master", made)
 
     def shorts(self) -> None:
         short = self.ctx.o("short_1.mp4")
@@ -130,6 +129,7 @@ class Run:
             "text": "Short.",
             "cut_hash": short_cut(self.ctx.work, ["Short."]),
             "generated": facts.record(short),
+            "shown": {},  # it shows nothing of others
         }
         write_artifact(self.ctx.o("shorts.json"), "shorts", [row])
 
@@ -157,7 +157,7 @@ class Run:
 def sent(monkeypatch, capsys):
     """Every way a finished video leaves Rushes: ``sent(run)`` gives what each says, ``sent(run, "publish")`` one."""
     bodies: list[dict] = []
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_: None)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_, **__: None)
 
     def upload(meta, privacy=None, confirm_public=False):
         from rushes.publish.youtube import build_body

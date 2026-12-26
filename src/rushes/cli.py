@@ -517,7 +517,8 @@ def cmd_montage(args: argparse.Namespace) -> int:
             else "see the manifest's gates.info",
         )
     steps = " -> ".join(str(n) for n in data["steps"])
-    _out(args, data, f"MONTAGE: {out} ({data['frames']} frames, tiles {steps}); use it with: --set {data['key']}={out}")
+    more = f"; {CREDITS_GO_ALONG.format(data['credits_file'])}" if data.get("credits_file") else ""
+    _out(args, data, f"MONTAGE: {out} ({data['frames']} frames, tiles {steps}); use it with: --set {data['key']}={out}{more}")
     return 0
 
 
@@ -1998,7 +1999,8 @@ def cmd_showcase(args: argparse.Namespace) -> int:
 
     requested = [part.strip() for part in (args.layers or "").split(",") if part.strip()] or None
     data = build_showcase(Path(args.run), length=args.length, requested=requested, out=Path(args.out) if args.out else None)
-    _out(args, data, f"showcase: {data['file']} ({len(data['layers'])} layers)")
+    more = f"; {CREDITS_GO_ALONG.format(data['credits_file'])}" if data.get("credits_file") else ""
+    _out(args, data, f"showcase: {data['file']} ({len(data['layers'])} layers){more}")
     return 0
 
 
@@ -2135,10 +2137,14 @@ def _run_again(args: argparse.Namespace) -> str:
     return typed(words)
 
 
+CREDITS_GO_ALONG = "it shows pictures whose terms ask for credit: publish it with the text of {}"
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
     from . import generated_media, shorts_choice  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
+    from .footage import owed  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
     from .publish.in_step import waits  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
@@ -2150,7 +2156,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
     meta_p = outdir / "out" / "meta.json"
     # gate_failed unless qa passed after the latest render (DESIGN 10.15); a Short brings its own words
     ctx = None if args.short else _ctx(take, outdir, prof)
-    check_publishable(outdir, ctx, _run_again(args))
+    check_publishable(outdir, ctx, _run_again(args), short=bool(args.short))
     waiting = waits(ctx, _run_again(args)) if ctx else None  # said, and no reason to refuse
     if not meta_p.exists():
         raise RushesError(
@@ -2178,14 +2184,25 @@ def cmd_publish(args: argparse.Namespace) -> int:
                 "Rushes could not check that this Short matches the current cut.",
                 fix="Run the edit again before uploading.",
             )
+        if Path(s["file"]).stem != f"short_{args.short}":  # its own entry went when a build was stopped, others moved up
+            fix = f"{_run_again(args)} --from shorts"
+            raise RushesError("gate_failed", f"nobody knows what Short {args.short} shows", fix=fix)
+        shown = owed.of_short(outdir, s, prof.get)
+        text = s["description"] if s.get("credits") else owed.short_text(s, shown)
+        owed.check(text, shown, f"{_run_again(args)} --from shorts")
         meta = dict(
             meta,
             video=s["file"],
             thumbnail=None,
             captions=None,
             chapters=[],
-            snippet=dict(meta["snippet"], title=s["title"][:100], description=s["text"][:4900]),
+            snippet=dict(meta["snippet"], title=s["title"][:100], description=text),
         )
+    else:
+        # the text may have been edited by hand since: no video goes out without the credit its footage asks for
+        text = str((meta.get("snippet") or {}).get("description") or "")
+        fix = f"put them back, or: rushes run {args.take} --profile {prof.name} --from package"
+        owed.check(text, owed.of_video(outdir, prof.get), fix)
     choice = generated_media.chosen(meta, generated_media.told(prof))
     meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
     generated = meta["generated"]
@@ -2308,6 +2325,13 @@ def cmd_project(args: argparse.Namespace) -> int:
             )
         d = projects.rename(folder, profiles[0], None if args.clear else args.name)
         _out(args, d, f"{d['profile']}: {d['name']} ({d['source']})")
+        return 0
+    if args.action == "private":
+        if len(profiles) > 1:
+            raise RushesError("usage", "private takes at most one -p <profile>", fix="rushes project private <take>")
+        d = projects.set_private(folder, profiles[0] if profiles else None, not args.clear)
+        now = "private: no footage is searched for it, in any style" if d["private"] else "not private any more"
+        _out(args, d, f"{d['take']} is {now}")
         return 0
     if args.action == "restore":
         if not args.id:
@@ -2523,6 +2547,52 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_footage(args: argparse.Namespace) -> int:
+    from .footage import find  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    if args.action == "list":
+        rows = find.listing(take)
+        lines = [f"{r['file']}  {(r['source'] or {}).get('page') or 'where it is from is not known'}" for r in rows]
+        _out(args, {"files": rows}, "\n".join(lines) or "nothing was found for this take yet")
+        return 0
+    prof = _load(args)
+    run = _outdir(take, prof.name, args.out)
+    if args.action == "words" or (args.action == "find" and not args.words):
+        if args.part is None:
+            raise RushesError("usage", "say which part", fix=f"rushes footage {args.action} {args.take} --part 3")
+        about = find.words_for(take, run, prof, args.part)
+        if args.action == "words":
+            _out(args, about, about["words"] or "no words in this part to search with")
+            return 0
+        args.words = about["words"]
+    if args.action == "find":
+        d = find.find(take, run, prof, args.words, args.kind)
+        lines = [f"asked {', '.join(d['asked'])} for “{d['words']}”"]
+        for r in d["results"]:
+            size = f"{r['width']}x{r['height']}" if r["width"] else ""
+            facts = [f"{r['seconds']:.0f} s" if r["seconds"] else "", size, r["maker"], r["terms"]["label"], r["library"]]
+            lines += [f"{r['id']}  {r['title']}", f"    {', '.join(f for f in facts if f)}  {r['page']}"]
+        lines += [f"left out {n}: {why}" for why, n in d["left_out"].items()] + d["problems"]
+        _out(args, d, "\n".join(lines), warnings=d["problems"])
+        return 0
+    if args.action == "preview":
+        if not args.id:
+            raise RushesError("usage", "Choose a search result with --id.")
+        row = find.kept(take, args.id)
+        picture = find.look(take, run, args.id, "picture")
+        _out(args, {"picture": picture, "page": row["page"]}, f"{take / picture}\n{row['page']}")
+        return 0
+    if args.id is None or args.part is None:
+        raise RushesError("usage", "use needs --id and --part", fix=f"rushes footage use {args.take} --part 3 --id <from find>")
+    d = find.use(take, run, prof, args.id, args.part, start=args.start, seconds=args.seconds, word=args.word or "")
+    at = f" from {d['from']:g} s" if d["kind"] == "clip" else ""
+    _out(args, d, "\n".join([f"{d['file']}{at}", *d["change"]["changed"], *filter(None, [d["source"]["credit"]])]))
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     from . import nle  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -2541,6 +2611,8 @@ def cmd_export(args: argparse.Namespace) -> int:
     if info["withheld"]:
         names = ", ".join(Path(m).name for m in info["withheld"])
         warn += f"; left out because the location and device data in it could not be removed (relink the original): {names}"
+    if info["credits"]:
+        warn += f"; {CREDITS_GO_ALONG.format('credits.txt in it')}"
     _out(args, info, f"{args.format}: {dst} ({info['frames']} frames at {info['fps']:g} fps; tracks {tracks}){warn}")
     return 0
 
@@ -3610,7 +3682,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run", help="finished run folder (contains state.json, work/ and a passing out/qa.json)")
     p.add_argument("--length", type=_showcase_length, default=75, metavar="SECONDS", help="target length, 60-90 (default 75)")
     p.add_argument("--layers", help="comma-separated layer ids (default: every enabled layer)")
-    p.add_argument("--out", help="output video (default <run>/out/showcase.mp4)")
+    p.add_argument("--out", help="the .mp4 to write (default <run>/out/showcase.mp4)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_showcase)
 
@@ -3821,7 +3893,7 @@ def build_parser() -> argparse.ArgumentParser:
         "project",
         help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's "
         "card; new and example make a take folder, add copies recordings into it, overview lists a folder of takes, show "
-        "says where a project stands and why it stopped",
+        "says where a project stands and why it stopped; private: Rushes asks nobody on the internet for footage for it",
     )
     p.add_argument(
         "action",
@@ -3839,6 +3911,7 @@ def build_parser() -> argparse.ArgumentParser:
             "hide",
             "unhide",
             "hidden",
+            "private",
         ],
     )
     p.add_argument("take", help="the take folder (trash, overview: a folder of takes)")
@@ -3850,7 +3923,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
     p.add_argument("--name", help="rename: the new name (wins over the video's title)")
-    p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")
+    p.add_argument("--clear", action="store_true", help="rename: drop the manual name; private: take the mark off")
     p.add_argument("--all", action="store_true", help="delete: every project of the take")
     p.add_argument("--dry-run", action="store_true", help="delete: only report what would go and the space it frees")
     p.add_argument("--permanent", action="store_true", help="delete: remove now, no trash and no undo")
@@ -3979,6 +4052,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="make: stream each step and each better storyboard as JSON lines: - (stdout, envelope last), fd:N or a file path",
     )
     p.set_defaults(fn=cmd_storyboard)
+
+    p = sub.add_parser(
+        "footage",
+        help="free footage for a part of the storyboard, from public libraries (words: what to search with, asks nobody; find: "
+        "ask the libraries, only the words are sent; preview: save a small picture and show its link; use: bring one in "
+        "with its source and show it on the part; list: what was found for this take and where it is from)",
+    )
+    p.add_argument("action", choices=["words", "find", "preview", "use", "list"])
+    p.add_argument("take", help="folder with the recordings")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--part", help="the part of the storyboard: its number or id")
+    p.add_argument("--words", help="find: search with these words (default: from what is said in the part)")
+    p.add_argument("--kind", choices=["video", "photo"], default="video", help="find: videos (default) or photos")
+    p.add_argument("--id", help="preview or use: the id of a result of find")
+    p.add_argument("--start", type=float, help="use: the second of the clip to start at (default: the best stretch)")
+    p.add_argument("--seconds", type=float, help="use: how long it shows (default: to the end of the part)")
+    p.add_argument("--word", help="use: the word of the part it starts on (default: the start of the part)")
+    p.set_defaults(fn=cmd_footage)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")

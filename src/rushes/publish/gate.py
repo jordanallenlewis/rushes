@@ -8,14 +8,15 @@ from ..contract import RushesError
 from ..util import jload
 
 
-def check_publishable(outdir: Path, video=None, command: str = "") -> None:
+def check_publishable(outdir: Path, video=None, command: str = "", short: bool = False) -> None:
     """Raise ``gate_failed`` unless out/qa.json passed AND state.json shows render then qa both done, qa after render.
 
     A missing qa.json is ``usage`` (the run never got that far). Render deletes qa.json when it starts and writes a
     failing one when a render gate fails, so an older passing verdict can never stand for a newer master.
 
     ``video``: the run (`pipeline.Ctx`) whose finished video goes up with its title, description, chapters, captions and thumbnails. They must be
-    made from the edit the video was made from (``in_step.outdated``); ``command`` is the `rushes run` of this project."""
+    made from the edit the video was made from (``in_step.outdated``); ``command`` is the `rushes run` of this project.
+    ``short``: a Short is to go, so the Shorts have to be finished as well."""
     qa_p = Path(outdir) / "out" / "qa.json"
     if not qa_p.exists():
         raise RushesError(
@@ -49,6 +50,8 @@ def check_publishable(outdir: Path, video=None, command: str = "") -> None:
         why = f"render is {r['status'] or 'not run'} and qa is {q['status'] or 'not run'} (both must be done)"
     elif str(q["at"] or "") < str(r["at"] or ""):
         why = "qa ran before the latest render: the master on disk was never gated"
+    elif short and (s := stages.get("shorts", {}).get("status", "not run")) not in ("done", "skipped"):
+        why = f"the Shorts were not finished (the step shorts is {s}), so what they show and whom they credit is not sure"
     if not why and video is not None:
         from .in_step import outdated  # noqa: PLC0415
 
@@ -66,5 +69,5 @@ def check_publishable(outdir: Path, video=None, command: str = "") -> None:
             f"publish refused: {why} (out/qa.json, state.json)",
             stage="qa",
             file="out/qa.json",
-            fix="re-run `rushes run` until render and qa pass, then publish",
+            fix="re-run `rushes run` until render and qa pass" + (" and the Shorts are done" if short else "") + ", then publish",
         )

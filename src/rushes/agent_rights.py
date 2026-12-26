@@ -67,14 +67,10 @@ def _doc(run: Path) -> dict[str, Any]:
 
 
 def _save(run: Path, doc: dict[str, Any]) -> None:
-    from .projects import PROJECT_FILE, PROJECT_SCHEMA  # noqa: PLC0415
-    from .util import jsave  # noqa: PLC0415
+    from .projects import save  # noqa: PLC0415
 
-    path = Path(run) / PROJECT_FILE
-    if path.is_symlink():
-        raise RushesError("usage", f"{path} is a link", fix="remove it by hand")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    jsave(path, {**doc, "schema": PROJECT_SCHEMA})
+    Path(run).mkdir(parents=True, exist_ok=True)
+    save(run, doc)
 
 
 def started_by_agent(run: Path, take: Path | None = None, prof: str | None = None) -> bool:
@@ -304,8 +300,8 @@ def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict
         return turn.get(field) or {}
     stages = _stages(run)
     made = stages.get("render" if kind == "main" else "shorts") or {}
-    if made.get("status") != "done" or _made_after(stages, str(made.get("at") or "")):
-        return {}
+    if made.get("status") != "done" or not made.get("key") or _made_after(stages, str(made.get("at") or "")):
+        return {}  # without a key it is a version somebody went back to, and what the other steps say is about another video
     made_of = steps(run, take)
     if kind == "main":
         made_of.pop("vertical cuts", None)

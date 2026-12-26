@@ -80,7 +80,7 @@
 {#snippet chooser()}
   <ul class="choose" aria-label="Your pictures">
     {#each files.filter((f) => typeof choosing !== 'number' || f.file !== rows[choosing]?.seen.file) as f (f.file)}
-      <li><button onclick={() => choose(f)}>{@render thumb(f.file, f.kind)}<span class="text"><b>{fileName(f.file)}</b><small>{f.kind === 'still' ? 'Photo' : seconds(f.seconds)}{f.of === 'the style' ? ', from your style' : ''}</small></span></button></li>
+      <li><button onclick={() => choose(f)}>{@render thumb(f.file, f.kind)}<span class="text"><b>{fileName(f.file)}</b><small>{f.kind === 'still' ? 'Photo' : seconds(f.seconds)}{f.of === 'the style' ? ', from your style' : f.of === 'found footage' ? ', found footage' : ''}</small></span></button></li>
     {/each}
   </ul>
 {/snippet}

@@ -215,6 +215,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `broll_seams` | Only with matched seams: each lasts 6 to 30 frames and leaves its shot a fully visible middle. |
 | `card_broll_text` | Only when text was read in a B-roll clip: no floating card covers it. |
 | `credit_shown` | Only with credited footage: the credit line shows whenever that footage does. |
+| `picture_sources` | Only with footage of a public library: each shown picture still has the source that came with it, so its terms are known. |
 | `phrase_cards` | Only with `graphics.phrase_cards`: at most five words and one accent word, inside the title-safe area, clear of the face and the caption band. |
 | `end_screen_clear` | Only with `graphics.end_screen`: 5 to 20 s long, with the areas for the YouTube elements free of text and of the speaker's face. |
 | `final_picture_settled` | Only when a graphic reaches the end: the video does not end in the middle of its animation. |

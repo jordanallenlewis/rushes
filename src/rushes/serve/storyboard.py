@@ -35,6 +35,7 @@ from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import digest, rev_of
+from ..footage import sources
 from ..scenes.numbers import T
 from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
 from ..storyboard import pages as named
@@ -51,6 +52,8 @@ LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
 SAY_MOST = 200
 SHOT = ("address", "day", "title", "look", "kind", "width", "height", "area", "line", "from", "sharp")
+FOUND_PIECES = 60  # half an hour of a found film
+FOUND = "found footage"
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -142,7 +145,8 @@ class Boards:
     def files(self, take: Path, prof: str) -> dict[str, dict]:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
-        found = read.material(take)
+        brought = sources.files(take)
+        found = [*read.material(take), *brought]
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
@@ -164,6 +168,14 @@ class Boards:
                 out[name]["source_fps"] = row["fps"]
             if (run := in_time.kept_counter(folder)) is not None:
                 out[name] |= {"looked": True, **({"run": run} if run else {})}
+            if path := next((p for p in brought if p.name == name), None):
+                out[name]["found"] = True  # footage of a public library (rushes.footage)
+                if doc := sources.read(path):
+                    terms = doc["licence"]
+                    out[name]["source"] = {
+                        "maker": sources.name(doc), "terms": terms["label"], "url": terms["url"], "page": doc["page"],
+                        "credit": terms["credit"],
+                    }  # fmt: skip
         return out
 
     def recall(self, take: Path, run: Path, prof: Any) -> None:
@@ -214,11 +226,15 @@ class Boards:
 
     @staticmethod
     def _there(take: Path, run: Path, prof: Any) -> dict[str, tuple[Path, str]]:
-        """Name -> (path, whose) of every file that can be laid over a part: the take's own and the style's folder."""
+        """Name -> (path, whose) of every file that can be laid over a part: the take's own, what was found for it with a
+        source, and the style's folder."""
         from ..pipeline import Ctx  # noqa: PLC0415
         from ..stages.ingest import library_videos  # noqa: PLC0415
 
         out = {p.name: (p, "this take") for p in read.material(take) if p.suffix.lower() not in read.AUDIO_EXT}
+        for p in sources.files(take):
+            if sources.read(p) is not None:
+                out.setdefault(p.name, (p, FOUND))
         if prof is not None:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             for p in library_videos(ctx)[:LIBRARY_MOST]:
@@ -226,8 +242,9 @@ class Boards:
         return {n: (take / pages.FOLDER / n, "a page") for n in pages.shots(take)} | out
 
     def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
-        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``, and as ``fit``
-        what decides which part of a clip shows and whether the speaker stays over it, if anything (``in_time.ways``)."""
+        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``, ``shows`` for
+        footage of a public library, whose source says it, and as ``fit`` what decides which part of a clip shows and whether
+        the speaker stays over it, if anything (``in_time.ways``)."""
         there = self._there(take, run, prof)
         out = [
             {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
@@ -239,9 +256,11 @@ class Boards:
             if name in known:
                 continue
             still = path.suffix.lower() in read.STILL_EXT
-            seconds = 0.0 if still else self._seconds(path)
+            doc = sources.read(path) if whose == FOUND else None
+            seconds = 0.0 if still else sources.seconds(path, doc) if doc else self._seconds(path)
             if seconds is not None:
-                out.append({"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose})
+                row = {"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose}
+                out.append(row | ({"shows": doc["title"]} if doc else {}))
         for row in out:
             known = files.get(row["file"]) or {}
             row |= in_time.ways(row["file"], prof, known.get("run")) | ({"looked": True} if known.get("looked") else {})
@@ -264,10 +283,13 @@ class Boards:
     ) -> None:
         """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background, and the
         years in them read (``in_time.counter``).
-        ``plays``: file -> the half minutes of it that are shown; without it the first."""
+        ``plays``: file -> the half minutes of it that are shown; without it the first. Any second of a found clip can be
+        shown, so it gets a light copy of each half minute."""
+        found = {p.name for p in sources.files(take)}
         missing: dict[str, set[int]] = {}
         for n in wanted:
-            need, light = (plays or {}).get(n) or {0}, files.get(n, {}).get("light")
+            need = set(range(FOUND_PIECES)) if n in found else (plays or {}).get(n) or {0}
+            light = files.get(n, {}).get("light")
             if n not in files:
                 missing[n] = need
             elif light and (lacks := {k for k in need if k < len(light) and not light[k]}):
@@ -323,7 +345,7 @@ class Boards:
                     for k in sorted(k for k in wanted if 0 <= k < len(pieces)):
                         read.light_copy(row, pieces[k], 2)
                     in_time.counter(p, Path(row["dir"]), float(row["duration"]))  # does it run through years?
-                if p.parent != take and row["kind"] in ("video", "still"):
+                if p.parent not in (take, sources.folder(take)) and row["kind"] in ("video", "still"):
                     self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
@@ -814,7 +836,11 @@ def still(take: Path, key: str, at: float) -> bytes:
     guard.confine(take, rel)
     crop = ""
     if original:
-        src = None if row.get("page") else next((p for p in read.material(take) if p.name == row["name"]), None)
+        src = (
+            None
+            if row.get("page")
+            else next((p for p in [*read.material(take), *sources.files(take)] if p.name == row["name"]), None)
+        )
         if src is None and row["kind"] == "still":
             src = pages.file_of(take, row["name"])
             if src is None or not (shot := pages.shot_of(src)):

@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import made_facts
 from .contract import RushesError
 from .fonts import INTER_DIR
+from .footage import owed
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
-from .util import fhash, jload, jsave, put_in_place, restore_replaced
+from .util import fhash, jload, put_in_place, restore_replaced
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -609,6 +611,7 @@ def build_showcase(
                     f"refusing showcase --out inside a run's out/ folder: {target}",
                     fix="write the showcase outside every run folder, or omit --out for the safe showcase.mp4 default",
                 )
+    new = owed.new_name(target)
     windows = pick_windows(run, layers, length)
     clips_dir = run / "work" / "showcase"
     clips_dir.mkdir(parents=True, exist_ok=True)
@@ -639,12 +642,24 @@ def build_showcase(
                 "cache_hit": hit,
             }
         )
-    assemble(clips, [layer.label for layer in layers], target)
+    shown = owed.of_run(run, owed.recorded(run))
+    owed.refuse_unknown(shown)
+    said = bool(owed.lines(shown))
     manifest = {
         "schema": "rushes.showcase/1",
         "file": str(target),
         "requested_length": int(length),
         "layers": records,
+        **({"credits_file": str(owed.beside(target))} if said else {}),
+        **({"sources_shown": shown} if shown else {}),
     }
-    jsave(target.with_suffix(".json"), manifest)
+    made = made_facts.finished(run / "out" / "master.mp4") or made_facts.Facts(unsure=["nobody noted what went into it"])
+    try:
+        assemble(clips, [layer.label for layer in layers], new)
+        if made.generated is not False:  # a reel without a list counts as the person's own
+            manifest |= {"sources_shown": shown, "generated": made.record(new)}
+        with owed.goes_along(target, shown, manifest):
+            put_in_place(new, target)
+    finally:
+        new.unlink(missing_ok=True)
     return manifest

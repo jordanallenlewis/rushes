@@ -735,6 +735,7 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
 
 @stage(
     "ingest",
+    version=2,
     reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate", "render.fps"],
     inputs=_inputs,
     outputs=["work/ingest.json", "work/voice.wav"],
@@ -791,6 +792,7 @@ def ingest(ctx: Ctx) -> None:
     }
     if spans:
         info["clips"] = spans
+        info["clip_files"] = [str(c) for c in clips]  # where each lies: its source file is beside it (rushes.footage)
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}

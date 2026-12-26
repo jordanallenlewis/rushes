@@ -7,12 +7,15 @@ no text of the recordings.
 
 Invariants:
 - Footage is copied, never moved, and never replaces a file. Test: tests/test_project_desk.py::test_footage_is_copied_and_never_replaces
+- A copy says whom it owes a credit, as the original does. Test: tests/test_project_desk.py::test_a_copy_keeps_whom_it_owes
 - A new project never uses a folder that is there already. Test: tests/test_project_desk.py::test_new_and_example
 - Doing what ``next`` says always leads on, never back to the same step. Test: tests/test_project_desk.py::test_next_never_asks_for_what_is_done
 """
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -72,6 +75,25 @@ def new(folder: Path, *, example: bool = False) -> dict:
     return {"take": folder.name, "sources": sources(folder)}
 
 
+def _notes(p: Path, given: Path) -> dict[str, Path | bytes]:
+    """The files that say whom a recording owes a credit, by name; for an output of a run they are made, and say too
+    whether it was generated."""
+    from . import made_facts  # noqa: PLC0415
+    from .footage import owed  # noqa: PLC0415
+
+    if there := owed.notes_of(p):
+        return {n.name: n for n in there}
+    shown, made = owed.of_file(given), made_facts.finished(given) or made_facts.finished(p)
+    if not shown and (made is None or made.generated is False):
+        return {}
+    doc = {"file": p.name, "sources_shown": shown} | ({"generated": made.record(p)} if made else {})
+    return {p.with_suffix(".json").name: (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode()}
+
+
+def _bytes(note: Path | bytes) -> bytes:
+    return note.read_bytes() if isinstance(note, Path) else note
+
+
 def add(take: Path, files: list[str]) -> dict:
     """Copy recordings into a take. All are looked at before the first one is copied."""
     from .scenes.numbers import table as T  # noqa: PLC0415
@@ -102,6 +124,15 @@ def add(take: Path, files: list[str]) -> dict:
             raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
     if any(len({p.name.casefold() for p in some}) < len(some) for some in (found, tables)):
         raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
+    notes = [(p, _notes(p, Path(f).expanduser())) for p, f in zip(found, files, strict=True)]
+    names = [n for _, ns in notes for n in ns]
+    if taken := [
+        n
+        for _, ns in notes
+        for n in ns
+        if names.count(n) > 1 or ((take / n).exists() and (take / n).read_bytes() != _bytes(ns[n]))
+    ]:
+        raise RushesError("usage", f"{taken[0]} is already in {take.name}, or two files need it", fix="nothing was copied")
     if shutil.disk_usage(take).free < sum(p.stat().st_size for p in found) + ROOM_LEFT:
         raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
     for p in tables:  # all of them are read, and have room, before one is kept
@@ -109,8 +140,24 @@ def add(take: Path, files: list[str]) -> dict:
     with home.Folder(take.parent, take.name) as into:
         for p in tables:
             _table(p, take)
-        for p in found:
-            home.copy_new(into, p, p.name)
+        for p, ns in notes:
+            left = []  # of a copy that does not come to an end
+            try:
+                for name, note in ns.items():  # first: a copy never lies there without them
+                    if (take / name).exists():
+                        continue  # the same one, from an attempt that was cut off
+                    temp, fd = into.create_temp(name)
+                    left.append(temp)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(_bytes(note))
+                    into.publish(temp, name)
+                    left.append(name)
+                home.copy_new(into, p, p.name)
+            except BaseException as e:
+                if isinstance(e, home.Exists) or not (take / p.name).exists():
+                    for name in left:
+                        into.remove(name)
+                raise
     added = [p.name for p in found] + [f"{T.FOLDER}/{p.name}" for p in tables]
     return {"take": take.name, "added": added, "sources": sources(take)}
 
@@ -256,7 +303,8 @@ def _stands_put_back(ctx: Any, stages: dict[str, Any]) -> bool:
         at = _put_back(ctx)
     except (RushesError, OSError, ValueError, KeyError, TypeError):
         return False  # a file of another version of Rushes
-    return bool(at) and all(str(s.get("at") or "") <= at for s in stages.values())
+    begun = any(s.get("status") == "running" for s in stages.values())  # a step was stopped since, in the middle of its work
+    return bool(at) and not begun and all(str(s.get("at") or "") <= at for s in stages.values())
 
 
 def _newer(take: Path, stages: dict[str, Any], approved: str) -> bool:
