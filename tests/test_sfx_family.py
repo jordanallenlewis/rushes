@@ -269,14 +269,53 @@ def test_a_list_does_not_fade_while_it_climbs():
     assert all(kept.values()), info
 
 
-def test_the_main_sound_does_not_give_way_until_it_is_a_small_one():
+def test_the_main_sound_stays_and_stays_the_biggest():
     base = np.zeros((round(6 * SR), 2), np.float32)
     words = [(1.0, 1.9, False), (3.0, 3.9, False)]
-    for a, b, _ in words:
-        base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * 0.07)[:, None]
-    events = [ev(1.5, "sweep", 1.0), ev(3.5, "sweep", 0.2)]
-    _, recs, _, left = fam.compose(events, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0)
-    assert [e["weight"] for e in recs] == [0.2] and left[0]["reason"] == "the words over it are too quiet"
+    for (a, b, _), loud in zip(words, (0.09, 0.3), strict=True):  # the main one lies under a quiet word
+        base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
+    events = [ev(1.5, "sweep", 1.0), ev(3.5, "sweep", 0.0)]
+    out, recs, _, left = fam.compose(events, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0)
+    assert not left and recs[0]["eased_db"] > 3  # more than a small one would forgive without following it
+    doc = {"events": recs, "hushes": [], "ref_m": -14.0, "family": "soft"}
+    kept, info = fam.check(out, base, SR, doc, words, FPS)
+    assert all(kept.values()) and 8 <= info["main_over_small_db"]["sweep"] <= 12, info
+
+
+def test_the_quiet_is_judged_at_the_level_a_counter_ends_up_with():
+    n = round(12 * SR)
+    base = np.repeat(voiced(n)[:, None], 2, 1) * np.float32(0.07)
+    words = [(7.0, 7.5, False)]
+    base[7 * SR : round(7.5 * SR)] = (voiced(SR // 2, 5) * 0.12)[:, None]
+    steps = [ev(4.0 + i, "answer", 0.7) | {"step": i, "list": "l"} for i in range(3)] + [
+        ev(7.2, "answer", 0.7) | {"step": 3, "list": "l"}
+    ]
+    out, recs, hushes, _ = fam.compose(steps, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 16.0)
+    assert len(recs) == 4 and len({e["weight"] for e in recs}) == 1  # one of them has no quiet: all are small ones
+    doc = {"events": recs, "hushes": hushes, "ref_m": -14.0, "family": "soft"}
+    kept, info = fam.check(out, base, SR, doc, words, FPS)
+    assert all(kept.values()), info
+
+
+def test_the_check_hears_whatever_was_added():
+    base, out, doc, kept, _ = finished([ev(5.0, "sweep")], bed=0.001)
+    assert all(kept.values())
+    tone = np.sin(2 * np.pi * 4000 * np.arange(round(0.4 * SR)) / SR) * 0.2
+    a = round(4.8 * SR)
+    out[a : a + len(tone)] += tone[:, None].astype(np.float32)
+    assert not fam.check(out, base, SR, doc, [], FPS)[0]["under_the_voice"]
+
+
+@pytest.mark.parametrize("rate", [44_100, 48_000])
+@pytest.mark.parametrize("fps", [24.0, 25.0, 60.0])
+def test_the_smallest_texture_is_on_time_at_every_rate(rate, fps):
+    base = (np.random.default_rng(0).standard_normal((8 * rate, 2)) * 1e-4).astype(np.float32)
+    for family in fam.FAMILIES:
+        out, recs, _, _ = fam.compose(
+            [ev(2.0, "grow", 0.0), ev(5.0, "grow", 0.0)], [], fps, 9, 0.5, None, base, rate, family, -14.0, 11.0
+        )
+        kept, info = fam.check(out, base, rate, {"events": recs, "hushes": [], "ref_m": -14.0, "family": family}, [], fps)
+        assert all(kept.values()), (family, info)
 
 
 def test_the_check_misses_a_sound_that_is_not_there():
@@ -528,7 +567,14 @@ def test_the_frame_a_movement_arrives_is_measured(tmp_path, fps):
     main = np.clip(np.arange(20) - 2, 0, 5)[:, None, None, None] * 30.0
     label = (np.arange(20) >= 14)[:, None, None, None] * 25.0  # written later: not what lands
     assert landing.arrives(slow + main + label) == 7
-    assert landing.arrives(np.full((20, 9, 16, 4), 200.0, np.float32) + label / 5) == 0  # a hard cut, then a detail
+    for shade in (20.0, 200.0):  # a hard cut, then a detail, on a dark card and on a light one
+        card = np.full((20, 90, 160, 4), shade, np.float32)
+        card[14:, 40:46, 30:60] = 235
+        assert landing.arrives(card) == 0
+    card = np.zeros((25, 90, 160, 4), np.float32)
+    for f in range(25):  # a large card that is opaque from the first frame and slides in
+        card[f, 10 + 2 * max(0, 10 - f) :, 20:140] = 230
+    assert landing.arrives(card) == 10
 
 
 def test_a_picture_that_changes_at_once_has_landed(tmp_path):

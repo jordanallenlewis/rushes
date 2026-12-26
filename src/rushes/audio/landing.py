@@ -16,8 +16,9 @@ OVER = 0.2  # of its fastest: a movement this slow has arrived
 LOOK_S = 0.8  # an entrance is over by then
 USUAL_S = 0.12  # without pictures to measure: the cards' own entrance
 W, H = 160, 90
-JUMP = 0.1  # of what appears at once: a movement smaller than this is a detail
-STILL = 0.05  # of 255: less than this in every frame is no movement
+JUMP = 0.2  # of the area that appears at once: a movement over less than this in all is a detail
+CHANGED = 24.0  # of 255: a point that changes by this much counts in full, however bright it is
+STILL = 0.0005  # of the picture: less than this in every frame is no movement
 
 
 def pictures(clip: Path, first: int, count: int, fps: float) -> np.ndarray:
@@ -38,14 +39,22 @@ def arrives(rgba: np.ndarray, before: np.ndarray | None = None) -> int:
     ``before`` is the picture before the first one (nothing, if it is not given)."""
     if len(rgba) < 3:
         return 0
-    moved = np.abs(np.diff(rgba, axis=0)).mean((1, 2, 3))
+    moved = np.array([_area(a, b) for a, b in zip(rgba, rgba[1:], strict=False)])
     moved = np.maximum(moved - np.percentile(moved, 25), 0)
-    at_once = np.abs(rgba[0] - (0 if before is None else before)).mean()
-    if moved.max() < max(STILL, JUMP * at_once):
-        return 0
     fast = int(np.argmax(moved))
-    slow = np.flatnonzero(moved[fast:] < OVER * moved[fast])
-    return fast + int(slow[0]) if len(slow) else len(moved)
+    slow = moved < OVER * moved[fast]
+    ends = np.flatnonzero(slow[fast:])
+    end = fast + int(ends[0]) if len(ends) else len(moved)
+    starts = np.flatnonzero(slow[:fast])
+    way = moved[int(starts[-1]) + 1 if len(starts) else 0 : end].sum()
+    if moved[fast] < STILL or way < JUMP * _area(rgba[0], np.zeros_like(rgba[0]) if before is None else before):
+        return 0
+    return end
+
+
+def _area(a: np.ndarray, b: np.ndarray) -> float:
+    """How much of the picture differs between ``a`` and ``b`` (0..1)."""
+    return float(np.minimum(np.abs(a - b).max(-1) / CHANGED, 1.0).mean())
 
 
 def frames(clip: str | Path | None, fps: float, first: int = 0, room: int | None = None, shape: bool = False) -> int:
