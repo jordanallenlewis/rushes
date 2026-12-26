@@ -73,3 +73,18 @@ def test_the_same_sound_in_another_file_is_the_same(tmp_path):
     a, b, c = wav("a.wav", 440, "2026-01-01"), wav("b.wav", 440, "2026-01-02"), wav("c.wav", 450, "2026-01-01")
     assert a.read_bytes() != b.read_bytes()
     assert pipeline._sound(a) == pipeline._sound(b) != pipeline._sound(c)
+
+
+def test_refused_large_words_are_set_anew_and_earlier_repairs_stay(ctx_factory, monkeypatch):
+    """The final check found words over somebody: only the steps from the large words on run again (#1047)."""
+    ctx = ctx_factory(**{"review.signoff": False})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    old, new = {"w0": 40, "fault": "face"}, {"w0": 7, "fault": "hand"}
+    jsave(ctx.w("qa-heal.json"), {"overlays": {"card": {"drop": True}}, "type": [old]})
+    ok, calls = _run_with(ctx, monkeypatch, {"type": [new]}, lambda *_: None)
+    assert ok and calls == [(None, "qa"), ("spokentype", "qa")]
+    assert json.loads(ctx.w("qa-heal.json").read_text()) == {"overlays": {"card": {"drop": True}}, "type": [old, new]}
+    ok, calls = _run_with(ctx, monkeypatch, {"type": [old, new]}, lambda *_: None)
+    assert not ok and len(calls) == 1  # already done and still at fault: no second render of the same
+    ok, calls = _run_with(ctx, monkeypatch, {"overlays": {"other": {"drop": True}}}, lambda *_: None)
+    assert ok and json.loads(ctx.w("qa-heal.json").read_text())["type"] == [old, new]

@@ -100,6 +100,11 @@ WHOLE = [
     ("You have fifteen minutes to get from chapter 3 to page 12.", ["fifteen minutes", "chapter 3", "page 12"]),
     ("It costs twenty five dollars and fifty cents a month.", ["twenty five dollars", "fifty cents"]),
     ("The U.S. Army met J. R. Miller at the University of the West Indies.", ["U.S. Army", "J. R. Miller", "University of the West Indies"]),
+    ("We grew twenty-five percent to 20-30 percent in No. 5 at 3 o'clock.", ["twenty-five percent", "20-30 percent", "No. 5", "3 o'clock"]),
+    ("It costs 3 to 4 dollars and takes two and a half times as long.", ["3 to 4 dollars", "two and a half times"]),
+    ("Das haben schon 25 Millionen Menschen in 5 Jahren zu 25 Prozent gesehen.", ["25 Millionen Menschen", "5 Jahren", "25 Prozent"]),
+    ("Hace 10 años eran cinco 20 por ciento de todos.", ["10 años", "20 por ciento"]),
+    ("That is what van Gogh wrote about Alexander the Great in his letters.", ["van Gogh", "Alexander the Great"]),
 ]  # fmt: skip
 
 
@@ -142,3 +147,17 @@ def test_the_word_that_is_set_against_another_is_the_big_one():
 def test_a_name_has_no_middle_to_break_at():
     ws = said("New York City Hall")
     assert W.halfway(ws) == 0
+
+
+def test_a_block_has_at_most_four_lines():
+    for text in ["one two", "We looked at every single picture of the sky that they had ever sent us", "a b c d e f g h i j k l"]:
+        ws = said(text)
+        laid, _ = W.set_lines(W.levels(ws, W.weights(ws)), width, (2.0, 40.0), 1.0)  # narrow and high: many lines would fit
+        assert laid[-1].line + 1 <= 4
+
+
+def test_a_block_does_not_end_on_a_word_the_next_one_takes_away_at_once():
+    ws = [W.Word(i, t, t + 0.1, w) for i, (w, t) in enumerate([("we", 0.0), ("saw", 0.3), ("that", 0.6), ("it", 1.0), ("and", 1.06),
+          ("they", 1.4), ("said", 1.8), ("this", 2.2), ("was", 2.6), ("right", 3.0)])]  # fmt: skip
+    ends = [g[-1].text for g in W.split_groups(ws)[:-1]]
+    assert "it" not in ends

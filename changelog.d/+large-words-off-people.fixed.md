@@ -1,1 +1,1 @@
-Large spoken words no longer cover people whose face was not found (small, turned away, or in B-roll). In a wide shot with two people they stand between them. When the finished video still shows a word over somebody, its sentence goes to the captions by itself.
+Large spoken words look for people themselves, so they also keep off somebody whose face was not found: small, turned away, or in B-roll. In a wide shot with two people they stand between them. When the finished video still shows a word over a face or a hand, its sentence goes to the captions by itself.

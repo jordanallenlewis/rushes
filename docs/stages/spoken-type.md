@@ -16,12 +16,13 @@ other side falls into shade, and every word sharpens into its final place as it 
   and a name has one size. False starts and a closing "right?" are left out.
 - **Where.** The place is searched over every frame the block shows: clear of the cut-out (without one a quick,
   coarse cut-out made only for this, in B-roll too, and where its engine is not installed a head and shoulders round every
-  face and whatever moves in a still shot), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
+  face and whatever moves in a still shot; the cut-out can miss somebody dark in a dark or snowy picture), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
   the captions and `work/type.json` says why.
 - **Far-off faces and two people.** The shots of a chosen sentence are looked at again, enlarged: a small face is still
   framed, and a second person is noticed. Between two people with a fifth of the picture between them the words stand there.
 - **The final check** looks at the finished picture. A block that covers somebody there, or cannot be read, sends its
-  sentence to the captions, and the run makes the video once more. `type.json` says what was wrong.
+  sentence to the captions, and the run makes the video once more. `type.json` says what was wrong. With other settings
+  for the large words it is tried again. A block you changed by hand is kept, and fails the check instead.
 - **The shade** follows the soft cut-out when `matte.enabled` is on: it starts behind the head and falls partly on the
   dark side of the person. Where the recording ends beside the words, everything goes into the dark, an outstretched arm
   too. Without a cut-out it is a long gradient that stays clear of the face. Over footage, or with several
@@ -73,7 +74,7 @@ entrance = "words"     # words: as they are said; line, none: a block at once
 ]}
 ```
 
-`words` says how many words the block takes, `big = -1` sets none of them large. A place given by hand is kept as it is;
+`shift` moves the whole block in time, as far as the blocks beside it leave room. `words` says how many words the block takes, `big = -1` sets none of them large. A place given by hand is kept as it is;
 qa still measures it.
 
 ## In the storyboard

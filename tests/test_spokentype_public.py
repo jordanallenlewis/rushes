@@ -28,7 +28,7 @@ REAL = Path(__file__).parent / "fixtures" / "real"
 INTERVIEW = "https://svs.gsfc.nasa.gov/vis/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4"
 TEXT = "The new telescope sees ten times further than the last one did. We never stop looking at the sky above New York City."
 SHAPES = {"wide": (640, 360), "upright": (360, 640)}
-SECONDS = 7.6
+SECONDS = 7.9
 
 
 def film(src: list[str], size: tuple[int, int], out: Path) -> None:
@@ -77,13 +77,14 @@ def holds(ctx: Ctx, doc: dict, qa: dict) -> None:
     assert qa["gates"]["large_type"] and qa["gates"]["caption_alignment"], got
     assert got["lowest"]["contrast"] >= 4.5 and got["phone_px"] >= check.PHONE_PX
     assert not (got["over_faces"] or got["over_hands"] or got["over_text"] or got["refused"])
+    assert got["words"] == sum(len(g["words"]) for g in doc["groups"])
     assert got["frames"] == sum(s["f1"] - s["f0"] for s in doc["scenes"])  # measured on every frame
     said = json.loads(ctx.w("words_out.json").read_text(encoding="utf-8"))["words"]
     assert len(said) == len(TEXT.split())  # nothing was cut: a word's index is its place in the text
     burned = pysubs2.load(str(ctx.w("captions.ass")))
     for g in doc["groups"]:
         lines = [w["line"] for w in g["words"]]
-        assert 1 <= max(lines) + 1 <= W.MAX_LINES and sum(w["level"] == "big" for w in g["words"]) <= 1
+        assert 1 <= max(lines) + 1 <= 4 and sum(w["level"] == "big" for w in g["words"]) <= 1
         x, y, w, h = g["box"]
         assert x >= 0 and y >= 0 and x + w <= 1 and y + h <= 1
         middle = (g["f0"] + g["f1"]) / 2 / doc["fps"] * 1000
@@ -91,6 +92,12 @@ def holds(ctx: Ctx, doc: dict, qa: dict) -> None:
         assert all(abs(said[w["w"]][0] * doc["fps"] - w["f"]) <= 2 for w in g["words"])  # as it is said
     srt = " ".join(e.plaintext.replace("\n", " ") for e in pysubs2.load(str(ctx.o("captions.srt"))))
     assert [W.bare(x) for x in srt.split()] == [W.bare(x) for x in TEXT.split()]  # the file keeps every word
+
+
+def looked(qa: dict) -> None:
+    """The clip shows somebody: a check that found no face and no hand at all has not looked."""
+    got = qa["info"]["large_type"]
+    assert got["looked_at"] and ((got["faces_seen"] or 0) + (got["hands_seen"] or 0)) > 0, got
 
 
 def people(name: str) -> list[str]:
@@ -119,9 +126,13 @@ def test_footage_without_people(tmp_path, shape):
 @pytest.mark.e2e
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_one_speaker(tmp_path, shape):
-    ctx, doc, qa = edit(tmp_path, people("RUSHES_ONE_SPEAKER_CLIP"), shape, "moves.style=dynamic", "moves.max_per_min=20")
+    ctx, doc, qa = edit(
+        tmp_path, people("RUSHES_ONE_SPEAKER_CLIP"), shape, "moves.style=energetic", "moves.max_per_min=20", "moves.min_gap_s=1"
+    )
     assert doc["groups"], doc["skipped"]
     holds(ctx, doc, qa)
+    looked(qa)
+    assert read_artifact(ctx.w("moves.json"), "moves")["moves"]  # a camera move inside a sentence
     speaker = [s for sc in doc["scenes"] for s in sc["shots"] if s["side"] != "none"]
     assert speaker  # framed beside the words
     if shape == "wide":
@@ -139,3 +150,4 @@ def test_two_speakers(tmp_path, shape):
     ctx, doc, qa = edit(tmp_path, people("RUSHES_TWO_SPEAKERS_CLIP"), shape)
     assert doc["groups"], doc["skipped"]
     holds(ctx, doc, qa)
+    looked(qa)

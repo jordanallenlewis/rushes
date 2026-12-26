@@ -272,7 +272,7 @@ def chosen(where: str, rows: list[T.Said]) -> set[int]:
         return {id(s) for s in rows}
     told = [s for s in rows if 3 <= len(s.words) <= 28]
     order = sorted(told, key=lambda s: -max(W.weights(s.words)))
-    return {id(s) for s in order[: max(1, math.ceil(T.KEY_SHARE * len(rows)))]} if told else set()
+    return {id(s) for s in order[: max(1, len(rows) // T.KEY_SHARE)]} if told else set()
 
 
 class Sketch(T.Under):
@@ -394,6 +394,7 @@ def block(r: dict, sc: T.Scene, deep: T.Shade, back: dict, mine: list[dict]) -> 
         "face": [round(v, 5) for v in s.view.box(s.face)] if s.speaker else None,  # type: ignore[arg-type]
         "dark": round(deep.side if s.speaker else deep.wash[r["id"], s.f0], 3),
         **({"edit": {k: v for k, v in own.items() if k != "t"}} if own else {}),
+        **({"late": round(start - r["t0"], 3)} if own and own.get("shift") else {}),  # moved in time by hand
     }  # fmt: skip
 
 
@@ -499,6 +500,8 @@ def asks(part_: dict, words: list[int], at: dict[float, float], where: dict) -> 
     out = []
     for n, g in enumerate(part_["type"]):
         own = {k: g["edit"][k] for k in ("text", "shift") if k in g.get("edit", {})}
+        if "shift" in own and "late" in g:  # as far as it moved in the sketch: not out of its part
+            own["shift"] = g["late"]
         keep = {k: g[k] for k in ("n", "levels", "lines", "base", "place", "side")}
         if "place" in g.get("edit", {}):
             keep["fixed"] = True  # the hand put it there

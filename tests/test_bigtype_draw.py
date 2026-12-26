@@ -27,6 +27,7 @@ def test_a_word_is_there_on_its_first_frame_and_gone_after_its_last():
     assert D.strength(9, 10, 40, 30.0)[0] == 0 and D.strength(40, 10, 40, 30.0)[0] == 0
     assert D.strength(10, 10, 40, 30.0)[0] > 0.3 and D.strength(12, 10, 40, 30.0)[0] > 0.7
     assert D.strength(25, 10, 40, 30.0) == (1.0, 0.0)
+    assert 0.02 < D.strength(10, 10, 40, 30.0)[1] < 0.2  # out of a small blur
 
 
 @pytest.mark.parametrize("pair", sorted(D.PAIRS))

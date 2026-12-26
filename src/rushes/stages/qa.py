@@ -4422,7 +4422,7 @@ def large_type_family(r: QARun) -> None:
     from ..bigtype.saved import load  # noqa: PLC0415
     from ..engines.matte_mediapipe import skin  # noqa: PLC0415
     from .matte import decode_range  # noqa: PLC0415
-    from .spokentype import faces_at, text_under  # noqa: PLC0415
+    from .spokentype import faces_at, look_key, text_under  # noqa: PLC0415
 
     doc = load(r.ctx)
     if doc is None or not r.size:
@@ -4470,25 +4470,25 @@ def large_type_family(r: QARun) -> None:
     each: dict[str, float] = {}
     worst, n = check.lowest(frames(), words, each)
     look()
-    if worst is None:
-        return
     texts = check.covered(text_under(r.ctx, doc), groups)  # its own numbers and signs
     phone = check.smallest_on_a_phone(doc)
     clear = max(float(g["clear"]) for g in groups)
-    r.gates["large_type"] = worst["contrast"] >= check.MIN_CONTRAST and not (hits or hands or texts) and phone >= check.PHONE_PX
+    clear_of = not (hits or hands or texts)
+    r.gates["large_type"] = (worst is None or worst["contrast"] >= check.MIN_CONTRAST) and clear_of and phone >= check.PHONE_PX
     faint = {k for k, c in each.items() if c < check.MIN_CONTRAST}
+    under = look_key(r.ctx)
     small_words = {g["id"] for g in groups if check.smallest_on_a_phone(doc, [g]) < check.PHONE_PX}
     named = lambda rows: {x["group"] for x in rows}  # noqa: E731
     faults = {"face": named(hits), "hand": named(hands), "text": named(texts), "faint": faint, "small": small_words}
     bad = {k: why for why, ids in reversed(faults.items()) for k in ids}  # the gravest one is told
     said = lambda rows: [{k: v for k, v in x.items() if k != "group"} for x in rows[:10]]  # noqa: E731
     r.info["large_type"] = {
-        "blocks": len(groups), "frames": n, "looked_at": n_looks, "lowest": worst, "min_contrast": check.MIN_CONTRAST,
+        "blocks": len(groups), "frames": n, "looked_at": n_looks, "words": len(words), "lowest": worst, "min_contrast": check.MIN_CONTRAST,
         "faces_seen": n_faces if finder else None, "over_faces": said(hits),
         "hands_seen": n_hands if segmenter else None, "over_hands": said(hands),
         "over_text": [{"text" if k == "face" else k: v for k, v in t.items()} for t in said(texts)], "person_share": round(clear, 4),
         "phone_px": round(phone, 1), "min_phone_px": check.PHONE_PX, "skipped": len(doc["skipped"]),
-        "refused": [{**{k: g[k] for k in ("w0", "w1", "f0", "f1", "box")}, "fault": bad[g["id"]]} for g in groups if g["id"] in bad and not g.get("edited")],
+        "refused": [{**{k: g[k] for k in ("w0", "w1", "f0", "f1", "box")}, "fault": bad[g["id"]], "look": under} for g in groups if g["id"] in bad and not g.get("edited")],
     }  # fmt: skip
 
 

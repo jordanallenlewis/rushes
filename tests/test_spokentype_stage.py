@@ -30,12 +30,12 @@ ONE = [[0.43, 0.2, 0.14, 0.32]]
 def run(ctx_factory, monkeypatch):
     """The stage on a grey 4 s take with the given faces: (ctx, work/type.json)."""
 
-    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, vf="null", **keys):  # noqa: ANN001
+    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, vf="null", style=None, **keys):  # noqa: ANN001
         ctx = ctx_factory(
             **{
                 "render.width": size[0],
                 "render.height": size[1],
-                "graphics.type": {"where": "all", **keys},
+                "graphics.type": {"where": "all", **keys, **(style or {})},
                 "matte.enabled": False,
                 "face.engine": "yunet",
             }
@@ -495,14 +495,156 @@ def test_a_block_the_final_check_refused_goes_to_the_captions(run):
 
 @pytest.mark.parametrize("size", [(640, 360), (360, 640)])
 def test_a_camera_move_and_a_cut_inside_the_sentence(run, monkeypatch, size):
-    """The place holds over every frame of a push-in, with a cut in the middle of it."""
-    segs = [Seg(20, 100, 1.0, 1.3, (0.5, 0.5), (0.5, 0.42))]
+    """A push-in carries somebody into the place the words would have: they keep off on every frame, across the cut too."""
+    body = (0.74, 0.1, 0.24, 0.9)
+    monkeypatch.setattr(st, "quick_people", lambda _ctx, _under, sc: person(sc, [body]))
+    segs = [Seg(20, 119, 1.0, 2.0, (0.75, 0.5), (0.75, 0.5))]
+
+    def met(doc):  # noqa: ANN001, ANN202
+        for g in doc["groups"]:
+            for f in range(g["f0"], g["f1"]):
+                if (b := st.moved_box(body, segs, f)) and crosses(g["box"], b):
+                    yield f
+
+    _, still = run(faces=(), size=size, source=size, cuts=(1.6,))
+    assert list(met(still))  # without a look at the move they would collide
     monkeypatch.setattr(st, "load_segments", lambda _ctx: segs)
-    ctx, doc = run(size=size, source=size, cuts=(1.6,))
-    assert doc["groups"]
-    fit = st.Fit.of(size, size, "crop")
-    for g in doc["groups"]:
-        for f in range(g["f0"], g["f1"]):
-            s = next(s for sc in doc["scenes"] for s in sc["shots"] if s["f0"] <= f < s["f1"])
-            face = st.P.View(*s["view"]).box(fit.box(st.moved_box(ONE[0], segs, f)))
-            assert not crosses(g["box"], face), (f, g["box"], face)
+    _, doc = run(faces=(), size=size, source=size, cuts=(1.6,))
+    assert doc["groups"] and not list(met(doc))
+
+
+def test_nobody_there_the_words_take_the_calmest_side(run):
+    """One half of the picture is a restless pattern, the other plain."""
+    for left, side in ((True, 1), (False, -1)):
+        half = "lt(X,320)" if left else "gte(X,320)"
+        vf = f"geq=lum='if({half},255*mod(floor(X/9)+floor(Y/9)+N,2),90)':cb=128:cr=128"
+        _, doc = run(faces=(), vf=vf)
+        assert doc["groups"]
+        for g in doc["groups"]:
+            assert (g["box"][0] + g["box"][2] / 2 - 0.5) * side > 0.05, (left, g["box"])
+
+
+def test_key_takes_the_most_telling_third(run, monkeypatch):
+    ctx, _ = run(where="key")
+    rows = [st.Said(k, [st.W.Word(5 * k + n, k + n / 10, k + n / 10 + 0.08, w) for n, w in enumerate("this is sentence number one".split())], 30 * k)
+            for k in range(9)]  # fmt: skip
+    monkeypatch.setattr(st, "spoken", lambda _ctx: rows)
+    score = {k: (0.9 if k in (2, 5, 7) else 0.4) for k in range(9)}
+    ctx.w("salience.json").write_text("{}")
+    real = st.read_artifact
+    rows_ = {"sentences": [{"id": k, "score": v} for k, v in score.items()]}
+    monkeypatch.setattr(st, "read_artifact", lambda p, name: rows_ if name == "salience" else real(p, name))
+    assert [s.sid for s in st.chosen(ctx)] == [2, 5, 7]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "holds"),
+    [
+        ("size", 0.8, lambda a, b: b["groups"][0]["words"][0]["size"] < 0.95 * a["groups"][0]["words"][0]["size"]),
+        ("colour", "#ffe27a", lambda a, b: (a["ink"], b["ink"]) == ("#f7f5f0", "#ffe27a")),
+        ("fonts", "poster", lambda a, b: b["fonts"]["big"] == "Anton-Regular.ttf" != a["fonts"]["big"]),
+        ("side", "right", lambda a, b: a["scenes"][0]["shots"][0]["side"] == "left" and b["scenes"][0]["shots"][0]["side"] == "right"),
+        ("dark", 0.95, lambda a, b: a["scenes"][0]["dark"] < 0.9 <= b["scenes"][0]["dark"]),
+        ("max_zoom", 1.0, lambda a, b: b["scenes"][0]["shots"][0]["view"][2] == 1.0 < a["scenes"][0]["shots"][0]["view"][2]),
+        ("entrance", "line", lambda a, b: all(len({w["f"] for w in g["words"]}) == 1 for g in b["groups"]) and len({w["f"] for w in a["groups"][0]["words"]}) > 1),
+    ],
+)  # fmt: skip
+def test_every_style_setting_reaches_the_picture(run, key, value, holds):
+    faces = [[0.43, 0.2, 0.12, 0.24]]
+    _, usual = run(faces=faces)
+    _, styled = run(faces=faces, style={key: value})
+    assert holds(usual, styled), (key, styled["scenes"][0], styled["groups"][0])
+
+
+@pytest.mark.parametrize("by", [-0.2, 0.2])
+def test_a_block_moves_in_time_as_a_whole(run, by):
+    _, plain = run()
+    one = plain["groups"][0 if by < 0 else -1]
+    _, doc = run(edits=[{"t": one["at"], "shift": by}])
+    moved = next(g for g in doc["groups"] if g["w0"] == one["w0"])
+    assert [w["f"] for w in moved["words"]] == [w["f"] + round(by * FPS) for w in one["words"]]
+    assert all(a["f1"] <= b["f0"] for a, b in zip(doc["groups"], doc["groups"][1:]))
+
+
+def test_a_block_is_never_moved_so_far_that_it_flashes(run):
+    _, plain = run()
+    _, doc = run(edits=[{"t": plain["groups"][-1]["at"], "shift": 4}, {"t": plain["groups"][0]["at"], "text": "  "}])
+    assert [w["w"] for g in doc["groups"] for w in g["words"]] == list(range(len(SENTENCE.split())))
+    assert not any(st.brief(g, FPS) for g in doc["groups"])
+
+
+def test_the_shade_follows_the_cut_out(run, monkeypatch):
+    """Beside the hair it is dark, on the hair hardly."""
+
+    def cut(_self, f0, f1):  # noqa: ANN001, ANN202
+        m = np.zeros((360, 640), np.float32)
+        m[60:, 250:420] = 1
+        yield from (m for _ in range(f0, f1))
+
+    monkeypatch.setattr(st.Under, "alphas", cut)
+    ctx, doc = run(faces=[[0.43, 0.2, 0.14, 0.32]])
+    sc = doc["scenes"][0]
+    x, y, k = sc["shots"][0]["view"]
+    a = shade(ctx, doc["groups"][0]["f0"] - sc["f0"])
+    row = a[round((100 / 360 - y) * k * 360)]
+    at = lambda px: row[round((px / 640 - x) * k * 640)]  # noqa: E731
+    assert at(238) > 60 and at(262) < 0.5 * at(238)
+
+
+def finished(ctx, doc):  # noqa: ANN001, ANN201
+    """The drawn clip over the take, as a master, and the final check's view of it."""
+    from rushes.stages.qa import QARun
+
+    clip, out = ctx.w(overlays.load(ctx)[0]["clip"]), ctx.o("master.mp4")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    f0 = doc["scenes"][0]["f0"]
+    graph = f"[0:v]scale=640:360[a];[1:v]setpts=PTS+{f0 / FPS}/TB[b];[a][b]overlay=eof_action=pass"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(ctx.take / "cam.mp4"), "-i", str(clip), "-filter_complex", graph]
+    subprocess.run([*cmd, "-frames:v", "120", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(out)], check=True)
+    r = QARun(ctx, {}, out, {})
+    r._arts["out/master.json"] = {}
+    return r
+
+
+def test_the_final_check_fails_on_a_face_a_hand_and_faint_words(run, monkeypatch):
+    """The gate itself, on a finished file: what is found under a word fails it, and is named for the repair."""
+    from rushes.engines import matte_mediapipe
+    from rushes.stages.qa import large_type_family
+
+    ctx, doc = run()
+    g = doc["groups"][-1]
+    x, y, w, h = g["box"]
+    clear = np.zeros((360, 640), bool)
+    under = clear.copy()
+    under[int((y + h / 2) * 360) : int((y + h) * 360), int(x * 640) : int((x + w) * 640)] = True
+
+    def check(faces=(), hands=clear, skin=clear, frames=range(400)):  # noqa: ANN001, ANN202
+        r = finished(ctx, doc)
+        monkeypatch.setattr(st, "faces_at", lambda _ctx, kept: [(f, b) for f, _ in kept for b in faces])
+        n = iter(range(10**6))
+        monkeypatch.setattr(
+            matte_mediapipe,
+            "skin",
+            lambda rows, _workers=1: [(hands, skin) if next(n) in frames else (clear, clear) for _ in rows],
+        )
+        large_type_family(r)
+        return r.gates["large_type"], r.info["large_type"]
+
+    good, info = check()
+    assert good and info["refused"] == [] and info["words"] == len(SENTENCE.split())  # every word is measured
+    assert info["looked_at"] < info["frames"] and info["lowest"]["contrast"] >= 4.5
+    for more, fault in (({"faces": [(x, y, w, h)]}, "face"), ({"hands": under}, "hand"), ({"skin": under}, "face")):
+        good, info = check(**more)
+        assert not good and {k["fault"] for k in info["refused"]} == {fault}, (fault, info)
+        assert g["w0"] in [k["w0"] for k in info["refused"]]
+    late = info["looked_at"] - 3  # a hand on one single frame
+    good, info = check(hands=under, frames=[late])
+    assert not good and [k["w0"] for k in info["refused"]] == [g["w0"]]
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=0xe0e0e0:s=640x360:r=30:d=4.2", str(ctx.take / "cam.mp4")],
+        check=True,
+    )
+    r = finished(ctx, doc)
+    monkeypatch.setattr(st, "text_under", lambda *_: [])
+    large_type_family(r)
+    assert not r.gates["large_type"] and {k["fault"] for k in r.info["large_type"]["refused"]} == {"faint"}

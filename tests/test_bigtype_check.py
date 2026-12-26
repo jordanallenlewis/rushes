@@ -142,3 +142,20 @@ def test_a_word_that_goes_with_the_picture_is_judged_before():
     whole, _ = C.lowest(fading(), C.glyphs(doc(), (W, H)))
     lit, _ = C.lowest(fading(), C.glyphs(doc(), (W, H), (0, 45)))
     assert whole["contrast"] < C.MIN_CONTRAST < lit["contrast"]
+
+
+def test_a_brief_word_is_measured():
+    """The next block takes it away after a few frames: it counts on the frame it stands out most."""
+    d = doc()
+    d["groups"][0]["words"][1]["f"] = 54
+    words = C.glyphs(d, (W, H))
+    assert [g.text for g in words] == ["never", "again."]
+    assert words[1].f1 == words[1].f0 + 1 and 56 <= words[1].f0 < 60
+
+
+def test_a_small_face_wholly_under_a_large_word_is_found():
+    """It is a small part of the word and still a face."""
+    g = doc()["groups"]
+    face = np.zeros((360, 640), bool)
+    face[165:182, 130:147] = True
+    assert [h["word"] for h in C.on_hands([(30, face)], g)] == ["again."]

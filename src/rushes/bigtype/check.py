@@ -6,6 +6,7 @@ known from ``work/type.json``, so the background is read between and around them
 settled (`settled`) to the frame before it leaves; coming in and going out it is faint on purpose.
 
 Invariants:
+- Every word is measured, one that shows only briefly too. Test: tests/test_bigtype_check.py::test_a_brief_word_is_measured
 - A word on a bright patch fails and names its frame. Test: tests/test_bigtype_check.py::test_a_bright_patch_behind_a_word_is_found
 - The letters of the next line are not the ground of a word. Test: tests/test_bigtype_check.py::test_the_next_line_is_not_the_ground_of_a_word
 - A face under a word fails. Test: tests/test_bigtype_check.py::test_a_face_under_a_word_is_found
@@ -30,6 +31,7 @@ from . import draw as D
 MIN_CONTRAST = 4.5
 WIDTH = 960  # the finished picture is measured at this width, or its own when it is smaller
 TOUCHED = 0.02  # a hand is under a word from this share of the word's box: a fingertip, not a stray speck
+TOUCHED_AREA = 0.0004  # or from this share of the frame: a small face wholly under a large word
 PHONE_W = 360
 PHONE_PX = 10.0  # the smallest word's size on a phone-wide picture: capitals of 7 pixels
 LOOK_W = 640  # faces and hands are looked for at this width
@@ -77,14 +79,20 @@ def glyphs(doc: dict, size: tuple[int, int], lit: tuple[int, int] | None = None)
             ink = m >= 250 if (m >= 250).sum() >= 6 else m >= max(1, int(m.max()) - 30)
             letters[y0:y1, x0:x1] |= near
             f0, f1 = word["f"] + into, g["f1"] - out
-            if lit:
-                f0, f1 = max(f0, lit[0]), min(f1, lit[1])
+            low, high = lit or (0, g["f1"])
+            f0, f1 = max(f0, low), min(f1, high)
+            shown = range(max(word["f"], low), min(g["f1"], high))
+            if f1 <= f0 and shown:  # it shows only for a moment: it is judged on the frame it stands out most
+                leave = min(float(doc["leave_s"]), 0.25 * (g["f1"] - max(x["f"] for x in g["words"])) / fps)
+                f0 = max(shown, key=lambda f: D.strength(f, word["f"], g["f1"], fps, leave)[0])  # noqa: B023
+                f1 = f0 + 1
             if f1 > f0 and ink.any():
                 rows.append(
                     Glyphs(word["text"], f0, f1, slice(y0, y1), slice(x0, x1), ink, around & ~near, near, str(g.get("id", "")))
                 )
         for r in rows[block:]:  # lines stand close: a tall letter of the next one is not the ground of this word
-            r.ground = r.ground & ~letters[r.y, r.x]
+            alone = r.ground & ~letters[r.y, r.x]
+            r.ground = alone if alone.any() else r.ground
     return rows
 
 
@@ -177,7 +185,7 @@ def on_hands(skin: Iterable[tuple[int, np.ndarray]], groups: Sequence[dict]) -> 
             for word in (x for x in g["words"] if x["f"] <= f < g["f1"]):
                 x0, y0, x1, y1 = _box(word)
                 part = mask[max(0, round(y0 * h)) : max(0, round(y1 * h)), max(0, round(x0 * w)) : max(0, round(x1 * w))]
-                if part.size and (share := float(part.mean())) >= TOUCHED:
+                if part.size and ((share := float(part.mean())) >= TOUCHED or part.sum() >= TOUCHED_AREA * h * w):
                     out.append({"frame": f, "word": word["text"], "share": round(share, 3), "group": g.get("id", "")})
     return out
 

@@ -41,6 +41,10 @@ _UNITS = frozenset(
     "kilometers kilometre kilometres mile miles meter meters metre metres centimeters centimetres inch inches foot feet "
     "ton tons tonnes gigatons gram grams kilo kilos ounces liter liters litre litres watt watts kilowatts megawatts "
     "gigabyte gigabytes megabytes terabytes mm cm m km kg g mg ml mph kph w kw gb mb tb fps am pm a.m p.m "
+    "km/h m/s o'clock prozent grad jahr jahre jahren monat monate monaten woche wochen tag tage tagen stunde stunden "
+    "minuten sekunden million millionen milliarde milliarden tausend hundert kilometern metern uhr mal leute menschen "
+    "pour cent ans an mois semaines jours heures minutes secondes mille milliers milliards fois personnes "
+    "por ciento grados años año meses semanas días horas minutos segundos mil millones veces personas kilómetros metros "
     "people times points half thirds quarters fifths tenths hundred thousand million billion trillion per".split()
 )
 _TITLES = frozenset("dr mr mrs ms prof st mt ft gen sen rep lt sgt capt col rev fr".split())  # "Dr." ends no sentence
@@ -49,6 +53,8 @@ _COUNTED = frozenset(  # "page 12", "version 2.1"
     "page chapter part step level day week year version number no figure volume episode season phase stage type room gate "
     "route line lane track floor act scene section article question rule lesson game round".split()
 )
+_BYNAMES = frozenset("great terrible conqueror magnificent younger elder first second third fourth fifth sixth".split())
+_LEADS = frozenset("van von da di del della al ibn bin ter".split())  # "van Gogh" without a first name
 _PARTS = frozenset("half thirds quarters fifths tenths".split())
 _MONTHS = frozenset("january february march april may june july august september october november december".split())
 _SAID_TOGETHER = frozenset(
@@ -96,7 +102,8 @@ def bare(text: str) -> str:
 
 def is_number(text: str) -> bool:
     b = bare(text)
-    return bool(_NUMBER.match(b)) or b in _NUMBER_WORDS
+    parts = re.split(r"[-\u2013]", b)  # "twenty-five", "20-30"
+    return all(_NUMBER.match(p) or p in _NUMBER_WORDS or k and p == "one" for k, p in enumerate(parts))
 
 
 def _capital(text: str) -> bool:
@@ -116,7 +123,7 @@ def _initials(text: str) -> bool:
 
 
 def _digits(text: str) -> bool:
-    return bool(_NUMBER.match(bare(text)))
+    return is_number(text) and bare(text)[:1] in "$£€0123456789"
 
 
 def _comma(text: str) -> bool:
@@ -130,12 +137,12 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
     out: list[bool] = []
     for k in range(n - 1):
         a, b, x, y = texts[k], texts[k + 1], low[k], low[k + 1]
-        if _comma(a) or (ends_sentence(a) and not (_initials(a) and _capital(b))):
+        if _comma(a) or (ends_sentence(a) and not (x == "no" and _digits(b)) and not (_initials(a) and _capital(b))):
             out.append(False)
             continue
         opens = (k == 0) if sentence_start is None else bool(sentence_start[k])
         named = _named(a, x, opens)
-        name = named and _capital(b)
+        name = (named or x in _LEADS and a[:1].islower()) and _capital(b)
         unit = bool(out and out[-1]) and x in _UNITS and y in _UNITS  # "1.5 degrees Celsius"
         counted = _digits(b) and (x in _COUNTED or named or re.match(r"^[a-z]+[A-Z]", a) is not None)  # "page 12", "Apollo 11"
         after = _digits(a) and _capital(b) and (y in _MONTHS or bool(out and out[-1]))  # "4 July", "iPhone 15 Pro"
@@ -148,10 +155,21 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
             or (is_number(a) and (y in _UNITS or is_number(b)))
             or (x == "one" and y in _NUMBER_WORDS and y in _UNITS)
             or (x == "per" and y in _UNITS)
+            or (x == "no" and a.endswith(".") and _digits(b))
         )
     # what stands between two halves: "Battle of Anghiari", "one hundred and ten", "three point five"
     for k in range(1, n - 1):
         if _comma(texts[k - 1]) or _comma(texts[k]):
+            continue
+        if (
+            low[k] in ("and", "a") and is_number(texts[k - 1]) and low[k : k + 3] == ["and", "a", "half"]
+        ):  # "two and a half times"
+            out[k - 1] = out[k] = out[k + 1] = True
+            if k + 2 < n - 1 and low[k + 3] in _UNITS:
+                out[k + 2] = True
+            continue
+        if low[k] in ("to", "or") and is_number(texts[k - 1]) and is_number(texts[k + 1]):  # "3 to 4 dollars"
+            out[k - 1] = out[k] = True
             continue
         if low[k] in ("and", "point") and is_number(texts[k + 1]) and (is_number(texts[k - 1]) or low[k - 1] == "one"):
             joined = low[k] == "point" or low[k - 1] in ("hundred", "thousand", "million")
@@ -159,6 +177,8 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
                 out[k - 1] = out[k] = True
         end = next((j for j in range(k, min(n, k + 3)) if low[j] not in _JOINERS), k)
         opens = (k == 1) if sentence_start is None else bool(sentence_start[k - 1])
+        if low[k] == "the" and _named(texts[k - 1], low[k - 1], opens) and _capital(texts[k + 1]) and low[k + 1] in _BYNAMES:
+            out[k - 1] = out[k] = True
         if end > k and low[k] != "the" and _named(texts[k - 1], low[k - 1], opens) and _capital(texts[end]):
             out[k - 1 : end] = [True] * (end - k + 1)
     return out
@@ -293,7 +313,8 @@ def _break(ws: Sequence[Word], k: int, tied: Sequence[bool]) -> float:
     if ends_sentence(a.text):
         return -1.0
     gap = b.t0 - a.t1
-    cost = 1.6 + (0.6 if is_number(a.text) else 0.0)  # "ten | campuses" leaves the reader waiting
+    hurried = 3.0 * max(0.0, 0.3 - (b.t0 - a.t0)) / 0.3  # the next block would take this word away as soon as it is there
+    cost = hurried + 1.6 + (0.6 if is_number(a.text) else 0.0)  # "ten | campuses" leaves the reader waiting
     if _comma(a.text):
         cost -= 1.3
     elif bare(b.text) in _OPENERS:

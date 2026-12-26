@@ -591,7 +591,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.kind === 'title-card' && now.title ? now.title : c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
     }
     for (const g of (style && answer.words?.[p.id]?.type) || []) {
-      const at = p.from + inPart(p, g.t);
+      const at = Math.max(p.from, p.from + inPart(p, g.t) + (g.late ?? 0));
       if (g.t < p.t0 - EPS || g.t1 > p.t1 + EPS) continue; // shortened since: placed anew in a moment
       blocks.push({ ...g, at, dur: Math.min(g.dur, now.seconds - at), from: p.from, to: p.from + p.s });
     }

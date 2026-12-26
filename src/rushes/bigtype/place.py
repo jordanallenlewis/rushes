@@ -28,6 +28,7 @@ FACE_H = 0.31  # the face's share of the frame's height (of a tall frame's width
 MAX_ZOOM = 1.45
 FACE_X = 0.73  # where the face stands (from the free side) in a wide frame
 FACE_Y_TALL = 0.60  # and how far down it stands in a tall one, the words above
+PAST = 0.26  # at most this share of a wide frame lies past the picture's edge
 LOOKS = 0.09  # |yaw| from here on the speaker looks to a side
 MAP_W = 160  # the map of what is in the way
 
@@ -77,7 +78,7 @@ def frame_for(face: Sequence[float], side: int, tall: bool, aspect: float, max_z
         x = min(max(0.0, 1 - 1 / s), max(0.0, cx - 0.5 / s))
         return View(x, min(cy - FACE_Y_TALL / s, 1 - 1 / s), s)  # a low face has its room above: nothing black below it
     at = FACE_X if side < 0 else 1 - FACE_X
-    x = cx - at / s
+    x = min(max(cx - at / s, -PAST / s), 1 - (1 - PAST) / s)  # not half the frame past the picture's edge: that is a panel
     top = face[1] - 0.45 * face[3]  # the hair
     y = min(max(0.0, cy - 0.40 / s), max(0.0, top)) if top > 0 else 0.0
     return View(x, min(y, 1 - 1 / s), s)

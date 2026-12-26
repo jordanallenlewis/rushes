@@ -1471,28 +1471,24 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             if not (heal := _useful_heal(ctx, heal, ran)):
                 log("qa: no automatic repair would change this result; not rendering again")
                 return ok
-            restart = (
-                "cut"
-                if heal.get("edges")
-                else "audio"
-                if heal.get("audio")
-                else "graphics"
-                if heal.get("overlays")
-                else "spokentype"
-            )
+            steps = {"edges": "cut", "audio": "audio", "overlays": "graphics", "type": "spokentype"}  # in the order they run
+            restart = next(step for what, step in steps.items() if heal.get(what))
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
+            had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
             if not (heal.get("overlays") or heal.get("type")) and not _repair_changes_the_edit(ctx, heal, restart):
                 log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
                 ctx.failed = "qa"
                 return False
             if heal.get("edges") or heal.get("overlays") or heal.get("type"):
-                had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
                 kept = [x for x in had.get("type") or [] if x not in (heal.get("type") or [])]  # an earlier refusal still holds
-                jsave(ctx.w("qa-heal.json"), {**heal, "type": kept + heal.get("type", [])} if kept or heal.get("type") else heal)
-            log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
+                before = had if heal.get("type") else {}
+                refused = {"type": kept + heal.get("type", [])} if kept or heal.get("type") else {}
+                jsave(ctx.w("qa-heal.json"), {**before, **heal, **refused})
+            parts = ", ".join("large words" if k == "type" else k for k in sorted(heal))
+            log(f"qa: repairing {parts} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
                 "notice",
-                f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
+                f"QA repaired {parts} automatically and is re-checking once",
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
