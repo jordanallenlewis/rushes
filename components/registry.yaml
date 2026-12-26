@@ -3030,7 +3030,7 @@ components:
   licence_flags:
   - cloud-key
   licence_fit_for_core: plugin
-  pinned_version: "0.179.0"
+  pinned_version: "0.180.0"
   update_source:
     type: npm
     id: '@openai/codex'
