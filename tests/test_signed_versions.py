@@ -514,7 +514,7 @@ def test_other_shorts_chosen_by_an_agent_wait(three, monkeypatch):
 
 def test_a_version_put_back_can_be_signed_although_its_edits_are_older(desk):
     """Its edits differ from those of the last run; that is no change that waits."""
-    for n, key in enumerate(("one", "two")):
+    for key in ("one", "two"):
         (desk.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "captions": [{"t": 0.0, "text": key}]}))
         desk.captions(key)
         assert desk.render(only="captions") == "done" and desk.render() == "done"
