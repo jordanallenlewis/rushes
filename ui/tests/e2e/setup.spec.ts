@@ -5,10 +5,9 @@ const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'Set up Rushes'
 const KEEP = 'Keep the GPU reserved while the studio is open';
 
 test('Continue through every step leads to adding footage and ends the first run', async ({ page }) => {
-  await page.goto('');
+  await page.goto('#/setup'); // nobody is sent here: it opens when somebody asks for it
   const sheet = sheetOf(page);
-  await expect(sheet).toBeVisible(); // it opens by itself on the first launch
-  await expect(page).toHaveURL(/#\/setup$/);
+  await expect(sheet).toBeVisible();
   const title = sheet.getByRole('heading', { level: 2 });
   await expect(title).toHaveText('Choose the hardware Rushes may use');
   await expect(page.locator('.btn.primary')).toHaveCount(1);
@@ -20,11 +19,9 @@ test('Continue through every step leads to adding footage and ends the first run
   await expect(sheet.getByTestId('setup-drop')).toContainText('Drop a recording here');
   await sheet.getByRole('button', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/#\/new$/);
-  // done: the home offers a project, not the setup
   await page.goto('#/');
-  await expect(page.getByRole('heading', { name: 'Drop footage to start a project' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Set up Rushes' })).toHaveCount(0);
-  await expect(page.locator('.btn.primary')).toHaveText('New project');
+  await expect(page.getByRole('heading', { name: 'Drop a video here' })).toBeVisible();
+  await expect(page.locator('.btn.primary')).toHaveText('Choose a video');
 });
 
 test('choosing in every step, then the check says what ran where', async ({ page }) => {

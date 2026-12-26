@@ -6,16 +6,16 @@
 rushes setup
 ```
 
-Four short steps, the same ones the studio shows on its first run: the hardware Rushes may use, the AI service (or
+Four short steps, the same ones as **Set up Rushes** in the menu of the studio's project list: the hardware Rushes may use, the AI service (or
 none), a short test that says what ran where, and how to add your footage. Enter takes the answer in brackets and `s`
-skips a step. Skipping everything is fine: Rushes then uses what it finds and edits without further questions.
+skips a step. None of it is needed before your first video: Rushes then uses what it finds and edits without further questions.
 
 The choices go to `~/.config/rushes/settings.toml` as profile keys. Run `rushes setup` again, or open Settings in the
 studio, to change them.
 
 To use another computer, [switch on sharing there](two-computers.md). In Hardware, choose **Add device** and
 **Find devices**, or enter `find` at the terminal prompt. Choose a result or type an address and enter the code
-shown there. On the first run, **Use another computer too** in the hardware step opens the same choice. You can also
+shown there. In **Set up Rushes**, **Use another computer too** in the hardware step opens the same choice. You can also
 [set its address in the environment](../remote-workers.md).
 
 **Test these choices** runs the bundled sample through the first cut on the CPU, using its timed transcript and
@@ -26,7 +26,7 @@ The sample stays on this computer. The check also asks paired devices whether th
 ## Install first-choice tools
 
 On the studio’s Hardware screen, review the download sizes and licences and choose **Install first-choice tools**.
-On the first run they are under **Tools on this computer** in the hardware step. The desktop app uses the same screen.
+In **Set up Rushes** they are under **Tools on this computer** in the hardware step. The desktop app uses the same screen.
 In the terminal, `rushes setup` offers the same downloads during the check step. Press Enter to skip installation.
 
 Run `rushes tools status best` for the offline list. Run `rushes tools install best` to see it and confirm once,

@@ -82,11 +82,13 @@ import type {
   StyleUpdate,
   LookRead,
   LookSaved,
+  SpeechModel,
 } from './types';
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making, PageShot, WebPage } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Imports } from './imports';
+import type { StartChoices } from './start';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
 
@@ -212,6 +214,7 @@ export class Client {
       signoff: caps.signoff === true,
       new_take: caps.new_take === true,
       upload: caps.upload === true,
+      start: caps.start === true,
       upload_resume: caps.upload_resume === true,
       imports: caps.imports === true,
       doctor: caps.doctor === true,
@@ -551,6 +554,18 @@ export class Client {
   }
   profilePreviewState(id: string): Promise<ProfilePreview> { return this.get<ProfilePreview>(`api/profile/preview/${enc(id)}`); }
   newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
+  /** A new project called after a recording, always one of its own (capabilities.start). */
+  newProject(file: string): Promise<NewTake> { return this.post<NewTake>('api/takes', { file }); }
+  start(take: string): Promise<StartChoices> { return this.get<StartChoices>(`api/takes/${enc(take)}/start`); }
+  /** Some of the choices; the others stay as they are. */
+  saveStart(take: string, some: Partial<Omit<StartChoices, 'named'>>): Promise<StartChoices> { return this.post<StartChoices>(`api/takes/${enc(take)}/start`, some); }
+  /** Remove a project that never got a recording. */
+  discard(take: string, mine: string[] = []): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`, mine.length ? { mine } : undefined); }
+  speech(profile: string, take?: string): Promise<SpeechModel> { return this.get<SpeechModel>('api/speech', { profile, take }); }
+  fetchSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile }); }
+  stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
+  /** The styles with what their cards are drawn from. */
+  stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }
   example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
   /** Name a project; null drops the manual name (the video's title shows again). */
   rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }
@@ -579,7 +594,7 @@ export class Client {
     return env.data;
   }
   pagePicture(take: string, page: string): string { return this.url(`media/${enc(take)}/@page/${page}.jpg`, {}, true); }
-  storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */
@@ -634,23 +649,23 @@ export class Client {
   /** The page that opens in a window of its own, where the person picks the file. */
   importUrl(take: string, place: string): string { return this.url(`api/imports/start/${enc(place)}`, { take }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
-  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
-    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);
-    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`;
+  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, /** Tells it from another file of its name (`markOf`). */ mark = ''): Promise<{ file: string; size: number }> {
+    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal, mark);
+    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`; const which = { mark: mark || undefined };
     await resumeUpload(file, {
-      status: () => this.get<{ offset: number; done: boolean }>(url),
-      send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
+      status: () => this.get<{ offset: number; done: boolean }>(url, which),
+      send: (blob, first, last, total, sent) => this.sendChunk(this.url(url, which), blob, `bytes ${first}-${last}/${total}`, sent, signal),
       stopped: () => !!signal?.aborted,
     }, onProgress);
     return { file: file.name, size: file.size };
   }
   /** Set from capabilities.upload_resume: an older serve takes whole files only. */
   resumable = false;
-  private sendChunk(path: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
+  private sendChunk(url: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new ApiError(0, null));
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', url);
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.setRequestHeader('Content-Range', range);
@@ -665,14 +680,16 @@ export class Client {
       signal?.addEventListener('abort', () => x.abort()); x.send(blob);
     });
   }
-  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
-    return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal);
+  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, mark = ''): Promise<{ file: string; size: number }> {
+    return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal, { mark: mark || undefined });
   }
+  /** The name under which this very file is in the project already; '' when it is not, or the server cannot tell. */
+  async sentBefore(take: string, name: string, mark: string): Promise<string> { return (await this.get<{ there?: string }>(`api/takes/${enc(take)}/upload/${enc(name)}`, { mark })).there ?? ''; }
   /** A whole file as the body, with its progress. */
-  private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<T> {
+  private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, query: Record<string, string | undefined> = {}): Promise<T> {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', this.url(path, query));
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : file.size);

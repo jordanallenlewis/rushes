@@ -44,9 +44,10 @@ export function doctorRows(a: DoctorAnswer): DoctorRow[] {
   const core = obj(r.core_models);
   const missing = Array.isArray(core.missing) ? (core.missing as unknown[]).map(String) : [];
   rows.push({
-    id: 'models', title: 'Core models', ok: !missing.length, needed: true,
-    detail: missing.length ? `Missing: ${missing.join(', ')}.` : 'All there.',
-    fix: missing.length ? `Run ${String(core.fix || 'rushes models fetch --core')} in a terminal.` : '',
+    // a video is made without them, in less detail: something to add, never an alarm
+    id: 'models', title: 'Models for finer work', ok: !missing.length, needed: false,
+    detail: missing.length ? `${missing.length === 1 ? 'One is' : `${missing.length} are`} not here yet (optional).` : 'All there.',
+    fix: missing.length ? 'Get them on the Hardware page.' : '',
   });
   for (const [name, v] of Object.entries(obj(r.best_tools))) {
     const t = obj(v);

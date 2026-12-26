@@ -24,13 +24,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, hearing, origin, pages, procs
+from .. import edit_log, hearing, origin, pages, procs, speech_model
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
@@ -361,7 +361,13 @@ def view(
         # a storyboard of another Rushes version, or a damaged one: it can be made again, the edits stay in the log
         there = (run / "work" / "storyboard" / "proposal.json").is_file()
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
-        return {"state": "none", "stamp": "", "making": making, "problem": problem}
+        brief = str(edit_log.snapshot(take).get("brief") or "") if (take / edit_log.LOG).is_file() else ""
+        more = (
+            {"recordings": sum(p.suffix.lower() not in read.STILL_EXT for p in read.material(take))}
+            if (making or {}).get("needs")
+            else {}
+        )
+        return {"state": "none", "stamp": "", "making": making, "problem": problem, **({"brief": brief} if brief else {}), **more}
     p = _profile(prof, dirs)
     boards.recall(take, run, p)
     files = boards.files(take, prof)
@@ -389,6 +395,7 @@ def view(
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
     why: dict[str, str] = {}
+    frame = _frame(p, entries, _first(doc, files))
     return {
         "state": "ready",
         "stamp": rev_of(
@@ -400,9 +407,12 @@ def view(
         "board": doc,
         "words": said,
         **({"type": large} if large else {}),
-        "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
+        "captions": edits.captions_of(doc, said, tall=frame["height"] > frame["width"] if frame else _tall(doc, files))
+        if captions
+        else {},
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take, why),
         "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
+        **({"frame": frame} if frame else {}),
         "files": files,
         "pictures": have,
         "speaker": speaker_over(run, p),
@@ -427,6 +437,20 @@ def speaker_over(run: Path, prof: Any) -> bool:
         return not json.loads(read_text_shared(run / "work" / "ingest.json")).get("cam")
     except (OSError, ValueError, AttributeError):
         return True
+
+
+def _frame(p: Any, entries: dict, first: dict) -> dict | None:
+    """The shape the video gets: what was chosen for it, else the style's. None: it is that of its recording."""
+    size = [entries.get(f"profile/render.{k}") or (p.get(f"render.{k}") if p is not None else 0) for k in ("width", "height")]
+    seen = [first.get("width") or 0, first.get("height") or 0]
+    if not all(size) or not all(seen) or _lies(*size) == _lies(*seen):
+        return None
+    return {"width": int(size[0]), "height": int(size[1])}
+
+
+def _lies(width: float, height: float) -> int:
+    """1: wide, -1: upright, 0: square or nearly."""
+    return (width > height * 1.1) - (height > width * 1.1)
 
 
 def _tall(doc: dict, files: dict[str, dict]) -> bool:
@@ -818,7 +842,11 @@ def still(take: Path, key: str, at: float) -> bytes:
 # ------------------------------------------------------------------------------------------------------------- making
 @dataclass
 class Making:
-    proc: subprocess.Popen
+    proc: subprocess.Popen | None = None  # None: something has to be there before it can start
+    waits: dict | None = None  # how far that is (``speech_model.Fetch.view``)
+    give_up: Callable[[], None] | None = None
+    needs: str = ""  # what it ended without: "speech-model"
+    silent: bool = False  # the person said that nobody speaks
     started: float = field(default_factory=time.time)
     step: str = "files"
     files: list[dict] = field(default_factory=list)
@@ -833,6 +861,7 @@ class Making:
         return {
             "state": state, "step": self.step, "started": round(self.started, 2), "files": self.files, "improved": self.improved,
             "problems": self.problems, "error": self.error,
+            **({"waits": self.waits} if self.waits else {}), **({"needs": self.needs} if self.needs else {}),
         }  # fmt: skip
 
     def hear(self, ev: dict) -> None:
@@ -856,6 +885,9 @@ class Making:
             self.step = "sketch-pictures" if step == "sketch" and not ev.get("complete") else step
 
 
+HEARD = "Rushes hears somebody speak in it. To know what is said, it needs the speech model or your own transcript."
+
+
 class Makers:
     """The storyboards being made by this server, one per take and profile."""
 
@@ -873,23 +905,64 @@ class Makers:
         with self._lock:
             return sum(not made.over for made in self._all.values())
 
-    def start(self, take: str, prof: str, flags: list[str]) -> dict:
+    def going(self) -> dict[str, str]:
+        """Take -> the profile whose storyboard is being made, or waits for something to begin."""
+        with self._lock:
+            return {take: prof for (take, prof), m in self._all.items() if not m.over and not m.stopped}
+
+    def waiting(self) -> int:
+        """How many storyboards wait for something before they can begin."""
+        with self._lock:
+            return sum(m.proc is None and not m.over and not m.stopped for m in self._all.values())
+
+    def start(
+        self, take: str, prof: str, flags: list[str], first: Callable[[Making], None] | None = None,
+        give_up: Callable[[], None] | None = None, silent: bool = False,
+    ) -> dict:  # fmt: skip
+        """``first``: what must be there before it can begin, waited for on a thread of its own; it raises when it
+        cannot be had. ``give_up`` ends that wait."""
+        argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:
                 return old.view()  # pressed twice: the same one
-            argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
-            proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
-                argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                start_new_session=os.name == "posix", creationflags=procs.start_flags(),
-            )  # fmt: skip
-            procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
-            made = self._all[(take, prof)] = Making(proc)
-        threading.Thread(target=self._follow, args=(made,), daemon=True).start()
+            made = Making(give_up=give_up, silent=silent)
+            if first is None:
+                made.proc = self._launch(argv)
+            else:
+                made.step = "speech-model"
+            self._all[(take, prof)] = made
+        threading.Thread(target=self._go, args=(made, argv, first), daemon=True).start()
         return made.view()
+
+    def _launch(self, argv: list[str]) -> subprocess.Popen:
+        proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
+            argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=os.name == "posix", creationflags=procs.start_flags(),
+        )  # fmt: skip
+        procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
+        return proc
+
+    def _go(self, made: Making, argv: list[str], first: Callable[[Making], None] | None) -> None:
+        if first is not None:
+            try:
+                first(made)
+                with self._lock:  # Stop either comes before the program or finds it
+                    if not made.stopped:
+                        made.step, made.waits, made.proc = "files", None, self._launch(argv)
+            except Exception as e:  # noqa: BLE001 - whatever it was, the page is told and may try again
+                if not made.stopped:
+                    made.error = e.message if isinstance(e, RushesError) else "Rushes could not start the storyboard."
+                    made.needs = "speech-model" if made.waits else ""
+                    log(f"storyboard: not started ({type(e).__name__})")
+            if made.proc is None:
+                made.over = True
+                return
+        self._follow(made)
 
     @staticmethod
     def _follow(made: Making) -> None:
         envelope: dict = {}
+        assert made.proc is not None
         for line in made.proc.stdout or ():
             try:
                 ev = json.loads(line)
@@ -904,28 +977,39 @@ class Makers:
         if code and not made.stopped:
             error = envelope.get("error") or {}
             made.error = str(error.get("message") or "Rushes stopped before the storyboard was finished.")
+            made.needs = "speech-model" if error.get("reason") == speech_model.REASON else ""
+            if made.needs and made.silent:
+                made.error = HEARD
         made.over = True
 
     def stop(self, take: str, prof: str) -> dict | None:
         made = self._all.get((take, prof))
         if made and not made.over:
-            made.stopped = True
+            with self._lock:
+                made.stopped = True
+                proc = made.proc
+            if proc is None:
+                if made.give_up:
+                    made.give_up()
+                return made.view()
             self._signal(made, signal.SIGTERM)  # it ends its programs itself, and knows then why they ended
-            threading.Thread(target=self._end, args=(made,)).start()
+            threading.Thread(target=self._end, args=(proc,)).start()
         return made.view() if made else None
 
     @staticmethod
-    def _end(made: Making, grace_s: float = 3.0) -> None:
+    def _end(proc: subprocess.Popen, grace_s: float = 3.0) -> None:
         """What is left of a stopped one goes: itself when it hangs, and programs it did not end."""
         if os.name != "posix":
             return  # its job ended with everything in it
         with contextlib.suppress(subprocess.TimeoutExpired):
-            made.proc.wait(grace_s)
+            proc.wait(grace_s)
         with contextlib.suppress(ProcessLookupError, PermissionError):  # nothing is left
-            os.killpg(made.proc.pid, signal.SIGKILL)
+            os.killpg(proc.pid, signal.SIGKILL)
 
     @staticmethod
     def _signal(made: Making, sig: int) -> None:
+        if made.proc is None:
+            return
         try:
             if os.name == "posix" and made.proc.poll() is None:
                 os.kill(made.proc.pid, sig)

@@ -311,6 +311,7 @@ class Plan:
     point: str = ""
     spelling: dict[str, str] = field(default_factory=dict)  # as heard -> as written
     by: str = "rules"
+    problem: str = ""
 
     def copy(self) -> Plan:
         import copy  # noqa: PLC0415
@@ -631,7 +632,8 @@ def lay_out(
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
-        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m],
+        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m]
+        + ([plan.problem] if plan.problem else []),
         "questions": [],
         "review": [],
         "made": {"by": plan.by},

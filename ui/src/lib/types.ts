@@ -49,6 +49,8 @@ export interface Capabilities {
   doctor?: boolean;
   example?: boolean;
   source_media?: boolean;
+  /** The start page: projects named by the server, choices kept with them, the speech model. */
+  start?: boolean;
   /** Rename, delete (to the trash) and restore projects (#256, #257). */
   projects?: boolean;
   /** GET /api/ai and POST /api/ai/test: the AI services screen. */
@@ -234,7 +236,13 @@ export interface SetupCheck {
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
 /** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
-export interface ProfileRow { name: string; description: string; level?: string }
+export interface ProfileRow { name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
+/** GET /api/speech: the model that turns speech into words. `tools`: what is missing here altogether, in words. */
+export interface SpeechModel {
+  state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
+  name?: string; size?: number | null; done?: number; total?: number | null; left?: number | null; message?: string; reason?: string; tools?: string;
+  /** The person's own words with times, which are used instead: the file's name. */ transcript?: string; one?: boolean; transcript_problem?: string;
+}
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
   choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
@@ -246,8 +254,8 @@ export interface ProfilePreview {
   id: string; state: 'rendering' | 'done' | 'failed'; progress: number; piece: string; seconds: number | null;
   picture: { take: string; profile: string; stage: string; at: number } | null; message?: string;
 }
-export interface NewTake { take: string; path: string; created: boolean; }
-export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; }
+export interface NewTake { take: string; path: string; created: boolean; name?: string; }
+export interface TakeFile { name: string; mark?: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; /** It does not open. */ broken?: boolean; }
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 
@@ -261,7 +269,9 @@ export interface TakeRun {
   /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */
   name?: string;
   /** manual | title | take; take means no title yet (shown as untitled). Absent from older serves. */
-  name_source?: 'manual' | 'title' | 'take';
+  name_source?: 'manual' | 'title' | 'file' | 'take';
+  /** The finished video's length in seconds. */
+  length?: number | null;
   /** The finished video's title (out/meta.json), when the package stage wrote it. */
   title?: string | null;
   /** A storyboard was made (#849). */
@@ -308,6 +318,13 @@ export interface Take {
   runs: TakeRun[];
   /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
   hidden?: boolean;
+  /** What the project is called before it has a run: typed by the person (`manual`) or its recording's name (`file`). */
+  name?: string;
+  name_source?: 'manual' | 'file';
+  /** When it was last worked on, before it has a run. */
+  updated?: number | null;
+  /** The profile whose storyboard is being made now. */
+  making?: string;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';

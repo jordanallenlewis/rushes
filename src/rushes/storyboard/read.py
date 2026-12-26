@@ -14,6 +14,8 @@ Invariants:
 - Among several recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
+- Without its speech model the read ends and says so; it never goes on without the words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
+- Only a recording with sound gets the shared transcript. Test: tests/test_storyboard_read.py::test_only_the_recording_with_sound_gets_the_transcript
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
 
@@ -608,6 +610,7 @@ class Reader:
         self.rows: list[dict] = []
         self.seconds: dict[str, float] = {}
         self.started = time.monotonic()
+        self.over = False  # nobody needs the rest of the pictures any more
 
     def tell(self, kind: str, **data: Any) -> None:
         with self._lock:  # one at a time, so a listener needs no lock of its own
@@ -621,12 +624,13 @@ class Reader:
         memo.parent.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(min(4, self.threads)) as pool:
             rows = list(pool.map(lambda p: look_at_file(p, self.take, memo, self.root), found))
-        from ..stages.transcribe import _sidecar  # noqa: PLC0415
+        from ..speech_model import transcripts  # noqa: PLC0415
 
-        recorded = [r for r in rows if r["kind"] in ("video", "sound")]
-        if len(recorded) == 1 and (side := _sidecar(self.take)) is not None:
-            recorded[0]["sidecar"] = str(side)  # the take's own transcript, as the full run reads it
-        for r in rows:
+        sound = {p for p, r in zip(found, rows) if r["sound"] and r["kind"] in ("video", "sound")}
+        sides = transcripts(self.take, found, sound)
+        for path, r in zip(found, rows):
+            if side := sides.get(path):
+                r["sidecar"] = str(side)
             r |= {"words": [], "timing": "none", "shots": [], "copies": [], "bad": []}
             self.tell("file", file=r["name"], kind_of=r["kind"], duration=r["duration"])
             if r["problem"]:
@@ -641,6 +645,7 @@ class Reader:
 
     def words(self) -> None:
         from ..compute import share  # noqa: PLC0415
+        from ..speech_model import NoSpeechModel  # noqa: PLC0415
 
         for r in self.rows:
             if not r["sound"] or r["kind"] not in ("video", "sound"):
@@ -666,6 +671,9 @@ class Reader:
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)
+            except NoSpeechModel:  # not one file's fault: a talking video would become a storyboard without a word
+                self.over = True
+                raise
             except (OSError, RushesError, ValueError, LookupError, RuntimeError, subprocess.CalledProcessError) as e:
                 failed = (
                     "the speech recognition tool failed" if isinstance(e, subprocess.CalledProcessError) else type(e).__name__
@@ -697,6 +705,8 @@ class Reader:
         looks: dict[str, list[dict]] = {r["name"]: [] for r in rows}
         todo = [(k, r, p) for r in rows for k, p in enumerate(pieces_of(r))]
         for k, r, p in sorted(todo, key=lambda x: x[0] > 0):  # the start of every file first
+            if self.over:
+                return
             n = self.share_of("pictures")
             try:
                 copy = light_copy(r, p, n)

@@ -376,6 +376,8 @@ def find(story: Story) -> dict | None:
     from .propose import _obj, _text, unsupported  # noqa: PLC0415
 
     ids = [u["n"] for u in story.units if not u["flag"]]
+    if not ids:
+        return None  # nothing in it can be used: there is nothing to promise
     n = {"type": "integer", "minimum": ids[0], "maximum": ids[-1]}
     schema = _obj(
         finds={"type": "array", "minItems": 1, "maxItems": 5, "items": _obj(part=n, what=_text(170))},
