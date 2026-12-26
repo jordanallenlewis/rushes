@@ -512,6 +512,15 @@ class WanGPProvider(Provider):
             failed = _UNREACHABLE.get(base)
         return not (failed and time.time() - failed < UNREACHABLE_TTL_S)
 
+    def installed(self, settings: dict[str, Any] | None = None) -> bool:
+        return bool(endpoint(settings or {}))
+
+    def broke(self, settings: dict[str, Any] | None = None) -> bool:
+        return self.installed(settings) and not self.available(settings)
+
+    def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
+        return "it did not answer a moment ago" if self.broke(settings) else None
+
     def generate(self, request: Request) -> Generated:
         settings = request.settings
         base = endpoint(settings)

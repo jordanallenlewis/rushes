@@ -167,6 +167,19 @@ def test_a_sound_service_that_is_refused_is_told_when_another_one_helps(ctx_fact
         assert r.gates["first_choice"] and "restricted" in row["why"] and row["used"] == "local:earshot", row
 
 
+def test_a_refused_sound_service_alone_leaves_the_built_in_sounds(ctx_factory, sounds):
+    def refused(_request):
+        raise GP.Refused("refused before any outbound call: the project is restricted (medical)")
+
+    sounds.generate = refused
+    ctx = _sfx_ctx(ctx_factory, **{"sound.sfx_source": sounds.id})
+    for _ in range(3):
+        run_stage(ctx, load_stages()["sfx"], force=True)
+        r = _check(ctx)
+        row = A._row(r, "sound effects")
+        assert r.gates["first_choice"] and "restricted" in row["why"] and row["used"] == "built-in sounds", row
+
+
 def test_a_listed_sound_service_that_is_away_is_told_before_the_start(ctx_factory, sounds):
     ctx = ctx_factory(**{"sound.sfx": "subtle", "generate.preference": [sounds.id]})
     sounds.available = lambda settings=None: False

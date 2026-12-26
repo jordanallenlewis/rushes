@@ -181,6 +181,23 @@ def test_sounds(ctx_factory, tmp_path, maker):  # noqa: F811
         assert r.gates["first_choice"] and "restricted" in row["why"] and not row["ready"], r.info
 
 
+@pytest.mark.parametrize("ask", [A.CLIP, A.STILL], ids=["clip", "still"])
+def test_a_known_face_never_fails_the_check(ctx_factory, monkeypatch, maker, ask):  # noqa: F811
+    """The name comes from the prompt's own words here: the rule is the same whoever gives it."""
+    real = generate._safe_prompt
+    monkeypatch.setattr(generate, "_safe_prompt", lambda prompt, _names=(): real(prompt, ["Ana Lee"]))
+    ask = ask | {"generate": "portrait of Ana Lee"}
+    ctx = ctx_factory(**{"broll.inserts": {"sea": ask}, "generate.enabled": True})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    for _ in range(3):
+        ctx._shared.clear()
+        assert A._insert(ctx, ask) is None and maker.asked == 0
+        r = A._checked(ctx)
+        assert r.gates["first_choice"] and "blocked" in A._row(r, "generated B-roll")["why"]
+        made, _why = thumbnails._scene(ctx, "portrait of Ana Lee", (320, 180), 1, ctx.work)
+        assert "blocked" in made.refused and ctx._shared[thumbnails.SCENE_REFUSED]
+
+
 def test_a_clip_that_was_refused_does_not_excuse_one_that_broke(ctx_factory):
     asks = {"sea": A.CLIP, "sky": A.CLIP}
     ctx = ctx_factory(**{"broll.inserts": asks, "generate.enabled": True})
@@ -193,3 +210,23 @@ def test_a_clip_that_was_refused_does_not_excuse_one_that_broke(ctx_factory):
     row = next(r for r in rows if r["job"] == "generated B-roll")
     assert row["ready"] and "made before" in row["why"]
     assert ingest.NOT_MADE not in ctx._shared
+
+
+@pytest.mark.parametrize("job, asks, make", A.ASKED, ids=["music", "clip", "still"])
+def test_a_server_that_broke_a_moment_ago_is_not_excused_by_a_refusal(ctx_factory, maker, monkeypatch, job, asks, make):  # noqa: F811
+    """For some minutes it is not asked again, by any run of this program: it is still the one that broke."""
+    from rushes.generate import wangp
+
+    url = "http://127.0.0.1:9"  # nobody listens there
+    monkeypatch.setattr(wangp, "_PROBES", {})
+    monkeypatch.setattr(wangp, "_UNREACHABLE", {})
+    values = {"generate.enabled": True, "generate.preference": ["local:wangp", maker.id]}
+    ctx = ctx_factory(**asks, **values, **{"generate.providers": {"local:wangp": {"url": url}}})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    for _ in range(3):
+        _again(ctx, "privacy")
+        assert make(ctx) is None
+        r = A._checked(ctx)
+        assert not r.gates["first_choice"], A._row(r, job)
+    if job == "generated music":
+        assert "local:wangp" in A._row(r, job)["why"]

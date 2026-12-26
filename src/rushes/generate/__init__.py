@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import urllib.parse
@@ -658,8 +659,10 @@ def image(
                 if refused != spent:
                     notices.append(f"{spent}; nothing more is made")
                 refused = spent
-            elif reason := provider.unavailable_reason(attempt_settings):
-                notices.append(f"{provider.id} unavailable: {reason}")
+            else:
+                failed = failed or provider.broke(attempt_settings)
+                if reason := provider.unavailable_reason(attempt_settings):
+                    notices.append(f"{provider.id} unavailable: {reason}")
             continue
         if sent_refs and not refs_for_provider:
             notices.append(f"{provider.id} does not support image references; references were omitted")
@@ -798,6 +801,8 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
         return None
     try:
         metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+        if metadata.get("sha256") not in (None, _hash_file(path)):  # stopped between the file and its record
+            return None
         _media_ok(path, Capability(metadata["capability"]))
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
@@ -807,16 +812,35 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     return got
 
 
+VOICE_RECIPE = 2  # lines from before (1) could each be in another voice, and their records do not say so
+
+
 def _command_id(settings: dict[str, Any]) -> str:
     """The command of a text-to-speech program, which can name the voice. A digest: it can also hold a key or a folder."""
     said = json.dumps([settings.get("command"), settings.get("env")], default=str)
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
-def _speaker(blob: dict[str, Any]) -> str:
-    """Whose voice a line is in: everything it was asked with but the words, their length and the seed."""
+def _program_state(settings: dict[str, Any]) -> list[Any]:
+    """What can change the voice behind an unchanged command: its files (an update, another voice model of the same name)
+    and the values of the environment variables it may see."""
+    files = []
+    for word in settings.get("command") or []:
+        path = shutil.which(str(word)) if not files else str(word)
+        try:
+            facts = os.stat(path) if path else None
+            files.append([facts.st_size, facts.st_mtime_ns] if facts and stat.S_ISREG(facts.st_mode) else None)
+        except (OSError, ValueError):
+            files.append(None)
+    return [files, [os.environ.get(str(name)) for name in settings.get("env") or []]]
+
+
+def _speaker(blob: dict[str, Any], settings: dict[str, Any]) -> str:
+    """Whose voice a line is in: everything it was asked with but the words, their length and the seed, and the program as
+    it is now. Kept with the line. Only a digest."""
     known = {k: v for k, v in blob.items() if k not in ("prompt", "duration_s", "seed")}
     known["settings"] = {k: v for k, v in blob["settings"].items() if k not in ("timeout_s", "send_frames", "accel")}
+    known["program"] = _program_state(settings) if settings.get("command") else None
     return hashlib.sha256(json.dumps(known, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -873,7 +897,9 @@ def _generate_media(
         if provider is None or not provider.supports(capability):
             continue
         attempt_settings = _provider_settings(settings, provider)
-        named = {"command": _command_id(attempt_settings)} if spoken and attempt_settings.get("command") else {}
+        named = {"recipe": VOICE_RECIPE} if spoken else {}
+        if spoken and attempt_settings.get("command"):
+            named["command"] = _command_id(attempt_settings)
         blob = {
             "capability": capability.value,
             "provider": provider.id,
@@ -885,11 +911,11 @@ def _generate_media(
             "seed": seed,
             "settings": _public_settings(attempt_settings) | named,
         }
-        speaker = _speaker(blob) if spoken else ""
+        speaker = _speaker(blob, attempt_settings) if spoken else ""
         digest = hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
         output = root / provider.id.replace(":", "-") / f"{digest}{suffix}"
         if not fresh and (hit := _cached_media(output, prompt, seed, notices, ctx)):
-            hit.speaker = speaker
+            hit.speaker = hit.speaker or speaker  # as it was when it was made; an older record does not say
             return hit
 
         asked_settings = _asked_settings(attempt_settings) | named
@@ -914,12 +940,15 @@ def _generate_media(
         if spent or not provider.available(attempt_settings):
             if hit := before():
                 return hit
-            if spoken and not spent:
+            broke = not spent and provider.broke(attempt_settings)
+            failed = failed or broke
+            if broke or (spoken and not spent):
                 reason = provider.unavailable_reason(attempt_settings)
                 notices.append(f"{provider.id} is not there" + (f": {reason}" if reason else ""))
             refused = spent or refused
             continue
         output.parent.mkdir(parents=True, exist_ok=True)
+        written = False
         try:
             with tempfile.TemporaryDirectory(prefix="rushes-generate-", dir=output.parent) as temp_dir:
                 request = Request(
@@ -937,6 +966,7 @@ def _generate_media(
                     raise RuntimeError("provider returned no file")
                 _media_ok(generated.path, capability)
                 _normalise_media(generated.path, output, capability)
+                written = True
             actual = _media_ok(output, capability)
             metadata = {
                 "schema": "rushes.generated-asset/1",
@@ -980,7 +1010,7 @@ def _generate_media(
                 speaker=speaker,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
-            if not fresh:  # the one that was to be made again is still what it was
+            if written:  # else it is not from here: another run made it, or it was to be made again
                 output.unlink(missing_ok=True)
             notices.append(f"{provider.id} failed: {_why(e)}")
             if hit := before():

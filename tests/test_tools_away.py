@@ -509,6 +509,7 @@ def test_the_transcript_is_never_emptied_because_its_recogniser_is_gone(ctx_fact
     )
     here = {"engine": "faster-whisper"}
     monkeypatch.setattr(tr, "asr_engine", lambda *_a, **_k: here["engine"])
+    monkeypatch.setattr(tr.voice_activity, "speech_spans", lambda _wav: None)  # the voice here is a tone: nobody speaks
     rows = [{"w": "hello", "t0": 0.1, "t1": 0.3}, {"w": "ana", "t0": 0.4, "t1": 0.6}]
     monkeypatch.setattr(tr, "faster_whisper", lambda *_a, **_k: [dict(r) for r in rows])
     st = load_stages()["transcribe"]
@@ -592,6 +593,22 @@ def test_a_thumbnail_made_without_the_model_is_made_again_with_it(ctx_factory, m
         ("POST /v1/images/generations: HTTP 500", "POST /v1/images/generations: HTTP 500"),
         ("HTTP 404 for /v1/images/generations", "HTTP 404 for /v1/images/generations"),
         ("https://h.example/a/b/c failed", "https://h.example/a/b/c failed"),
+        ("https://h.example/a/b.json failed", "https://h.example/a/b.json failed"),
+        ("POST /chat/completions: HTTP 500", "POST /chat/completions: HTTP 500"),
+        ("no answer from /openai/v1/images: gone", "no answer from /openai/v1/images: gone"),
+        ("PUT /srv/client/a.mov failed", "PUT a.mov failed"),
+        ("Impossible to open '/srv/L'Oreal/Secret Launch/film.mp4'", "Impossible to open 'film.mp4'"),
+        ("cannot create /srv/clients/Bank of Berlin", "cannot create a file or folder"),
+        ("/srv/ana/Wedding of Ana and Tom", "a file or folder"),
+        ("/srv/Movies/Acme, Berlin: gone", "a file or folder: gone"),
+        ("/srv/ana/Acme: Secret/film.mp4", "a file or folder: film.mp4"),
+        ("/opt/clients/Secret: gone", "a file or folder: gone"),
+        ("/opt/homebrew/bin/ffmpeg exited 3", "ffmpeg exited 3"),
+        ("/etc/Client/ gone", "a folder gone"),
+        ("/srv/films/M\u00fcller and Sons: gone", "a file or folder: gone"),
+        ("/srv/films/Client\\ Name/x.mkv: bad", "x.mkv: bad"),
+        ("open client/x.mkv failed", "open x.mkv failed"),
+        ("Its reason is in work/scenes.json.", "Its reason is in work/scenes.json."),
     ],
 )
 def test_only_the_folders_go(said, told):

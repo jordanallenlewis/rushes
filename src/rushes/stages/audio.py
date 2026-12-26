@@ -716,6 +716,8 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
         rep["steps"].append("no generated music bed: no generation provider could make one")
         if res.refused:
             rep["music_refused"] = res.refused
+        elif res.notices:
+            rep["music_failed"] = res.notices[0]
         off = not generate.profile_settings(ctx).get("enabled")
         ctx.events.notice(
             "warning",

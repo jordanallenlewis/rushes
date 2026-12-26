@@ -104,6 +104,10 @@ class Provider(ABC):
         """It is set up and can run on this computer, also when something is in its way at this moment."""
         return self.available(settings)
 
+    def broke(self, settings: dict[str, Any] | None = None) -> bool:
+        """It is set up, and is not asked now only because it did not answer a moment ago."""
+        return False
+
     def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
         """Why the provider cannot run here and how to fix it, for a provider that can say (None: unknown or fine)."""
         return None

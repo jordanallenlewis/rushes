@@ -12,7 +12,7 @@ _LIBRARY = re.compile(r"([\w.+-]+\.so[\w.]*): cannot open shared object file")
 
 
 _ROOT = r"(?:(?:~|\.{1,2}|[A-Za-z]:|\\\\)?[\\/])"  # how a path starts: /, ~/, ../, C:\, \\server
-_QUOTED = re.compile(rf"""(['"])({_ROOT}(?:(?!\1)[^\n])*)\1""")
+_QUOTED = re.compile(rf"""(['"])({_ROOT}(?:(?!\1(?!\w))[^\n])*)\1(?!\w)""")  # an apostrophe inside is none of the two
 _PART = r"""(?:[^\s'":\\/|]|[':](?=\w))"""  # spaces only inside a folder name: " and /" is no folder
 _BEFORE = r"""(?:(?<![\w/\\.~'"-])|(?<![^\s'"=])(?P<flag>-{1,2}[A-Za-z][\w-]{0,40}?))"""  # -I/srv/x is a path too, and/or is none
 _BARE = re.compile(rf"""{_BEFORE}(?!(?<=:)//)(?P<root>{_ROOT}+)(?P<parts>(?:{_PART}(?:(?:{_PART}| )*{_PART})?[\\/]+)*)""")
@@ -20,12 +20,17 @@ _FILE = re.compile(
     r"""[^:,;'"\\/\n]{0,200}?\.(?P<kind>so(?:\.\d+)*|[A-Za-z0-9]{1,8})(?!\w|\.\w)"""
 )  # a file name at the start of what follows
 _NAME = re.compile(r"""[^\s:,;)'"\\/|]+(?: (?!(?:"""  # a folder name: up to a sign or a word that goes on with the sentence
-                   r"""to|from|into|and|or|in|on|for|is|are|was|has|does|did|could|cannot|not|failed|with|as|of|at|by)\b)"""
-                   r"""[^\s:,;)'"\\/|~]+){0,8}""")  # fmt: skip
+                   r"""to|from|into|and|or|in|on|for|is|are|was|has|does|did|could|cannot|not|failed|with|as|of|at|by)\b(?! [A-ZÀ-ÖØ-Þ]))"""
+                   r"""[^\s:,;)'"\\/|~]+){0,8}(?:, [A-ZÀ-ÖØ-Þ][^\s:,;)'"\\/|]*)*""")  # fmt: skip
 _WEB = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) $")  # what follows is an address on a server
-_PROGRAMS = re.compile(r"/(?:usr|bin|sbin|opt|lib|lib64|proc|dev|sys|etc|System|Library/Developer)/")  # nobody's own names
+_PROGRAMS = re.compile(r"(?:[^\n]*/)?s?bin/$|/(?:proc|dev|sys)/")  # a program in its folder, or a device: nobody's own names
 _SPACE = re.compile(r"\s")
-_API = re.compile(r"/(?:v\d+|api|mcp)/")
+_DISK = r"/(?:srv|home|Users|mnt|media|tmp|var|private|Volumes|opt|root|run|data|usr|etc)/"  # never an address on a server
+_API = re.compile(rf"(?!{_DISK})/(?:[\w-]+/)?(?:v\d+|api|mcp)/")
+_ON_DISK = re.compile(_DISK)
+_NEAR = re.compile(
+    r"""(?<![\w/\\.:~-])(?!(?:work|out|docs|_rushes)/)[\w-]+/(?:[\w.-]+/)*(?=[\w.-]*\.(?P<kind>[A-Za-z0-9]{1,8})(?![\w./]))"""
+)
 KINDS = frozenset(
     "aac aiff ass avi bin bmp braw cfg conf csv cube db dll dng dylib exe exr ffconcat filter flac gguf gif gz heic html ini ipynb "
     "jpeg jpg js json jsonl lock log m4a m4v md mkv mov mp3 mp4 mpg mts mxf nut ogg onnx opus otf part pdf pickle pkl png pt "
@@ -66,12 +71,16 @@ def _bare(said: str) -> str:
         flag = found["flag"] or ""
         out.append(said[at : found.start()] + flag)
         path = root + parts
-        if _WEB.search(said[max(0, found.start() - 8) : found.start()]) or _API.match(path):
+        web = _WEB.search(said[max(0, found.start() - 8) : found.start()]) and not _ON_DISK.match(path)
+        if web or _API.match(path):
             end = next(_SPACE.finditer(said, end), None)
             end = end.start() if end else len(said)
             out.append(said[found.start("root") : end])
         elif not parts and root == "/":  # a lone "/" or one name at the root
-            out.append(root)
+            name = _NAME.match(said, end)
+            own = bool(name) and Path(root + name[0]).is_dir()
+            out.append("a folder" if own else root)
+            end = name.end() if own and name else end
         else:
             file = _FILE.match(said, end)
             if not (_PROGRAMS.match(path) or file and _kind(file[0]) in KINDS):
@@ -92,7 +101,8 @@ def why(error: BaseException) -> str:
 def plain(said: str) -> str:
     """``said`` with the name of each file and without the folders it is in: they name the person and the project. A path
     that is itself a folder has no name to tell. An address on a server (``POST /v1/images``) stays."""
-    return _bare(_QUOTED.sub(_quoted, _without_home(re.sub(r"\bfile:/+", "/", said))))
+    said = re.sub(r"(?<=\w)\\ (?=\w)", " ", re.sub(r"\bfile:/+", "/", said))  # a shell writes a space as "\ "
+    return _NEAR.sub(lambda m: "" if m["kind"].lower() in KINDS else m[0], _bare(_QUOTED.sub(_quoted, _without_home(said))))
 
 
 def _without_home(said: str) -> str:

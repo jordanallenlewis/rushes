@@ -109,13 +109,39 @@ def test_when_the_first_service_breaks_the_next_one_speaks_every_line(say, one, 
         say(script=SCRIPT + "0:03 First and new.\n")
 
 
-def test_a_new_model_of_the_service_speaks_the_older_lines_again(say, one):
+@pytest.mark.parametrize("what", ["model", "ver"])
+def test_a_new_model_or_version_of_the_service_speaks_the_older_lines_again(say, one, what):
     say(script="0:00 First line.\n")
-    one.model = "m2"
-    assert {r["model"] for r in say()["lines"]} == {"m2"}
+    setattr(one, what, "m2")
+    say()
     assert one.spoken == ["First line.", "Second line.", "First line."]
     one.spoken.clear()
-    assert {r["model"] for r in say()["lines"]} == {"m2"} and not one.spoken  # and only once
+    say()
+    assert not one.spoken  # and only once
+
+
+@pytest.mark.parametrize("what", ["program", "variable"])
+def test_a_program_that_changed_behind_its_command_speaks_every_line_again(say, tmp_path, monkeypatch, what):
+    program = tmp_path / "speak.py"
+    text = (
+        "import os, sys, numpy as np, soundfile as sf\n"
+        "hz = float(os.environ.get('MY_VOICE') or 440)\n"
+        "sf.write(sys.argv[1], 0.3 * np.sin(2 * np.pi * hz * np.arange(24000) / 24000), 24000)\n"
+    )
+    program.write_text(text)
+    table = {"capability": "voice", "command": [sys.executable, str(program), "{output}", "{text}"], "env": ["MY_VOICE"]}
+    settings = {"provider": "cli:mine", "providers": {"cli:mine": table}}
+    try:
+        say(script="0:00 First line.\n", **settings)
+        if what == "program":
+            program.write_text(text.replace("or 440", "or 110.0"))
+        else:
+            monkeypatch.setenv("MY_VOICE", "110")
+        assert tones(tmp_path / "take", say(**settings)) == [110, 110]
+        program.unlink()  # every line is there, in one voice: nobody has to speak
+        assert tones(tmp_path / "take", say(**settings)) == [110, 110]
+    finally:
+        GP.unregister("cli:mine")
 
 
 def test_older_lines_that_cannot_be_spoken_again_stop_the_narration(say, one):
@@ -168,6 +194,40 @@ def test_a_voice_line_of_unknown_settings_is_not_used_when_the_service_is_gone(o
     one.there = False
     ctx["generate"]["providers"][one.id] = {"voice": "ben"}
     assert generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path).path is None
+
+
+def test_a_line_whose_record_is_not_its_own_is_spoken_again(one, tmp_path):
+    """Rushes was stopped after it had written the sound and before it wrote whose voice it is."""
+    ctx = {"generate": {"enabled": True}}
+    got = generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path)
+    old = got.path.with_name(got.path.name + ".json").read_text()
+    one.hz, one.ver = 550, "2"
+    generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path, fresh=True)
+    got.path.with_name(got.path.name + ".json").write_text(old)
+    again = generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path)
+    assert not again.cached and again.version == "2"
+
+
+def test_a_service_that_breaks_never_takes_away_the_line_of_another_run(one, tmp_path):
+    ctx, real = {"generate": {"enabled": True}}, one.generate
+    made = []
+
+    def meanwhile(request):  # the other run speaks this very line and is done, then the service breaks for this one
+        one.generate = real
+        made.append(generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path).path)
+        raise RuntimeError("HTTP 500")
+
+    one.generate = meanwhile
+    generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path)
+    assert made[0].is_file()
+
+
+def test_lines_from_before_the_voices_were_told_apart_are_spoken_again(one, tmp_path, monkeypatch):
+    ctx = {"generate": {"enabled": True}}
+    monkeypatch.setattr(generate, "VOICE_RECIPE", 1)
+    generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path)
+    monkeypatch.undo()
+    assert not generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path).cached
 
 
 def test_the_command_says_what_to_do(tmp_path, one, capsys, monkeypatch):
