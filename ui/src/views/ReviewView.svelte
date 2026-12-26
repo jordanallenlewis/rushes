@@ -580,7 +580,7 @@
   }
   // asked for while a run works that cannot take it: applied as soon as that run is over (on another page: TakeShell)
   const afterRun = $derived(s.afterRun);
-  $effect(() => { if (afterRun && !activeId && !saving) untrack(() => { s.afterRun = false; if (pending) void apply(); }); });
+  $effect(() => { if (afterRun && s.promiseDue && !saving) untrack(() => { s.afterRun = false; if (pending) void apply(); }); });
   const readOnly = $derived(!!s.profileMissing);
   const applyLabel = $derived(saving ? `Applying ${changesOf(s.applying?.count ?? pending)}` : !pending ? 'Apply' : waits ? 'Sent to the run' : activeId ? (afterRun ? `${pending} after this run` : `Apply ${pending} more`) : `Apply ${changesOf(pending)}`);
   const applyOff = $derived(saving || !pending || waits || afterRun || readOnly || app.away);

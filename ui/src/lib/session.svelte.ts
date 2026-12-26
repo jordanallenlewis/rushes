@@ -199,6 +199,8 @@ export class Session {
   }
   /** Apply was pressed while a run works that cannot take changes: they are applied when it is over, on whatever page. */
   private promised = $state(false);
+  /** The run it waited for is over, and what was decided is known. */
+  readonly promiseDue = $derived(this.runKnown && !this.active && this.fbAvailable !== null);
   get afterRun(): boolean { return this.promised; }
   set afterRun(on: boolean) { this.promised = on; this.keep('after', on ? Date.now() : null); }
   /** Review shows the video before the newest one. */

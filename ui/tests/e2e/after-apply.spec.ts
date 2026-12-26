@@ -144,7 +144,7 @@ test('what is in the video that is being made is not offered again, after a relo
   await expect(page.locator('.statusbar .state')).toContainText('Changed'); // not "Ready": something is not in it
 });
 
-test('a promise to apply after the run is kept when the project was left meanwhile', async ({ page }) => {
+for (const back of ['run', 'review']) test(`a promise to apply after the run is kept when the project was left meanwhile, back on ${back}`, async ({ page }) => {
   await reject(page, 1);
   await apply(page).click();
   await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
@@ -155,7 +155,7 @@ test('a promise to apply after the run is kept when the project was left meanwhi
   await page.goto('#/');
   await expect(page.locator('article[data-take="sample-take"]').getByTestId('project-status')).not.toContainText('Building', { timeout: 40_000 });
   const second = page.waitForRequest((r) => r.method() === 'POST' && /\/sample-take\/run$/.test(r.url()), { timeout: 20_000 });
-  await page.goto('#/take/sample-take/talking-head/run');
+  await page.goto(`#/take/sample-take/talking-head/${back}`);
   await second;
   await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
 });

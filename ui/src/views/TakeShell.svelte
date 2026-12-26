@@ -259,9 +259,10 @@
   });
   // Changes promised to a run that could not take them (an older server), while Review is not open: made when it is over.
   $effect(() => {
-    if (!s.afterRun || live || onReview || app.away || !s.toApply) return;
+    if (!s.afterRun || !s.promiseDue || onReview || app.away) return;
     untrack(() => {
       s.afterRun = false;
+      if (!s.toApply) return; // taken back meanwhile
       const sent = { count: s.toApply, ids: s.waitingIds(), before: s.run.run };
       void (async () => {
         try {
