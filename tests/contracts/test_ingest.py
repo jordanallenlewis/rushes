@@ -45,7 +45,9 @@ def calls(ctx_factory, monkeypatch):
         sf.write(argv[-1], x, rate, subtype="FLOAT")
 
     monkeypatch.setattr(media, "out", fake_out)
-    monkeypatch.setattr(ingest, "run", fake_run)
+    monkeypatch.setattr(media, "run", fake_run)
+    for look in ("check_whole", "check_moves"):  # these files hold no recording
+        monkeypatch.setattr(ingest, look, lambda *_a: None)
     monkeypatch.setattr(ingest, "detect_vfr", lambda *a, **kw: (False, {}))
     ingest.ingest(ctx)
     return ctx, seen, json.loads(ctx.w("ingest.json").read_text())

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import sound_clock
+from . import media
 from .artifacts import read_artifact
 from .ffpipe import Pipe
 from .media import VIDEO_EXT, audio_streams, format_duration, mono_args, probe, video_stream
@@ -85,7 +85,7 @@ def transcript(
 
     ctx = Ctx(take=work, outdir=work, profile=prof)  # the clip's own folder: no take sidecar, no edits.json
     ctx.stage = "transcribe"
-    sound_clock.decode(clip, 0, mono_args(clip), [(ctx.w("voice.wav"), ("-ar", "48000", "-c:a", "pcm_f32le"))])
+    media.sound_on_clock(clip, 0, mono_args(clip), [(ctx.w("voice.wav"), media.VOICE)])
     transcribe(ctx)
     rec = read_artifact(ctx.w("transcribe.json"), "transcribe")
     words = read_artifact(ctx.w("words.json"), "words")

@@ -33,9 +33,8 @@ from pathlib import Path
 import numpy as np
 
 from .ffpipe import Pipe
-from .media import mono_args
+from .media import mono_args, on_clock
 from .mediapipe_runtime import mediapipe_available, model_option
-from .sound_clock import on_clock
 
 FPS = 30.0
 WIDTH = 640

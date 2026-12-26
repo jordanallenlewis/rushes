@@ -30,7 +30,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import sound_clock
+from .. import media
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
@@ -171,7 +171,7 @@ def voice_files(row: dict) -> tuple[Path, Path]:
             said: Any = ""
             try:
                 src, mono = Path(row["path"]), mono_args(row["path"])
-                sound_clock.decode(src, 0, mono, [(a, ("-ar", "24000", *out)), (b, ("-ar", "16000", *out))], mixed=mixed)
+                media.sound_on_clock(src, 0, mono, [(a, ("-ar", "24000", *out)), (b, ("-ar", "16000", *out))], mixed=mixed)
             except subprocess.CalledProcessError as e:  # a broken stream still gives its good part
                 said = str(e.stderr or "")
             if a.stat().st_size <= 44 if a.is_file() else True:

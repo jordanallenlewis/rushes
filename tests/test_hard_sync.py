@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes import media, sound_clock
+from rushes import media
 from rushes.artifacts import read_artifact
 from rushes.pipeline import Ctx
 from rushes.profiles import load
@@ -90,6 +90,12 @@ def _gap(src: Path, dst: Path) -> None:
     ff("-i", whole, "-c", "copy", "-bsf:a", "noise=drop='between(pts*tb,9.1,9.93)'", dst)
 
 
+def _late_picture(src: Path, dst: Path) -> None:
+    """The camera starts to write pictures 0.6 s after the sound."""
+    ff("-i", src, "-vf", "trim=start=0.6", "-c:v", "libx264", "-preset", "ultrafast", "-crf", 12, "-g", 25,
+       *SOUND[dst.suffix[1:]], dst)  # fmt: skip
+
+
 def _both(src: Path, dst: Path) -> None:
     late = dst.with_name("late.mkv")
     _late(src, late)
@@ -110,12 +116,21 @@ def test_the_sound_stays_with_its_picture(tmp_path, clock, fault, ext):
         )
 
 
+def test_many_gaps_too_small_to_find_do_not_add_up(tmp_path, clock):
+    """A computer that was too busy lost 10 ms of every second: 0.6 s after a minute."""
+    ff("-stream_loop", 2, "-i", clock, "-map", "0:a", "-af", "asetnsamples=480,aselect='not(eq(mod(n,100),60))'",
+       "-c:a", "pcm_s16le", tmp_path / "talk.mkv")  # fmt: skip
+    media.sound_on_clock(tmp_path / "talk.mkv", 0, ["-ac", "1"], [(tmp_path / "v.wav", media.VOICE)])
+    t = _clicks(tmp_path / "v.wav")
+    assert len(t) == 3 * SECONDS and np.abs(t - np.round(t)).max() < 0.03
+
+
 @pytest.mark.parametrize("change", [1.0008, 0.9992], ids=["slow", "fast"])
 def test_a_sound_card_that_runs_by_another_clock_is_followed(tmp_path, clock, change):
     """The times of the packets are the computer's, and at the end of an hour the two are seconds apart."""
     ff("-stream_loop", 4, "-i", clock, "-map", "0:a", "-c:a", "aac", "-ar", 48000, tmp_path / "a.m4a")
     ff("-i", tmp_path / "a.m4a", "-c", "copy", "-bsf:a", f"setts=ts=TS*{change}", tmp_path / "talk.mkv")
-    sound_clock.decode(tmp_path / "talk.mkv", 0, ["-ac", "1"], [(tmp_path / "v.wav", ("-ar", "48000", "-c:a", "pcm_f32le"))])
+    media.sound_on_clock(tmp_path / "talk.mkv", 0, ["-ac", "1"], [(tmp_path / "v.wav", ("-ar", "48000", "-c:a", "pcm_f32le"))])
     t = _clicks(tmp_path / "v.wav")
     assert np.abs(t - np.round(t / change) * change).max() < 0.03
 
@@ -124,7 +139,7 @@ def test_an_ordinary_recording_is_left_as_it_is(tmp_path, clock):
     for ext, how in SOUND.items():
         ff("-i", clock, "-c:v", "copy" if ext != "avi" else "mjpeg", *how, tmp_path / f"plain.{ext}")
         f = tmp_path / f"plain.{ext}"
-        found, said = sound_clock.decode(f, 0, ["-ac", "1"], [(tmp_path / "new.wav", ("-ar", "48000", "-c:a", "pcm_f32le"))])
+        found, said = media.sound_on_clock(f, 0, ["-ac", "1"], [(tmp_path / "new.wav", ("-ar", "48000", "-c:a", "pcm_f32le"))])
         ff("-i", f, "-map", "0:a:0", "-ac", 1, "-ar", 48000, "-c:a", "pcm_f32le", tmp_path / "old.wav")
         new, old = (sf.read(tmp_path / n, dtype="float32")[0] for n in ("new.wav", "old.wav"))
         assert not found.holes and not found.drift and not said and found.late < 0.01, (ext, found, said)
@@ -155,6 +170,10 @@ def test_clips_of_two_shapes_keep_their_sound_in_step(tmp_path, clock, fault):
     first, second = t[t < starts[1] - 0.05], t[t >= starts[1] - 0.05] - starts[1]
     assert len(first) >= SECONDS - 2 and len(second) == SECONDS
     assert max(np.abs(x - np.round(x)).max() for x in (first, second)) < 0.03
+    joined = read_artifact(ctx.w("ingest.json"), "ingest")["main"]  # what the studio plays has it in step too
+    ff("-i", joined, "-map", "0:a:0", "-ac", 1, "-ar", 48000, "-c:a", "pcm_f32le", tmp_path / "joined.wav")
+    t = _clicks(tmp_path / "joined.wav")
+    assert np.abs(t[t < starts[1] - 0.05] - np.round(t[t < starts[1] - 0.05])).max() < 0.045
 
 
 @pytest.mark.parametrize("fault", [_late, _gap], ids=["starts late", "has a gap"])
@@ -172,6 +191,23 @@ def test_the_storyboard_hears_and_plays_it_in_step(tmp_path, clock):
     _both(clock, tmp_path / "talk.mp4")
     for wav in voice_files({"path": str(tmp_path / "talk.mp4"), "dir": str(tmp_path / "look")}):
         assert np.abs(_off(wav)).max() < 0.03
+
+
+def test_the_footage_log_dates_its_words_by_the_picture(tmp_path, clock, monkeypatch):
+    from rushes import footage_log
+    from rushes.stages import transcribe
+
+    class Heard(Exception):
+        pass
+
+    def listen(ctx: Ctx) -> None:
+        raise Heard(_off(ctx.w("voice.wav")))
+
+    _both(clock, tmp_path / "talk.mp4")
+    monkeypatch.setattr(transcribe, "transcribe", listen)
+    with pytest.raises(Heard) as e:
+        footage_log.transcript(tmp_path / "talk.mp4", tmp_path / "log", load("talking-head", hardware="cpu"), True)
+    assert np.abs(e.value.args[0]).max() < 0.03
 
 
 def test_the_wave_in_the_studio_stands_over_its_picture(tmp_path, clock):
@@ -220,17 +256,45 @@ def _apart(master: Path, recorded: Path, edl: dict) -> list[float]:
             heard = sound(master, lead + p["out0"] + t - p["src0"], 1.5)
             meant = sound(recorded, max(0.0, t - 1.5), 4.5)
             fits = correlate(meant, heard, "valid")
-            level = np.sqrt(np.convolve(meant**2, np.ones(len(heard)), "valid")) * np.linalg.norm(heard) + 1e-9
+            power = np.concatenate([[0.0], np.cumsum(meant.astype(np.float64) ** 2)])
+            level = np.sqrt(np.maximum(power[len(heard) :] - power[: -len(heard)], 0)) * np.linalg.norm(heard) + 1e-9
             k = int(np.argmax(fits / level))
             if (fits / level)[k] > 0.7:  # not where the gap is
                 found.append(min(1.5, t) - k / 16000)
     return found
 
 
+def _flashes(rush: Path) -> np.ndarray:
+    """When the picture of a file lights up, read alone, as every step reads it."""
+    cmd = ["ffmpeg", "-v", "error", "-i", str(rush), "-map", "0:v:0", "-vf", "fps=100:start_time=0,scale=1:1,format=gray"]
+    x = np.frombuffer(subprocess.run([*cmd, "-f", "rawvideo", "-"], capture_output=True, check=True).stdout, np.uint8).astype(int)
+    return (np.flatnonzero(np.diff(x) > 60) + 1) / 100
+
+
+@pytest.mark.parametrize("role", ["main", "clips", "cam"])
+def test_a_picture_that_starts_late_is_read_at_its_time(tmp_path, clock, role):
+    """Of a camcorder's file ffmpeg counts a picture that is read alone from the first one."""
+    _late_picture(clock, tmp_path / "a.mts")
+    more, settings_ = [], {}
+    if role == "clips":
+        shutil.copy(tmp_path / "a.mts", tmp_path / "b.mts")
+        more, settings_ = [tmp_path / "b.mts"], {"ingest__clips": "*.mts"}
+    if role == "cam":
+        ff("-i", clock, "-c:v", "copy", "-c:a", "aac", tmp_path / "main.mp4")
+        more, settings_ = [tmp_path / "main.mp4"], {"ingest__cam": "a*", "ingest__main": "main*"}
+    info = read_artifact(_voice(tmp_path, tmp_path / "a.mts", *more, **settings_).w("ingest.json"), "ingest")
+    t = _flashes(Path(info["cam" if role == "cam" else "main"])) - (info["offsets"]["cam"] if role == "cam" else 0)
+    off = t[(t > 2) & (t < SECONDS - 1)]
+    assert len(off) > 15 and np.abs(off - np.round(off)).max() < 0.045
+    assert np.abs(_off(tmp_path / "run/work/voice.wav")[:20]).max() < 0.045
+
+
 FILMS = {
     "sound that starts late": (_late, "mp4"),
     "sound with a gap": (_gap, "mkv"),
     "a camcorder's sound with both": (_both, "mts"),
+    "a camcorder's picture that starts late": (_late_picture, "mts"),
+    "a picture that starts late": (_late_picture, "mp4"),
 }
 
 
@@ -258,8 +322,8 @@ def test_the_finished_film_is_in_step(tmp_path, film, name):  # noqa: F811
 
 def test_a_file_whose_packets_carry_no_times_is_taken_as_it_is():
     line = "[x] n:0 pts:NOPTS pts_time:NOPTS fmt:fltp channels:1 rate:48000 nb_samples:1024 x"
-    assert sound_clock.read_clock([line] * 9) == sound_clock.Clock()
-    assert sound_clock.read_clock(["nothing of it"]) == sound_clock.Clock()
+    assert media.read_clock([line] * 9) == media.Clock()
+    assert media.read_clock(["nothing of it"]) == media.Clock()
 
 
 def test_the_lips_of_joined_clips_are_compared_with_the_voice_that_is_in_step(tmp_path, clock, monkeypatch):

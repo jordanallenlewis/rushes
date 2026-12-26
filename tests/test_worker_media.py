@@ -165,6 +165,6 @@ def test_a_returned_depth_file_is_trimmed_and_a_list_in_its_place_refused(tmp_pa
     assert res.frames == 3 and [round(float(a.mean()), 2) for a in mt.read_alpha(res.depth)] == [0.25, 0.38, 0.5]
     listed = tmp_path / "listed.mkv"
     listed.write_text(f"ffconcat version 1.0\nfile '{src.name}'\n")
-    with pytest.raises(Exception, match="(?i)whitelist|invalid|ffprobe|failed"):
+    with pytest.raises(Exception, match="(?i)whitelist|invalid|ffprobe|failed|cannot be opened"):
         DepthRes(listed, 6).trim(2, 3, tmp_path / "no.mkv")
     assert not (tmp_path / "no.mkv").exists()

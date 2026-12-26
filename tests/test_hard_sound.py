@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rushes import media
@@ -107,6 +107,13 @@ def test_a_hum_that_the_mix_takes_away_never_comes_back(tmp_path, tones, level):
     heard = _heard(ctx)[::3][: len(v)]
     v = v[: len(heard)] * float(heard @ v[: len(heard)] / (v[: len(heard)] @ v[: len(heard)]))  # the mix is a little louder
     assert _loud(heard - v) < 0.1 * _loud(v) and jload(ctx.w("ingest.json"))["warnings"] == []
+
+
+def test_a_hum_that_comes_and_goes_is_no_voice_either():
+    """A lamp that is switched on: under the band of speech, so it does not decide."""
+    v = voice(8.0)
+    hum = _hum(len(v), 0.3, 4) * (np.arange(len(v)) > len(v) / 2)
+    assert media.lone_channel([np.stack([v + hum, v - hum], axis=1)], RATE) is None
 
 
 @pytest.mark.parametrize("level", [0.01, 0.1])
@@ -387,7 +394,8 @@ def test_no_word_is_cut_where_only_the_clock_of_a_recorder_shakes(tmp_path, when
     np.testing.assert_allclose(voice[:n], steady[:n], atol=1e-3)
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=300, deadline=None)
+@example(lost={5}, shake=0.0005, drift=-0.0008366595089735914, late=0.0)
 @given(
     lost=st.sets(st.integers(5, 390), max_size=30),
     shake=st.sampled_from([0.0, 0.0005, 0.001]),
@@ -395,16 +403,11 @@ def test_no_word_is_cut_where_only_the_clock_of_a_recorder_shakes(tmp_path, when
     late=st.floats(0, 1),
 )
 def test_every_hole_is_found_where_it_is(lost, shake, drift, late):
-    from rushes import sound_clock
-
     size, dice = 1024 / 48000, np.random.default_rng(1)
     kept = [k for k in range(400) if k not in lost]
     times = [late + k * size * (1 + drift) + shake * dice.uniform(-1, 1) for k in kept]
     text = "\n".join(f"[x] n:0 pts:0 pts_time:{t:.7g} fmt:fltp channels:1 rate:48000 nb_samples:1024 x" for t in times)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(sound_clock, "stderr_of", lambda _cmd: text)
-        clock = sound_clock.sound_holes(Path("x.mp4"), 0)
-        holes = clock.holes
+    holes = media.read_clock(text.splitlines()).holes
     starts = [k for k in sorted(lost) if k - 1 not in lost]
     assert len(holes) == len(starts) and all(t == pytest.approx(late + k * size, abs=0.03) for (t, _), k in zip(holes, starts))
     assert sum(s for _, s in holes) == pytest.approx(len(lost) * size, abs=0.03)
@@ -474,15 +477,10 @@ def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at,
 @settings(max_examples=60, deadline=None)
 @given(seed=st.integers(0, 999), shake=st.floats(0, 0.2), late=st.floats(0, 0.5))
 def test_never_more_silence_is_put_in_than_the_clock_has_gained(seed, shake, late):
-    from rushes import sound_clock
-
     size, dice = 1024 / 48000, np.random.default_rng(seed)
     times = np.arange(400) * size + shake * dice.uniform(-1, 1, 400) + late * (np.arange(400) % 150 > 90)
     text = "\n".join(f"[x] n:0 pts:0 pts_time:{t:.7g} fmt:fltp channels:1 rate:48000 nb_samples:1024 x" for t in times)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(sound_clock, "stderr_of", lambda _cmd: text)
-        clock = sound_clock.sound_holes(Path("x.mp4"), 0)
-        holes = clock.holes
+    holes = media.read_clock(text.splitlines()).holes
     gained = (times - times[0] - np.arange(400) * size)[-1]
     assert sum(s for _, s in holes) <= max(0.0, gained) + 2 * shake + 0.02
 
@@ -564,10 +562,8 @@ def test_the_final_check_knows_that_nobody_listened(tmp_path, monkeypatch):
 
 def test_what_the_decoder_said_is_kept_when_it_gives_up(tmp_path):
     """The message says why (a full disk, a codec it does not know); only its number was left."""
-    from rushes import sound_clock
-
     f = tmp_path / "take.mp4"
     shutil.copy(SAMPLE / "take.mp4", f)
     with pytest.raises(subprocess.CalledProcessError) as e:
-        sound_clock.decode(f, 0, ["-ac", "1"], [(tmp_path / "voice.wav", ("-c:a", "no_such_codec"))])
+        media.sound_on_clock(f, 0, ["-ac", "1"], [(tmp_path / "voice.wav", ("-c:a", "no_such_codec"))])
     assert "no_such_codec" in str(e.value.stderr) and "pts_time" not in str(e.value.stderr)

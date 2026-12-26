@@ -26,7 +26,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import fftconvolve
 
-from .. import sound_clock
+from .. import media
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError, name_error
@@ -593,10 +593,10 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path, asked: float
             k = one_side(c, j) if audio_streams(pr) else None
             side = f"pan=stereo|c0=c{k}|c1=c{k}," if k is not None else ""
             src = f"[{i}:a:{j}]{side}" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
-            clock = sound_clock.sound_holes(c, j) if audio_streams(pr) else sound_clock.Clock()
+            clock = media.sound_holes(c, j, pr) if audio_streams(pr) else media.Clock()
             to = ""
             if clock.holes or (clock.drift and not clock.odd):
-                to = f":async={1000 if clock.drift and not clock.odd else 1}:min_hard_comp={sound_clock.HOLE_S}:first_pts=0"
+                to = f":async={1000 if clock.drift and not clock.odd else 1}:min_hard_comp={media.HOLE_S}:first_pts=0"
             elif clock.late:
                 to = f",adelay={round(clock.late * 48000)}S:all=1"
             graph.append(
@@ -651,6 +651,8 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
         lengths = conform_clips(clips, probes, dst, float(ctx.p("render.fps", 0) or 0))
         return dst, clip_spans(clips, lengths)
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
+    if "mpegts" in str(probes[0]["format"].get("format_name")):  # ffmpeg reads the picture of such a file by a clock of its own
+        dst = dst.with_suffix(".mkv")
     listing.write_text("".join(f"file '{_listed(c, k, out_dir)}'\n" for k, c in enumerate(clips)), encoding="utf-8")
     run(
         [
@@ -670,10 +672,39 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
             "0:a?",
             "-c",
             "copy",
+            *_sound_for(dst, probes[0]),
             dst,
         ]
     )
     return dst, clip_spans(clips, [format_duration(pr, c) for c, pr in zip(clips, probes)])
+
+
+def _sound_for(dst: Path, pr: dict) -> list[str]:
+    """What the sound of a Blu-ray or camcorder file needs to fit into ``dst``; nothing for any other."""
+    odd = any(str(a.get("codec_name")) in ("pcm_bluray", "pcm_dvd") for a in audio_streams(pr))
+    return ["-c:a", "pcm_s24le"] if odd and dst.suffix == ".mkv" else []
+
+
+LATE_PICTURE_S = 0.03  # less than a picture
+
+
+def on_one_clock(ctx: Ctx, f: Path) -> Path:
+    """``f``, or a copy of its streams in Matroska where ffmpeg could not read the picture at the right time: a camcorder's
+    file (MPEG-TS) whose picture starts after its sound, for ffmpeg counts a stream it reads alone from its own start; and a
+    file whose recorder was switched off before it wrote how long it is. Nothing is encoded again."""
+    pr = probe(f)
+    vs, fmt = video_stream(pr) or {}, pr.get("format") or {}
+    late = float(vs.get("start_time") or 0.0) - float(fmt.get("start_time") or 0.0)
+    format_duration(pr, f)  # an error where nothing in the file has a time
+    if fmt.get("duration") and not ("mpegts" in str(fmt.get("format_name")) and late > LATE_PICTURE_S):
+        return f
+    dst = ctx.w(CLIPS_DIR) / f"{f.stem}-{f.suffix.lower()[1:]}.mkv"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    log(f"ingest: {f.name} is copied to {CLIPS_DIR}/{dst.name}, without encoding it again, so that its times can be read")
+    copy = ["-map", "0:v:0", "-map", "0:a?", "-c", "copy", *_sound_for(dst, pr), "-f", "matroska"]
+    with atomic_write(dst) as temp:
+        run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", f, *copy, temp])
+    return dst
 
 
 def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
@@ -821,18 +852,18 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
     tell(f"the sound of {src_audio.name} is damaged {where} (louder than any recording can be): silenced there")
 
 
-def _sound_of(src: Path, track: int, streams: list[dict], wav: Path) -> tuple[sound_clock.Clock, str, list[tuple[float, float]]]:
+def _sound_of(src: Path, track: int, streams: list[dict], wav: Path) -> tuple[media.Clock, str, list[tuple[float, float]]]:
     """Write an audio stream of ``src`` as the voice (one channel, on the file's clock) to ``wav``: its clock, what the
     decoder said of errors, and where a burst out of a damaged packet was silenced."""
     mono = mono_args(src, track)
-    clock, said = sound_clock.decode(src, track, mono, [(wav, sound_clock.VOICE)])
+    clock, said = media.sound_on_clock(src, track, mono, [(wav, media.VOICE)])
     if str(streams[track].get("codec_name")) in EXACT_SOUND:
         return clock, said, []
 
     def again(start: float, seconds: float) -> Iterator[np.ndarray]:
         """The same sound from ``start`` on, in blocks, by a decoder that has not seen what comes before."""
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.6f}", "-t", f"{seconds:.6f}", "-i", str(src)]
-        cmd += ["-map", f"0:a:{track}", *sound_clock.on_clock(mono), "-ar", "48000", "-f", "f32le", "-"]
+        cmd += ["-map", f"0:a:{track}", *media.on_clock(mono), "-ar", "48000", "-f", "f32le", "-"]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             assert proc.stdout is not None
             while data := proc.stdout.read(4 << 20):
@@ -843,9 +874,9 @@ def _sound_of(src: Path, track: int, streams: list[dict], wav: Path) -> tuple[so
 
 def _one_after_another(
     wav: Path, clips: list[tuple[Path, float, float]], track: int
-) -> tuple[sound_clock.Clock, str, list[tuple[float, float]]]:
+) -> tuple[media.Clock, str, list[tuple[float, float]]]:
     """`_sound_of` of clips that are joined, each ``(file, from, to)`` at its own time and exactly as long as there."""
-    whole, said, lost, part = sound_clock.Clock(), [], [], wav.with_name(f".{wav.stem}.part.wav")
+    whole, said, lost, part = media.Clock(), [], [], wav.with_name(f".{wav.stem}.part.wav")
     step = 1 << 20
     try:
         with sf.SoundFile(wav, "w", 48000, 1, "FLOAT") as out:
@@ -908,6 +939,7 @@ def silence_bursts(wav: Path, again: Callable[[float, float], Iterable[np.ndarra
         got = np.concatenate(blocks) if blocks else np.empty(0, np.float32)
         return len(got) >= min(round(PROBE_S * rate), total - at) // 2 and not _bursts(got, 0, len(got), 1)
 
+    x = None
     try:
         with open(raw, "wb") as f:  # really written: a full disk is an error here, and would kill the program in a mapping
             for a in range(0, 4 * total, 4 << 20):
@@ -951,6 +983,7 @@ def silence_bursts(wav: Path, again: Callable[[float, float], Iterable[np.ndarra
                 out.write(x[a : a + (1 << 20)])
         os.replace(clean, wav)
     finally:
+        x = None  # Windows deletes no file that is still mapped
         raw.unlink(missing_ok=True)
         clean.unlink(missing_ok=True)
     return [(a / rate, b / rate) for a, b in spans]
@@ -994,6 +1027,9 @@ def ingest(ctx: Ctx) -> None:
         )
     if len(clips) > 1:
         main, spans = join_clips(ctx, clips)
+    own, cam = main, on_one_clock(ctx, cam) if cam else None
+    if not spans and (main := on_one_clock(ctx, main)) != own:
+        clips, spans = [own], [{"file": own.name, "t0": 0.0, "t1": round(format_duration(probe(main), main), 6)}]
     pr = probe(main)
     vs = video_stream(pr)
     if vs is None:
@@ -1066,7 +1102,11 @@ def ingest(ctx: Ctx) -> None:
         raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
     if ext_audio or aud:
         _voice_track(
-            ctx, info, ext_audio or main, audio_streams(probe(ext_audio)) if ext_audio else aud, clips if spans else None
+            ctx,
+            info,
+            ext_audio or main,
+            audio_streams(probe(ext_audio)) if ext_audio else aud,
+            clips if spans and not ext_audio else None,
         )
     else:  # no sound track at all: silence as long as the picture, so the take is edited like a silent one
         message = f"{main.name} has no sound track: it is edited as a silent video."
@@ -1092,7 +1132,7 @@ def ingest(ctx: Ctx) -> None:
                 log(f"ingest: {role} has no audio; offset 0 assumed")
                 continue
             tmp = ctx.w(f"{role}_audio.wav")
-            sound_clock.decode(f, 0, mono_args(f), [(tmp, ("-ar", "8000", "-t", "180", "-c:a", "pcm_f32le"))])
+            media.sound_on_clock(f, 0, mono_args(f), [(tmp, ("-ar", "8000", "-t", "180", "-c:a", "pcm_f32le"))])
             if silent or holds_nothing(tmp):  # nothing to line up: a peak in silence or hiss is a random offset
                 info["offsets"][role] = 0.0
                 log(f"ingest: {role} or the main sound is silent; offset 0 assumed")

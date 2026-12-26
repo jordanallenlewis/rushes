@@ -9,10 +9,12 @@ import sys
 from pathlib import Path
 
 import pytest
+import soundfile as sf
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from rushes import media
+from rushes.artifacts import read_artifact
 from rushes.contract import RushesError
 
 from .conftest import SAMPLE
@@ -35,8 +37,8 @@ def whole(tmp_path_factory) -> dict[str, Path]:
     """The sample take in three containers that keep their length in the first bytes."""
     d = tmp_path_factory.mktemp("whole")
     ff("-i", TAKE, "-c", "copy", "-movflags", "+faststart", d / "web.mp4")
-    ff("-i", TAKE, "-c", "copy", d / "obs.mkv")
-    return {"web.mp4": d / "web.mp4", "obs.mkv": d / "obs.mkv"}
+    ff("-i", TAKE, "-c", "copy", d / "rec.mkv")
+    return {"web.mp4": d / "web.mp4", "rec.mkv": d / "rec.mkv"}
 
 
 def _ingest(take: Path, *settings: str) -> subprocess.CompletedProcess:
@@ -68,7 +70,7 @@ def test_a_file_that_is_no_recording_is_named_in_a_plain_sentence(tmp_path, name
     assert says in _plain(_ingest(tmp_path), "talk.mp4")
 
 
-@pytest.mark.parametrize("name", ["web.mp4", "obs.mkv"])
+@pytest.mark.parametrize("name", ["web.mp4", "rec.mkv"])
 def test_a_copy_that_opens_but_lacks_its_end_is_refused(tmp_path, whole, name):
     """Its first bytes still say how long the whole recording was: it used to run, and stop later over "147 analyze
     samples; expected 255"."""
@@ -108,6 +110,51 @@ def test_a_whole_file_is_never_called_cut_off(tmp_path, whole):
         media.check_whole(f, media.probe(f))
 
 
+@pytest.mark.parametrize(
+    ("name", "how"),
+    [
+        ("a.aac", ["-c:a", "aac", "-b:a", "96k"]),
+        ("a.mp3", ["-q:a", 5, "-write_xing", 0]),
+        ("b.mp3", ["-q:a", 5]),
+        ("a.flac", []),
+        ("a.wav", []),
+    ],
+)
+def test_a_whole_sound_recording_is_never_called_cut_off(tmp_path, name, how):
+    """An MP3 or AAC file need not say how long it is. ffprobe then guesses from its first, here quiet, seconds: 1123 s."""
+    ff("-i", TAKE, "-vn", "-af", "volume='if(gt(t,3),1,0)':eval=frame", *how, tmp_path / name)
+    media.check_whole(tmp_path / name, media.probe(tmp_path / name))
+
+
+def test_subtitles_that_run_on_behind_the_film_are_no_missing_end(tmp_path):
+    (tmp_path / "a.srt").write_text("1\n00:00:14,000 --> 00:00:19,000\nThe end\n")
+    ff("-t", 13, "-i", TAKE, "-i", tmp_path / "a.srt", "-map", "0", "-map", "1", "-c", "copy", tmp_path / "subs.mkv")
+    media.check_whole(tmp_path / "subs.mkv", media.probe(tmp_path / "subs.mkv"))
+
+
+@pytest.mark.parametrize("ext", ["avi", "wav"])
+def test_a_copy_that_hides_what_it_lacks_is_noticed(tmp_path, ext):
+    """ffprobe takes the length of these from what is left of the file."""
+    how = ["-vn"] if ext == "wav" else ["-c:v", "copy", "-c:a", "pcm_s16le"]
+    ff("-i", TAKE, *how, tmp_path / f"whole.{ext}")
+    media.check_whole(tmp_path / f"whole.{ext}", media.probe(tmp_path / f"whole.{ext}"))
+    _part(tmp_path / f"whole.{ext}", 0.5, tmp_path / f"half.{ext}")
+    with pytest.raises(media.Unreadable, match="is cut off: only 2[56] of its 51 s"):
+        media.check_whole(tmp_path / f"half.{ext}", media.probe(tmp_path / f"half.{ext}"))
+
+
+def test_a_recorder_that_was_switched_off_leaves_a_recording(tmp_path, whole):
+    """Its file says no length: all that is there is used, to its end."""
+    ff("-i", TAKE, "-c", "copy", "-live", 1, tmp_path / "live.mkv")
+    (tmp_path / "take").mkdir()
+    _part(tmp_path / "live.mkv", 0.5, tmp_path / "take" / "off.mkv")
+    r = _ingest(tmp_path / "take")
+    assert r.returncode == 0, r.stderr
+    info = read_artifact(tmp_path / "take/_rushes/talking-head/work/ingest.json", "ingest")
+    assert 20 < info["duration"] < 32 and info["clips"][0]["file"] == "off.mkv"
+    assert sf.info(tmp_path / "take/_rushes/talking-head/work/voice.wav").duration == pytest.approx(info["duration"], abs=0.1)
+
+
 @settings(max_examples=20, deadline=None)
 @given(share=st.floats(0.02, 0.97))
 def test_wherever_a_copy_stopped_it_is_noticed(whole, tmp_path_factory, share):
@@ -127,11 +174,15 @@ def test_a_video_of_one_picture_is_refused_plainly(tmp_path, pictures):
     assert ("cover.mp4 holds only one picture" if pictures == 1 else "cover.mp4 lasts only 0.10 s") in r.stderr
 
 
-def test_one_picture_that_stands_for_seconds_is_a_video(tmp_path):
-    ff("-f", "lavfi", "-i", "color=s=64x36:r=1:d=1", tmp_path / "slow.mp4")
-    ff("-i", tmp_path / "slow.mp4", "-c", "copy", tmp_path / "slow.mkv")
-    for f in tmp_path.iterdir():
-        media.check_moves(f, media.probe(f))
+@pytest.mark.parametrize("ext", ["mkv", "mts", "mov", "avi"])
+@pytest.mark.parametrize("lasts", [0.04, 5], ids=["a moment", "for seconds"])
+def test_one_picture_is_named_in_every_container(tmp_path, ext, lasts):
+    """Some of them call the length of the sound that of the picture, and one long picture could not be rendered either."""
+    f = tmp_path / f"cover.{ext}"
+    ff("-f", "lavfi", "-i", f"testsrc=s=320x180:r={1 / lasts}:d={lasts}", "-i", TAKE, "-map", "0:v", "-map", "1:a",
+       "-frames:v", 1, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "ac3", f)  # fmt: skip
+    r = _ingest(tmp_path)
+    assert r.returncode == 2 and f"cover.{ext} holds only one picture" in r.stderr and "Traceback" not in r.stderr
 
 
 def test_a_file_that_went_away_or_may_not_be_read_says_so(tmp_path, monkeypatch):
