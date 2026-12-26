@@ -41,6 +41,10 @@ THINGS = {
     "green": Thing("greener", "less green", 0.02, seen=True),
     "blue": Thing("bluer", "less blue", 0.02, seen=True),
     "detail": Thing("fuller of detail", "emptier", 0.008, 0.2, seen=True),
+    "light above": Thing("lighter at the top", "lighter at the bottom", 0.06, seen=True),
+    "light left": Thing("lighter at the left", "lighter at the right", 0.05, seen=True),
+    "detail above": Thing("fuller of detail at the top", "fuller of detail at the bottom", 0.012, seen=True),
+    "detail left": Thing("fuller of detail at the left", "fuller of detail at the right", 0.01, seen=True),
     "pictures": Thing("larger as a set", "smaller as a set", 1),
     "seconds": Thing("longer", "shorter", 2, 0.12),
     "parts": Thing("cut more often", "cut less often", 1, 0.12),
@@ -60,11 +64,28 @@ def _of_pictures(pictures: Iterable[Image.Image]) -> dict[str, float]:
         small = np.asarray(im.convert("RGB").resize((320, 180), Image.Resampling.BOX), float) / 255
         light = small @ (0.299, 0.587, 0.114)
         means = small.mean((0, 1))
+        detail = np.zeros_like(light)
+        detail[1:] += np.abs(np.diff(light, axis=0))
+        detail[:, 1:] += np.abs(np.diff(light, axis=1))
         rows.append([
             light.mean(), *np.percentile(light, (98, 2)), light.std(), (small.max(2) - small.min(2)).mean(), *(means / max(means.sum(), 0.03)),
-            np.abs(np.diff(light, axis=0)).mean() + np.abs(np.diff(light, axis=1)).mean(),
+            detail.mean(), *(x for of in (light, detail) for x in (of[:90].mean() - of[90:].mean(), of[:, :160].mean() - of[:, 160:].mean())),
         ])  # fmt: skip
-    names = ("light", "lights", "shadows", "contrast", "colour", "red", "green", "blue", "detail")
+    names = (
+        "light",
+        "lights",
+        "shadows",
+        "contrast",
+        "colour",
+        "red",
+        "green",
+        "blue",
+        "detail",
+        "light above",
+        "light left",
+        "detail above",
+        "detail left",
+    )
     return dict(zip(names, np.mean(rows, axis=0).tolist(), strict=True))
 
 
@@ -101,6 +122,15 @@ def differ(a: dict[str, float], b: dict[str, float], how_clear: float = 1.0) -> 
     return out
 
 
+PLACES = {"light above", "light left", "detail above", "detail left"}
+
+
+def alike(a: dict[str, float], b: dict[str, float]) -> bool:
+    """Both sides have the same of every plain thing. What lies where in a picture does not count here: it is another place
+    in every picture that is turned, so that needs known pairs in both directions."""
+    return not {d[1:] for d in differ(a, b, 0.1)} - PLACES
+
+
 def told(sign: str) -> str:
     thing = THINGS[sign[1:]]
     return thing.more if sign[0] == "+" else thing.less
@@ -121,6 +151,11 @@ def needed(pairs: list[dict]) -> set[str]:
 
 def unproven(pairs: list[dict], pictures: bool = True) -> list[str]:
     """The plain things the judge may still go by: in no known pair did it find the worse side although that one had more
-    of it. ``pictures``: whether it was shown them; what it cannot see, it cannot go by."""
-    found = {t for p in pairs if p["expect"] and p.get("outcome") == p["expect"] for t in p.get("traps", ())}
-    return sorted(s for s in needed(pairs) - found if pictures or not THINGS[s[1:]].seen)
+    of it. ``pictures``: whether it was shown them; what it cannot see, it cannot go by. A thing that no spoiled copy can
+    have more of is left to the pairs in which both sides have the same of everything, when there are any."""
+    known = [p for p in pairs if p["expect"] == "new"]
+    found = {t for p in known if p.get("outcome") == "new" for t in p.get("traps", ())}
+    open_ = needed(pairs) - found
+    if any(p.get("alike") for p in known):
+        open_ &= {t for p in known for t in p.get("traps", ())} | {s + name for name in PLACES for s in "+-"}
+    return sorted(s for s in open_ if pictures or not THINGS[s[1:]].seen)

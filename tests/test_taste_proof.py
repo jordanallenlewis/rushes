@@ -58,12 +58,24 @@ def looked_at(text, picture):
     im = Image.open(io.BytesIO(picture)).convert("RGB")
     a = np.asarray(im.resize((im.width // 4, im.height // 4)), float)
     light = a @ (0.299, 0.587, 0.114)
+    steps = np.abs(np.diff(light, axis=1))
+    cells = [(60 + k // 4 * 258, 16 + k % 4 * 380, 205, 364) for k in range(text.count("\n   heard"))] if "heard" in text else \
+        [(60, 16 + k * 506, 276, 490) for k in range(int(text.split()[0]))]  # fmt: skip
+    # the upper half of every single picture against its lower half
+
+    def halves(of):
+        turned = of.shape[0] > of.shape[1] and im.width > im.height
+        rows = [(x // 4, y // 4, w // 4, h // 4) if turned else (y // 4, x // 4, h // 4, w // 4) for y, x, h, w in cells]
+        cut = [of[y : y + h, x : x + w] for y, x, h, w in rows]
+        return float(np.mean([c[: len(c) // 2].mean() - c[len(c) // 2 :].mean() for c in cut if c.size]))
+
     times = [int(n) for n in re.findall(r", (\d+) s\n", text)]
     lines = re.findall(r'heard: "(.*?)"', text)
     return {
         "brightness": light.mean(), "contrast": light.std(), "colour": (a.max(2) - a.min(2)).mean(),
         "red": (a[..., 0] - light).mean(), "green": (a[..., 1] - light).mean(), "blue": (a[..., 2] - light).mean(),
-        "detail": np.abs(np.diff(light, axis=1)).mean(), "bytes": len(picture), "width": im.width, "area": im.width * im.height,
+        "detail": np.abs(np.diff(light, axis=1)).mean(), "light at the top": halves(light), "detail at the top": halves(steps),
+        "light at the left": halves(light.T), "detail at the left": halves(steps.T), "bytes": len(picture), "width": im.width, "area": im.width * im.height,
         "length of the text": len(text), "seconds": sum(times), "cuts": len(times), "pace": len(times) / (sum(times) or 1),
         "words": sum(len(x.split()) for x in lines), "words on the screen": text.count("on the screen"), "effects": text.count("then a "),
         "first line": len(lines[0].split()) if lines else 0, "pictures": len(re.findall("^[1-3] thumb", text)) and int(text.split()[0]),
@@ -175,7 +187,7 @@ def test_there_is_enough_nonsense_that_measures_the_same(what):
     rng = random.Random(8)
     known = bench.known_pairs(what, [pair(a_side(what, rng), a_side(what, rng), f"r{k}") for k in range(5)], 1)
     alike = [p for p in known if p.get("alike")]
-    assert len(alike) >= bench.plain.ALIKE and not any(p["traps"] for p in alike)
+    assert len(alike) >= bench.plain.ALIKE and not [t for p in alike for t in p["traps"] if t[1:] not in bench.plain.PLACES]
 
 
 def test_a_difference_too_small_to_notice_does_not_refuse_a_good_judge():
@@ -187,6 +199,40 @@ def test_a_difference_too_small_to_notice_does_not_refuse_a_good_judge():
         p["differ"] = bench.plain.differ(bench.plain.measure(p["new"]), bench.plain.measure(p["old"]))
     known = bench.known_pairs("storyboards", rows, 1)
     assert bench.check_of(rows + [{**p, "outcome": p["expect"]} for p in known])["trusted"]
+
+
+def test_a_perfect_judge_is_trusted_without_a_word_spoken(run, tmp_path, monkeypatch):
+    """It reads only: a spoiled copy that differs in its pictures alone is no question for it."""
+    for name, lines in (("vn", [""] * 4), ("vo", [""] * 7)):
+        (tmp_path / name / "src/rushes/__init__.py").write_text(f"LINES = {lines!r}\n")
+        main = tmp_path / name / MAIN
+        main.write_text(
+            main.read_text().replace(
+                '"seen": {"kind": "speaker"}', '"seen": {"kind": "clip", "shows": f"view {k} of the old stone bridge"}'
+            )
+        )
+    whole = "of the old stone bridge"
+
+    def rule(p, q):
+        bad = [
+            x.count(whole) != x.count("   seen: ")
+            or "0:04, 4 s" not in x
+            or len(set(re.findall("view .", x))) < x.count("seen: ")
+            for x in (p, q)
+        ]
+        return (
+            "same"
+            if p.split("P =====")[1].strip() == q.split("\n\nWhich")[0].strip()
+            else "Q"
+            if bad[0]
+            else "P"
+            if bad[1]
+            else "same"
+        )
+
+    monkeypatch.setattr(judge, "find", lambda *_a: Fake(tmp_path / "answers", rule))
+    _, doc, _ = run()
+    assert doc["check"]["alike"] >= bench.plain.ALIKE and doc["check"]["trusted"], doc["check"]
 
 
 def test_a_recording_cannot_take_the_place_of_a_known_pair():
@@ -484,7 +530,10 @@ def test_people_who_go_by_something_plain_are_not_counted(what, tmp_path):
     key = page.write(what, rows, 1, tmp_path / "p.html")
     shown = {r["pair"] for r in key["pairs"]}
     traps = {t for p in rows if p["known"] and p["id"] in shown for t in p["traps"]}
-    assert page.KNOWN_ON_PAGE <= len(shown) - 5 <= page.KNOWN_MOST and not bench.plain.needed(rows) - traps
+    assert (
+        page.KNOWN_ON_PAGE <= len(shown) - 5 <= page.KNOWN_MOST
+        and not {s for s in bench.plain.needed(rows) if s[1:] not in bench.plain.PLACES} - traps
+    )
 
 
 # --------------------------------------------------------------------------------------------------- what a person allowed
@@ -639,11 +688,15 @@ def test_another_judge_than_the_first_is_said(monkeypatch, tmp_path):
     ]
 
 
-def test_a_server_that_has_another_model_than_the_named_one_is_said(tmp_path):
+def test_a_server_that_has_another_model_than_the_named_one_is_said(tmp_path, monkeypatch):
     http = ThreadingHTTPServer(("127.0.0.1", 0), Server)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     cfg = {"provider": "openai-compatible", "base_url": f"http://127.0.0.1:{http.server_port}/v1", "named": True}
     try:
+        monkeypatch.setattr(judge, "_models", lambda _row: ["one", "two"])
+        assert "served" not in judge.find(cfg, tmp_path, False, False, 0, QUIET).cfg  # who knows which of the two answers
+        monkeypatch.undo()
+        assert judge.find(cfg, tmp_path, False, False, 0, QUIET).name.startswith("local-eyes")
         for name, notes in (("local-eyes", 0), ("something-else", 1)):
             got = judge.find(cfg | {"model": name}, tmp_path, False, False, 0, QUIET)
             assert len(got.notes) == notes and all("local-eyes" in n for n in got.notes)
@@ -665,6 +718,9 @@ def test_what_is_set_for_making_neither_chooses_nor_frees_the_judge(mine, monkey
     args = ["storyboards", "a", "b", "--work", str(tmp_path / "w"), "--set", "llm.routing=local", "--judge", "provider=openai"]
     bench.main(args)
     assert got["routing"] == "local" and judge.services(got)[0] == []
+    settings_for((), provider="openai", routing="first", services=["openai"])
+    go("llm.services=[]")
+    assert judge.services(got)[0] == [r for r in judge.services(got)[0] if r["provider"] == "openai-compatible"]
     go("llm.routing=local")
     assert got["routing"] == "local" and all("127.0.0.1" in r["base_url"] for r in judge.services(got)[0])
 
@@ -910,6 +966,15 @@ def test_one_recording_under_two_names_is_refused(run, tmp_path):
     (tmp_path / "own1" / "notes.pdf").write_bytes(b"larger still" * 99)
     with pytest.raises(SystemExit, match="r0 and r1 hold the same recording"):
         run("storyboards", "--no-judge")
+    for k, name in ((2, "a.mxf"), (3, "b.mxf")):
+        folder = tmp_path / f"own{k}"
+        (folder / "take.mp4").unlink()
+        (folder / name).write_bytes(b"film" * 99)
+        (folder / "voice.wav").write_bytes(bytes([k]) * 9)
+        (tmp_path / f"own{k + 1 if k == 3 else 1}" / "jingle.mp3").write_bytes(b"la")
+    rows = {r.id: Path(r.raw["folder"]) for r in recordings.listed(tmp_path / "own.toml")}
+    pick = lambda *ids: [(SimpleNamespace(id=i), rows[i]) for i in ids]  # noqa: E731
+    assert "r2 and r3" in recordings.twice(pick("r2", "r3")) and recordings.twice(pick("r1", "r4")) is None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="rights work in another way there")

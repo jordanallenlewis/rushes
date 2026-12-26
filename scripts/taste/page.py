@@ -76,7 +76,7 @@ def write(what: str, pairs: list[dict], seed: int, dst: Path, believed: bool = T
     rng = random.Random(f"page {seed}")  # draws of its own: the known pairs use the bare seed
     real = [p for p in pairs if not p["known"] and not p["settled"]]
     known = [p for p in pairs if p["known"] and p["expect"] != "same"]
-    shown = real + _checks(known, plain.needed(pairs), rng) if real else []
+    shown = real + _checks(known, {s for s in plain.needed(pairs) if s[1:] not in plain.PLACES}, rng) if real else []
     rng.shuffle(shown)
     key, rows = [], []
     for p in shown:

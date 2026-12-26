@@ -31,7 +31,8 @@ You get three things in the folder it names at the end:
 4. **The judges are checked.** Between the real pairs are pairs whose answer is known: a result of either version beside a
    deliberately spoiled copy. The spoiled one has to lose at least 8 times out of 10 and may never win. The copies are
    spoiled in many ways that pull in opposite directions: one is brighter, one darker, one longer, one shorter. So a judge
-   that only goes by something plain (light, colour, contrast, detail, length, the number of cuts, words or pictures)
+   that only goes by something plain (light, colour, contrast, detail, length, the number of cuts, words or pictures, where in
+   the picture it is light or full of detail)
    prefers some of them and is not believed. At least six copies are nonsense that measures the same as the original:
    shaken words, pictures upside down. More than half of those have to be found, so a liking for a usual amount of
    something does not help either. If nothing rules a plain thing out, the report names it. The judges also get the same
@@ -84,7 +85,8 @@ The command ends with:
 
 The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
 `--set llm.provider=none` compares the built-in rules alone. The judge stays the connected model whatever you set here;
-only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`) holds for it as well.
+only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`, a service left out of `llm.services`)
+holds for it as well.
 
 Ten recordings need up to about 210 short questions. A model on your computer gets them one at a time, a service four at a
 time (`--at-once`). `--judges 1` asks a third. Stopped half way, or a limit reached? The same command goes on where it was.
@@ -109,7 +111,7 @@ said.
 ## Your own recordings
 
 `--recordings FILE` takes a list like [`examples/taste/recordings.toml`](../../examples/taste/recordings.toml), with `folder`
-instead of `url`. Each has to be another recording: two that hold the same film or sound file are refused.
+instead of `url`. Each has to be another recording: two that are the same film, whatever its name, are refused. A jingle in both is fine.
 
 Your own recordings are **judged** only by a model on this computer, never by a service. **Making** the storyboards or
 thumbnails is something else: that is done by the model your Rushes is connected to, as always. If that is a service, it

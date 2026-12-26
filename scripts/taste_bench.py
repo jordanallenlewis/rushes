@@ -131,7 +131,7 @@ def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
     def spoiled(pair: dict, k: str, way: int) -> dict:
         name, good, copy = views.worse(what, pair[k], way)
         spoilt, whole = plain.measure(copy), plain.measure(good)
-        traps, alike = plain.differ(spoilt, whole), not plain.differ(spoilt, whole, 0.1)
+        traps, alike = plain.differ(spoilt, whole), plain.alike(spoilt, whole)
         return {"kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "known": name, "expect": "new",
                 "settled": None, "new": good, "old": copy, "from": pair["id"], "traps": traps, "alike": alike}  # fmt: skip
 
@@ -140,8 +140,13 @@ def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
     for n in range(max(0, plain.ALIKE - len(views.ALIKE[what])) if there else 0):
         out.append(spoiled(*there[-1 - n % len(there)], list(ways).index(views.ALIKE[what][n % len(views.ALIKE[what])])))
     open_ = {s: plain.TRAPS - sum(s in p["traps"] for p in out) for s in plain.needed(pairs)}
-    more = [(p, k, w) for p, _ in there for k in ("new", "old") if p[k] for w in range(len(ways))]
-    for choice in rng.sample(more, min(len(more), 60)) if any(n > 0 for n in open_.values()) else ():
+    every = len(ways) + len(views.SPARE[what])
+    more = [(p, k, w) for p, _ in there for k in ("new", "old") if p[k] for w in range(every)]
+    more = sorted(
+        rng.sample(more, len(more)),
+        key=lambda c: c[2] < len(ways) and any(open_.get(s, 0) > 0 for n in plain.PLACES for s in ("+" + n, "-" + n)),
+    )
+    for choice in more[:90] if any(n > 0 for n in open_.values()) else ():
         row = spoiled(*choice)
         if any(open_.get(s, 0) > 0 for s in row["traps"]):
             out.append(row)
@@ -166,13 +171,9 @@ def check_of(pairs: list[dict], pictures: bool = True) -> dict:
     right, wrong = (sum(p.get("outcome") == k for p in worse) for k in ("new", "old"))
     twice_same, open_ = sum(p.get("outcome") == "same" for p in twice), plain.unproven(pairs, pictures)
     alike = [p.get("outcome") == "new" for p in worse if p.get("alike")]
+    nonsense = sum(alike) * 2 > len(alike) if any("alike" in p for p in worse) else True
     found = (
-        bool(worse)
-        and (not alike or sum(alike) * 2 > len(alike))
-        and not wrong
-        and right >= RIGHT_LEAST * len(worse)
-        and bool(twice)
-        and twice_same == len(twice)
+        bool(worse) and nonsense and not wrong and right >= RIGHT_LEAST * len(worse) and bool(twice) and twice_same == len(twice)
     )
     return {
         "worse": len(worse), "right": right, "wrong": wrong, "twice": len(twice), "twice_same": twice_same,
@@ -339,6 +340,19 @@ def _judge_settings(args: argparse.Namespace, usual: dict, sets: list[str]) -> d
     return judging.named(cfg, usual, args.judge)
 
 
+def _forbidden(cfg: dict, maker: dict, given: list[str]) -> dict:
+    """What ``--set`` takes away from the making is taken from the judge too: a service, or judging outside."""
+    keys = {j.split("=")[0].strip() for j in given}
+    if "services" not in keys:
+        cfg = {**cfg, "services": [s for s in cfg.get("services") or [] if s in (maker.get("services") or [])]}
+    if "pins" not in keys:
+        cfg = {
+            **cfg,
+            "pins": [*(cfg.get("pins") or []), *(p for p in maker.get("pins") or [] if p in ("judge=local", "judge=off"))],
+        }
+    return cfg
+
+
 def compare(args: argparse.Namespace) -> int:
     work = examples._safe_destination(args.work)
     recs = recordings.chosen(recordings.listed(args.recordings), args.only)
@@ -353,7 +367,7 @@ def compare(args: argparse.Namespace) -> int:
         if maker.get(k) == off
     ]
     usual = profiles.load("talking-head", overrides=sets).section("llm")
-    cfg = _judge_settings(args, usual, sets)
+    cfg = _forbidden(_judge_settings(args, usual, sets), maker, args.judge)
     tidy = clean.cleaner(maker, usual, cfg)
     both = {"old": versions.freeze(args.old, work, say), "new": versions.freeze(args.new, work, say)}
     connected = judging.services(maker)[0]
@@ -408,7 +422,10 @@ def _compare(
         for p in open_:
             if not p["known"] and p["new"].text() == p["old"].text():
                 p |= {"outcome": None, "why": "Not measured: the two differ in their pictures only, and this judge saw none."}
-        open_ = [p for p in open_ if "outcome" not in p]
+        # nor can it find a spoiled copy that differs in the pictures only: such a pair is no question for it
+        unseen = {p["id"] for p in open_ if p["known"] and p["expect"] == "new" and p["new"].text() == p["old"].text()}
+        pairs = [p for p in pairs if p["id"] not in unseen]
+        open_ = [p for p in open_ if "outcome" not in p and p["id"] not in unseen]
     if judge:
         notes += judge.notes
         say(f"asking {args.judges * 2 * len(open_)} short questions, {judge.at_once} at a time")
@@ -495,7 +512,9 @@ def _distrust(c: dict) -> str:
     said = [f"Of {c['worse']} deliberately worse ones it found {c['right']} and preferred {c['wrong']}."]
     if c["twice_same"] < c["twice"] or not c["twice"]:
         said.append(f"Of {some(c['twice'], 'pair')} of the same thing twice {c['twice_same']} were ties.")
-    if c.get("alike", 0) and c["alike_right"] * 2 <= c["alike"]:
+    if not c.get("alike", 1):
+        said.append("No pair could be made that tells it from one who only goes by something plain.")
+    elif c.get("alike") and c["alike_right"] * 2 <= c["alike"]:
         said.append(
             "It may only go by something plain: it missed nonsense that is as bright, as long and as colourful as the original."
         )

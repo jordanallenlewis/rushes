@@ -455,7 +455,7 @@ def find(cfg: dict[str, Any], kept: Path, own: bool, pictures: bool, at_once: in
     reasons: list[str] = []
     for row in rows:
         there = _models(row) if row["provider"] == "openai-compatible" and is_loopback(str(row.get("base_url") or "")) else []
-        if there and not row.get("model"):
+        if len(there) == 1 and not row.get("model"):  # with more of them nobody knows which one answers
             row = {**row, "served": there[0]}
         judge = Judge(row, kept, at_once)
         if not judge.may_see(own):

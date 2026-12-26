@@ -13,7 +13,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -309,8 +309,18 @@ def _in_pieces(im: Image.Image) -> Image.Image:
     across, down = min(6, im.width), min(4, im.height)
     w, h = im.width // across, im.height // down
     spots, out = [(x * w, y * h) for y in range(down) for x in range(across)], im.copy()
-    for (x, y), (to_x, to_y) in zip(spots, random.Random(7).sample(spots, len(spots)), strict=True):
-        out.paste(im.crop((x, y, x + w, y + h)), (to_x, to_y))
+    for (x, y), at in zip(spots, random.Random(7).sample(spots, len(spots)), strict=True):
+        out.paste(im.crop((x, y, x + w, y + h)), at)
+    return out
+
+
+def _half(im: Image.Image, by: str, end: str) -> Image.Image:
+    """In pieces, and one half of it is almost white, or full of noise."""
+    w, h = im.size
+    box = {"top": (0, 0, w, h // 2), "bottom": (0, h // 2, w, h), "left": (0, 0, w // 2, h), "right": (w // 2, 0, w, h)}[end]
+    out = _in_pieces(im)
+    if box[2] > box[0] and box[3] > box[1]:
+        out.paste((_washed_out if by == "light" else _in_noise)(out.crop(box)), box)
     return out
 
 
@@ -373,11 +383,15 @@ def _lines_mixed(s: Storyboard) -> Storyboard:
 
 
 def _words_shaken(s: Storyboard) -> Storyboard:
-    """Every line keeps its words, in an order that makes no sense."""
+    """Every line keeps its words, in an order that makes no sense. Where nothing is said, what is seen is told that way."""
 
     def shaken(p: Part, k: int) -> Part:
         words = p.heard.split()
-        return replace(p, heard=" ".join(random.Random(k).sample(words, len(words))))
+        if words:
+            return replace(p, heard=" ".join(random.Random(k).sample(words, len(words))))
+        seen, moves, rest = p.seen.partition("; the picture moves")
+        words = seen.split()
+        return replace(p, seen=" ".join(random.Random(len(seen)).sample(words, len(words))) + moves + rest)
 
     return replace(s, parts=tuple(shaken(p, k) for k, p in enumerate(s.parts)))
 
@@ -392,6 +406,8 @@ def _run_together(s: Storyboard) -> Storyboard:
 def _all_words_shaken(s: Storyboard) -> Storyboard:
     """Every line is as long as it was, with words from anywhere."""
     words = [w for p in s.parts for w in p.heard.split()]
+    if not words:
+        return _words_shaken(s)
     left = iter(random.Random(len(words)).sample(words, len(words)))
     return replace(s, parts=tuple(replace(p, heard=" ".join(next(left) for _ in p.heard.split())) for p in s.parts))
 
@@ -450,7 +466,7 @@ def _bare(s: Storyboard) -> Storyboard:
 def worse(what: str, s: Side, number: int) -> tuple[str, Side, Side]:
     """(how it was spoiled, the side it is compared with, a deliberately worse copy); another way when one changes
     nothing, as in a video without words. The side is the given one, or only its first picture beside a set of more."""
-    ways = list(WORSE[what].items())
+    ways = [*WORSE[what].items(), *SPARE[what].items()]
     for name, spoil in ways[number % len(ways) :] + ways[: number % len(ways)]:
         copy = spoil(s)
         if not same(copy, s):
@@ -458,6 +474,13 @@ def worse(what: str, s: Side, number: int) -> tuple[str, Side, Side]:
     raise AssertionError("every way left it as it was")
 
 
+# Ways that are only taken when a run needs them: what lies at the top or at the left has nothing to do with quality either.
+HALVES = {f"in pieces, the {end} {told}": partial(_half, by=by, end=end)
+          for by, told in (("light", "washed out"), ("detail", "covered with noise")) for end in ("top", "bottom", "left", "right")}  # fmt: skip
+SPARE: dict[str, dict[str, Callable[[Any], Any]]] = {
+    "storyboards": {f"shaken words, {name}": lambda s, cut=cut: _tones(_words_shaken(s), cut) for name, cut in HALVES.items()},
+    "thumbnails": {name: _each(cut) for name, cut in HALVES.items()},
+}
 ALIKE = {
     "storyboards": ("the words are shaken", "the words of all lines are mixed up"),
     "thumbnails": ("upside down", "upside down and mirrored"),
