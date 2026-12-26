@@ -8,11 +8,13 @@
 
 A set stands for what the person controls: the recording, the edit, the settings and what is asked of all thumbnails
 (``key``). Which models and programs are here now (``machine``) is no part of that. A set made on another machine state is
-used for a change to one thumbnail all the same, and made again only by a run that no such change started.
+used all the same for a change to one thumbnail, and when a change to all of them is taken back. Only a run that no such
+change started makes it again.
 
 Invariants:
 - A set needs no file outside its own folder. Test: tests/test_thumbs_own.py::test_a_rebuild_stopped_half_way_never_takes_a_file_a_later_change_needs
 - A file that is damaged or of another kind counts as missing. Test: tests/test_thumbs_own.py::test_a_kept_file_that_is_not_one_counts_as_missing
+- Words for all of them that are taken back bring the earlier set back. Test: tests/test_thumbs_own.py::test_words_for_all_that_are_taken_back_bring_the_earlier_set_back
 - An undone change finds every thumbnail again. Test: tests/test_thumbs_own.py::test_undo_through_the_run_brings_every_thumbnail_back
 - New words on an unchanged recording measure no frame. Test: tests/test_thumbs_change.py::test_new_words_on_the_second_leave_the_others_and_measure_nothing
 - A changed cut or recording is measured again. Test: tests/test_thumbs_change.py::test_a_new_recording_or_a_forced_run_makes_them_again
@@ -202,15 +204,18 @@ def load_set(work: Path, key: str) -> dict | None:
 
 def still_stands(work: Path, key: str, machines: list[str], machine: str, changes: Any) -> bool:
     """Whether the set of ``key`` may be used although this ``machine`` did not make it: when a change to single thumbnails
-    asks for it. What it was used for is kept with it."""
-    path = work / SET / key / "used.json"
+    asks for it, or one to all of them was taken back, so that another set was shown until now. What it was used for is
+    kept with it, and beside the sets which one was used last."""
+    path, last = work / SET / key / "used.json", work / "last.json"
     used = _read(path) or {}
     more = used.get("machines")
     seen = {*machines, *(str(name) for name in (more if isinstance(more, list) else []))}
     now = digest(changes)
-    if machine not in seen and used.get("changes", digest([])) == now:
+    back = (_read(last) or {}).get("key", key) != key
+    if machine not in seen and not back and used.get("changes", digest([])) == now:
         return False
     _write(path, {"machines": sorted({*seen, machine}), "changes": now})
+    _write(last, {"key": key})
     return True
 
 

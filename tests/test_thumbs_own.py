@@ -34,8 +34,9 @@ def _files(ctx) -> list[tuple[bytes, bytes]]:  # noqa: ANN001
     return [(Path(card["file"]).read_bytes(), Path(card["brief"]).read_bytes()) for card in _doc(ctx)["items"]]
 
 
-def _made(ctx_factory, tmp_path, monkeypatch, style: str, **values):  # noqa: ANN001, ANN003, ANN202
-    """A finished set of three. A model that is asked again writes other words, so a set made anew is never the same."""
+def _made(ctx_factory, tmp_path, monkeypatch, style: str, ready=None, **values):  # noqa: ANN001, ANN003, ANN202
+    """A finished set of three. A model that is asked again writes other words, so a set made anew is never the same.
+    ``ready`` changes the project before the thumbnails are made."""
     if style == "staged":
         ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS)[3]
     else:
@@ -49,6 +50,8 @@ def _made(ctx_factory, tmp_path, monkeypatch, style: str, **values):  # noqa: AN
         return CreativeResult({**brief, "subject_side": "right", "plate": "procedural", "mood": "warm"}, "local")
 
     monkeypatch.setattr(stage, "write_creative", write)
+    if ready:
+        ready(ctx)
     if style != "staged":
         ctx._shared["tool_ready"] = {"a local scene model": (False, "")}  # noqa: SLF001 - a whole run knows its tools
         stage.thumbnails(ctx)
@@ -92,6 +95,22 @@ def test_one_change_after_another_a_stop_and_an_undo_leave_the_others(ctx_factor
 
 def _stop(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
     raise KeyboardInterrupt
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "poster"])
+def test_words_for_all_that_are_taken_back_bring_the_earlier_set_back(ctx_factory, tmp_path, monkeypatch, style):
+    """A run of this step alone does not know the tools the whole run found, and made the set again instead."""
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, style)
+    first = _files(ctx)
+    for text in ("Same words", "Other words"):
+        _edit(ctx, {"text": text})
+        stage.thumbnails(ctx)
+        assert {card["text"] for card in _doc(ctx)["items"]} == {text}
+    _edit(ctx, None)
+    for _again in range(2):
+        stage.thumbnails(ctx)
+        assert _files(ctx) == first
 
 
 @ffmpeg_only
@@ -624,6 +643,50 @@ def test_a_renamed_project_finds_its_set_again(ctx_factory, tmp_path, monkeypatc
     stage.thumbnails(here)
     now = _files(here)
     assert now[0] == first[0] and now[2] == first[2] and now[1] != first[1]
+
+
+def _with_broll(ctx) -> None:  # noqa: ANN001
+    """The files of a b-roll picture as the steps before write them: the made clip lies in the folder of the run, the
+    picture it was made of in the project."""
+    clip, picture = ctx.w("broll") / "0001.mov", ctx.take / "sea.png"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"clip")
+    Image.new("RGB", (64, 36), "blue").save(picture)
+    span = {"insert": "sea", "clip_f0": 0, "clip_f1": 30, "out0": 1.0, "out1": 2.0, "clip": str(clip)}
+    broll = {"fps": 10, "inserts": {"sea": {"file": str(picture)}}, "spans": [span]}
+    ctx.w("broll.json").write_text(json.dumps(broll), encoding="utf-8")
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("recording", ["take.mp4", "raw/take.mp4"])
+@pytest.mark.parametrize("how, there", [("copied", "elsewhere"), ("copied", "."), ("renamed", "take-2"), ("renamed", "ta")])
+def test_a_copied_or_renamed_project_with_broll_changes_only_the_one(ctx_factory, tmp_path, monkeypatch, how, there, recording):
+    """The clip of a b-roll picture lies in the folder of the run, whose earlier name was not recognised."""
+    import shutil
+
+    from rushes.pipeline import Ctx
+
+    def ready(ctx) -> None:  # noqa: ANN001
+        (ctx.take / recording).parent.mkdir(exist_ok=True)
+        (ctx.take / "take.mp4").rename(ctx.take / recording)
+        ingest = json.loads(ctx.w("ingest.json").read_text(encoding="utf-8"))
+        ctx.w("ingest.json").write_text(json.dumps({**ingest, "main": str(ctx.take / recording)}), encoding="utf-8")
+        _with_broll(ctx)
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster", ready)
+    first, new = _files(ctx), ctx.take.parent / there
+    if how == "copied":
+        shutil.copytree(ctx.take, new, dirs_exist_ok=True)
+    else:
+        ctx.take.rename(new)
+    here = Ctx(take=new, outdir=new / ctx.outdir.relative_to(ctx.take), profile=ctx.profile)
+    if how == "renamed":  # a run reads the recording again at its new place; the b-roll clip is there already
+        ingest = json.loads(here.w("ingest.json").read_text(encoding="utf-8"))
+        here.w("ingest.json").write_text(json.dumps({**ingest, "main": str(new / recording)}), encoding="utf-8")
+    _edit(here, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(here)
+    now = _files(here)
+    assert [n for n in (1, 2, 3) if now[n - 1] != first[n - 1]] == [2]
 
 
 @ffmpeg_only

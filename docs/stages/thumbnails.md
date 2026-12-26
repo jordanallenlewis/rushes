@@ -127,7 +127,11 @@ or optional OCR support also degrades without aborting the stage; the item expla
   black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame that gives reason for
   doubt is held against the 4 seconds on each side too: a broken picture can stand still for a second, and a cross-fade
   can take five. That finds black blocks, also at the start and the end of the recording, empty rows and a grid of wrong
-  blocks. A glitch that stands still and only shifts the colours, has nothing but strips, or leaves a plain area empty, can still pass. A frame beside a cut, a moving camera, somebody who walks past, a cut to another picture and back, and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
+  blocks. Two shots of the same speaker look alike, so there a frame is also refused for how it is made: one share of both
+  pictures everywhere (a cross-fade), pieces of both (a wipe), a part that came in from the edge (a slide), a bar of one
+  colour across the picture, or less contrast than both sides (a white flash, a dip to black). A speaker who moves before
+  a still camera makes none of these. What can still pass: a cross-fade or a wipe between two moments of the same camera
+  position while the speaker moves, a slide over a plain wall, and an effect between two moving cameras. A glitch that stands still and only shifts the colours, has nothing but strips, or leaves a plain area empty, can still pass. A frame beside a cut, a moving camera, somebody who walks past, a cut to another picture and back, and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
 - **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.
@@ -149,7 +153,8 @@ history, and only the thumbnails are made again. In `edits.json`:
   `work/thumbs/set/<key>` with a copy of every picture it was made of (the last five sets are kept); a change is made on
   top of it with the same background, cut-out and place, no model is asked, and taking the change back brings the first
   picture back. A worker, a model or a scene generator that comes or goes in between, or a recording that was copied,
-  makes nothing again; only a run without such a change does. A project from before the sets were kept takes its finished
+  makes nothing again; only a run without such a change does. Words for all thumbnails that are taken back bring the
+  earlier set back. A project folder that was copied or renamed keeps its set, with b-roll too. A project from before the sets were kept takes its finished
   thumbnails over at its first change.
 - **Your words are drawn as you typed them**: your capitals, every letter and sign, all of them, in every style. Long words
   go on more lines or are set smaller. When the font of the style lacks a letter, the whole text takes the bundled Inter

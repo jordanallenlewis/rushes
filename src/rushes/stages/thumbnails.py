@@ -24,6 +24,8 @@ import contextvars
 import hashlib
 import itertools
 import json
+import os
+import re
 import shutil
 import subprocess
 import threading
@@ -2095,26 +2097,48 @@ MACHINE = (
 )
 
 
+def _as_json(path: Path) -> bytes:
+    """A path as JSON writes it, between the quotes."""
+    return json.dumps(str(path))[1:-1].encode()
+
+
+def _project_folders(ctx: Ctx, main: Path, files: list[bytes]) -> list[tuple[Path, bytes]]:
+    """The folder of this project, now and before it was copied or renamed, and what stands for it. A step that was not
+    done again still names the earlier one in its ``files``: it is where the recording was, or what stands before the run's
+    own folder. That one lies in the project and needs no name of its own; only one that was put somewhere else does."""
+    found = [ctx.take]
+    inside = (parent for parent in main.parents if (ctx.take / main.relative_to(parent)).is_file())
+    found.append(next(inside, main.parent))  # the recording may lie in a folder of the project
+    if not ctx.outdir.is_relative_to(ctx.take):
+        return [*((folder, b"<project>") for folder in found), (ctx.outdir, b"<run>")]
+    run, sep = _as_json(ctx.outdir.relative_to(ctx.take)), re.escape(_as_json(Path(os.sep)))
+    named = re.compile(rb'"((?:[^"\\]|\\.)*?)' + sep + re.escape(run) + sep + rb'((?:[^"\\]|\\.)*)"')
+    for before, name in {match for data in files for match in (named.findall(data) if run in data else ())}:
+        folder, file = (Path(json.loads(b'"' + part + b'"')) for part in (before, name))
+        if folder.is_absolute() and (ctx.outdir / file).exists():  # else it is of another project
+            found.append(folder)
+    # one may lie in the other: the longer name first
+    return [(folder, b"<project>") for folder in sorted(set(found), key=lambda folder: (-len(str(folder)), str(folder)))]
+
+
 def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
     """What the set stands for: everything the person controls, but the changes to one thumbnail. Beside it the state of
     this machine and of the program, which no change of theirs touches."""
     values = _key_values(ctx, ctx.profile.subset(READS))
     edits, matte = ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP)
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
-    # a copied project still has files that name the folder it came from: the one of the recording
-    folders = (ctx.outdir, ctx.take, Path(ingest["main"]).parent)
-    places = [json.dumps(str(folder))[1:-1].encode() for folder in folders]  # as JSON writes them
+    read = {path: path.read_bytes() if path.is_file() else None for path in _inputs(ctx)}
+    folders = _project_folders(ctx, Path(ingest["main"]), [data for data in read.values() if data])
+    # never a longer name that starts the same
+    places = [(re.compile(re.escape(_as_json(folder)) + rb'(?=[/\\"])'), name) for folder, name in folders]
 
-    def content(path: Path) -> str | None:
+    def content(data: bytes) -> str:
         """The file without the name of this project's folder: a renamed or copied project is the same one."""
-        if not path.is_file():
-            return None
-        data = path.read_bytes()
-        for place in places:
-            data = data.replace(place, b"<project>")
+        for place, name in places:
+            data = place.sub(name, data)
         return hashlib.sha256(data).hexdigest()
 
-    files = {path: content(path) for path in _inputs(ctx)}
+    files = {path: None if data is None else content(data) for path, data in read.items()}
     footage = [file_id(ingest[role]) for role in ("main", "cam") if ingest.get(role)]
     of_machine = {name: values.pop(name) for name in sorted(values) if name.startswith(MACHINE)}
     machine = [code_fingerprint(__name__), files.pop(matte, None), of_machine]
