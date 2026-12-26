@@ -29,6 +29,7 @@ from .. import clip_time as CT
 from ..broll import DEFAULTS, insert_cfg, insert_for, insert_said, inserts_of, phrase_tokens
 from ..cache import atomic_write, read_text_shared
 from ..util import log
+from .run_on import played
 
 DECIDE = ("run", "read", "at_s", "window", "cumulative")  # of the ``facts`` of a clip: what chooses its part
 COUNTER = "years.json"  # in a file's look folder
@@ -100,11 +101,6 @@ def part_of(
     return CT.fit(seconds, shown, clip.get("run") or [], CT.heard(marks, t0, t1), inside=inside, **how)
 
 
-def played(spans: list[list[float]], t: float) -> float:
-    """How much of these stretches of a recording has played at its second ``t``."""
-    return sum(max(0.0, min(b, t) - a) for a, b in spans)
-
-
 def moment(spans: list[list[float]], s: float) -> float:
     """The second of the recording that is heard ``s`` seconds into these stretches."""
     for a, b in spans:
@@ -135,8 +131,11 @@ def fits(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) ->
     row (``ways``), ``marks``: the times that are named there."""
     if clip is None or clip["kind"] != "clip" or pics[i]["kind"] != "clip" or not clip["seconds"]:
         return None
+    if pics[i].get("runs_on") and not pics[i].get("start"):
+        return None  # it goes on where the part before leaves it
     t0, t1, shown = over(row, pics, i, clip["seconds"])
-    return part_of(fit_of(pics[i], clip), clip["seconds"], shown, marks, t0, t1) if shown >= 0.2 else None
+    on = row.get("on", 0.0) if i == len(pics) - 1 else 0.0  # it runs on into the next part (``edits.resolve``)
+    return part_of(fit_of(pics[i], clip), clip["seconds"], shown + on, marks, t0, t1) if shown >= 0.2 else None
 
 
 def by_itself(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) -> bool:
@@ -353,27 +352,44 @@ def least_of(pic: dict, prof: Any, seconds: float | None) -> float:
     return min([float(raw.get("min_s") or usual), *map(float, most)])
 
 
-def settle(beats: list[dict], look: dict, prof: Any) -> None:
-    """Every clip laid over a part, from the second that fits what is said, for as long as it really shows."""
+def settle(beats: list[dict], look: dict, prof: Any) -> Callable[[int, dict, float, float], float | None]:
+    """Every clip laid over a part, from the second that fits what is said, for as long as it really shows. Gives back
+    ``place(beat, picture, at, seconds)`` for ``run_on.mend``: where a clip starts that shows for longer than its part has
+    room, from ``at`` seconds into it; None: it stays where it is."""
     from .bind import _shown  # noqa: PLC0415
     from .edits import resolve, taken_out, words_of  # noqa: PLC0415 - it reads this package's ``board``
 
     if not any(_shown(b) for b in beats):
-        return
+        return lambda k, s, at, seconds: None
     rows = {r["name"]: r for r in [*look.get("library", []), *look["files"]]}
     doc = {"title": "", "beats": beats, "left_out": []}
     said = words_of(doc, {n: r.get("words") or [] for n, r in rows.items()})
     parts = {r["id"]: r for r in resolve(doc, said, {})["parts"]}
     seen = look.get("counter") or (lambda name: None)
+    of = lambda s: insert_for(_profiles(prof), s["file"], (s.get("start") or {}).get("word", ""), s.get("insert", ""))  # noqa: E731
+
+    def begin(b: dict, s: dict, clip: dict, seconds: float, t0: float, t1: float) -> float | None:
+        raw, word = of(s), (s.get("start") or {}).get("word", "")
+        cuts = [c for c in clip.get("shots") or [] if c["t0"] <= (s.get("from") or 0.0) < c["t1"]]
+        inside = (cuts[0]["t0"], cuts[0]["t1"]) if raw is None and cuts and len(clip["shots"]) > 1 else None
+        here = facts(s["file"], prof, None if raw and raw.get("years") else seen(s["file"]), word, s.get("insert", ""))
+        inside = None if here.get("run") else inside  # its years run through all of it
+        return part_of(here, clip["duration"], seconds, said[b["id"]].get("times") or [], t0, t1, inside)
+
+    def place(k: int, s: dict, at: float, seconds: float) -> float | None:
+        clip, row = rows.get(s["file"]) or {}, parts[beats[k]["id"]]
+        if s["kind"] != "clip" or s.get("runs_on") or not clip.get("duration"):
+            return None
+        t0 = s["start"]["t"] if s.get("start") else moment(row["spans"], at)
+        return begin(beats[k], s, clip, seconds, t0, moment(row["spans"], min(row["s"], at + seconds)))
+
     for b in beats:
         row, shown = parts[b["id"]], _shown(b)
         clips = [
             (k, s, c) for k, s in enumerate(shown) if s["kind"] == "clip" and (c := rows.get(s["file"])) and c.get("duration")
         ]
-        of = lambda s: insert_for(_profiles(prof), s["file"], (s.get("start") or {}).get("word", ""), s.get("insert", ""))  # noqa: E731
-        raws = {k: of(s) for k, s, _ in clips}
         for k, s, clip in clips:  # first where each comes in: how long one shows depends on the next
-            raw = raws[k]
+            raw = of(s)
             if raw and raw.get("min_s"):
                 before = shown[k - 1] if k else None
                 floor = least_of(before, prof, (rows.get(before["file"]) or {}).get("duration")) if before else 0.0
@@ -381,17 +397,10 @@ def settle(beats: list[dict], look: dict, prof: Any) -> None:
                 after = next(iter(shown[k + 1 : k + 2]), None)
                 earlier(s, float(raw["min_s"]), row, heard, before, floor, after, clip["duration"])
         for k, s, clip in clips:
-            raw, word = raws[k], (s.get("start") or {}).get("word", "")
             t0, t1, secs = over(row, shown, k, clip["duration"])
-            if secs < 0.5:
-                continue
-            cuts = [c for c in clip.get("shots") or [] if c["t0"] <= s["from"] < c["t1"]]
-            inside = (cuts[0]["t0"], cuts[0]["t1"]) if raw is None and cuts and len(clip["shots"]) > 1 else None
-            here = facts(s["file"], prof, None if raw and raw.get("years") else seen(s["file"]), word, s.get("insert", ""))
-            inside = None if here.get("run") else inside  # its years run through all of it
-            start = part_of(here, clip["duration"], secs, said[b["id"]].get("times") or [], t0, t1, inside)
-            if start is not None:
+            if secs >= 0.5 and (start := begin(b, s, clip, secs, t0, t1)) is not None:
                 s["from"], s["hold"] = start, round(secs, 2)
+    return place
 
 
 def earlier(

@@ -156,6 +156,10 @@ def pictures(
             # the first runs on as far as its clip goes; the next one starts early for the rest: nothing freezes
             left = gap if a["insert"] in stills else max(0, a["clip_f1"] - a["clip_f0"] - (a["f1"] - a["f0"]))
             b["f0"] -= max(0, gap - left)
+            over = min(b["clip_f0"], b["clip_f0"] + b["f1"] - b["f0"] - b["clip_f1"])
+            if over > 0 and b["insert"] not in stills:  # chosen to end with its file: it still does
+                b["clip_f0"] -= over
+                b["window"]["clip_f0"] = b["clip_f0"]
             a["f1"] = b["f0"]
             a["out1"] = b["out0"] = b["word_out"] = round(b["f0"] / fps, 6)
         if a["f1"] == b["f0"]:  # picture to picture is a cut: a fade would show the speaker between them

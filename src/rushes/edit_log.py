@@ -75,7 +75,7 @@ def _picture(seen: object) -> bool:
     if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
         return False
     if (
-        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed"}
+        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed", "runs_on"}
         or not {"file", "from", "hold"} <= seen.keys()
     ):
         return False
@@ -84,6 +84,7 @@ def _picture(seen: object) -> bool:
     timed = _number(seen["from"]) and seen["from"] >= 0 and _number(seen["hold"]) and seen["hold"] > 0
     said = start is None or (isinstance(start, dict) and isinstance(start.get("word"), str) and _number(start.get("t")))
     over = seen.get("layout", "screen") in ("screen+cam", "screen")  # whether the speaker stays over it
+    over = over and isinstance(seen.get("runs_on", True), bool)  # the picture of the part before goes on
     over = over and seen.get("placed", "hand") in ("words", "hand")  # who chose the part of the clip that shows
     return named and timed and said and over and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why", "insert"))
 

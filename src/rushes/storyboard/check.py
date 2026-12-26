@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from .. import holds
+from ..broll import FLASH_S
 from ..timeline import video_offset_s
 from ..trims import envelope
 from . import bind, follow
@@ -117,7 +118,7 @@ def _starts(span: dict, want: dict, fps: float) -> float:
     its part plays a little longer than was thought (``follow.pictures``)."""
     got = int(span.get("clip_f0") or 0)
     ends = got + int(span["f1"]) - int(span["f0"]) >= int(span.get("clip_f1") or 1e9) - 1
-    return got / fps if ends and 0 < want["from"] - got / fps <= follow.HOLD_SLACK_S + 1 / fps else want["from"]
+    return got / fps if ends and 0 < want["from"] - got / fps <= follow.HOLD_SLACK_S + FLASH_S + 1 / fps else want["from"]
 
 
 def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndarray | None:

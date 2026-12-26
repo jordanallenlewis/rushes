@@ -11,6 +11,7 @@ one more ``do`` that ends in the same edit.
 Invariants:
 - A call that holds one wrong change changes nothing. Test: tests/test_storyboard_steer.py::test_one_wrong_change_changes_nothing
 - One undo takes a whole call back. Test: tests/test_storyboard_steer.py::test_one_undo_takes_the_whole_call_back
+- Words shown large are changed here as on the page. Test: tests/test_storyboard_steer.py::test_large_words_are_rewritten_moved_and_taken_away
 - Every setting a storyboard is made from is in ``STYLE_KEYS``. Test: tests/test_storyboard_steer.py::test_every_setting_the_storyboard_reads_is_compared
 """
 
@@ -23,10 +24,11 @@ from uuid import uuid4
 from .. import clip_time, edit_log, origin
 from ..broll import INSERT_DEFAULTS, norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, in_time, offers, strategy
+from . import approve, edits, in_time, offers, run_on, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
+    "large_words",
 )  # fmt: skip
 CHANGES = (
     *ABOUT_ONE_PART,
@@ -42,6 +44,7 @@ CHANGES = (
 )
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
+NEAR_S = 0.15  # a change belongs to the large words that start this close to it (``changeBlock`` in ui/src/lib/boardType.ts)
 PICTURE_MIN_S = 0.5
 WORDS_MOST = 2000
 
@@ -70,7 +73,10 @@ SCHEMA: dict[str, Any] = {
                 "description": "leave_out, bring_back, whole (undo a shortening), proposed_picture (back to Rushes' own) and "
                 "no_picture (what was filmed) need `part`. move: `part` and `after`, `before` or `to` first|last. start_at, "
                 "end_at: `part` and `word`, a word or phrase said in the part it then starts or ends with. camera: `part` and "
-                "`to` push-in|still|auto. picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`; it takes "
+                "`to` push-in|still|auto. large_words (only in a style that shows spoken words large; `large_words` of a part "
+                "lists them): `part`, `word` they contain, and what changes: `text` to retype them, `size` 0.4 to 2, `x` and `y` "
+                "of their middle 0 to 1, `later` in seconds, or `to` off (captions instead)|auto (as proposed). "
+                "picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`; it takes "
                 "the place of every picture there, with `also` true it is added, with `which` it changes that one of the "
                 "part's pictures (1 is the first; then `file` can be left out); `speaker` false hides the speaker while it "
                 "shows. no_picture with `which` removes that one. "
@@ -102,6 +108,10 @@ SCHEMA: dict[str, Any] = {
                 "exclusiveMinimum": 0,
                 "description": "How long it shows (default: to the end of the part).",
             },
+            "size": {"type": "number", "minimum": 0.4, "maximum": 2},
+            "x": {"type": "number", "minimum": 0, "maximum": 1},
+            "y": {"type": "number", "minimum": 0, "maximum": 1},
+            "later": {"type": "number", "minimum": -5, "maximum": 5},
             "question": {"type": "string", "maxLength": 200},
             "option": {"type": "string", "maxLength": 200},
             "text": {"type": "string", "maxLength": WORDS_MOST},
@@ -150,6 +160,7 @@ class Table:
         self.boards.recall(self.take, self.run, prof)
         self.files = self.boards.files(self.take, prof.name)
         self.read()
+        self.blocks: dict[str, list[dict]] | None = {k: v["type"] for k, v in self.said.items() if "type" in v} or None
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
         self.numbers = {str(r["n"]): r["id"] for r in self.rows if r["keep"]}
 
@@ -165,9 +176,23 @@ class Table:
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
         self.doc, self.rev, self.newest = got
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
+        self.large()
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
         now = edits.resolve(self.doc, self.said, self.entries)
         self.rows, self.unclean = now["parts"], [edits.edge_text(n, self.said) for n in now.get("edges", [])]
+
+    def large(self, make: bool = False) -> None:
+        """The words shown large, where the style has them: those placed last, or with ``make`` placed now."""
+        from ..stages.spokentype import is_on  # noqa: PLC0415
+        from . import large_type  # noqa: PLC0415
+
+        if not is_on(self.prof):
+            return
+        if make:
+            self.said = large_type.placed(self.take, self.run, self.prof, self.doc, self.rev, self.entries, self.said)
+        else:
+            state = large_type.state_of(self.doc, self.said, self.entries, self.files)[0]
+            self.said = large_type.attach(self.said, large_type.kept(self.run, state))
 
     def pictures(self) -> list[dict]:
         """Every file that can be laid over a part: the take's own and the clips of the style's folder."""
@@ -223,7 +248,7 @@ def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dic
         if clip is not None:
             pic["to"] = edits.r3(pic["from"] + plays)
             if run := in_time.fit_of(s, known).get("run"):
-                pic["years"] = [clip_time.year_at(run, t / clip) for t in (pic["from"], pic["to"])]
+                pic |= {"years": [clip_time.year_at(run, t / clip) for t in (pic["from"], pic["to"])], "run": run}
         if speaker:
             pic["speaker"] = _layout(s, known) == "screen+cam"
         if plays < PICTURE_MIN_S:
@@ -259,9 +284,33 @@ def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool)
             out["cards"] = cards
         if camera := row.get("camera") or (b.get("camera") or {}).get("kind"):
             out["camera"] = camera
+        if large := t.said[row["id"]].get("type"):
+            out["large_words"] = [
+                {"text": g["text"], "at": edits.r3(row["from"] + in_time.played(row["spans"], g["t"])), "seconds": g["dur"], "place": g["place"],
+                 **({"changed": True} if g.get("edit") else {})}
+                for g in large
+            ]  # fmt: skip
     if row["cut"]:
         out["shortened"] = True
     return out
+
+
+def _no_flash(pics: list[dict], clips: dict[str, dict]) -> None:
+    """The pictures as the build shows them: the speaker never flashes up between two of them."""
+    length = {n: float(c["seconds"]) for n, c in clips.items() if c["kind"] == "clip" and c["seconds"]}
+    runs = [pic.pop("run", None) for pic in pics]
+    shown = [(p, r) for p, r in zip(pics, runs) if p["seconds"] >= PICTURE_MIN_S]
+    pics = [p for p, _ in shown]
+    rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in pics]
+    for (pic, run), was, now in zip(shown, [dict(r) for r in rows], run_on.close(rows, length)):
+        if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
+            pic |= {"at": edits.r3(now["at"]), "seconds": edits.r3(now["end"] - now["at"])}
+            if "to" in pic:
+                pic["from"] = edits.r3(now["from"])
+                pic["to"] = edits.r3(pic["from"] + pic["seconds"])
+                if run:
+                    pic["years"] = [clip_time.year_at(run, t / pic["clip_seconds"]) for t in (pic["from"], pic["to"])]
+            pic["note"] = "it runs up to the picture next to it: less than a second of the speaker would show between them"
 
 
 def _question(r: dict) -> dict:
@@ -277,13 +326,15 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     from ..serve.storyboard import speaker_over  # noqa: PLC0415
 
     t = Table(take, run, prof)
+    t.large(make=True)
     playing = {p["id"]: p["text"] for p in approve.parts_of(t.doc, t.entries, t.said)}
     pictures = t.pictures()
     clips, speaker = {p["file"]: p for p in pictures}, speaker_over(t.run, t.prof)
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
-    state = approve.state(t.run, t.doc, t.entries, t.said)
+    state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
+    _no_flash([pic for p in parts for pic in p.get("pictures", [])], clips)
     used: dict[str, list[int]] = {}
     for p in parts:
         for s in p.get("pictures", []):
@@ -503,6 +554,44 @@ def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
     return _picture(t, {**c, "file": o["file"], "also": True}, row), f"Shows “{name}”"
 
 
+def _large(t: Table, c: dict, row: dict) -> list[dict]:
+    """A change to the words shown large that hold ``word``, on top of the changes they have (``changeBlock`` of the page).
+    Words that are not large yet become it."""
+    from ..stages.spokentype import is_on  # noqa: PLC0415
+    from .large_type import EDIT, edits_of  # noqa: PLC0415
+
+    if not is_on(t.prof):
+        raise _no("This style shows no words large.", "a person turns them on in the style (graphics.type.where)")
+    _need(c, "word")
+    first, _ = t.phrase(row, c["word"])
+    if t.blocks is None:  # as they stood before this call: an earlier change of it may have moved them
+        t.large(make=True)
+        t.blocks = {k: v["type"] for k, v in t.said.items() if "type" in v}
+    blocks = t.blocks.get(row["id"], [])
+    block = next((b for b in blocks if b["t"] - NEAR_S <= first[1] <= b["t1"] + NEAR_S), {"t": first[1], "n": 4})
+    old = next((e for e in edits_of(t.entries, row["id"]) if abs(e["t"] - block["t"]) <= NEAR_S), None)
+    entry = f"beats/{row['id']}/{EDIT}{round((old or block)['t'] * 1000)}"
+    change: dict[str, Any] = {k: c[k] for k in ("text", "size") if k in c}
+    if "text" in change and not change["text"].strip():
+        raise _no("The large words need a text.", "take them away with `to` off")
+    if ("x" in c) != ("y" in c):
+        raise _no("A place needs both x and y.", "give the middle of the words, for example x 0.3 and y 0.5")
+    if "x" in c:
+        change["place"] = [c["x"], c["y"]]
+    if "later" in c:
+        change["shift"] = c["later"]
+    if "to" in c:
+        if change:
+            raise _no("`to` goes alone.", "send two changes")
+        if _one_of(c, ("off", "auto")) == "auto":
+            return _set(t, entry, None)
+        change = {"off": True}
+    if not change:
+        raise _no("Say what changes about the large words.", "give text, size, x and y, later, or to")
+    kept = {k: v for k, v in (old or {}).items() if k not in ("t", "off", *(("lines", "big") if "text" in change else ()))}
+    return _set(t, entry, {"type": {"words": min(12, block["n"]), **kept, **change}})
+
+
 def _answer(t: Table, c: dict) -> list[dict]:
     """An option as the page sends it, or the person's own words where the question takes them."""
     _need(c, "question")
@@ -558,6 +647,10 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
         if do == "camera":
             to = _one_of(c, ("push-in", "still", "auto"))
             return _set(t, f"beats/{key}/camera", None if to == "auto" else {"camera": to}), f"The camera in “{name}”: {to}"
+        if do == "large_words":
+            return _large(
+                t, c, row
+            ), f"The large words in “{name}”: {strategy.clip(c.get('text') or c.get('to') or c.get('word', ''), 40)}"
         if do == "picture":
             return _picture(t, c, row), f"“{name}” shows {strategy.clip(c.get('file') or 'the picture another way', 40)}"
         if do == "no_picture" and "which" in c:

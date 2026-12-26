@@ -1,0 +1,1 @@
+The log no longer says `schedule: KeyError` with the name of a step when a step that is switched off, already finished or late is still open, and the plan in `rushes status` stays up to date to the end.

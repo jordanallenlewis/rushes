@@ -46,7 +46,7 @@ MOST = 40
 
 def pictures(beat: dict) -> list[dict]:
     """The pictures laid over a part, each as an edit can hold it."""
-    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed")
+    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed", "runs_on")
     rows = _shown({"seen": beat.get("seen") or {"kind": "speaker"}})
     return [{"from": 0.0, "hold": 6.0, **{k: s[k] for k in own if k in s}} for s in rows]
 

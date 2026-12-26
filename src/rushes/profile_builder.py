@@ -140,7 +140,10 @@ def profile_slug(name: object) -> str:
     clean = name.strip()
     if len(clean) > 80 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]*", clean):
         raise ProfileBuilderError("Profile name may use letters, numbers, spaces, underscores and hyphens only")
-    return re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
+    slug = re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
+    if why := profiles.name_problem(slug):
+        raise ProfileBuilderError(f"{clean} cannot be the name of a profile: {why}")
+    return slug
 
 
 def _choice(answer: dict[str, Any], key: str) -> str:
@@ -524,10 +527,16 @@ def save_profile(
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
     and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
+    text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
+
+
+def publish_text(
+    text: str, slug: str, *, overwrite: bool = False, directory: Path | None = None, search: list[str] | None = None
+) -> Path:
+    """Atomically write the text of a checked profile as ``<slug>.toml`` in the profiles directory, with the same guard."""
     from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
-    text = build_profile(given, keys)
-    slug = profile_slug(given.get("name"))
     root = (directory or user_profiles_dir()).expanduser()
     filename = f"{slug}.toml"
     keep_what_is_asked({root / filename: text}, search)

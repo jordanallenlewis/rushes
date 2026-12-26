@@ -101,7 +101,7 @@
       <button class="row" aria-expanded={open === k} onclick={() => { open = open === k ? null : k; choosing = null; }}>
         {#if shows}{@render ends(seen.file ?? '', shows.first, shows.last, shows.years)}{:else}{@render thumb(seen.file ?? '', seen.kind, seen.from)}{/if}
         <span class="text"><b>{seen.shows?.replace(/\.$/, '') ?? fileName(seen.file ?? '')}</b>
-          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}{#if shows?.years}. Shows {shows.years[0] === shows.years[1] ? shows.years[0] : `${shows.years[0]} to ${shows.years[1]}`}{/if}{#if b.answer!.speaker && !stays}. The speaker is hidden{/if}</small></span>
+          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : seen.runs_on ? 'Runs on from the part before' : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}{#if shows?.years}. Shows {shows.years[0] === shows.years[1] ? shows.years[0] : `${shows.years[0]} to ${shows.years[1]}`}{/if}{#if b.answer!.speaker && !stays}. The speaker is hidden{/if}</small></span>
         <Icon name={open === k ? 'chevron-down' : 'chevron-right'} size={14} />
       </button>
       {#if open === k}

@@ -31,6 +31,7 @@ from ..clip_time import SENTENCE_S, times
 from ..contract import RushesError
 from ..edit_log import AUTOMATIC
 from .board import STUMBLE_GAP_S, spell
+from .run_on import played
 
 LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
 PART_MIN_S = 0.5  # a part shorter than this is no part
@@ -44,6 +45,9 @@ NEAR_WORDS = 6  # of a line that is named
 SAME_EDGE_S = 0.02
 _SENTENCE = re.compile(r"[.?!…][\"')\]]*$")
 PICTURES = ("clip", "still", "screen")  # what can be laid over a part
+PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
+LARGE = "type@"  # beats/<id>/type@<ms>: a change to the words shown large
+PART_KINDS = (*PART_FIELDS, LARGE)  # everything that can be changed about one part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "offers")
 
 
@@ -100,12 +104,32 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
         elif join == "end" or (join == "none" and follows.get(a["id"]) != b["id"]):
             join = "cut"  # it ran straight on into a part that is not there any more
         a["join"] = join
+    _runs_on(doc, kept)
     known = {r["id"] for r in rows}
     own = (k for k in entries if k.startswith(("beats/", "order/")) and not AUTOMATIC.fullmatch(k))
     lost = sorted(k for k in own if k.split("/")[1] not in known)
     notes = _edge_notes(doc, words, kept)
     more = {"edges": notes} if notes else {}
     return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost, **more}
+
+
+def _runs_on(doc: dict, kept: list[dict]) -> None:
+    """``on`` for a part whose last picture goes on in the next one (``run_on``): for how many seconds, over every part it
+    fills. Its clip is fitted to the words for all of that time (``in_time.fits``), so it never jumps between two parts."""
+    if not any((b.get("seen") or {}).get("runs_on") for b in doc["beats"]):
+        return
+    from .bind import _shown  # noqa: PLC0415 - it reads this module
+
+    pics = {b["id"]: _shown({"seen": b.get("seen") or {"kind": "speaker"}}) for b in [*doc["beats"], *doc["left_out"]]}
+    for a, b in reversed(list(zip(kept, kept[1:]))):
+        mine, then = pics[a["id"]], pics[b["id"]]
+        if not mine or not then or not then[0].get("runs_on") or then[0].get("start") or then[0]["file"] != mine[-1]["file"]:
+            continue
+        at = lambda r, s: played(r["spans"], s["start"]["t"]) if s.get("start") else 0.0  # noqa: E731
+        if at(a, mine[-1]) + float(mine[-1].get("hold") or a["s"]) < a["s"] - 0.05:
+            continue  # it ends before its part does
+        on = min([b["s"], float(then[0].get("hold") or b["s"]), *(at(b, s) for s in then[1:2])])
+        a["on"] = r3(on + (b.get("on", 0.0) if len(then) == 1 and on >= b["s"] - 0.05 else 0.0))
 
 
 def _why_not(said: dict | None, side: str, t: float) -> str | None:
@@ -232,14 +256,17 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
             continue
-        if what.startswith("type@") and what[5:].isdigit():
+        kind = LARGE if what.startswith(LARGE) and what[len(LARGE) :].isdigit() else what
+        if kind not in PART_KINDS and what != "fit":  # ``fit`` is written by Rushes, with a change
+            raise _no("This change does not belong to the storyboard.")
+        if kind == LARGE:
             from .large_type import check as fits  # noqa: PLC0415
 
             if value is not None and not (set(value) == {"type"} and fits(value["type"])):
                 raise _no("This change does not fit the large words.")
             continue
-        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen", "fit": "fit"}.get(what)
-        if field is None or (value is not None and set(value) - ({"free"} if what == "fit" else set()) != {field}):
+        field = PART_FIELDS.get(what, "fit")
+        if value is not None and (set(value) - ({"free"} if what == "fit" else set()) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]
         if value is not None and field in ("t0", "t1") and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:

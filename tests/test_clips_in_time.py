@@ -906,6 +906,8 @@ def test_the_page_and_the_build_fit_a_changed_part_the_same(case):
     said[REFIT["part"]]["times"] = case.get("times") or REFIT["times"]
     if case["seen"]:
         doc["beats"][0]["seen"] = {**case["seen"], "otherwise": {"kind": "speaker"}}
+    if case.get("next"):  # the part after it
+        doc["beats"][1]["seen"] = {**case["next"], "otherwise": {"kind": "speaker"}}
     changes = in_time.follow(doc, case["was"], case["now"], said, lambda: clips)
     assert changes == case["changes"]
     for x in changes:
@@ -1352,6 +1354,109 @@ def test_a_picture_on_a_part_that_is_left_out_is_a_difference(dated):
     first, (out,) = last_op(dated), dated.view()["left_out"]
     on_page(dated, "out", {"entry": f"beats/{out['id']}/seen", "to": offers.laid([{**BOAT_PIC, "start": None}])})
     assert compared(dated, first) == [f"beats/{out['id']}/seen"]
+
+
+# ------------------------------------------------------------------- a dated clip and the next one leave no flash between them
+NEXT = {"file": "boat.mp4", "phrases": ["the boat"], "max_s": 2.0}
+
+
+def close_together(texts, inserts=None, seconds=20.0, **more):
+    """A storyboard with a map and, shortly after it, a boat; its beats with their rows, and what the build makes of it."""
+    from . import test_storyboard_no_flash as nf
+
+    clips = [row("map.mp4", "footage", shots=[shot(0, seconds, None)], duration=seconds), nf.clip("boat.mp4", 9.0)]
+    look, doc = nf.made(Path("t"), texts, inserts or {"a": {**MAP, "max_s": 1.6, **more}, "b": NEXT}, clips)
+    return look, doc, nf.rows_of(look, doc), nf.built(look, doc)
+
+
+def maps_of(doc):
+    return [s for b in doc["beats"] for s in bind._shown(b) if s["file"] == "map.mp4"]
+
+
+def test_a_map_runs_on_to_the_next_clip_and_still_ends_with_the_year_that_is_meant():
+    """Its last picture is the end of its file: it starts earlier there, instead of the next clip being left out."""
+    texts = ["Look at the map because today it is so warm and the boat is out on the dry land again ."]
+    look, doc, rows_, (spans, odd) = close_together(texts)
+    (one,) = maps_of(doc)
+    assert one["hold"] > 1.8 and one["from"] + one["hold"] == pytest.approx(20.0, abs=0.03)
+    assert [s["insert"] for s in spans] == ["map.mp4", "boat.mp4"] and not odd and B.flashes(spans, 30.0) == []
+    assert spans[0]["clip_f0"] + spans[0]["f1"] - spans[0]["f0"] == pytest.approx(600, abs=2)
+    look, doc, _, _ = close_together([texts[0].replace("today it is", "in the 1950s it was")])
+    (one,) = maps_of(doc)
+    assert CT.year_at([[0, 1880], [1, 2023]], (one["from"] + one["hold"]) / 20) == 1959
+
+
+ACROSS = ["We begin with a few words about how all this was found and look at the map of today .", "And then the boat lies on the land , a long way from the water and from the town ."]  # fmt: skip
+
+
+def test_a_map_ends_with_its_part_where_the_next_clip_starts_with_its_own():
+    """Too little of the next part would be left for it."""
+    look, doc, _, (spans, odd) = close_together([ACROSS[0], ACROSS[1].replace("And then", "And")])
+    (one,) = maps_of(doc)
+    assert "start" not in doc["beats"][-1]["seen"] and not odd and B.flashes(spans, 30.0) == []
+    assert one["from"] + one["hold"] == pytest.approx(20.0, abs=0.03)
+
+
+def test_a_map_that_runs_on_into_the_next_part_never_jumps():
+    """Also after its part was shortened: it ends there where it goes on in the next one, with the speaker as before."""
+    look, doc, rows_, (spans, odd) = close_together(ACROSS, layout="screen")
+    first, on = maps_of(doc)
+    assert on["runs_on"] and on["layout"] == "screen" and first["from"] + first["hold"] == pytest.approx(on["from"], abs=0.02)
+    assert on["from"] + on["hold"] == pytest.approx(20.0, abs=0.05) and not odd and B.flashes(spans, 30.0) == []
+    k = next(k for k, b in enumerate(doc["beats"]) if first in bind._shown(b))
+    beat, said = doc["beats"][k], edits.words_of(doc, {r["name"]: r["words"] for r in look["files"]})
+    assert next(r for r in rows_ if r["id"] == beat["id"])["on"] == on["hold"]
+    clips = {"map.mp4": {"file": "map.mp4", "kind": "clip", "seconds": 20.0, "fit": {"run": [[0, 1880], [1, 2023]]}}}
+    now_ = {f"beats/{beat['id']}/end": {"t1": said[beat["id"]]["words"][-2][2]}}
+    now_ |= {x["entry"]: x["to"] for x in in_time.follow(doc, {}, now_, said, lambda: clips)}
+    shown = in_time.fitted(edits.pictured(doc, now_), now_, said)
+    row_ = next(r for r in edits.resolve(shown, said, now_)["parts"] if r["id"] == beat["id"])
+    (short,) = bind._shown(shown["beats"][k])
+    assert short["from"] > first["from"] + 0.2, "less of it is shown"
+    assert short["from"] + in_time.over(row_, [short], 0, 20.0)[2] == pytest.approx(on["from"], abs=0.03)
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_random_storyboards_with_maps_hold_both_promises(seed):
+    """No flash of the speaker, no clip past its end, no jump where one runs on, and the last year is the one meant."""
+    import random
+
+    rnd = random.Random(seed)
+    spots, inserts, texts, clips = 0, {}, [], []
+    for _ in range(rnd.randint(2, 5)):
+        words = [f"word{spots + k}x" for k in range(rnd.randint(8, 24))]
+        spots += len(words)
+        for w in rnd.sample(words, rnd.randint(1, 3)):
+            n = f"c{len(clips)}"
+            years = {"years": [1880, 2023]} if rnd.random() < 0.6 else {}
+            clips.append(row(f"{n}.mp4", "footage", shots=[], duration=rnd.choice([3.0, 6.0, 20.0])))
+            clips[-1]["shots"] = [shot(0, clips[-1]["duration"], None)]
+            inserts[n] = {"file": f"{n}.*", "phrases": [w], "max_s": rnd.choice([0.8, 1.4, 2.4]), **years}
+        words.insert(rnd.randrange(len(words)), rnd.choice(["today", "1950", "1998"]))
+        texts.append(" ".join(words) + " .")
+    from . import test_storyboard_no_flash as nf
+
+    look, doc = nf.made(Path("t"), texts, inserts, clips)
+    spans, _ = nf.built(look, doc)
+    assert B.flashes(spans, 30.0) == []
+    length, run = {c["name"]: c["duration"] for c in clips}, [[0, 1880], [1, 2023]]
+    rows_ = nf.rows_of(look, doc)
+    said = edits.words_of(doc, {r["name"]: r["words"] for r in look["files"]})
+    before = None
+    for b in doc["beats"]:
+        r, shown = next(x for x in rows_ if x["id"] == b["id"]), bind._shown(b)
+        for i, s in enumerate(shown):
+            assert s["from"] + s["hold"] <= length[s["file"]] + 0.03
+            if s.get("runs_on"):
+                assert before["file"] == s["file"] and before["from"] + before["hold"] == pytest.approx(s["from"], abs=0.03)
+            elif "years" in inserts[s["file"][:-4]]:
+                t0, t1, secs = in_time.over(r, shown, i, length[s["file"]])
+                meant = CT.meant(run, CT.heard(said[b["id"]].get("times") or [], t0, t1))
+                whole = secs + (r.get("on", 0.0) if i == len(shown) - 1 else 0.0)
+                if meant and s["from"] > 0:
+                    last = length[s["file"]] * CT.share_at(run, meant[1])
+                    assert s["from"] + whole == pytest.approx(last, abs=0.05)
+            before = s
 
 
 def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):
