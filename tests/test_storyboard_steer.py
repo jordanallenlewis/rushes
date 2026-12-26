@@ -76,6 +76,9 @@ def test_parts_move_leave_and_come_back(it):
     assert [p["id"] for p in it.view()["parts"]] == [E, D, A, C]
     it.do({"do": "move", "part": D, "after": A})
     assert [p["id"] for p in it.view()["parts"]] == [E, A, D, C]
+    it.do({"do": "move", "part": E, "to": "last"})
+    assert [p["id"] for p in it.view()["parts"]] == [A, D, C, E]
+    it.do({"do": "move", "part": E, "to": "first"})
     it.do({"do": "move", "part": C, "before": E})
     assert [p["id"] for p in it.view()["parts"]] == [C, E, A, D]
 
@@ -207,6 +210,36 @@ def test_a_changed_style_is_said(it):
     assert "broll.library" in said and "cut.max_pause" in said and "new clip new.mp4" in said
 
 
+def test_large_words_are_rewritten_moved_and_taken_away(it, monkeypatch):
+    from rushes.storyboard import large_type
+
+    with pytest.raises(RushesError, match="no words large"):
+        it.do({"do": "large_words", "part": 1, "word": "boat", "text": "Under the harbour"})
+    it.prof = load("talking-head", overrides=['graphics.type.where="all"'])
+    it.do = lambda *changes: steer.change(it.take, it.run, it.prof, list(changes))
+    words = steer.Table(it.take, it.run, it.prof).said[A]["words"]
+    block = {"t": words[0][1], "t1": words[3][2], "n": 4, "text": "The boat lay under", "dur": 1.0, "place": [0.5, 0.5]}
+    monkeypatch.setattr(large_type, "placed", lambda *a: a[-1] | {A: a[-1][A] | {"type": [block]}})
+    (shown,) = steer.view(it.take, it.run, it.prof)["parts"][0]["large_words"]
+    assert shown["text"] == "The boat lay under" and shown["at"] >= 0
+
+    entry = f"beats/{A}/type@{round(words[0][1] * 1000)}"
+    now = lambda: steer.Table(it.take, it.run, it.prof).entries.get(entry)  # noqa: E731
+    same = {"do": "large_words", "part": 1, "word": "boat"}  # any word of them names them
+    it.do({**same, "text": "Under the harbour"}, {**same, "x": 0.3, "y": 0.7, "size": 1.2})
+    assert now() == {"type": {"words": 4, "text": "Under the harbour", "place": [0.3, 0.7], "size": 1.2}}
+    it.do({**same, "to": "off"})
+    assert now()["type"]["off"] is True
+    it.do({**same, "later": 0.2})  # large again
+    assert "off" not in now()["type"] and now()["type"]["shift"] == 0.2
+    it.do({**same, "to": "auto"})
+    assert now() is None
+    for bad in ({}, {"x": 0.2}, {"text": " "}, {"to": "off", "size": 1}, {"to": "larger"}):
+        with pytest.raises(RushesError) as e:
+            it.do({**same, **bad})
+        assert "Nothing was changed" in e.value.fix
+
+
 def test_every_setting_the_storyboard_reads_is_compared():
     """A new ``prof.get`` in what makes a storyboard belongs in STYLE_KEYS."""
     read = set()
@@ -230,3 +263,32 @@ def test_places_agree_with_the_page(it):
         entries = {f"order/{k}": {"rank": r} for k, r in ranks.items()}
         kept = [r["id"] for r in edits.resolve(t.doc, t.said, entries)["parts"] if r["keep"]]
         assert kept.index(A) == to
+
+
+def test_an_approval_of_an_agent_does_not_stand_in_for_the_persons(it, monkeypatch):
+    """The agent approved its own project; then the person asks to see the storyboard first."""
+    from rushes import agent_rights, project_desk
+    from rushes.pipeline import Ctx
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    agent_rights._save(it.run, {"started_by": "agent", "profile": "talking-head"})
+    seen = it.view()["approval"]["seen"]
+    say = lambda by: approve.approve(it.take, it.run, "talking-head", seen=seen, profile=it.prof, by=by)["by"]  # noqa: E731
+    ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
+    shown = lambda: project_desk.show(it.take, it.prof, it.run)  # noqa: E731
+    assert say("person") == "agent" and it.view()["approval"]["state"] == "approved"
+    assert approve.Gate(ctx, "ask")._refusal(ctx) is None
+    approve.remember(it.take, "talking-head", "ask")
+    assert (
+        it.view()["approval"]["state"] == "none" and "waiting for your approval" in approve.Gate(ctx, "ask")._refusal(ctx).message
+    )
+    assert (shown()["storyboard"]["state"], shown()["step"], shown()["agent_may_sign"]) == ("made", "approve", False)
+    with pytest.raises(RushesError, match="the person's"):
+        say("person")
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert say("person") == "person"
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert it.view()["approval"]["state"] == "approved" and shown()["step"] == "run"
+    monkeypatch.setenv(agent_rights.ENV, "all")
+    assert say("person") == "person"  # exactly this was approved by the person, and stays so

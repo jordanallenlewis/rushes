@@ -2144,7 +2144,7 @@ paths:
   /api/takes/{take}/versions:
     get:
       tags: [cli]
-      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned}]}, oldest first"
+      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned, signed, may_go_back}]}, oldest first (signed: it has every sign-off; may_go_back: false only for an agent, where the sign-offs are the person's and the version has none)"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

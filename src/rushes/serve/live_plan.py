@@ -26,6 +26,7 @@ import struct
 import subprocess
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
@@ -59,6 +60,9 @@ STILLS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 # ------------------------------------------------------------------------------------------------------- light copies
+TRIES = 3  # so often a copy that was stopped is made again
+
+
 class Copies:
     """Makes the light copies a plan asks for, one at a time in the order the edit plays them. A newer plan of the same
     video takes the place of the older one, so a changed edit never waits for pictures it no longer shows."""
@@ -66,6 +70,7 @@ class Copies:
     def __init__(self) -> None:
         self._wanted: dict[str, list[tuple[Path, Callable[[], Any]]]] = {}
         self._failed: set[Path] = set()
+        self._stopped: Counter[Path] = Counter()  # somebody ended ffmpeg: worth another try, not for ever
         self._lock = threading.Lock()
         self._going = False
 
@@ -93,6 +98,11 @@ class Copies:
                 continue
             try:
                 job()
+            except read.Stopped as e:
+                log(f"live edit: {dst.name}: {e}")
+                self._stopped[dst] += 1
+                if self._stopped[dst] >= TRIES:
+                    self._failed.add(dst)
             except Exception as e:  # noqa: BLE001 - one picture that cannot be made never stops the others
                 log(f"live edit: {dst.name} could not be made ({type(e).__name__}: {e})")
                 self._failed.add(dst)
@@ -131,6 +141,8 @@ def make_clip(src: Path, what: dict) -> None:
     with atomic_write(dst) as tmp:
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0:v:0", "-an", "-vf", fit]
         r = read.in_the_background([*cmd, "-threads", str(_threads()), *enc, *DROP, str(tmp)])
+        if read.was_stopped(r.returncode):
+            raise read.Stopped("it was stopped")
         if r.returncode or not tmp.is_file() or not tmp.stat().st_size:
             raise OSError(r.stderr.decode(errors="replace")[-200:])
 
