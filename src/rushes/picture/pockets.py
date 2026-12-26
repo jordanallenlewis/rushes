@@ -13,10 +13,11 @@ real thing looks like that: each point of the patch shows either the subject or 
    not the chair (`_tinted`).
 3. **Along with the arm** (`_followed`): light and folds move with a sleeve, so its picture is also looked for a little way
    off, on the last sure frames before the doubt and the first ones after it. That can only answer "subject", between two
-   lasting answers of which one is the subject, and not where the picture could be the room that was seen there.
+   lasting answers of which one is the subject, and not where the picture could be the room that was seen there. Over an
+   area it has to be off by less than `TINT` as well: a shadow on the wall can come near the colour of the sleeve.
 4. A model that leans clearly the other way over the doubt is not overruled.
 5. **A doubt is decided once and as a whole**: every frame of it and all of the patch, or nothing. So a patch does not come
-   and go within a doubt.
+   and go within a doubt. A place that is still doubted where an outline opened beside it is the same doubt (`_goes_on`).
 6. **Nothing else is going on.** While a short sure answer lies at the same place within `REACH` frames of the doubt, or the
    subject gets smaller and larger again elsewhere, `rushes.picture.dropout` may put a part back there. A settled patch
    beside that would hide or change what it does, so the doubt is left alone.
@@ -30,8 +31,8 @@ sleeve that moves and is somewhere within about 30 of 255 steps of the room behi
 camera, a screen).
 
 What nothing here can tell is a model that is surely wrong for longer than `BLIP` frames, and a sleeve that is within about 1
-of 255 steps of the room it covers (a little more in a noisy or strongly compressed picture, or where only a strip a few
-pixels wide of it shows). A gap that a sleeve of nearly the room's colour uncovers can open some frames late.
+of 255 steps of the room it covers, or of what a shadow makes of that room for a moment (a little more in a noisy or strongly compressed picture, or where only a strip a few
+pixels wide of it shows).
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
@@ -39,6 +40,7 @@ thin soft rim of a real opening are left to the model. Works on the small grid o
 Invariants:
 - A gap that opens or closes over a few frames beside a plain or shaded sleeve, with the room seen clearly on one side of the doubt and the sleeve on the other, has no half see-through patch at any stride. Test: tests/test_matte_pockets.py::test_an_opening_or_closing_gap_is_never_half_see_through
 - A sleeve a few steps brighter than the dark room behind it is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
+- A room that comes near the colour of the sleeve within a doubt is not filled without a report. Test: tests/test_matte_pockets.py::test_a_gap_whose_room_looks_like_the_sleeve_for_a_moment_is_not_filled_in_silence
 - A gap that opens and shuts within a doubt is not filled without a report. Test: tests/test_matte_pockets.py::test_a_gap_that_opens_and_shuts_in_doubt_is_not_filled_in_silence
 - A gap that shows the room stays open. Test: tests/test_matte_pockets.py::test_a_gap_that_shows_the_room_stays_open
 - No frame gets worse than without settling, the stage's own repair included. Test: tests/test_matte_never_worse.py::test_settling_is_never_worse_than_leaving_it
@@ -78,11 +80,12 @@ OFF = 0.1  # ... with no more than this share of what is around it left out
 MOVES = 3  # parts that move in different ways (an upper and a lower arm), at most
 WARP = 2  # px on the measuring grid: a turning arm is this far from a plain shift, at most
 SHARE = 0.15  # of the pixels looked for, at least this many are found together in one shift, or it is chance
-POINTS = 500  # pixels that are looked for, at most
+POINTS = 250  # pixels that are looked for, at most
 BLUR = 6  # px on the measuring grid: half the width of the strip that a moving edge is smeared over, at most
 BESIDE = 3  # px on the measuring grid: a picture of the room that moved this little is still the room
 AREAS = 1, 4, 12  # px at 320 wide: half the width of the areas looked at
 ENOUGH_PIXELS = 9  # ... with at least this many pixels of the room in them
+EDGE = 4 / 255  # ... in which a single pixel counts for no more than this: a line that is off is an edge
 USUAL = 3.0  # ... and by less than this many times what most sure pictures of the room are off themselves
 CLOSE = 8  # sure frames nearest to the doubt whose pictures are averaged for it: over more the light drifts
 TINT = 1.2 / 255  # a room answer holds for a picture that is off by less than this over an area: a sleeve is not a chair
@@ -283,9 +286,11 @@ def _decide(
     lasting = _lasting(says_room), _lasting(says_subject)
     if not (lasting[0] | lasting[1]).any():
         return None
-    around = slice(max(0, i - REACH), i + len(doubt) + REACH)
     place = np.zeros(raw.shape[1:], bool)
     place[inner] = doubt.any(axis=0)
+    if _goes_on(raw[max(0, i - 1) : i + len(doubt) + 1], place, 0 if i == 0 else 1, doubt, inner, px):
+        return None
+    around = slice(max(0, i - REACH), i + len(doubt) + REACH)
     for says, lasts in zip((says_room, says_subject), lasting):
         short = says & ~lasts
         for on_end, frames in zip(open_ends, (short, short[::-1])):
@@ -308,7 +313,7 @@ def _decide(
         blurred = solid = np.zeros(here.shape, bool)
         room, subject, other, tinted = _answers(alphas, rgbs, i + t, box, here, says_room, says_subject, lasting)
         if (left := here & ~room & ~subject).any():
-            moved, blurred, solid = _followed(alphas, rgbs, i + t, box, left, sides, (i - 1, i + len(doubt)))
+            moved, blurred, solid = _followed(alphas, rgbs, i + t, box, left, room, sides, (i - 1, i + len(doubt)))
             subject |= moved
         rest = here & ~room & ~subject
         # Along the line where the sleeve meets the room the averaged pictures show both: that strip is no part of its own. A
@@ -332,6 +337,18 @@ def _decide(
     return out
 
 
+def _goes_on(raw: np.ndarray, place: np.ndarray, first: int, doubt: np.ndarray, inner: tuple[slice, ...], px: int) -> bool:
+    """Whether the model still doubts the ``place`` where no patch was found: beside it an outline opened, so it is no patch any
+    more, but it is the same doubt. ``raw``: the mattes from the frame before the doubt, ``first`` its place in them."""
+    for k, alpha in enumerate(raw):
+        rest = place & (alpha >= CLEAR_ALPHA) & (alpha < SURE)
+        if 0 <= k - first < len(doubt):
+            rest[inner] &= ~doubt[k - first]
+        if np.count_nonzero(_erode(rest, px)) > SPOT * np.count_nonzero(place):
+            return True
+    return False
+
+
 def _answers(
     alphas: Sequence[np.ndarray],
     rgbs: Sequence[np.ndarray],
@@ -351,10 +368,10 @@ def _answers(
     against = np.zeros(here.shape, bool)  # some sure answer "subject" for this picture, however short
     unlike = np.zeros((2, *here.shape), bool)  # the picture is not quite the one the answer was given for
     other = np.zeros(here.shape, bool)
-    tinted = np.zeros(here.shape, bool)
+    tinted = np.zeros((2, *here.shape), bool)
     for side, frames in enumerate((range(i - 1, -1, -1), range(i + 1, len(alphas)))):
         steady = here.copy()
-        shown: list[tuple[np.ndarray, np.ndarray]] = []  # the last few pictures of the sure room, and where they show it
+        shown: tuple[list, list] = [], []  # the last few pictures of the sure room / subject, and where they show it
         count = np.zeros_like(votes)
         was = np.zeros((2, *now.shape), np.float32)  # the pictures the answers were given for, summed up
         times = np.zeros_like(votes)
@@ -377,10 +394,12 @@ def _answers(
                 count[n] += steady & lasting[n][k]
                 was[n] += np.where(mine[..., None], then, 0)
                 times[n] += mine
-            if len(shown) < CLOSE and (clear := steady & lasting[0][k]).any():
-                shown.append((then, clear))
+            for n in range(2):
+                if len(shown[n]) < CLOSE and (clear := steady & lasting[n][k]).any():
+                    shown[n].append((then, clear))
         votes = np.maximum(votes, count)
-        tinted |= _tinted(now, shown, here & (count[0] >= ENOUGH), here, size // 2)
+        for n in range(2):
+            tinted[n] |= _tinted(now, shown[n], here & (count[n] >= ENOUGH), here, size // 2)
         # Over some frames camera noise is averaged out, so the soft edge of something that comes slowly, or that has nearly
         # the colour of the room it uncovers, shows.
         for n in range(2):
@@ -390,9 +409,9 @@ def _answers(
             unlike[n] |= far
             if side == 0 and n == 0:
                 other = far
-    room = here & (votes[0] >= ENOUGH) & ~against & ~unlike[0] & ~tinted
-    subject = here & (votes[1] >= ENOUGH) & (votes[0] == 0) & ~unlike[1]
-    return room, subject, here & other, here & tinted
+    room = here & (votes[0] >= ENOUGH) & ~against & ~unlike[0] & ~tinted[0]
+    subject = here & (votes[1] >= ENOUGH) & (votes[0] == 0) & ~unlike[1] & ~tinted[1]
+    return room, subject, here & other, here & tinted[0]
 
 
 def _tinted(
@@ -432,6 +451,18 @@ def _tinted(
     return out
 
 
+def _off(diff: np.ndarray, where: np.ndarray, px: int) -> np.ndarray:
+    """The pixels ``where`` around which ``diff`` is more than `TINT` on average: a shadow on the wall, or a chair back that turns
+    into view, can come near the colour of the sleeve, but only the sleeve itself is that colour all over."""
+    out = np.zeros(where.shape, bool)
+    for area in AREAS[1:]:
+        size = 2 * area * px + 1
+        share = _smooth(where.astype(np.float32), size)
+        mean = _smooth(np.where(where[..., None], np.clip(diff, -EDGE, EDGE), 0), size) / np.maximum(share, 1e-6)[..., None]
+        out |= where & (np.max(np.abs(mean), axis=-1) > TINT) & (share * size * size >= ENOUGH_PIXELS)
+    return out
+
+
 def _sides(
     says_room: np.ndarray, says_subject: np.ndarray, lasting: tuple[np.ndarray, np.ndarray], i: int, n: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -455,6 +486,7 @@ def _followed(
     i: int,
     box: Box,
     left: np.ndarray,
+    open_now: np.ndarray,
     sides: tuple[np.ndarray, np.ndarray],
     beside: tuple[int, int],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -488,6 +520,9 @@ def _followed(
     def strips() -> np.ndarray:  # something wide is not a smeared edge
         return smeared & ~found & ~_near(_erode(smeared & ~found, thin), thin)
 
+    def off(diff: np.ndarray, part: np.ndarray) -> np.ndarray:  # not along the moving edge: it is smeared a little further
+        return _off(diff, part & ~_near(strips() | open_now, 2 * px), px)
+
     near = max(1, round(BESIDE * scale))
     for side, seen in enumerate(room):  # the room as it was seen there, wherever it was
         if seen.any():
@@ -511,6 +546,8 @@ def _followed(
             if shift is None:
                 break
             fitting = np.zeros(left.shape, bool)
+            apart = np.full(left.shape, np.inf, np.float32)
+            diff = np.zeros(now.shape, np.float32)  # to the shifted picture that fits best
             for dy, dx in sorted(np.ndindex(2 * warp + 1, 2 * warp + 1), key=lambda d: (d[0] - warp) ** 2 + (d[1] - warp) ** 2):
                 rows = np.arange(left.shape[0]) + corner[0] + shift[0] + dy - warp
                 cols = np.arange(left.shape[1]) + corner[1] + shift[1] + dx - warp
@@ -520,10 +557,15 @@ def _followed(
                 if (dy, dx) == (warp, warp):
                     smeared |= edge & sure[at] & _mixed(now, there, behind)[0]
                 fits = _unlike(now, there, 2 * px + 1) < STILL_DIFF
-                fitting |= fits & sure[at] & inside[0][:, None] & inside[1]
-                if not _erode(todo & ~fitting & ~smeared, 1).any():
+                fits &= sure[at] & inside[0][:, None] & inside[1]
+                far = np.max(np.abs(_smooth(now - there, 2 * px + 1)), axis=-1)
+                better = fits & (far < apart)
+                apart, diff = np.where(better, far, apart), np.where(better[..., None], now - there, diff)
+                fitting |= fits
+                if not _erode(todo & ~fitting & ~smeared, 1).any() and not off(diff, todo & fitting).any():
                     break
             new = todo & fitting
+            new &= ~off(diff, new)
             if (alone := new & ~edge).any():
                 new &= ~_strange(alone, fitting, near)
             if not _erode(new, 1).any():

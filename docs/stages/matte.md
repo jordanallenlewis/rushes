@@ -99,12 +99,11 @@ enough on both sides of a moving arm, when the arm turns or moves fast, shows a 
 its own width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the
 doubt, when the camera moves or a screen plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is
 somewhere within about 30 of 255 steps of the room behind it. Two mistakes are left. If the model is surely wrong for 8 frames
-or more, the patch follows it. And a sleeve within about 1 of 255 steps of the room behind it cannot be told from that room; it
-is a little more in a noisy or strongly compressed picture, or where only a strip a few pixels wide shows. A gap that a sleeve of
-nearly the room's colour leaves can open some frames late.
+or more, the patch follows it. And a sleeve within about 1 of 255 steps of the room behind it, as it looks at that moment, cannot be told
+from that room; it is a little more in a noisy or strongly compressed picture, or where only a strip a few pixels wide shows.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
 stay as the model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch up to about
-0.2 s on one processor core, a large patch more. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
+0.3 s on one processor core, one with a patch over a quarter of the picture about 1.5 s. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
 4K, 90 MB at 1080p) beside the frame budget. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte

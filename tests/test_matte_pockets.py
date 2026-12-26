@@ -125,6 +125,39 @@ def test_a_gap_that_opens_and_shuts_in_doubt_is_not_filled_in_silence(shirt, muc
         assert interior_dips(a)["dip_fraction"] > DIP_FRACTION_LIMIT or not (12 <= i < 16), i
 
 
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("what", ["shadow", "chair back"])
+def test_a_gap_whose_room_looks_like_the_sleeve_for_a_moment_is_not_filled_in_silence(what, backwards):
+    """A shadow on the wall, or a chair back that turns into view, is some steps from the sleeve and only there in the doubt."""
+    colours = {"room": (150, 140, 130), "sleeve": (110, 102, 95)} if what == "shadow" else {}
+    pictures, mattes, gaps = _shot([40] * 12 + [32, 24, 16, 8] + [0] * 14, **colours)
+    for p, gap in zip(pictures[12:16], gaps[12:16]):
+        p[gap] = p[gap] * 0.75 if what == "shadow" else (193, 146, 117)
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 12 <= i < 17 else m for i, m in enumerate(mattes)]
+    way = slice(None, None, -1 if backwards else 1)
+    for a, m, gap in zip(_settled(model[way], pictures[way]), model[way], gaps[way]):
+        core = ndi.binary_erosion(gap, iterations=3)
+        assert np.all(a[core] <= m[core] + 0.01)
+
+
+@pytest.mark.parametrize("off", [-10, -4, 2, 3, 5, 7, 10, 12])
+def test_a_gap_that_opens_and_shuts_beside_a_sleeve_like_the_room_is_not_filled_in_silence(off):
+    pictures, mattes, gaps = _shot(
+        [0] * 12 + [10, 20, 20, 20, 10] + [0] * 14, room=(110, 105, 100), sleeve=(110 + off, 105 + off, 100 + off)
+    )
+    model = [np.where(gaps[13], 0.6, m).astype(np.float32) if 12 <= i < 17 else m for i, m in enumerate(mattes)]
+    assert _untouched(model, pictures)
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_doubt_that_goes_on_as_an_open_outline_is_left_whole(backwards):
+    """Once the arm has closed the gap, the doubted place reaches past its outer edge: it is the same doubt, not its end."""
+    pictures, mattes, gaps = _shot([48] * 15 + [0] * 11)
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 13 <= i < 18 else m for i, m in enumerate(mattes)]
+    way = slice(None, None, -1 if backwards else 1)
+    assert _untouched(model[way], pictures[way])
+
+
 def test_an_arm_that_moves_on_by_more_than_its_width_is_left_to_the_model():
     """Where it goes was room before it came and is room after it: nobody said what passed there."""
     pictures, mattes, gaps = _shot([0] * 12 + [12, 24, 36, 48] + [60] * 14, shade=("folds", 6))
@@ -468,7 +501,7 @@ def test_a_gap_beside_an_arm_that_moves_as_arms_do_settles_too(what, backwards):
             wide = min(40.0, 8 * max(0.0, i - OPENING.start + part / 8))
             edge = 270 + np.maximum(0, wide + (0.15 * (y - 145) * wide / 40 if what == "turning" else 0))
             gap = (x > 270) & (x <= edge) & (y > 105) & (y < 185)
-            arm = (x > 270) & (x <= 315 + wide) & (y > 75) & (y < 215) & ~gap
+            arm = (x > 270) & (x <= 330 + wide) & (y > 75) & (y < 215) & ~gap
             p = np.full((H, W, 3), WALL, float)
             p[70:240, 230:400], p[body] = CHAIR, SHIRT
             p[arm] = (np.array(SKIN) + 12 * np.sin((x - edge) / 5.0)[..., None])[arm]
