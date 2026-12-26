@@ -65,6 +65,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
@@ -4408,14 +4409,14 @@ def captions_clear_of_faces_family(r: QARun) -> None:
         )
 
 
+LARGE_TYPE_WIDE = 1920  # the large words are measured at this width at most, and once more at the width of a phone
 LARGE_TYPE_LOOKS = 96  # frames held at once for the search for faces and hands
 
 
 def large_type_family(r: QARun) -> None:
     """``large_type``: the spoken words set as large type (#1047), measured on every frame of the master. Every word keeps
     ``check.MIN_CONTRAST`` while it is settled, stands clear of every face, of hands and arms and of text in the footage,
-    and is large enough on a phone. ``refused`` names the blocks that fail: `spokentype` leaves their sentences to the
-    captions in the one repair a run makes."""
+    and is large enough on a phone. ``refused`` names the blocks to move or leave to the captions."""
     import cv2  # noqa: PLC0415
 
     from ..bigtype import check  # noqa: PLC0415
@@ -4429,12 +4430,18 @@ def large_type_family(r: QARun) -> None:
     if doc is None or not r.size:
         return
     groups = doc["groups"]
-    wide = min(check.WIDTH, r.size[0] // 2 * 2)  # never enlarged: that alone would make thin letters fainter
-    size = (wide, max(2, round(wide * r.size[1] / r.size[0] / 2) * 2))
+    wide = min(LARGE_TYPE_WIDE, r.size[0])  # a 4K master is read at half its width: four times less to go through
+    size = r.size if wide == r.size[0] else (wide, max(2, round(wide * r.size[1] / r.size[0] / 2) * 2))
+    reduced = check.phone_size(size)
     small = (check.LOOK_W, max(2, round(check.LOOK_W * size[1] / size[0] / 2) * 2))
     off = round(master_offset_s(r.edl, r.master_json) * r.fps)
     first, last = float(r.edl.get("fade_in_s") or 0), float(r.edl["runtime"]) - float(r.edl.get("fade_out_s") or 0)
-    words = check.glyphs(doc, size, (math.ceil(first * r.fps), math.floor(last * r.fps)))
+    lit = (math.ceil(first * r.fps), math.floor(last * r.fps))
+    total = round(float(r.edl["runtime"]) * r.fps)
+    words = check.glyphs(doc, size, lit, drawn=r.size, total=total)
+    mobile = check.glyphs(doc, reduced, lit, drawn=r.size, total=total) if reduced != size else []
+    faces: list = []
+    read: set[int] = set()
     looks = check.Looks(groups, max(1, round(r.fps / 6)))
     kept: list[tuple[int, np.ndarray]] = []
     hits: list[dict] = []
@@ -4447,10 +4454,12 @@ def large_type_family(r: QARun) -> None:
         nonlocal n_looks, n_faces, n_hands, finder, segmenter
         if not kept:
             return
-        seen, people = check.confirmed(faces_at(r.ctx, kept), r.fps), skin((rgb for _, rgb in kept), workers)
+        seen, people = faces_at(r.ctx, kept), skin((rgb for _, rgb in kept), workers)
         finder, segmenter = finder and seen is not None, segmenter and people is not None
         at = [f for f, _ in kept]
-        hits.extend(check.covered(seen or [], groups))
+        if seen is not None:
+            faces.extend(seen)
+            read.update(at)
         hits.extend(check.on_hands(zip(at, [face for _, face in people or []]), groups))
         hands.extend(check.on_hands(zip(at, [bare for bare, _ in people or []]), groups))
         n_looks, n_faces = n_looks + len(kept), n_faces + len(seen or [])
@@ -4468,29 +4477,57 @@ def large_type_family(r: QARun) -> None:
                         look()
                 yield f, rgb.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
+    def again(f: int) -> list | None:
+        from ..engines.ports import EngineError  # noqa: PLC0415
+
+        nonlocal n_looks, n_faces
+        if not 0 <= f < total:
+            return None
+        try:
+            nearby = list(decode_range(r.master, f + off, f + off + 1, r.fps, size=size))
+        except (EngineError, OSError):
+            return None
+        if not nearby:
+            return None
+        clean = check.without_words(nearby[0], f, doc, words)
+        found = faces_at(r.ctx, [(f, cv2.resize(clean, small, interpolation=cv2.INTER_AREA))])
+        n_looks += 1
+        n_faces += len(found or [])
+        return found
+
     each: dict[str, float] = {}
-    worst, n = check.lowest(frames(), words, each)
+    worst, n = check.lowest(frames(), words, each, mobile)
     look()
+    hits.extend(check.face_hits(faces, groups, r.fps, read, again))
     hits, hands = check.lasting(hits, r.fps), check.lasting(hands, r.fps)
     texts = check.covered(text_under(r.ctx, doc), groups)  # its own numbers and signs
     phone = check.smallest_on_a_phone(doc)
     clear = max(float(g["clear"]) for g in groups)
     clear_of = not (hits or hands or texts)
-    r.gates["large_type"] = (worst is None or worst["contrast"] >= check.MIN_CONTRAST) and clear_of and phone >= check.PHONE_PX
     faint = {k for k, c in each.items() if c < check.MIN_CONTRAST}
+    complete = n == sum(s["f1"] - s["f0"] for s in doc["scenes"])
+    if not complete:
+        r.notices.append("Some frames could not be read, so I could not check all the large words.")
+    r.gates["large_type"] = complete and not faint and clear_of and phone >= check.PHONE_PX
+    checksums: dict[Path, str] = {}
     under, spans = look_key(r.ctx), load_spans(r.ctx)
     small_words = {g["id"] for g in groups if check.smallest_on_a_phone(doc, [g]) < check.PHONE_PX}
     named = lambda rows: {x["group"] for x in rows}  # noqa: E731
     faults = {"face": named(hits), "hand": named(hands), "text": named(texts), "faint": faint, "small": small_words}
     bad = {k: why for why, ids in reversed(faults.items()) for k in ids}  # the gravest one is told
     said = lambda rows: [{k: v for k, v in x.items() if k != "group"} for x in rows[:10]]  # noqa: E731
+    refused = []
+    for g in groups:
+        if g["id"] in bad and (over := clips_over(spans, g["f0"], g["f1"], checksums)) is not None:
+            block = {k: g[k] for k in ("w0", "w1", "f0", "f1", "box")}
+            refused.append({**block, "fault": bad[g["id"]], "look": under, "over": over})
     r.info["large_type"] = {
         "blocks": len(groups), "frames": n, "looked_at": n_looks, "words": len(words), "lowest": worst, "min_contrast": check.MIN_CONTRAST,
         "faces_seen": n_faces if finder else None, "over_faces": said(hits),
         "hands_seen": n_hands if segmenter else None, "over_hands": said(hands),
         "over_text": [{"text" if k == "face" else k: v for k, v in t.items()} for t in said(texts)], "person_share": round(clear, 4),
         "phone_px": round(phone, 1), "min_phone_px": check.PHONE_PX, "skipped": len(doc["skipped"]),
-        "refused": [{**{k: g[k] for k in ("w0", "w1", "f0", "f1", "box")}, "fault": bad[g["id"]], "look": under, "over": clips_over(spans, g["f0"], g["f1"])} for g in groups if g["id"] in bad and not g.get("edited")],
+        "refused": refused,
     }  # fmt: skip
 
 

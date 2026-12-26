@@ -400,6 +400,17 @@ def test_a_drawn_scene_has_the_picture_to_itself(run, a, b):
     assert saved.load(ctx) is None  # so no caption steps aside
 
 
+def test_review_says_when_a_card_leaves_no_room_for_edited_words(run, monkeypatch):
+    seen = []
+    monkeypatch.setattr(st, "log", seen.append)
+    monkeypatch.setattr(st, "_blocked", lambda *_: [(0, 120, "a card is on screen")])
+    text = "The train leaves at one."
+    _, doc = run(edits=[{"t": 0.5, "words": 5, "text": text}])
+    item = doc["skipped"][0]
+    assert " ".join(w[3] for w in item["caption"]) == text
+    assert item["why"] in seen and "captions" in item["why"]
+
+
 def person(sc, boxes):  # noqa: ANN001, ANN201
     m = np.zeros((180, 320), np.float32)
     for x, y, w, h in boxes:
@@ -809,3 +820,147 @@ def test_a_passer_by_in_the_shade_leaves_the_dark_side_free(run, monkeypatch):
     _, doc = run()
     shown = st.P.View(vx, vy, k).box(arm)
     assert doc["groups"] and not any(crosses(g["box"], shown) for g in doc["groups"])
+
+
+def test_close_sentences_never_share_a_frame():
+    for fps in (24, 25, 30, 50, 60):
+        for gap in (0.10, 0.12, 0.14, 0.16):
+            starts = [0.5, 0.8, 1.1, 1.4, 1.4 + gap, 1.8, 2.1, 2.4]
+            ws = [st.W.Word(i, t, t + 0.2, w) for i, (t, w) in enumerate(zip(starts, "We can do it. We have the time.".split()))]
+            end = 4 * fps
+            sc = st.Scene(0, end, [st.Said(0, ws[:4]), st.Said(1, ws[4:])], shots=[st.Shot(0, end, 0, None, 0, None)])
+            blank = np.zeros((end, 90, 160), np.uint8)
+            maps = st.Maps(blank, blank, [False] * end, blank)
+            cfg = st.settings(SimpleNamespace(p=lambda key: {}))
+            under = SimpleNamespace(covered=lambda f: 0, spans=[], fps=fps, lit={})
+            rows = st.plan_scene(sc, maps, cfg, (640, 360), fps, {}, [], under, {})
+            one, two = rows
+            assert one["f1"] == two["f0"] == round(starts[4] * fps)
+            assert [w["w"] for r in rows for w in r["words"]] == list(range(8))
+
+
+def test_a_different_caption_waits_for_the_large_words_to_leave():
+    from rushes.stages.captions import frame_ms
+
+    for fps in (24, 25, 30, 50, 60):
+        for hold in (1, 3, 10, 16):
+            end = 2 * fps + hold
+            subs = lines((490, 1990, "The train leaves at noon."), (1990, 3990, "Please bring your coat."))
+            frames = [(round(fps / 2), 2 * fps), (2 * fps, 4 * fps)]
+            groups = [{"w0": 0, "w1": 4, "f0": frames[0][0], "f1": end}]
+            aside = step_aside(subs, [(0, 4), (5, 8)], frames, groups, fps)
+            assert [(e.start, e.text) for e in subs] == [(frame_ms(end, fps), "Please bring your coat.")]
+            assert aside[-1][1] == frame_ms(end, fps) / 1000
+
+
+def test_rejection_follows_the_footage(tmp_path):
+    for k in range(5):
+        source = tmp_path / f"crowd{k}.mp4"
+        source.write_bytes(b"crowd")
+        span = {"file": str(source), "clip": "span-0000.mkv", "clip_f0": k, "f0": 0, "f1": 80}
+
+        def key(span=span, **changes):
+            return st.clips_over([{**span, **changes}], 10, 50)
+
+        before = key()
+        assert key(clip="span-0001.mkv") == before
+        assert key(clip_f0=k + 75) != before
+        other = tmp_path / "sky.mp4"
+        other.write_bytes(source.read_bytes())
+        assert key(file=str(other)) != before
+        source.write_bytes(b"sky")
+        assert key() != before
+
+
+def test_a_single_clear_face_counts_and_nearby_frames_are_checked(run, monkeypatch):
+    from rushes.engines import matte_mediapipe
+    from rushes.stages.qa import large_type_family
+
+    ctx, doc = run(faces=(), edits=[{"t": 0.5, "text": "The train leaves at one."}])
+    g = doc["groups"][0]
+    assert g["edited"]
+    w = g["words"][0]
+    f = (g["f0"] // 5 + 2) * 5
+    r = finished(ctx, doc)
+    seen = set()
+
+    def detect(_ctx, frames):
+        seen.update(k for k, _ in frames)
+        return [(k, word_box(w)) for k, _ in frames if k == f]
+
+    monkeypatch.setattr(st, "faces_at", detect)
+    monkeypatch.setattr(matte_mediapipe, "skin", lambda *_: None)
+    large_type_family(r)
+    assert not r.gates["large_type"] and r.info["large_type"]["over_faces"][0]["frame"] == f
+    assert {f - 1, f + 1} <= seen
+    assert r.info["large_type"]["refused"][0]["fault"] == "face"
+
+
+def test_contrast_below_four_and_a_half_fails_even_if_it_rounds_up(run, monkeypatch):
+    from rushes.bigtype import check
+    from rushes.stages.qa import large_type_family
+
+    ctx, doc = run(faces=())
+    r = finished(ctx, doc)
+    for ratio in (3.75, 4.499, 4.5):
+        monkeypatch.setattr(check, "contrast_of", lambda *args, c=ratio: c)
+        large_type_family(r)
+        assert r.gates["large_type"] == (ratio >= 4.5)
+        assert bool(r.info["large_type"]["refused"]) == (ratio < 4.5)
+
+
+def test_a_settled_frame_can_fail_only_on_a_phone(run, monkeypatch):
+    from rushes.bigtype import check
+    from rushes.stages import matte, qa
+
+    ctx, doc = run(faces=(), cuts=(1.6,))
+    r = finished(ctx, doc)
+    word = check.glyphs(doc, r.size)[0]
+    at = word.f0 + 1
+    decode = matte.decode_range
+
+    def frames(path, start, end, *args, **kwargs):
+        for f, rgb in enumerate(decode(path, start, end, *args, **kwargs), start):
+            if f == at:
+                rgb = rgb.copy()
+                part = rgb[word.y, word.x]
+                part[:] = np.where(word.ink[..., None], 126, 20)
+                assert check.contrast_of(rgb.mean(axis=2), word) > 4.5
+            yield rgb
+
+    monkeypatch.setattr(matte, "decode_range", frames)
+    qa.large_type_family(r)
+    assert not r.gates["large_type"]
+    assert r.info["large_type"]["lowest"]["frame"] == at
+    assert r.info["large_type"]["refused"][0]["fault"] == "faint"
+
+
+def test_planning_measures_the_drawn_letters_during_a_zoom(monkeypatch):
+    from rushes.bigtype import check
+
+    fps, size = 25, (640, 360)
+    word = {"text": "engine", "f": 12, "level": "plain", "x": 0.4, "y": 0.5, "width": 0.16, "size": 0.09}
+    row = {"id": "type:0", "f0": 12, "f1": 75, "box": [0.4, 0.4, 0.16, 0.14], "words": [word]}
+    sc = st.Scene(0, 100, [], shots=[st.Shot(0, 50, 0, None, 0, None), st.Shot(50, 100, 1, None, 0, None)])
+    grey = np.full((100, 90, 160), 20, np.uint8)
+    grey[50:] = 40
+    under = object.__new__(st.Under)
+    under.segs = [Seg(0, 50, 1, 1.35), Seg(50, 100, 1.1, 1.6)]
+    under.fit, under.fps, under.spans, under.lit = st.Fit(0, 1, 0, 1), fps, [], {}
+    under.pieces = sc.shots
+    patch = np.full((360, 640), 40, np.uint8)
+    patch[135:190, 260:345] = 240
+    grey[53] = under.warp(patch, 53, st.P.WHOLE, (160, 90))
+    maps = st.Maps(np.zeros_like(grey), grey, [False] * 100, np.zeros_like(grey))
+    cfg = st.settings(SimpleNamespace(p=lambda _: {}))
+    measured = []
+    real = check.contrast_of
+
+    def measure(frame, glyph, *args, **kwargs):
+        measured.append((frame.shape[1], glyph.text))
+        return real(frame, glyph, *args, **kwargs)
+
+    monkeypatch.setattr(check, "contrast_of", measure)
+    deep, low = st.shade_for(sc, [row], maps, cfg, size, st.INK, under)
+    assert measured.count((360, "engine")) >= 50
+    assert deep.wash["type:0", 50] > deep.wash["type:0", 0] and low >= 4.5

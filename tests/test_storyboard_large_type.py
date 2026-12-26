@@ -268,3 +268,33 @@ def test_a_block_moved_in_time_plays_later_in_the_sketch_too(board):
     assert first["t"] == pytest.approx(0.5) and first["late"] == pytest.approx(-0.08, abs=0.04)  # its part starts there
     doc, _ = follow(ctx, said, entry)
     assert doc["groups"][0]["f0"] / FPS == pytest.approx(0.5 + first["late"], abs=0.05)
+
+
+def test_an_edited_block_moves_after_rejection_or_keeps_its_words_in_captions(board):
+    from rushes.profiles import load
+    from rushes.stages.captions import captions
+
+    text = "The train leaves at one."
+    entry = {"beats/b1/type@500": {"type": {"text": text, "words": 5}}}
+    ctx, _, said = board(entry, faces=())
+    doc, _ = follow(ctx, said, entry)
+    first = doc["groups"][0]
+    assert first.get("edited")
+    bad = {**first, "fault": "face"}
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [bad]}))
+    moved, rows = follow(ctx, said, entry)
+    g = moved["groups"][0]
+    assert " ".join(w["text"] for w in g["words"]) == text and g["box"] != first["box"]
+    assert next(r for r in rows if r["key"] == "b1/type0")["state"] == "adjusted"
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [{**bad, "box": [0, 0, 1, 1]}]}))
+    left, rows = follow(ctx, said, entry)
+    assert not left["groups"] and "caption" in left["skipped"][0]["why"]
+    ctx.stage = "captions"
+    ctx.profile = load(
+        "talking-head", hardware="cpu", overrides=["graphics.type.where=all", "render.width=640", "render.height=360"]
+    )
+    captions(ctx)
+    shown = read_artifact(ctx.w("words_out.json"), "words_out")
+    assert " ".join(w[2] for w in shown).startswith(text)
+    for ext in ("srt", "vtt"):
+        assert text in ctx.o(f"captions.{ext}").read_text(encoding="utf-8")

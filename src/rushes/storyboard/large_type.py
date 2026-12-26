@@ -38,7 +38,7 @@ from .board import spell
 FILE = "type.json"
 FPS = 15.0  # the light copies are looked at this often
 EDIT = "type@"  # ``beats/<id>/type@<ms of the first word in the recording>`` {type: what the hand changed}
-RULES = 4  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
+RULES = 5  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
 KEYS = {"text", "words", "big", "lines", "size", "place", "shift", "off"}
 _LOCK = threading.Lock()
 
@@ -476,7 +476,16 @@ def asks(part_: dict, words: list[int], at: dict[float, float], where: dict) -> 
         keep = {k: g[k] for k in ("n", "levels", "lines", "base", "place", "side")}
         if "place" in g.get("edit", {}):
             keep["fixed"] = True  # the hand put it there
-        out.append({"key": f"{part_['id']}/type{n}", **where, "at": at.get(g["t"], g["t"]), "shown": keep, "edit": own})
+        out.append(
+            {
+                "key": f"{part_['id']}/type{n}",
+                **where,
+                "at": at.get(g["t"], g["t"]),
+                "shown": keep,
+                "edit": own,
+                "hand": bool(g.get("edit")),
+            }
+        )
     return out
 
 

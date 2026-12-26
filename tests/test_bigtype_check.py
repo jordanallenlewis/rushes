@@ -170,3 +170,30 @@ def test_a_word_that_starts_with_the_end_fade_is_not_judged_half_there():
     d = doc()
     d["groups"][0]["words"][1]["f"] = 43
     assert [g.text for g in C.glyphs(d, (W, H), (0, 45))] == ["never"]
+
+
+def test_fast_speech_shortens_the_fade_for_every_word_in_the_block():
+    d = doc()
+    d["groups"][0]["words"][1]["f"] = 54
+    first = C.glyphs(d, (W, H))[0]
+    assert first.f0 <= 58 < first.f1  # two frames left, the fade takes only one and a half
+
+
+def test_an_uncertain_face_gets_another_look():
+    groups = doc()["groups"]
+    for f in range(25, 45):
+        box = (0.2299, 0.35, 0.03, 0.05)
+        rows = [(f, box)]
+        assert not C.face_hits(rows, groups, 30, {f}, lambda _: [])
+        assert C.face_hits(rows, groups, 30, {f}, lambda _: None)
+        for delta in (-1, 1):
+
+            def again(k, at=f + delta, b=box):
+                return [(k, b)] if k == at else []
+
+            assert C.face_hits(rows, groups, 30, {f}, again)[0]["frame"] == f
+            assert C.face_hits(rows + [(f + delta, box)], groups, 30, {f, f + delta}, lambda _: [])[0]["frame"] == f
+
+
+def test_the_contrast_limit_is_four_and_a_half():
+    assert C.MIN_CONTRAST == 4.5

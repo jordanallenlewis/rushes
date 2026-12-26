@@ -182,3 +182,23 @@ def test_a_block_does_not_end_on_a_word_the_next_one_takes_away_at_once():
           ("they", 1.4), ("said", 1.8), ("this", 2.2), ("was", 2.6), ("right", 3.0)])]  # fmt: skip
     ends = [g[-1].text for g in W.split_groups(ws)[:-1]]
     assert "it" not in ends
+
+
+def test_compound_numbers_ending_in_one_keep_their_unit():
+    for tens in "twenty thirty forty fifty sixty seventy eighty ninety".split():
+        for unit in ("miles", "years", "percent"):
+            phrase = f"{tens} one {unit}"
+            assert any(phrase in ln for g in blocks(f"We drove {phrase} today.") for ln in lines(g))
+    assert W.ties("one hundred and one miles".split()) == [True] * 4
+    assert W.ties("one point one seconds".split()) == [True] * 3
+    assert W.ties("the last one did".split()) == [False] * 3
+
+
+def test_a_repeated_name_includes_its_and():
+    for name in "Johnson Smith Brown Lee Baker Jones".split():
+        for join in ("and", "&"):
+            phrase = f"{name} {join} {name}"
+            assert any(phrase in ln for g in blocks(f"She works at {phrase}.") for ln in lines(g))
+            assert W.ties(f"{name} {join} {name}".split()) == [True, True]
+    for pair in ("Pat and Kim", "London and Paris", "Rain and rain", "Wait, and Wait", "Wait. and Wait"):
+        assert W.ties(pair.split()) == [False, False]

@@ -35,6 +35,7 @@ _NUMBER_WORDS = frozenset(
     "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
     "nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred hundreds thousand thousands million millions billion billions trillion half twice double triple zero".split()
 )
+_TENS = frozenset("twenty thirty forty fifty sixty seventy eighty ninety".split())
 _UNITS = frozenset(
     "percent % degree degrees celsius fahrenheit dollar dollars cent cents euro euros pound pounds bucks second seconds "
     "minute minutes hour hours day days week weeks month months year years decade decades century centuries kilometer "
@@ -159,7 +160,8 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
             or after
             or (x, y) in _SAID_TOGETHER
             or (is_number(a) and (y in _UNITS or is_number(b)))
-            or (x == "one" and y in _NUMBER_WORDS and y in _UNITS)
+            or (x in _TENS and y == "one")
+            or (x == "one" and y in _UNITS)
             or (x == "per" and y in _UNITS)
             or (x == "no" and a.endswith(".") and _digits(b))
         )
@@ -177,12 +179,23 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
         if low[k] in ("to", "or") and is_number(texts[k - 1]) and is_number(texts[k + 1]):  # "3 to 4 dollars"
             out[k - 1] = out[k] = True
             continue
-        if low[k] in ("and", "point") and is_number(texts[k + 1]) and (is_number(texts[k - 1]) or low[k - 1] == "one"):
+        opens = (k == 1) if sentence_start is None else bool(sentence_start[k - 1])
+        if (
+            (low[k] == "and" or texts[k] == "&")
+            and low[k - 1] == low[k + 1]
+            and _named(texts[k - 1], low[k - 1], opens)
+            and _capital(texts[k + 1])
+        ):
+            out[k - 1] = out[k] = True
+        if (
+            low[k] in ("and", "point")
+            and (is_number(texts[k + 1]) or low[k + 1] == "one")
+            and (is_number(texts[k - 1]) or low[k - 1] == "one")
+        ):
             joined = low[k] == "point" or low[k - 1] in ("hundred", "thousand", "million")
             if joined:
                 out[k - 1] = out[k] = True
         end = next((j for j in range(k, min(n, k + 3)) if low[j] not in _JOINERS), k)
-        opens = (k == 1) if sentence_start is None else bool(sentence_start[k - 1])
         if low[k] == "the" and _named(texts[k - 1], low[k - 1], opens) and _capital(texts[k + 1]) and low[k + 1] in _BYNAMES:
             out[k - 1] = out[k] = True
         if end > k and low[k] != "the" and _named(texts[k - 1], low[k - 1], opens) and _capital(texts[end]):
