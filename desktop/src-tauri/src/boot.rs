@@ -24,7 +24,6 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::shared::{lock, Shared};
@@ -190,7 +189,14 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
         }
         "reinstall" => {
             if let Some(bundle) = &shared.bundle {
-                shared.engines.forget(&bundle.version);
+                if let Err(e) = shared.engines.forget(&bundle.version) {
+                    return fail(
+                        &shared,
+                        Screen::new("The engine could not be installed", e.to_string())
+                            .button("reinstall", "Try again")
+                            .button("logs", "Show the logs"),
+                    );
+                }
             }
             launch(&app);
         }
@@ -514,7 +520,7 @@ fn open_current(
         } else {
             "failed"
         };
-        let _ = engines.mark_graphics(bundle, set);
+        remember_graphics(shared, bundle, set);
     }
     if engines.graphics(version) == "coreml" {
         return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "coreml"));
@@ -528,7 +534,7 @@ fn open_current(
             )) {
                 install_graphics(shared, bundle, mb);
             } else {
-                let _ = engines.mark_graphics(bundle, "skipped");
+                remember_graphics(shared, bundle, "skipped");
             }
         }
         if engines.graphics(version) == "cuda" {
@@ -733,6 +739,13 @@ fn with_engine_before(app: &AppHandle, shared: &Shared, root: &std::path::Path) 
         &format!("Engine {} did not start, so version {before} is running. Rushes tries again at the next start.", bundle.version),
     );
     true
+}
+
+/// Note which engine files this computer uses. Without the note, the next start only asks again.
+fn remember_graphics(shared: &Shared, bundle: &Bundle, set: &str) {
+    if let Err(e) = shared.engines.mark_graphics(bundle, set) {
+        shared.log(&format!("the choice of engine files was not saved: {e}"));
+    }
 }
 
 /// Install the engine this app brings. The error is what the last step said.
@@ -965,8 +978,5 @@ fn watch(app: &AppHandle, this_launch: u64) {
 }
 
 pub fn notify(app: &AppHandle, title: &str, body: &str) {
-    if let Err(e) = app.notification().builder().title(title).body(body).show() {
-        app.state::<Shared>()
-            .log(&format!("a notification was not shown: {e}"));
-    }
+    app.state::<Shared>().notify(title, body);
 }

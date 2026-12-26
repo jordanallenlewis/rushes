@@ -6,6 +6,7 @@ pub mod compat;
 pub mod drawn;
 pub mod engine;
 pub mod environment;
+pub mod files;
 pub mod footage;
 pub mod http;
 pub mod links;

@@ -1,0 +1,1 @@
+Desktop app: when another program has one of the app's files open, the app waits about two seconds and then tells you in plain words what to close. Your settings are never replaced with the defaults because the file could not be read, and the engine is not downloaded again for that reason.

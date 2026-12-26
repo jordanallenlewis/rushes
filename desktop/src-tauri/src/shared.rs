@@ -3,6 +3,7 @@
 use rushes_desktop_core::background::{Work, SYSTEM_GRACE};
 use rushes_desktop_core::engine::{Engine, Invocation, Ready, STOP_GRACE};
 use rushes_desktop_core::environment::{self, Os};
+use rushes_desktop_core::files;
 use rushes_desktop_core::managed::{Bundle, Engines};
 use rushes_desktop_core::restarts::Restarts;
 use rushes_desktop_core::state::State;
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::boot::Screen;
 
@@ -79,6 +81,9 @@ pub struct Shared {
     pub stays: AtomicBool,
     /// The background update check was started.
     pub updating: AtomicBool,
+    /// The person was told that the app's choices are not saved now.
+    unsaved: AtomicBool,
+    app: AppHandle,
 }
 
 impl Shared {
@@ -132,15 +137,35 @@ impl Shared {
             ),
             stays: AtomicBool::new(false),
             updating: AtomicBool::new(false),
+            unsaved: AtomicBool::new(false),
+            app: app.clone(),
         })
     }
 
-    /// Change the saved state. A disk that cannot be written to is noted, never fatal.
+    /// Change the saved state. A file that cannot be written is never fatal: the change holds until the app ends, the
+    /// next change saves it too, and the person is told once.
     pub fn change(&self, f: impl FnOnce(&mut State)) {
-        let mut state = lock(&self.state);
-        f(&mut state);
-        if let Err(e) = state.save(&self.state_path) {
-            self.log(&format!("the app's state was not saved: {e}"));
+        let result = lock(&self.state).change(&self.state_path, f);
+        let Err(e) = result else {
+            return self.unsaved.store(false, Ordering::SeqCst);
+        };
+        self.log(&format!("the app's state was not saved: {e}"));
+        if !self.unsaved.swap(true, Ordering::SeqCst) {
+            self.notify("Rushes could not save your choices", &e.to_string());
+        }
+    }
+
+    /// Say something outside the window.
+    pub fn notify(&self, title: &str, body: &str) {
+        let shown = self
+            .app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show();
+        if let Err(e) = shown {
+            self.log(&format!("a notification was not shown: {e}"));
         }
     }
 
@@ -162,8 +187,8 @@ impl Shared {
     /// The engine's log, with the one of the start before kept beside it.
     pub fn engine_log(&self) -> io::Result<File> {
         let path = self.logs.join("engine.log");
-        let _ = fs::rename(&path, self.logs.join("engine.before.log"));
-        File::create(path)
+        let _ = files::rename(&path, &self.logs.join("engine.before.log"));
+        files::create(&path)
     }
 
     /// PATH as the engine gets it.

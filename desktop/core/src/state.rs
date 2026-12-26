@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::background::OnClose;
+use crate::files;
 use crate::updates::Later;
 
 /// A version gets this many starts to show the studio; the next start offers the version before it.
@@ -107,6 +108,9 @@ pub struct State {
     /// The next start shows the window even when the computer started Rushes: an update restarts it with the
     /// arguments it had.
     pub show_next: bool,
+    /// The file is there and could not be read, so this is not what it holds: `change` reads it before it saves.
+    #[serde(skip)]
+    pub unread: bool,
 }
 
 impl Default for State {
@@ -127,6 +131,7 @@ impl Default for State {
             on_close: OnClose::Ask,
             told_no_icon: false,
             show_next: false,
+            unread: false,
         }
     }
 }
@@ -137,27 +142,48 @@ fn random() -> u64 {
 }
 
 impl State {
-    /// The saved state. A file that cannot be read is set aside and the app starts fresh: it must never keep the app
-    /// from opening.
+    /// The saved state. It must never keep the app from opening: a file with something else in it is set aside and the
+    /// app starts fresh, and one that another program keeps for itself is read later (`change`).
     pub fn load(path: &Path) -> State {
-        let Ok(text) = fs::read_to_string(path) else {
-            return State::default();
-        };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
-            let _ = fs::rename(path, path.with_extension("json.bad"));
-            State::default()
+        State::read(path).unwrap_or_else(|_| State {
+            unread: true,
+            ..State::default()
         })
     }
 
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    /// An error: the file is there, and what it holds is not known.
+    fn read(path: &Path) -> io::Result<State> {
+        let text = match files::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => String::new(), // no text at all
+            result => result?,
+        };
+        Ok(serde_json::from_str(&text).unwrap_or_else(|_| {
+            let _ = files::rename(path, &path.with_extension("json.bad"));
+            State::default()
+        }))
+    }
+
+    /// Change it and save it. After an error it holds for this start of the app, and the next change saves it too.
+    pub fn change(&mut self, path: &Path, f: impl FnOnce(&mut State)) -> io::Result<()> {
+        if self.unread {
+            match State::read(path) {
+                Ok(saved) => *self = saved,
+                Err(e) => {
+                    f(self);
+                    return Err(e); // saving now would replace every choice in the file with the defaults
+                }
+            }
+        }
+        f(self);
+        self.save(path)
+    }
+
+    fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let temporary = path.with_extension("json.tmp");
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
+        files::replace(path, &serde_json::to_vec_pretty(self)?)
     }
 
     /// This app version starts. Saved before anything else happens, so a start that crashes is counted too.
@@ -276,6 +302,70 @@ pub(crate) mod tests {
         let state = State::load(&path);
         assert!(!state.welcomed && state.auto_update);
         assert!(!path.exists() && path.with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn a_file_that_is_no_text_is_set_aside() {
+        let path = folder("no-text").join("state.json");
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(!State::load(&path).unread);
+        assert!(!path.exists() && path.with_extension("json.bad").exists());
+    }
+
+    /// A file that cannot be read must not be replaced with the defaults: every choice in it was lost.
+    #[test]
+    fn a_file_that_could_not_be_read_is_never_overwritten_with_defaults() {
+        let path = folder("unread").join("state.json");
+        fs::create_dir(&path).unwrap(); // stands for a file that another program keeps: it is there, and unreadable
+        let mut state = State::load(&path);
+        assert!(state.unread && !state.welcomed);
+        assert!(state.change(&path, |s| s.told_no_icon = true).is_err());
+        assert!(
+            state.told_no_icon,
+            "the choice holds for this start of the app"
+        );
+        // the other program is done
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, r#"{"install_id": 7, "welcomed": true}"#).unwrap();
+        state.change(&path, |s| s.theme = Theme::Dark).unwrap();
+        let saved = State::load(&path);
+        assert_eq!((saved.install_id, saved.welcomed), (7, true));
+        assert_eq!(saved.theme, Theme::Dark);
+        assert_eq!(state, saved);
+    }
+
+    #[test]
+    fn a_change_that_was_not_saved_is_saved_with_the_next() {
+        let path = folder("later").join("state.json");
+        let mut state = State::load(&path);
+        fs::create_dir_all(path.join("in-the-way")).unwrap();
+        assert!(state.change(&path, |s| s.welcomed = true).is_err());
+        fs::remove_dir_all(&path).unwrap();
+        state.change(&path, |s| s.theme = Theme::Light).unwrap();
+        assert!(State::load(&path).welcomed);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_choice_is_saved_and_read_while_another_program_looks_at_the_file() {
+        use crate::files::tests::held::{hold, hold_for};
+        use std::time::Duration;
+        let path = folder("state-held").join("state.json");
+        let mut state = State::load(&path);
+        state.change(&path, |s| s.welcomed = true).unwrap();
+        let other = hold_for(&path, Duration::from_millis(300));
+        state.change(&path, |s| s.theme = Theme::Dark).unwrap();
+        other.join().unwrap();
+        let other = hold_for(&path, Duration::from_millis(300));
+        assert_eq!(State::load(&path), state);
+        other.join().unwrap();
+        let other = hold(&path);
+        let mut late = State::load(&path);
+        assert!(late.unread);
+        assert!(late.change(&path, |s| s.show_next = true).is_err());
+        drop(other);
+        late.change(&path, |s| s.show_next = false).unwrap();
+        assert!(State::load(&path).welcomed);
     }
 
     #[test]

@@ -15,6 +15,7 @@
 //! deleted and done again.
 
 use crate::engine::{Invocation, Launcher};
+use crate::files;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -59,7 +60,7 @@ impl Bundle {
     }
 
     pub fn read(folder: &Path) -> io::Result<Bundle> {
-        let text = fs::read_to_string(folder.join("engine.json"))?;
+        let text = files::read(&folder.join("engine.json"))?;
         serde_json::from_str(&text).map_err(io::Error::from)
     }
 }
@@ -108,7 +109,7 @@ impl Engines {
     /// Whether this version was installed to the end. With `bundle`, also from the same wheel: a rebuilt app of the same
     /// version brings its own engine.
     pub fn is_installed(&self, version: &str, bundle: Option<&Bundle>) -> bool {
-        let Ok(text) = fs::read_to_string(self.folder(version).join(MARKER)) else {
+        let Ok(text) = files::read(&self.folder(version).join(MARKER)) else {
             return false;
         };
         let same = bundle.is_none_or(|b| text.lines().next() == Some(b.wheel_sha256.as_str()));
@@ -172,9 +173,7 @@ impl Engines {
                 "An edit that was started outside the app still uses this engine. Try again when it has finished.",
             ));
         }
-        if folder.exists() {
-            fs::remove_dir_all(&folder)?;
-        }
+        self.delete(&bundle.version)?;
         fs::create_dir_all(self.all())?;
         let uv = || self.uv(uv);
         let python = self.python(&bundle.version);
@@ -229,13 +228,14 @@ impl Engines {
 
     pub fn mark_graphics(&self, bundle: &Bundle, set: &str) -> io::Result<()> {
         let marker = self.folder(&bundle.version).join(MARKER);
-        let temp = marker.with_extension("tmp");
-        fs::write(&temp, format!("{}\n{set}\n", bundle.wheel_sha256))?;
-        fs::rename(temp, marker)
+        files::replace(
+            &marker,
+            format!("{}\n{set}\n", bundle.wheel_sha256).as_bytes(),
+        )
     }
 
     pub fn graphics(&self, version: &str) -> String {
-        fs::read_to_string(self.folder(version).join(MARKER))
+        files::read(&self.folder(version).join(MARKER))
             .unwrap_or_default()
             .lines()
             .nth(1)
@@ -285,7 +285,7 @@ impl Engines {
 
     pub fn discard_graphics(&self, bundle: &Bundle) {
         let _ = self.mark_graphics(bundle, "failed");
-        let _ = fs::remove_dir_all(self.graphics_folder(&bundle.version));
+        let _ = files::remove_folder(&self.graphics_folder(&bundle.version));
     }
 
     pub fn install_graphics(
@@ -330,8 +330,14 @@ impl Engines {
     }
 
     /// Treat a version as not installed, so the next start installs it again.
-    pub fn forget(&self, version: &str) {
-        let _ = fs::remove_file(self.folder(version).join(MARKER));
+    pub fn forget(&self, version: &str) -> io::Result<()> {
+        files::remove(&self.folder(version).join(MARKER))
+    }
+
+    /// The marker goes first: a folder that could only be removed in part must not count as installed.
+    fn delete(&self, version: &str) -> io::Result<()> {
+        self.forget(version)?;
+        files::remove_folder(&self.folder(version))
     }
 
     /// Every version that was installed to the end.
@@ -357,7 +363,10 @@ impl Engines {
             let name = entry.file_name();
             let used = name.to_str().is_some_and(|v| self.is_in_use(v));
             if !used && !keep.iter().any(|k| name == *k) {
-                let _ = fs::remove_dir_all(entry.path());
+                let _ = match name.to_str() {
+                    Some(version) => self.delete(version),
+                    None => files::remove_folder(&entry.path()),
+                };
             }
         }
     }
@@ -382,6 +391,26 @@ mod tests {
         fs::write(engines.folder(version).join(MARKER), sha).unwrap();
     }
 
+    /// Windows: a file of the old engine stays open. What is left of it must not be taken for an engine.
+    #[cfg(windows)]
+    #[test]
+    fn an_engine_removed_in_part_does_not_count_as_installed() {
+        use crate::files::tests::held::hold;
+        let engines = Engines::new(folder("removed-in-part"));
+        let python = engines.python("0.4.0");
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        engines.mark_installed(&bundle()).unwrap();
+        let other = hold(&python);
+        let said = engines
+            .install_steps(&bundle(), Path::new("res"), Path::new("uv"))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("Another program"), "{said}");
+        drop(other);
+        assert!(python.exists() && !engines.is_installed("0.4.0", None));
+    }
+
     #[test]
     fn an_install_that_was_cut_short_is_not_one() {
         let engines = Engines::new(folder("cut-short"));
@@ -391,7 +420,7 @@ mod tests {
         assert!(!engines.is_installed("0.4.0", None));
         engines.mark_installed(&bundle()).unwrap();
         assert!(engines.is_installed("0.4.0", Some(&bundle())));
-        engines.forget("0.4.0");
+        engines.forget("0.4.0").unwrap();
         assert!(!engines.is_installed("0.4.0", None));
         // and doing it again starts from nothing
         engines
