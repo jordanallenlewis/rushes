@@ -300,8 +300,11 @@ def _hard(im: Image.Image) -> Image.Image:
 
 
 def _in_noise(im: Image.Image) -> Image.Image:
-    grains = np.random.default_rng(im.width).normal(0, 85, (im.height, im.width, 1))
-    return Image.fromarray(np.clip(np.asarray(im, float) + grains, 0, 255).astype(np.uint8))
+    """Grains that are large enough to be seen when the picture is small."""
+    across = min(im.width, 64)
+    grains = np.random.default_rng(im.width).normal(0, 95, (max(1, across * im.height // im.width), across))
+    large = np.asarray(Image.fromarray(grains.astype(np.float32)).resize(im.size, Image.Resampling.NEAREST), float)
+    return Image.fromarray(np.clip(np.asarray(im.convert("RGB"), float) + large[..., None], 0, 255).astype(np.uint8))
 
 
 def _in_pieces(im: Image.Image) -> Image.Image:
@@ -328,8 +331,13 @@ def _upside_down(im: Image.Image) -> Image.Image:
     return im.transpose(Image.Transpose.ROTATE_180)
 
 
-def _mirrored_down(im: Image.Image) -> Image.Image:
-    return im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+def _quarters_turned(im: Image.Image) -> Image.Image:
+    """Every quarter upside down where it is: what lies where has hardly changed for a measure either."""
+    w, h, out = im.width // 2, im.height // 2, im.copy()
+    for box in ((0, 0, w, h), (w, 0, im.width, h), (0, h, w, im.height), (w, h, im.width, im.height)):
+        if box[2] > box[0] and box[3] > box[1]:
+            out.paste(im.crop(box).transpose(Image.Transpose.ROTATE_180), box)
+    return out
 
 
 def _corner(im: Image.Image) -> Image.Image:
@@ -483,7 +491,7 @@ SPARE: dict[str, dict[str, Callable[[Any], Any]]] = {
 }
 ALIKE = {
     "storyboards": ("the words are shaken", "the words of all lines are mixed up"),
-    "thumbnails": ("upside down", "upside down and mirrored"),
+    "thumbnails": ("upside down", "each quarter upside down"),
 }
 MORE = "one poor picture three times"
 WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
@@ -493,7 +501,7 @@ WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
         "sentences are cut off": lambda s: _tones(_cut_off(s), _wrong_colours),
         "lines of another recording are in": lambda s: _tones(_strangers_in(s), _in_noise),
         "the words are shaken": lambda s: _tones(_words_shaken(s), _upside_down),
-        "the words of all lines are mixed up": lambda s: _tones(_all_words_shaken(s), _mirrored_down),
+        "the words of all lines are mixed up": lambda s: _tones(_all_words_shaken(s), _quarters_turned),
         "it drags and makes no sense": lambda s: _run_together(_lines_mixed(s)),
         "it races and makes no sense": lambda s: _tones(_at_pace(_words_shaken(s), 0.4), _hard),
         "strange words and pictures are on the screen": lambda s: _tones(_loud_screen(_lines_mixed(s)), _burnt_out),
@@ -508,7 +516,7 @@ WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
         "a corner without a subject": _each(_corner),
         "cut into pieces": _each(_in_pieces),
         "upside down": _each(_upside_down),
-        "upside down and mirrored": _each(_mirrored_down),
+        "each quarter upside down": _each(_quarters_turned),
         "huge words over everything": _each(_huge_words),
         "covered with noise": _each(_in_noise),
         MORE: _one_three_times,

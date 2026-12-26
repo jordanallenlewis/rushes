@@ -111,7 +111,7 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
         elif views.same(sides["new"], sides["old"]):
             pair |= {"settled": "both made exactly the same", "outcome": "same"}
         if not pair["settled"]:
-            pair["differ"] = plain.differ(plain.measure(sides["new"]), plain.measure(sides["old"]))
+            pair["differ"] = plain.differ(plain.measure(sides["new"]), plain.measure(sides["old"]), 0.25)
         if pair["settled"]:
             pair["why"] = pair["settled"][:1].upper() + pair["settled"][1:] + "."
         pairs.append(pair)

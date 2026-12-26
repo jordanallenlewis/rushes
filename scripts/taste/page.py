@@ -19,7 +19,7 @@ from . import plain
 from .views import Side, Storyboard, _clock, _fit, _no_picture, jpeg
 
 VOTES = {"l": 0, "r": 1, "s": None}
-KNOWN_ON_PAGE, KNOWN_MOST = 4, 8  # a person is checked too, with little extra work
+KNOWN_ON_PAGE, KNOWN_MOST = 4, 9  # a person is checked too, with little extra work
 ASK = {"storyboards": "Which video would you rather watch?", "thumbnails": "Which set would you rather click?"}
 
 

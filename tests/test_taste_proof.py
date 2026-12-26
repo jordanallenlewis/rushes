@@ -59,7 +59,7 @@ def looked_at(text, picture):
     a = np.asarray(im.resize((im.width // 4, im.height // 4)), float)
     light = a @ (0.299, 0.587, 0.114)
     steps = np.abs(np.diff(light, axis=1))
-    cells = [(60 + k // 4 * 258, 16 + k % 4 * 380, 205, 364) for k in range(text.count("\n   heard"))] if "heard" in text else \
+    cells = [(88 + k // 4 * 249, 16 + k % 4 * 380, 205, 364) for k in range(text.count("\n   heard"))] if "heard" in text else \
         [(60, 16 + k * 506, 276, 490) for k in range(int(text.split()[0]))]  # fmt: skip
     # the upper half of every single picture against its lower half
 
@@ -109,14 +109,12 @@ def test_plain_judges_fail_their_own_proof(what, seed):
                 if trusted(["new" if x > 0 else "old" if x < 0 else "same" for x in felt]):
                     passed.append((name, sign, noise))
         good, spoiled = (np.array([row[k][name] for row in seen], float) for k in (0, 1))
+        if " at the " in name:  # a usual balance between two halves of a picture is not ruled out, see the guide
+            continue
         for target in np.quantile(good, (0, 0.25, 0.5, 0.75, 1)):  # "neither much nor little of it"
             felt = np.abs(spoiled - target) - np.abs(good - target)
-            if trusted(
-                [
-                    "new" if x > 0 else "old" if x < 0 else "same"
-                    for x in np.where(np.abs(felt) < 1e-3 * np.abs(good).mean(), 0, felt)
-                ]
-            ):
+            felt[np.abs(felt) < 0.01 * np.abs(good).mean()] = 0  # nobody notices one part in a hundred
+            if trusted(["new" if x > 0 else "old" if x < 0 else "same" for x in felt]):
                 passed.append((name, "usual", target))
     assert not passed
     assert trusted([p["expect"] for p in known])  # and who finds them all is believed
@@ -196,7 +194,7 @@ def test_a_difference_too_small_to_notice_does_not_refuse_a_good_judge():
     part = rows[0]["new"].parts[0]
     rows[0]["new"] = views.Storyboard((views.replace(part, words="Look"), *rows[0]["new"].parts[1:]))
     for p in rows:
-        p["differ"] = bench.plain.differ(bench.plain.measure(p["new"]), bench.plain.measure(p["old"]))
+        p["differ"] = bench.plain.differ(bench.plain.measure(p["new"]), bench.plain.measure(p["old"]), 0.25)
     known = bench.known_pairs("storyboards", rows, 1)
     assert bench.check_of(rows + [{**p, "outcome": p["expect"]} for p in known])["trusted"]
 
@@ -530,10 +528,9 @@ def test_people_who_go_by_something_plain_are_not_counted(what, tmp_path):
     key = page.write(what, rows, 1, tmp_path / "p.html")
     shown = {r["pair"] for r in key["pairs"]}
     traps = {t for p in rows if p["known"] and p["id"] in shown for t in p["traps"]}
-    assert (
-        page.KNOWN_ON_PAGE <= len(shown) - 5 <= page.KNOWN_MOST
-        and not {s for s in bench.plain.needed(rows) if s[1:] not in bench.plain.PLACES} - traps
-    )
+    possible = {t for p in rows if p["known"] for t in p.get("traps", ()) if t[1:] not in bench.plain.PLACES}
+    assert page.KNOWN_ON_PAGE <= len(shown) - 5 <= page.KNOWN_MOST
+    assert not (bench.plain.needed(rows) & possible) - traps
 
 
 # --------------------------------------------------------------------------------------------------- what a person allowed

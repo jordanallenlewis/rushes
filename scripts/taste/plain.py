@@ -127,8 +127,8 @@ PLACES = {"light above", "light left", "detail above", "detail left"}
 
 def alike(a: dict[str, float], b: dict[str, float]) -> bool:
     """Both sides have the same of every plain thing. What lies where in a picture does not count here: it is another place
-    in every picture that is turned, so that needs known pairs in both directions."""
-    return not {d[1:] for d in differ(a, b, 0.1)} - PLACES
+    in every picture that is turned, so that needs known pairs in both directions. A small difference is enough here."""
+    return not {d[1:] for d in differ(a, b, 0.25)} - PLACES
 
 
 def told(sign: str) -> str:
@@ -145,7 +145,7 @@ def of_all_winners(pairs: list[dict]) -> list[str]:
 
 
 def needed(pairs: list[dict]) -> set[str]:
-    """Everything a judge could go by in the real pairs, in both directions."""
+    """Everything a judge could go by in the real pairs, in both directions. A small difference is enough here."""
     return {s + d[1:] for p in pairs if not p.get("known") and not p.get("settled") for d in p.get("differ", ()) for s in "+-"}
 
 

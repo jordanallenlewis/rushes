@@ -88,7 +88,7 @@ The model that *makes* the storyboards is the same for both versions. Set it wit
 only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`, a service left out of `llm.services`)
 holds for it as well.
 
-Ten recordings need up to about 210 short questions. A model on your computer gets them one at a time, a service four at a
+Ten recordings need about 200 to 230 short questions. A model on your computer gets them one at a time, a service four at a
 time (`--at-once`). `--judges 1` asks a third. Stopped half way, or a limit reached? The same command goes on where it was.
 
 Recordings, frozen versions and results are kept in the `taste-bench` folder of the Rushes cache (`--work` names another
@@ -103,7 +103,7 @@ the page. At the end it shows a short line with your votes:
 uv run python scripts/taste_bench.py count FOLDER a1b2c3-lrslrrlrllsr
 ```
 
-Several people can vote: give all their lines at once. A recording is won by more than half of them. Four to eight of the
+Several people can vote: give all their lines at once. A recording is won by more than half of them. Four to nine of the
 known pairs are on the page as well. Who prefers a spoiled copy, or misses more than one in five of them, is not counted.
 Without anybody left there is no verdict, and the command ends with 3. After your last vote you can look at what the judges
 said.
@@ -126,6 +126,7 @@ with `CC0` or `public domain`.
   version twice to see what chance does.) The range allows for that, a glance at the wins does not: believe the sentence,
   not the count.
 - A storyboard is judged as a plan and thumbnails as pictures, not the finished video.
-- The check finds judges that go by something plain. It cannot find every other liking a model may have.
-  When five or more were decided and all winners are, say, longer, the report tells you.
+- The check finds judges that go by something plain. It cannot find every other liking a model may have, for
+  example one for a certain balance between the top and the bottom of a picture. When five or more were decided and all
+  winners are, say, longer, the report tells you.
 - A model has its own taste. When much depends on it, let a few people vote as well.
