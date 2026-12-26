@@ -69,6 +69,20 @@ describe('the speaker beside the large words', () => {
 describe('the camera in the corner', () => {
   const pip = { corner: 'bottom-right', size: 0.25, margin: 0.03, offset: 0, aspect: 16 / 9 };
   const cams = (p: LivePlan) => liveBoard(p, urls).inserts!.filter((i) => i.picture.kind === 'video' && i.picture.source === 'cam');
+  it('keeps the held camera frame when either edge moves', () => {
+    const flash: LivePlan = { ...plan, pip: { ...pip, offset: 0.1 }, pieces: [{ ...piece(0, 0), cam_runs: [[0, 3, 10, false], [10, 12, 3, true], [13, 16, 47, false]] }] };
+    const plain = { ...pack, cuts: [{ ...pack.cuts[0], sentences: [] }] };
+    for (let head = 0; head < 20; head++) {
+      const edges = { src0: head / 30, src1: 1.8 };
+      const now = changed(flash, plain, [change('cut:a', { edges })], {});
+      const frames = cams(now).flatMap((i) => Array.from({ length: Math.round(i.dur * 30) }, (_, k) =>
+        Math.round((i.picture as { from: number }).from * 30) + (i.draw!.held ? 0 : k)));
+      expect(frames).toEqual(Array.from({ length: 54 - head }, (_, k) => {
+        const f = head + k;
+        return f >= 10 && f < 13 ? 12 : f + 3;
+      }));
+    }
+  });
   it('stands still over a flash of damage in its file', () => {
     const flash = { ...plan, pip, pieces: [{ ...piece(0, 0), cam_runs: [[0, 0, 10, false], [10, 9, 3, true], [13, 13, 47, false]] as [number, number, number, boolean][] }, plan.pieces[1]] };
     expect(cams(flash).map((i) => [Math.round(i.at * 30), Math.round(i.dur * 30), Math.round((i.picture as { from: number }).from * 30), !!i.draw!.held])).toEqual([

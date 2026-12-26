@@ -11,6 +11,7 @@ Invariants:
 - What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
+- A detection shorter than the words gets a second listen. Test: tests/test_made_up_words.py::test_every_line_with_too_little_voice_is_checked_again
 - A quiet or far-away voice keeps its words: a line goes only when the detector hears nobody at a normal level either, and
   something else says that it is made up. Test: tests/test_made_up_words.py::test_a_line_goes_only_for_a_second_reason
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
@@ -19,7 +20,7 @@ Invariants:
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection
 from pathlib import Path
 
@@ -28,6 +29,7 @@ import numpy as np
 from . import edges
 from .cut_spans import minus
 from .trims import envelope_file
+from .util import log
 
 SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
 RATE = 16000  # the detector's own rate
@@ -112,13 +114,15 @@ def spoken(
     if spans is None:
         return words
     there = {id(w) for w in near(words, spans)}
+    short: set[int] = set()
     if stays is not None:
-        there -= {
+        short = {
             id(w)
             for line in lines(words)
-            if in_no_time(line) and voice_beside(line, spans, words) < LEAST_S * len(line)
+            if any(id(w) in there for w in line) and too_little_voice(line, spans, words)
             for w in line
         }
+        there -= short
     out: list[list[dict]] = []
     lost: list[int] = []  # the places in ``out`` that hold a line without a voice
     doubt: set[int] = set()  # those of them in a stretch in which the aligner found most words
@@ -129,13 +133,14 @@ def spoken(
             n += 1
         run = words[k:n]
         goes_on = (k > 0 and not _ends(words[k - 1])) or (n < len(words) and not _ends(run[-1]))
-        if id(run[0]) in there or (stays is None and _found(run)) or (len(run) <= 2 and goes_on):
+        fragment = len(run) <= 2 and goes_on and not any(id(w) in short for w in run)
+        if id(run[0]) in there or (stays is None and _found(run)) or fragment:
             out.append(run)
         else:
             parts = lines(run)
             if _found(run):
                 doubt |= {len(out) + j for j in range(len(parts))}
-            lost += [len(out) + j for j, line in enumerate(parts) if stays is None or not _found(line)]
+            lost += [len(out) + j for j, line in enumerate(parts) if stays is None or id(line[0]) in short or not _found(line)]
             out += parts
         k = n
     said = (
@@ -170,6 +175,18 @@ def over_and_over(line: list[dict]) -> bool:
         len(said) >= max(MANY, 4 * n) and sum(a == b for a, b in zip(said, said[n:])) >= 0.9 * (len(said) - n)
         for n in range(1, len(said) // 4 + 1)
     )
+
+
+def too_little_voice(line: list[dict], spans: list[tuple[float, float]], words: list[dict]) -> bool:
+    """A brief sound can put every word nearby without lasting long enough for the line."""
+    duration = sum(w["t1"] - w["t0"] for w in line)
+    if in_no_time(line):
+        return voice_beside(line, spans, words) < max(duration, LEAST_S * len(line))
+    a, b = line[0]["t0"], max(w["t1"] for w in line)
+    first = bisect_right(spans, a, key=lambda s: s[1])
+    end = bisect_left(spans, b, key=lambda s: s[0])
+    heard = sum(y - x for x, y in spans[first:end])
+    return heard + 1e-6 < duration
 
 
 def voice_beside(line: list[dict], spans: list[tuple[float, float]], words: list[dict], pad: float = 0.4) -> float:
@@ -249,7 +266,11 @@ class Ear:
         nobody = not self.spans and max(heard, default=0.0) < LOOK_S
         long = [s >= max(LOOK_S, LEAST_S * len(line)) for s, line in zip(heard, found)]  # long enough for its words
         loud = [self._level(line) >= self.voice() + LOUDER_DB for line in found]
-        gone = [loud[n] if n in doubt else nobody or self._made_up(line) for n, line in enumerate(found)]
+        gone = [not _found(line) and (loud[n] if n in doubt else nobody or self._made_up(line)) for n, line in enumerate(found)]
+        if self.spans and self.voice() <= NOTHING_DB:
+            gone = [out and not near(line, self.spans, pad=0) for line, out in zip(found, gone)]
+        if any(not yes and not out for yes, out in zip(long, gone)):
+            log("Some words were hard to hear, so they were kept.")
         return [yes or not out for yes, out in zip(long, gone)]
 
     def _level(self, line: list[dict]) -> float:

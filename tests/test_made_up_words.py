@@ -310,3 +310,61 @@ def test_the_storyboard_measures_the_voice_by_the_words_it_is_heard_in(take, mon
     r = read.look_at_file(take.take / "a.wav", take.take, folder / "hashes.json", folder / read.LOOK_DIR)
     quiet = [(f"w{k}", 28.0 + k, 28.6 + k) for k in range(12)]
     assert read.loud_parts(r | {"words": _rows([*SAID[:8], *quiet])}, 8.0) == []
+
+
+def test_a_short_detection_does_not_confirm_an_ordinary_line(take, monkeypatch):
+    monkeypatch.setitem(globals(), "INVENTED", [("Thank", 22.1, 22.4), ("you.", 22.45, 22.75)])
+    edl = _edit(take)
+    captions(take.for_stage("captions"))
+    assert [w[2] for w in read_artifact(take.w("words_out.json"), "words_out")] == [w for w, _, _ in SAID]
+    assert not any(p["src0"] <= 22.1 < p["src1"] for p in edl["pieces"])
+
+
+@pytest.mark.parametrize("alignment", [{}, {"aligned": True}])
+def test_every_line_with_too_little_voice_is_checked_again(tmp_path, monkeypatch, alignment):
+    checked = []
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: checked.append((a, b)) or 0.0)
+    wav = _sound(tmp_path / "a.wav", _around(0.005))
+    for n in range(1, 21):
+        line = _rows([(f"Word{k}", 5 + 0.2 * k, 5.18 + 0.2 * k) for k in range(n)], **alignment)
+        end = line[-1]["t1"]
+        words = _rows([("One.", 1.0, 3.0)]) + line
+        ear = Ear(wav, [(1.0, 3.0), (5, 5 + 0.15 * n)])
+        assert ear.spoken(words) == words
+        assert checked.pop() == (5, end)
+
+
+def test_a_line_with_one_long_word_still_gets_a_second_listen(tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b: checked.append((a, b)) or 0.6)
+    words = _rows([*AT_ONCE[:-1], ("spring.", 5.1, 5.7)])
+    ear = Ear(_sound(tmp_path / "a.wav", _around(0.005)), [(1.0, 3.0), (5, 5.35)])
+    assert ear.spoken(words) == words
+    assert checked == [(5, 5.7)]
+
+
+def test_a_short_countdown_keeps_the_same_launch_with_a_storyboard(take, monkeypatch):
+    countdown = [("Three,", 1, 1.3), ("two,", 1.35, 1.6), ("one,", 1.65, 1.9), ("go!", 2, 2.25)]
+    monkeypatch.setitem(globals(), "SAID", countdown)
+    monkeypatch.setitem(globals(), "INVENTED", [])
+    for name in ("rushes.voice_activity", "rushes.stages.cut", "rushes.transcript_fit"):
+        monkeypatch.setattr(f"{name}.speech_spans", lambda wav: [(1.0, 2.25)])
+    for path in (take.w("voice.wav"), take.take / "a.wav"):
+        _sound(path, _noise([(5, 36)], 44, [(1, 2.25)]))
+    edl = _edit(take)
+    folder = take.take / "_rushes"
+    r = read.look_at_file(take.take / "a.wav", take.take, folder / "hashes.json", folder / read.LOOK_DIR)
+    words = read.hear_words(r, take.for_stage("storyboard"), 1)["words"]
+    assert (
+        [w["w"] for w in words] == [w["w"] for w in read_artifact(take.w("words.json"), "words")] == [w for w, _, _ in countdown]
+    )
+    r["words"] = [dict(w, i=i) for i, w in enumerate(words)]
+    clip = row("a.mp4", "footage", r["words"], [shot(0, 44, 0)], 44, kind="video", loud=read.loud_parts(r, 8))
+    read.give_roles([clip])
+    assert clip["role"] == "talk"
+    look, prof = {"files": [clip], "library": []}, profile()
+    units = board.units_of(look, prof)
+    doc = board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+    parts = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["beats"] if not b["heard"]["text"]]
+    (moment,) = [p for p in edl["pieces"] if p.get("loud")]
+    assert parts == [pytest.approx((moment["src0"], moment["src1"]), abs=0.1)]

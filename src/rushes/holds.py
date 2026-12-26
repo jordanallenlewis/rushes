@@ -34,6 +34,7 @@ from collections.abc import Iterable, Sequence
 import numpy as np
 
 from .damage import piece_offsets
+from .media import source_frame
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
@@ -166,7 +167,7 @@ def mark_holds(
 
 
 def _damaged_offsets(p: dict, fps: float, damaged: Sequence[tuple[int, int]], offset: float) -> list[list[int]]:
-    first = max(0, round((float(p["src0"]) + offset) * fps))  # as the render reads it
+    first = source_frame(p["src0"], offset, fps)
     return piece_offsets(damaged, first, int(p["f1"]) - int(p["f0"]))
 
 
@@ -223,9 +224,11 @@ def unheld_crossings(
     damaged: Sequence[tuple[int, int]] = (),
     offset: float = 0.0,
     key: str = "hold",
+    visible: Sequence[tuple[int, int]] | None = None,
 ) -> list[dict]:
     """QA: pieces whose source range crosses a scene cut into a foreign stretch, or holds damaged frames, that no hold
-    covers. ``key``: where the pieces keep the holds of this file (``cam_hold`` for a separate camera)."""
+    covers. ``key``: where the pieces keep the holds of this file (``cam_hold`` for a separate camera).
+    Limit the check to the output frame ranges in ``visible`` when given."""
     scenes = sorted(float(s) for s in scenes)
     out: list[dict] = []
     for i, p in enumerate(pieces):
@@ -235,6 +238,8 @@ def unheld_crossings(
         want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get(key) or ()]
         loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}
+        if loose and visible is not None:
+            loose = {k for k in loose if any(a <= p["f0"] + k < b for a, b in visible)}
         if loose:
             cuts = interior_cuts(float(p["src0"]), float(p["src1"]), scenes)
             out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})

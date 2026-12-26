@@ -2714,8 +2714,8 @@ def scene_cut_in_piece_gate(r: QARun) -> None:
     rushes = (r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}
     main, cam = rushes.get("main") or {}, rushes.get("cam") or {}
     scenes = [float(x["t"]) for x in main.get("scenes") or []]
-    flashes = bool(cam.get("damaged")) and _shows_camera(r)
-    if not scenes and not main.get("damaged") and not flashes:
+    visible = _camera_frames(r) if cam.get("damaged") else []
+    if not scenes and not main.get("damaged") and not visible:
         return
     fps = float(r.edl.get("out_fps") or r.edl.get("fps") or r.fps)
     pieces = [p for p in r.edl.get("pieces") or [] if p.get("rush", "main") == "main"]
@@ -2724,21 +2724,32 @@ def scene_cut_in_piece_gate(r: QARun) -> None:
     bad = holdslib.unheld_crossings(
         pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [], damage.frame_ranges(main, fps), offset
     )
-    if flashes:
+    if visible:
         ranges, offset = damage.frame_ranges(cam, fps), video_offset_s(ing, "cam")
-        loose = holdslib.unheld_crossings(pieces, fps, [], [], (), ranges, offset, "cam_hold")
+        loose = holdslib.unheld_crossings(pieces, fps, [], [], (), ranges, offset, "cam_hold", visible)
         bad += [x | {"rush": "cam"} for x in loose]
     r.info["scene_cut_in_piece"] = bad[:20]
     r.gates["scene_cut_in_piece"] = not bad
 
 
-def _shows_camera(r: QARun) -> bool:
-    """Whether the edit shows the separate camera file: in a corner, on a card or full frame."""
-    return bool(
-        (r.art("work/picture.json", "picture", {}) or {}).get("pip")
-        or (r.art("work/layout.json", "layout", {}) or {}).get("appearances")
-        or ((c := r.art("work/camoverlay.json", "camoverlay", {}) or {}).get("role") == "cam" and c.get("overlays"))
-    )
+def _camera_frames(r: QARun) -> list[tuple[int, int]]:
+    """Output frames showing the separate camera in a corner, on a card or full frame."""
+    if (r.art("work/picture.json", "picture", {}) or {}).get("pip"):
+        return [(p["f0"], p["f1"]) for p in r.edl["pieces"]]
+    layout = r.art("work/layout.json", "layout", {}) or {}
+    cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
+    shots = list(layout.get("appearances") or [])
+    if cam.get("role") == "cam":
+        shots.extend(cam.get("overlays") or [])
+    visible = []
+    for shot in shots:
+        if shot.get("f0") is not None and shot.get("f1") is not None:
+            visible.append((shot["f0"], shot["f1"]))
+        elif shot.get("out0") is not None and shot.get("out1") is not None:
+            visible.append((round(shot["out0"] * r.fps), round(shot["out1"] * r.fps)))
+    if len(visible) < len(shots):
+        r.notices.append("Some camera shots have no times, so Rushes could not check their pictures.")
+    return visible
 
 
 def cold_open_gate(r: QARun) -> None:

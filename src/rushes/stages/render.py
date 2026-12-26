@@ -39,6 +39,7 @@ from ..media import (
     output_colour,
     probe,
     read_from_the_start,
+    source_frame,
     video_stream,
 )
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
@@ -374,7 +375,7 @@ def window_path(
             base += held_runs(p.f0, str(m), 0, p.frames, p.hold)
             mezz_used += 1
         else:
-            base += held_runs(p.f0, ing["main"], max(0, round((p.src0 + off) * f)), p.frames, p.hold, main_tail)
+            base += held_runs(p.f0, ing["main"], source_frame(p.src0, off, fps), p.frames, p.hold, main_tail)
     cam = None
     if plan.get("pip") and ing.get("cam"):
         co = float(plan["pip"].get("offset", 0.0))
@@ -383,7 +384,7 @@ def window_path(
             run
             for p in pieces
             if p.frames > 0
-            for run in held_runs(p.f0, ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, p.cam_hold, cam_tail)
+            for run in held_runs(p.f0, ing["cam"], source_frame(p.src0, co, fps), p.frames, p.cam_hold, cam_tail)
         ]
     overlays = load_overlays(ctx)
     vs = video_stream(probe(ing["main"])) or {}

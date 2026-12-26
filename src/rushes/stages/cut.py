@@ -23,6 +23,7 @@ Invariants:
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
 - Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
 - A loud moment without words stays in an edit by words, in its place, and says so. Test: tests/test_loud_moments.py::test_a_loud_moment_stays_and_quiet_waits_are_closed
+- Closing a wait keeps the other sentences and requested footage. Test: tests/test_quiet_beside_a_cut.py::test_closing_waits_keeps_every_answer_and_requested_stretch
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
@@ -1025,14 +1026,21 @@ def tighten_joins(
 
 
 def drop_slivers(
-    pieces: list[dict], words: list[dict], fps: float, duration: float, forbidden: list[tuple[float, float]] | None = None
+    pieces: list[dict],
+    words: list[dict],
+    fps: float,
+    duration: float,
+    forbidden: list[tuple[float, float]] | None = None,
+    include: Sequence[tuple[float, float]] = (),
 ) -> list[dict]:
-    """Drop sub-120 ms pause remnants; keep ones holding a whole word and grow them into safe adjacent gaps."""
+    """Grow words and requested footage into safe gaps. Drop other pause remnants shorter than 120 ms."""
     forbidden = forbidden or []
     out = [
         p
         for p in pieces
-        if p["src1"] - p["src0"] >= 0.12 - 1e-6 or any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
+        if p["src1"] - p["src0"] >= 0.12 - 1e-6
+        or damage.hits(include, p["src0"], p["src1"])
+        or any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
     ]
     for k, p in enumerate(out):
         short = 0.12 - (p["src1"] - p["src0"])
@@ -2292,9 +2300,13 @@ def build_edl(
     frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
+    include = []
+    if eng != "words" and board is None:
+        include = [(max(0.0, float(a)), min(float(b), ing["duration"])) for a, b in ctx.p("cut.include", []) or []]
+        include = [(a, b) for a, b in include if b > a]
+    stay = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] not in excluded] + include
     quiet_drops = drops
     if drops and eng != "words" and ctx.w("voice.wav").exists():  # with the quiet beside them, or two waits would meet
-        stay = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] not in excluded]
         heard_at = sound_spans(ctx.w("voice.wav"), db)
         rolls, end = (E["pre_roll"], E["post_roll"]), float(ing["duration"])
         quiet_drops = spanlib.with_quiet(
@@ -2344,6 +2356,9 @@ def build_edl(
     if eng != "words":
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
+        if include:
+            missing = spanlib.minus(include, [(p["src0"], p["src1"]) for p in pieces])
+            pieces.extend(dict(src0=a, src1=b, sids=[]) for a, b in missing)
         pieces = privacy.without_spans(pieces, quiet_drops)
         pieces.sort(key=lambda p: p["src0"])
     if avoid:
@@ -2387,17 +2402,18 @@ def build_edl(
         edge_info = fit_edges(forbidden)
     forbidden += avoid
     if joins:  # a sentence edits.json keeps may run over a join
-        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]))
+        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]), stay)
     if eng == "highlights":  # what is left of a named moment between two exclusions may be a flash
         floor_s = min(highlights.SHORT_SHOT_S, float(ctx.p("cut.shot_min_s", 2.0))) - 1e-6
-        asked_s = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in keep_ids]
-        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or any(a < p["src1"] and p["src0"] < b for a, b in asked_s)]
+        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or damage.hits(stay, p["src0"], p["src1"])]
         pieces = long or pieces
+        if any(damage.hits(avoid, a, b) for a, b in include):
+            pieces = merge_small(pieces, {"min_piece": floor_s}, forbidden, joins)
     pieces = merge_small(pieces, E, forbidden, joins)
     snap(pieces, ing["fps"], ing["duration"])
     pieces = privacy.without_spans(pieces, frame_drops)
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
-    pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
+    pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden, include)
     if eng == "words" and env is not None and len(pieces) > 1:
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
@@ -2453,7 +2469,7 @@ def build_edl(
         changed = spanlib.apply(pieces, ed, float(ing["fps"]), float(ing["duration"]))
         changed = privacy.without_spans(changed, sorted([*frame_drops, *avoid]))
         if joins:
-            changed = highlights.split_at_joins(changed, joins, float(ing["fps"]))
+            changed = highlights.split_at_joins(changed, joins, float(ing["fps"]), stay)
         if [(p["src0"], p["src1"]) for p in changed] != [(p["src0"], p["src1"]) for p in pieces]:
             pieces = changed
             if note := off_the_beat(ctx):

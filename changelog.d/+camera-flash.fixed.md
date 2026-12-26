@@ -1,1 +1,1 @@
-A short flash of damaged frames in a separate camera file is no longer shown: the camera in the corner, on a card, full frame and in a Short stands still on its last good picture for those few frames, while the main picture and the voice run on. The last check fails when such a picture is missing. Until now the edit only warned about it.
+When a separate camera has a few damaged frames, the picture holds still over them, even after a trim in the live preview. The final check counts only frames where that camera is on screen.

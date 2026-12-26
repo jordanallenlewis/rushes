@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 from .cache import atomic_write, hashes_memo, rush_hash
 from .folders import move_folder, replace_folder
+from .media import source_frame
 from .util import fhash, log, user_cache_dir
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ def piece_range(piece: Piece, fps: float, out_fps: float | None = None, offset: 
     edit elsewhere leaves this piece's cache entry valid. At the output rate the count is exactly ``piece.frames``
     (the frames render cuts, carry-F7); at another rate it is the piece's duration in source frames.
     """
-    s0 = max(0, round((piece.src0 + offset) * fps))  # render clamps the same way
+    s0 = source_frame(piece.src0, offset, fps)
     if out_fps is None or abs(out_fps - fps) < 1e-9:
         return s0, s0 + piece.frames
     return s0, s0 + max(1, round((piece.src1 - piece.src0) * fps))

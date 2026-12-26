@@ -424,6 +424,10 @@ def _ts(s: str) -> float:
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
+def sidecar_words(path: Path) -> list[dict]:
+    return join_words(sorted(read_sidecar(path), key=lambda w: w["t0"]))
+
+
 def read_sidecar(p: Path) -> list[dict]:
     """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue."""
     if p.suffix == ".json":
@@ -840,7 +844,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 3  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -899,6 +903,8 @@ def _hear(
         words = _in_time(words, sf.info(wav16).duration)
     if amode == "ctc" and words:
         words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
+    if spans is None and words:
+        log("Rushes could not check for a voice, so it kept the words.")
     said = voice_activity.Ear(wav16, spans).spoken(words)  # after the aligner, which hears a voice too quiet for the detector
     left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
     words, gaps = said, []
@@ -1077,7 +1083,7 @@ def transcribe(ctx: Ctx) -> None:
                 "engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder",
                 detail="Add a transcript to the project folder.",
             )
-        words = join_words(sorted(read_sidecar(side), key=lambda w: w["t0"]))
+        words = sidecar_words(side)
         if amode == "ctc" and words:
             if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
                 words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]

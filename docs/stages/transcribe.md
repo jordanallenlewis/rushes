@@ -58,7 +58,7 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
   their sound (which can be shorter than their picture). Its words get the times of the joined sound. Another microphone or
   another sound track is another sound.
 - **Joined clips.** Each clip's transcript is taken on its own. A clip nobody speaks in, or without a sound track, has an
-  empty one. If one clip has none (its kept file is damaged, or there was too little voice in it for the storyboard), only
+  empty one. If one clip has no saved transcript or its file is damaged, only
   that clip is listened to here; `listened_to` names it. If the sound of one clip is not found, the whole take is listened
   to. So is a take in which the storyboard heard nobody.
 - **A storyboard made after the edit.** When a person approves a storyboard that heard other words than the finished
@@ -70,9 +70,10 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody can be left out, in the
-storyboard and here; one or two words of a spoken sentence always stay. The detector alone misses a quiet or far-away voice,
-so a line goes only when all of this is true:
+The storyboard and the cut listen to the same sound in the same way. Even a short countdown counts as talking.
+A recogniser can make up words over an engine or music. Rushes checks a line again when it hears no voice or the
+voice it hears lasts less time than the words. A quiet or distant voice can be hard to hear, so the words stay
+when the evidence is unclear. A line goes only when all of these hold.
 
 - the aligner did not find the letters of most of its words;
 - the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
@@ -86,10 +87,10 @@ enough to have said them they stay. A notice and `no_voice`
 in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
 (it comes with faster-whisper) everything stays.
 
-Measured without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
+Earlier measurements without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
 they are and after a nearer voice, 35,910 words in all. Words of real speech left out:
 
-| Version | By the detector alone | Now |
+| Version | By the detector alone | With a second check |
 |---|---|---|
 | as recorded | 16 | 3 |
 | 20 to 45 dB quieter | 1059 | 22 |

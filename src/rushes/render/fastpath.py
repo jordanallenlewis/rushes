@@ -15,7 +15,7 @@ from pathlib import Path
 from .. import exposure_match
 from ..hardware import ENCODERS, EncoderChoice, delivery_encoder
 from ..holds import split as split_holds
-from ..media import Colour, fps_rational
+from ..media import Colour, fps_rational, source_frame
 from ..pipeline import Ctx, StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE, Piece
@@ -30,12 +30,11 @@ def piece_starts(
 ) -> list[tuple[int, int] | tuple[int, int, bool]]:
     """``(first source frame, frames)`` per piece on the CFR stream at ``fps``; pieces with no frames are skipped. A
     piece with held stretches (``Piece.held`` of the rush ``role``) gives ``(frame, frames, held)`` runs unless ``holds`` is off."""
-    f = float(fps_rational(fps))  # the rate the conform actually runs at
     out: list[tuple[int, int] | tuple[int, int, bool]] = []
     for p in pieces:
         if p.frames <= 0:
             continue
-        start = max(0, round((p.src0 + offset) * f))
+        start = source_frame(p.src0, offset, fps)
         if holds and p.held(role):
             out += [(a, n, held) for _k, a, n, held in split_holds(start, p.frames, p.held(role))]
         else:

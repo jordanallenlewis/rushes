@@ -150,3 +150,33 @@ def test_two_long_waits_do_not_meet_either(tmp_path, monkeypatch, engine, wait):
 def test_a_kept_sentence_that_is_too_quiet_to_hear_stays(tmp_path, monkeypatch):
     edl, _ = _edl(tmp_path, monkeypatch, "none", (1,), **{"cut.silence_db": -5.0})
     assert 0 in edl["kept_sentences"] and edl["pieces"][0]["src1"] == pytest.approx(5.0 + POST, abs=0.04)
+
+
+@pytest.mark.parametrize("engine", ["silence", "auto-editor", "highlights", "none"])
+def test_closing_waits_keeps_every_answer_and_requested_stretch(tmp_path, monkeypatch, engine):
+    rng = np.random.default_rng(953)
+    for n in range(20):
+        said = [(a, a + round(rng.uniform(0.15, 0.8), 2)) for a in (1, 3, 5, 7, 9)]
+        monkeypatch.setitem(globals(), "SAID", said)
+        monkeypatch.setitem(globals(), "SPEC", [(w, *s) for w, s in zip(["Did you?", "Wait.", "No.", "Sorry.", "Never."], said)])
+        cut = [1, 3] if not n else sorted(rng.choice(5, size=2, replace=False).tolist())
+        starts = rng.choice([2.1, 4.1, 6.1, 8.1, 10.1], size=2, replace=False).tolist()
+        include = [[a, a + round(rng.uniform(0.04, 0.7), 2)] for a in starts]
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        edl, _ = _edl(folder, monkeypatch, engine, cut, **{"cut.include": include})
+        assert edl["cut_sentences"] == cut
+        for a, b in [*(s for i, s in enumerate(said) if i not in cut), *include]:
+            assert any(p["src0"] <= a and p["src1"] >= b for p in edl["pieces"]), (n, a, b)
+
+
+def test_highlights_keeps_the_requested_wait(tmp_path, monkeypatch):
+    edl, _ = _edl(tmp_path, monkeypatch, "highlights", (2,), **{"cut.include": [[9.6, 11.1]]})
+    assert any(p["src0"] <= 9.6 and p["src1"] >= 11.1 for p in edl["pieces"])
+
+
+def test_highlights_keeps_a_short_answer_between_two_cuts(tmp_path):
+    said = [("Did you sign?", 1, 2), ("Uh, wait.", 3, 3.8), ("No.", 5, 5.3), ("Sorry again.", 7, 8), ("I refused.", 9, 10)]
+    ctx = _cut_ctx(tmp_path, said, [(a, b) for _, a, b in said], 12, edits={"cut": [1, 3]})
+    ctx.profile.values.update({"cut.engine": "highlights", "cut.pre_roll": PRE, "cut.post_roll": POST})
+    assert build_edl(ctx)["cut_sentences"] == [1, 3]

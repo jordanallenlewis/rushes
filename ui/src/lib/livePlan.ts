@@ -108,7 +108,22 @@ function relay(pieces: LivePiece[]): Lay {
 function stretch(p: LivePiece, src0: number, src1: number, fps: number): LivePiece {
   const head = Math.round((src0 - p.src0) * fps);
   const frames = Math.max(1, Math.round((src1 - src0) * fps));
-  return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head, finished: undefined, cam_runs: undefined, runs: [[0, Math.max(0, p.start + head), frames, false]] };
+  function trimmed(runs: LivePiece['runs']): LivePiece['runs'] {
+    const moving = runs.find((r) => !r[3]);
+    const start = moving ? moving[1] - moving[0] : runs[0][1];
+    const out: LivePiece['runs'] = [];
+    const end = head + frames;
+    if (head < 0) out.push([0, Math.max(0, start + head), Math.min(-head, frames), false]);
+    for (const [at, first, n, held] of runs) {
+      const a = Math.max(head, at), b = Math.min(end, at + n);
+      if (a < b) out.push([a - head, held ? first : first + a - at, b - a, held]);
+    }
+    const tail = Math.max(p.frames, head);
+    if (end > tail) out.push([tail - head, start + tail, end - tail, false]);
+    return out;
+  }
+  return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head, finished: undefined,
+    cam_runs: p.cam_runs && trimmed(p.cam_runs), runs: trimmed(p.runs) };
 }
 
 /** Where the dragged edges end up: the cut fits its edges around whole sentences (feedback.edge_effect). */
