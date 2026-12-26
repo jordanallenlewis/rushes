@@ -58,12 +58,13 @@ import json
 import os
 import shutil
 from collections import deque
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
-from .. import hardware, mezzanine
+from .. import hardware, holds, mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
@@ -77,6 +78,7 @@ from ..frame_pool import frame_pool_pending, frame_workers, ordered_frame_pool
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
 from ..media import conformed_read, fps_rational, output_colour, probe, video_stream
 from ..picture.bokeh import (
+    EDGE_LO,
     band_range_luma,
     composite_yuv,
     composite_yuv_backgrounds,
@@ -85,6 +87,7 @@ from ..picture.bokeh import (
     grain_sigma_luma,
     layered_blur,
     sharpen_face,
+    visible_grain,
 )
 from ..picture.halo import halo_deviations
 from ..picture.plate import (
@@ -116,7 +119,7 @@ from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
 from ..util import log, put_in_place
 from .broll import broll_input, load_spans
-from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
+from .matte import _coverage, _frame_flags, _has_face, _shows_face, matte_asset, rush_frames
 
 DIR = "bokeh"
 # Check the shared plate between samples too. Bump when pixels change (range cache key).
@@ -132,6 +135,8 @@ HALO_EVERY = 5  # the halo score is measured on every 5th frame (full size)
 # FLICKER_EPS, rounding); no alpha-1 sample may differ from the base.
 HALO_MARGIN = 0.05
 HALO_P90_MARGIN = 0.10  # the 90th percentile of the per-pixel halo deviation, over the source's
+# bump when `bokeh_band_range` is measured in another way: a kept piece that failed it is blurred and measured again
+BAND_RULE = 4
 BAND_BAD_MAX = 1e-4  # share of soft-band pixel-frames allowed outside the local luma range (or clipped)
 FLICKER_EPS = 0.05 / 255
 
@@ -264,6 +269,28 @@ def _planes(
             proc.stop()  # the consumer stopped early (the piece needed fewer frames) or an error: kill quietly
 
 
+def _shown_planes(
+    base: Path,
+    b0: int,
+    frames: int,
+    fps: float,
+    lay: Layout,
+    size: tuple[int, int],
+    threads_: int = 1,
+    *,
+    tail_clone: int = TAIL_CLONE,
+    hold: Sequence[Sequence[int]] = (),
+):  # noqa: ANN202
+    """The planes of a piece's ``frames`` frames as the picture shows them: a held stretch (``rushes.holds``) repeats its
+    still, so no frame of another shot is read into the blur."""
+    if not hold:
+        return _planes(base, b0, b0 + frames, fps, lay, size, threads_, tail_clone=tail_clone)
+    order = holds.donors(frames, hold)
+    first, last = order[0], order[-1] + 1
+    planes = _planes(base, b0 + first, b0 + last, fps, lay, size, threads_, tail_clone=tail_clone)
+    return holds.shown(planes, [k - first for k in order])
+
+
 def _encoder(
     dst: Path, size: tuple[int, int], fps: float, colour, lay: Layout, out_pix: str, kind: str, threads_: int = 1
 ) -> Pipe:  # noqa: ANN001
@@ -380,7 +407,8 @@ def _grain_luma(  # noqa: ANN202
     """Add a stored-code luma delta, clamped to the declared full/limited range.
 
     ``clipped`` marks samples whose stored code the clamp changed (beyond the half code rounding absorbs) and that
-    left the range further than ``source`` (the frame before the composite) already did: footroom is not a clip."""
+    left the range further than ``source`` (the frame before the composite) already did: footroom is not a clip. Grain in
+    black reaches here all the time. Only visible changes count."""
     lo, hi = plane_bounds(lay, rng, 0)
     raw = y.astype(np.float32) + np.asarray(delta, np.float32)
     lo_ok, hi_ok = (lo, hi) if source is None else (np.minimum(lo, source), np.maximum(hi, source))
@@ -415,6 +443,25 @@ def _qa_luma_planes(
     return luma_proxy(out_y), luma_proxy(source_y), luma_proxy(background_y), qa_alpha, qa_clipped
 
 
+def _grain_on_proxy(
+    marked: np.ndarray,
+    work: tuple[int, int],
+    alpha: np.ndarray,
+    out: np.ndarray,
+    source: np.ndarray,
+    background: np.ndarray,
+    rng: str,
+    lay: Layout,
+) -> np.ndarray:
+    """Locate grain clamps on the small picture and check those pixels at full size."""
+    from ..picture.yuv import _resize  # noqa: PLC0415
+
+    lo, hi = plane_bounds(lay, rng, 0)
+    marked &= (alpha >= EDGE_LO) & (alpha < 1.0)
+    proxy = _resize(marked, work, area=True) > 0.0
+    return visible_grain(proxy, marked, alpha, out, source, background, float(lo), float(hi - lo))
+
+
 def _pool_limits(size: tuple[int, int], work: tuple[int, int], lay: Layout, workers: int | None = None) -> tuple[int, int]:
     """Worker and pending-frame caps whose conservative retained/working arrays fit the bokeh byte budget.
 
@@ -434,7 +481,9 @@ def _sample_plan(frames: int, ctx_info: dict) -> tuple[list[bool], set[int], set
     static = ctx_info["static"]
     # damaged source frames show no background: no plate, grain or flicker sample comes from one
     broken = {k for a, b in ctx_info.get("damaged") or () for k in range(a, b)}
-    good = [i for i in range(frames) if i not in broken] or list(range(frames))
+    # nor from the repeats of a held still: two equal pictures have no noise between them
+    order = holds.donors(frames, ctx_info.get("hold") or ())
+    good = [i for i in range(frames) if i not in broken and (i == 0 or order[i] != order[i - 1])] or list(range(frames))
     static = [bool(s) and i not in broken and i - 1 not in broken for i, s in enumerate(static)] if broken else static
     picks, gpicks = (
         {good[k] for k in np.linspace(0, len(good) - 1, min(len(good), count)).round().astype(int)}
@@ -460,6 +509,7 @@ def _bokeh_piece(
     static, picks, gpicks = _sample_plan(frames, ctx_info)
     rgb_of = lambda pl: yuv_to_rgb(*pl, colour.matrix, colour.src_range, lay)  # noqa: E731
     small_of = lambda pl: yuv_to_rgb_resized(*pl, colour.matrix, colour.src_range, lay, work)  # noqa: E731
+    hold = ctx_info.get("hold") or ()
 
     def y_of(y: np.ndarray) -> np.ndarray:
         scale = float(1 << (lay.bits - 8))
@@ -482,7 +532,7 @@ def _bokeh_piece(
         y = y_of(pl[0]) * 255.0 if grain_y else None
         return i, small, a_s, ~hole_mask(a_s, grow), y, a if p["grain"] and i in gpicks else None
 
-    base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+    base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
     source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
     for i, small, a_s, background, now_y, a in ordered_frame_pool(
         source, analyse, workers=workers, max_pending=pending, thread_name_prefix="rushes-bokeh-scan"
@@ -519,6 +569,9 @@ def _bokeh_piece(
     focus = None
     n = 0
     maps = read_depth(depth, threads_=depth_threads) if depth is not None else None
+    if maps is not None and hold:  # the depth covers the frames the picture shows
+        order = holds.donors(frames, hold)
+        maps = holds.shown(maps, [k - order[0] for k in order])
     static_blurred = layered_blur(plate, None, max_coc) if plate is not None and maps is None else None
     static_backgrounds = (
         composite_yuv_backgrounds(static_blurred, plate, size, colour.matrix, colour.src_range, lay)
@@ -586,6 +639,7 @@ def _bokeh_piece(
                     return_clipped=True,
                     return_alpha=True,
                 )
+                noisy = False
                 if sigma > 0.0:
                     rng = np.random.default_rng([s0 + i, 7])
                     g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a_used)
@@ -597,14 +651,14 @@ def _bokeh_piece(
                     Y[kept] = original_y[kept]
                     grain_clipped[kept] = False
                     planes = (Y, planes[1], planes[2])
-                    clipped |= grain_clipped
+                    noisy = _grain_on_proxy(grain_clipped, work, a, Y, pl[0], backgrounds[0][0], colour.src_range, lay)
                 qa_out, qa_src, qa_blur, a_s, qa_clipped = _qa_luma_planes(
                     planes[0], pl[0], backgrounds[0][0], a, clipped, work, colour.src_range, lay
                 )
-                bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
+                bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped | noisy)
                 return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
 
-            base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+            base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
             source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
             for i, planes, seen, counts, halo, blurred in ordered_frame_pool(
                 source,
@@ -627,7 +681,7 @@ def _bokeh_piece(
                 proc.stdin.write(join_planes(*planes))
                 n += 1
 
-        base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+        base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
         source = [] if pooled else enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
         for i, (pl, a) in source:
             a_s = resize(a, work)
@@ -672,7 +726,8 @@ def _bokeh_piece(
                 planes = rgb_to_yuv(out, colour.matrix, colour.src_range, lay)
                 rec709 = np.array([0.2126, 0.7152, 0.0722], np.float32)
                 qa_out = _resize(out @ rec709, work, area=True)
-                qa_blur = _resize(out_bg @ rec709, work, area=True)
+                bg_luma = out_bg @ rec709
+                qa_blur = _resize(bg_luma, work, area=True)
                 qa_src = _resize(rgb @ rec709, work, area=True)
                 qa_a = resize(a, work)  # the original matte: the correction must not define its own range
                 spliced = False
@@ -695,6 +750,7 @@ def _bokeh_piece(
                 )
                 spliced = True
                 preview = None
+            noisy = False
             if sigma > 0.0:
                 rng = np.random.default_rng([s0 + i, 7])
                 g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a_used)
@@ -708,7 +764,8 @@ def _bokeh_piece(
                     Y[keep] = original_y[keep]
                     grain_clipped[keep] = False
                 planes = (Y, planes[1], planes[2])
-                clipped_full |= grain_clipped
+                back_y = background_planes[0] if spliced else plane_bounds(lay, colour.src_range, 0)[0] + span * bg_luma
+                noisy = _grain_on_proxy(grain_clipped, work, a, Y, pl[0], back_y, colour.src_range, lay)
             if not spliced:
                 planes = splice(planes, pl, keep, lay)
                 qa_clipped = _resize(clipped_full.astype(np.float32), work, area=True) > 0.0
@@ -718,7 +775,7 @@ def _bokeh_piece(
                     planes[0], pl[0], background_planes[0], a, clipped_full, work, colour.src_range, lay
                 )
                 quantum = 1.0 / span
-            bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped)
+            bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped | noisy)
             band_bad += bad
             band_px += nb
             band_clipped += clipped
@@ -745,7 +802,7 @@ def _bokeh_piece(
     flicker = plate_flicker.value(), src_flicker.value()
     measure.shutdown()
     _close_piece(proc, tmp, dst, n, frames)
-    changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone)
+    changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone, hold)
     measured = (halos, halos_src, (band_bad, band_px, band_clipped), flicker)
     return _piece_record(plate is not None, sigma, *measured, changed, "cpu")
 
@@ -810,7 +867,7 @@ def _bokeh_piece_torch(
     size, colour, lay, out_pix, kind = fmt["size"], fmt["colour"], fmt["lay"], fmt["out_pix"], fmt["kind"]
     W, H = size
     work = (min(W, WORK_WIDTH), max(2, round(min(W, WORK_WIDTH) * H / W)))
-    s0, tail_clone = ctx_info["s0"], int(ctx_info.get("tail_clone", TAIL_CLONE))
+    s0, tail_clone, hold = ctx_info["s0"], int(ctx_info.get("tail_clone", TAIL_CLONE)), ctx_info.get("hold") or ()
     static, picks, gpicks = _sample_plan(frames, ctx_info)
     scale = float(1 << (lay.bits - 8))
     off, span = (0.0, float((1 << lay.bits) - 1)) if colour.src_range == "pc" else (16.0 * scale, 219.0 * scale)
@@ -819,7 +876,7 @@ def _bokeh_piece_torch(
     log_name = f"bokeh: {dst.stem}"
 
     def decoded():  # noqa: ANN202
-        planes = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+        planes = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
         return enumerate(zip(planes, read_alpha(alpha, raw=True, threads_=alpha_threads)))
 
     def looked(item):  # noqa: ANN001, ANN202
@@ -889,7 +946,7 @@ def _bokeh_piece_torch(
     if kind != "ffv1":  # `_subject_changed`: not checked, near-lossless by design
         changed = None
     elif not _holds(dst, sums, fps, lay, size, base_threads):
-        changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, None, 0.0, budget, tail_clone)
+        changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, None, 0.0, budget, tail_clone, hold)
     flicker = plate_flicker.value(), src_flicker.value()
     return _piece_record(
         gpu.plate is not None, sigma, halos, halos_src, (band[0], band[1], band[2]), flicker, changed, device_label(gpu.dev)
@@ -923,6 +980,7 @@ def _subject_changed(
     t0: float,
     threads_: int = 1,
     tail_clone: int = TAIL_CLONE,
+    hold: Sequence[Sequence[int]] = (),
 ) -> int | None:  # noqa: ANN001
     """Stored samples of alpha-1 pixels (outside the face-sharpen ellipse) that differ between the **written** file and
     the base: luma per pixel, chroma per block holding one. 0 means the subject is bit-exact; ``None`` for a ProRes
@@ -932,7 +990,7 @@ def _subject_changed(
         return None
     _, io, alpha_io, _, _ = _thread_plan(threads_, False, decode_bound=True)
     out = _planes(dst, 0, frames, fps, lay, size, io)
-    src = _planes(base, b0, b0 + frames, fps, lay, size, io, tail_clone=tail_clone)
+    src = _shown_planes(base, b0, frames, fps, lay, size, io, tail_clone=tail_clone, hold=hold)
 
     def count(item) -> int:  # noqa: ANN001
         i, (po, pb, a) = item
@@ -1209,6 +1267,7 @@ def bokeh(ctx: Ctx) -> None:
             **params,
             "fps": str(fps_rational(out_fps)),
             "base": _sha(job["base"]) if job["skin"] else [rhash, job["s0"], job["s1"]],
+            **({"hold": job["hold"]} if job["hold"] else {}),
             "alpha": _sha(job["alpha"]),
             "depth": [bound.manifest.id, _sha(job["depth"]) if job["depth"] is not None else None],
             **({"damaged": job["damaged"]} if job["damaged"] else {}),
@@ -1219,6 +1278,9 @@ def bokeh(ctx: Ctx) -> None:
         job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="bokeh")
         hit = cache.get(job["ckey"])
         meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
+        rule = int(meta.pop("band_rule", 1)) if meta else BAND_RULE
+        if meta and rule != BAND_RULE and float(meta.get("band_bad_share") or 0.0) > BAND_BAD_MAX:
+            meta = None  # it failed an older measure: make it again and ask the new one
         job["hit"] = hit if meta else None
         job["meta"] = meta
         return job["hit"] is not None
@@ -1244,6 +1306,7 @@ def bokeh(ctx: Ctx) -> None:
             static,
             tail_clone,
             job["damaged"],
+            job["hold"],
         )
         return req, job["dst"], piece_events(job)
 
@@ -1287,6 +1350,7 @@ def bokeh(ctx: Ctx) -> None:
                     "static": _frame_flags(track, s0, p.frames, out_fps, offset)[0],
                     "track": track,
                     "damaged": job["damaged"],
+                    "hold": job["hold"],
                     "s0": s0,
                     "threads": ctx.compute_threads(),
                     "tail_clone": tail_clone,
@@ -1303,7 +1367,8 @@ def bokeh(ctx: Ctx) -> None:
             scratch = ctx.w("scratch") / f"bokeh-{os.getpid()}-{key}.mkv"
             _link(dst, scratch)
             skip = ("frames", "src", "base", "depth", "backend")
-            cache.put(job["ckey"], scratch, meta={k_: rec[k_] for k_ in rec if k_ not in skip})
+            kept = {k_: rec[k_] for k_ in rec if k_ not in skip} | {"band_rule": BAND_RULE}
+            cache.put(job["ckey"], scratch, meta=kept)
         recs[key] = rec
         if remote is None and str(rec.get("frames_on") or "cpu") != "cpu":
             ctx.events.set_lane(f"cpu + gpu:{rec['frames_on']}")  # the stage record and the run's lane say what ran the frames
@@ -1334,7 +1399,8 @@ def bokeh(ctx: Ctx) -> None:
             reason = global_reason
             if reason is None:
                 reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone) if p.frames > 0 else "empty piece"
-            if reason is None and _has_face(track, p.src0, p.src1) is False:
+            face = _shows_face(track, p, 0, p.frames, out_fps, offset) if role == "main" else _has_face(track, p.src0, p.src1)
+            if reason is None and face is False:
                 reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
             shown = [[max(p.f0, a), min(p.f1, z)] for a, z in visible_ranges if max(p.f0, a) < min(p.f1, z)]
             if reason is None and role == "cam" and not shown:
@@ -1382,10 +1448,13 @@ def bokeh(ctx: Ctx) -> None:
                 bound = ctx.engines.select("depth")
                 rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
             assert alpha is not None
-            dres = bound.run(DepthReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, tail_clone=tail_clone), ctx)
-            if int(dres.frames) != p.frames:
+            hold = [list(run) for run in p.hold] if role == "main" else []  # the render holds only the main picture
+            order = holds.donors(p.frames, hold)
+            d0, d1 = s0 + order[0], s0 + order[-1] + 1
+            dres = bound.run(DepthReq(rush=rush_path, f0=d0, f1=d1, fps=out_fps, tail_clone=tail_clone), ctx)
+            if int(dres.frames) != d1 - d0:
                 raise StageFailed(
-                    f"bokeh: depth of piece {key} has {dres.frames} frames; the piece has {p.frames}",
+                    f"bokeh: depth of piece {key} has {dres.frames} frames; the piece shows {d1 - d0}",
                     detail="A processed clip no longer matches the length of the original.",
                     reportable=True,
                 )
@@ -1393,6 +1462,7 @@ def bokeh(ctx: Ctx) -> None:
             base, b0 = (skin_file, 0) if skin_file is not None else (rush_path, s0)
             job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "shown": shown, "alpha": alpha, "depth": depth}
             job |= {"base": base, "b0": b0, "skin": skin_file is not None, "damaged": piece_offsets(damaged, s0, p.frames)}
+            job["hold"] = hold
             if remote is None:
                 look_up(job)
                 finish(job)

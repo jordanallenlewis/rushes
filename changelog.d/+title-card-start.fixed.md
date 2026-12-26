@@ -1,0 +1,1 @@
+At the start or end of a spoken part, a still title card can now be caught even between two samples of the speaker. The cut-out, depth and blur use the picture held over it, and the final check names the source frame of that picture.

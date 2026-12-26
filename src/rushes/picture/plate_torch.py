@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 from scipy.fft import next_fast_len
 
-from .bokeh import EDGE_LO, GAMMA, RANGE_TOL, disc_kernel
+from .bokeh import EDGE_LO, GAMMA, RANGE_TOL, clamp_unseen, disc_kernel
 from .halo import BAND_PX_AT_1080P, MIN_STEP
 from .plate import GHOST_DIFF, GHOST_SHARE, GHOST_SIZE, HOLE_ALPHA, LIGHT_SPREAD
 
@@ -234,8 +234,8 @@ def layered_blur(plate: Any, max_coc_px: float) -> Any:
     return out[:, 2 * p : 2 * p + h, 2 * p : 2 * p + w].clamp(0.0, 1.0) ** (1.0 / GAMMA)
 
 
-def band_range_luma(out: Any, alpha: Any, blurred: Any, frame: Any, quantum: float, clipped: Any) -> Any:
-    """``(bad, total, clipped)`` as a tensor of three counts."""
+def band_range_luma(out: Any, alpha: Any, blurred: Any, frame: Any, quantum: float, clipped: Any, grain: Any = None) -> Any:
+    """``(bad, total, clipped)`` as a tensor of three counts. ``grain``: where only the added noise left the range."""
     import torch  # noqa: PLC0415
 
     band = (alpha >= EDGE_LO) & (alpha < 1.0)
@@ -245,6 +245,8 @@ def band_range_luma(out: Any, alpha: Any, blurred: Any, frame: Any, quantum: flo
     hi = torch.maximum(_highest(torch.where(sub, frame, -math.inf), r), _highest(blurred, r))
     tolerance = RANGE_TOL + quantum
     hit = band & clipped
+    if grain is not None:
+        hit |= band & grain & ~clamp_unseen(out, alpha * frame + (1.0 - alpha) * blurred)
     fail = band & ((out < lo - tolerance) | (out > hi + tolerance))
     return torch.stack([(fail | hit).sum(), band.sum(), hit.sum()])
 

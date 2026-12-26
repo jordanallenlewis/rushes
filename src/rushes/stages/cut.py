@@ -16,6 +16,7 @@ Invariants:
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
+- Hold short cards at either end of spoken pieces. Test: tests/test_held_frames.py::test_a_short_card_between_samples_is_held_and_checked
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
@@ -1706,9 +1707,11 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
         scenes = [float(x["t"]) for x in main.get("scenes") or []]
         faces, activity = list(main.get("faces") or []), list(main.get("activity") or [])
         damaged = damage.frame_ranges(main, out_fps)
+        ingest = ctx.w("ingest.json")
+        source = jload(ingest).get("main") if ingest.exists() else None
     except Exception:  # noqa: BLE001 - holds are a safeguard, never a reason to stop the cut
         return []
-    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset)
+    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset, Path(source) if source else None)
     for h in held:
         q = pieces[h["piece"]]
         where = ", ".join(f"{a:.2f}-{b:.2f}s" for a, b in h["spans"])

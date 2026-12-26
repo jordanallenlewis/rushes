@@ -72,6 +72,7 @@ Invariants:
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Measure family effects against the voice alone. Test: tests/test_sfx_family.py::test_a_family_needs_the_voice_alone_even_without_a_music_dip
 - Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
+- Report the source of the held picture for a matte fault. Test: tests/test_held_frames.py::test_the_check_looks_at_the_held_picture_and_still_finds_a_hole_there
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
 
@@ -2748,13 +2749,21 @@ def scene_cut_in_piece_gate(r: QARun) -> None:
     damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
     main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
     scenes = [float(x["t"]) for x in main.get("scenes") or []]
-    if not scenes and not main.get("damaged"):
+    if not scenes and not main.get("damaged") and not any(f.get("box") for f in main.get("faces") or []):
         return
     fps = float(r.edl.get("out_fps") or r.edl.get("fps") or r.fps)
     pieces = [p for p in r.edl.get("pieces") or [] if p.get("rush", "main") == "main"]
-    offset = video_offset_s(r.art("work/ingest.json", "ingest", {}) or {}, "main")
+    ingest = r.art("work/ingest.json", "ingest", {}) or {}
+    offset = video_offset_s(ingest, "main")
     bad = holdslib.unheld_crossings(
-        pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [], damage.frame_ranges(main, fps), offset
+        pieces,
+        fps,
+        scenes,
+        main.get("faces") or [],
+        main.get("activity") or [],
+        damage.frame_ranges(main, fps),
+        offset,
+        Path(ingest["main"]) if ingest.get("main") else None,
     )
     r.info["scene_cut_in_piece"] = bad[:20]
     r.gates["scene_cut_in_piece"] = not bad
@@ -3429,6 +3438,7 @@ def _alpha_health_rows(  # noqa: ANN001
     samples: list[np.ndarray] | None = None,
     visible=None,
     source_start: int | None = None,
+    donors: list[int] | None = None,
     workers: int = 6,
     clear: Collection[int] = (),
 ) -> list[dict]:
@@ -3441,14 +3451,15 @@ def _alpha_health_rows(  # noqa: ANN001
     wanted = _sample_indices(total)
 
     def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None, neighbours: tuple) -> dict:
+        donor = donors[i] if donors is not None else i
         if source_start is not None and i in clear and i not in wanted:
-            cleared = {"file": name, "frame": i, "source_frame": source_start + i, "between": True}
+            cleared = {"file": name, "frame": i, "source_frame": source_start + donor, "between": True}
             return {**cleared, "dip_fraction": 0.0, "dip_pixels": 0, "largest_dip_component": 0}
         if alpha.dtype == np.uint16:  # a stored matte as read: the conversion belongs to the workers, not the reader
             alpha = alpha.astype(np.float32) / np.float32(65535)
         row: dict = {"file": name, "frame": i}
         if source_start is not None:
-            row["source_frame"] = source_start + i
+            row["source_frame"] = source_start + donor
             row["between"] = i not in wanted
         mask = visible(i, alpha.shape) if visible else None
         if source_start is not None and i not in wanted and dip_bound(alpha, mask) <= DIP_FRACTION_LIMIT:
@@ -3645,18 +3656,34 @@ def interior_alpha_family(r: QARun) -> None:
     stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
     readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
     clear = _screened(r.ctx, stored, visible.crops)
+    edl = (r.art("work/edl.json", "edl", {}) or {}) if (matte.get("role") or "main") == "main" else {}
 
     def check(item: tuple[str, dict]) -> list[dict]:
         key, rec = item
         path = r.ctx.w("matte") / f"{key}.mkv"
         picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
+        pieces, k = edl.get("pieces") or [], int(rec.get("piece", -1))
+        piece = pieces[k] if 0 <= k < len(pieces) else {}
+        source_start = (rec.get("src") or [0])[0]
+        donors = None
+        if hold := piece.get("hold"):
+            start = int(piece["f0"])
+            rel = int((rec.get("out") or [start])[0]) - start
+            order = holdslib.donors(int(piece["f1"]) - start, hold)
+            donors = order[rel : rel + int(rec["frames"])]
+            source_start -= rel
+            picture_path = piece_file(r.ctx, "main", f"{k:04d}")
+        pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
+        if pictures is not None and donors is not None:
+            pictures = holdslib.shown(pictures, donors)
         return _alpha_health_rows(
             path.name,
             read_alpha(path, raw=True, threads_=workers),
             int(rec.get("frames") or 0),
-            _alpha_health_pictures(picture_path) if picture_path.exists() else None,
+            pictures,
+            donors=donors,
             visible=functools.partial(visible, rec),
-            source_start=(rec.get("src") or [0])[0],
+            source_start=source_start,
             workers=workers,
             clear=clear.get(key, ()),
         )
@@ -5256,7 +5283,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics"),
-    version=16,
+    version=17,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
