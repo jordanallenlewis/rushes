@@ -21,7 +21,7 @@ Invariants:
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
 - A value equal to the current one is listed under ``unchanged``, not as a row.
-- A transition exception stays with its rule across punctuation. An unclear exception leaves the whole rule unset.
+- Transition exceptions and dislikes keep their lists across "and". An unclear exception leaves the whole rule unset.
 - A match right after a negation ("don't", "never", "avoid", "I hate") that the pattern does not hold itself is no match: such a
   phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
 - Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
@@ -50,8 +50,9 @@ MODEL_TOKENS = 800
 MODEL_SECONDS = 60.0  # for the whole question, every tier included
 ABOUT_CHARS = 160
 _WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
-_SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+")
+_SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:but|plus|also)\s+")
 _EXCEPT = re.compile(r"(?:\s*[,;:—–-]\s*|\s+)except(?: for)?\s+")
+_NEW_WISH = re.compile(r"(?:(?:(?:i|we) )?(?:want|prefer|like|love|would like)|(?:please )?(?:use|add|keep|make|give me))\b")
 _ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
 _NEGATION = re.compile(r"\b(?:no|not|don'?t|didn'?t|doesn'?t|shouldn'?t|wouldn'?t|never|without|zero)\b")
 # These are about the very next words: "I hate dissolves: hard cuts only" still asks for hard cuts.
@@ -59,10 +60,11 @@ _NEXT = (
     r"\s*[:-]?(?:\s+(?:the|any|all|these|those|this|that|my|a|an|of|using|having|adding|really|very|so|such|too|overly))*"
     r"\s+[\"'“]?$"
 )
+_AVOID = r"\b(?:avoid(?:s|ing)?|skip|stop|get rid of|no more|too(?: many| much)?|instead of|rather than)\b"
 _DISLIKE = re.compile(
     r"\b(?:hat(?:e|es|ed|ing)|dislik(?:e|es|ed)|detest|loathe|(?:can'?t|cannot) (?:stand|bear))\b\s*:?"
     r"(?:(?!\b(?:so use|instead use|i want|i prefer|i like|please use)\b)[^:])*$"
-    r"|\b(?:avoid(?:s|ing)?|skip|stop|get rid of|no more|too(?: many| much)?|instead of|rather than)" + _NEXT
+    r"|" + _AVOID + _NEXT
 )
 _FEWER = re.compile(r"\b(?:fewer|less)" + _NEXT)
 _BACKGROUND = re.compile(r"\b(?:background|under)\b")  # "less background music" is a wish of its own
@@ -98,6 +100,28 @@ def phrasebook() -> tuple[dict, ...]:
     return tuple(out)
 
 
+def _wishes(clause: str) -> Iterable[str]:
+    """Keep a list with the words that govern it until a new request starts."""
+    first, *rest = clause.split(" and ")
+    for item in rest:
+        if " except " in first:
+            hits = _entries(item)
+            together = not hits or any(e["key"].startswith("transitions.") for e in hits)
+        else:
+            together = not _NEW_WISH.match(item) and _unwanted(first)
+        if together:
+            first += " and " + item
+        else:
+            yield first
+            first = item
+    yield first
+
+
+def _unwanted(phrase: str) -> bool:
+    lead = phrase.partition(" and ")[0]
+    return bool((_DISLIKE.search(lead) or re.search(_AVOID, lead) or _NEGATION.search(lead)) and not _entries(lead))
+
+
 def phrases(text: str) -> list[str]:
     """The notes split into phrases, lower-cased, in order, without headings, empty ones or repeats. A line end ends a
     phrase, except where a long line was only wrapped."""
@@ -112,7 +136,9 @@ def phrases(text: str) -> list[str]:
         else:
             lines.append(line)
         wrapped = len(line) >= _WRAPPED and line[-1] not in ".;,!?:"
-    parts = (p.strip(" -*\t\"'()") for ln in lines for p in _SPLIT.split(_EXCEPT.sub(" except ", normal(ln))))
+    normalized = (re.sub(r",\s*and ", " and ", _EXCEPT.sub(" except ", normal(ln))) for ln in lines)
+    clauses = (p.strip(" -*\t\"'()") for ln in normalized for p in _SPLIT.split(ln))
+    parts = (wish for clause in clauses for wish in _wishes(clause))
     return list(dict.fromkeys(p for p in parts if p))
 
 
@@ -169,15 +195,30 @@ def value(entry: dict, current: Any) -> Any:
 def map_phrase(phrase: str) -> list[dict]:
     """Every phrasebook entry that matches ``phrase``, at most one per key (the first in the file). A match right after
     a negation ("not big captions") is no match: only a pattern that holds the negation itself counts."""
-    phrase = phrase.removesuffix(" please")
     if " except " in phrase:
         rule, exception = phrase.split(" except ", 1)
         if " except " in exception:
             return []
-        general, specific = map_phrase(rule), map_phrase(exception)
-        if not general or len(specific) != 1 or not all(e["key"].startswith("transitions.") for e in general + specific):
+        general = _entries(rule)
+        if not general or not all(e["key"].startswith("transitions.") for e in general):
             return []
-        return list({e["key"]: e for e in general + specific}.values())
+        overrides = {}
+        for item in exception.split(" and "):
+            specific = _entries(item)
+            if len(specific) != 1:
+                return []
+            key = specific[0]["key"]
+            if not key.startswith("transitions.") or key == "transitions.cut" or key in overrides:
+                return []
+            overrides[key] = specific[0]
+        return list(({e["key"]: e for e in general} | overrides).values())
+    if " and " in phrase and _unwanted(phrase):
+        return []
+    return _entries(phrase)
+
+
+def _entries(phrase: str) -> list[dict]:
+    phrase = phrase.removesuffix(" please")
     negs = [n.span() for n in _NEGATION.finditer(phrase)]
     seen: dict[str, dict] = {}
     for e in phrasebook():
@@ -195,7 +236,7 @@ def map_phrase(phrase: str) -> list[dict]:
 
 def no_setting(phrase: str) -> bool:
     """The phrasebook knows this wish and knows that no setting does it, so no model is asked to guess one."""
-    if _DISLIKE.search(phrase) or " except " in phrase:
+    if " except " in phrase or _unwanted(phrase):
         return True
     return any(e["op"] == "none" and e["re"].search(phrase) for e in phrasebook())
 

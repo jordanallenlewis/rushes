@@ -16,7 +16,7 @@ A screen recording stays whole and still. ``screen_plan`` goes closer only when 
 to read, or when the person asks (``screen.reframe = "follow"``, a framing in edits.json), and says why.
 
 Invariants:
-- Check enough frames for the requested blend. Test: tests/test_storyboard_follow.py::test_an_approved_dissolve_checks_the_frames_it_blends
+- Check each requested blend over its own length. Test: tests/test_blend_whole_person.py::test_only_motion_inside_each_dissolve_counts
 - A screen with readable text gets no move at all, on any kind of screen. Test: tests/test_still_screen.py::test_a_readable_screen_stays_whole_and_still
 - Small text gets one held close-up, large enough to be worth it. Test: tests/test_still_screen.py::test_small_text_gets_a_close_up_that_stays
 - Classify and frame screen pieces in one pass. Test: tests/test_scan_one_pass.py::test_auto_classification_and_framing_share_a_pass
@@ -296,7 +296,7 @@ def _screen_frames(
 
 
 POSE_W = 160  # the frames either side of a join are compared this wide, in gray (#695)
-BLEND_SIDE = M.MORPH_FRAMES // 2  # so many frames on each side of a cut are mixed by the longest dissolve the plan makes
+BLEND_SIDE = M.MORPH_FRAMES // 2  # the longest automatic blend
 
 
 def _join_times(ing: dict, a: dict, b: dict, fps: float, side: int) -> tuple[list[float], list[float]]:
@@ -311,19 +311,30 @@ def _join_times(ing: dict, a: dict, b: dict, fps: float, side: int) -> tuple[lis
 
 
 def _shown(frames: list[Image.Image | None]) -> list[Image.Image]:
-    """The frames that could be read; none where the one next to the cut could not."""
-    return [x for x in frames if x is not None] if frames and frames[0] is not None else []
+    """Only a complete set of frames can rule out movement during the blend."""
+    shown = [x for x in frames if x is not None]
+    return shown if len(shown) == len(frames) else []
 
 
 def join_pairs(
-    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], joins: list[int], side: int, d: Path | None = None
+    ing: dict,
+    pieces: list[dict],
+    fps: float,
+    src: tuple[int, int],
+    joins: list[int],
+    side: int | dict[int, int],
+    d: Path | None = None,
 ) -> Iterator[tuple[int, list[Image.Image], list[Image.Image]]]:
     """``(k, frames before, frames after)`` per join of ``joins``: up to ``side`` frames of the main rush on each side of the
-    cut into piece ``k``, nearest the cut first, as the render reads them. All from one decode of the rush."""
+    cut into piece ``k``, nearest the cut first, as the render reads them. A map gives the length per requested join.
+    All from one decode of the rush."""
     path = Path(str(ing.get("main") or ""))
     if not path.is_file() or not joins:
         return
-    times = [_join_times(ing, pieces[k - 1], pieces[k], fps, side) for k in joins]
+    times = [
+        _join_times(ing, pieces[k - 1], pieces[k], fps, side.get(k, BLEND_SIDE) if isinstance(side, dict) else side)
+        for k in joins
+    ]
     frames = iter(_screen_frames(path, [t for both in times for part in both for t in part], src, d, proxy=True))
     for k, both in zip(joins, times):
         before, after = ([next(frames) for _ in part] for part in both)
@@ -356,7 +367,7 @@ def join_motion(
     screens: set[int],
     d: Path | None = None,
     hands: dict[int, float] | None = None,
-    side: int = BLEND_SIDE,
+    side: int | dict[int, int] = BLEND_SIDE,
     faces: list[dict] | None = None,
 ) -> dict[int, float]:
     """``{piece k: change at the cut into k}`` (``rushes.picture.moves.pose_distance``, ``screen_distance`` between two
@@ -1216,12 +1227,11 @@ def moves(ctx: Ctx) -> None:
         cfg["region_events"] = region_events(ing, edl["pieces"], set(screen_pieces) | faced, src)  # no face, no screen
     if faces is not None or screen_pieces:  # what moves at each cut picks cut, dissolve or punch-in (#695)
         cfg["join_hands"] = {}
-        side = max(BLEND_SIDE, int(cfg.get("asked_frames") or 0) // 2)
-        for entry in (cfg["house_cut"], cfg["house_chapter"]):
-            if entry and entry[0] == "dissolve":
-                side = max(side, round(entry[1] * fps / 2))
+        pieces = edl["pieces"]
+        joins = M._house_joins(pieces, cfg, fps, J.chapter_cuts(pieces, edl.get("chapters") or []))
+        sides = {k: M._dissolve_side(pieces, k, h["frames"]) for k, h in joins.items() if h["style"] == "dissolve"}
         cfg["join_motion"] = join_motion(
-            ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"), cfg["join_hands"], side, faces
+            ing, pieces, fps, src, set(screen_pieces), ctx.w("moves_frames"), cfg["join_hands"], sides or BLEND_SIDE, faces
         )
     sal = _read(ctx, "salience")
     pro = (

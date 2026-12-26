@@ -57,6 +57,7 @@ Invariants:
   Test: tests/test_transition_joins.py::test_a_lone_storyboard_dissolve_can_use_both_shots
 - A dissolve between two views of the speaker needs the whole person in the same place in every frame it mixes; without
   that measure there is none. Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
+- The same check applies with moves off. Test: tests/test_blend_whole_person.py::test_turning_moves_off_still_checks_the_speakers_hands
 - An approved dissolve to another picture or a screen is not judged by hands and body. Test: tests/test_blend_whole_person.py::test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check
 - A short still before a push holds the previous framing across a visible face cut below moves.min_cut_step.
   Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
@@ -384,9 +385,7 @@ def plan(
 
     # Older callers supplied only face tracks. The stage always supplies an explicit set, even when empty.
     screens = set(cfg["screen_pieces"]) if "screen_pieces" in cfg else None
-    motion = {int(k): v for k, v in (cfg.get("join_motion") or {}).items() if v is not None}  # #695, by piece index
-    hands = {int(k): float(v) for k, v in (cfg.get("join_hands") or {}).items() if v is not None}  # #1000, likewise
-    info = []
+    info = _join_measures(cfg, len(pieces))
     for k, p in enumerate(pieces):
         a, b = float(p["src0"]), float(p["src1"])
         box, frontal = _face(faces, a, b)
@@ -405,9 +404,8 @@ def plan(
                     break
         o0, o1 = float(p["out0"]), float(p["out1"])
         chapter = k > 0 and any(o0 - 1e-6 <= t < o1 for t in chap_t)
-        info.append({"k": k, "box": box, "frontal": frontal, "kind": kind, "after": after, "chapter": chapter, "words": pw,
-                     "a": a, "b": b, "o0": o0, "o1": o1, "edge0": edge0, "edge1": edge1, "body": motion.get(k), "hands": hands.get(k),
-                     "blind": "join_motion" in cfg and motion.get(k) is None})  # fmt: skip
+        info[k].update({"k": k, "box": box, "frontal": frontal, "kind": kind, "after": after, "chapter": chapter, "words": pw,
+                        "a": a, "b": b, "o0": o0, "o1": o1, "edge0": edge0, "edge1": edge1})  # fmt: skip
 
     # what is said (salience) and how (prosody): every scored sentence is a moment; the salient ones drive the moves
     moments = _moments(S_of, sal, pro)
@@ -1486,6 +1484,19 @@ def screen_distance(a, b) -> float | None:  # noqa: ANN001 - two (h, w) gray uin
     return busiest if busiest > POSE_MATCH else whole
 
 
+def _join_measures(cfg: dict, count: int) -> list[dict]:
+    motion = {int(k): v for k, v in (cfg.get("join_motion") or {}).items() if v is not None}
+    hands = {int(k): float(v) for k, v in (cfg.get("join_hands") or {}).items() if v is not None}
+    return [
+        {
+            "body": motion.get(k),
+            "hands": hands.get(k),
+            "blind": ("join_motion" in cfg and k not in motion) or ("join_hands" in cfg and k not in hands),
+        }
+        for k in range(count)
+    ]
+
+
 def _body(info: list[dict], k: int) -> float | None:
     """The measured pose distance at the cut into piece ``k`` (``pose_distance``), None when unmeasured."""
     v = info[k].get("body")
@@ -1821,6 +1832,10 @@ def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int], 
     return out
 
 
+def _dissolve_side(pieces: list[dict], k: int, frames: int) -> int:
+    return min(frames // 2, *(int(x["f1"]) - int(x["f0"]) - 1 for x in pieces[k - 1 : k + 1]))
+
+
 def _no_dissolve(  # noqa: PLR0913
     pieces: list[dict], k: int, frames: int, clean: Set[int], opaque: list, close_cuts: Set[int], unread: Set[int] = frozenset()
 ) -> tuple[int, str]:
@@ -1828,13 +1843,13 @@ def _no_dissolve(  # noqa: PLR0913
     if apart(pieces, k):
         return 0, BEHIND_INTRO
     f = int(pieces[k]["f0"])
-    side = min(frames // 2, *(int(x["f1"]) - int(x["f0"]) - 1 for x in pieces[k - 1 : k + 1]))
+    side = _dissolve_side(pieces, k, frames)
     why = (
         "the picture cuts to or from a closer view there, so it stays a cut"
         if f in close_cuts
-        else "the speaker could not be compared on its two sides, and a dissolve might show two of them; it stays a cut"
+        else "the speaker could not be compared across the cut, so a dissolve might show two of them"
         if f in clean & unread
-        else "the speaker or a hand is in another place after it, so a dissolve would show two of them; it stays a cut"
+        else "the speaker or a hand moved, so a dissolve would show two of them"
         if f in clean
         else "another picture is shown there"
         if hidden_cut(opaque, f)
@@ -1903,23 +1918,23 @@ def _plain_joins(out, pieces, faces, cfg, fps, chapters) -> None:  # noqa: ANN00
     house = _house_joins(pieces, cfg, fps, chapter_cuts(pieces, chapters), plain=True)
     if not house:
         return
-    clean = set()
-    motion = {int(k): v for k, v in (cfg.get("join_motion") or {}).items() if v is not None}
+    clean, unread = set(), set()
+    info = _join_measures(cfg, len(pieces))
     for k in house:
+        if not faces or not person_on_both_sides(pieces, faces, k, cfg.get("screen_pieces", ())):
+            continue
         a, b = pieces[k - 1], pieces[k]
-        ends = None, None
-        if faces and a.get("rush", "main") == b.get("rush", "main") == "main":
-            t0, t1 = float(b["src0"]), float(a["src1"])
-            ends = (
-                _face(faces, max(float(a["src0"]), t1 - EDGE_S), t1)[0],
-                _face(faces, t0, min(float(b["src1"]), t0 + EDGE_S))[0],
-            )
-        if (ends[0] and ends[1] and not _boxes_match(*ends)) or (all(ends) and motion.get(k, 0.0) > POSE_MATCH):
+        t0, t1 = float(b["src0"]), float(a["src1"])
+        left = _face(faces, max(float(a["src0"]), t1 - EDGE_S), t1)[0] or _face(faces, float(a["src0"]), t1)[0]
+        right = _face(faces, t0, min(float(b["src1"]), t0 + EDGE_S))[0] or _face(faces, t0, float(b["src1"]))[0]
+        if info[k]["blind"]:
+            unread.add(int(b["f0"]))
+        if (left and right and not _boxes_match(left, right)) or _moved(info, k):
             clean.add(int(b["f0"]))
     vetoes = [float(v["t"]) for v in cfg.get("vetoes") or [] if v.get("hide") and v["kind"] == "dissolve"]
     vetoed = lambda _kind, src: any(abs(t - src) < VETO_TOL for t in vetoes)  # noqa: E731
     opaque = opaque_ranges(cfg.get("covered") or [])
-    out.dissolves, refused = _house_dissolves(out, pieces, house, [], clean, opaque, vetoed, fps)
+    out.dissolves, refused = _house_dissolves(out, pieces, house, [], clean, opaque, vetoed, fps, unread=unread)
     drawn = {int(d["f"]) for d in out.dissolves}
     old = {int(c["f"]): c["exempt"] for c in out.cuts}
     out.cuts = []

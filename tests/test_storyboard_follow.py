@@ -256,7 +256,8 @@ def test_an_approved_dissolve_checks_the_frames_it_blends(tmp_path, monkeypatch)
     sides = []
 
     def measured(ing, pieces, fps, src, screens, d, hands, side, faces):
-        sides.append(side)
+        sides.append(side[2])
+        hands.update(dict.fromkeys(range(1, len(pieces)), 0.0))
         return dict.fromkeys(range(1, len(pieces)), 0.0)
 
     monkeypatch.setattr(moves, "join_motion", measured)
@@ -269,7 +270,7 @@ def test_an_approved_dissolve_checks_the_frames_it_blends(tmp_path, monkeypatch)
     )
     assert rows[0]["state"] == "followed"
     assert [d["frames"] for d in doc["dissolves"] if d.get("approved")] == [24]
-    assert sides[0] >= 12
+    assert sides == [12]
 
 
 def test_a_dissolve_needs_a_cut_between_the_parts(tmp_path):

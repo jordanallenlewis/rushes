@@ -57,6 +57,32 @@ def test_a_wish_after_a_dislike_still_counts() -> None:
     assert sn.map_phrase("fewer zooms")[0]["key"] == "moves.max_per_min"
 
 
+@pytest.mark.parametrize(
+    "wish",
+    [
+        "I hate zooms and hard cuts",
+        "I dislike zooms, and hard cuts",
+        "Avoid zooms and hard cuts",
+        "I don't want zooms and hard cuts and big captions",
+        "I can't stand zooms and loud music",
+    ],
+)
+def test_a_list_of_dislikes_stays_unset(wish):
+    guess = _Model({"rows": []})
+    d = sn.propose(P.load("talking-head"), wish, guess)
+    assert not d["rows"] and not d["unchanged"] and not guess.calls
+    assert len(d["unmapped"]) == 1 and "No settings changed" in sn.text_report(d)
+
+
+@pytest.mark.parametrize(
+    "next_wish",
+    ["but use hard cuts", "and I want hard cuts", "and please use hard cuts", "and want hard cuts", "and I love hard cuts"],
+)
+def test_a_new_request_after_a_dislike_still_counts(next_wish):
+    d = sn.propose(P.load("talking-head"), f"I hate zooms {next_wish}.")
+    assert [r["key"] for r in d["rows"]] == ["transitions.cut"]
+
+
 def _mine(tmp_path, body: str = MINE):
     d = tmp_path / "profiles"
     d.mkdir(exist_ok=True)
@@ -336,7 +362,7 @@ def test_no_fades_stays_at_the_named_join(look, where, key):
     assert {r["key"]: r["proposed"] for r in d["rows"]} == {f"transitions.{key}": {"style": "none"}}
 
 
-@pytest.mark.parametrize("separator", [" ", ", ", ",", " — ", "; ", ": "])
+@pytest.mark.parametrize("separator", [" ", ", ", ",", " — ", "; ", ": ", " please, "])
 def test_a_punctuated_exception_stays_with_its_rule(separator):
     text = f"Hard cuts everywhere{separator}except a quick whip into B-roll."
     d = sn.propose(P.load("talking-head"), text)
@@ -348,6 +374,65 @@ def test_a_punctuated_exception_stays_with_its_rule(separator):
         "transitions.bumper": "none",
     }
     assert not d["conflicts"]
+
+
+@pytest.mark.parametrize("wish", ["soft cuts only", "soft cuts everywhere", "blended edits for me"])
+def test_a_soft_cut_without_a_named_join_still_applies_to_ordinary_cuts(wish):
+    assert [e["key"] for e in sn.map_phrase(wish)] == ["transitions.cut"]
+
+
+@pytest.mark.parametrize(
+    "where, key",
+    [
+        ("into B-roll", "broll_in"),
+        ("out of my clips", "broll_out"),
+        ("between chapters", "chapter"),
+        ("at the bumpers", "bumper"),
+    ],
+)
+@pytest.mark.parametrize("rule", ["", "Hard cuts everywhere, except "])
+def test_a_soft_cut_stays_at_the_named_join(where, key, rule):
+    d = sn.propose(P.load("talking-head"), f"{rule}a soft cut {where}.")
+    got = {r["key"]: r["proposed"]["style"] for r in d["rows"]}
+    expected = {f"transitions.{k}": "none" for k in ("cut", "broll_in", "broll_out", "layout", "bumper")} if rule else {}
+    assert got == expected | {f"transitions.{key}": "dissolve"}
+    assert not d["conflicts"]
+
+
+@pytest.mark.parametrize("sep", [" and ", ", and "])
+def test_two_exceptions_override_their_own_joins(sep):
+    text = f"Hard cuts everywhere, except a whip into B-roll{sep}a whip out of B-roll."
+    d = sn.propose(P.load("talking-head"), text)
+    assert {r["key"]: r["proposed"]["style"] for r in d["rows"]} == {
+        "transitions.cut": "none",
+        "transitions.broll_in": "whip",
+        "transitions.broll_out": "whip",
+        "transitions.layout": "none",
+        "transitions.bumper": "none",
+    }
+    assert not d["conflicts"]
+
+
+def test_an_independent_wish_after_an_exception_still_counts():
+    d = sn.propose(P.load("talking-head"), "Hard cuts everywhere except a whip into B-roll and no music.")
+    got = {r["key"]: r["proposed"] for r in d["rows"]}
+    assert got["sound.music"] == "none" and got["transitions.broll_in"]["style"] == "whip"
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        "soft cuts during the story",
+        "a whip into B-roll and something else",
+        "a whip into B-roll and a soft cut into B-roll",
+        "soft cuts",
+    ],
+)
+def test_an_unclear_list_of_exceptions_leaves_the_whole_wish_unset(exception):
+    guess = _Model({"rows": []})
+    d = sn.propose(P.load("talking-head"), f"Hard cuts everywhere except {exception}.", guess)
+    assert not d["rows"] and not guess.calls and len(d["unmapped"]) == 1
+    assert "No settings changed" in sn.text_report(d)
 
 
 @pytest.mark.parametrize(

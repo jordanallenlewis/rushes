@@ -253,8 +253,9 @@ piece and its neighbours leave room, the cover records `pose`, and the flow coun
 it stays a straight cut.
 
 **The hands across the cut** (#1000). A hand in a wider shot is far less than 3 % of the picture, it can be as bright as
-the shirt behind it, and it can move while the dissolve runs. So the stage also takes every frame a dissolve there can mix
-(4 on each side), in colour, and looks for the hand-sized square (96 px of 1920) that differs most
+the shirt behind it, and it can move while the dissolve runs. Rushes checks the frames each cut can blend, even with
+camera moves off. An automatic blend needs up to four frames on each side. A requested dissolve uses its own length,
+limited by the two shots. Rushes checks in colour for the hand-sized square (96 px of 1920) that differs most
 (`hand_distance`, recorded as `cuts[].hands`). Lips that move are no hand, so a change that lies in the mouth is left out; one that reaches out of it is a hand. A few fingers right in front of the lips can be missed. A change of light over the whole picture is left out too. From 0.4
 (`HAND_MATCH`, a hand about 30 px away) no dissolve is made. A join whose frames cannot be read gets none either.
 Only two views of the speaker are judged this way: both parts show a face for most of their time, or both do right at the cut. A blend you approved on the

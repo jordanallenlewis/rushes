@@ -154,6 +154,39 @@ def test_a_cut_nobody_could_look_at_is_not_blended():
     assert "could not be compared" in {c["f"]: c for c in p.cuts}[pieces[1]["f0"]]["exempt"]
 
 
+@needs_ffmpeg
+@pytest.mark.parametrize("chapter, starts", [(0.6, False), (0.8, False), (0.8, True)])
+def test_only_motion_inside_each_dissolve_counts(tmp_path, chapter, starts):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.moves import moves
+
+    from .test_moves_stage import _run_folder
+
+    ctx = _run_folder(
+        tmp_path,
+        [
+            "screen.source=camera",
+            'transitions.cut={style="dissolve", duration_s=0.2}',
+            f'transitions.chapter={{style="dissolve", duration_s={chapter}}}',
+        ],
+        src=(W, H),
+    )
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"] = make_pieces([3.0] * (3 if starts else 2), gaps=[0, 1, 1])
+    if starts:
+        edl["chapters"] = [{"t": 6.0, "title": "Two"}]
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    ctx.w("salience.json").unlink()
+    high, low = person(hand=(0.55, 0.70)), person()
+    film(ctx.take / "main.mp4", lambda i: high if i < 81 or 180 <= i < 201 else low, seconds=11 if starts else 7)
+    ctx.stage = "moves"
+    moves(ctx)
+    doc = read_artifact(ctx.w("moves.json"), "moves")
+    assert [(d["piece"], d["frames"]) for d in doc["dissolves"]] == [(1, 6)]
+    if starts:
+        assert doc["cuts"][1]["hands"] >= M.HAND_MATCH
+
+
 def test_an_approved_dissolve_over_moving_hands_stays_a_cut():
     pieces, boxes = make_pieces([3.0] * 3), [box()] * 3
     ask = dict(asked_dissolve={"beat:1/join": 1}, asked_frames=8, join_motion={1: 0.0, 2: 0.0})
@@ -257,6 +290,18 @@ def test_frames_that_cannot_be_read_are_said(tmp_path):
     assert blend_check({"main": str(tmp_path / "broken.mp4")}, CUT, 30.0, (W, H), [blend], FACES) == [{"f": 24, "unread": True}]
 
 
+def test_a_missing_frame_inside_the_dissolve_leaves_the_cut_unmeasured(tmp_path, monkeypatch):
+    from rushes.stages import moves
+
+    clip = tmp_path / "take.mp4"
+    clip.touch()
+    still = Image.fromarray(person())
+    monkeypatch.setattr(moves, "_screen_frames", lambda *a, **kw: [still, None, still, still])
+    hands = {}
+    assert join_motion({"main": str(clip)}, CUT, FPS, (W, H), set(), hands=hands, side=2) == {}
+    assert not hands
+
+
 @needs_ffmpeg
 @pytest.mark.parametrize("rate, out", [(25, 25.0), (25, 30.0), (25, 24.0), (30, 24.0), (24, 30.0), (30, 60.0)])
 def test_plan_and_check_read_the_frames_of_the_kept_parts_at_every_rate(tmp_path, rate, out):
@@ -335,7 +380,7 @@ def seen(spans):
     return [{"t": i / 4, "box": FACE if any(a <= i / 4 < b for a, b in spans) else None, "frontal": True} for i in range(40)]
 
 
-def approved(tmp_path, first, second, faces, screens=(), rush=("main", "main")):
+def approved(tmp_path, first, second, faces, screens=(), rush=("main", "main"), side=4, **opts):
     """The plan and the last check of an approved dissolve from ``first`` (0 to 3 s) to ``second`` (4 to 7 s)."""
     clip = tmp_path / "take.mp4"
     film(clip, lambda i: first if i < 105 else second, seconds=8.0)
@@ -345,9 +390,9 @@ def approved(tmp_path, first, second, faces, screens=(), rush=("main", "main")):
         for k, (r, a) in enumerate(zip(rush, (0.0, 4.0)))
     ]
     hands = {}
-    body = join_motion(ing, pieces, 30.0, (W, H), set(screens), None, hands, 4, faces)
+    body = join_motion(ing, pieces, 30.0, (W, H), set(screens), None, hands, side, faces)
     ask = dict(asked_dissolve={"beat:1/join": 1}, asked_frames=8, join_motion=body, join_hands=hands)
-    p = M.plan(pieces, words_for(pieces), faces, 30.0, cfg(screen_pieces=list(screens), **ask))
+    p = M.plan(pieces, words_for(pieces), faces, 30.0, cfg(screen_pieces=list(screens), **ask, **opts))
     doc = p.doc()
     return p, M.gates(doc)[0]["moves_soft_pose"], blend_check(ing, pieces, 30.0, (W, H), doc["dissolves"], faces, screens)
 
@@ -382,6 +427,22 @@ def test_an_approved_blend_of_one_person_is_judged_also_in_a_part_that_mostly_sh
         assert p.dissolves == [] and p.odd["beat:1/join"][0] == "not_possible" and plan_ok
         p, plan_ok, bad = approved(tmp_path, person(), person(), faces)
         assert len(p.dissolves) == 1 and plan_ok and bad == []
+
+
+@needs_ffmpeg
+def test_turning_moves_off_still_checks_the_speakers_hands(tmp_path):
+    opts = dict(style="off", house_cut=("dissolve", 0.4), side=6)
+    p, _, bad = approved(tmp_path, person(), person(hand=(0.55, 0.70)), FACES, **opts)
+    assert not bad and not p.dissolves
+    assert "hand" in p.odd["beat:1/join"][1]
+    p, _, bad = approved(tmp_path, person(), person(), FACES, **opts)
+    assert not bad and [d["frames"] for d in p.dissolves] == [12]
+
+
+@pytest.mark.parametrize("body", [{}, {1: 0.0}])
+def test_moves_off_keeps_a_cut_when_the_hands_cannot_be_checked(body):
+    p = plan(make_pieces([3.0, 3.0]), [box()] * 2, style="off", house_cut=("dissolve", 0.4), join_motion=body, join_hands={})
+    assert not p.dissolves and "could not be compared" in p.cuts[0]["exempt"]
 
 
 def test_an_approved_dissolve_nobody_could_look_at_says_so():
