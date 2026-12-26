@@ -221,9 +221,9 @@ export class Updates {
         return void notices.post({ ...base, weight: 'progress', title: `The update waits for ${words.it}`, text: 'Then Rushes restarts.', main: { label: 'Do not wait', run: () => this.stop() } });
       case 'soon':
         notices.withdraw('update');
-        return void notices.post({ ...base, key: 'update-soon', weight: 'progress', title: 'Everything has finished', text: `Rushes restarts in ${t.seconds} s to update.`, main: { label: 'Not now', run: () => this.stop() } });
+        return void notices.post({ ...base, key: 'update-soon', weight: 'progress', urgent: true, title: 'Everything has finished', text: `Rushes restarts in ${t.seconds} s to update.`, main: { label: 'Not now', run: () => this.stop() } });
       case 'installing':
-        return void notices.post({ ...base, weight: 'progress', title: `Installing Rushes ${next}`, text: 'It restarts in a moment.', progress: { done: 0, total: 0, text: '' } });
+        return void notices.post({ ...base, weight: 'progress', urgent: true, title: `Installing Rushes ${next}`, text: 'It restarts in a moment.', progress: { done: 0, total: 0, text: '' } });
       case 'failed': {
         if (t.later) return notices.withdraw('update');
         if (!t.asked && t.during !== 'install') return;

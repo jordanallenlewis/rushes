@@ -1,6 +1,12 @@
 // What a notice is, and the rules of the stack, as plain functions: which ones show, how long each stays, when two are
 // the same one. The store (notices.svelte.ts) keeps them, NoticeStack.svelte draws the ones on screen and
 // NoticeCentre.svelte the list.
+//
+// Invariants
+// - Only these lie over a page: how something ended (an edit, a download, an update), what waits for the person, and the
+//   short answer to what they just did. An offer and the progress of something go to the bell. Test: notice-model.test.ts
+//   "what may lie over a page".
+// - The mark on the bell comes with news, not with the same words said again. Test: notice-model.test.ts "the mark".
 
 /**
  * Three weights of one card. `note`: a short confirmation that leaves by itself. `card`: a title, one sentence, one main
@@ -40,8 +46,10 @@ export interface NoticeInput {
   progress?: NoticeProgress;
   /** Only in the list: the person is already looking at what it is about. */
   quiet?: boolean;
-  /** Not while something plays, and not beside another card: it can wait. */
-  patient?: boolean;
+  /** Progress that must be seen now, such as the seconds before a restart. */
+  urgent?: boolean;
+  /** An offer in one sentence, for the page it would help (OfferLine.svelte). */
+  line?: string;
 }
 
 export interface Notice extends NoticeInput {
@@ -66,9 +74,17 @@ export const MAX_SHOWN = 3;
 /** The list keeps this many. */
 export const MAX_KEPT = 30;
 
-/** How long a notice stays on screen, in milliseconds; null when it waits for the person. */
-export function life(n: Pick<Notice, 'weight' | 'tone' | 'main' | 'fix' | 'link'>): number | null {
-  if (n.weight !== 'note') return null;
+/** Something that would help and that nobody asked for: a download, an update, a device, space, a newer style. */
+export const offers = (n: NoticeInput): boolean => !['app', 'runs'].includes(n.topic ?? 'app') && (n.tone ?? 'info') === 'info' && n.weight !== 'progress';
+/** Whether it may lie over a page. */
+export const floats = (n: NoticeInput): boolean => !n.quiet && !offers(n) && (n.weight !== 'progress' || !!n.urgent);
+
+/**
+ * How long a notice stays on screen, in milliseconds; null when it waits for the person. `slim`: there was only room for
+ * one line of it, so it does not stay there for good; the bell keeps the whole of it.
+ */
+export function life(n: Pick<Notice, 'weight' | 'tone' | 'main' | 'fix' | 'link'>, slim = false): number | null {
+  if (n.weight !== 'note') return slim && n.weight === 'card' ? 12000 : null;
   if (n.main || n.link) return 12000;
   if (n.tone === 'error') return n.fix ? 12000 : 9000;
   return 4000;
@@ -77,39 +93,40 @@ export function life(n: Pick<Notice, 'weight' | 'tone' | 'main' | 'fix' | 'link'
 const same = (a: Notice, b: NoticeInput) => (b.key || a.key ? a.key === b.key : a.tone === (b.tone ?? 'info') && a.text === b.text && a.title === b.title && a.fix === b.fix);
 
 /** Whether a new notice puts the mark on the bell: a plain confirmation was seen when it was said. */
-const marks = (n: NoticeInput) => !!n.quiet || (n.weight ?? 'note') !== 'note' || n.tone === 'error';
+const marks = (n: NoticeInput) => !!n.quiet || offers(n) || (n.weight ?? 'note') !== 'note' || n.tone === 'error';
 
 /** The list with `input` added or merged into the one it repeats, newest first. `off` are the topics switched off. */
 export function add(list: Notice[], input: NoticeInput, id: number, now: number, off: readonly string[] = []): Notice[] {
   const before = list.find((n) => same(n, input) && (n.key !== undefined || n.live));
   const hushed = off.includes(input.topic ?? 'app') && input.tone !== 'error';
-  const live = !input.quiet && !hushed;
+  const live = floats(input) && !hushed;
+  // the same words again, or one step further, are no news
+  const news = !before || before.weight !== (input.weight ?? 'note') || before.title !== input.title || (input.weight !== 'progress' && before.text !== input.text);
   const next: Notice = {
     ...input,
     id: before?.id ?? id,
     weight: input.weight ?? 'note', tone: input.tone ?? 'info', topic: input.topic ?? 'app',
     at: now, times: before && !before.key ? before.times + 1 : 1,
     live, leaving: false, answered: false,
-    read: hushed || !marks(input),
+    read: hushed || !marks(input) || (!news && !!before?.read),
   };
   // one that changes in place keeps its place while it is on screen; anything else is the newest
   if (before?.live && live && before.key) return list.map((n) => (n === before ? { ...next, at: before.at, read: next.read || before.read } : n));
+  if (before?.key && !live && !news) return list.map((n) => (n === before ? { ...next, at: before.at } : n));
   const all = [next, ...list.filter((n) => n !== before)];
   // what still waits for an answer is never dropped from the list
   return all.filter((n, i) => i < MAX_KEPT || n.live);
 }
 
-/** The notices on screen, newest first. `playing`: something plays now. */
-export function shown(list: Notice[], room = MAX_SHOWN, playing = false): Notice[] {
-  const other = list.some((n) => n.live && !n.leaving && !n.patient && n.weight !== 'note');
-  const able = list.filter((n) => n.live && (n.leaving || !n.patient || !(playing || other)));
+/** The notices on screen, newest first. */
+export function shown(list: Notice[], room = MAX_SHOWN): Notice[] {
   let left = Math.max(1, Math.min(room, MAX_SHOWN));
-  return able.filter((n) => n.leaving || left-- > 0);
+  return list.filter((n) => n.live && (n.leaving || left-- > 0));
 }
 
 /** Confirmations that found no place: they are not said late, only kept in the list. */
-export function crowdedOut(list: Notice[], room = MAX_SHOWN, playing = false): Notice[] {
-  const on = shown(list, room, playing);
+export function crowdedOut(list: Notice[], room = MAX_SHOWN): Notice[] {
+  const on = shown(list, room);
   return list.filter((n) => n.live && !n.leaving && n.weight === 'note' && !on.includes(n));
 }
 

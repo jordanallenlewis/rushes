@@ -3,7 +3,7 @@
   import { tick } from 'svelte';
   import { commands } from '../lib/commands.svelte';
   import { popIn, popOut } from '../lib/motion';
-  import { howFar } from '../lib/noticeModel';
+  import { howFar, offers, type Notice } from '../lib/noticeModel';
   import { notices } from '../lib/notices.svelte';
   import { ago } from '../lib/runs';
   import Icon from './Icon.svelte';
@@ -28,6 +28,15 @@
     e.preventDefault(); e.stopPropagation();
     close();
   }
+  /** The buttons of a line go with it: the focus stays in the list, or goes with the action. What starts something is seen here. */
+  async function use(n: Notice) {
+    notices.answer(n.id);
+    await tick();
+    if (notices.list.find((x) => x.id === n.id)?.weight === 'progress') { if (notices.open) list?.focus(); return; }
+    if (list?.contains(document.activeElement) || document.activeElement === document.body) bell?.focus();
+    close(false);
+  }
+  function decline(n: Notice) { notices.dismiss(n.id); void tick().then(() => list?.focus()); }
   function clear() { notices.clear(); void tick().then(() => list?.focus()); }
 </script>
 
@@ -53,9 +62,10 @@
                 {#if n.fix}<p class="sub">{n.fix}</p>{/if}
                 {#if n.progress}<p class="sub num">{[far === null ? '' : `${Math.round(far * 100)} %`, n.progress.text].filter(Boolean).join(' · ')}</p>{/if}
                 <p class="when">{ago(n.at / 1000)}</p>
-                {#if (n.main && !n.answered) || n.link}
+                {#if (n.main && !n.answered) || n.link || (n.later && offers(n))}
                   <div class="acts">
-                    {#if n.main && !n.answered}<button class="btn sm" onclick={() => { close(false); notices.answer(n.id); }}>{n.main.label}</button>{/if}
+                    {#if n.main && !n.answered}<button class="btn sm" onclick={() => void use(n)}>{n.main.label}</button>{/if}
+                    {#if n.later && offers(n)}<button class="btn sm ghost" onclick={() => decline(n)}>{n.later.label}</button>{/if}
                     {#if n.link}<a class="btn sm ghost" href={n.link.href} target="_blank" rel="noopener noreferrer">{n.link.label}</a>{/if}
                   </div>
                 {/if}

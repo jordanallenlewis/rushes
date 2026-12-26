@@ -1,8 +1,9 @@
 // What the studio already knows and says by itself: updates, edits that ended, devices that came or went, little space,
-// and one model at a time that would help. The rules are in happenings.ts, suggest.ts and updateModel.ts.
+// and one model at a time that would help. What only offers something goes to the bell (noticeModel.ts, `floats`).
+// The rules are in happenings.ts, suggest.ts and updateModel.ts.
 import { app } from './app.svelte';
 import { devicesSince, endedSince, runNotice, type Seen } from './happenings';
-import { bytes, ofBytes } from './noticeModel';
+import { bytes, ofBytes, offers } from './noticeModel';
 import { notices } from './notices.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
 import { projectName } from './projects';
@@ -15,6 +16,8 @@ import { whileVisible } from './whileVisible';
 
 const HUSHED = 'rushes.suggest.hushed';
 const ROOM = 'rushes.room.told';
+/** The one offer of a download: the bell's list and the line on a finished video (OfferLine.svelte) both show this notice. */
+export const OFFER = 'model';
 const now = () => Date.now() / 1000;
 
 // ---- edits
@@ -58,7 +61,9 @@ class Suggestions {
   /** `wanted`: the models that were missing, or that what comes next would use. */
   async offer(wanted: readonly string[]): Promise<void> {
     const key = wanted.join();
-    if (!app.caps.readiness || !wanted.length || this.busy || this.asked === key || notices.off.includes('models') || notices.find('model')?.live) return;
+    if (!app.caps.readiness || !wanted.length || this.busy || this.asked === key || notices.off.includes('models')) return;
+    const said = notices.find(OFFER);
+    if (said && offers(said)) return; // one at a time
     this.asked = key;
     try {
       const s = suggestion(await app.client.readiness('local'), wanted, readJsonPref<Hushed>(HUSHED, {}), now());
@@ -67,14 +72,14 @@ class Suggestions {
   }
   private show(s: Suggestion): void {
     notices.post({
-      key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
-      main: { label: 'Download', run: () => void this.download(s) },
+      key: OFFER, weight: 'card', topic: 'models', title: s.title, text: s.text, line: s.line, fix: s.detail,
+      main: { label: `Get it, ${bytes(s.size)}`, run: () => void this.download(s) },
       later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids, now())) },
     });
   }
   private async download(s: Suggestion): Promise<void> {
     this.busy = true;
-    const going = (j?: Preparation) => notices.post({ key: 'model', weight: 'progress', topic: 'app', title: 'Downloading', text: s.title, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
+    const going = (j?: Preparation) => notices.post({ key: OFFER, weight: 'progress', topic: 'app', title: 'Downloading', text: s.title, line: s.line, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
     going();
     try {
       let job = (await app.client.readiness('local', s.ids)).job;
@@ -86,10 +91,10 @@ class Suggestions {
         try { job = (await app.client.readiness('local')).job; missed = 0; } catch (e) { if (++missed > 5) throw e; }
       }
       if (job && job.state !== 'done') throw new Error(job.message || 'It stopped before the end.');
-      notices.post({ key: 'model', tone: 'ok', topic: 'app', text: `Downloaded: ${s.title[0].toLowerCase()}${s.title.slice(1)}.`, fix: 'The next edit uses it.' });
+      notices.post({ key: OFFER, tone: 'ok', topic: 'app', text: `Downloaded: ${s.title[0].toLowerCase()}${s.title.slice(1)}.`, fix: 'The next edit uses it.' });
     } catch (e) {
       const text = e instanceof Error && e.message ? e.message : 'The download stopped.';
-      notices.post({ key: 'model', weight: 'card', tone: 'error', topic: 'app', title: 'The download did not finish', text, main: { label: 'Try again', run: () => void this.download(s) }, later: { label: 'Later', run: () => undefined } });
+      notices.post({ key: OFFER, weight: 'card', tone: 'error', topic: 'app', title: 'The download did not finish', line: 'The download did not finish.', text, main: { label: 'Try again', run: () => void this.download(s) }, later: { label: 'Later', run: () => undefined } });
     } finally { this.busy = false; }
   }
 }

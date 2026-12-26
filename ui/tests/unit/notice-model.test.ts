@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { add, crowdedOut, fits, howFar, life, MAX_KEPT, ofBytes, places, shown, spoken, swiped, type Notice, type NoticeInput } from '../../src/lib/noticeModel';
+import { add, crowdedOut, fits, floats, howFar, life, MAX_KEPT, ofBytes, places, shown, spoken, swiped, type Notice, type NoticeInput } from '../../src/lib/noticeModel';
 
 let id = 0;
 const said = (...all: NoticeInput[]): Notice[] => all.reduce<Notice[]>((l, n) => add(l, n, ++id, id), []);
@@ -11,7 +11,7 @@ describe('the list', () => {
     expect(l.map((n) => [n.text, n.times])).toEqual([['a', 2], ['b', 1]]);
   });
   it('updates one with a key in its place, and takes its new weight', () => {
-    const l = said(card('u'), { text: 'x' }, { key: 'u', weight: 'progress', text: 'going' });
+    const l = said(card('u'), { text: 'x' }, { key: 'u', weight: 'progress', urgent: true, text: 'going' });
     expect(l.map((n) => n.text)).toEqual(['x', 'going']);
     expect(l[1].weight).toBe('progress');
   });
@@ -33,12 +33,6 @@ describe('the stack', () => {
     expect(shown(l).map((n) => n.key)).toEqual(['c', 'b', 'a']);
     expect(crowdedOut(l).map((n) => n.text)).toEqual(['note']);
     expect(shown(l, 1).map((n) => n.key)).toEqual(['c']);
-  });
-  it('holds a patient one while something plays or asks', () => {
-    const l = said(card('a', { patient: true }), card('b'));
-    expect(shown(l.slice(1), 3, true)).toEqual([]);
-    expect(shown(l.slice(1), 3, false)).toHaveLength(1);
-    expect(shown(l, 3, false).map((n) => n.key)).toEqual(['b']); // nor beside another card
   });
   it('places them under each other and closes the gap of one that leaves', () => {
     const l = [{ id: 1, leaving: false }, { id: 2, leaving: true }, { id: 3, leaving: false }];
@@ -65,4 +59,36 @@ it('words', () => {
   expect(ofBytes(5e6, 0)).toBe('5 MB');
   expect(howFar({ done: 5, total: 0, text: '' })).toBeNull();
   expect(spoken({ title: 'A', text: 'b.', fix: 'c', weight: 'card' })).toBe('A. b. c.');
+});
+
+describe('what may lie over a page', () => {
+  it('is how something ended, what waits, and the answer to what was just done; never an offer', () => {
+    const yes: NoticeInput[] = [
+      { text: 'Saved' }, { text: 'Could not pause', tone: 'error' }, { topic: 'runs', tone: 'ok', text: 'Film is finished.' }, { topic: 'runs', weight: 'card', text: 'Film waits for you' },
+      { topic: 'updates', tone: 'ok', text: 'Rushes 0.5.0 is installed.' }, { topic: 'updates', tone: 'error', weight: 'card', text: 'The update was not downloaded' }, { topic: 'updates', weight: 'progress', urgent: true, text: 'Rushes restarts in 8 s' },
+    ];
+    const no: NoticeInput[] = [
+      { topic: 'models', weight: 'card', text: 'Cleaner cuts between words' }, { topic: 'updates', weight: 'card', text: 'Rushes 0.5.0 is ready' }, { topic: 'devices', text: 'Desk is back' }, { topic: 'storage', weight: 'card', text: 'Little space is left' },
+      { topic: 'styles', text: 'newer' }, { weight: 'progress', text: 'Downloading' }, { text: 'seen here', quiet: true },
+    ];
+    expect(yes.map(floats)).toEqual(yes.map(() => true));
+    expect(no.map(floats)).toEqual(no.map(() => false));
+    for (const n of no) expect(shown(said(n))).toEqual([]);
+  });
+});
+
+it('the mark comes with an offer, and not again with the same words or the next step of a download', () => {
+  const offer: NoticeInput = { key: 'model', topic: 'models', weight: 'card', title: 'Cleaner cuts', text: 'x' };
+  let l = said(offer);
+  expect(l[0].read).toBe(false);
+  l = l.map((n) => ({ ...n, read: true }));
+  l = add(l, { ...offer, main: { label: 'other', run: () => undefined } }, 90, 90);
+  expect([l[0].read, l[0].main?.label]).toEqual([true, 'other']);
+  l = add(l, { key: 'model', weight: 'progress', title: 'Downloading', text: 'a' }, 91, 91).map((n) => ({ ...n, read: true }));
+  expect(add(l, { key: 'model', weight: 'progress', title: 'Downloading', text: 'b' }, 92, 92)[0].read).toBe(true);
+  expect(add(l, { key: 'model', weight: 'card', topic: 'app', tone: 'error', text: 'It stopped' }, 93, 93)[0].read).toBe(false);
+});
+
+it('one line of a card leaves after a while, the whole card waits', () => {
+  expect([life({ weight: 'card', tone: 'info' }), life({ weight: 'card', tone: 'info' }, true), life({ weight: 'progress', tone: 'info' }, true)]).toEqual([null, 12000, null]);
 });

@@ -1,24 +1,33 @@
 <script lang="ts">
   // The cards on screen, the newest on top: under the toolbar at the right, below the bell they come from. Where a page
-  // has its main controls there (Keep and Reject in Review), they stand in the free part nearest to it (noticePlace.ts).
-  // A phone shows one at a time. Dialogs and menus are drawn over them.
-  import { onMount, tick, untrack } from 'svelte';
+  // has its controls there (Keep and Reject in Review), they stand in the free part nearest to it (noticePlace.ts); where
+  // nothing is free a card is one line, and at last only in the bell. A phone shows one at a time. Dialogs and menus are
+  // drawn over them.
+  import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { choose, type Box, type Place, type Strip } from '../lib/noticePlace';
+  import { spot, type Box, type Place, type Strip } from '../lib/noticePlace';
   import { fits, MAX_SHOWN, places, spoken, type Notice } from '../lib/noticeModel';
-  import { notices, watchPlayback } from '../lib/notices.svelte';
+  import { notices } from '../lib/notices.svelte';
+  import { focusHome } from '../lib/focusKeep';
   import { shell } from '../lib/shell.svelte';
+  import { scale } from '../lib/tokens';
   import NoticeCard from './NoticeCard.svelte';
 
   const GAP = 8;
   const EDGE = 12;
-  /** What a card never lies on: the main controls of every page. */
-  const HARD = '.tl, .ctrl, .phone-bar, .select-bar, .phone-actions, .inspector .tabs, .pair, .dec.current .acts, .conversation .acts, .conversation form, .btn.primary, [data-command^="run."], [data-command^="review."], [data-command="board.play"], [data-command="board.approve"]';
-  /** Left free as well while there is another place: the answers of the other rows, what each project offers, and what a setting is changed with. */
-  const SOFT = '.dec:not(.current) .acts, article .actions, .set-row > :last-child';
+  const USUAL = 130;
+  /** What a card never lies on: every control, picture and player, and the parts that say what is happening. */
+  const HARD = 'button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [role="switch"], [role="separator"], video, canvas, img, .stage, .frame, .tl, .ctrl, .transport, .status-strip, .run-line, .phone-bar, .select-bar, .statusbar, .pair, .conversation form';
+  /** The rows of a list, with the pictures in them: a card may lie on those when nothing else is free, never on their buttons. */
+  const ROW = '.dec .body, .orow, .prow .pick, [role="option"]';
+  /** What nobody reads or presses for a moment: the toolbar without its buttons. */
+  const TITLE = '.toolbar .crumb .c, .toolbar .untitled, .toolbar .status-pill';
   let root = $state<HTMLElement>();
   let heights = $state<Record<number, number>>({});
-  let place = $state.raw<Place>({ left: 0, width: 360, top: 52, room: Infinity });
+  /** Null until there is a place: nothing is drawn before it is known where. */
+  let at_ = $state.raw<{ place: Place; slim: boolean } | null>(null);
+  const place = $derived(at_?.place ?? { left: 0, width: 360, top: 52, room: Infinity });
+  const slim = $derived(at_?.slim ?? false);
   let over = $state(false);
   let inside = $state(false);
   const cards = $derived(notices.cards);
@@ -39,29 +48,65 @@
     }
     return box.right > box.left && box.bottom > box.top ? box : null;
   }
-  const boxes = (what: string): Box[] => [...document.querySelectorAll(what)].filter((el) => !el.closest('.notices, .toolbar, [role="dialog"], [role="menu"]')).map(seen).filter((b) => b !== null);
+  const boxes = (what: string, but = ''): Box[] => [...document.querySelectorAll(what)]
+    .filter((el) => !el.closest('.notices, [role="dialog"], [role="menu"], .skip') && !(but && el.closest(but)) && el.checkVisibility({ visibilityProperty: true })).map(seen).filter((b) => b !== null);
 
   let stands = false;
-  /** Find the place. `afresh`: the page changed, so the cards need not stay where they are. */
+  /** How high each card is as a whole: one that is a line now says only the line's height. */
+  let whole: Record<number, number> = {};
+  /** Find the place. `afresh`: the page changed, so the cards need not stay where they are, nor as small. */
   function measure(afresh = false) {
     const first = cards.find((c) => !c.leaving);
-    if (!first) { if (!cards.length) stands = false; return; }
-    const need = heights[first.id];
-    if (!need) return;
-    const bar = document.querySelector('.toolbar')?.getBoundingClientRect();
-    const top = bar?.height ? Math.round(bar.bottom) + GAP : 52;
+    if (!first) { if (!cards.length) { stands = false; at_ = null; whole = {}; } return; }
+    if (!whole[first.id]) {
+      // a new card is measured as a whole first; its height comes a moment later
+      if (slim) at_ = null;
+      return;
+    }
+    const line = coarse.matches ? scale.height.touch : scale.height.md;
+    const bar = document.querySelector('.toolbar');
+    const b = bar?.getBoundingClientRect();
+    const top = b?.height ? Math.round(b.bottom) + GAP : 52;
     const bottom = innerHeight - GAP;
     const right = document.documentElement.clientWidth - EDGE;
     const strip = (from: number, to: number): Strip => ({ left: Math.round(from), right: Math.round(to), top, bottom });
     const wide = shell.phone ? strip(EDGE, right) : strip(Math.max(EDGE, right - 360), right);
-    const strips: Strip[] = [wide];
+    const card: Strip[] = [wide];
     const pane = shell.phone ? undefined : document.querySelector('.inspector')?.getBoundingClientRect();
     // beside a right-hand pane there are two more: the free part of the pane, and next to it
-    if (pane?.width) strips.splice(0, 1, { ...wide, corner: true }, strip(pane.left + GAP, right), strip(Math.max(EDGE, pane.left - EDGE - 360), pane.left - EDGE), wide);
-    const next = choose(strips, boxes(HARD), boxes(SOFT), need, GAP, stands && !afresh ? place : null);
+    if (pane?.width) card.splice(0, 1, { ...wide, corner: true }, strip(pane.left + GAP, right), strip(Math.max(EDGE, pane.left - EDGE - 360), pane.left - EDGE), wide);
+    // one line: in the free part of the toolbar, then at the edges of the page, narrower where it has to be
+    const hard = boxes(HARD, ROW);
+    const title = boxes(TITLE);
+    const row = b?.height ? free(b, hard, line) : [];
+    const narrow = shell.phone ? [280, 220] : [280];
+    const lines = [...(b?.height ? free(b, [...hard, ...title], line).filter((s) => s.right - s.left >= 240) : []), ...card, ...narrow.flatMap((w) => [strip(right - w, right), ...(shell.phone ? [strip(EDGE, EDGE + w)] : [])])];
+    const next = spot(
+      { card, line: lines, title: row.filter((s) => s.right - s.left >= 150), hard, rows: boxes(ROW) },
+      { card: whole[first.id], line, gap: GAP, slim: slim && !afresh, answer: first.topic === 'app', now: stands && !afresh ? place : null },
+    );
+    if (!next) { stands = false; at_ = null; notices.putAside(first.id); return; }
     stands = true;
-    if (next && (next.left !== place.left || next.top !== place.top || next.width !== place.width || next.room !== place.room)) place = next;
+    const p = next.place;
+    if (!at_ || next.slim !== slim || p.left !== place.left || p.top !== place.top || p.width !== place.width || p.room !== place.room) at_ = next;
   }
+  /** The free parts of the toolbar's first row, the one beside the bell first, just high enough for one line. */
+  function free(bar: DOMRect, blocks: Box[], line: number): Strip[] {
+    const bell = document.querySelector('.toolbar .bell')?.getBoundingClientRect();
+    if (!bell) return [];
+    const mid = (bell.top + bell.bottom) / 2;
+    const top = Math.max(0, Math.round(mid - line / 2));
+    const inRow = blocks.filter((x) => x.top < top + line && x.bottom > top && x.right > bar.left && x.left < bar.right).sort((a, c) => a.left - c.left);
+    const out: Strip[] = [];
+    let x = bar.left + GAP;
+    for (const k of [...inRow, { left: bar.right }]) {
+      const end = k.left - GAP;
+      if (end - x > 0) out.push({ left: Math.round(Math.max(x, end - 360)), right: Math.round(end), top, bottom: top + line, gap: 0 });
+      if ('right' in k) x = Math.max(x, k.right + GAP);
+    }
+    return out.reverse();
+  }
+  const coarse = matchMedia('(pointer: coarse)');
   // when a card comes or grows
   $effect(() => { void cards; void heights; untrack(() => measure()); });
   // when the page under it is another one
@@ -73,7 +118,13 @@
     const look = setInterval(() => { if (!over && !inside && !document.hidden) measure(); }, 250);
     return () => clearInterval(look);
   });
-  $effect(() => { notices.setRoom(shell.phone ? 1 : Math.min(MAX_SHOWN, fits(cards, heights, GAP, place.room) + (cards.length < MAX_SHOWN && height + 96 < place.room ? 1 : 0))); });
+  // how many stand under each other: a card that was not drawn yet is taken for one of the usual height, and once its own
+  // height is known it does not come and go
+  $effect(() => {
+    const waiting = notices.list.filter((n) => n.live);
+    const high = Object.fromEntries(waiting.map((n) => [n.id, heights[n.id] ?? USUAL]));
+    notices.setRoom(shell.phone || slim ? 1 : Math.min(MAX_SHOWN, fits(waiting, high, GAP, place.room)));
+  });
 
   // said once per notice and state, errors at once
   let polite = $state('');
@@ -92,13 +143,13 @@
     }
   });
 
-  const setHeight = (id: number, h: number) => { if (heights[id] !== h) heights = { ...heights, [id]: h }; };
+  const setHeight = (id: number, h: number, line: boolean) => { if (!line) whole[id] = h; if (heights[id] !== h) heights = { ...heights, [id]: h }; };
   // the keyboard goes on to the next card, or back to where it was
   let before: HTMLElement | null = null;
   function left(id: number) {
     if (!root?.contains(document.activeElement)) return;
     const next = cards.find((c) => c.id !== id && !c.leaving);
-    if (next) card(next)?.focus(); else if (before?.isConnected) before.focus(); else (document.activeElement as HTMLElement).blur();
+    if (next) card(next)?.focus(); else if (before?.isConnected) before.focus(); else focusHome();
   }
   const card = (n: Notice) => root?.querySelector<HTMLElement>(`[data-notice="${CSS.escape(String(n.key ?? n.id))}"]`);
   // the shortcut: to the newest card, or to the list when none is on screen
@@ -119,25 +170,22 @@
     e.preventDefault(); e.stopPropagation();
     all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
   }
-
-  onMount(() => {
-    return watchPlayback();
-  });
 </script>
 
 <svelte:window onresize={() => measure(true)} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  class="notices" aria-label="Notices" bind:this={root} style="left:{place.left}px;top:{place.top}px;width:{place.width}px;height:{height}px"
+  class="notices" aria-label="Notices" bind:this={root} style="left:{place.left}px;top:{place.top}px;width:{place.width}px;height:{height}px" class:unplaced={!at_}
   onpointerenter={() => (over = true)} onpointerleave={() => (over = false)}
   onfocusin={() => (inside = true)} onfocusout={(e) => (inside = !!root?.contains(e.relatedTarget as Node | null))} onkeydown={arrows}
 >
-  {#each cards as n (n.id)}<NoticeCard {n} y={at[n.id] ?? 0} held={over || inside} most={place.room} onheight={setHeight} onleft={left} />{/each}
+  {#each cards as n (n.id)}<NoticeCard {n} y={at[n.id] ?? 0} held={over || inside} {slim} most={place.room} onheight={setHeight} onleft={left} />{/each}
 </section>
 <div class="sr-only" aria-live="polite" data-testid="notices-said">{polite}</div>
 <div class="sr-only" aria-live="assertive" data-testid="notices-said-now">{now}</div>
 
 <style>
   .notices { position: fixed; z-index: 39; pointer-events: none; }
+  .unplaced { visibility: hidden; }
 </style>

@@ -92,7 +92,7 @@ describe('with the desktop app', () => {
     vi.advanceTimersByTime(500);
     expect(notices.cards).toEqual([]);
     hear({ later: false, done: 1 });
-    expect(notices.cards).toHaveLength(1);
+    expect([card()?.title, notices.cards.length]).toEqual(['Rushes 0.5.0 is ready', 0]); // back in the bell; an offer never lies over a page
   });
   it('says what failed when somebody asked, and is quiet otherwise', () => {
     hear({ phase: 'failed', during: 'check', why: 'GitHub could not be reached.' });

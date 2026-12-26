@@ -23,7 +23,7 @@ access until you rotate it, so treat the printed URL as a credential.
 ## Start a new project
 
 The home page lists your projects (each is a folder under `--root`) with what state each one is in and the next step.
-Press **New project** (or `N`):
+Press **New project** (or `Ctrl+N`, `Cmd+N` on a Mac):
 
 1. **Name** it: Rushes makes a folder with that name under the root.
 2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
@@ -256,11 +256,18 @@ For the separate feedback workflow see [Give feedback on a draft](feedback.md#ty
 
 ## Notices and updates
 
-Short messages and cards show up at the top right, and at most three at once. Where a page has its main controls there, as
-**Keep** and **Reject** in Review, they stand in the free part below or beside them. A confirmation leaves by itself; a card with a
-question stays until you answer it. Hold the pointer over one to keep it, swipe it to the right or press `Escape` to close it.
-`Ctrl+8` (`Cmd+8` on a Mac) goes to the newest one. The **bell** at the end of the toolbar keeps the last thirty until you
-close the page, with what you can still do about them. What is going on right now is in **Tasks**.
+A card at the top right says how an edit or a download ended, what waits for you, or answers what you just did; at most three
+at once. It never lies on a button, a picture, a player or the timeline: where a page is full it is one line, and at last it
+is only in the **bell**, with a mark. A confirmation leaves by itself; a card with a question stays until you answer it. Hold the
+pointer over one to keep it, swipe it to the right or press `Escape` to close it. `Ctrl+8` (`Cmd+8` on a Mac) goes to the
+newest one.
+
+The **bell** at the end of the toolbar keeps the last thirty until you close the page, with what you can still do about them.
+What Rushes only offers is there too: a download that would help, an update, a device, a newer style. The page of a finished
+video has the offer of a download in one line under its files; **Not now** in the bell takes it away. What is going on right now
+is in **Tasks**.
+
+The first `Tab` on every page reaches **Skip to content**, past the sidebar and the toolbar.
 
 **Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared styles. What went
 wrong always shows.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Notices } from '../../src/lib/notices.svelte';
+import { CONNECTION, Notices } from '../../src/lib/notices.svelte';
 
 let s: Notices;
 beforeEach(() => { vi.useFakeTimers(); document.cookie = 'rushes_notices_off=; max-age=0; path=/'; localStorage.clear(); s = new Notices(); });
@@ -22,17 +22,17 @@ it('closing a card is its Later; it stays in the list with its action', () => {
 });
 
 it('an answer that turns into progress keeps the card where it is', () => {
-  const id = s.post({ key: 'm', weight: 'card', text: 'x', main: { label: 'Download', run: () => s.post({ key: 'm', weight: 'progress', text: 'going' }) } });
+  const id = s.post({ key: 'm', weight: 'card', text: 'x', main: { label: 'Download', run: () => s.post({ key: 'm', weight: 'progress', urgent: true, text: 'going' }) } });
   s.answer(id);
   vi.advanceTimersByTime(500);
   expect(s.cards.map((n) => [n.id, n.text, n.leaving])).toEqual([[id, 'going', false]]);
 });
 
 it('progress that was hidden goes on in the list, and its end is said', () => {
-  const id = s.post({ key: 'p', weight: 'progress', text: 'one' });
+  const id = s.post({ key: 'p', weight: 'progress', urgent: true, text: 'one' });
   s.dismiss(id);
   vi.advanceTimersByTime(500);
-  s.post({ key: 'p', weight: 'progress', text: 'two' });
+  s.post({ key: 'p', weight: 'progress', urgent: true, text: 'two' });
   expect(s.cards).toEqual([]);
   expect(s.list[0].text).toBe('two');
   s.clear();
@@ -64,4 +64,35 @@ it('remembers the kinds that are switched off', () => {
   expect(new Notices().off).toEqual(['devices']);
   s.setOff('devices', false);
   expect(new Notices().off).toEqual([]);
+});
+
+it('what finds no place on a page is in the list with its mark, and is said below', () => {
+  const c = card('a');
+  s.putAside(c.id);
+  expect([s.cards.length, s.unread, s.last]).toEqual([0, 1, 'a. a']);
+  expect(c.later).not.toHaveBeenCalled();
+  const saved = s.post({ tone: 'ok', text: 'Saved' });
+  s.putAside(saved);
+  expect([s.unread, s.last]).toEqual([1, 'Saved']); // a plain confirmation needs no mark
+  s.putAside(s.post({ tone: 'error', text: 'Could not pause' }));
+  expect(s.unread).toBe(2);
+});
+
+it('the lost connection is one notice, and goes when it is withdrawn', () => {
+  for (let i = 0; i < 5; i++) { s.disconnected(); vi.advanceTimersByTime(20_000); }
+  expect(s.list.map((n) => [n.key, n.times])).toEqual([[CONNECTION, 1]]);
+  s.withdraw(CONNECTION);
+  vi.advanceTimersByTime(500);
+  expect(s.list).toEqual([]);
+  s.disconnected();
+  expect(s.cards).toHaveLength(1);
+});
+
+it('"Not now" takes an offer out of the list', () => {
+  const later = vi.fn();
+  const id = s.post({ key: 'm', topic: 'models', weight: 'card', text: 'x', later: { label: 'Not now', run: later } });
+  expect([s.cards.length, s.unread]).toEqual([0, 1]);
+  s.dismiss(id);
+  expect(later).toHaveBeenCalledOnce();
+  expect(s.list).toEqual([]);
 });

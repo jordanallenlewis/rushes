@@ -121,3 +121,15 @@ export async function asksForSignoff(page: Page): Promise<void> {
 }
 /** Everything decided so far is stored: the page says so by itself. */
 export const stored = (page: Page): Promise<void> => expect(page.getByTestId('save-state')).toHaveText('Saved');
+export type End = 'done' | 'failed' | 'waiting';
+/** Edits of other projects, by name: the server tells of them as running, and `end` ends them the way that is said here. */
+export async function endingRuns(page: Page, ends: Record<string, End>): Promise<{ end: () => Promise<void> }> {
+  const error = { failed: { kind: 'stage_failed', message: 'x', fix: '' }, waiting: { kind: 'needs_answer', message: 'The storyboard is waiting for your approval.', fix: '' }, done: null };
+  let over = false;
+  await page.route(/\/api\/runs(\?|$)/, async (route) => {
+    const data = Object.entries(ends).map(([take, state]) => ({ run_id: `r-${take}`, take, profile: 'talking-head', state: over ? state : 'running', envelope: over ? { ok: state === 'done', command: 'run', data: null, error: error[state], warnings: [] } : null }));
+    await route.fulfill({ json: { ok: true, command: 'serve runs', data, error: null, warnings: [] } });
+  });
+  const look = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  return { end: async () => { const seen = page.waitForResponse(/\/api\/runs(\?|$)/); over = true; await look(); await seen; } };
+}

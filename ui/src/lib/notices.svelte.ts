@@ -3,19 +3,29 @@
 //
 // How this and Tasks (TasksPopover.svelte) share the work: Tasks is what is going on now, with pause and cancel. A notice
 // is what happened or what asks for an answer. So a run that is going is only in Tasks, and its end is one notice; a
-// download or an update is no run, so its progress is a notice. Nothing is in both.
+// download or an update is no run, so its progress is a notice, in the bell's list. Nothing is in both.
+//
+// Invariants
+// - Nothing is lost: what finds no place on a page is in the list with its mark, and the status bar says it. Test:
+//   notices-store.test.ts "what finds no place".
+// - One cause, one notice: however many requests fail, the lost connection is one. Test: notices-store.test.ts "the lost
+//   connection".
 import { reducedMotion } from './motion';
-import { add, crowdedOut, MAX_SHOWN, shown, TOPICS, type Notice, type NoticeInput } from './noticeModel';
+import { add, crowdedOut, MAX_SHOWN, offers, shown, TOPICS, type Notice, type NoticeInput } from './noticeModel';
 import { readJsonPref, writeJsonPref } from './prefs';
 import { scale } from './tokens';
 
 const OFF = 'rushes.notices.off';
+/** The one notice about a server that does not answer: `notices.disconnected()` says it, `notices.withdraw(CONNECTION)` takes it back. */
+export const CONNECTION = 'connection';
 const LEAVE_MS = Number.parseInt(scale.motion.exit, 10) + 40;
 
 function readOff(): string[] {
   const v = readJsonPref<unknown>(OFF, []);
   return Array.isArray(v) ? v.filter((x) => TOPICS.some((t) => t.id === x)) : [];
 }
+
+const words = (n: Notice) => (n.title ? `${n.title}. ${n.text}` : n.text);
 
 export class Notices {
   list = $state.raw<Notice[]>([]);
@@ -25,16 +35,13 @@ export class Notices {
   jump = $state(0);
   /** How many cards have a place; the stack measures it. */
   room = $state(MAX_SHOWN);
-  /** Videos and players that run now. */
-  playing = $state(false);
   off = $state<string[]>(readOff());
   /** The last one that left the screen: the status bar keeps it readable. */
   last = $state<string | null>(null);
   private n = 0;
   private closed = new Set<string>();
-  private sources = new Set<unknown>();
 
-  get cards(): Notice[] { return this.open ? [] : shown(this.list, this.room, this.playing); }
+  get cards(): Notice[] { return this.open ? [] : shown(this.list, this.room); }
   get unread(): number { return this.list.filter((n) => !n.read).length; }
   find(key: string): Notice | undefined { return this.list.find((n) => n.key === key); }
 
@@ -49,9 +56,19 @@ export class Notices {
     this.settle();
     return this.list.find((n) => (input.key ? n.key === input.key : n.id === this.n))?.id ?? this.n;
   }
-  /** The time is up, or the person closed it: it leaves the screen and stays in the list. */
+  /** Nothing answers: said once, however much fails because of it, until it is withdrawn. */
+  disconnected(text = 'Rushes is not reachable.', fix = 'Check that Rushes is still running. This page goes on by itself.'): void {
+    if (!this.find(CONNECTION)) this.post({ key: CONNECTION, tone: 'error', text, fix });
+  }
+  /** The time is up, or the person closed it: it leaves the screen and stays in the list. An offer that somebody does not
+   * want ("Not now" in the list) is gone from there too, and from the page it was about. */
   dismiss(id: number, by: 'time' | 'person' = 'person'): void {
     const n = this.list.find((x) => x.id === id);
+    if (n && by === 'person' && offers(n)) {
+      n.later?.run();
+      this.list = this.list.filter((x) => x.id !== id);
+      return;
+    }
     if (!n?.live || n.leaving) return;
     if (by === 'person') {
       if (n.key) this.closed.add(n.key);
@@ -66,6 +83,13 @@ export class Notices {
     this.change(id, { answered: true, read: true });
     if (n.live) this.leave(id, true);
     n.main.run();
+  }
+  /** This page has no place for it: it goes to the list at once, with its mark, and the status bar says it. */
+  putAside(id: number): void {
+    const n = this.list.find((x) => x.id === id);
+    if (!n?.live) return;
+    this.last = words(n);
+    this.change(id, { live: false, leaving: false, read: n.weight === 'note' && n.tone !== 'error' && !n.main });
   }
   /** What it said is no longer true: gone from the screen and from the list. */
   withdraw(key: string): void {
@@ -90,18 +114,13 @@ export class Notices {
     this.off = off ? [...new Set([...this.off, topic])] : this.off.filter((t) => t !== topic);
     writeJsonPref(OFF, this.off);
   }
-  /** `source` started or stopped playing. */
-  play(source: unknown, on: boolean): void {
-    if (on) this.sources.add(source); else this.sources.delete(source);
-    this.playing = this.sources.size > 0;
-  }
   setRoom(room: number): void { if (room !== this.room) { this.room = room; this.settle(); } }
 
   private change(id: number, to: Partial<Notice>): void { this.list = this.list.map((n) => (n.id === id ? { ...n, ...to } : n)); }
   private leave(id: number, read: boolean, gone = false): void {
     const n = this.list.find((x) => x.id === id);
     if (!n) return;
-    if (!gone) this.last = n.title ? `${n.title}. ${n.text}` : n.text;
+    if (!gone) this.last = words(n);
     const at = n.at;
     this.change(id, { leaving: true, ...(read ? { read: true } : {}) });
     setTimeout(() => {
@@ -111,24 +130,8 @@ export class Notices {
     }, reducedMotion() ? 0 : LEAVE_MS);
   }
   private settle(): void {
-    for (const n of crowdedOut(this.list, this.room, this.playing)) this.leave(n.id, false);
+    for (const n of crowdedOut(this.list, this.room)) this.leave(n.id, false);
   }
 }
 
 export const notices = new Notices();
-
-/** Hear every <video> and <audio> of the page start and stop (these events do not bubble, so they are caught on the way down). */
-export function watchPlayback(doc: Document = document, store: Notices = notices): () => void {
-  const heard = new Set<HTMLMediaElement>();
-  const on = (e: Event) => { if (e.target instanceof HTMLMediaElement && !e.target.muted) { heard.add(e.target); store.play(e.target, true); } };
-  const off = (e: Event) => { if (e.target instanceof HTMLMediaElement) { heard.delete(e.target); store.play(e.target, false); } };
-  // a player that was taken off the page says nothing: look now and then while one counts as playing
-  const timer = setInterval(() => { for (const el of heard) if (!el.isConnected || el.paused) { heard.delete(el); store.play(el, false); } }, 1000);
-  doc.addEventListener('play', on, true);
-  for (const name of ['pause', 'ended', 'emptied']) doc.addEventListener(name, off, true);
-  return () => {
-    clearInterval(timer);
-    doc.removeEventListener('play', on, true);
-    for (const name of ['pause', 'ended', 'emptied']) doc.removeEventListener(name, off, true);
-  };
-}

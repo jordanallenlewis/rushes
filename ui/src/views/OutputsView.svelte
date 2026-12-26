@@ -19,6 +19,7 @@
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import OfferLine from '../components/OfferLine.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
@@ -334,6 +335,7 @@
           </section>
         {/if}
       </div>
+      {#if !live && !s.active}<OfferLine />{/if}
       <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
       {#if qa}
         {#if qa.skills.length}
@@ -471,7 +473,9 @@
 
   /* the list: 44 px rows with a picture and a size */
   .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); container-type: inline-size; }
-  .scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--s-4); }
+  .scroll { flex: 0 1 auto; min-height: 0; overflow: auto; padding: var(--s-4); }
+  /* what stands at the foot of the list stays there: a line under the files that comes later moves nothing */
+  .unmade { margin-top: auto; }
   .olist .label { margin: var(--s-5) var(--s-4) var(--s-2); }
   .olist .label:first-child { margin-top: var(--s-2); }
   ul { list-style: none; margin: 0; padding: 0; }
@@ -590,6 +594,7 @@
     .outputs { reading-flow: flex-visual; }
     .olist { order: 1; flex: none; border-top: 1px solid var(--c-line); border-right: 0; }
     .scroll { flex: none; overflow: visible; }
+    .olist > :global(.offer-line) { order: 1; }
     .checks { max-height: none; }
     .pane { flex: none; }
     .stage { min-height: 240px; }

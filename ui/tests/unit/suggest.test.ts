@@ -10,6 +10,7 @@ const WORDS = BEFORE_AN_EDIT[0];
 it('suggests what was missed, with everything its task needs', () => {
   const s = suggestion(report(['mediapipe-face-landmarker', 'mediapipe-selfie-multiclass']), ['mediapipe-face-landmarker'], {}, 0)!;
   expect(s.ids).toHaveLength(2);
+  expect(s.line).toBe('Skin smoothing can follow your face.');
   expect(s.detail).toBe('200 MB, free, licence MIT. It stays on this device.');
 });
 it('suggests nothing that would not work here', () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { drawn } from './util';
+import { drawn, endingRuns } from './util';
 
 // The notices: the cards, the bell, the one-press update with a stand-in for the desktop app, the settings, and the one
 // model that is suggested. The mock's own switches are POST /mock/updates, /mock/readiness and /mock/room.
@@ -14,6 +14,16 @@ test.beforeEach(async ({ page }) => {
 
 const WORDS = { task: 'align/words', parts: [{ id: 'wav2vec2-base-960h-onnx', name: 'Word timing', licence: 'Apache-2.0', size: 378e6, download: true }] };
 const card = (page: Page, text: string | RegExp) => page.locator('.notice', { hasText: text });
+/** An offer is in the bell's list, with its buttons; it never lies over a page. */
+const offer = async (page: Page, text: string | RegExp) => {
+  const list = page.getByRole('dialog', { name: 'Notices' });
+  if (!await list.count()) {
+    await expect(page.getByRole('button', { name: /^Notices, \d+ new/ })).toBeVisible();
+    await page.getByRole('button', { name: /^Notices/ }).click();
+  }
+  return list.getByRole('listitem').filter({ hasText: text });
+};
+const shut = (page: Page) => page.keyboard.press('Escape');
 const version = (page: Page) => page.locator('.sidebar').getByTestId('version');
 
 /** The desktop app's side: it hears the page's questions and answers as src-tauri/src/update.rs does. */
@@ -42,12 +52,15 @@ test('one press updates: ready, progress, and after the restart it says so once'
   await expect.poll(() => app.asked).toEqual(['hello']);
   await expect(version(page)).toHaveText('Rushes 0.4.0b2');
   await app.tell(READY);
-  const c = card(page, 'Rushes 0.5.0 is ready');
-  await expect(c).toContainText('Rushes 0.5 cuts faster.');
-  await expect(c.getByRole('link', { name: "What's new" })).toHaveAttribute('href', /releases\/tag\/v0\.5\.0$/);
   await expect(version(page)).toContainText('Update ready');
   await expect(page.locator('body')).toBeFocused(); // it took no focus
+  await expect(page.locator('.notice')).toHaveCount(0);
+  const c = await offer(page, 'Rushes 0.5.0 is ready');
+  await expect(c).toContainText('Rushes 0.5 cuts faster.');
+  await expect(c.getByRole('link', { name: "What's new" })).toHaveAttribute('href', /releases\/tag\/v0\.5\.0$/);
   await c.getByRole('button', { name: 'Update and restart' }).click();
+  await expect(await offer(page, 'Installing Rushes 0.5.0')).toBeVisible(); // the list stays open and says so
+  await shut(page);
   await expect(card(page, 'Installing Rushes 0.5.0')).toBeVisible();
   await expect.poll(() => app.asked.at(-1)).toBe('install');
   await set(page, 'updates', { version: '0.5.0', notes: 'https://example.org/0.5.0' });
@@ -65,8 +78,10 @@ test('an edit that is going is never stopped for an update', async ({ page }) =>
   await page.goto('');
   await expect.poll(() => app.asked).toContain('hello');
   await app.tell(READY);
-  await card(page, 'is ready').getByRole('button', { name: 'Update when this edit finishes' }).click();
-  await expect(card(page, 'The update waits for your edit')).toBeVisible();
+  await (await offer(page, 'is ready')).getByRole('button', { name: 'Update when this edit finishes' }).click();
+  await expect(await offer(page, 'The update waits for your edit')).toBeVisible();
+  await shut(page);
+  await expect(page.locator('.notice')).toHaveCount(0);
   await app.tell({ phase: 'soon', seconds: 8, asked: true });
   await card(page, 'Rushes restarts in 8 s').getByRole('button', { name: 'Not now' }).click();
   await expect.poll(() => app.asked.at(-1)).toBe('stop');
@@ -78,7 +93,8 @@ test('a failed update says what to do, and Later is told to the app', async ({ p
   await page.goto('');
   await expect.poll(() => app.asked).toContain('hello');
   await app.tell({ ...READY, phase: 'downloading', asked: true, done: 120e6, total: 340e6 });
-  await expect(card(page, '120 of 340 MB').getByRole('progressbar')).toHaveAttribute('aria-valuenow', '35');
+  await expect(await offer(page, '35 % · 120 of 340 MB')).toBeVisible();
+  await shut(page);
   await app.tell({ phase: 'failed', during: 'download', why: 'GitHub could not be reached.' });
   const c = card(page, 'The update was not downloaded');
   await expect(c).toContainText('Rushes works as before.');
@@ -137,7 +153,8 @@ test('without the app the check asks when pressed and says how to update', async
 test('automatic checks without the app tell once, and Later holds over a new start', async ({ page }) => {
   await set(page, 'updates', { auto: true, finds: { newest: '0.5.0', newer: true } });
   await page.goto('');
-  await card(page, 'Rushes 0.5.0 is out').getByRole('button', { name: 'Later' }).click();
+  await (await offer(page, 'Rushes 0.5.0 is out')).getByRole('button', { name: 'Later' }).click();
+  await expect(page.getByRole('dialog', { name: 'Notices' })).toContainText('Nothing new.');
   await expect(page.locator('.notice')).toHaveCount(0);
   await page.reload();
   await expect(version(page)).toContainText('Update available');
@@ -179,38 +196,44 @@ test('the version is easy to find: the foot, the rail, a phone, the palette, and
 test('a page from before the update says to reload', async ({ page }) => {
   await set(page, 'updates', { version: '0.5.0', page: 'index-other.js' });
   await page.goto('');
-  await expect(card(page, 'Reload to finish the update').getByRole('button', { name: 'Reload' })).toBeVisible();
+  await expect((await offer(page, 'Reload to finish the update')).getByRole('button', { name: 'Reload' })).toBeVisible();
   await expect(version(page)).toContainText('Reload to finish');
 });
 
 test('a missing model is suggested once, downloads in place, and "Not now" holds', async ({ page }) => {
   await set(page, 'readiness', { missing: [WORDS] });
   await page.goto('#/take/sample-take/talking-head/run');
-  const c = card(page, 'Cleaner cuts between words');
+  const c = await offer(page, 'Cleaner cuts between words');
   await expect(c).toContainText('378 MB, free, licence Apache-2.0');
+  await expect(page.locator('.notice')).toHaveCount(0);
   await c.getByRole('button', { name: 'Not now' }).click();
   await page.reload();
   await expect(version(page)).toBeVisible();
   await page.waitForTimeout(800);
-  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Notices', exact: true })).toBeVisible();
   await page.context().clearCookies({ name: 'rushes_suggest_hushed' });
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await c.getByRole('button', { name: 'Download' }).click();
-  await expect(card(page, 'of 378 MB').getByRole('progressbar')).toBeVisible();
+  await (await offer(page, 'Cleaner cuts between words')).getByRole('button', { name: 'Get it, 378 MB' }).click();
+  await expect(await offer(page, 'of 378 MB')).toBeVisible();
+  await shut(page);
+  await expect(page.locator('.notice')).toHaveCount(0); // its progress is in the bell, how it ends is said
   await expect(card(page, 'Downloaded: cleaner cuts between words.')).toBeVisible({ timeout: 10_000 });
 });
 
 test('a download that fails can be tried again; nothing is suggested that cannot be downloaded', async ({ page }) => {
   await set(page, 'readiness', { missing: [WORDS], fails: 'Not enough disk space. Free some space and try again.' });
   await page.goto('#/take/sample-take/talking-head/run');
-  await card(page, 'Cleaner cuts').getByRole('button', { name: 'Download' }).click();
-  await expect(card(page, 'Not enough disk space').getByRole('button', { name: 'Try again' })).toBeVisible();
+  await (await offer(page, 'Cleaner cuts')).getByRole('button', { name: 'Get it, 378 MB' }).click();
+  const c = (await offer(page, 'Not enough disk space'));
+  await expect(c.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await shut(page);
+  await expect(card(page, 'The download did not finish').getByRole('button', { name: 'Try again' })).toBeVisible();
   await set(page, 'readiness', { missing: [{ ...WORDS, parts: [{ ...WORDS.parts[0], download: false }] }] });
   await page.reload();
   await expect(version(page)).toBeVisible();
   await page.waitForTimeout(800);
-  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Notices', exact: true })).toBeVisible();
 });
 
 test('little space is said once a day; a kind that is off is only in the list', async ({ page }) => {
@@ -225,51 +248,55 @@ test('little space is said once a day; a kind that is off is only in the list', 
 });
 
 // ---- the stack itself
+const FAILED = { ...READY, phase: 'failed', during: 'download', asked: true, why: 'GitHub could not be reached.' };
+/** Three that lie over the page: two edits that ended, and a download that failed. */
 async function several(page: Page) {
   const app = await shellBridge(page);
-  await set(page, 'readiness', { missing: [WORDS] });
-  await set(page, 'room', { free: 2.1e9, low: true });
-  await page.goto('#/take/sample-take/talking-head/run');
-  await expect(card(page, 'Little space')).toBeVisible();
-  await expect(card(page, 'Cleaner cuts')).toHaveCount(0); // a suggestion waits until nothing else asks
-  await app.tell(READY);
-  await expect(card(page, 'is ready')).toBeVisible();
+  const edits = await endingRuns(page, { film: 'failed', walk: 'waiting' });
+  await page.goto('#/');
+  await expect.poll(() => app.asked).toContain('hello');
+  await page.waitForTimeout(300);
+  await edits.end();
+  await expect(page.getByRole('button', { name: /^Notices, 2 new/ })).toBeVisible();
+  await app.tell(FAILED);
+  await expect(page.getByRole('button', { name: /^Notices, 3 new/ })).toBeVisible();
   return app;
 }
 
 test('the stack: newest first, in order, clear of the player, closed by keys and by a swipe', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await several(page);
-  await expect(page.locator('.notice')).toHaveCount(2);
+  await expect(page.locator('.notice')).toHaveCount(3);
   await page.waitForTimeout(400);
   const boxes = await page.locator('.notice').evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top).map((r) => [r.top, r.bottom, r.right]));
-  await expect(page.locator('.notice').first()).toContainText('is ready');
+  await expect(page.locator('.notice').first()).toContainText('was not downloaded');
   for (let i = 1; i < boxes.length; i++) expect(boxes[i][0]).toBeGreaterThanOrEqual(boxes[i - 1][1]);
   expect(boxes[0][0]).toBeGreaterThanOrEqual((await page.locator('.toolbar').boundingBox())!.height);
   // the shortcut goes to the newest, the arrows on, Escape closes it and the next one has the focus
   await page.keyboard.press('Control+8');
-  await expect(card(page, 'is ready')).toBeFocused();
+  await expect(card(page, 'was not downloaded')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Escape');
-  await expect(card(page, 'is ready')).toHaveCount(0);
+  await expect(card(page, 'was not downloaded')).toHaveCount(0);
   await expect(page.locator('.notice:focus')).toHaveCount(1);
   // a swipe to the right closes, one to the left does not
   const c = page.locator('.notice').first();
+  const words = await c.locator('.title').innerText();
   const b = (await c.boundingBox())!;
   const drag = async (dx: number) => { await page.mouse.move(b.x + 60, b.y + 12); await page.mouse.down(); await page.mouse.move(b.x + 60 + dx, b.y + 12, { steps: 6 }); await page.mouse.up(); };
   await drag(-120);
   await page.waitForTimeout(400);
-  await expect(card(page, 'Little space')).toBeVisible();
+  await expect(card(page, words)).toBeVisible();
   await drag(160);
-  await expect(card(page, 'Little space')).toHaveCount(0);
-  await expect(card(page, 'Cleaner cuts')).toBeVisible(); // now it is the only one
+  await expect(card(page, words)).toHaveCount(0);
+  await expect(page.locator('.notice')).toHaveCount(1);
 });
 
 test('the bell keeps them, and Clear all empties it', async ({ page }) => {
   await several(page);
   const bell = page.getByRole('button', { name: /^Notices/ });
-  await expect(bell).toHaveAccessibleName(/3 new/); // the suggestion that waits is there too
+  await expect(bell).toHaveAccessibleName(/3 new/);
   await bell.click();
   const list = page.getByRole('dialog', { name: 'Notices' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
@@ -285,9 +312,7 @@ test('the bell keeps them, and Clear all empties it', async ({ page }) => {
 test('a phone shows one at a time with large targets, below the bar', async ({ browser }) => {
   const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
   const page = await ctx.newPage();
-  await set(page, 'readiness', { missing: [WORDS] });
-  await set(page, 'room', { free: 2.1e9, low: true });
-  await page.goto('#/take/sample-take/talking-head/run');
+  await several(page);
   await expect(page.locator('.notice')).toHaveCount(1);
   for (const b of await page.locator('.notice button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const box = (await page.locator('.notice').boundingBox())!;
@@ -346,7 +371,7 @@ for (const scheme of ['dark', 'light'] as const) test(`accessible, ${scheme}`, a
   await check('.list');
   await page.keyboard.press('Escape');
   await page.goto('#/settings/updates');
-  await app.tell(READY);
+  await app.tell({ ...READY, during: null, why: null });
   await check('.settings');
   await page.goto('#/settings/notices');
   await check('.settings');
@@ -380,11 +405,14 @@ for (const [w, h] of [[1600, 1000], [1440, 900], [1100, 760], [820, 900], [390, 
     const look = async (where: string, scrolled = false) => {
       await page.waitForTimeout(450); // it looks for a place four times a second
       expect.soft(await covered(page, scrolled), where).toEqual([]);
+      // a page that is full has none, and then the bell carries the mark
+      if (!await page.locator('.notice').count()) return expect.soft(page.getByRole('button', { name: /^Notices, \d+ new/ }), where).toBeVisible();
       const b = (await page.locator('.notice').first().boundingBox())!;
-      expect.soft(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h && b.height > 60, `${where}: in the window, ${JSON.stringify(b)}`).toBe(true);
+      expect.soft(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h && b.height >= 32, `${where}: in the window, ${JSON.stringify(b)}`).toBe(true);
     };
     for (const where of PAGES) {
       await go(where);
+      await app.tell({ ...FAILED, why: `It stopped before ${where}.` }); // said again on each page
       await look(where);
     }
     await go(PAGES[3]);
@@ -413,13 +441,13 @@ test('the version is whole at the foot of the phone\'s navigation, however long 
 test('the page about updates says it itself: no card over it, and the card is back after it', async ({ page }) => {
   const app = await shellBridge(page);
   await page.goto('#/');
-  await app.tell(READY);
-  await expect(card(page, 'is ready')).toBeVisible();
+  await app.tell(FAILED);
+  await expect(card(page, 'was not downloaded')).toBeVisible();
   await page.evaluate(() => { location.hash = '#/settings/updates'; });
   await expect(page.locator('.notice')).toHaveCount(0);
-  await expect(page.locator('.settings')).toContainText('Rushes 0.5.0 is ready');
+  await expect(page.locator('.settings')).toContainText('GitHub could not be reached.');
   await page.evaluate(() => { location.hash = '#/'; });
-  await expect(card(page, 'is ready')).toBeVisible();
+  await expect(card(page, 'was not downloaded')).toBeVisible();
 });
 
 test('a card stands clear of the switches and buttons of the settings', async ({ page }) => {
@@ -447,11 +475,11 @@ test('whatever goes on, the button says what the update waits for', async ({ pag
       await set(page, 'going', { work: [kind] });
       await app.tell({ phase: 'idle' });
       await app.tell(READY);
-      await expect(card(page, 'is ready').getByRole('button', { name: `Update when ${when}` })).toBeVisible();
+      await expect((await offer(page, 'is ready')).getByRole('button', { name: `Update when ${when}` })).toBeVisible();
     }
     // it ends by itself: the button follows within seconds
     await set(page, 'going', { work: [] });
-    await expect(card(page, 'is ready').getByRole('button', { name: 'Update and restart' })).toBeVisible();
+    await expect((await offer(page, 'is ready')).getByRole('button', { name: 'Update and restart' })).toBeVisible();
   } finally { await set(page, 'going', { work: [] }); }
 });
 

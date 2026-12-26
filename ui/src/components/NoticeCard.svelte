@@ -1,31 +1,37 @@
 <script lang="ts">
   // One notice on screen, in any of its three weights. CSS transitions move it, so a card that is still arriving can turn
   // round, and a new neighbour pushes it from wherever it is. A swipe to the right, the cross, Escape or Delete close it.
-  import { onMount } from 'svelte';
-  import { howFar, life, swiped, type Notice } from '../lib/noticeModel';
+  import { onMount, untrack } from 'svelte';
+  import { howFar, life, spoken, swiped, type Notice } from '../lib/noticeModel';
   import { notices } from '../lib/notices.svelte';
   import Icon from './Icon.svelte';
 
-  let { n, y, held, most = Infinity, onheight, onleft }: { n: Notice; y: number; held: boolean; most?: number; onheight: (id: number, h: number) => void; onleft: (id: number) => void } = $props();
+  let { n, y, held, slim = false, most = Infinity, onheight, onleft }: { n: Notice; y: number; held: boolean; /** one line, where a page has no room for a card */ slim?: boolean; most?: number; onheight: (id: number, h: number, slim: boolean) => void; onleft: (id: number) => void } = $props();
   let el: HTMLElement;
   let here = $state(false);
   let drag = $state(0);
   let dragging = $state(false);
   let height = $state(0);
-  const low = $derived(height > most);
+  const low = $derived(!slim && height > most);
+  const short = $derived(n.title ?? n.text);
   const at = $derived(n.progress ? howFar(n.progress) : null);
   const icon = $derived(n.weight === 'progress' ? 'download' : n.tone === 'ok' ? 'check' : n.tone === 'error' ? 'warn' : null);
 
   /** The height it wants, also where there is less room and it scrolls. */
   const tall = () => (low ? el.scrollHeight : el.offsetHeight);
-  const say = () => { height = tall(); onheight(n.id, height); };
+  const say = () => { height = tall(); onheight(n.id, height, slim); };
   onMount(() => {
     say(); // forces the first layout too, so the arrival below is a transition
     here = true;
+  });
+  $effect(() => {
+    void slim;
+    untrack(say);
     if (typeof ResizeObserver !== 'function') return;
     const seen = new ResizeObserver(() => say());
     seen.observe(el);
-    seen.observe(el.querySelector('.what')!); // it grows inside a card that is held low
+    const what = el.querySelector('.what');
+    if (what) seen.observe(what); // it grows inside a card that is held low
     return () => seen.disconnect();
   });
 
@@ -33,7 +39,7 @@
   let left = 0;
   let for_ = -1;
   $effect(() => {
-    const ms = life(n);
+    const ms = life(n, slim);
     if (ms === null || n.leaving) return;
     if (for_ !== n.at) { for_ = n.at; left = ms; }
     if (held || dragging) return;
@@ -77,12 +83,16 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
 <!-- the stack says it aloud (NoticeStack), so the card itself is no live region -->
 <div
-  class="notice {n.tone} {n.weight}" class:here class:leaving={n.leaving} class:dragging class:low bind:this={el}
+  class="notice {n.tone} {n.weight}" class:here class:leaving={n.leaving} class:dragging class:low class:slim bind:this={el}
   role={n.tone === 'error' ? 'alert' : 'status'} aria-live="off" aria-label={n.title ?? undefined} tabindex="-1"
   data-notice={n.key ?? n.id} style="--y:{y}px;--drag:{drag}px" style:max-height={low ? `${most}px` : undefined} inert={n.leaving}
   onkeydown={keys} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
 >
   {#if icon}<span class="mark"><Icon name={icon} size={16} /></span>{/if}
+  {#if slim}
+    <button class="line" title={spoken(n)} aria-label="{short} Open the list of notices" onclick={() => notices.show(true)}><span>{short}</span></button>
+    {#if n.main && n.weight !== 'progress'}<button class="btn sm" onclick={() => { onleft(n.id); notices.answer(n.id); }}>{n.main.label}</button>{/if}
+  {:else}
   <div class="what">
     {#if n.title}<p class="title">{n.title}</p>{/if}
     <p class="text">{n.text}{#if n.times > 1}<span class="times">{' '}({n.times} times)</span>{/if}</p>
@@ -99,6 +109,7 @@
       </div>
     {/if}
   </div>
+  {/if}
   <button class="btn ghost icon sm close" aria-label={n.weight === 'progress' ? 'Hide' : 'Dismiss'} title={n.weight === 'progress' ? 'Hide. It goes on, and the bell has it' : 'Dismiss'} onclick={() => close()}><Icon name="x" size={14} /></button>
 </div>
 
@@ -106,14 +117,23 @@
   .notice {
     position: absolute; top: 0; right: 0; display: flex; align-items: flex-start; gap: var(--s-4); width: 100%; padding: var(--s-5) var(--s-4) var(--s-5) var(--s-6);
     border-radius: var(--r-md); background: var(--c-raised); box-shadow: var(--e-pop); color: var(--c-text);
+    /* it comes from the side by no more than what is free beside it */
+    --travel: var(--s-5);
     pointer-events: auto; touch-action: pan-y; outline: none;
-    transform: translate3d(calc(var(--drag) + 24px), var(--y), 0); opacity: 0;
+    transform: translate3d(calc(var(--drag) + var(--travel)), var(--y), 0); opacity: 0;
     transition: transform var(--m-panel) var(--ease-panel), opacity var(--m-fast) var(--ease);
   }
   .notice.low { overflow: hidden auto; overscroll-behavior: contain; }
   .notice.here { transform: translate3d(var(--drag), var(--y), 0); opacity: 1; }
-  .notice.leaving { z-index: -1; transform: translate3d(calc(var(--drag) + 24px), var(--y), 0); opacity: 0; transition: transform var(--m-exit) var(--ease-exit), opacity var(--m-exit) var(--ease-exit); }
+  .notice.leaving { z-index: -1; transform: translate3d(calc(var(--drag) + var(--travel)), var(--y), 0); opacity: 0; transition: transform var(--m-exit) var(--ease-exit), opacity var(--m-exit) var(--ease-exit); }
   .notice.dragging { transition: none; cursor: grabbing; }
+  /* one line: what it says, its action where there is room, and the cross */
+  .notice.slim { align-items: center; gap: var(--s-3); --travel: 0px; height: var(--h-md); padding: 0 var(--s-2) 0 var(--s-5); container-type: inline-size; }
+  .slim .mark { margin-top: 0; }
+  .line { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--c-text); overflow: hidden; text-align: left; }
+  .line span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slim .btn { flex: none; margin: 0; }
+  @container (max-width: 259px) { .slim .btn:not(.close) { display: none; } }
   .notice:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   .mark { flex: none; display: grid; margin-top: 1px; color: var(--c-muted); }
   .ok .mark { color: var(--c-success); }
@@ -139,6 +159,10 @@
   @media (pointer: coarse) {
     .close { margin: calc(-1 * var(--s-4)) calc(-1 * var(--s-3)) 0 0; }
     .close::after { content: none; }
+    .notice.slim { height: var(--h-touch); padding-right: 0; }
+    .slim .close { margin: 0; }
+    /* a narrow place on a phone: two short lines instead of half of one */
+    .line span { display: -webkit-box; font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
     .link { min-height: var(--h-touch); margin-top: 0; }
     .acts .btn, .note .acts .btn { height: var(--h-touch); }
   }
