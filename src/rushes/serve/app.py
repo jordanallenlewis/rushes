@@ -851,8 +851,9 @@ def build_app(cfg: Config) -> Starlette:
         once, so the player shows it; a message only a language model can read is read meanwhile (GET .../live has it)."""
         from .. import feedback  # noqa: PLC0415
         from .. import thread as thread_mod  # noqa: PLC0415
+        from ..artifacts import read_artifact  # noqa: PLC0415
         from ..conversation import turn  # noqa: PLC0415
-        from ..directions import MAX_TEXT, parse_to_run, shown  # noqa: PLC0415
+        from ..directions import MAX_TEXT, heard, parse_to_run, shown  # noqa: PLC0415
 
         if len(body["text"]) > MAX_TEXT:
             raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
@@ -863,21 +864,25 @@ def build_app(cfg: Config) -> Starlette:
             graph = pickup_mod.graph_of(ctx.profile)
             return set().union(*(pickup_mod.touched(graph, s) for s in stages))
 
+        read: dict = {}
+
         def look() -> tuple[set, dict | None]:
             ctx, base = history_mod.context(t, run, prof, profile_dirs())
             if body["mode"] != "change":
                 return steps(ctx, [None]), None
-            got = parse_to_run(ctx, base, text, at=at, selected=about)
+            got, noted = parse_to_run(ctx, base, text, at=at, selected=about), None
             if not got["understood"] and not got.get("refused"):  # the phrasebook of notes next, as ``turn`` does
                 note = {"text": text, "scope": "video", "t": float(at or 0)}
                 does, _ = pickup_mod.peek(ctx, base, {}, thread_mod._merge({}, {}, note))
                 if any(n["status"] != "not_understood" for n in does["notes"]):
-                    got = got | {"understood": True, "changes": shown(ctx, {}, does)}
+                    got, noted = got | {"understood": True, "changes": shown(ctx, {}, does)}, does["notes"][0]
+            pack = read_artifact(ctx.outdir / "work/draft/review.json", "review_pack")
+            said = ctx.outdir / "work/sentences.json"
+            read["heard"] = heard(got, noted, pack, at, list(read_artifact(said, "sentences")) if said.is_file() else None)
             # not understood without help: no step stops for it until it is read
             return steps(ctx, [c.get("stage") for c in got["changes"]]), got
 
         # its place is where it was sent: what is asked for while it is read comes after it
-        read: dict = {}
         held: set[str] = set()  # what was chosen before the message; ``pickup`` keeps it true
         known = threading.Event()
 
@@ -888,7 +893,8 @@ def build_app(cfg: Config) -> Starlette:
                 log_so_far = thread_mod.load(t)["messages"]
                 got = parse_to_run(ctx, base, text, at=at, selected=about, llm=True, structure_only=True, messages=log_so_far)
                 if got["understood"]:
-                    read["parsed"] = got
+                    pack = read_artifact(ctx.outdir / "work/draft/review.json", "review_pack")
+                    read["heard"] = heard(got, None, pack, at, None)._replace(spot=read["heard"].spot)
                     pickup.learn(live.take, item, got["changes"], steps(ctx, [c.get("stage") for c in got["changes"]]))
             except Exception as e:  # noqa: BLE001 - it is read again when the run picks it up, and answered then
                 log(f"serve: a message was not read ahead ({type(e).__name__}: {e})")
@@ -900,7 +906,7 @@ def build_app(cfg: Config) -> Starlette:
             if "reading" in read:
                 read["reading"].join()
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"), held=held)
+            return turn(ctx, body["mode"], text, at, about, undo, words, held=held, heard=read.get("heard"))
 
         def there() -> set[str]:
             return feedback.choices(feedback.read_doc(t))

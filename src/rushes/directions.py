@@ -21,7 +21,7 @@ import copy
 import math
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import feedback as fb
 from .trims import norm
@@ -649,6 +649,87 @@ def of_note(r: dict, pack: dict, ctx: Any = None) -> list[dict]:
     return out or [{"say": str(r["text"]), "stage": fb.rerun_from(r.get("changes") or [], ctx), "t": r["t"]}]
 
 
+class Heard(NamedTuple):
+    """What a message meant when it was sent. A run can change the cut before it is written: then "this" and the playhead
+    would mean something else."""
+
+    parsed: dict | None  # what was read in it (``parse``); None: it is read again, at the same words of the recording
+    pieces: dict[str, dict]  # the kept pieces of that moment, by id
+    spot: tuple[str, float] | None  # the recording and its second under the playhead
+
+
+def heard(parsed: dict, note: dict | None, pack: dict, at: float | None, sentences: list[dict] | None) -> Heard:
+    """``note``: what the phrasebook made of a message that ``parse`` did not read (one of ``feedback.apply``'s ``notes``)."""
+    pieces = {c["id"]: c for c in pack.get("cuts") or []}
+    on = next((c for c in pieces.values() if at is not None and float(c["out0"]) <= at < float(c["out1"])), None)
+    spot = (str(on.get("rush", "main")), float(on["src0"]) + (at or 0.0) - float(on["out0"])) if on else None
+    if note is None:
+        return Heard(parsed if parsed["understood"] else None, pieces, spot)
+    cut = [s for s in sentences or [] if int(s["id"]) in (note.get("cut") or [])]
+    if on and cut:  # the sentence itself, not the words of it the player leaves out
+        return Heard(None, pieces, (spot[0] if spot else "main", (float(cut[0]["t0"]) + float(cut[0]["t1"])) / 2))
+    placed = {"reject", "change", "keep"} & note.keys()
+    return Heard(parsed if placed and parsed["changes"] else None, pieces, spot)
+
+
+def spot_now(was: Heard, pack: dict) -> float | None:
+    """Where the words that were under the playhead play now; None when they are not in the edit."""
+    if was.spot is None:
+        return None
+    rush, src = was.spot
+    for c in pack.get("cuts") or []:
+        if not c.get("cold_open") and c.get("rush", "main") == rush and float(c["src0"]) <= src < float(c["src1"]):
+            return round(float(c["out0"]) + src - float(c["src0"]), 6)
+    return None
+
+
+def still(was: Heard, pack: dict) -> dict:
+    """What a message was read as when it was sent, for the edit as it is now: about the same decision whatever it is by now,
+    and for a piece of the cut that got another edge about the same words. ``unavailable`` when that is gone."""
+    parsed = was.parsed or {"understood": False, "changes": []}
+    index, changes = _index(pack), []
+    for c in parsed["changes"]:
+        entry = c.get("decision")
+        if entry is None:
+            changes.append(c)
+            continue
+        if hit := index.get(entry["id"]):
+            now_ = [{**entry, "rev": hit[1]["rev"]}] if "rev" in entry else [entry]
+        else:
+            now_ = _same_words(entry, was.pieces.get(entry["id"]), pack)
+        if not now_:
+            return {"understood": False, "changes": [], "message": f"the part you meant {GONE}", "unavailable": True}
+        changes += [{**c, "decision": e} for e in now_]
+    return {**parsed, "changes": changes}
+
+
+def _same_words(entry: dict, was: dict | None, pack: dict) -> list[dict]:
+    """A decision about a piece of the cut that is not in the edit in that form any more, for the pieces its words are in."""
+    if was is None:
+        return []
+    out = []
+    for c in pack.get("cuts") or []:
+        if c.get("cold_open") or c.get("rush") != was.get("rush"):
+            continue
+        shared = min(float(c["src1"]), float(was["src1"])) - max(float(c["src0"]), float(was["src0"]))
+        if shared <= 0:
+            continue
+        head = {"id": c["id"], "rev": c["rev"]}
+        here = {w["ref"]: w for w in c.get("words") or []}
+        if "words" in entry:
+            mine = {k: left for k, refs in entry["words"].items() if (left := [r for r in refs if r in here])}
+            out += [{**entry, **head, "words": mine}] if mine else []
+        elif "edges" in entry:
+            out += [{**entry, **head}] if shared * 2 > float(was["src1"]) - float(was["src0"]) else []
+        elif set(c.get("sids") or []) <= set(was.get("sids") or []):
+            out.append({**entry, **head})
+        else:  # it holds more than what was meant
+            said = {w["ref"] for w in was.get("words") or []}
+            refs = [r for r, w in here.items() if r in said and not w.get("out")]
+            out += [{**head, "action": "change", "words": {"out": refs}}] if refs else []
+    return out
+
+
 def shown(ctx: Any, parsed: dict, res: dict) -> list[dict]:
     """All an applied message changed (``feedback.apply_to_run``'s answer), for the player: what was read in it, else what
     the phrasebook did, and never nothing when the edit is another one now."""
@@ -661,6 +742,20 @@ def shown(ctx: Any, parsed: dict, res: dict) -> list[dict]:
         pack = read_artifact(Path(ctx.outdir) / "work/draft/review.json", "review_pack")
         out = [c for r in res["notes"] for c in of_note(r, pack, ctx)]
     return out or [{"say": "This change", "stage": res["rerun_from"], "t": None}]
+
+
+def review_now(ctx: Any) -> dict:
+    """The review pack of the run as its files are now."""
+    from . import review_pack  # noqa: PLC0415
+    from .overlays import live  # noqa: PLC0415
+
+    return review_pack.build(
+        Path(ctx.outdir),
+        take=Path(ctx.take),
+        max_chars=int(ctx.p("captions.max_chars", 32)),
+        lines=int(ctx.p("captions.lines", 1)),
+        live=lambda owner: live(ctx, owner),
+    )
 
 
 def parse_to_run(
@@ -680,11 +775,10 @@ def parse_to_run(
     decided and the ``messages`` of the thread so far (``rushes.standing``). Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
-    from . import disclosure, job_report, review_pack  # noqa: PLC0415
+    from . import disclosure, job_report  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
-    from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
     from .standing import standing  # noqa: PLC0415
 
@@ -693,13 +787,7 @@ def parse_to_run(
     if at is not None and not (math.isfinite(at) and at >= 0):
         raise RushesError("usage", f"at must be a finite number of seconds, 0 or more (got {at})", fix="--at 12.5")
     take, run = Path(ctx.take), Path(ctx.outdir)
-    pack = review_pack.build(
-        run,
-        take=take,
-        max_chars=int(ctx.p("captions.max_chars", 32)),
-        lines=int(ctx.p("captions.lines", 1)),
-        live=lambda owner: live(ctx, owner),
-    )
+    pack = review_now(ctx)
     r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music

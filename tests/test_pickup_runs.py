@@ -11,7 +11,8 @@ pytest.importorskip("httpx")
 
 from rushes import directions
 
-from .test_serve_pickup import Box, during, finished, hand, no, pack_of, patch, root, save, say  # noqa: F401
+from .test_review_pack import _fixed_edit, _write_run
+from .test_serve_pickup import Box, during, finished, hand, no, pack_of, patch, plan_another_card, root, save, say  # noqa: F401
 
 
 def seen_by_the_last_run(box):
@@ -254,3 +255,115 @@ def test_an_undo_brings_the_dragged_corner_back(root):  # noqa: F811
     finished(box)
     assert box.edits()["profile"]["camoverlay.corner"] == "top-left"
     assert json.loads((box.take / "feedback.json").read_text())["decisions"][0]["params"] == {"corner": "top-left", "size": 0.3}
+
+
+@pytest.mark.parametrize("during_a_run", [True, False])
+def test_a_card_that_was_planned_anew_never_stops_a_later_apply(root, during_a_run):  # noqa: F811
+    """The list still has the "no" to the card that is gone: the next Apply says so, and makes the rest."""
+    box = Box(root, [["transcribe"], ["transcribe"]])
+    g, c = box.graphic(), pack_of(box)["captions"][0]
+    box.start()
+    during(box, no(g))
+    plan_another_card(box)
+    finished(box)
+    quiet(box)
+    pack_of(box)  # the page looks at the new review
+    (box.dir / "finish-transcribe").unlink()
+    if during_a_run:
+        box.start()
+        during(box, no(g), hand(c, hold=1.5))
+        finished(box)
+        r = box.waiting()[-1]["result"]
+    else:
+        save(box, no(g), hand(c, hold=1.5))
+        r = box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]
+    assert [x["id"] for x in r["conflicts"]] == [g["id"]] and [x["id"] for x in r["applied"]] == [c["id"]]
+    assert box.edits()["captions"][0]["hold"] == 1.5
+    bad = {"schema": "rushes.feedback/1", "decisions": [no(g), {"id": "caption:0000000000", "action": "reject"}]}
+    assert box.c.post("/api/takes/take1/feedback", json=bad).status_code == 400  # one that never was there is still a mistake
+
+
+def recut(box, *kept):
+    """What a run does when it cuts anew: these sentences stay."""
+    words, sents, duration, fps, out_fps, _, g, o = _fixed_edit()
+    edit = (words, sents, duration, fps, out_fps, list(kept), g, o)
+    _write_run(box.take / "_rushes" / "talking-head", edit, [(0, 1, 30, "link-card", "docs", False)], [0])
+
+
+@pytest.mark.parametrize(
+    ("text", "after", "got"),
+    [
+        ("cut this sentence", [1, 2], {"cut": [1]}),  # another one is said at that second now
+        ("I do not need this", [1, 2], {"cut": [1]}),
+        ("cut this sentence", [0, 2], {}),  # it is out already: nothing else goes for it
+        ('take out the word "alpha." at 0:00.9', [1, 2], {"cut_words": ["word:main:1489-1612"]}),
+        ('change this caption to "Said"', [1, 2], {"captions": 1.316}),
+        ('change this caption to "Said"', [0, 2], {}),
+    ],
+)
+def test_a_message_means_what_was_there_when_it_was_sent(root, text, after, got):  # noqa: F811
+    """Said with the playhead on the second sentence, while the run cuts the video anew."""
+    box = Box(root, [["transcribe"]])
+    box.start()
+    r = box.c.post("/api/takes/take1/thread", json={"mode": "change", "text": text, "at": 0.9, "during": True})
+    assert r.status_code == 202, r.text
+    recut(box, *after)
+    finished(box)
+    quiet(box)
+    ed = {k: v for k, v in box.edits().items() if v and k != "schema"}
+    if "captions" in got:
+        assert [(c["t"], c["text"]) for c in ed.pop("captions")] == [(got.pop("captions"), "Said")]
+    assert ed == got
+    if not ed and not got and after == [0, 2]:
+        assert told(box)[-1]["status"] == "unchanged"
+
+
+def test_a_piece_that_grew_loses_only_what_was_meant(root):  # noqa: F811
+    from rushes import directions as d
+
+    word = lambda n, at: {"ref": f"word:main:{n}", "src0": at, "src1": at + 0.1}  # noqa: E731
+    old = {"id": "cut:aaaaaaaaaa", "rev": "0" * 8, "src0": 1.0, "src1": 2.0, "sids": [1], "words": [word(1, 1.2)]}
+    new = {
+        "id": "cut:bbbbbbbbbb",
+        "rev": "1" * 8,
+        "src0": 1.0,
+        "src1": 3.0,
+        "sids": [1, 2],
+        "words": [word(1, 1.2), word(2, 2.2)],
+    }
+    was = d.Heard({"understood": True, "changes": [{"decision": {"id": old["id"], "action": "reject"}}]}, {old["id"]: old}, None)
+    (c,) = d.still(was, {"cuts": [new]})["changes"]
+    assert c["decision"] == {"id": new["id"], "rev": new["rev"], "action": "change", "words": {"out": ["word:main:1"]}}
+    (c,) = d.still(was, {"cuts": [{**new, "sids": [1]}]})["changes"]
+    assert (c["decision"]["id"], c["decision"]["action"]) == (new["id"], "reject")
+    longer = was._replace(parsed={"understood": True, "changes": [{"decision": {"id": old["id"], "edges": {"src1": 2.5}}}]})
+    assert d.still(longer, {"cuts": [new]})["changes"][0]["decision"] == {
+        "id": new["id"],
+        "rev": new["rev"],
+        "edges": {"src1": 2.5},
+    }
+    assert d.still(was, {"cuts": []})["unavailable"]
+
+
+def test_a_text_said_between_two_changes_by_hand_stays_and_is_told_as_it_is(root):  # noqa: F811
+    """A by hand, "B" in the chat, A with a length by hand: B and the length, and the log never says that A is done. So the
+    next length by hand does not bring A back either."""
+    box = Box(root, [["transcribe"]])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    during(box, hand(c, text="A"))
+    say(box, 'change this caption to "B"', c["id"])
+    during(box, hand(c, text="A", hold=1.5))
+    finished(box)
+    quiet(box)
+    row = lambda: (box.edits()["captions"][0]["text"], box.edits()["captions"][0]["hold"])  # noqa: E731
+    assert row() == ("B", 1.5)
+    done = json.loads((box.take / "_rushes/talking-head/feedback_log.json").read_text())["applied"]
+    from rushes import feedback
+
+    assert feedback.entry_fp(hand(c, text="A", hold=1.5)) not in {r["entry"] for r in done}
+    there = json.loads((box.take / "feedback.json").read_text())["decisions"]
+    assert [(d.get("text"), d["hold"]) for d in there] == [(None, 1.5)]
+    save(box, *[{**d, "hold": 2.5} for d in there])
+    assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+    assert row() == ("B", 2.5)

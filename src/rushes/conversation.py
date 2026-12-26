@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import directions, disclosure, edit_history, edit_log, feedback, job_report, origin, settings, standing, thread
+from . import directions, disclosure, edit_history, edit_log, feedback, job_report, notes, origin, settings, standing, thread
 from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
@@ -253,15 +253,16 @@ def turn(
     selected: str | None,
     undo: str | None,
     words: str | None = None,
-    parsed: dict | None = None,
     held: set[str] | None = None,
+    heard: directions.Heard | None = None,
 ) -> dict:
-    """One turn. ``parsed``: what a language model read in ``text`` already (``directions.parse_to_run``), so that it is
-    not asked twice; it is checked against the edit as it is now like every decision. ``held``: what the take's
+    """One turn. ``heard``: what it meant when it was sent, for one that had to wait: a run
+    can have changed the edit since, and a language model is not asked twice. It is checked against the edit as it is now like
+    every decision. ``held``: what the take's
     feedback file has asked for ever since the message was sent (``feedback.choices``), for one that had to wait; what
     this message writes there, or an undo brings back, is added to it. The answer's ``shows`` is what was
     changed, for the player."""
-    text, read, shows = text.strip(), parsed, []
+    text, shows = text.strip(), []
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
     if words is not None and (
@@ -302,8 +303,20 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
-            note = {"text": text, "scope": "video", "t": float(at or 0)}
+            place = at
+            if heard and heard.spot:  # a run can have changed the cut since: the same words, not the same second
+                place = directions.spot_now(heard, directions.review_now(ctx))
+            gone = place is None and at is not None
+            parsed = directions.parse_to_run(ctx, profile, text, at=at if gone else place, selected=selected)
+            if heard and heard.parsed and any("decision" in c for c in heard.parsed["changes"]):
+                parsed = directions.still(heard, read_artifact(ctx.outdir / "work/draft/review.json", "review_pack"))
+            elif heard and heard.parsed and not parsed["understood"] and not parsed.get("refused"):
+                parsed = heard.parsed
+            elif heard and any("decision" in c for c in parsed["changes"]):  # it meant nothing there when it was sent
+                parsed = {"understood": False, "changes": []}
+            elif gone and notes.intent(text) in notes.LOCAL:
+                parsed = {"understood": False, "changes": [], "unavailable": True}  # what was said there is not in the edit
+            note = {"text": text, "scope": "video", "t": float((at if gone else place) or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
@@ -311,14 +324,12 @@ def turn(
             refused = bool(parsed.get("refused"))
             if refused:  # understood, and it would spoil the picture: the answer says what works instead
                 reply.update(status="unchanged", text=parsed["message"])
-            if not parsed["understood"] and not refused and read is not None:
-                parsed = read
             if not parsed["understood"] and not refused:
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
                     try:
                         parsed = directions.parse_to_run(
-                            ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
+                            ctx, profile, text, at=note["t"], selected=selected, llm=True, structure_only=True, messages=msgs
                         )
                     except NoRoom as error:
                         reply.update(status="noted", text=f"{error.notice} Saved as a note. The video has not changed.")
