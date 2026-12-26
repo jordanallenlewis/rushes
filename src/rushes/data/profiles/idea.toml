@@ -41,7 +41,6 @@ enabled = false
 [graphics.type]
 where = "all"               # a line without a drawing or a picture stands there in words
 fonts = "editorial"
-dark = 0.4                  # the ground is dark already
 
 [broll]
 max_per_min = 30.0          # a picture may stand over every line

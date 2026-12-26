@@ -1794,10 +1794,12 @@ def caption_alignment_errors(
     # the light stays on its word up to the next one; the last word keeps it until the captions end
     end = max((ev.end for ev in subs if ev.layer == 1), default=0) / 1000
     latest = [n[0] for n in words[1:]] + [end]
+    # the sound of a word may start before its first letter does: from the pause before it, never from the word before
+    earliest = [a if not k else min(a, max(words[k - 1][1], a - ONSET_BACK_S)) for k, (a, _b, _w) in enumerate(words)]
     if aside:
         burned = [k for k, w in enumerate(words) if not any(a - 0.02 <= w[0] < b - 0.02 for a, b in aside)]
         cut = lambda k: min((a for a, _ in aside if words[k][0] < a), default=math.inf)  # noqa: E731
-        latest = [min(latest[k], cut(k)) for k in burned]
+        latest, earliest = [min(latest[k], cut(k)) for k in burned], [earliest[k] for k in burned]
         words = [(words[k][0], min(words[k][1], cut(k)), words[k][2]) for k in burned]
     lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:
@@ -1830,8 +1832,6 @@ def caption_alignment_errors(
     if active:
         if len(runs) != len(words):
             errors.append(f"{len(runs)} highlights for {len(words)} words")
-        # the sound of a word may start before its first letter does: from the pause before it, never from the word before
-        earliest = [a if not k else min(a, max(words[k - 1][1], a - ONSET_BACK_S)) for k, (a, _b, _w) in enumerate(words)]
         for (start, end, token), (a, b, w), first, last in zip(runs, words, earliest, latest):
             shown = w.replace("{", "(").replace("}", ")").replace("\\", "/")
             off = max(start - 1000 * a, 1000 * first - start, 1000 * b - end, end - 1000 * max(b, last))

@@ -101,7 +101,7 @@ def in_the_way(take: Path) -> str:
     if any(p.suffix.lower() in VIDEO_EXT | AUDIO_EXT and p.is_file() and p.name[0] != "." for p in take.iterdir()):
         return "holds recordings"
     mine = re.compile(r"(line-\d{4}\..+|transcript\.(srt|vtt|json)|words\.json|script\.json)", re.I)  # Mac, Windows: one name
-    names = sorted(p.name for p in take.iterdir() if mine.fullmatch(p.name))
+    names = sorted(p.name for p in take.iterdir() if mine.fullmatch(p.name) or p.name.lower() == "recordings" and p.is_file())
     return f"holds {names[0]}, and Rushes writes a file of that name" if names else ""
 
 
@@ -115,7 +115,7 @@ def _ours(p: Path) -> bool:
 
 def read(p: Path) -> dict:
     """The script in ``p``, checked."""
-    return complete(read_artifact(p, "script"))
+    return numbered(read_artifact(p, "script"))
 
 
 def load(take: Path) -> dict:
@@ -125,7 +125,7 @@ def load(take: Path) -> dict:
 
 
 def save(take: Path, doc: dict) -> dict:
-    _validate(complete(doc))  # what cannot be read again is never written
+    _validate(numbered(doc))  # what cannot be read again is never written
     write_artifact(path(take), "script", doc)
     return doc
 
@@ -135,7 +135,7 @@ def clean(text: Any) -> str:
     return " ".join("".join(" " if unicodedata.category(c) in ("Cc", "Cs", "Co", "Cn") else c for c in str(text)).split())
 
 
-def complete(doc: dict) -> dict:
+def numbered(doc: dict) -> dict:
     """The document with a number for every line, in the order of the lines, and a picture for each."""
     lines, gone = doc["lines"], set(doc.get("gone") or [])
     given = [ln["n"] for ln in lines if "n" in ln]
@@ -347,10 +347,10 @@ def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[
     if not new_["lines"]:
         raise _no("A script needs at least one line.", "keep one")
     try:
-        complete(new_)
+        numbered(new_)
     except RushesError:
         _renumbered(new_)  # so many lines went in at one place that no number is left there
-        complete(new_)
+        numbered(new_)
         said.append(
             "The lines were counted anew. What was changed about them in the storyboard has to be done again, "
             "and a file you put in the folder for a line by hand needs the line's new number."

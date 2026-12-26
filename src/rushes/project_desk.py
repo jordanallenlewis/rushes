@@ -265,9 +265,10 @@ def _waiting(ctx: Any) -> dict | None:
 def show(take: Path, prof: Any, run: Path) -> dict:
     """Where one project stands, and the next step."""
     from . import agent_rights, signoff  # noqa: PLC0415
+    from .idea import script  # noqa: PLC0415
     from .pipeline import Ctx, load_state  # noqa: PLC0415
     from .serve.guard import files_beneath  # noqa: PLC0415
-    from .storyboard import approve, steer  # noqa: PLC0415
+    from .storyboard import approve, scripted, steer  # noqa: PLC0415
 
     take, run = Path(take), Path(run)
     ctx = Ctx(take=take, outdir=run, profile=prof)
@@ -295,6 +296,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             out["storyboard"] = {k: state[k] for k in ("state", "at", "by")}
             if state["state"] == "none":  # nobody approved it, and it is there
                 out["storyboard"]["state"] = "made" if _board(run) == "approved" else _board(run)
+            if out["script"] and not scripted.shown(take, script.load(take), doc):
+                out["script"] = "changed"
             board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
             out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
     if (run / "out").is_dir():

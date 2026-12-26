@@ -688,6 +688,8 @@ _ASKS_ITSELF = "a language model would read the words a second time; the agent i
 # Per action a tool does: every field of its request (docs/reference/serve-api.yaml) -> the argument, as ``tool:argument``,
 # or why an agent has none. ``profile`` is the argument of the same name everywhere.
 FIELDS: dict[str, dict[str, str]] = {
+    "POST /api/takes/{take}/idea": {"idea": "rushes_idea:idea", "seconds": "rushes_idea:seconds"},
+    "POST /api/takes/{take}/idea/change": {"changes": "rushes_idea:changes"},
     "POST /api/profile/draft": {"answers": "rushes_style_change:text", "set": "rushes_style_change:settings"},
     "POST /api/profile/save": {
         "answers": "rushes_style_change:text", "set": "rushes_style_change:settings",

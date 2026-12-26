@@ -194,6 +194,7 @@ def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
     before, after = P.load(name, [str(d)]), P.load(name, [str(dest)])
     assert after.chain[-1].name == "base.toml" and len(after.chain) == 2  # its own values, not the built-in of that name
     differ = {k for k, _x, _y in P.diff(before, after)}
+    differ = {next((x for x in left if k.startswith(f"{x}.")), k) for k in differ}  # a table is told of as one
     assert differ <= left | {"qa.max_pause"}, "a setting was lost without a word"
     assert after.get("qa.max_pause") > max(after.get("cut.max_pause"), after.get("cut.key_pause"))
     assert P.validate(after) == []

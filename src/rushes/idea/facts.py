@@ -44,8 +44,19 @@ _PARTS = {
     "⅓": " third ",
     "⅔": " thirds ",
 }
-_SHORT = {"k": 1e3, "K": 1e3, "M": 1e6, "mn": 1e6, "bn": 1e9, "tn": 1e12}  # "12k", "$3M"; "5m" are metres
-_WORD = re.compile(r"\d+(?:[.,]\d+)*(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?:k|K|M|mn|bn|tn)(?![^\W\d_]))?|[^\W\d_]+(?:['’][^\W\d_]+)*")
+_SHORT = {
+    "k": 1e3,
+    "K": 1e3,
+    "M": 1e6,
+    "MM": 1e6,
+    "mn": 1e6,
+    "mio": 1e6,
+    "Mio": 1e6,
+    "B": 1e9,
+    "bn": 1e9,
+    "tn": 1e12,
+}  # "12k", "$3M"; "5m" are metres
+_WORD = re.compile(r"\d+(?:[.,]\d+)*(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?:k|K|MM?|mn|[Mm]io|B|bn|tn)(?![^\W\d_]))?|[^\W\d_]+(?:['’][^\W\d_]+)*")
 
 
 def _value(digits: str) -> float:
@@ -59,8 +70,8 @@ def _value(digits: str) -> float:
 
 def _digits(word: str) -> float:
     """What a number written in digits is worth, with what is written against it: "12k", "10⁶"."""
-    m = re.fullmatch(r"([\d.,]+)(\D*)", word)
-    value, more = _value(m[1]), m[2]  # type: ignore[index]
+    digits = re.match(r"[\d.,]*\d", word)
+    value, more = _value(digits[0] if digits else "0"), word[digits.end() if digits else 0 :]
     if not more:
         return value
     if more in _SHORT:
@@ -74,6 +85,8 @@ def _digits(word: str) -> float:
 def numbers(text: str) -> dict[float, str]:
     """Every number of ``text`` by its value, as it is written there. Loose amounts have values below zero."""
     out: dict[float, str] = {}
+    text = re.sub(r"([$€£]\s?\d[\d.,]*)m\b", r"\1M", text)  # "$3m" is money, "3m" a length
+    text = re.sub(r"(\d)½", r"\1.5", text).replace("1/2", "½")
     for sign, said in _PARTS.items():
         text = text.replace(sign, said)
     words = [m[0] for m in _WORD.finditer(text.replace("-", " "))]
@@ -82,8 +95,8 @@ def numbers(text: str) -> dict[float, str]:
         w = words[k].lower()
         if w[0].isdecimal():  # not "²", which is no number of its own
             value, j = _digits(words[k]), k + 1
-            while j < len(words) and words[j].lower() in _SCALE:  # "3 million"
-                value, j = value * _SCALE[words[j].lower()], j + 1
+            while j < len(words) and (more := _SCALE.get(words[j].lower()) or _SHORT.get(words[j])):  # "3 million", "5 bn"
+                value, j = value * more, j + 1
             out.setdefault(value, " ".join(words[k:j]))
             k = j
             continue

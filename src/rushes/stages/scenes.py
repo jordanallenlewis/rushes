@@ -218,7 +218,11 @@ def _lines(
             return False
         return True
 
-    return scripted.scenes(doc, words, scripted.files_at(took, clips), total, busy(ctx), fits)
+    cuts, at = [], 0.0
+    for p in read_artifact(ctx.w("edl.json"), "edl")["pieces"]:
+        cuts.append(at)
+        at += round((float(p["src1"]) - float(p["src0"])) * fps) / fps
+    return scripted.scenes(doc, words, scripted.files_at(took, clips), total, busy(ctx), fits, cuts)
 
 
 def _film(

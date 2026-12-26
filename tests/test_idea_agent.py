@@ -75,7 +75,11 @@ async def _direct(call: Client) -> None:
     no = await call("rushes_idea", fails=True, action="film", **rain)
     assert "waiting for your approval" in no["error"]["message"]
     show = await call("rushes_project", action="show", profile="idea", **rain)
-    assert show["asks_first"]
+    assert show["asks_first"] and show["agent_may_sign"]  # the agent began it, and nobody asked to keep the say
+    board = await call("rushes_storyboard", profile="idea", **rain)
+    await call("rushes_storyboard_approve", profile="idea", seen=board["approval"]["seen"], **rain)
+    show = await call("rushes_project", action="show", profile="idea", **rain)
+    assert (show["storyboard"]["state"], show["storyboard"]["by"], show["step"]) == ("approved", "agent", "run")
 
 
 @needs_mcp

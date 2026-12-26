@@ -183,7 +183,7 @@ def test_a_drawn_scene_has_the_picture_to_itself(board, monkeypatch):
     ctx, got, _ = board()
     assert got["parts"]["b1"]
     shown = [{"part": "b1", "at": 0.5, "dur": 0.4, "score": {}}]
-    monkeypatch.setattr(drawn, "scenes_of", lambda *_: shown)
+    monkeypatch.setattr(drawn, "scenes_of", lambda *_, **_k: shown)
     _, got, said = board()
     assert got["parts"]["b1"] == []
     assert follow(ctx, said)[0]["groups"] == []

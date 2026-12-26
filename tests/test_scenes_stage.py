@@ -155,7 +155,7 @@ def test_the_lines_of_a_script_are_drawn_as_the_script_says(take):
         "say": said,
         "picture": {"kind": "drawn", "show": [{"icon": "house", "at": word}, {"icon": "flower", "at": said.split()[-1]}]},
     }
-    script.save(ctx.take, script.complete(script.new("Coffee", lines=[line])))
+    script.save(ctx.take, script.numbered(script.new("Coffee", lines=[line])))
     end = read_artifact(ctx.w("edl.json"), "edl")["runtime"]
     joined = {"main": "joined.mov", "duration": end, "width": 320, "height": 180, "fps": 30.0}
     write_artifact(ctx.w("ingest.json"), "ingest", {**joined, "clips": [{"file": "line-0100.mov", "t0": 0.0, "t1": end}]})

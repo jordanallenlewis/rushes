@@ -37,7 +37,7 @@ def painter():
 
 
 def a_doc(say="a jar of honey on a wooden table"):
-    return script.complete(
+    return script.numbered(
         script.new("Honey", lines=[{"say": "Here is honey.", "picture": {"kind": "make", "say": say}}, {"say": "It is sweet."}])
     )
 

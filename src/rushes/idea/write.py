@@ -80,7 +80,7 @@ def from_answer(idea: str, data: dict, seconds: float, pictures: bool) -> dict:
         if pictures and len(x["see"]) >= 3:
             ln["picture"] = {"kind": "make", "say": x["see"]}
         lines.append(ln)
-    return script.complete(
+    return script.numbered(
         script.new(idea, title=data["title"].strip().rstrip("."), lines=lines, by="model", point=data["point"], seconds=seconds)
     )
 
@@ -134,7 +134,7 @@ _SHOW = re.compile(
 )
 _APART = re.compile(r"\s*(?:;|\s[–—-]\s|,?\s+(?:and\s+then|then)\s+)\s*")  # where one sentence is two
 _IF = re.compile(r"^(?:if|when|once|unless|as soon as|after|until|since|because)\b", re.I)  # its "then" belongs to it
-_STOPS = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*(?=\S)")
+_STOPS = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*(?=[^\s」』”’）])|(?<=[。！？][」』”’）])\s*(?=\S)")
 _SHORT_FORM = re.compile(r"(?:\b(?:St|Dr|Mr|Mrs|Ms|Prof|No|vs|etc|approx|Jr|Sr|Inc|Ltd)|\b[A-Za-z]|\b[ap]\.m|\b[ei]\.[ge])\.$")
 _COMMON = {  # small words by which a language is known; a sentence needs two of them, and more than of English
     "en": "the a an of to in is are and that it for on with how why what show make about this",
@@ -187,7 +187,7 @@ def by_rule(idea: str, seconds: float | None = None) -> dict:
         note += f" A script holds {script.LINES_MOST} lines: the last {more} of your text are not in it."
     rows: list[dict] = [{"say": ln} for ln in lines[: script.LINES_MOST]]
     more = {"seconds": seconds} if seconds else {}  # asked for: the script then says that it is shorter
-    return script.complete(script.new(idea, title=title, lines=rows, by="rules", note=note, **more))
+    return script.numbered(script.new(idea, title=title, lines=rows, by="rules", note=note, **more))
 
 
 def _short(sentence: str) -> list[str]:
@@ -243,7 +243,7 @@ def from_text(idea: str, text: str, by: str, seconds: float | None = None) -> di
 def _whole(doc: dict) -> dict:
     """The script with its numbers, once its shape is right."""
     script._validate(doc)  # noqa: SLF001
-    script.complete(doc)
+    script.numbered(doc)
     script._validate(doc)  # noqa: SLF001 - what was left of a text that held only odd signs
     return doc
 

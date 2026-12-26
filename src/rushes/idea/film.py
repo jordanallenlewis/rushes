@@ -61,7 +61,10 @@ def take_level(take: Path, run: Path, prof: Any, level: str) -> None:
 
     if level == "hands-off":
         agent_rights.check(run, "leave the approval of the storyboard out")
-    approve.remember(take, prof.name, "auto" if level == "hands-off" else "ask")
+        approve.remember(take, prof.name, "auto")
+        return
+    # an agent that stops for the storyboard asks for itself: the project stays its own, unless the person said otherwise
+    approve.remember(take, prof.name, "ask", own=origin.guarded())
 
 
 def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda kind, **data: None) -> dict:
@@ -111,11 +114,11 @@ def _forget(take: Path, run: Path, prof: Any, doc: dict) -> list[str]:
     edits were made on is written down after that, so a stop in between forgets nothing."""
     from ..storyboard import steer  # noqa: PLC0415
 
-    ledger, p = speak.Ledger(take), speak.folder(take) / "edited.json"
+    ledger, p = speak.Ledger(take), take / speak.OWN / "edited.json"
     now = {str(ln["n"]): [ln["say"], ledger.heard(ln["n"])] for ln in doc["lines"]}
     try:
-        was = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        was = dict(json.loads(p.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
         was = {}
     other = {script.FILES.format(int(n)) for n, x in now.items() if n in was and was[n] != x}
     names = steer.forget_words(take, run, prof, other) if other else []
@@ -165,7 +168,7 @@ def ready(take: Path, run: Path, prof: Any) -> None:
     ctx = Ctx(take=take, outdir=run, profile=prof)
     script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
     got = approve.current(take, run, prof.name)
-    if got is None or doc != scripted.made(take) or not speak.current(ctx, doc):
+    if got is None or not scripted.shown(take, doc, got[0]) or not speak.current(ctx, doc):
         why = (
             "There is no storyboard yet."
             if got is None

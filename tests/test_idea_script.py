@@ -10,7 +10,7 @@ from rushes.idea import script
 
 def a_script(*lines, **more):
     rows = [ln if isinstance(ln, dict) else {"say": ln} for ln in lines]
-    return script.complete(script.new("How rain fills a barrel in 3 hours", title="Rain", lines=rows, **more))
+    return script.numbered(script.new("How rain fills a barrel in 3 hours", title="Rain", lines=rows, **more))
 
 
 def says(doc, **kw):
@@ -30,7 +30,7 @@ def test_a_fact_needs_a_source():
 
 
 def test_in_another_language_a_capital_is_no_name():
-    doc = script.complete(
+    doc = script.numbered(
         script.new("Warum Regen gut ist", lines=[{"say": "Der Regen fällt auf das Dach."}, {"say": "Das sind 40 Liter."}])
     )
     assert [ln for ln, _, _ in says(doc, language="de")] == [2]
@@ -112,7 +112,7 @@ def test_lengths():
     ((_, why, must),) = says(doc)
     assert "were asked for" in why and not must
     with pytest.raises(RushesError):
-        script.complete(script.new("x", lines=[{"say": "a", "n": 3}, {"say": "b", "n": 2}]))
+        script.numbered(script.new("x", lines=[{"say": "a", "n": 3}, {"say": "b", "n": 2}]))
 
 
 def test_the_same_words_twice_are_noted():

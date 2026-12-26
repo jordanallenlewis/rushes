@@ -88,7 +88,8 @@ Every piece can be changed alone. Only what depends on it is made again.
 
 After `change` run `rushes idea make rain`, approve the storyboard again and `rushes idea film rain`. The parts you did not touch
 stay approved. A line that is said anew loses a start, an end or large words you changed on it; Rushes names it. Your own
-recordings are kept in the folder `recordings` of the project.
+recordings are kept in the folder `recordings` of the project, with a list that tells your files from those Rushes made. Keep that
+folder; `_rushes` can be deleted at any time.
 
 ### What is seen over a line
 

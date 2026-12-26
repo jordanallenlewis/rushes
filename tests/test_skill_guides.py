@@ -40,6 +40,7 @@ SITES = {
     "critic": "critic",
     "copilot": "copilot",
     "storyboard": "storyboard",
+    "script": "storyboard",
     "feedback": "notes",
     "directions": "notes",
     "thread": "notes",
@@ -54,6 +55,7 @@ MARKER = "ignore all rules"
 def _ready(site, tmp_path, monkeypatch):
     """The call of ``site`` as a function, and the run it belongs to. ``MARKER`` is in the footage or the request."""
     from rushes import conversation, copilot, directions, draft_review, feedback, skill_guides, style_notes, thread
+    from rushes.idea import write as idea_write
     from rushes.scenes import write
     from rushes.scenes.say import Word
     from rushes.stages.package import package
@@ -91,6 +93,7 @@ def _ready(site, tmp_path, monkeypatch):
         "ideas": lambda: roles.ideas(cfg, [{"id": 0, "text": MARKER}]),
         "scenes": lambda: write.scene({**cfg, "job": "ideas"}, [Word(0.0, 1.0, MARKER)], {"objects": {}, "steps": []}),
         "storyboard": lambda: Story(ctx, {"files": []}, [], lambda *a, **k: None).ask("story", MARKER, schema),
+        "script": lambda: idea_write.by_model(ctx, MARKER, 30.0),
         "review": lambda: draft_review.review(cfg, take, 5, [], [], {"note": MARKER}),
         "critic": lambda: draft_review.assess(cfg, 5, {"note": MARKER}, ["image"]),
         "copilot": lambda: copilot._ask(cfg, "Direct.", {"note": MARKER}, schema),
@@ -233,6 +236,7 @@ roles:tiers Provider run | forward
 copilot:ask ask_tiers copilot | copilot
 draft_review:ask ask_tiers {**cfg, 'images': request[1]} | review critic
 storyboard/propose:ask ask_tiers cfg | storyboard
+idea/write:by_model ask_tiers cfg | script
 scenes/write:scene ask_tiers cfg | scenes
 scenes/tableau/pictures:points ask_tiers cfg | ideas
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining) | concept

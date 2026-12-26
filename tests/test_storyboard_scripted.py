@@ -25,7 +25,7 @@ def project(tmp_path):
         if lines is not None:
             script.save(
                 take,
-                script.complete(
+                script.numbered(
                     script.new("A baker at night", title="Night shift", lines=[dict(ln) for ln in lines], by="agent")
                 ),
             )

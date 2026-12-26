@@ -550,3 +550,16 @@ def test_one_reading_of_the_picture_gives_gray_and_colour(tmp_path):
     assert both.colour(1.0).shape == (90, 160, 3) and both(1.0).dtype == np.uint8
     assert np.abs(gray(1.0).astype(int) - both(1.0).astype(int)).mean() < 6
     assert both.colour(9.0) is None and both(9.0) is None
+
+
+def test_the_first_word_after_large_type_may_be_lit_from_the_pause_before_it():
+    """The caption came back a little before its word, as in every caption, and the check knew no word before it."""
+    import pysubs2
+
+    words = [[0.0, 0.5, "Large."], [1.0, 1.4, "Small."]]
+    subs = pysubs2.SSAFile()
+    text = "{\\an2}{\\1c&H004DD3FF&}Small.{\\1c&H00FFFFFF&}"
+    subs.append(pysubs2.SSAEvent(start=800, end=1500, layer=1, text=text))
+    assert caption_alignment_errors(subs, words, GOLD, True, aside=[[0.0, 0.8]]) == []
+    subs[0].start = 600  # further than any sound before its letter
+    assert caption_alignment_errors(subs, words, GOLD, True, aside=[[0.0, 0.6]])

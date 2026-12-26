@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from .board import Plan
 
 WHY = "It is a line of the script."
-EARLY_S = 0.08  # a drawing is there from the cut to its line on, a little before the first word (``edits.LEAD_S``)
+CUT_S = 0.5  # the first word of a line comes this soon after its cut
 CLIP_S = 8.0  # a clip over a line shows at most this long
 NOTE = {
     "rules": "Every part is a line of the script.",
@@ -63,6 +63,7 @@ def of(take: Path | str) -> dict | None:
         doc, ledger = script.read(p), speak.Ledger(Path(take))
         for ln in doc["lines"]:  # what lies there for the line now
             ln["_heard"] = ledger.heard(ln["n"])
+            ln["_seen"] = _print(Path(take), ln)
             if str(ln["n"]) in ledger.hand:
                 ln["_hand"] = True
         return doc
@@ -77,6 +78,38 @@ def made(take: Path | str) -> dict | None:
         return script.read(Path(take) / "_rushes" / ".idea" / "made.json")
     except (RushesError, OSError, KeyError, TypeError, AttributeError):
         return None
+
+
+def mark(ln: dict) -> str:
+    """What was approved about a line: its words, its picture and its sound, whatever their files are called."""
+    return vhash([ln["say"], ln["picture"], ln.get("_heard"), ln.get("_seen")])[:16]
+
+
+def _print(take: Path, ln: dict) -> str:
+    """The content of the picture a line names, told from its size, its start and its end: a clip can be very long."""
+    import hashlib  # noqa: PLC0415
+
+    from ..idea.pictures import made_file  # noqa: PLC0415
+
+    kind = ln["picture"]["kind"]
+    name = ln["picture"].get("file") if kind == "file" else made_file(ln) if kind == "make" else None
+    try:
+        with open(take / str(name), "rb") as f:
+            size = f.seek(0, 2)
+            f.seek(0)
+            head = f.read(1 << 20)
+            f.seek(max(0, size - (1 << 20)))
+            return hashlib.sha256(head + f.read(1 << 20) + str(size).encode()).hexdigest()
+    except OSError:
+        return ""
+
+
+def shown(take: Path | str, doc: dict, board: dict) -> bool:
+    """Whether a storyboard shows this script with what lies there for its lines now. Work can stop between the two."""
+    if doc != made(take) or (now := of(take)) is None:
+        return False
+    there = {(b["at"]["file"], b.get("line")) for b in [*board["beats"], *board["left_out"]]}
+    return all((script.file_of(ln), mark(ln)) in there for ln in now["lines"])
 
 
 def on_ground(take: Path | str, file: str) -> bool:
@@ -152,9 +185,7 @@ def fill(plan: Plan, look: dict, units: list[dict], doc: dict) -> Plan:
         plan.starts.add(u["n"])
         why = [ln.get("why") or "", f"Source: {ln['source']}." if ln.get("source") else ""]
         note: dict[str, Any] = {"title": ln.get("title") or "", "why": " ".join(w for w in why if w) or WHY}
-        note["line"] = vhash([ln["say"], ln["picture"], ln.get("_heard")])[
-            :16
-        ]  # what was approved is this, whatever its recording is called
+        note["line"] = mark(ln)
         if seen := _over(ln, rows):
             note["seen"] = seen
         plan.notes[u["n"]] = note
@@ -191,23 +222,29 @@ def starts(take: Path | str) -> dict[str, float]:
 # ------------------------------------------------------------------------------------------------------- its drawings
 def scenes(
     doc: dict, words: Sequence[Y.Word], files: Sequence[str], end: float, busy: Sequence[tuple[float, float]],
-    fits: Callable[[plan.Scene], bool],
+    fits: Callable[[plan.Scene], bool], cuts: Sequence[float] = (),
 ) -> list[plan.Scene]:  # fmt: skip
     """The drawings of the lines over the words of the video. ``files``: the recording each word is from; ``busy``: where
-    another picture has the frame; ``fits``: whether a scene passes the check of the drawing."""
+    another picture has the frame; ``fits``: whether a scene passes the check of the drawing; ``cuts``: where the parts
+    start: a drawing is there from the cut to its line on, and no earlier."""
     from ..idea import draw  # noqa: PLC0415
 
     lines, out, k = by_file(doc), [], 0
+
+    def begin(i: int) -> float:
+        cut = max((c for c in cuts if c <= words[i].t0 + 0.02), default=words[i].t0)
+        return cut if words[i].t0 - cut < CUT_S else words[i].t0
+
     while k < len(words):
         j = k
         while j + 1 < len(words) and files[j + 1] == files[k]:
             j += 1
         ln = lines.get(files[k])
-        until = words[j + 1].t0 - EARLY_S if j + 1 < len(words) else end
+        until = begin(j + 1) if j + 1 < len(words) else end
         over = any(words[k].t0 < b and a < words[j].t1 for a, b in busy)
         if ln is not None and not over and not script.filmed(ln) and ln["picture"]["kind"] in ("auto", "drawn"):
             if s := draw.scene(words, k, j, until, ln["picture"], fits, english(doc)):
-                s.t0 = max(0.0, s.t0 - EARLY_S)
+                s.t0 = begin(k)
                 out.append(s)
         k = j + 1
     return out

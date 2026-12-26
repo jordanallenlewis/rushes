@@ -13,7 +13,7 @@ from tests.idea_help import ctx_of, profile, said
 
 
 def a_script(*lines, **more):
-    return script.complete(script.new("Rain on the roof", title="Rain", lines=[{"say": ln} for ln in lines], **more))
+    return script.numbered(script.new("Rain on the roof", title="Rain", lines=[{"say": ln} for ln in lines], **more))
 
 
 @pytest.fixture
@@ -599,8 +599,8 @@ def test_a_file_put_there_by_hand_is_told_and_shown(take, tmp_path):
     (take / "line-0100.mov").write_bytes((take / "line-0200.mov").read_bytes())
     film.board(take, take / "_rushes" / "idea", prof)
     assert "take that file away" in " ".join(speak.make(ctx_of(take, prof), doc)["notices"]).lower()
-    assert "line-0100.mov" in speak.still_by_hand(take, doc, [{"do": "speak", "line": 1}])[0]
-    assert speak.still_by_hand(take, doc, [{"do": "speak", "line": 2}]) == []
+    assert "line-0100.mov" in speak.still_by_hand(take, [100, 200], [{"do": "speak", "line": 1}])[0]
+    assert speak.still_by_hand(take, [100, 200], [{"do": "speak", "line": 2}]) == []
     assert script.filmed(scripted.of(take)["lines"][0])  # no drawing is laid over it
 
 
@@ -651,3 +651,102 @@ def test_a_recording_that_is_gone_leads_back_to_make(take, tmp_path):
     assert project_desk.show(take, prof, run)["step"] == "run"
     (take / "line-0200.mov").unlink()
     assert project_desk.show(take, prof, run)["step"] == "make"
+
+
+# ------------------------------------------------------------------------------------------------ the fourth reading
+def test_a_stop_before_the_storyboard_leaves_nothing_approved(take, tmp_path, monkeypatch):
+    """The recordings said other words already, and the approval of the old storyboard let the film start."""
+    from rushes import project_desk
+
+    prof, run = profile(tmp_path, voice=False), take / "_rushes" / "idea"
+    script.save(take, a_script("The water is safe to drink here.", "Then the garden drinks it."))
+    film.board(take, run, prof)
+    approve.approve(take, run, "idea", profile=prof)
+    film.ready(take, run, prof)
+    script.save(take, a_script("The water is deadly to drink here.", "Then the garden drinks it."))
+    monkeypatch.setattr(propose.Maker, "make", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        film.board(take, run, prof)
+    with pytest.raises(RushesError, match="changed since"):
+        film.ready(take, run, prof)
+    assert project_desk.show(take, prof, run)["step"] == "make"
+
+
+def test_the_persons_files_outlive_the_cache(take, tmp_path):
+    import shutil
+
+    ctx, doc = ctx_of(take, profile(tmp_path)), a_script("Rain falls.")
+    speak.make(ctx, doc)
+    script.change(doc, [{"do": "add", "text": "It runs away."}])
+    (take / "line-0200.mov").write_bytes((take / "line-0100.mov").read_bytes())
+    (take / "line-0200.srt").write_text("MINE")
+    speak.make(ctx, doc)
+    assert (take / "kept-line-0200.srt").read_text() == "MINE"
+    shutil.rmtree(take / "_rushes")
+    before = (take / "line-0200.mov").read_bytes()
+    (take / "line-0200.srt").write_text("MINE AGAIN")
+    speak.make(ctx, doc)
+    assert (take / "line-0200.mov").read_bytes() == before
+    assert [(take / f"kept{k}-line-0200.srt").read_text() for k in ("", 2)] == ["MINE", "MINE AGAIN"]
+
+
+def test_a_drawing_never_begins_before_its_part(take, tmp_path):
+    from rushes.serve.storyboard import Boards, _first
+    from rushes.storyboard import drawn
+
+    prof, run = profile(tmp_path), take / "_rushes" / "idea"
+    script.save(take, a_script("The garden drinks it.", "Then one roof waters 20 flowers in the garden."))
+    film.board(take, run, prof)
+    steer.change(take, run, prof, [{"do": "start_at", "part": 2, "word": "one"}])
+    doc, _, entries, words, _ = approve.current(take, run, "idea")
+    files = Boards().files(take, "idea")
+    (scene,) = drawn.scenes_of(doc, words, entries, prof, _first(doc, files), True, take=take)
+    assert scene["part"] == doc["beats"][1]["id"] and scene["at"] == 0
+
+
+def test_another_picture_of_the_same_name_asks_again(take, tmp_path):
+    from PIL import Image
+
+    prof, run = profile(tmp_path), take / "_rushes" / "idea"
+    doc = a_script("Rain falls down here.")
+    doc["lines"][0]["picture"] = {"kind": "file", "file": "b.jpg"}
+    Image.new("RGB", (640, 360), "red").save(take / "b.jpg")
+    script.save(take, doc)
+    film.board(take, run, prof)
+    approve.approve(take, run, "idea", profile=prof)
+    film.ready(take, run, prof)
+    Image.new("RGB", (640, 360), "blue").save(take / "b.jpg")
+    with pytest.raises(RushesError):
+        film.ready(take, run, prof)
+    film.board(take, run, prof)
+    assert steer.view(take, run, prof)["approval"]["state"] == "changed"
+
+
+def test_odd_files_beside_the_lines_are_no_crash(take, tmp_path):
+    from rushes import project_desk
+
+    prof, run = profile(tmp_path), take / "_rushes" / "idea"
+    script.save(take, a_script("Rain falls."))
+    film.board(take, run, prof)
+    (take / "line-0100.srt").write_bytes("Grün".encode("cp1252"))
+    assert project_desk.show(take, prof, run)["step"] == "make"
+    film.board(take, run, prof)
+    for text in ('{"rows":{"100":3},"made":[]}', "3", "[]"):
+        (take / "recordings" / "lines.json").write_text(text)
+        (take / "recordings" / "edited.json").write_text(text)
+        assert project_desk.show(take, prof, run)["step"] == "make"
+        film.board(take, run, prof)
+
+
+@pytest.mark.parametrize(
+    ("line", "idea"), [("5 bn", "5"), ("5B", "5"), ("12mio", "12"), ("3 MM", "3 dollars"), ("$3m", "3 metres")]
+)
+def test_short_scales(line, idea):
+    from rushes.idea import facts
+
+    assert facts.unsourced(line, idea) and not facts.unsourced(line, line)
+    assert not facts.unsourced("$3m", "3 million") and not facts.unsourced("2½", "2.5") and not facts.unsourced("½", "1/2 of it")
+
+
+def test_a_sentence_ends_after_its_quote():
+    assert write.sentences("他说：「雨下了。」然后他走了。") == ["他说：「雨下了。」", "然后他走了。"]

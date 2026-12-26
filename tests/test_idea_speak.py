@@ -25,7 +25,7 @@ def made(tmp_path):
         doc = (
             script.load(take)
             if script.there(take)
-            else script.save(take, script.complete(script.new("Bread", lines=[{"say": ln} for ln in lines])))
+            else script.save(take, script.numbered(script.new("Bread", lines=[{"say": ln} for ln in lines])))
         )
         return ctx, doc, speak.make(ctx, doc)
 

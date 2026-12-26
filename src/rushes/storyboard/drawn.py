@@ -59,7 +59,9 @@ def scenes_of(
     try:
         lines = []
         if written:
-            lines = scripted.scenes(written, words, files, end, busy, lambda s: score_of(s) is not None)
+            lines = scripted.scenes(
+                written, words, files, end, busy, lambda s: score_of(s) is not None, [p["from"] for p in parts]
+            )
         found, _ = M.plans(
             words, took, rows, busy, on and not written, int(profile.get("scenes.most", 3)),
             float(profile.get("scenes.apart_s", 20.0)), lines,
@@ -68,14 +70,14 @@ def scenes_of(
         log(f"storyboard: no drawn scenes ({type(e).__name__}: {e})")
         return []
     for s in found:
-        part = next((p for p in reversed(parts) if p["from"] <= s.t0 + 0.03), None)
+        part = next((p for p in reversed(parts) if p["from"] <= s.t0 + 1e-6), None)
         if part is None:
             continue
         now = tuple((round(w.t0 - s.t0, 3), round(w.t1 - s.t0, 3), w.text) for w in words[s.i0 : s.i1 + 1])
         score = score_of(s)
         if score is None:
             continue
-        at = max(0.0, round(s.t0 - part["from"], 3))
+        at = round(s.t0 - part["from"], 3)
         row = {"part": part["id"], "at": at, "dur": round(score["frames"] / fps, 3), "score": score}
         if films is not None:
             last = min([end, *(t for t in [*(b for b, _ in busy), *(o.t0 for o in found)] if t > s.t0 + 0.1)])

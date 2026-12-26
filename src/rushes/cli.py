@@ -2470,9 +2470,10 @@ def cmd_idea(args: argparse.Namespace) -> int:
         with file_lock(speak.folder(take) / "script.lock"):
             doc = script.load(take)
             wanted = _given_json(args.do, "--do", script.CHANGE_SCHEMA["description"])
+            before = [ln["n"] for ln in doc["lines"]]
             said = script.change(doc, wanted, lambda line, file: speak.own_recording(take, line, file), by)
             script.save(take, doc)
-        said += speak.still_by_hand(take, doc, wanted)
+        said += speak.still_by_hand(take, before, wanted)
         d = {"changed": said, **script.view(doc, take, language)}
         _out(args, d, "\n".join([*said, "", script.text_of(d), "", f"Then: rushes idea make {args.take} --profile {prof.name}"]))
         return 0
