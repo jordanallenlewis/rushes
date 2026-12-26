@@ -186,7 +186,8 @@ working on. What you see is always the best version so far.
   again with that, and the best version stays on the page meanwhile.
 - **History** lists the versions. **Open** shows an earlier one, and one undo brings you back.
 - **Ready for you** appears once, when it is done. If something is still weak, a line under the title says what, and at most
-  two questions ask for what would help.
+  two questions ask for what would help. Slides are often called Slide1, Slide2: without a model that sees pictures, Rushes asks
+  which one you mean and does not guess. A name such as `canteen plan.png` tells it.
 
 After the first version it goes on for up to 6 minutes with a model (`review.storyboard_minutes` in the profile), and a
 little longer to write down what is left to know. A slow model needs longer. Under **History** you read how many versions were compared and why it
