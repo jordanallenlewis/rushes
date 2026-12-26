@@ -2179,7 +2179,7 @@ def build_edl(
                 if sid not in keep_ids and sid not in cut:
                     cut.add(sid)
                     warn_edges.append(
-                        f"dropped sentence {sid}: no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
+                        f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
                     )
             for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
                 warn_edges.append(

@@ -287,7 +287,7 @@ def _review_md(ix: dict, table: dict) -> str:
         "",
         f"EDL: {e['pieces']} pieces, runtime {e['runtime']} s from {e['source_duration']} s of source at {e['fps']:g} fps; "
         f"{e['kept_sentences']} sentences kept, {e['cut_sentences']} cut.",
-        *(f"- EDL warning: {w}" for w in e["warnings"]),
+        *(f"- EDL warning: {w.replace(' (no_voice)', '')}" for w in e["warnings"]),
         "",
         "Files: `contact.jpg` (whole master), `transcript.md` (what was kept and cut, and why), `gates.md`, one strip per cut.",
         "",
