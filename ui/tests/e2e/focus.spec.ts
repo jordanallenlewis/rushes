@@ -52,6 +52,7 @@ for (const layout of ['grid', 'list']) test(`renaming and deleting a project fro
 test('renaming saves and keeps the place, also from the page of a project', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   const more = page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' });
+  await expect(page.locator('header.toolbar .cur')).toHaveAccessibleName(/, Ready\./); // the project is known
   await more.focus();
   await page.keyboard.press('Enter');
   await page.getByRole('menuitem', { name: 'Rename project' }).press('Enter');
