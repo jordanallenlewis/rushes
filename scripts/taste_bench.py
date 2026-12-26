@@ -27,7 +27,8 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from taste import count, page, pool, recordings, versions, views
@@ -52,8 +53,22 @@ def say(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
+@contextmanager
+def alone(folder: Path) -> Iterator[None]:
+    """Only one start at a time writes into a folder; the other one says that it waits."""
+    told = threading.Timer(1.0, say, [f"another start is at work in {folder}; waiting until it is done"])
+    told.daemon = True
+    told.start()
+    try:
+        with file_lock(folder / ".lock"):
+            told.cancel()
+            yield
+    finally:
+        told.cancel()
+
+
 # --------------------------------------------------------------------------------------------------------------- pairs
-def real_pairs(what: str, made: list[dict], kept: Path, model: bool = False) -> list[dict]:
+def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
     """One pair per recording. ``settled``: there is nothing to look at, and why."""
     pairs = []
     for row in made:
@@ -88,9 +103,9 @@ def real_pairs(what: str, made: list[dict], kept: Path, model: bool = False) -> 
                 pair |= {"settled": f"{{{k}}} made nothing: {error}", "outcome": other}
             else:  # that is about this command or this computer, not about taste
                 pair |= {"settled": f"not counted, {{{k}}} could not be shown: {error}", "outcome": None}
-        elif what == "storyboards" and model and by["new"] != by["old"] and "rules" in by.values():
+        elif what == "storyboards" and by["new"] != by["old"] and "rules" in by.values():
             k = "new" if by["new"] == "rules" else "old"
-            pair |= {"settled": f"not counted, {{{k}}} was made without the model this time; start again", "outcome": None}
+            pair |= {"settled": f"not counted, {{{k}}} was made without the model; start again when it is there", "outcome": None}
         elif views.same(sides["new"], sides["old"]):
             pair |= {"settled": "both made exactly the same", "outcome": "same"}
         if pair["settled"]:
@@ -118,9 +133,9 @@ def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
 
 def check_of(pairs: list[dict]) -> dict:
     """How the judges did on the pairs whose answer is known, and whether they can be trusted."""
-    worse = [p for p in pairs if p["expect"] == "new" and p.get("looks")]
-    twice = [p for p in pairs if p["expect"] == "same" and p.get("looks")]
-    looks = [x for p in pairs if p.get("looks") and p["expect"] != "same" for x in p["looks"]]
+    done = [p for p in pairs if p.get("looks") and not p.get("refused")]
+    worse, twice = ([p for p in done if p["expect"] == k] for k in ("new", "same"))
+    looks = [x for p in done if p["expect"] != "same" for x in p["looks"]]
     picked = [a["place"] for x in looks for a in x["answers"] if a["place"] != "same"]
     right, wrong = (sum(p["outcome"] == k for p in worse) for k in ("new", "old"))
     return {
@@ -255,7 +270,7 @@ def compare(args: argparse.Namespace) -> int:
     name = f"{args.what}-{both['old'].key[:8]}-{both['new'].key[:8]}-{hashlib.sha256(choice.encode()).hexdigest()[:6]}"
     out = examples._safe_destination(args.out) if args.out else work / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
-    with file_lock(out / ".lock"):
+    with alone(out):
         return _compare(args, recs, own, both, prof.section("llm"), model, work, out)
 
 
@@ -270,12 +285,10 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
         notes.append(
             f"Only {some(len(made), 'recording')} of {some(len({m['recording'].kind for m in made}), 'kind')}: a proof needs all five."
         )
-    pairs = real_pairs(args.what, made, work / "stills", model)
+    pairs = real_pairs(args.what, made, work / "stills")
     plain = [f"{m['recording'].id} ({k})" for m in made for k in ("old", "new") if model and m[k]["by"] == "rules"]
     if plain:
         notes.append(f"A model is connected, but these were made by the built-in rules alone: {', '.join(plain)}.")
-    if lost := [p["id"] for p in pairs if p["settled"] and p["outcome"] is None]:
-        notes.append(f"Not counted: {', '.join(lost)}. The table says why.")
     kept = recordings.load(out / "seed.json") or {"seed": secrets.randbelow(2**32)}  # the page stays the same when a run goes on
     recordings.store(out / "seed.json", kept)
     pairs += known_pairs(args.what, pairs, kept["seed"])
@@ -293,6 +306,8 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
             stopped = str(e)
 
     quoted = subprocess.list2cmdline([str(out)]) if os.name == "nt" else shlex.quote(str(out))
+    if lost := [p["id"] for p in pairs if not p["known"] and p.get("outcome", "") is None]:
+        notes.append(f"Not counted: {', '.join(lost)}. The table says why.")
     count_line = f"uv run python scripts/taste_bench.py count {quoted} LINE"
     key = page.write(args.what, pairs, kept["seed"], out / "page.html")
     recordings.store(out / "key.json", key)
@@ -337,6 +352,9 @@ def _result(doc: dict, judged: bool, stopped: str | None, open_: bool) -> int:
             return NO_VERDICT
         if doc["unusable"] > 0.2 * 2 * doc["judges"] * len([p for p in doc["pairs"] if not p["settled"]]):
             doc["notes"].append(f"{doc['unusable']} answers could not be used and count as ties: use a stronger model.")
+    if not any(p.get("outcome") for p in real):
+        doc["summary"] = "No verdict: no recording could be counted."
+        return NO_VERDICT
     doc["result"] = count.tally(p["outcome"] for p in real if p.get("outcome"))
     doc["summary"] = count.sentence(doc["result"])
     return 0
@@ -393,7 +411,7 @@ def _count_votes(lines: list[str], key: dict, doc: dict) -> dict:
 def count_votes(args: argparse.Namespace) -> int:
     if not (args.run / "key.json").is_file():
         raise SystemExit(f"{args.run} is not a folder this command wrote")
-    with file_lock(args.run / ".lock"):  # a comparison may be writing the same report
+    with alone(args.run):
         return _add_votes(args)
 
 

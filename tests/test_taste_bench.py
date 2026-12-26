@@ -293,6 +293,7 @@ def test_known_worse_thumbnails_are_worse_in_numbers():
     ('P asks "Why did it move?" and answers it at the end.', True),
     ("P is better. It opens on the strongest line.", False),
     ("P is better. it is clear.", False),
+        ("P opens at 9 a.m. with the launch, Q with a greeting.", True),
     ("good", False),
     ("word " * 90, False),
 ])  # fmt: skip
@@ -625,10 +626,10 @@ def made_by(folder, by="rules", lines=GOOD, change=None):
     }
 
 
-def settled(tmp_path, new, old, model=False):
+def settled(tmp_path, new, old):
     rec = SimpleNamespace(id="r", kind="talk", about="A.", credit="")
     row = {"recording": rec, "take": tmp_path / "none", "old": old, "new": new}
-    (pair,) = bench.real_pairs("storyboards", [row], tmp_path / "stills", model)
+    (pair,) = bench.real_pairs("storyboards", [row], tmp_path / "stills")
     return pair
 
 
@@ -640,10 +641,8 @@ def test_what_was_made_without_the_connected_model_is_made_again_and_never_mixed
         versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1, model)
     assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"] * 3
     one, two = made_by(tmp_path / "a", "rules"), made_by(tmp_path / "b", "some model", GOOD[1:])
-    assert (
-        settled(tmp_path, one, two, True)["outcome"] is None and "without the model" in settled(tmp_path, one, two, True)["why"]
-    )
-    assert settled(tmp_path, one, two)["settled"] is None
+    assert settled(tmp_path, one, two)["outcome"] is None and "without the model" in settled(tmp_path, one, two)["why"]
+    assert settled(tmp_path, two, made_by(tmp_path / "c", "some model"))["settled"] is None
 
 
 def test_an_unknown_format_or_place_is_not_a_loss(tmp_path):
@@ -671,7 +670,7 @@ def test_new_kinds_of_pictures_and_pictures_a_version_made_are_shown(tmp_path):
         {"seen": {"kind": "graphic", "file": "drawn/chart.png", "shows": "a chart that rises"}},
         {"seen": {"file": "../../x.png"}},
     ]
-    assert [p.name for p in versions._own_pictures(beats, run)] == ["chart.png"]
+    assert versions._own_pictures(beats, run) == {"drawn/chart.png": (run / "drawn" / "chart.png").resolve()}
     text, file, _ = views._shown(beats[0]["seen"], {"file": "take.mp4", "t0": 0}, (tmp_path, run / "drawn"), 4.0)
     assert text == "a chart that rises" and file == run / "drawn" / "chart.png"
 
@@ -727,8 +726,8 @@ def test_one_refused_question_does_not_stop_everything(tmp_path):
 
     fake._raw = picky
     judge.compare(fake, "storyboards", pairs, 3, False, lambda _t: None)
-    assert [p["outcome"] for p in pairs] == ["same", "new"] and fake.unusable == 6
-    assert "HTTP Error 400" in pairs[0]["looks"][0]["answers"][0]["why"]
+    assert [p["outcome"] for p in pairs] == [None, "new"]
+    assert "HTTP Error 400" in pairs[0]["why"]
 
 
 def test_local_only_stays_local(monkeypatch):
@@ -819,3 +818,76 @@ def test_one_version_twice_is_made_twice(tmp_path, monkeypatch, take):
     assert bench.main([*cmd, "--only", "r0"]) == 0
     doc = json.loads((tmp_path / "out" / "result.json").read_text())
     assert doc["result"]["ties"] == 1 and len((tmp_path / "w" / "made" / "started.txt").read_text().split()) == 2
+
+
+def test_results_that_cannot_be_read_are_not_counted(tmp_path):
+    good, empty = made_by(tmp_path / "good"), tmp_path / "none"
+    empty.mkdir()
+    (empty / "chart.png").write_bytes(b"")
+    for k, change in enumerate(
+        (lambda b: b[0]["plays"].update(s=float("nan")), lambda b: b[0].update(seen={"kind": "x", "file": "chart.png"}))
+    ):
+        pair = settled(tmp_path, made_by(tmp_path / f"bad{k}", change=change), good)
+        assert pair["outcome"] is None and "cannot be read" in pair["why"]
+    (tmp_path / "t.jpg").write_bytes(b"no picture")
+    with pytest.raises(views.Unknown, match="cannot be opened"):
+        views.side("thumbnails", {"folder": str(tmp_path), "files": ["t.jpg"]}, tmp_path, tmp_path)
+    for doc in ([], {"items": "text"}, {"items": ["text"]}, {"items": [{"creative": "text"}]}):
+        (tmp_path / "run" / "out").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "run" / "out" / "thumbnails.json").write_text(json.dumps(doc))
+        assert versions._kept_thumbnails(tmp_path / "run", tmp_path) == {}
+
+
+def test_two_pictures_of_one_name_stay_two(tmp_path):
+    run = tmp_path / "run"
+    names = [f"beat{k}/frame.png" for k in (1, 2)]
+    for name, colour in zip(names, ("red", "blue"), strict=True):
+        (run / name).parent.mkdir(parents=True)
+        Image.new("RGB", (64, 36), colour).save(run / name)
+    beats = [
+        {"plays": {"s": 4}, "heard": {"text": "One."}, "seen": {"kind": "drawn", "file": n}, "at": {"file": "t", "t0": 0}}
+        for n in names
+    ]
+    recordings.store(run / "work" / "storyboard" / "proposal.json", {"beats": beats})
+    (tmp_path / "kept").mkdir()
+    made_ = versions._kept_storyboard(run, tmp_path / "kept") | {"folder": str(tmp_path / "kept")}
+    parts = views.side("storyboards", made_, tmp_path, tmp_path / "stills").parts
+    assert [p.picture.getpixel((5, 5)) for p in parts] == [(255, 0, 0), (0, 0, 255)]
+
+
+def test_nothing_counted_is_no_verdict():
+    doc = {"notes": [], "pairs": [pair(None, None, settled="not counted", outcome=None)]}
+    assert bench._result(doc, False, None, True) == bench.NO_VERDICT and "no recording could be counted" in doc["summary"]
+
+
+def test_a_service_that_refuses_everything_stops_the_run(tmp_path):
+    def run(error):
+        pairs = [pair(board(GOOD), board(GOOD[::-1]), f"r{k}", about=f"Bridge {k}.") for k in range(12)]
+        fake = Fake(tmp_path / str(len(error)), by_quality)
+
+        def refuse(*_a, **_k):
+            fake.seen.append(1)
+            raise llm.LLMError(error)
+
+        fake._raw = refuse
+        with pytest.raises(judge.Stopped):
+            judge.compare(fake, "storyboards", pairs, 3, False, lambda _t: None)
+        return len(fake.seen)
+
+    assert run("HTTP Error 400: your credit balance is too low") == 1
+    assert run("HTTP Error 400: Bad Request") <= 24
+    refused = {"expect": "same", "outcome": None, "refused": True, "looks": [{"answers": [{"place": "same"}], "agreed": True}]}
+    assert bench.check_of([refused])["twice"] == 0
+
+
+def test_who_waits_for_another_start_says_so(tmp_path, capsys):
+    def wait():
+        with bench.alone(tmp_path):
+            pass
+
+    with bench.file_lock(tmp_path / ".lock"):
+        waiting = threading.Thread(target=wait, daemon=True)
+        waiting.start()
+        time.sleep(1.4)
+    waiting.join(5)
+    assert "waiting until it is done" in capsys.readouterr().err

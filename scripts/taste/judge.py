@@ -80,6 +80,7 @@ EYE_TEST = {
 }
 TIMEOUT_S = 180.0
 WHY_MOST = 320
+GONE = re.compile(r"limit|credit|quota|billing", re.I)
 REFUSED = re.compile(r"HTTP Error (400|413|422)|declined the request")
 
 
@@ -94,7 +95,7 @@ def sentence_problem(why: str) -> str | None:
         return "the reason is missing"
     if len(text) > WHY_MOST:
         return "the reason is too long: one short sentence"
-    text = re.sub(r"\b(Dr|Mr|Mrs|Ms|St|No|vs|etc|e\.g|i\.e|approx)\.", r"\1", text)
+    text = re.sub(r"\b(Dr|Mr|Mrs|Ms|St|No|vs|etc|e\.g|i\.e|a\.m|p\.m|approx)\.", r"\1", text)
     ends = re.findall(r"(?<!\b[A-Z])[.!?][\"')\]]*\s+(?=[\"'(]?[A-Z])", text)
     ends += re.findall(r"[a-z]\.\s+[a-z]", text)
     return "the reason has more than one sentence" if ends else None
@@ -232,10 +233,14 @@ class Judge:
                 reply = self._raw(system, asked, pictures, ANSWER, seed=number)
             except (llm.LLMError, OSError) as e:
                 failed += 1
-                if REFUSED.search(str(e)):  # this one question, not the service: asked again only by the next start
-                    problem = " ".join(str(e).split())[:160]
-                    break
-                if failed > 1 or "limit" in str(e):
+                gone = GONE.search(str(e))
+                if REFUSED.search(str(e)) and not gone:  # this one question, not the service: the next start asks it again
+                    return {
+                        "better": "same",
+                        "why": f"The service refused the question: {' '.join(str(e).split())[:160]}",
+                        "refused": True,
+                    }
+                if failed > 1 or gone:
                     raise Stopped(" ".join(str(e).split())[:240]) from e
                 time.sleep(2)
                 continue
@@ -296,7 +301,7 @@ def look(judge: Judge, what: str, about: str, new: Side, old: Side, number: int,
         why = re.sub(r"\b([PQ])\b", lambda m, means=means: "{" + means[m[1]] + "}", got["why"])
         answers.append(
             {"better": means[got["better"]], "place": got["better"], "why": why}
-            | ({"unusable": True} if got.get("unusable") else {})
+            | {k: True for k in ("unusable", "refused") if got.get(k)}
         )
     agreed = answers[0]["better"] == answers[1]["better"]
     return {"judge": number + 1, "vote": answers[0]["better"] if agreed else "same", "agreed": agreed, "answers": answers}
@@ -334,6 +339,10 @@ def compare(judge: Judge, what: str, pairs: list[dict], judges: int, pictures: b
                 return
             pair["looks"] = looks
             pair["outcome"], pair["why"] = decide(looks)
+            if said := next((a["why"] for x in looks for a in x["answers"] if a.get("refused")), None):
+                pair |= {"outcome": None, "why": f"Not counted. {said}", "refused": True}
+                if sum(bool(p.get("refused")) for p in pairs) > max(2, len(pairs) // 5):
+                    raise Stopped(said)
             tell(f"judged {sum('looks' in p for p in pairs)} of {len(pairs)}: {pair['told']}")
 
     with workers(judge.at_once) as pool:

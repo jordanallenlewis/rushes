@@ -27,6 +27,7 @@ from typing import Any
 from rushes import procs, settings
 from rushes.cache import file_lock
 
+from . import views
 from .recordings import digest, load, store
 
 HERE = Path(__file__).resolve().parents[2]
@@ -34,7 +35,6 @@ PARTS = ("src/rushes", "skills", "components", "pyproject.toml", "uv.lock")  # w
 SKIP = {"__pycache__", "node_modules", ".git"}
 RECIPE = 1  # raise it when what is kept of a result changes
 WHAT = ("storyboards", "thumbnails")
-SHOWABLE = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".webm", ".mov"}
 
 
 @dataclass(frozen=True)
@@ -204,37 +204,45 @@ def _command(what: str, version: Version, take: Path, run: Path, profile: str, o
     return [*head, "run", *tail, *(["--only", *steps] if "thumbnails" in steps else ["--to", "thumbnails"])]
 
 
-def _own_pictures(beats: Any, run: Path) -> list[Path]:
-    """Pictures and clips a version made itself for its storyboard, wherever a beat names them."""
-    if isinstance(beats, dict):
-        return [p for v in beats.values() for p in _own_pictures(v, run)]
-    if isinstance(beats, list):
-        return [p for v in beats for p in _own_pictures(v, run)]
-    if not isinstance(beats, str) or Path(beats).suffix.lower() not in SHOWABLE or len(beats) > 500:
-        return []
-    path = (run / beats).resolve()  # an absolute path stays what it is
-    return [path] if path.is_file() and path.is_relative_to(run.resolve()) else []
+def _own_pictures(beats: Any, run: Path) -> dict[str, Path]:
+    """{as a beat names it: file} of the pictures and clips a version made itself for its storyboard."""
+    if isinstance(beats, (dict, list)):
+        values = beats.values() if isinstance(beats, dict) else beats
+        return {k: v for part in values for k, v in _own_pictures(part, run).items()}
+    if not isinstance(beats, str) or Path(beats).suffix.lower() not in views.SHOWABLE or len(beats) > 500:
+        return {}
+    inside = run.resolve()
+    for base in (run, run / "work" / "storyboard", run / "work", run / "out"):
+        path = (base / beats).resolve()  # an absolute path stays what it is
+        if path.is_file() and path.is_relative_to(inside):
+            return {beats: path}
+    return {}
 
 
 def _kept_storyboard(run: Path, folder: Path) -> dict:
     doc = load(run / "work" / "storyboard" / "proposal.json")
-    if not doc or not doc.get("beats"):
+    if not isinstance(doc, dict) or not doc.get("beats"):
         return {}
     store(folder / "storyboard.json", doc)
-    for path in _own_pictures(doc["beats"], run):
+    for name, path in _own_pictures(doc["beats"], run).items():
         (folder / "shown").mkdir(exist_ok=True)
-        shutil.copyfile(path, folder / "shown" / path.name)
-    return {"files": ["storyboard.json"], "by": str((doc.get("made") or {}).get("by") or "rules")}
+        shutil.copyfile(path, folder / "shown" / views.own_name(name))
+    return {
+        "files": ["storyboard.json"],
+        "by": str((doc["made"].get("by") if isinstance(doc.get("made"), dict) else None) or "rules"),
+    }
 
 
 def _kept_thumbnails(run: Path, folder: Path) -> dict:
     files, by = [], set()
-    for item in (load(run / "out" / "thumbnails.json") or {}).get("items") or []:
+    doc = load(run / "out" / "thumbnails.json")
+    items = doc.get("items") if isinstance(doc, dict) else None
+    for item in [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []:
         src = run / "out" / Path(str(item.get("file") or "")).name
         if src.is_file() and len(files) < 3:  # the three a person is shown
             files.append(f"thumbnail-{len(files) + 1}{src.suffix.lower()}")
             shutil.copyfile(src, folder / files[-1])
-            by.add(str((item.get("creative") or {}).get("model") or "rules"))
+            by.add(str((item["creative"].get("model") if isinstance(item.get("creative"), dict) else None) or "rules"))
     return {"files": files, "by": ", ".join(sorted(by))} if files else {}
 
 

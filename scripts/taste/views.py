@@ -22,6 +22,7 @@ from rushes import fonts
 from .recordings import load
 
 SHEET_W = 1536  # the widest picture the usual models look at without shrinking it
+SHOWABLE = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".webm", ".mov"}
 FEED_W = 168  # a thumbnail in a list of videos on a phone
 GREY = (236, 237, 240)
 INK = (24, 26, 30)
@@ -185,11 +186,17 @@ def _shown(seen: dict, at: dict, folders: tuple[Path, ...], seconds: float) -> t
 def _found(name: object, folders: tuple[Path, ...]) -> Path | None:
     """The file of that name, in the recording or among the pictures the version made itself."""
     plain = Path(str(name or "").replace("\\", "/")).name
-    return next((f / plain for f in folders if plain and (f / plain).is_file()), None)
+    names = (own_name(str(name)), plain) if plain else ()
+    return next((f / n for n in names for f in folders if (f / n).is_file()), None)
+
+
+def own_name(name: str) -> str:
+    """How a picture the version made is kept: two of them may have the same name in different folders."""
+    return f"{hashlib.sha256(name.encode()).hexdigest()[:16]}{Path(name).suffix.lower()}"
 
 
 class Unknown(Exception):
-    """The storyboard has another shape than this file knows: that says nothing about how good it is."""
+    """The result has another shape than this file knows: that says nothing about how good it is."""
 
 
 def storyboard(doc: dict, folders: tuple[Path, ...], kept: Path) -> Storyboard:
@@ -203,7 +210,9 @@ def storyboard(doc: dict, folders: tuple[Path, ...], kept: Path) -> Storyboard:
 
     try:
         parts = tuple(part(b, float(b["plays"]["s"])) for b in doc["beats"])
-    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        if not all(0 <= p.seconds < 86400 for p in parts):
+            raise ValueError("a part without a length")
+    except (KeyError, TypeError, ValueError, AttributeError, OSError) as e:
         raise Unknown(f"its storyboard has a shape that cannot be read ({type(e).__name__}: {e})") from e
     return Storyboard(parts)
 
@@ -214,8 +223,11 @@ def side(what: str, made: dict, take: Path, kept: Path) -> Side:
         return storyboard(load(folder / made["files"][0]), (take, folder / "shown"), kept)
     pictures = []
     for name in made["files"]:
-        with Image.open(folder / name) as im:
-            pictures.append(im.convert("RGB"))
+        try:
+            with Image.open(folder / name) as im:
+                pictures.append(im.convert("RGB"))
+        except (OSError, ValueError) as e:
+            raise Unknown(f"one of its thumbnails cannot be opened ({type(e).__name__})") from e
     return Thumbnails(tuple(pictures))
 
 
