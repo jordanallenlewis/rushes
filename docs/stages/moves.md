@@ -79,6 +79,11 @@ one. The framing change still covers the jump; the dissolve (`dissolves[]` with 
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
 neighbours. qa's `moves_cut_step` measures the instant scale step at every cut and fails above 7% (below).
 
+Where a source card hides a part of a move, or an approved move in ends closer than 1.06x, what is left can step further
+than that at the next cut. Only then the plan is made once more: the move on the closer side of that cut stops less close
+(at most 6% from the picture beside it), and what runs into it in the same shot follows, also across the card. An approved
+move in still moves in. A scale you set in Review is not changed, so a big one can still fail the check.
+
 ### Close-ups (`moves.close_up`, off by default)
 
 One 4K recording is usually cut as if there were a second camera. `moves.close_up` gives a style that cut: a number from

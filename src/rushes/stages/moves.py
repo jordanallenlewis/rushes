@@ -1218,6 +1218,7 @@ def moves(ctx: Ctx) -> None:
         if style != "off" and faces is not None and (sal is not None or M.STYLES[style].region > 1)
         else None
     )
+    cfg["screen_views"] = [[int(m["f0"]), int(m["f1"]), int(m["piece"])] for m in screen_moves]  # qa measures no step there
     plan = M.plan(
         edl["pieces"],
         words,
