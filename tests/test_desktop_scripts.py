@@ -232,6 +232,23 @@ def test_a_system_without_the_packages_is_refused(tmp_path, monkeypatch):
     assert seen == list(desktop_stage.SUPPORTED)
 
 
+def test_a_lock_with_a_version_for_each_system_gives_each_its_own():
+    """The newest packages: 13.5 on Windows, 13.2 elsewhere, and the older one has files for Windows too."""
+    rest = ["python_full_version == '3.13.*' and sys_platform != 'win32'", "python_full_version < '3.12'"]
+    windows = [
+        "python_full_version >= '3.14' and sys_platform == 'win32'",
+        "python_full_version == '3.13.*' and sys_platform == 'win32'",
+    ]
+    for markers, system in ((rest, "linux"), (windows, "windows")):
+        assert any(desktop_stage.meant_for(m, system) for m in markers)
+        assert not any(desktop_stage.meant_for(m, "linux" if system == "windows" else "windows") for m in markers)
+    either = "(platform_machine == 'arm64' or sys_platform == 'linux') and platform_python_implementation != 'PyPy'"
+    assert desktop_stage.meant_for(either, "linux") and not desktop_stage.meant_for(either, "windows")
+    for odd in ("extra == 'cuda'", "sys_platform in 'linux'", "__import__('os')"):
+        with pytest.raises(desktop_stage.Refused):
+            desktop_stage.meant_for(odd, "linux")
+
+
 def test_graphics_downloads_are_separate_and_locked(tmp_path):
     out = tmp_path / "engine"
     about = desktop_stage.stage_engine(_wheel(tmp_path), out, "1.2.3")
@@ -249,6 +266,7 @@ def test_graphics_downloads_are_separate_and_locked(tmp_path):
         assert all(("win_amd64" if system == "windows" else "manylinux") in w["url"] for w in selected)
         assert cuda["mb"] == (sum(w["size"] for w in selected) + 999_999) // 1_000_000
         names = {line.split("==")[0] for line in lines}
+        assert len(names) == len(lines), "each library once"
         assert {"onnxruntime-gpu", "nvidia-cuda-runtime", "nvidia-cublas", "nvidia-cudnn-cu13", "nvidia-cufft"} <= names
         assert "onnxruntime" not in names
         assert "nvidia-cublas-cu12" in names
