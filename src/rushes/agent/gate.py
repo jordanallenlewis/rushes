@@ -33,6 +33,7 @@ Not covered: files the agent program opens by itself (docs/explanation/agent-ses
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -198,12 +199,21 @@ def hidden_words(takes: list[Path], styles: Iterable[str] = ()) -> list[str]:
     return list(dict.fromkeys(w for w in out if w.strip()))
 
 
+@functools.cache
+def _known_names() -> frozenset[str]:
+    """The names of settings and of the parts of an answer about them: no words of the person."""
+    from .. import profiles  # noqa: PLC0415
+
+    keys = profiles.load("talking-head", validate_it=False).values
+    return frozenset({"key", "label", "about", "value", "from", *keys, *(p for k in keys for p in k.split("."))})
+
+
 def hide_text(value: Any, words: list[str]) -> Any:
-    """``value`` with these words blanked in every string, whatever setting or message holds them."""
+    """``value`` with these words blanked in every string and in the name of every entry the person named."""
     if not words:
         return value
     if isinstance(value, dict):
-        return {k: hide_text(v, words) for k, v in value.items()}
+        return {k if k in _known_names() else hide_text(k, words): hide_text(v, words) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [hide_text(v, words) for v in value]
     if not isinstance(value, str):

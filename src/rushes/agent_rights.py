@@ -342,7 +342,7 @@ def signed(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None]
     except RushesError:
         return False  # a damaged record says nothing
     made = [v for v in videos if v is not None]
-    return all(v and all(r["state"] == "signed" for r in signoff.group_status(doc, v)) for v in made)
+    return bool(made) and all(v and all(r["state"] == "signed" for r in signoff.group_status(doc, v)) for v in made)
 
 
 def may_put(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None]) -> bool:

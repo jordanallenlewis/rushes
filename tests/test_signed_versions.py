@@ -451,7 +451,9 @@ def test_a_name_from_a_file_is_never_opened_as_a_path(desk, tmp_path, monkeypatc
 def test_no_tool_takes_a_folder_inside_a_project(desk, tmp_path, inside):
     from rushes.agent import tools
 
-    for folder, ok in ((desk.run / inside, False), (desk.run, True), (tmp_path / "runs" / "x", True)):
+    own = tmp_path / "runs" / "x"
+    _folder(own)
+    for folder, ok in ((desk.run / inside, False), (own / "versions" / "3", False), (desk.run, True), (own, True)):
         args = {"take": "take", "out": str(folder)}
         assert tools.refused_args("rushes_run", args, tmp_path) == ([] if ok else ["out"])
         if ok:
@@ -459,3 +461,44 @@ def test_no_tool_takes_a_folder_inside_a_project(desk, tmp_path, inside):
         else:
             with pytest.raises(RushesError, match="inside another project"):
                 tools.checked_args("rushes_run", args, tmp_path)
+
+
+def test_no_tool_takes_a_folder_of_a_project_for_recordings(desk, tmp_path):
+    from rushes.agent import tools
+
+    for folder in (desk.run, desk.run / "versions" / "1", desk.run.parent):
+        for tool, more in (("rushes_run", {}), ("rushes_project", {"action": "show"})):
+            args = {"take": str(folder), **more}
+            assert tools.refused_args(tool, args, tmp_path) == ["take"]
+            with pytest.raises(RushesError, match="inside another project"):
+                tools.checked_args(tool, args, tmp_path)
+    assert tools.checked_args("rushes_run", {"take": "take"}, tmp_path)["take"] == str(desk.take)
+
+
+def test_the_same_steps_with_other_settings_are_two_sign_offs(desk):
+    fps = {**signoff.fingerprints(json.loads((desk.run / "state.json").read_text())["stages"]), "settings": "a"}
+    doc: dict = {}
+    for g in signoff.ORDER:
+        doc = signoff.sign(doc, g, fps, at="1")
+    doc = signoff.sign(doc, "package", {**fps, "settings": "b"}, at="2")
+    for s, at in (("a", "1"), ("b", "2")):
+        row = signoff.group_status({**doc, "strict": True}, {**fps, "settings": s})[-1]
+        assert (row["state"], row["at"]) == ("signed", at)
+
+
+def test_a_version_without_a_video_is_not_a_signed_one(desk):
+    (desk.run / "out").mkdir()
+    (desk.run / "out" / "thumbnail_1.jpg").write_bytes(b"x")
+    history.record(desk.run, desk.take)
+    assert desk.cli("version", "list", str(desk.take))["data"]["versions"][0]["signed"] is False
+
+
+def test_an_agents_first_draft_makes_the_project_its_own(tmp_path, monkeypatch, capsys):
+    from rushes import draft
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    monkeypatch.setattr(draft, "run_draft", lambda *a: (_ for _ in ()).throw(RushesError("usage", "enough")))
+    _as_agent(monkeypatch)
+    main(["run", str(tmp_path), "--tier", "draft", "--json"])
+    assert agent_rights.started_by_agent(tmp_path / "_rushes" / "talking-head")
+    capsys.readouterr()

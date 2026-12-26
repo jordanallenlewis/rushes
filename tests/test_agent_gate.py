@@ -259,7 +259,7 @@ STYLE_TOOLS = {  # every call about a style that reads one
         '[scan.words]\na = "bluebird"\n',
         'scan = "bluebird"\n',
         "[scan]\nbluebird = 1\n",
-        'locks = ["bluebird"]\n[scan]\nwords = ["bluebird"]\n[brand_values]\nname = "Bluebird"\n',
+        'locks = ["bluebird"]\n[scan]\nwords = ["bluebird"]\n[brand_values]\nname = "Bluebird"\n[lint.proper]\nbluebird = "Bluebird"\n',
         'locks = ["scan.words", "cut.max_pause"]\n[scan]\nwords = ["bluebird"]\n',
     ],
 )

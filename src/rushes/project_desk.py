@@ -117,9 +117,9 @@ def check_restore(take: Path, trash_id: str) -> None:
         prof: Any = profiles.load(name, validate_it=False)
     except profiles.ProfileError:
         prof = name
-    agent_rights.check_video(
-        run, take, prof, [agent_rights.video_steps(run, take, k) for k in ("main", "vertical")], "bring this project back"
-    )
+    videos = [agent_rights.video_steps(run, take, k) for k in ("main", "vertical")]
+    if any(v is not None for v in videos):
+        agent_rights.check_video(run, take, prof, videos, "bring this project back")
 
 
 # ------------------------------------------------------------------------------------------------------ where it stands
