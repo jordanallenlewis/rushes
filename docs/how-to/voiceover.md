@@ -67,6 +67,6 @@ script, and the command says so (`notices` in `voiceover.json`). When none can s
 provider's reason; no narration is written with a line missing or in another voice.
 
 Each line is cached by text, voice, command and provider settings, so changing one section only speaks that section again.
-When a line is new and the service has another model or version by then, a changed program or another value in a variable of
+When a line is new and the service has another model or version by then, a changed program, a changed file its command names, or another value in a variable of
 `env`, the older lines are spoken again too. A voice that a program reads from a settings file of its own is out of sight for
 Rushes: name it in the `command`, so that a change of it speaks every line again. The recording's own sound is not used.

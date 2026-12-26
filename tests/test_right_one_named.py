@@ -257,6 +257,18 @@ def test_a_scene_that_rushes_draws_itself_asks_no_service(ctx_factory, scene, st
     assert A._row(_check(ctx), "pictures in drawn scenes")["used"] == "local:x"
 
 
+@pytest.mark.parametrize(
+    "said, fix",
+    [({"music_failed": "local:x failed: HTTP 500"}, "service answers"), ({}, "ask for other music")],
+    ids=["broke", "unusable"],
+)
+def test_music_that_is_missing_says_what_helps(ctx_factory, said, fix):
+    ctx = ctx_factory(**{"audio.music_generate": "calm piano", "generate.enabled": True})
+    _put(ctx, "work/audio.json", {"generated_music": {"generated": False, "skipped": "no music bed"}, **said})
+    row = A._row(_check(ctx), "generated music")
+    assert fix in row["fix"] and row["why"] == said.get("music_failed", "no music bed")
+
+
 @A.needs_ffmpeg
 def test_music_that_was_made_once_is_counted_once(ctx_factory, maker, monkeypatch):  # noqa: F811
     """The service makes one with a hole in it and breaks: the one before is no second try."""

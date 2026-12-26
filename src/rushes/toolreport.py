@@ -634,11 +634,10 @@ def _music(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         if audio.get("music_refused"):
             return _row(job, best, None, "fallback", str(audio["music_refused"]), "see docs/generate.md") | NOT_ALLOWED
         fix = AGAIN if ready[best][0] else ""
-        if made.get("skipped"):  # the service answered: the same words get the same music again
+        failed = str(audio.get("music_failed") or "")
+        if made.get("skipped") and not failed:  # the service answered: the same words get the same music again
             fix = "ask for other music (audio.music_generate), or name a file in audio.music"
-        return _row(
-            job, best, None, "fallback", str(made.get("skipped") or audio.get("music_failed") or "no music was made"), fix
-        )
+        return _row(job, best, None, "fallback", failed or str(made.get("skipped") or "no music was made"), fix)
     if not _voice_delivered(outdir):
         return _row(
             job, best, None, "fallback", "the mix with the music did not reach the master", "re-run audio, sfx and render"

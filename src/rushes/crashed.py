@@ -6,6 +6,7 @@ import errno
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 _LIBRARY = re.compile(r"([\w.+-]+\.so[\w.]*): cannot open shared object file")
@@ -26,10 +27,10 @@ _WEB = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) $")  # what fol
 _PROGRAMS = re.compile(r"(?:[^\n]*/)?s?bin/$|/(?:proc|dev|sys)/")  # a program in its folder, or a device: nobody's own names
 _SPACE = re.compile(r"\s")
 _DISK = r"/(?:srv|home|Users|mnt|media|tmp|var|private|Volumes|opt|root|run|data|usr|etc)/"  # never an address on a server
-_API = re.compile(rf"(?!{_DISK})/(?:[\w-]+/)?(?:v\d+|api|mcp)/")
+_API = re.compile(r"""/(?:v\d+|api|mcp)(?:/[a-z\d_-]+)+(?=[\s:,;)'"?.]*(?:\s|$))""")
 _ON_DISK = re.compile(_DISK)
-_NEAR = re.compile(
-    r"""(?<![\w/\\.:~-])(?!(?:work|out|docs|_rushes)/)[\w-]+/(?:[\w.-]+/)*(?=[\w.-]*\.(?P<kind>[A-Za-z0-9]{1,8})(?![\w./]))"""
+_NEAR = re.compile(  # a path from where a program stands
+    r"""(?<![\w/\\.:~-])(?!(?:work|out|docs|_rushes)/)[\w-]+[\\/](?:[\w.-]+[\\/])*(?=[\w-][\w.-]*?\.(?P<kind>[A-Za-z0-9]{1,8})(?![\w/\\]|\.\w))"""
 )
 KINDS = frozenset(
     "aac aiff ass avi bin bmp braw cfg conf csv cube db dll dng dylib exe exr ffconcat filter flac gguf gif gz heic html ini ipynb "
@@ -47,12 +48,16 @@ def _kind(name: str) -> str:
 def _last(name: str, whole: str) -> str:
     """The last part of a path as it may be told: a file's name, or a program's. The name of a folder is not: it can be the
     client's."""
-    if _kind(name) in KINDS or _PROGRAMS.match(whole):
+    if _kind(name) in KINDS or _PROGRAMS.match(whole[: len(whole) - len(name)]):
         return name
+    return "a folder" if _there(whole, Path.is_dir) else name if _there(whole, Path.is_file) else UNKNOWN
+
+
+def _there(path: str, what: Callable[[Path], bool]) -> bool:
     try:
-        return "a folder" if Path(whole).is_dir() else name if Path(whole).is_file() else UNKNOWN
-    except (OSError, ValueError):
-        return UNKNOWN
+        return what(Path(path))
+    except (OSError, ValueError):  # a name nobody can have: too long, or with a zero in it
+        return False
 
 
 def _quoted(found: re.Match[str]) -> str:
@@ -72,13 +77,13 @@ def _bare(said: str) -> str:
         out.append(said[at : found.start()] + flag)
         path = root + parts
         web = _WEB.search(said[max(0, found.start() - 8) : found.start()]) and not _ON_DISK.match(path)
-        if web or _API.match(path):
+        if web or _API.match(said, found.start("root")):
             end = next(_SPACE.finditer(said, end), None)
             end = end.start() if end else len(said)
             out.append(said[found.start("root") : end])
         elif not parts and root == "/":  # a lone "/" or one name at the root
             name = _NAME.match(said, end)
-            own = bool(name) and Path(root + name[0]).is_dir()
+            own = bool(name) and _there(root + name[0], Path.is_dir)
             out.append("a folder" if own else root)
             end = name.end() if own and name else end
         else:

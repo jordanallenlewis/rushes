@@ -821,18 +821,23 @@ def _command_id(settings: dict[str, Any]) -> str:
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
-def _program_state(settings: dict[str, Any]) -> list[Any]:
-    """What can change the voice behind an unchanged command: its files (an update, another voice model of the same name)
-    and the values of the environment variables it may see."""
-    files = []
-    for word in settings.get("command") or []:
-        path = shutil.which(str(word)) if not files else str(word)
+_WRITTEN: set[str] = set()  # files a speech command names and writes to itself, such as a log: they say nothing of its voice
+
+
+def _program_files(settings: dict[str, Any]) -> dict[str, list[int]]:
+    """The files a command names, as they are now: an update, or another voice model of the same name, shows here."""
+    files = {}
+    for at, word in enumerate(settings.get("command") or []):
+        path = str(word) if at else shutil.which(str(word)) or ""
+        if path.startswith("-") and "=" in path:  # --model=voice.onnx
+            path = path.partition("=")[2]
         try:
-            facts = os.stat(path) if path else None
-            files.append([facts.st_size, facts.st_mtime_ns] if facts and stat.S_ISREG(facts.st_mode) else None)
+            facts = os.stat(path)
         except (OSError, ValueError):
-            files.append(None)
-    return [files, [os.environ.get(str(name)) for name in settings.get("env") or []]]
+            continue
+        if stat.S_ISREG(facts.st_mode) and path not in _WRITTEN:
+            files[path] = [facts.st_size, facts.st_mtime_ns]
+    return files
 
 
 def _speaker(blob: dict[str, Any], settings: dict[str, Any]) -> str:
@@ -840,7 +845,7 @@ def _speaker(blob: dict[str, Any], settings: dict[str, Any]) -> str:
     it is now. Kept with the line. Only a digest."""
     known = {k: v for k, v in blob.items() if k not in ("prompt", "duration_s", "seed")}
     known["settings"] = {k: v for k, v in blob["settings"].items() if k not in ("timeout_s", "send_frames", "accel")}
-    known["program"] = _program_state(settings) if settings.get("command") else None
+    known["program"] = [*_program_files(settings).items(), *(os.environ.get(str(name)) for name in settings.get("env") or [])]
     return hashlib.sha256(json.dumps(known, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -961,9 +966,13 @@ def _generate_media(
                     duration_s=float(duration_s),
                     options=dict(options),
                 )
+                files = _program_files(attempt_settings) if spoken else {}
                 generated: Generated = provider.generate(request)
                 if not generated.path.is_file():
                     raise RuntimeError("provider returned no file")
+                if files and files != (now := _program_files(attempt_settings)):
+                    _WRITTEN.update(path for path in {*files, *now} if files.get(path) != now.get(path))
+                    speaker = _speaker(blob, attempt_settings)
                 _media_ok(generated.path, capability)
                 _normalise_media(generated.path, output, capability)
                 written = True

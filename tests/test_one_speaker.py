@@ -120,21 +120,26 @@ def test_a_new_model_or_version_of_the_service_speaks_the_older_lines_again(say,
     assert not one.spoken  # and only once
 
 
-@pytest.mark.parametrize("what", ["program", "variable"])
+@pytest.mark.parametrize("what", ["program", "variable", "model"])
 def test_a_program_that_changed_behind_its_command_speaks_every_line_again(say, tmp_path, monkeypatch, what):
     program = tmp_path / "speak.py"
     text = (
         "import os, sys, numpy as np, soundfile as sf\n"
-        "hz = float(os.environ.get('MY_VOICE') or 440)\n"
+        "hz = float(os.environ.get('MY_VOICE') or open(sys.argv[3].split('=')[1]).read())\n"
         "sf.write(sys.argv[1], 0.3 * np.sin(2 * np.pi * hz * np.arange(24000) / 24000), 24000)\n"
     )
     program.write_text(text)
-    table = {"capability": "voice", "command": [sys.executable, str(program), "{output}", "{text}"], "env": ["MY_VOICE"]}
+    model = tmp_path / "voice.model"
+    model.write_text("440")
+    command = [sys.executable, str(program), "{output}", "{text}", f"--model={model}"]
+    table = {"capability": "voice", "command": command, "env": ["MY_VOICE"]}
     settings = {"provider": "cli:mine", "providers": {"cli:mine": table}}
     try:
         say(script="0:00 First line.\n", **settings)
         if what == "program":
-            program.write_text(text.replace("or 440", "or 110.0"))
+            program.write_text(text.replace("hz = ", "hz = 110 or "))
+        elif what == "model":
+            model.write_text("110.0")
         else:
             monkeypatch.setenv("MY_VOICE", "110")
         assert tones(tmp_path / "take", say(**settings)) == [110, 110]
@@ -194,6 +199,24 @@ def test_a_voice_line_of_unknown_settings_is_not_used_when_the_service_is_gone(o
     one.there = False
     ctx["generate"]["providers"][one.id] = {"voice": "ben"}
     assert generate.voice("Hello.", ctx=ctx, cache_dir=tmp_path).path is None
+
+
+def test_a_program_that_writes_a_log_speaks_with_one_voice(say, tmp_path):
+    program, notes = tmp_path / "speak.py", tmp_path / "said.log"
+    program.write_text(
+        "import sys, numpy as np, soundfile as sf\n"
+        "open(sys.argv[2], 'a').write(sys.argv[3])\n"
+        "sf.write(sys.argv[1], 0.3 * np.sin(2 * np.pi * 440 * np.arange(24000) / 24000), 24000)\n"
+    )
+    command = [sys.executable, str(program), "{output}", str(notes), "{text}"]
+    table = {"provider": "cli:mine", "providers": {"cli:mine": {"capability": "voice", "command": command}}}
+    try:
+        say(script="0:00 First line.\n", **table)
+        generate._WRITTEN.clear()  # the next day
+        doc = say(**table)
+        assert [r["cached"] for r in doc["lines"]] == [True, False] and notes.read_text() == "First line.Second line."
+    finally:
+        GP.unregister("cli:mine")
 
 
 def test_a_line_whose_record_is_not_its_own_is_spoken_again(one, tmp_path):

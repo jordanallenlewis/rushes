@@ -575,6 +575,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         rep["generated_music"] = {"generated": False, "skipped": made["steps"][0]}
     if "music_refused" in made:
         rep["music_refused"] = made["music_refused"]
+    if "music_failed" in made:
+        rep["music_failed"] = made["music_failed"]
     if tail := rep["stages"].pop("tail", None):  # the mix runs on under the held tail: say whether music carries it
         last = max((d for d in rep["sound"]["decisions"] if d.get("kind") == "music"), key=lambda d: d["t1"], default={})
         music = bool(A.get("music")) or bool(last.get("chosen"))
