@@ -61,7 +61,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     s.posts++;
     if (s.refuse) return json(r, { ok: false, error: { kind: 'usage', message: s.refuse, fix: '' } }, 400);
     const body = r.request().postDataJSON() as { operations: Op[]; seen: number };
-    s.ops = [...s.ops, ...body.operations.map((x) => ({ schema: 'rushes.edit_log/1', by: 'person', at: '2026-01-01T10:00:00Z', ...x }))];
+    s.ops = [...s.ops, ...body.operations.map((x) => ({ schema: 'rushes.edit_log/1', by: 'person', at: new Date().toISOString(), ...x }))];
     return json(r, { data: { operations: s.ops.slice(body.seen), total: s.ops.length } });
   });
   await page.route('**/api/takes/sample-take/storyboard/approve', (r) => {
@@ -358,7 +358,29 @@ test('footage for a missing shot is added from the part that needs it', async ({
   await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/storyboard$/);
 });
 
+/** The project has footage and a storyboard, and no video yet. */
+const notFinished = (page: Page) => page.route(/\/api\/takes(\?|$)/, async (r) => {
+  const got = await (await r.fetch()).json();
+  for (const t of got.data) for (const run of t.runs) Object.assign(run, { status: 'waiting', waits_for: 'storyboard', master: false });
+  await r.fulfill({ json: got });
+});
+
+test('a finished video asks for no approval and no title it has, until a part is changed', async ({ page }) => {
+  await open(page, { approves: true, board: { ...data.board, title: '' } });
+  await expect(page.getByText('Your video is ready')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Approve and build/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Build again from this storyboard' })).toBeEnabled();
+  await expect(page.locator('.btn.primary:visible')).toHaveCount(1); // Play
+  await expect(page.getByLabel('Title of the video')).toHaveAttribute('placeholder', 'Welcome to the sample take');
+  await part(page, TITLES[1]).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Approve and build', exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Your video is ready')).toHaveCount(0);
+  await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
+});
+
 test('approve builds the video, a change asks again, and the approval can be taken back', async ({ page }) => {
+  await notFinished(page);
   const s = await open(page, { approves: true });
   const runs: unknown[] = [];
   await page.route('**/api/takes/sample-take/run', (r) => {

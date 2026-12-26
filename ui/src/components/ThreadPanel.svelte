@@ -8,7 +8,7 @@
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
-  import { estimate, intent, option, merge, nextTurn, plain, arrived, keepWaiting, readWaiting, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
+  import { estimate, intent, option, merge, nextTurn, plain, arrived, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
   import { reducedMotion } from '../lib/motion';
   import { cost } from '../lib/remedies';
   import { fmtTime } from '../lib/runModel';
@@ -16,6 +16,8 @@
   import type { ThreadMessage } from '../lib/types';
   import { place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import { stepInSentence } from '../lib/stepNames';
+  import { keepTyped, readTyped, typedKey } from '../lib/typed';
+  import { taken, WaitingLine, type Turn } from '../lib/waitingLine';
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
 
@@ -40,13 +42,16 @@
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
   let problem = $state('');
   let replyId = $state('');
-  const kept = untrack(() => readWaiting(take, profile));
-  let queue = $state<Pending[]>(kept.queue);
+  // The messages that wait, the same in every tab of this project.
+  const line = untrack(() => new WaitingLine(take, profile));
+  const kept = line.read();
+  let queue = $state<Turn[]>(kept);
   /** a request phrased as a question, waiting for "do it" or "explain it" */
-  let undecided = $state<{ text: string; point: Point | null } | null>(kept.undecided);
-  let sending = $state<Pending | null>(null);
-  let failed = $state<Pending | null>(null);
-  let interrupted = $state(false);
+  const undecidedKey = untrack(() => typedKey(take, profile, 'undecided'));
+  let undecided = $state<{ text: string; point: Point | null } | null>(readTyped(undecidedKey));
+  let sending = $state<Turn | null>(null);
+  let failed = $state<Turn | null>(null);
+  const interrupted = $derived(!!failed && !failed.lost);
   let minutes = $state(0);
   let unsure = $state(false);
   let understood = $state(''); // one line: what was read in the request, where, and what it does to the length
@@ -61,9 +66,11 @@
   const point = $derived(s?.point);
   const board = $derived(s?.board);
   // After a reload, a change waits until the page knows whether a run is going (and a storyboard change, for its board).
-  const unknown = $derived(!!kept.queue.length && !!s && (!s.runKnown || (!!queue[0]?.point?.part && !board?.now)));
+  const unknown = $derived(!!kept.length && !!s && (!s.runKnown || (!!queue[0]?.point?.part && !board?.now)));
   const during = $derived(!!app.caps.live_edit && !!s);
-  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
+  /** another tab is sending one: the next waits for its turn */
+  const elsewhere = $derived(queue.some(q => q !== sending && !!q.by));
+  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || elsewhere || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
   const said = $derived(messages.length + queue.length > 0 || !!undecided);
   const confirm = $derived(!!undecided || !!minutes || !!failed);
   const target = $derived(!confirm && !point && answering?.id === replyId ? answering : null);
@@ -71,7 +78,36 @@
   const willAsk = $derived(!target && !choice && intent(text) === 'ask');
   $effect(() => { blocking = confirm; });
   $effect(() => { waiting = queue.flatMap(q => q.about ?? []); });
-  $effect(() => keepWaiting(take, profile, { queue, undecided }));
+  $effect(() => line.write($state.snapshot(queue) as Turn[]));
+  $effect(() => keepTyped(undecidedKey, undecided));
+  $effect(() => line.follow(sync));
+  /** What the other tabs did with the line. */
+  function sync() {
+    line.write($state.snapshot(queue) as Turn[]);
+    const { turns, gone } = line.merge(queue);
+    for (const turn of gone) { const i = queue.findIndex(q => q.key === turn.key); if (!i) minutes = 0; queue.splice(i, 1); if (turn.about) onsent?.(turn.about); }
+    for (const turn of turns) {
+      const have = queue.find(q => q.key === turn.key);
+      if (!have) queue.push(turn);
+      else if (have !== sending) { have.sent = turn.sent; have.held = turn.held; have.why = turn.why; have.lost = turn.lost; have.by = turn.by; have.at = turn.at; }
+    }
+    if (queue[0]?.by) minutes = 0; // answered in another tab
+    queue.sort((a, b) => (a.key < b.key ? -1 : 1));
+    if (failed && (failed.by || !queue.includes(failed))) failed = null;
+    if (gone.length && !sending) void load();
+    else stuck();
+  }
+  /** One that went out and never arrived: the person says what to do. A tab that is still sending it is left alone. */
+  function stuck() {
+    if (sending || failed || phase !== 'ready') return;
+    for (const turn of queue) if (turn.by && !taken(turn)) turn.by = undefined;
+    failed = queue.find(q => (q.sent !== undefined || q.lost) && !q.held && !q.by) ?? null;
+  }
+  $effect(() => {
+    if (!elsewhere) return;
+    const look = setInterval(() => { if (queue.some(q => q.by && !taken(q))) void load(); }, 5000);
+    return () => clearInterval(look);
+  });
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
   const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
   export function writeAnswer(id: string) {
@@ -86,11 +122,10 @@
     try {
       messages = (await app.client.thread(take)).messages;
       if (!sending && !failed) {
-        for (const turn of queue.filter(q => !q.held && arrived(q, messages))) done(turn);
-        failed = queue.find(q => q.sent !== undefined && !q.held) ?? null;
-        interrupted = !!failed;
+        for (const turn of queue.filter(q => !q.held && !taken(q) && arrived(q, messages))) done(turn);
       }
       phase = 'ready';
+      stuck();
     } catch (e) {
       problem = e instanceof Error ? e.message : String(e);
       phase = 'error';
@@ -219,12 +254,12 @@
     }
     if (!point && !confirm && matchTake?.(clean)) return;
     if (mode === 'unsure') undecided = { text: clean, point: point ?? null };
-    else queue.push({ text: clean, point: reference(mode, point), mode });
+    else add({ text: clean, point: reference(mode, point), mode });
     if (s && !(s.review && point?.id)) s.point = null;
   }
   function decide(mode: 'ask' | 'change') {
     if (!undecided) return;
-    queue.push({ text: undecided.text, point: reference(mode, undecided.point), mode });
+    add({ text: undecided.text, point: reference(mode, undecided.point), mode });
     undecided = null;
   }
 
@@ -234,27 +269,30 @@
   });
 
   export function request(text: string, words: string, point: Point | null, about: string, cancel: () => void) {
-    queue.push({ text, words, point, mode: 'change', about, cancel });
+    add({ text, words, point, mode: 'change', about, cancel });
     void tick().then(() => reveal());
   }
 
-  function done(turn: Pending) {
-    queue.splice(queue.indexOf(turn), 1);
+  const add = (turn: Pending) => { queue.push({ ...turn, key: line.key() }); };
+  function done(turn: Turn) {
+    line.drop(turn.key); // said at once: the panel may be closed by now
+    const i = queue.indexOf(turn);
+    if (i >= 0) queue.splice(i, 1);
     if (turn.about) onsent?.(turn.about);
   }
-  async function deliver(turn: Pending, confirmed = false) {
+  async function deliver(turn: Turn, confirmed = false) {
     sending = turn;
+    let claimed = false;
+    const claim = async () => (claimed ||= await line.claim($state.snapshot(turn) as Turn));
     const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
       if (turn.mode === 'change') {
-        if (changeBoard(turn.text, turn)) {
-          queue.splice(queue.indexOf(turn), 1);
-          return;
-        }
+        if (turn.point?.part || board) { if (!(await claim())) return; }
+        if (changeBoard(turn.text, turn)) return done(turn);
         if (turn.point?.part) {
           app.toast('info', 'Select a part and try “move this earlier”, “remove this” or “restore this”.');
-          queue.splice(queue.indexOf(turn), 1);
+          done(turn);
           if (!text) text = turn.text;
           return;
         }
@@ -273,7 +311,10 @@
           }
         }
       }
+      if (!(await claim())) return;
       turn.sent = messages.length;
+      turn.lost = undefined;
+      line.write($state.snapshot(queue) as Turn[]); // before it goes out: the page may close at any moment
       const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
       if (said.waiting) {
         turn.held = said.waiting.id;
@@ -290,10 +331,14 @@
         app.toast('info', 'Message delivered. Reload to see the latest edit.');
         return;
       }
+      turn.lost = true;
       failed = turn;
-      interrupted = false;
       app.toast('info', 'Could not send the message. Check the current edit and try again.');
-    } finally { sending = null; }
+    } finally {
+      sending = null;
+      if (claimed) { line.write($state.snapshot(queue) as Turn[]); line.release(turn); }
+      sync();
+    }
   }
   /** Put the caret in the box (a Change button, the D key in Review). */
   export function focus() { box?.focus(); }
@@ -326,7 +371,7 @@
             {#if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
                 {#if m.undoable && !readOnly}
-                  <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
+                  <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => add({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
                 {/if}
                 {#if m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
                   <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary><p>{m.text} {m.decisions?.join(', ')}</p>
@@ -341,7 +386,7 @@
       {@render tail?.()}
       {#each queue as q, i}
         <div class="msg you">{q.words ?? q.text}
-          {#if q === sending}<small>Reading…</small>
+          {#if q === sending || q.by}<small>Reading…</small>
           {:else if q.held}<small>The run picks this up</small>
           {:else if q.why}<small>Not applied: {q.why}</small><button class="btn sm ghost" onclick={() => cancel(i)}>Dismiss</button>
           {:else if q !== failed && (i || !minutes)}
@@ -362,7 +407,7 @@
           {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
           <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
-            <button class="btn sm" onclick={() => { if (failed) failed = null; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
+            <button class="btn sm" onclick={() => { if (failed) { failed.sent = undefined; failed.lost = undefined; failed = null; } else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
             <button class="btn sm ghost" onclick={() => cancel(failed ? queue.indexOf(failed) : 0)}>Cancel</button>
           </div>
         </div>

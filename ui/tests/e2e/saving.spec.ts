@@ -117,3 +117,35 @@ test('a reload keeps the steps back', async ({ page }) => {
   await page.keyboard.press('Control+z');
   await expect(decisions(page)).toContainText('0 rejected');
 });
+
+test('a message in line is in every tab, and goes out once', async ({ page, context }) => {
+  let going = true;
+  const sent: string[] = [];
+  const envelope = (data: unknown) => ({ rushes_json: 1, command: 'mock', ok: true, warnings: [], data });
+  await context.route('**/api/runs', (r) => r.fulfill({ json: envelope(going ? [{ run_id: 'active-test', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [] }] : []) }));
+  await context.route('**/api/takes/*/thread*', async (r) => {
+    const at = new Date().toISOString();
+    if (r.request().method() !== 'POST') return r.fulfill({ json: envelope({ messages: sent.map((text, i) => ({ id: `m${i}`, from: 'you', text, at })) }) });
+    const { text } = r.request().postDataJSON() as { text: string };
+    sent.push(text);
+    return r.fulfill({ json: envelope({ message: { id: `m${sent.length - 1}`, from: 'you', text, at }, reply: { id: `r${sent.length}`, from: 'rushes', text: 'Noted.', at }, run: null }) });
+  });
+  await page.goto(`${T}run`);
+  const other = await context.newPage();
+  await other.goto(`${T}run`);
+  const queued = (p: Page) => p.getByRole('log').locator('.you').filter({ hasText: 'Queued' });
+  const write = async (p: Page, text: string) => { const box = p.getByLabel('Message to Rushes'); await box.fill(text); await box.press('Enter'); };
+  await write(page, 'No music');
+  await expect(queued(other)).toHaveText(/No music/);
+  await write(other, 'Shorter opening');
+  await write(page, 'Bigger captions');
+  for (const p of [page, other]) await expect(queued(p)).toHaveText([/No music/, /Shorter opening/, /Bigger captions/]);
+  await queued(other).filter({ hasText: 'Bigger captions' }).getByRole('button', { name: 'Cancel' }).click();
+  for (const p of [page, other]) await expect(queued(p)).toHaveCount(2);
+  going = false;
+  const go = /^(Make change|Go ahead)$/;
+  await expect.poll(async () => { for (const p of [page, other]) { const b = p.getByRole('button', { name: go }); if (await b.isVisible()) await b.click().catch(() => undefined); } return sent; }, { timeout: 15_000 }).toEqual(['No music', 'Shorter opening']);
+  for (const p of [page, other]) await expect(queued(p)).toHaveCount(0);
+  await page.waitForTimeout(700); // time for a second one to go out, if there were one
+  expect(sent).toEqual(['No music', 'Shorter opening']);
+});

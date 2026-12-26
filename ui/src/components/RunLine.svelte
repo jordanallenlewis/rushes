@@ -8,10 +8,12 @@
   import { shell } from '../lib/shell.svelte';
   import Icon from './Icon.svelte';
 
-  let { line, save = 'idle', busy = false, plain = false, onact, ontheirs }: {
+  let { line, save = 'idle', busy = false, plain = false, unsaved = '', onact, ontheirs }: {
     line: Line; save?: SaveState; busy?: boolean;
     /** the page has a more important button of its own: none here is the white one */
     plain?: boolean;
+    /** why nothing here can be saved at all (an older server) */
+    unsaved?: string;
     onact: (act: Act) => void; ontheirs?: () => void;
   } = $props();
   const ICON = { plain: null, going: null, ask: 'person', good: 'check', bad: 'warn' } as const;
@@ -40,7 +42,7 @@
       {/each}
     </div>
   {/if}
-  <span class="save" class:bad={['failed', 'refused', 'theirs'].includes(save)} role="status" data-testid="save-state">{SAVE[save] ?? ''}{#if save === 'theirs' && ontheirs}{' '}<button class="btn sm" onclick={ontheirs}>Load theirs</button>{/if}</span>
+  <span class="save" class:bad={['failed', 'refused', 'theirs'].includes(save)} role="status" data-testid="save-state">{SAVE[save] ?? unsaved}{#if save === 'theirs' && ontheirs}{' '}<button class="btn sm" onclick={ontheirs}>Load theirs</button>{/if}</span>
   {#if line.bar !== null}<div class="meter" class:off={line.id === 'lost'} role="progressbar" aria-label="Edit progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(line.bar * 100)}><i style="transform:scaleX({line.bar})"></i></div>{/if}
 </section>
 

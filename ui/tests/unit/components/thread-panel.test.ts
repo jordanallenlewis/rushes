@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ThreadPanel from '../../../src/components/ThreadPanel.svelte';
 import { app } from '../../../src/lib/app.svelte';
@@ -48,6 +48,10 @@ describe('ThreadPanel', () => {
       await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value } });
       await fireEvent.click(screen.getByRole('button', { name: button }));
     };
+    /** what this browser still has in line for the project */
+    const inLine = () => Object.keys(localStorage).filter((k) => k.startsWith('rushes.waiting.t/p/'));
+    /** the page goes away, not only the panel */
+    const closePage = () => { window.dispatchEvent(new Event('pagehide')); };
     const said = (text: string) => ({
       message: { id: 'm3', from: 'you' as const, text, at }, reply: { id: 'm4', from: 'rushes' as const, text: 'Done.', at },
       rerun_from: null, next: null, run: null,
@@ -69,7 +73,8 @@ describe('ThreadPanel', () => {
       expect(say).not.toHaveBeenCalled();
       await rerender({ active: false });
       await vi.waitFor(() => expect(say.mock.calls.map(c => c[1].text)).toEqual(['No music', 'Bigger captions']));
-      await vi.waitFor(() => expect(sessionStorage.getItem('rushes.waiting.t/p')).not.toContain('music'));
+      await vi.waitFor(() => expect(inLine()).toEqual([]));
+      await fireEvent.click(screen.getByRole('button', { name: 'Neither' })); // or it is still asked the next time
     });
 
     it('stay with their own project and profile, and a cancelled one does not come back', async () => {
@@ -93,6 +98,7 @@ describe('ThreadPanel', () => {
       await screen.findByText(/Say what to change/);
       await write('No music', 'Send');
       await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
+      closePage();
       first.unmount();
 
       // It did not arrive, as far as the conversation shows: the person decides.
@@ -107,6 +113,41 @@ describe('ThreadPanel', () => {
       expect(await screen.findByTestId('thread-message')).toHaveTextContent('No music');
       expect(screen.getAllByText('No music')).toHaveLength(1);
       expect(say).toHaveBeenCalledOnce();
+    });
+
+    it('are the same in every panel, and one of them sends each once', async () => {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const say = vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => said(body.text) as never);
+      const one = render(ThreadPanel, { take: 't', profile: 'p', active: true });
+      await screen.findByText(/Say what to change/);
+      await write('No music');
+      const two = render(ThreadPanel, { take: 't', profile: 'p', active: true });
+      await vi.waitFor(() => expect(two.container).toHaveTextContent('No music'));
+      await fireEvent.input(two.container.querySelector('textarea')!, { target: { value: 'Bigger captions' } });
+      await fireEvent.click(within(two.container).getByRole('button', { name: 'Queue' }));
+      await vi.waitFor(() => expect(one.container).toHaveTextContent('Bigger captions'));
+      await Promise.all([one.rerender({ active: false }), two.rerender({ active: false })]);
+      await vi.waitFor(() => expect(inLine()).toEqual([]));
+      expect(say.mock.calls.map((c) => c[1].text)).toEqual(['No music', 'Bigger captions']);
+      expect(one.container).not.toHaveTextContent('Queued');
+      expect(two.container).not.toHaveTextContent('Queued');
+    });
+
+    it('that could not be sent ask in every panel, and one answer goes for all', async () => {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const say = vi.spyOn(app.client, 'say').mockRejectedValueOnce(new Error('busy')).mockImplementation(async (_, body) => said(body.text) as never);
+      const one = render(ThreadPanel, { take: 't', profile: 'p' });
+      const two = render(ThreadPanel, { take: 't', profile: 'p' });
+      await vi.waitFor(() => expect(screen.getAllByText(/Say what to change/)).toHaveLength(2));
+      await fireEvent.input(one.container.querySelector('textarea')!, { target: { value: 'No music' } });
+      await fireEvent.click(within(one.container).getByRole('button', { name: 'Send' }));
+      await vi.waitFor(() => expect(screen.getAllByText('Could not send. Try again when the project is free.')).toHaveLength(2));
+      expect(say).toHaveBeenCalledOnce();
+      await fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[1]);
+      await vi.waitFor(() => expect(inLine()).toEqual([]));
+      expect(say).toHaveBeenCalledTimes(2);
+      expect(two.container).not.toHaveTextContent('Try again');
+      expect(one.container).not.toHaveTextContent('Try again');
     });
   });
 });

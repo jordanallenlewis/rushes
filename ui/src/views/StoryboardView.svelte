@@ -17,7 +17,12 @@
   import { shell } from '../lib/shell.svelte';
   import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
-  let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
+  let { s, take, profile, readOnly = false, finished = null, title = '', onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void>;
+    /** when the project's finished video was made (seconds), null while it has none */
+    finished?: number | null;
+    /** the title the project has already */
+    title?: string;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const b = new BoardSession(app.client, take, profile);
   $effect(() => {
@@ -183,6 +188,8 @@
   const approval = $derived(app.caps.storyboard_approval ? b.answer?.approval : undefined);
   let deciding = $state(false);
   const deciding_ = $derived(!!approval && approval.state !== 'approved' && !b.busy && !readOnly);
+  // A finished video and nothing changed here since: there is nothing to approve, and building again is only an offer.
+  const made = $derived(finished !== null && approval?.state === 'none' && !b.draft && !b.operations.some((r) => !r.at || Date.parse(r.at) / 1000 > finished));
   async function approve() {
     deciding = true;
     try { await b.approve(); await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
@@ -265,7 +272,13 @@
   {:else}<p class="muted">Everything is in the video. What you remove waits here, and one press brings it back.</p>{/if}
 {/snippet}
 {#snippet decision()}
-  {#if approval && deciding_}
+  {#if approval && deciding_ && made}
+    <div class="decide">
+      <p class="approved"><Icon name="check" />Your video is ready</p>
+      <p class="muted">Change a part here, and you can build it again.</p>
+      <button class="btn sm ghost" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>Build again from this storyboard</button>
+    </div>
+  {:else if approval && deciding_}
     <div class="decide">
       <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
@@ -312,7 +325,7 @@
   <div class="board" class:phone={shell.phone}>
     <header class="top">
       <div class="promise">
-        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
+        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : title || 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
@@ -340,7 +353,7 @@
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
         <div class="controls">
-          <button class="btn play" class:primary={!deciding_} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
+          <button class="btn play" class:primary={!deciding_ || made} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
           <span class="tc num" data-testid="timecode">{clock(time)} <span>/ {clock(b.now!.seconds)}</span></span>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
@@ -379,7 +392,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : made ? 'The finished video stays as it is until you build again.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 

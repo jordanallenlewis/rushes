@@ -19,6 +19,10 @@ export interface Pending {
   held?: string;
   /** why it could not be applied */
   why?: string;
+  /** it could not be sent: the person is asked */
+  lost?: boolean;
+  /** the page that is sending it now, and when that page last said so (lib/waitingLine.ts) */
+  by?: string; at?: number;
 }
 export interface Answering {
   id: string; label: string; options: string[]; send: (choice: string, words: string) => void;
@@ -109,7 +113,7 @@ export function understoodLine(read: DirectionAnswer | null, pack: ReviewPack | 
 }
 
 /** `active`: a run is going; `during`: that run picks changes up, so only a part of the storyboard waits for its end. */
-export function nextTurn(queue: Pending[], active: boolean, sending: boolean, during = false) {
+export function nextTurn<T extends Pending>(queue: T[], active: boolean, sending: boolean, during = false) {
   if (sending) return undefined;
   const open = queue.filter(turn => !turn.held && !turn.why);
   if (!active) return open[0];
@@ -359,27 +363,6 @@ export function plain(text: string) {
     .replace(/\{[\s\S]*\}|\[\s*["{][\s\S]*\]/g, 'See details');
 }
 
-// Messages that wait in line are kept in the tab's own storage, so a reload keeps them and a second tab never sends
-// them too. Not in a cookie: other local servers can read those (lib/prefs.ts).
-export interface Waiting { queue: Pending[]; undecided: { text: string; point: Point | null } | null }
-const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${profile}`;
-export function readWaiting(take: string, profile: string): Waiting {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
-    const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
-    return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
-  } catch {
-    return { queue: [], undecided: null };
-  }
-}
-export function keepWaiting(take: string, profile: string, { queue, undecided }: Waiting): void {
-  try {
-    if (queue.length || undecided) sessionStorage.setItem(waitingKey(take, profile), JSON.stringify({ queue, undecided }));
-    else sessionStorage.removeItem(waitingKey(take, profile));
-  } catch {
-    /* private mode: they last until the page closes */
-  }
-}
 /** Whether a message that was on its way when the page closed is in the conversation now. */
 export function arrived(turn: Pending, messages: ThreadMessage[]): boolean {
   if (turn.sent === undefined) return false;

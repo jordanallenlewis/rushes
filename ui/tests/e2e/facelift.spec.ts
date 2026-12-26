@@ -952,7 +952,7 @@ test.describe('home', () => {
     await page.goto('');
     const cards = page.locator('article[data-take]');
     await expect(cards).toHaveCount(3);
-    await page.getByRole('button', { name: /^Needs review/ }).click();
+    await page.getByRole('button', { name: /^Waiting for you/ }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toHaveAttribute('data-take', 'take-02');
     await page.getByRole('button', { name: /^Running/ }).click();
@@ -1204,7 +1204,7 @@ test.describe('outputs', () => {
     const checks = page.locator('details.checks');
     await expect(checks.locator('summary')).toHaveText('1 of 2 checks passed');
     expect(await checks.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
-    await expect(checks.locator('li.failed')).toContainText('no_os_chrome');
+    await expect(checks.locator('li.failed')).toContainText('window bars in the picture');
   });
 });
 

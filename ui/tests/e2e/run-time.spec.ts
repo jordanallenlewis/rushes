@@ -41,6 +41,7 @@ test('the list, the tasks and the run page say the same all through a run: the t
   const tasks: Look[] = [];
   const run: Look[] = [];
   const apart: string[] = [];
+  let before: string[] = [];
   const t0 = Date.now();
   for (let seen = false; Date.now() - t0 < 40_000; ) {
     const [a, b, c] = await Promise.all([look(page, card), look(other, row), look(third, '.run-line.going')]);
@@ -48,8 +49,10 @@ test('the list, the tasks and the run page say the same all through a run: the t
     if (a) list.push(a);
     if (b) { tasks.push(b); seen = true; }
     if (c) run.push(c);
-    if (a?.percent != null && c?.percent != null && Math.abs(a.percent - c.percent) > 2) apart.push(`${((Date.now() - t0) / 1000).toFixed(1)} s: list ${a.percent}, run page ${c.percent}`);
-    if (a?.percent != null && b?.percent != null && Math.abs(a.percent - b.percent) > 2) apart.push(`${((Date.now() - t0) / 1000).toFixed(1)} s: list ${a.percent}, tasks ${b.percent}`);
+    // three pages are read one after another: a step that ends between two of them is no difference, one that lasts is
+    const now = ([['run page', c], ['tasks', b]] as const).filter(([, x]) => a?.percent != null && x?.percent != null && Math.abs(a.percent - x.percent) > 2).map(([name]) => name);
+    for (const name of now) if (before.includes(name)) apart.push(`${((Date.now() - t0) / 1000).toFixed(1)} s: list ${a!.percent}, ${name} ${(name === 'tasks' ? b : c)!.percent}`);
+    before = now;
     await page.waitForTimeout(300);
   }
   expect(tasks.length).toBeGreaterThan(30);

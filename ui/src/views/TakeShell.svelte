@@ -10,7 +10,7 @@
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
-  import { interrupted, runStatusText } from '../lib/runs';
+  import { runTime, interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize, type RemedyAction } from '../lib/runState';
   import { overallProgress, withSchedStatus } from '../lib/runModel';
@@ -78,10 +78,10 @@
   // The project's name (#256): the manual name, else the video's title, else the take's name (untitled).
   const row = $derived(runs.row(profile));
   // an untitled project is called what its storyboard is called, once there is one
+  const called = $derived(projectName(take, row));
   const named = $derived.by(() => {
-    const own = projectName(take, row);
     const board = s.board?.now?.title?.trim();
-    return own.untitled && board ? { ...own, name: board, untitled: false } : own;
+    return called.untitled && board ? { ...called, name: board, untitled: false } : called;
   });
   $effect(() => { document.title = tabTitle(named.name); });
 
@@ -418,7 +418,7 @@
   {/snippet}
 </Toolbar>
 
-{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} plain={(onReview && s.toApply > 0) || (onRun && failureOpen && !!(summary.failure?.remedy || summary.failure?.checks))} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
+{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} unsaved={onReview && !app.caps.feedback ? 'This Rushes is too old to save decisions. Update it.' : ''} plain={(onReview && s.toApply > 0) || (onRun && failureOpen && !!(summary.failure?.remedy || summary.failure?.checks))} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
@@ -426,7 +426,7 @@
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
+    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} finished={row?.status === 'done' && row.master && !row.draft && !s.active ? runTime(row) : null} title={called.untitled ? '' : called.name} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
