@@ -259,3 +259,37 @@ def test_every_picture_read_of_a_run_is_converted(tmp_path):
     for path, seen in looks.items():
         assert seen == pytest.approx([want] * 3, abs=6), (path, seen)
     assert not [p for p in (out / "work").rglob("*") if p.suffix in (".mkv", ".mov") and p.name.startswith("take")]  # no copy
+
+
+@needs_ffmpeg
+def test_the_steps_that_need_a_model_see_the_same_colours(tmp_path):
+    """Skin, cut-out, blur, the close-up and the light meter read a grey of 50 % as every other step does; no model is
+    needed to read a picture."""
+    from rushes.engines.matte import decode_range
+    from rushes.exposure import decode_frame
+    from rushes.media import output_colour, probe, video_stream
+    from rushes.stages import bokeh, skin
+    from rushes.stages.layout import render_face
+    from rushes.sync_probe import _frames
+
+    f, size = tmp_path / "phone.mp4", (320, 180)
+    ff("-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=1,format=yuv420p10le", *TEN, *TAGS, CURVE["hlg"], f)
+    col = output_colour(video_stream(probe(f)))
+    want = 255 * _grey(0.502, "hlg")[0]
+    luma = 64 + 876 * want / 255
+    seen = {
+        "skin": next(skin._decode(f, 5, 6, 30.0, col, "rgb24", size)),
+        "cut-out": next(decode_range(f, 5, 6, 30.0)),
+        "light": decode_frame(f, 0.2),
+        "lips": next(_frames(f, 0.0, 0.5)),
+    }
+    for name, rgb in seen.items():
+        assert rgb.mean((0, 1)) == pytest.approx([want] * 3, abs=3), name  # 128 unconverted; 10 bits to RGB rounds a step or two
+    planes = {
+        "skin": next(skin._decode_yuv(f, 5, 6, 30.0, col, "yuv420p10le", size)),
+        "blur": next(bokeh._planes(f, 5, 6, 30.0, bokeh.layout(bokeh.planar_fmt("yuv420p10le")), size)),
+    }
+    for name, yuv in planes.items():
+        assert yuv[0].mean() == pytest.approx(luma, abs=3) and yuv[1].mean() == pytest.approx(512, abs=2), name
+    render_face([{"path": str(f), "f0": 5, "frames": 2}], (0, 0, 160, 90), (160, 90), 30.0, col, tmp_path / "face.mkv")
+    assert _pixels(tmp_path / "face.mkv", "null", 160, 90)[45, 80] == pytest.approx([want] * 3, abs=2)
