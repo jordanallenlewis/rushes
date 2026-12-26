@@ -7,6 +7,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
+  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -596,7 +597,9 @@
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
-        await app.client.run(s.take, { profile: s.profile });
+        await autonomy.ready(app.client);
+        // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
+        await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
