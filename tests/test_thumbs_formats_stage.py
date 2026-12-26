@@ -317,3 +317,10 @@ def test_a_designed_thumbnail_says_whether_a_generated_picture_shows(ctx_factory
     assert stage_module._generated_in(ctx, [{"t": 1.0}, {"t": 2.0}], facts) is True, (
         "the second half of a before and after counts"
     )
+
+
+def test_named_formats_that_do_not_fit_are_said_and_others_are_made(ctx_factory, tmp_path, monkeypatch):
+    ctx = _recording(ctx_factory, tmp_path, monkeypatch, "film", **{"thumbnails.formats": ["chart", "episode"]})
+    thumbnails(ctx)
+    items = _made(ctx)["items"]
+    assert len(items) == 3 and all("does not support the layout" in " ".join(item["notices"]) for item in items)

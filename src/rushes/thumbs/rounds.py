@@ -27,6 +27,7 @@ import numpy as np
 from PIL import Image
 
 from .draw import CORNER, Drawn, draw, feed
+from .meaning import turning
 from .offer import MOSTLY, difference
 from .score import spectral_residual, text_contrast
 
@@ -254,7 +255,7 @@ def repairs(card: Card) -> list[tuple[str, dict]]:
 
     for name in faults:
         if name == "small_words":
-            if design.get("after") and design.get("before"):
+            if design.get("after") and design.get("before") and not any(map(turning, str(design["before"]).split())):
                 add(name, before="")
             add(name, share=round(share * 0.88, 3))
             add(name, side=other)

@@ -134,3 +134,22 @@ def test_broken_or_odd_frames_do_not_stop_a_drawing(tmp_path):
         for kind in ("cinematic", "number", "object"):
             design = {"format": kind, "words": ["9"], "figure": "9", "pictures": [{"path": str(path), "kind": "thing"}]}
             assert draw(design, (320, 180)).image.size == (320, 180)
+
+
+@pytest.mark.parametrize("kind", ["number", "statement", "callout", "object"])
+@pytest.mark.parametrize("name", ["machine", "person"])
+def test_words_on_an_upright_picture_use_its_width(pictures, kind, name):
+    """A narrow picture has no room beside its subject: the words go across, above or below it, and never on a face."""
+    design = {**designs(pictures)[kind], "format": kind, "pictures": [pictures[name]], "side": "right"}
+    drawn = draw(design, (540, 960))
+    left, right = min(box[0] for box in drawn.metrics["ink"]), max(box[2] for box in drawn.metrics["ink"])
+    assert (left < 0.35 * 540 or kind == "callout") and right <= 0.98 * 540, "a sticker is centred"
+    assert name == "person" or right - left > 0.4 * 540, "large"
+    assert "words_on_face" not in look(drawn).faults
+
+
+def test_a_face_that_fills_an_upright_picture_never_breaks_it(pictures):
+    whole = [0.3, 0.02, 0.4, 0.95]
+    design = {**designs(pictures)["number"], "format": "number", "before": "It lifts"}
+    design["pictures"] = [{**pictures["person"], "face": whole, "focus": whole}]
+    assert draw(design, (540, 960)).lines

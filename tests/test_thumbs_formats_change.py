@@ -193,3 +193,30 @@ def _stage_again(ctx, **values):  # noqa: ANN001, ANN003, ANN202
     for name, value in values.items():
         profile.values[name] = value
     return ctx
+
+
+@ffmpeg_only
+def test_a_frame_for_two_pictures_takes_the_place_of_the_nearer_one(film):
+    ctx, before = film
+    number = next(k for k, card in enumerate(before["items"], 1) if card["layout"] == "contrast")
+    old = _files(before)[number - 1]
+    changed = _change(ctx, {"candidate": number, "frame": 2.0})["items"][number - 1]
+    first = Path(changed["file"]).read_bytes()
+    assert first != old and changed["own"] == ["frame"] and changed["layout"] == "contrast"
+    again = _change(ctx, {"candidate": number, "frame": 10.0})["items"][number - 1]
+    assert Path(again["file"]).read_bytes() not in (old, first)
+
+
+@ffmpeg_only
+def test_another_layout_never_repeats_a_thumbnail(film):
+    ctx, before = film
+    shown = [card["text"].lower() for card in before["items"]]
+    for number, card in enumerate(before["items"], 1):
+        for kind in ("statement", "object", "number"):
+            if kind == card["layout"]:
+                continue
+            after = _change(ctx, {"candidate": number, "format": kind})["items"][number - 1]
+            beside = [text for place, text in enumerate(shown, 1) if place != number and text]
+            assert after["text"].lower() not in beside, (number, kind)
+            if after["layout"] == kind and after["text"].lower() != card["text"].lower():
+                assert any("it shows another idea" in why for why in [*after["notices"], *after["needs_a_look_reasons"]]), "said"

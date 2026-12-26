@@ -142,6 +142,9 @@ def _block(lines: list[str], face: Face, size: int, align: str) -> Block:
         step = (cap_low - cap_top) * (1 + CAP_GAP)
     else:
         step = SENTENCE_STEP * size * (1.08 if face.kind == "heavy" else 1.0)
+    if text.upper() == text.lower():  # letters without capitals hang and rise in their own ways: by what is really drawn
+        apart = max((above[3] - below[1] for above, below in itertools.pairwise(inks)), default=0.0)
+        step = max(step, apart + 0.14 * size)
     first = min(inks[0][1], cap_top) if not capitals else inks[0][1]
     width = max(right - left for left, _t, right, _b in inks)
     places, boxes = [], []

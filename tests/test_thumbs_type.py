@@ -108,3 +108,9 @@ def test_no_glow_outline_or_box_by_default(tmp_path):
     inside[max(0, y0 - 8) : y1 + 8, max(0, x0 - 8) : x1 + 8] = True
     close, away = gray[rings[1] & ~rings[0] & inside].mean(), gray[rings[2] & ~rings[1] & inside].mean()
     assert abs(close - away) < 4
+
+
+def test_lines_of_a_script_without_capitals_do_not_touch():
+    block = set_words(["لا", "تشرب", "البحر", "ليلا"], TEXT, 300, 400, most_lines=2)
+    assert len(block.lines) == 2
+    assert block.boxes[1][1] - block.boxes[0][3] > 0.08 * block.size

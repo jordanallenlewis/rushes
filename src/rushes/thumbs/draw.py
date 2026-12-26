@@ -316,6 +316,7 @@ class Canvas:
         self.alpha: np.ndarray | None = None
         self.where: np.ndarray | None = None  # what the picture is about, before any word or shade
         self.inked: list[Box] = []
+        self.band = ""  # on an upright picture: "top" or "bottom", where the words are
 
     # -- pictures -------------------------------------------------------------------------------------------------------
     # A frame larger than twice the canvas is made smaller once, not in every step.
@@ -450,6 +451,7 @@ class Canvas:
         """Turn the picture down (or up) where the words go, from the ``edge`` they stand at, just as far as they need.
         Returns the colour of the words and what they stand on."""
         x0, y0, x1, y1 = box
+        edge = self.band or edge if edge in ("left", "right") else edge
         yy, xx = np.mgrid[0 : self.height, 0 : self.width].astype(np.float32)
         far = 0.46 * self.width  # a long, soft fall: no edge of a dark patch shows
         if edge == "left":
@@ -461,9 +463,14 @@ class Canvas:
         elif edge == "top":
             mask = _smooth(1 - (yy - y1) / (0.3 * self.height))
         else:
-            mask = _smooth(1 - (y0 - yy) / (0.3 * self.height))
+            free = 0.3 * self.height
+            if self.face is not None:  # the words stand on the clothes, and the face keeps its light
+                free = min(free, max(0.02 * self.height, y0 - self.face[3]))
+            mask = _smooth(1 - (y0 - yy) / free)
         keep = np.clip(self.keep, 0, 1)
-        if face_free and self.cut:  # behind a person all of it goes down together: half a dark room looks wrong
+        if self.band == "bottom" and self.face is not None:
+            pass
+        elif face_free and self.cut:  # behind a person all of it goes down together: half a dark room looks wrong
             mask = np.maximum(mask, 0.62) * (1 - keep)
         elif face_free and self.face is not None:
             mask = mask * (1 - 0.92 * keep)
@@ -568,6 +575,8 @@ class Canvas:
 
     def column(self, side: str, wide: float) -> Box:
         """The room for words on one side: never on the face, never in the corner where the length is shown."""
+        if self.upright:
+            return self._across()
         x0, x1 = (self.margin, wide * self.width) if side == "left" else ((1 - wide) * self.width, self.width - self.margin)
         if self.face is not None and not self.design.get("words_over_face"):
             pad = 0.16 * (self.face[2] - self.face[0]) + 0.012 * self.width
@@ -587,6 +596,27 @@ class Canvas:
         low = self.height - self.margin if side == "left" else CORNER[1] * self.height - 0.01 * self.height
         return x0, self.margin, x1, low
 
+    @property
+    def upright(self) -> bool:
+        return self.height > 1.15 * self.width
+
+    def _across(self) -> Box:
+        """The room for words on an upright picture: the whole width, above what counts or below it, where there is more."""
+        top, low = self.margin, CORNER[1] * self.height
+        panel = self.notes.get("panel")
+        about = self.face or panel or self.subject
+        if about is None:
+            about = (0.0, 0.42 * self.height, 0.0, float(self.height))
+        tall = about[3] - about[1]
+        hair, chin = (HEAD_ROOM * tall, 0.14 * tall) if self.face else (0.02 * self.height, 0.02 * self.height)
+        above, below = about[1] - hair - top, low - about[3] - chin
+        self.band = "top" if above >= below or panel else "bottom"
+        # a thing that fills the picture gives way; beside a face that fills it the words stay small, and the bar says no
+        least = (0.08 if self.face else 0.24) * self.height
+        if self.band == "top":
+            return self.margin, top, self.width - self.margin, top + max(above, least)
+        return self.margin, low - max(below, least), self.width - self.margin, low
+
     def finish(self) -> Drawn:
         self.halo()
         image = Image.fromarray(np.uint8(np.clip(self.rgb, 0, 1) * 255 + 0.5))
@@ -601,7 +631,7 @@ class Canvas:
 
 def _beside(canvas: Canvas, side: str, room: Box, top: float, low: float) -> float:
     """How wide words between ``top`` and ``low`` may be before they reach the person's shoulders."""
-    if not canvas.cut:
+    if not canvas.cut or canvas.upright:
         return room[2] - room[0]
     rows = canvas.keep[max(0, round(top)) : max(1, round(low))]
     columns = np.nonzero((rows > 0.35).any(axis=0))[0]
@@ -638,7 +668,7 @@ def _stage(canvas: Canvas, design: dict, share: float, side: str) -> str:
     moved (no cut-out, or it stands at the edge) leaves no room on the wanted one."""
     first = design["pictures"][0]
     share = share * float(design.get("share") or 1.0)
-    at = _subject_at(side, first, share)
+    at = _subject_at(side, first, share) if not canvas.upright else (0.5, 0.42 if first.get("kind") == "person" else 0.62)
     if first.get("kind") == "screen":
         _panel(canvas, first, _opposite(side))
         return side
@@ -646,7 +676,7 @@ def _stage(canvas: Canvas, design: dict, share: float, side: str) -> str:
         canvas.person_over(first, design["pictures"][1], share, at, float(design.get("depth", 0.35)))
         return side
     canvas.scene(first, share, at, float(design.get("depth", 0.5)))
-    if canvas.face is not None:
+    if canvas.face is not None and not canvas.upright:
         room = canvas.beside_face(side)
         if room < LEAST_ROOM * canvas.width:
             other = _opposite(side)
@@ -687,6 +717,8 @@ def _panel(canvas: Canvas, picture: dict, side: str) -> None:
         ground * (1 + (0.05 if lit else 0.35 if canvas.design.get("paper") else 0.9) * glow) + (0 if lit else 0.012) * glow, 0, 1
     ) * np.ones_like(canvas.rgb)
     w, h = round(canvas.width * 0.56), round(canvas.height * 0.74)
+    if canvas.upright:
+        w, h = round(canvas.width * 0.88), round(canvas.height * 0.5)
     frame = source.shape[1], source.shape[0]
     focus = tuple(picture.get("focus") or (0.2, 0.2, 0.6, 0.6))
     fx, fy, fw, fh = focus
@@ -702,6 +734,8 @@ def _panel(canvas: Canvas, picture: dict, side: str) -> None:
     angle = 3.0 if side == "right" else -3.0
     cx = canvas.width * (0.735 if side == "right" else 0.265)
     cy = canvas.height * 0.5
+    if canvas.upright:
+        cx, cy = canvas.width * 0.5, canvas.height * 0.64
     turn = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
     turn[:, 2] += (cx - w / 2, cy - h / 2)
     size = canvas.size
@@ -728,10 +762,10 @@ def _stacked(canvas: Canvas, parts: list[tuple[list[str], Any, float, bool]], si
     """Blocks of type under each other on one margin: ``(words, face, tallest line, accent)``."""
     room = canvas.column(side, wide)
     scale = float(canvas.design.get("type") or 1.0)
-    gap = 0.045 * canvas.height
+    gap = (0.02 if canvas.upright else 0.045) * canvas.height
     most = room[3] - room[1]
     tallest = [part[2] * scale * canvas.height for part in parts]
-    widths = [room[2] - room[0]] * len(parts)
+    widths, top = [room[2] - room[0]] * len(parts), room[1]
     for _again in range(40):
         blocks = [
             set_words(words, face, width, most, most_lines=1 if marked else 3, line_height=tall)
@@ -740,6 +774,7 @@ def _stacked(canvas: Canvas, parts: list[tuple[list[str], Any, float, bool]], si
         total = sum(block.height for block in blocks) + gap * (len(blocks) - 1)
         if total > most:
             tallest = [tall * 0.94 for tall in tallest]
+            gap *= 0.94 if canvas.upright else 1.0
             continue
         top, low = room[1] + (most - total) * 0.46, 0.0
         free = []
@@ -944,7 +979,7 @@ def draw_callout(canvas: Canvas, design: dict) -> None:
         words,
         HEAVY,
         (room[2] - room[0]) * 0.94 - 2 * pad,
-        0.46 * canvas.height,
+        0.46 * canvas.height if not canvas.upright else room[3] - room[1] - 2 * pad,
         most_lines=2,
         align="center",
         line_height=0.25 * scale * canvas.height,
@@ -967,7 +1002,7 @@ def draw_callout(canvas: Canvas, design: dict) -> None:
     angle = 4.0 if side == "left" else -4.0
     turn = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
     cx = (room[0] + room[2]) / 2 if side == "left" else (room[0] + room[2]) / 2
-    cy = canvas.height * 0.36
+    cy = canvas.height * 0.36 if not canvas.upright else (room[1] + room[3]) / 2
     reach = (w * math.sin(math.radians(abs(angle))) + h) / 2
     cx = float(np.clip(cx, canvas.margin + w / 2, canvas.width - canvas.margin - w / 2))
     cy = max(cy, canvas.margin + reach)
@@ -1180,6 +1215,8 @@ DRAWS = {
 
 def draw(design: dict, size: tuple[int, int] = (1280, 720)) -> Drawn:
     canvas = Canvas(size, design)
+    if canvas.upright:  # words go across, from the left
+        canvas.design = design = {**design, "side": "left"}
     DRAWS[design["format"]](canvas, design)
     return canvas.finish()
 

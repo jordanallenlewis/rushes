@@ -306,7 +306,7 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
         clock = now
 
     material, attempts = shop.material, []
-    allowed = wanted_formats(setting)
+    allowed = wanted = wanted_formats(setting)
     if shop.words:
         found = exact_ideas(material, shop.words)
         fits = supported(material, found)
@@ -316,7 +316,7 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
         found = [idea for idea in found if shop.cleared(" ".join(idea["words"]))]
         fits = supported(material, found)
         found = [idea for idea in found if fits[idea["format"]]["fits"] and options(material, idea)]
-        ranked = thinking.numbered(thinking.compare(found, [_strength(material, idea) for idea in found]))
+        ranked = thinking.numbered(thinking.shortlist(thinking.compare(found, [_strength(material, idea) for idea in found])))
     done("ideas")
     shop.told(0.1, f"comparing {len(ranked)} ideas")
 
@@ -413,7 +413,8 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
         "left_out": [{"idea": row["idea"], "why": row["why"]} for row in left_out],
         "steps": {name: round(value, 3) for name, value in steps.items()},
         "attempts": attempts,
-        "few_formats": same < min(count, len(finished)),
+        "few_formats": wanted is None and same < min(count, len(finished)),
+        "unfit": [name for name in wanted or () if not fits.get(name, {}).get("fits")],
     }
 
 
@@ -422,6 +423,8 @@ def _drafts(
 ) -> list[tuple[dict, float]]:
     """The best ideas drawn small, each with the value of its idea and of what is seen. No more than three of a layout."""
     pool: list[dict] = []
+    if allowed is not None and sum(idea["format"] in allowed for idea in ranked) < count:
+        allowed = None  # others fill the places
     for idea in ranked:
         if allowed is not None and idea["format"] not in allowed:
             continue
@@ -532,9 +535,11 @@ def words_for(kind: str, text: str) -> dict:
     return {"format": "statement", "words": words, "exact": True}
 
 
-def remake(shop: Workshop, card: dict, change: dict, ideas: list[dict]) -> tuple[Card | None, list[str]]:
+def remake(
+    shop: Workshop, card: dict, change: dict, ideas: list[dict], shown: list[dict] | None = None
+) -> tuple[Card | None, list[str]]:
     """One thumbnail again. ``card``: its ``idea`` and ``design`` as they were kept. ``change``: ``text``, ``format``, ``idea``
-    (an id of ``ideas``) or ``shot`` (a frame). Returns the card, and why something could not be done."""
+    (an id of ``ideas``) or ``shot`` (a frame). ``shown``: the ideas of the other thumbnails, which it must not repeat. Returns the card, and why something could not be done."""
     said: list[str] = []
     idea, design = dict(card["idea"]), dict(card["design"])
     keep = {
@@ -550,12 +555,19 @@ def remake(shop: Workshop, card: dict, change: dict, ideas: list[dict]) -> tuple
         else:
             idea, keep = dict(found), {"side": design.get("side") or "left"}
     if (kind := change.get("format")) and kind != idea["format"]:
-        found = _as_format(idea, kind, ideas, shop.material)
+        found = _as_format(idea, kind, ideas, shop.material, shown or [])
         if found is None:
-            said.append(
-                f"this thumbnail cannot have the layout “{BY_ID[kind].name}”: {supported(shop.material, ideas)[kind]['why']}"
-            )
+            fits = supported(shop.material, ideas)[kind]
+            why = "the ideas for it are on the other thumbnails" if fits["fits"] else fits["why"]
+            said.append(f"this thumbnail cannot have the layout “{BY_ID[kind].name}”: {why}")
         else:
+            if (
+                kind != "cinematic"
+                and not change.get("text")
+                and not (found["words"] == idea["words"] or thinking.alike(found, idea))
+            ):
+                now = f"“{' '.join(found['words'])}”" if found["words"] else "a picture without words"
+                said.append(f"its words do not fit the layout “{BY_ID[kind].name}”: it shows another idea, {now}")
             idea, keep = found, {"side": design.get("side") or "left"}
     if change.get("text"):
         typed = words_for(idea["format"], change["text"])
@@ -568,7 +580,13 @@ def remake(shop: Workshop, card: dict, change: dict, ideas: list[dict]) -> tuple
         }
     maker = _Maker(shop, cut=True)
     changed_layout = bool(change.get("idea") or change.get("format"))
-    if frame is not None and idea["format"] not in ("contrast", "before_after"):
+    if frame is not None and idea["format"] in ("contrast", "before_after"):
+        made = design if not changed_layout else maker(idea, keep)
+        if made is None:
+            return None, [*said, "no picture of the recording fits this layout"]
+        pictures = _one_side(made["pictures"], picture_of(shop, frame, cut=False), idea["format"])
+        return _with_pictures(shop, idea, {**keep, "pictures": pictures, "accent": made.get("accent", "auto")}), said
+    if frame is not None:
         idea = {key: value for key, value in idea.items() if key not in ("shot", "person", "box")}
         maker.fixed[str(idea.get("id"))] = frame
     elif not changed_layout and idea["format"] in (design["format"], "statement"):  # the pictures it has
@@ -577,6 +595,16 @@ def remake(shop: Workshop, card: dict, change: dict, ideas: list[dict]) -> tuple
     if made is None:
         return None, [*said, "no picture of the recording fits this layout"]
     return _best_of(shop, idea, made), said
+
+
+def _one_side(pictures: list[dict], new: dict, kind: str) -> list[dict]:
+    """Two pictures with a person's own frame in the place of the one that is nearer to it in time. What was before stays on
+    the left."""
+    if new.get("t") is None or any(picture.get("t") is None for picture in pictures[:2]):
+        return [new, *pictures[1:]]
+    away = [abs(float(picture["t"]) - float(new["t"])) for picture in pictures[:2]]
+    out = [new if place == away.index(min(away)) else picture for place, picture in enumerate(pictures[:2])]
+    return sorted(out, key=lambda picture: float(picture["t"])) if kind == "before_after" else out
 
 
 def _with_pictures(shop: Workshop, idea: dict, design: dict) -> Card:
@@ -604,8 +632,9 @@ def _best_of(shop: Workshop, idea: dict, design: dict) -> Card:
     return card
 
 
-def _as_format(idea: dict, kind: str, ideas: list[dict], material: Material) -> dict | None:
-    """The same promise in another layout when its words fit there, else the best idea that has this layout."""
+def _as_format(idea: dict, kind: str, ideas: list[dict], material: Material, shown: list[dict]) -> dict | None:
+    """The same promise in another layout when its words fit there, else the best idea that has this layout and that no other
+    thumbnail shows."""
     spec, words = BY_ID[kind], idea["words"]
     same = next((row for row in ideas if row["format"] == kind and thinking.alike(row, idea)), None)
     if same is not None:
@@ -627,8 +656,9 @@ def _as_format(idea: dict, kind: str, ideas: list[dict], material: Material) -> 
             "by": "person",
             "promise": "the picture alone",
         }
-    found = next((row for row in ideas if row["format"] == kind), None)
-    return dict(found) if found and options(material, found) else None
+    free = (row for row in ideas if row["format"] == kind and not any(thinking.same(row, other) for other in shown))
+    found = next((row for row in free if options(material, row)), None)
+    return dict(found) if found else None
 
 
 def layouts_for(material: Material, ideas: list[dict]) -> list[dict]:

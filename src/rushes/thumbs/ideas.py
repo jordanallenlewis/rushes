@@ -22,6 +22,7 @@ Invariants:
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import json
 import random
@@ -37,10 +38,13 @@ from ..util import log
 from .creative import _creative_settings, _llm_settings, headline_fragment
 from .formats import BY_ID, Material
 from .lettering import WAITS
+from .meaning import denied, doubted, turned
 from .promise import _AUX, _BARE, _COMPARED, _DENIAL, _NUMBER, _VERBS, _names, says_nothing
 
 LEAST = 8  # ideas written down before anything is drawn
-MOST = 24
+MOST = 24  # ideas that are kept for a person to choose from, besides the best three of each layout
+MOST_PAIRS = 12  # two times that oppose each other
+MOST_ALIKE = 40  # ideas of one layout that are compared
 MOST_LETTERS = 12  # a longer word is small on a phone
 SYMBOLS = {"degrees": "°", "degree": "°", "percent": "%", "dollars": "$", "dollar": "$", "euros": "€", "euro": "€", "times": "×"}
 SCALES = {"fahrenheit": "F", "celsius": "C"}
@@ -55,7 +59,10 @@ OPENERS = frozenset("and so but then that's here well now also because or".split
 ARTICLES = frozenset("the a an".split())
 LOOSE = frozenset("on in at by for with during before after every until without".split())
 SOFT = frozenset("already really just actually simply very quite even still basically literally".split())
-YOU_MAY = re.compile(r"^(?:you|we)\s+(?:(?:only|just|simply|can|should|must|need to|have to|only have to)\s+)+", re.I)
+# "You only turn on the cache" is an order in soft words; "you should only eat it raw" is a warning
+YOU_MAY = re.compile(
+    r"^you\s+(?:(?:only|just|simply)\s+(?:(?:have|need) to\s+)?|(?:should|must|(?:have|need) to)\s+(?!only|just))", re.I
+)
 _OPPOSITES = """
 hot burning / cold frozen freezing icy
 fire flame heat / ice snow frost
@@ -259,6 +266,8 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
                     continue
                 if len(after) > 1 and before and len(parts) > 5:
                     continue
+                if turned(sentence["words"], parts, q["start"], q["end"]):
+                    continue
                 best = before, after, parts
                 break
             if best is None:
@@ -279,7 +288,7 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
                 short.append(after[0])
             elif len(short) == 1 and len(before) and _bare(before[-1]) in _VERBS | {"only"}:
                 short = [before[-1], *short]  # "saved $4,000"
-            if len(short) == 2 and not repeats(short, title):
+            if len(short) == 2 and not repeats(short, title) and not turned(sentence["words"], short, q["start"], q["end"]):
                 yield _idea("callout", short, sentence, q["at"])
 
 
@@ -296,7 +305,7 @@ def _lines(sentence: dict, title: str, most: int = 4) -> Iterator[tuple[list[str
     if order := YOU_MAY.match(" ".join(words) + " "):
         skip = len(order.group().split())
         rest = words[skip:]
-        if rest and _bare(rest[0]) in _BARE and 2 <= len(rest) <= most:
+        if rest and _bare(rest[0]) in _BARE and 2 <= len(rest) <= most and not turned(sentence["words"], rest, skip, len(words)):
             yield rest, times[skip]
     seen: set[str] = set()
     for i, j in whole_spans(marks, 9):
@@ -310,8 +319,8 @@ def _lines(sentence: dict, title: str, most: int = 4) -> Iterator[tuple[list[str
             if not 2 <= len(lighter) <= most or key in seen:
                 continue
             seen.add(key)
-            if j < len(marks) and _bare(words[j]) in CONDITION and any(_bare(word) in DENIED for word in lighter):
-                continue  # "nobody talks | while it runs": without its condition a denial says something else
+            if turned(sentence["words"], lighter, i, j):
+                continue
             whole = i == 0 or bool(re.search(r"[.,;:!?…]$", marks[i - 1])) or _bare(words[i - 1]) in OPENERS
             ended = (
                 j == len(marks) or bool(re.search(r"[.,;:!?…]$", marks[j - 1])) or _bare(words[j]) in OPENERS | {"while", "when"}
@@ -326,14 +335,6 @@ def _lines(sentence: dict, title: str, most: int = 4) -> Iterator[tuple[list[str
             )
             if whole and ended and not unclear(lighter, title):
                 yield lighter, times[i]
-
-
-CONDITION = frozenset(
-    {"while", "when", "until", "unless", "if", "without", "before", "after", "because", "except", "but", "than"}
-)
-DENIED = frozenset(
-    {"never", "nobody", "nothing", "no", "none", "not", "don't", "can't", "won't", "doesn't", "didn't", "isn't", "aren't"}
-)
 
 
 def strongest(words: list[str]) -> int:
@@ -363,7 +364,9 @@ def _statements(rows: list[dict], title: str) -> Iterator[dict]:
 def _contrasts(rows: list[dict], title: str) -> Iterator[dict]:
     where: dict[str, tuple[dict, float, str]] = {}
     for sentence in rows:
-        for word, at in zip(sentence["words"], sentence["at"], strict=True):
+        for index, (word, at) in enumerate(zip(sentence["words"], sentence["at"], strict=True)):
+            if denied(sentence["words"], index):
+                continue  # "it isn't free, it is expensive"
             where.setdefault(_bare(word), (sentence, at, word.strip('.,;:!?…"“”()')))
     used: set[str] = set()
     for sides in OPPOSITES:  # words of one kind first: "fire / ice", not "burns / ice"
@@ -376,7 +379,13 @@ def _contrasts(rows: list[dict], title: str) -> Iterator[dict]:
             continue
         used |= {_bare(word) for word in words}
         yield _idea("contrast", words, one[0], one[1], second=round(other[1], 2), quote2=" ".join(other[0]["words"]))
-    counted = [(sentence, q) for sentence in rows for q in quantities(sentence) if q["value"] is not None]
+    counted = [
+        (sentence, q)
+        for sentence in rows
+        for q in quantities(sentence)
+        if q["value"] is not None and not turned(sentence["words"], [q["figure"], q["unit"]], q["start"], q["end"])
+    ]
+    pairs: list[tuple[float, dict]] = []
     for a, (first, p) in enumerate(counted):
         for second, q in counted[a + 1 :]:
             sizes = [TIME.get(stem(x["name"]).removesuffix("s"), TIME.get(x["name"])) for x in (p, q)]
@@ -386,7 +395,9 @@ def _contrasts(rows: list[dict], title: str) -> Iterator[dict]:
             if 1 / 3 < ratio < 3:
                 continue
             words = [f"{x['figure']} {SHORT.get(x['name'], x['unit'])}" for x in (p, q)]
-            yield _idea("contrast", words, first, p["at"], second=round(q["at"], 2), quote2=" ".join(second["words"]))
+            idea = _idea("contrast", words, first, p["at"], second=round(q["at"], 2), quote2=" ".join(second["words"]))
+            pairs.append((max(ratio, 1 / ratio), idea))
+    yield from (idea for _ratio, idea in heapq.nlargest(MOST_PAIRS, pairs, key=lambda row: row[0]))
 
 
 def _details(material: Material, rows: list[dict], title: str) -> Iterator[dict]:
@@ -458,9 +469,15 @@ def promise(idea: dict) -> str:
     return f"“{said}”: the video shows it"
 
 
+def _believed(rows: list[dict]) -> list[dict]:
+    """The sentences that the video itself does not call false."""
+    left_out = doubted([" ".join(row["words"]) for row in rows])
+    return [row for index, row in enumerate(rows) if index not in left_out]
+
+
 def written_by_rules(material: Material) -> list[dict]:
     """Every idea the rules find, each words-and-layout once."""
-    rows = sentences(material.words)
+    rows = _believed(sentences(material.words))
     found: list[dict] = []
     seen: set[tuple[str, str]] = set()
     sources = (
@@ -479,12 +496,23 @@ def written_by_rules(material: Material) -> list[dict]:
         )
     if len(material.values) >= 3 and material.people:
         extra.append(_idea("chart", [], None, material.people[0]["t"], values=material.values))
+    many: dict[str, int] = {}
     for idea in (*(idea for source in sources for idea in source), *extra):
         key = idea["format"], " ".join(idea["words"]).lower() or str(idea.get("shot", idea.get("person", idea.get("pair"))))
         if key not in seen:
             seen.add(key)
             found.append(idea)
-    return found
+            many[idea["format"]] = many.get(idea["format"], 0) + 1
+    if max(many.values(), default=0) <= MOST_ALIKE:
+        return found
+    # a long talk: the best of each layout, by what is seen of an idea without its picture
+    worth = {id(idea): _stops(blind(idea, 0.0)) + 0.5 * _quick(blind(idea, 0.0)) for idea in found}
+    best = {
+        id(idea)
+        for name in many
+        for idea in heapq.nlargest(MOST_ALIKE, (i for i in found if i["format"] == name), key=lambda i: worth[id(i)])
+    }
+    return [idea for idea in found if id(idea) in best]
 
 
 # -- what a model adds --------------------------------------------------------------------------------------------------
@@ -535,6 +563,23 @@ def _squeezed(text: str) -> str:
     return " ".join(_bare(word) for word in text.split())
 
 
+def _misquoted(row: dict, words: list[str], material: Material) -> str | None:
+    """Why the words of a model say something else than the sentences they come from."""
+    rows = sentences(material.words)
+    believed = [id(sentence) for sentence in _believed(rows)]
+    quote, want = _squeezed(row["quote"]), {stem(_bare(w).strip("$€£%°×−-+")) for w in words if not is_function(_bare(w))}
+    for sentence in rows:
+        text = _squeezed(" ".join(sentence["words"]))
+        where = [k for k, w in enumerate(sentence["words"]) if stem(_bare(w).strip("$€£%")) in want]
+        if not where or not (text in quote or quote in text):
+            continue
+        if id(sentence) not in believed:
+            return "the video says that this is false"
+        if why := turned(sentence["words"], words, where[0], where[-1] + 1):
+            return f"it says something else than the video: {why}"
+    return None
+
+
 def idea_errors(row: dict, material: Material) -> list[str]:
     """Why an idea of a model cannot be used; empty when it can."""
     kind, spec = row["format"], BY_ID[row["format"]]
@@ -554,6 +599,12 @@ def idea_errors(row: dict, material: Material) -> list[str]:
         plain = _bare(word).strip("$€£%°×−-+")
         if plain and plain not in known and (any(c.isdigit() for c in plain) or stem(plain) not in known):
             errors.append(f"“{word}” is not said in the video")
+    if (
+        not errors
+        and (kind != "contrast" or any(c.isdigit() for c in row["words"]))
+        and (why := _misquoted(row, words, material))
+    ):
+        errors.append(why)
     if not errors and kind != "contrast" and (why := unclear(words, material.title)):
         errors.append(why)
     if not errors and kind == "contrast" and (why := repeats(words, material.title)):
@@ -711,6 +762,16 @@ def compare(ideas: list[dict], pictures: list[float], seed: int = 0) -> list[dic
     return [{**ideas[order[k]], "wins": wins[k]} for k in ranked]
 
 
+def shortlist(ranked: list[dict]) -> list[dict]:
+    """The best ideas, and the best three of every layout: what is drawn, kept and offered to a person."""
+    out, of = [], {}
+    for place, idea in enumerate(ranked):
+        of[idea["format"]] = of.get(idea["format"], 0) + 1
+        if place < MOST or of[idea["format"]] <= 3:
+            out.append(idea)
+    return out
+
+
 def _keys(idea: dict) -> set[str]:
     return {stem(word) for word in tokens(" ".join(idea["words"]).replace("°", " degrees")) if not is_function(word)}
 
@@ -738,18 +799,21 @@ def choose(ranked: list[dict], count: int, allowed: tuple[str, ...] | None = Non
     pool = [
         idea
         for idea in ranked
-        if (allowed is None or idea["format"] in allowed) and not any(_same(idea, other) for other in beside)
+        if (allowed is None or idea["format"] in allowed) and not any(same(idea, other) for other in beside)
     ]
     if allowed is not None:  # a person named the layouts: one of each first, in their order
         named: list[dict] = []
         for name in allowed:
             if len(named) < count and (
-                first := next((i for i in pool if i["format"] == name and not any(_same(i, c) for c in named)), None)
+                first := next((i for i in pool if i["format"] == name and not any(same(i, c) for c in named)), None)
             ):
                 named.append(first)
-        if len(named) == count or not (rest := [idea for idea in pool if not any(idea is other for other in named)]):
-            return named
-        return [*named, *choose(rest, count - len(named), None, [*beside, *named])]
+        rest = [idea for idea in pool if not any(idea is other for other in named)]
+        named += choose(rest, count - len(named), None, [*beside, *named]) if rest and len(named) < count else []
+        if len(named) < count:  # the recording does not support them: other layouts fill the places
+            others = [idea for idea in ranked if idea["format"] not in allowed]
+            named += choose(others, count - len(named), None, [*beside, *named]) if others else []
+        return named
     spoken = sum(bool(idea["words"]) for idea in pool)
     worth = {id(idea): float(idea.get("value", 1.0 - 0.04 * place)) for place, idea in enumerate(pool)}
 
@@ -768,9 +832,7 @@ def choose(ranked: list[dict], count: int, allowed: tuple[str, ...] | None = Non
     near = pool[:TOGETHER]
     for many in range(min(count, 4, len(near)), 0, -1):
         sets = [
-            some
-            for some in itertools.combinations(near, many)
-            if not any(_same(a, b) for a, b in itertools.combinations(some, 2))
+            some for some in itertools.combinations(near, many) if not any(same(a, b) for a, b in itertools.combinations(some, 2))
         ]
         if sets:
             chosen = list(max(sets, key=total))
@@ -778,14 +840,14 @@ def choose(ranked: list[dict], count: int, allowed: tuple[str, ...] | None = Non
     else:
         return []
     while len(chosen) < count:  # more than four are asked for, or nothing near the top is left
-        left = [idea for idea in pool if not any(idea is other or _same(idea, other) for other in chosen)]
+        left = [idea for idea in pool if not any(idea is other or same(idea, other) for other in chosen)]
         if not left:
             break
         chosen.append(max(left, key=lambda idea: total((*chosen, idea))))
     return chosen
 
 
-def _same(one: dict, other: dict) -> bool:
+def same(one: dict, other: dict) -> bool:
     """Whether two ideas cannot stand beside each other: the same promise, or one picture alone twice."""
     if alike(one, other):
         return True

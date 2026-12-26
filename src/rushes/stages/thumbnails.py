@@ -2318,6 +2318,7 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
             only = SimpleNamespace(
                 number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"],
                 format=use.get("format"), idea=use.get("idea"), ideas=kept.get("ideas") or [],
+                shown=[row["idea"] for place, row in enumerate(kept["recipes"], 1) if place != number and "idea" in row],
             )  # fmt: skip
             try:
                 made = _make(ctx, {"text": use.get("text") or recipe.get("old_text", "")}, None, only)[0]["items"][0]
@@ -3868,7 +3869,7 @@ def _designs(
             change["shot"] = chosen_frame(float(old) - offset, float(old))
         ideas = only.ideas
         facts["fits"] = formats.supported(material, ideas)
-        card, said = design_set.remake(shop, only.recipe, change, ideas)
+        card, said = design_set.remake(shop, only.recipe, change, ideas, only.shown)
         if card is None:
             raise RushesError("stage_failed", "; ".join(said) or "this change cannot be made")
         if "shot" in change:
@@ -3890,6 +3891,10 @@ def _designs(
     if notes:
         for card in cards:
             card["notices"] += notes
+    if result["unfit"]:  # a person named them
+        names = ", ".join(f"“{formats.BY_ID[name].name}”" for name in result["unfit"])
+        for card in cards:
+            card["notices"].append(f"this recording does not support the layout {names}: other layouts take its place")
     if result["few_formats"]:
         fitting = sum(row["fits"] for row in result["formats"].values())
         for card in cards:
