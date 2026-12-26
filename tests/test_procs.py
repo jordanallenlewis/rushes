@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -39,3 +40,12 @@ def test_a_timeout_kills_a_shim_and_its_child_and_returns(tmp_path, monkeypatch)
         procs.run_group([str(shim)], timeout=3.0)
     assert started.exists(), "the child never started: the test proves nothing"
     assert not survived.exists(), "the shim's child outlived the timeout"
+
+
+def test_a_program_that_is_started_paused_is_let_go():
+    """On Windows ``start_flags`` starts a program suspended: without ``put_in_job`` it never runs (the quick look at a style)."""
+    from rushes import procs
+
+    for f in Path(procs.__file__).parent.rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        assert text.count("start_flags()") == text.count("put_in_job("), f.name
