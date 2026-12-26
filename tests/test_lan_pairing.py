@@ -7,6 +7,7 @@ import json
 import multiprocessing
 import os
 import socket
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -423,6 +424,18 @@ def test_stopping_sharing_closes_the_listener(share):
     s.stop()
     with pytest.raises(OSError):
         socket.create_connection((host, port), timeout=2).close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows hands no socket to a started program")
+def test_a_program_that_starts_meanwhile_does_not_keep_the_port_open(share):
+    s = share()
+    copy = os.dup(s.server.socket.fileno())  # what a child holds between fork and exec
+    try:
+        s.stop()
+        with pytest.raises(OSError):
+            socket.create_connection(s.server.server_address[:2], timeout=2).close()
+    finally:
+        os.close(copy)
 
 
 def _append_many(tag: str, n: int, together) -> None:  # noqa: ANN001

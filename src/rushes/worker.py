@@ -2136,6 +2136,12 @@ class _SharedServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def server_close(self) -> None:
+        """Close the port for good: a program this process starts at that moment holds a copy of the socket until it runs."""
+        with contextlib.suppress(OSError):  # not on every system for a listener: closing is then all there is
+            self.socket.shutdown(socket.SHUT_RDWR)
+        super().server_close()
+
     def verify_request(self, request: Any, client_address: Any) -> bool:
         ip = str(client_address[0])
         if not self.reached and ip != self.server_address[0] and not ipaddress.ip_address(ip.split("%")[0]).is_loopback:
