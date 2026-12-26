@@ -13,8 +13,14 @@ export const ABOUT_MOST = 2000;
 
 export const shapeOf = (f: StyleFacts | undefined): Shape => (Number(f?.['render.height'] ?? 0) > Number(f?.['render.width'] ?? 0) ? 'upright' : 'wide');
 
-const UPRIGHT = /\b(upright|vertical(ly)?|portrait (format|mode|video|shape|size|format)|9 ?: ?16|for (my |your |the |a )?(smart)?phones?|for shorts|as a short(?! \w)|for reels|reel format|story format)\b/i;
-const WIDE = /\b(wide(screen)?|landscape (format|mode|video|shape)|horizontal(ly)?|16 ?: ?9|for (the |my )?(tv|television|big screen|projector))\b/i;
+const VIDEO = '(?:video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|piece|format|shape|picture|mode|size|screen)';
+// "upright" is a shape beside a word for the video, or when it is all that a part of the sentence says; a piano stands upright, too
+const shapeWord = (w: string) => [
+  `\\b${w}\\W+(?:[\\w-]+\\W+){0,2}${VIDEO}s?\\b`, `\\b(?:${VIDEO}|it|this|that|in|everything)\\W+(?:(?:should|must|can|to|be|is|in|as|an?|the)\\W+){0,4}${w}(?=\\s*(?:$|[^\\w\\s]|and\\b|or\\b|but\\b|please\\b|for\\b|so\\b|with\\b))`,
+  `(?:^|[.,;!?\\n]|\\band\\b|\\bseconds?\\b|\\bminutes?\\b)\\s*(?:please\\s+)?${w}\\s*(?=$|[.,;!?\\n]|and\\b|please\\b|for\\b|\\d)`].join('|');
+const END = '(?=\\s*(?:$|[^\\w\\s]|(?:and|or|but|please|so|with|screens?)\\b))';
+const UPRIGHT = new RegExp(`${shapeWord('(?:upright|vertical(?:ly)?)')}|\\bportrait (?:format|mode|video|shape|size)\\b|\\b9 ?: ?16\\b|\\bfor (?:my |your |the |a )?(?:smart)?phones?${END}|\\bas a short(?! \\w)|\\bfor (?:[\\w-]+ )?(?:shorts|reels|stories)${END}|\\ban? (?!(?:bit|little|tad|too|very) )(?:[\\w-]+ )?short(?=\\s*(?:$|[.,;!?\\n]))|\\b(?:reel|story) format\\b`, 'i');
+const WIDE = new RegExp(`\\bwidescreen\\b|${shapeWord('(?:wide|horizontal(?:ly)?)')}|\\blandscape (?:format|mode|video|shape)\\b|\\b16 ?: ?9\\b|\\bfor (?:the |my )?(?:tv|television|big screen|projector)${END}`, 'i');
 const NOT = /\b(not|no|never|don'?t|without|instead of|rather than)\b(?! (longer|more) than)[^.,;!?]*$/i;
 const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, ninety: 90 };
 const meant = (text: string, what: RegExp): boolean => { const m = what.exec(text); return !!m && !NOT.test(text.slice(0, m.index)); };
@@ -26,32 +32,46 @@ export function shapeInWords(text: string): Shape | null {
 }
 
 // A time in a text is mostly something that happened ("we waited twenty minutes"). It is the wanted length only beside a
-// word that says so, or when it is all that a part of the sentence says.
-const FILM = 'video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|story|piece|short';
+// word that says so, or when it is all that a part of the sentence says. What is asked for outright ("make it one minute")
+// goes before what only stands beside a word for the video, and the last of those counts.
+const FILM = 'video|film|clip|movie|cut|version|edit|trailer|teaser|summary|recap|story|piece|short|documentary|vlog|reel';
+const SOFT = '(?:about|around|roughly|approximately|only|just|max|maximum|at|most|under|below|no|longer|than|a|an|the|be|to|into|of|it|for)';
 const BEFORE = new RegExp(`\\b(about|around|roughly|approximately|max|maximum|most|under|than|below|${FILM}|length|last|lasts|lasting|be|to|into|is)\\W+(?:(?:of|a|an|the|with|in|that|is|about|around)\\W+){0,3}$`);
 const AFTER = new RegExp(`^\\W{0,3}(?:long\\b|max\\b|maximum\\b|at most\\b|or (?:so|less|shorter)\\b|(?:[a-z]+\\W+){0,3}(?:${FILM})s?\\b)`);
 const PART = /\b(first|last|after|from|cut|remove|skip|drop|at|between|until|for|every)\s+(?:out\s+)?(?:the\s+|a\s+)?(?:first\s+|last\s+)?$/;
+const ASKED = new RegExp(`(?:\\b(?:make|turn|keep(?= (?:it|this|that|to|under|at)\\b)|want|wants|need|needs|would like|give me|shorten|trim|bring|cut (?:it|this|that)|down)\\b(?:\\W+(?:it|this|that|the (?:${FILM})))?|^\\s*for)\\W+(?:${SOFT}\\W+){0,4}$`);
+const THERE = new RegExp(`\\b(?:my|our|your|his|her|their|this|the|original)\\W+(?:[a-z]+\\W+)?(?:${FILM}|recording|footage|file)\\W+(?:is|was|lasts|has|runs)\\W+(?:${SOFT}\\W+){0,2}$|\\b(?:my|our|your|his|her|their|this|original)\\W+$`); // how long the recording is
+const HAPPENS = /^\W{0,2}(?:in(?!\s+(?:length|total|all))|into|later|ago|earlier|before|after|of|where|when)\b/;
 
 /** The length somebody asked for, in seconds: "about 30 seconds", "a two minute video", "half a minute", "1:30 long". */
 export function lengthInWords(text: string): number | null {
   const t = text.toLowerCase();
-  const found: number[] = [];
-  const take = (at: number, all: string, s: number) => {
+  const found: { at: number; s: number; asked: boolean }[] = [];
+  const take = (at: number, all: string, s: number, clock = false) => {
     const start = Math.max(...['.', ',', ';', '\n', '!', '?'].map((c) => t.lastIndexOf(c, at - 1))) + 1;
     const lead = t.slice(start, at); const rest = t.slice(at + all.length);
-    const alone = !lead.trim() && /^\s*(please|thanks)?\s*([.,;!?\n]|$)/.test(rest);
-    if (NOT.test(t.slice(0, at)) || PART.test(lead) || !(alone || BEFORE.test(lead) || AFTER.test(rest))) return;
-    if (s >= 10 && s <= 3600) found.push(Math.round(s));
+    const alone = !lead.trim() && /^\s*(please|thanks)?\s*([.,;!?\n]|$|for\s+(?!the\b))/.test(rest);
+    const asked = ASKED.test(lead);
+    if (NOT.test(t.slice(0, at)) || HAPPENS.test(rest) || THERE.test(lead) || (clock && /\b(?:it|that|time)(?:'s| is| was)\s*$/.test(lead)) || (!asked && (PART.test(lead) || !(alone || BEFORE.test(lead) || AFTER.test(rest))))) return;
+    if (s >= 10 && s <= 3600) found.push({ at, s: Math.round(s), asked });
   };
+  const seen: [number, number][] = []; // the pieces of "1 min 30 s" are no lengths of their own
+  for (const m of t.matchAll(/(?<![:\d.,])(\d{1,2}) ?(hours?|h|minutes?|mins?|m)(?: and)? (\d{1,2}) ?(minutes?|mins?|m|seconds?|secs?|s)\b/g)) {
+    const big = m[2][0] === 'h' ? 3600 : 60, small = m[4][0] === 's' ? 1 : 60;
+    if (big > small) { take(m.index, m[0], Number(m[1]) * big + Number(m[3]) * small); seen.push([m.index, m.index + m[0].length]); }
+  }
   for (const m of t.matchAll(/\bhalf a minute\b/g)) take(m.index, m[0], 30);
-  for (const m of t.matchAll(/(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])/g)) take(m.index, m[0], Number(m[1]) * 60 + Number(m[2]));
+  for (const m of t.matchAll(/(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])/g)) take(m.index, m[0], Number(m[1]) * 60 + Number(m[2]), true);
   const n = `(\\d+(?:[.,]\\d+)?|${Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join('|')})`;
   for (const m of t.matchAll(new RegExp(`(?<![:\\d])\\b${n}[ -]?(and a half )?(seconds?|secs?|s|minutes?|mins?|hours?)\\b`, 'g'))) {
+    if (seen.some(([a, b]) => m.index >= a && m.index < b)) continue;
     const many = NUMBERS[m[1]] ?? Number(m[1].replace(',', '.'));
     if (/^(a|an)$/.test(m[1]) && (/^s/.test(m[3]) || /\bhalf $/.test(t.slice(0, m.index)))) continue; // "a second camera" is no length
     take(m.index, m[0], (many + (m[2] ? 0.5 : 0)) * (/^m/.test(m[3]) ? 60 : /^h/.test(m[3]) ? 3600 : 1));
   }
-  return new Set(found).size === 1 ? found[0] : null;
+  const asked = found.filter((f) => f.asked).sort((a, b) => a.at - b.at);
+  if (asked.length) return asked[asked.length - 1].s;
+  return new Set(found.map((f) => f.s)).size === 1 ? found[0].s : null;
 }
 
 export interface LengthChoice { id: number; label: string; says: string; share: number }

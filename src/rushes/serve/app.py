@@ -1535,7 +1535,7 @@ def build_app(cfg: Config) -> Starlette:
             None if silent or speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
         )
         # the download serves every storyboard that waits: it ends with the last one
-        return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop())
+        return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop(), silent)
 
     def _load_profile(prof: str) -> Any:
         from ..profiles import load  # noqa: PLC0415
@@ -1574,12 +1574,15 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve start")
     async def discard_ep(request: Request) -> Response:
-        """Remove a project that never got a recording."""
+        """Remove a project that never got a recording. ``mine``: the marks of files the asker itself was sending: they
+        hold nothing up."""
         take = request.path_params["take"]
         t = take_dir(take)
-        if await _small_body(request):
-            raise RushesError("usage", "removing takes no options", fix="send {}")
-        await anyio.to_thread.run_sync(start_mod.discard, t)
+        body = await _small_body(request)
+        mine = body.get("mine", [])
+        if set(body) - {"mine"} or not isinstance(mine, list) or not all(isinstance(m, str) for m in mine):
+            raise RushesError("usage", "removing takes the marks of your own uploads, or nothing", fix='send {"mine": []}')
+        await anyio.to_thread.run_sync(start_mod.discard, t, frozenset(mine))
         return _ok("serve start", {"take": take, "removed": True})
 
     @handle("serve speech")
@@ -1864,7 +1867,7 @@ def build_app(cfg: Config) -> Starlette:
             for entry in entries:
                 if not entry.name.startswith(".") or not entry.name.endswith(".resume"):
                     continue
-                name = entry.name[1:].removesuffix(".resume")
+                name = entry.name[1:].removesuffix(".resume").partition("~")[0]
                 if not home.new_name_ok(name):
                     continue
                 if (take, name) in resuming or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
@@ -1881,20 +1884,29 @@ def build_app(cfg: Config) -> Starlette:
                 fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
             )
 
+    def _mark(request: Request) -> str:
+        """``?mark=``: what tells the file being sent from another one of its name; "" when the sender does not say."""
+        mark = request.query_params.get("mark", "")
+        if mark and not start_mod.MARK.fullmatch(mark):
+            raise RushesError("usage", "this mark cannot be used", fix="send 8 to 64 of the characters 0-9 and a-f")
+        return mark
+
     @handle("serve upload")
     async def upload_status_ep(request: Request) -> Response:
         """How far a resumable upload got: ``offset`` bytes have arrived (send the rest from there); ``done`` when the
-        file is in the take already."""
+        file is in the take already, and ``same`` when that is the very file ``mark`` stands for."""
         take, name = request.path_params["take"], request.path_params["name"]
         _upload_name(name)
+        mark = _mark(request)
         with open_take(take) as folder:
             try:
                 expire_uploads(folder, take)
-                offset = folder.partial_size(name)
+                offset = folder.partial_size(name, mark)
             except Refused:
                 raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
             done = folder.regular(name)
-        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done})
+        same = {"same": done and start_mod.sent_as(take_dir(take), name) == mark} if mark else {}
+        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done} | same)
 
     async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
         """One chunk of a resumable upload (#44): ``Content-Range: bytes S-E/T`` appends bytes S..E of a T-byte file
@@ -1919,7 +1931,7 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
             )
-        key = (take, name)
+        key, mark = (take, name), _mark(request)
         if key in resuming or uploading[0] >= UPLOADS:
             raise _Answer(429, "usage", "another upload is running", "wait for it to finish, then send this chunk again")
         resuming.add(key)
@@ -1940,14 +1952,14 @@ def build_app(cfg: Config) -> Starlette:
                     reserved[dev] = reserved.get(dev, 0) + length
                 try:
                     try:
-                        temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first)
+                        temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first, mark)
                     except home.Mismatch as e:
                         raise _Answer(
                             416, "usage", f"the upload of {name} is at byte {e.have}", f"send from byte {e.have}"
                         ) from None
                     except Refused:
                         raise RushesError(
-                            "locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it"
+                            "locked", f"{home.Folder.resume_name(name, mark)} is not a plain file", fix="remove it"
                         ) from None
                     got = 0
                     try:
@@ -1977,6 +1989,7 @@ def build_app(cfg: Config) -> Starlette:
                         raise RushesError(
                             "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
                         ) from None
+                    await anyio.to_thread.run_sync(start_mod.remember, take_dir(take), name, mark)
                     return _ok("serve upload", {"take": take, "file": name, "size": total}, 201)
                 finally:
                     with admit:
@@ -1989,10 +2002,18 @@ def build_app(cfg: Config) -> Starlette:
     async def upload_ep(request: Request) -> Response:
         take, name = request.path_params["take"], request.path_params["name"]
         if name in start_mod.TRANSCRIPTS:  # what was said, written down by the person: no speech model is needed
-            text = start_mod.transcript(await _bounded_body(request, start_mod.TRANSCRIPT_MOST, "the transcript", 413), name)
+            raw = await _bounded_body(request, start_mod.TRANSCRIPT_MOST, "the transcript", 413)
 
-            def put() -> None:
+            def put() -> bytes:
+                seconds = [
+                    _probe(root / take / n)["duration"]
+                    for n, _ in guard.files_beneath(root, take)
+                    if Path(n).suffix.lower() in VIDEO_EXT | AUDIO_EXT and n[0] != "."
+                ]
+                text = start_mod.transcript(raw, name, max(seconds) if seconds and all(seconds) else None)
                 with open_take(take) as folder:
+                    if any(folder.lexists(old) and not folder.regular(old) for old in start_mod.TRANSCRIPTS):
+                        raise RushesError("locked", "The transcript in this project is a link.", fix="Remove the link by hand.")
                     temp, fd = folder.create_temp(name)
                     try:
                         home.write_all(fd, text)
@@ -2002,10 +2023,12 @@ def build_app(cfg: Config) -> Starlette:
                         if folder.regular(old):
                             folder.remove(old)
                     folder.publish(temp, name)
+                return text
 
-            await anyio.to_thread.run_sync(put)
+            text = await anyio.to_thread.run_sync(put)
             return _ok("serve upload", {"take": take, "file": name, "size": len(text)}, 201)
         _upload_name(name)
+        mark = _mark(request)
         n = request.headers.get("content-length")
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
@@ -2068,6 +2091,7 @@ def build_app(cfg: Config) -> Starlette:
                         raise RushesError(
                             "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
                         ) from None
+                    await anyio.to_thread.run_sync(start_mod.remember, take_dir(take), name, mark)
                 finally:
                     with admit:
                         reserved[dev] -= length

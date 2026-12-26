@@ -611,6 +611,8 @@ route('GET', '/api/takes/{take}/start', (req, res, p) => { if (!CAPS.start) retu
 route('POST', '/api/takes/{take}/start', async (req, res, p) => {
   const b = await body(req); if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (!takeOk(res, p.take)) return;
   const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about', 'likely'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
+  const old = startOf(p.take); const picked = (b.likely ?? []).filter((k) => old[k] != null && !(old.likely ?? []).includes(k)); // picked on another page: it stays
+  for (const k of picked) delete b[k]; if (b.likely) b.likely = b.likely.filter((k) => !picked.includes(k));
   Object.assign(startOf(p.take), { likely: (startOf(p.take).likely ?? []).filter((k) => !(k in b)) }, b, b.name ? { named: 'person' } : {}); send(res, 200, env('serve start', startView(p.take)));
 });
 route('POST', '/api/takes/{take}/discard', (req, res, p) => {
@@ -664,12 +666,14 @@ if (BOARD) {
   });
 }
 Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
-const partials = new Map();
+const partials = new Map(), sentAs = new Map(); // by take, name and which file of that name it is
+const markOf = (req) => new URL(req.url, 'http://x').searchParams.get('mark') ?? '';
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, take)) return;
   const done = filesOf(take).some((file) => file.name === name);
-  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}`) ?? 0, done }));
+  const mark = markOf(req);
+  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}~${mark}`) ?? 0, done, ...(mark ? { same: done && sentAs.get(`${take}/${name}`) === mark } : {}) }));
 });
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
@@ -677,7 +681,7 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
   let size = 0; for await (const chunk of req) { size += chunk.length; if (SLOW_MS) await new Promise((go) => setTimeout(go, SLOW_MS)); }
   if (filesOf(p.take).some((f) => f.name === p.name)) return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file');
-  const key = `${p.take}/${p.name}`;
+  const key = `${p.take}/${p.name}~${markOf(req)}`;
   const range = req.headers['content-range'];
   if (range) {
     const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
@@ -691,7 +695,7 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
     }
     size = total;
   }
-  partials.delete(key);
+  partials.delete(key); sentAs.set(`${p.take}/${p.name}`, markOf(req));
   const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
   send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));

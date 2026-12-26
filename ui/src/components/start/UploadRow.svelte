@@ -9,6 +9,7 @@
     : u.state === 'here' ? 'Already here'
     : u.state === 'failed' ? u.error
     : u.state === 'lost' ? 'It was not finished when the page closed. It goes on from there when you choose it again.'
+    : u.state === 'elsewhere' ? 'Another window of this browser is sending it.'
     : u.state === 'done' ? fmtBytes(u.size)
     : [`${fmtBytes(u.sent)} of ${fmtBytes(u.size)}`, leftText(u.left)].filter(Boolean).join(', '));
   const on = $derived(u.state === 'waiting' || u.state === 'sending' || u.state === 'paused');

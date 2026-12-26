@@ -560,7 +560,7 @@ export class Client {
   /** Some of the choices; the others stay as they are. */
   saveStart(take: string, some: Partial<Omit<StartChoices, 'named'>>): Promise<StartChoices> { return this.post<StartChoices>(`api/takes/${enc(take)}/start`, some); }
   /** Remove a project that never got a recording. */
-  discard(take: string): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`); }
+  discard(take: string, mine: string[] = []): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`, mine.length ? { mine } : undefined); }
   speech(profile: string, take?: string): Promise<SpeechModel> { return this.get<SpeechModel>('api/speech', { profile, take }); }
   fetchSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile }); }
   stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
@@ -634,23 +634,23 @@ export class Client {
   /** The page that opens in a window of its own, where the person picks the file. */
   importUrl(take: string, place: string): string { return this.url(`api/imports/start/${enc(place)}`, { take }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
-  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
-    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);
-    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`;
+  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, /** Tells it from another file of its name (`markOf`). */ mark = ''): Promise<{ file: string; size: number }> {
+    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal, mark);
+    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`; const which = { mark: mark || undefined };
     await resumeUpload(file, {
-      status: () => this.get<{ offset: number; done: boolean }>(url),
-      send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
+      status: () => this.get<{ offset: number; done: boolean }>(url, which),
+      send: (blob, first, last, total, sent) => this.sendChunk(this.url(url, which), blob, `bytes ${first}-${last}/${total}`, sent, signal),
       stopped: () => !!signal?.aborted,
     }, onProgress);
     return { file: file.name, size: file.size };
   }
   /** Set from capabilities.upload_resume: an older serve takes whole files only. */
   resumable = false;
-  private sendChunk(path: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
+  private sendChunk(url: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new ApiError(0, null));
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', url);
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.setRequestHeader('Content-Range', range);
@@ -665,14 +665,16 @@ export class Client {
       signal?.addEventListener('abort', () => x.abort()); x.send(blob);
     });
   }
-  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
-    return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal);
+  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, mark = ''): Promise<{ file: string; size: number }> {
+    return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal, { mark: mark || undefined });
   }
+  /** Whether what is there under this name is this very file; undefined where the server cannot tell. */
+  async sentBefore(take: string, name: string, mark: string): Promise<boolean | undefined> { return (await this.get<{ same?: boolean }>(`api/takes/${enc(take)}/upload/${enc(name)}`, { mark })).same; }
   /** A whole file as the body, with its progress. */
-  private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<T> {
+  private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, query: Record<string, string | undefined> = {}): Promise<T> {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', this.url(path, query));
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : file.size);

@@ -44,6 +44,8 @@ TRANSCRIPTS = ("transcript.srt", "transcript.vtt")  # what the transcribe step r
 TRANSCRIPT_MOST = 5 << 20
 LENGTH_LEAST, LENGTH_MOST = 10, 3600
 _STYLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+MARK = re.compile(r"[0-9a-f]{8,64}")  # what the page tells one file from another by
+SENT = "uploads.json"  # name -> which file was sent as it
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 # What goes together when a video has another shape than its style: the frame, and captions that fit into it.
@@ -73,17 +75,27 @@ def _text(value: str) -> str:
     return value
 
 
-def transcript(raw: bytes, name: str) -> bytes:
-    """A transcript of the person's own as the transcribe step reads it, in UTF-8; refused when it holds no timed words."""
+def _readable(text: str) -> bool:
+    """Whether a file in a western code page was one: another alphabet read as that is nearly all accented letters."""
+    letters = [c for c in text if c.isalpha()]
+    return not any("\x80" <= c < "\xa0" for c in text) and sum(c > "\x7f" for c in letters) <= len(letters) * 0.3
+
+
+def transcript(raw: bytes, name: str, seconds: float | None = None) -> bytes:
+    """A transcript of the person's own as the transcribe step reads it, in UTF-8; refused when it holds no words, or
+    none with a time in a recording of ``seconds``."""
     from ..stages.transcribe import read_sidecar  # noqa: PLC0415
 
-    codes = ("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252", "latin-1")
+    codes = ("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252")
     for code in codes:
         with contextlib.suppress(UnicodeDecodeError):
-            text = raw.decode(code).encode()
+            said = raw.decode(code)
             break
     else:
-        text = b""
+        said = None
+    if said is None or (code == "cp1252" and not _readable(said)):
+        raise _bad("The letters in this file cannot be read.", "Save it as UTF-8 and choose it again.")
+    text = said.encode()
     with tempfile.TemporaryDirectory() as d:
         (p := Path(d) / name).write_bytes(text)
         try:
@@ -92,6 +104,8 @@ def transcript(raw: bytes, name: str) -> bytes:
             words = []
     if not words:
         raise _bad("There are no words with times in this file.", "Choose an .srt or .vtt file of what is said in the recording.")
+    if not any(w["t1"] > w["t0"] and w["t0"] < (seconds or w["t1"]) for w in words):
+        raise _bad("The times in this file do not fit this recording.", "Choose the .srt or .vtt file that belongs to it.")
     return text
 
 
@@ -207,7 +221,8 @@ def _told(take: Path) -> str:
 
 
 def save(take: Path, body: dict) -> dict:
-    """Take over the fields that were sent; the others stay. Two pages at once: the later one wins, field by field."""
+    """Take over the fields that were sent; the others stay. Two pages at once: the later one wins, field by field, but
+    what a page only worked out (``likely``) never replaces what the person picked."""
     if unknown := sorted(set(body) - {*FIELDS, "likely"}):
         raise _bad(f"unknown field {unknown[0]!r}", f"send any of {', '.join(FIELDS)}")
     new = {k: _checked(k, v) for k, v in body.items()}
@@ -215,6 +230,9 @@ def save(take: Path, body: dict) -> dict:
     path.parent.mkdir(exist_ok=True)
     with file_lock(path.with_suffix(".lock")):
         doc = read(take) or {"schema": SCHEMA, "created": now()}
+        # worked out by a page that has not seen what the person picked on another one: the pick stays
+        held = [k for k in new.get("likely") or () if doc.get(k) is not None and k not in (doc.get("likely") or ())]
+        new = {k: [f for f in v if f not in held] if k == "likely" else v for k, v in new.items() if k not in held}
         if _handed_on(doc):  # the words may have been changed on the storyboard since
             doc["about"] = doc["applied"]["chosen"]["about"] = _told(take) or None
         for key, value in new.items():
@@ -264,6 +282,8 @@ def own_length(values: dict[str, Any]) -> int:
 def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     """This video's own settings for the shape and the length that were chosen; nothing for a shape the style has anyway."""
     shape, length = doc.get("shape"), doc.get("length")
+    if "shape" in (doc.get("likely") or ()) and doc.get("style") not in (None, getattr(prof, "name", None)):
+        shape = None  # worked out for another style
     out = dict(SHAPE_KEYS[shape]) if shape in SHAPES and shape != shape_of(prof) else {}
     if length == 0 and float(prof.get("cut.selector_target_s", 0) or 0) > 0:
         out |= {"cut.selector": "off", "cut.selector_target_s": 0.0}  # picked by the person: the style's own length is off
@@ -295,16 +315,56 @@ def apply(take: Path, prof: Any) -> None:
             _write(take, {**read(take), "applied": {"chosen": _chosen(doc), "values": values}})
 
 
+# ------------------------------------------------------------------------------------------------ which file was sent
+def _sent(take: Path) -> dict:
+    try:
+        doc = json.loads((_path(take).parent / SENT).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RushesError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def remember(take: Path, name: str, mark: str) -> None:
+    """``name`` is the file that ``mark`` stands for, as it is now. Only a help for the next upload: never an error."""
+    with contextlib.suppress(OSError, RushesError):
+        if not mark:
+            return
+        st, path = (take / name).stat(), _path(take).parent / SENT
+        path.parent.mkdir(exist_ok=True)
+        if path.is_symlink() or path.with_suffix(".lock").is_symlink():
+            return
+        with file_lock(path.with_suffix(".lock")):
+            doc = {k: v for k, v in _sent(take).items() if (take / k).is_file()} | {name: [mark, st.st_size, st.st_mtime_ns]}
+            with atomic_write(path) as tmp:
+                tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+
+def sent_as(take: Path, name: str) -> str:
+    """The mark of the file that was sent as ``name``; "" when that is not known, or the file was changed since."""
+    row = _sent(take).get(name)
+    try:
+        st = (take / name).stat()
+    except OSError:
+        return ""
+    known = isinstance(row, list) and len(row) == 3 and row[1:] == [st.st_size, st.st_mtime_ns]
+    return str(row[0]) if known else ""
+
+
 # -------------------------------------------------------------------------------------------------------------- remove
-def discard(take: Path) -> None:
-    """Remove a project that holds nothing but this record: never a recording, a run or anything somebody else put there."""
+def discard(take: Path, mine: frozenset[str] = frozenset()) -> None:
+    """Remove a project that holds nothing but this record: never a recording, a run or anything somebody else put there.
+    ``mine``: the marks of files that the asker was sending and gives up."""
     if not read(take):
         raise _bad(f"{take.name} was not begun here, so it stays.", "Remove it from the list instead.")
     if any(
-        p.name[0] == "." and p.suffix in (".part", ".resume") and time.time() - p.stat().st_mtime < BUSY_S for p in take.iterdir()
+        p.name[0] == "."
+        and p.suffix in (".part", ".resume")
+        and time.time() - p.stat().st_mtime < BUSY_S
+        and p.stem.partition("~")[2] not in mine - {""}
+        for p in take.iterdir()
     ):
         raise _bad(f"A recording is on its way to {take.name}.", "Cancel it first, or wait two minutes.")
-    own = {FILE, "start.lock", "hashes.json", "hashes.json.lock"}
+    own = {FILE, "start.lock", "hashes.json", "hashes.json.lock", SENT, "uploads.lock"}
     parts = {"_rushes", edit_log.LOG, ".edit-log.lock", ".edits.lock", ".edits.lock.d"}
     inside = take / "_rushes"
     if inside.is_symlink():

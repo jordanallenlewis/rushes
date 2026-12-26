@@ -22,7 +22,7 @@ export class StartSession {
   about = $state('');
   files = $state.raw<TakeFile[]>([]);
   styles = $state.raw<ProfileRow[] | null>(null);
-  saving = $state<'' | 'Saving' | 'Saved' | 'Not saved, trying again'>('');
+  saving = $state<'' | 'Saving' | 'Saved' | 'Not saved, trying again' | 'Reading your choices, trying again'>('');
   private unsent: Some = {};
   private timer: ReturnType<typeof setTimeout> | undefined;
   private sending: Promise<void> | null = null;
@@ -43,18 +43,24 @@ export class StartSession {
   readonly styleLength = $derived(this.styles?.find((p) => p.name === this.styleNow)?.length ?? 0); // some styles have one of their own
   readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? this.styleLength);
 
+  /** Why the choices cannot be read; the page says it, and nothing is made without them. */
+  unread = $state('');
   private loading: Promise<void> | null = null;
   private closed = false;
+  private wanted = false; // "Make storyboard" waits for the answer: leaving the page does not end that
   /** What was chosen before. Asked for until there is an answer: nothing is written over choices this page has not seen. */
   load(): Promise<void> { return (this.loading ??= this.read()); }
   private async read(): Promise<void> {
-    for (let n = 0; app.caps.start && !this.closed; n++) {
+    for (let n = 0; app.caps.start; n++) {
+      if (this.closed && !this.wanted) throw new Error('This page was closed.');
       try {
         const there = await app.client.start(this.take);
         this.show(Object.fromEntries(Object.entries(there).filter(([k]) => !this.touched.has(k === 'named' ? 'name' : k))));
+        this.saving = '';
         break;
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) throw e;
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) { this.loading = null; this.saving = ''; this.unread = `Your choices cannot be read. ${[e.message, e.fix].filter(Boolean).map((x) => x.replace(/[^.!?]$/, '$&.')).join(' ')}`; throw e; }
+        this.saving = 'Reading your choices, trying again';
         await new Promise((go) => setTimeout(go, AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]));
       }
     }
@@ -97,7 +103,7 @@ export class StartSession {
         this.saving = 'Not saved, trying again';
         if (e instanceof ApiError && e.status >= 400 && e.status < 500) { // it will never be taken: say which, and keep the others
           const fields = Object.keys(now) as (keyof Some)[];
-          if (fields.length > 1) { for (const k of fields) await app.client.saveStart(this.take, { [k]: now[k] }).catch((x) => app.error(x, 'This could not be saved')); this.sent(now); return; }
+          if (fields.length > 1) { for (const k of fields) { try { await app.client.saveStart(this.take, { [k]: now[k] }); this.sent({ [k]: now[k] }); } catch (x) { if (x instanceof ApiError && x.status >= 400 && x.status < 500) { app.error(x, 'This could not be saved'); this.sent({ [k]: now[k] }); } } } if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); return; }
           this.sent(now); throw e;
         }
         this.timer = setTimeout(() => void this.send(), AGAIN_MS[Math.min(this.fails++, AGAIN_MS.length - 1)]);
@@ -117,15 +123,17 @@ export class StartSession {
    *  are not sent: another page may have changed them since. */
   async settle(): Promise<void> {
     if (!app.caps.start) return;
-    await this.load();
+    this.wanted = true;
+    try { await this.load(); } finally { this.wanted = false; }
     clearTimeout(this.timer);
     await this.sending?.catch(() => undefined);
     const mine = { ...this.unsent };
-    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthNow };
+    const now = { style: this.styleNow, shape: this.shapeNow, length: this.lengthSaid }; // a style's own length comes with the style
     const likely = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
     try {
-      await app.client.saveStart(this.take, { ...mine, likely, ...Object.fromEntries(likely.map((k) => [k, now[k]])) });
+      const there = await app.client.saveStart(this.take, { ...mine, likely, ...Object.fromEntries(likely.map((k) => [k, now[k]])) });
       this.sent(mine);
+      if (there?.likely) this.show(Object.fromEntries(likely.filter((k) => !there.likely!.includes(k) && there[k] !== null).map((k) => [k, there[k]]))); // picked on another page meanwhile: that holds
     } catch (e) { if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); throw e; }
   }
   close(): void { this.closed = true; if (Object.keys(this.unsent).length) void this.send(); }

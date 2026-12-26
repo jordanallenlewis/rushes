@@ -107,6 +107,7 @@
     if (p === null) {
       if (t?.making) return board('Making the storyboard');
       if (early.is(take) || uploads.of(take).some((u) => u.state === 'done' && !t?.videos.includes(u.as) && !t?.sources?.some((s) => s.file === u.as))) return { ...board('Starting'), action: { id: 'add', label: 'Open' } };
+      if (uploads.of(take).some((u) => u.state === 'elsewhere') && !t?.sources?.length) return { ...board('On its way'), action: { id: 'add', label: 'Open' } };
       return uploads.of(take).some((u) => u.state === 'lost') && !t?.sources?.length ? { kind: 'empty', label: 'Not finished sending', progress: null, action: { id: 'add', label: 'Continue' } } : null;
     }
     return { kind: 'running', label: uploads.of(take).some((u) => u.state === 'paused') ? 'Paused' : `${Math.round(p * 100)}% here`, progress: p, action: { id: 'add', label: 'Open' } };
@@ -114,8 +115,7 @@
   async function discard(t: Take, name: string) {
     try {
       const { name: called, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
-      uploads.forget(t.take);
-      await app.client.discard(t.take);
+      await uploads.discard(t.take);
       const back = async () => {
         try { await app.client.newTake(t.take); await app.client.saveStart(t.take, { name: called, style, shape, length, about, likely }); } catch (e) { app.error(e, `Could not bring back ${name}`); }
         refresh(); void shell.refresh();

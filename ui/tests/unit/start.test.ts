@@ -8,10 +8,14 @@ describe('what somebody writes about the video', () => {
     ['1.5 minutes', 90], ['30s', 30],
     ['a second camera shows the room', null], ['cut the first 30 seconds', null], ['not 30 seconds', null], ['either 30 seconds or 2 minutes', null], ['the part at 1:30', null], ['', null], ['5 seconds', null], ['our 10 year party', null],
     ['she talks for 20 seconds about bread', null], ['We waited twenty minutes for the bus', null], ['Keep the 2 minutes with the dog', null], ['the talk at 2:30 is best', null],
-    ['no longer than 60 seconds', 60], ['a 1 hour film', 3600], ['about 2:30', 150], ['Our day at the sea. One minute, please', 60], ['twenty seconds or so', 20], ['make it at most 45 seconds', 45], ['A wide video of 30 seconds', 30], ['a video that is about 40 seconds', 40],
+    ['no longer than 60 seconds', 60], ['a 1 hour film', 3600], ['about 2:30', 150], ['Our day at the sea. One minute, please', 60], ['twenty seconds or so', 20], ['make it at most 45 seconds', 45], ['A wide video of 30 seconds', 30],
+    ['make it 30 seconds', 30], ['I want 30 seconds', 30], ['for 30 seconds', 30], ['30 seconds for my family', 30], ['a one hour documentary', 3600], ['1 minute 30 seconds', 90], ['1 min 30 s video', 90], ['a 2 minutes and 15 seconds film', 135],
+    ['the video is 10 minutes, make it 1 minute', 60], ['my 40 minute video', null], ['cut my 40 minute video to 5 minutes', 300], ['it is 12:30 and we eat', null], ['the joke is about 20 minutes in', null], ['I want the first 30 seconds of the dance', null], ["don't make it 30 seconds", null], ['make it 30 seconds, no, make it 1 minute', 60], ['we need 20 minutes of footage from the boat', null], ['turn it into about 45 seconds', 45], ['the recording is 40 minutes', null], ['The video should be 10 minutes', 600],
+    ['a video that is about 40 seconds', 40],
   ])('length: %s', (text, want) => expect(lengthInWords(text)).toBe(want));
   it.each([
     ['an upright video', 'upright'], ['for my phone', 'upright'], ['9:16', 'upright'], ['a widescreen film', 'wide'], ['16:9 for the TV', 'wide'], ['not upright', null], ['upright and wide', null], ['about our short holiday', null], ['a short video about our holiday', null], ['a short clip of the birthday', null], ['a portrait of my grandmother', null], ['a highlight reel for the club', null], ['portrait format', 'upright'],
+    ['a short for my channel', null], ['make me a short', 'upright'], ['for reels', 'upright'], ['make it a bit short', null], ['the piano stood upright', null], ['vertical garden tour', null], ['a story for a phone company', null], ['a wide smile of my son', null], ['make it wide', 'wide'], ['30 seconds, upright', 'upright'], ['Upright, please', 'upright'], ['30 seconds upright for my phone', 'upright'], ['it should be vertical', 'upright'], ['a vertical 30 second clip', 'upright'], ['for phones and tablets', 'upright'], ['a world wide web talk', null], ['wide', 'wide'],
   ])('shape: %s', (text, want) => expect(shapeInWords(text)).toBe(want));
 });
 

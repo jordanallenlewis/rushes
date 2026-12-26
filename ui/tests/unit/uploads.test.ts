@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../src/lib/api';
 import { app } from '../../src/lib/app.svelte';
+import { markOf } from '../../src/lib/mark';
 import { uploads, warnOnClose } from '../../src/lib/uploads.svelte';
 
 const file = (name = 'cut.mp4', size = 4) => new File(['x'.repeat(size)], name, { lastModified: 1 });
@@ -21,13 +22,47 @@ it('pauses while Rushes cannot be reached and goes on by itself', async () => {
 it('takes a recording that is there already for what it is', async () => {
   vi.spyOn(app.client, 'upload').mockRejectedValue(new ApiError(409, null));
   const files = vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: [{ name: 'cut.mp4', size: 4, mtime: 1, kind: 'video' }] });
+  const before = vi.spyOn(app.client, 'sentBefore').mockResolvedValue(true);
   uploads.add('a', [file()]);
   await settled();
   expect(uploads.of('a')[0].state).toBe('here');
+  expect(before).toHaveBeenCalledWith('a', 'cut.mp4', await markOf(file()));
+});
+
+it('takes a copy in the folder for what it is, and no other file of that name and size', async () => {
+  const there = [{ name: 'copied.mp4', size: 4, mtime: 0.001, kind: 'video' as const }, { name: 'song.wav', size: 4, mtime: 900, kind: 'audio' as const }];
+  vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: there });
+  vi.spyOn(app.client, 'sentBefore').mockResolvedValue(false);
+  vi.spyOn(app.client, 'upload').mockImplementation(async (_t, f) => { if (there.some((x) => x.name === f.name)) throw new ApiError(409, null); return { file: f.name, size: f.size }; });
+  uploads.add('a', [file('copied.mp4'), file('song.wav')]);
+  await settled();
+  expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['copied.mp4', 'here'], ['song 2.wav', 'done']]);
+});
+
+it('knows a file by what is in it, not only by its name and size', async () => {
+  const big = (n: number, at = 0) => { const b = new Uint8Array(900_000); b[at] = n; return new File([b], 'C0001.mp4', { lastModified: 1 }); };
+  const marks = await Promise.all([big(0), big(1), big(1, 899_999), new File([new Uint8Array(900_000)], 'x', { lastModified: 2 }), file()].map(markOf));
+  expect(new Set(marks).size).toBe(5);
+  expect(marks.every((m) => /^[0-9a-f]{16}$/.test(m))).toBe(true);
+  expect(await markOf(big(0))).toBe(marks[0]);
+});
+
+it('deletes a project while its recording is on its way, and goes on sending when it stays', async () => {
+  const send = vi.spyOn(app.client, 'upload').mockImplementation((_t, _f, _p, signal) => new Promise((_, no) => signal!.addEventListener('abort', () => no(new ApiError(0, null)))));
+  const gone = vi.spyOn(app.client, 'discard').mockRejectedValue(new ApiError(400, null));
+  uploads.add('a', [file()]);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  const no = expect(uploads.discard('a')).rejects.toBeInstanceOf(ApiError);
+  await vi.advanceTimersByTimeAsync(2000); await no;
+  expect(gone).toHaveBeenLastCalledWith('a', [await markOf(file())]);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  gone.mockResolvedValue({ removed: true });
+  await uploads.discard('a');
+  expect(uploads.of('a')).toEqual([]);
 });
 
 it('gives another recording of the same name one of its own, and loses neither', async () => {
-  const there = [{ name: 'recording.mp4', size: 4, mtime: 1, kind: 'video' as const }, { name: 'clip.mp4', size: 9, mtime: 1, kind: 'video' as const }];
+  const there = [{ name: 'recording.mp4', size: 4, mtime: 900, kind: 'video' as const }, { name: 'clip.mp4', size: 9, mtime: 1, kind: 'video' as const }];
   vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: there });
   const sent: string[] = [];
   vi.spyOn(app.client, 'upload').mockImplementation(async (_t, f) => { if (there.some((x) => x.name === f.name)) throw new ApiError(409, null); sent.push(f.name); return { file: f.name, size: f.size }; });
@@ -56,17 +91,39 @@ it('stops at once when it is cancelled, and the next one goes on', async () => {
   expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['short.mp4', 'done']]);
 });
 
-it('says after a reload what was not finished, and goes on when the file is chosen again', async () => {
-  localStorage.setItem('rushes.uploads', JSON.stringify({ a: [{ name: 'our boat (1).mp4', as: 'our boat 1.mp4', size: 4 }] }));
+const boat = { take: 'a', name: 'our boat (1).mp4', as: 'our boat 1.mp4', size: 4, key: 'our boat (1).mp4/4/1' };
+const other = (at: number, closed?: true) => localStorage.setItem('rushes.uploads.other', JSON.stringify({ at, closed, rows: [boat] }));
+async function reloaded() {
   vi.resetModules();
   const { uploads: next } = await import('../../src/lib/uploads.svelte');
   const { app: again } = await import('../../src/lib/app.svelte');
+  return { next, again };
+}
+it('says after a reload what was not finished, and goes on when that very file is chosen again', async () => {
+  other(Date.now(), true);
+  const { next, again } = await reloaded();
   expect(next.of('a')).toMatchObject([{ name: 'our boat (1).mp4', state: 'lost' }]);
   expect(next.active).toEqual([]);
   vi.spyOn(again.client, 'upload').mockResolvedValue({ file: 'x', size: 4 });
+  next.add('a', [file('our boat (1).mp4', 5)]); // another file of that name: it takes nobody's place
+  await vi.waitFor(() => expect(next.of('a')).toMatchObject([{ state: 'lost' }, { as: 'our boat 1 2.mp4', state: 'done' }]));
   next.add('a', [file('our boat (1).mp4')]);
-  await vi.waitFor(() => expect(next.of('a')).toMatchObject([{ as: 'our boat 1.mp4', state: 'done' }]));
-  expect(localStorage.getItem('rushes.uploads')).toBeNull();
+  await vi.waitFor(() => expect(next.of('a').map((u) => [u.as, u.state])).toEqual([['our boat 1 2.mp4', 'done'], ['our boat 1.mp4', 'done']]));
+  expect(Object.keys(localStorage).filter((k) => k.startsWith('rushes.uploads'))).toEqual([]);
+});
+
+it('knows that another window sends it, and says when that window is gone', async () => {
+  other(Date.now());
+  const { next } = await reloaded();
+  expect(next.of('a')).toMatchObject([{ state: 'elsewhere' }]);
+  next.add('a', [file('our boat (1).mp4')]); // not sent twice
+  expect(next.of('a')).toHaveLength(1);
+  other(Date.now() - 100_000);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(next.of('a')).toMatchObject([{ state: 'lost' }]);
+  localStorage.removeItem('rushes.uploads.other');
+  dispatchEvent(new StorageEvent('storage', { key: 'rushes.uploads.other' }));
+  expect(next.of('a')).toEqual([]);
 });
 
 it('asks before the tab closes only while something is on its way', async () => {

@@ -1565,11 +1565,11 @@ paths:
   /api/takes/{take}/discard:
     post:
       tags: [serve]
-      summary: "Remove a project that never got a recording: {take, removed}. Refused (400) as soon as anything else is in it"
+      summary: "Remove a project that never got a recording: {take, removed}. Refused (400) as soon as anything else is in it, or while a recording is on its way. mine: the marks of uploads that the asker itself gives up"
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, additionalProperties: false}}}
+        content: {application/json: {schema: {type: object, additionalProperties: false, properties: {mine: {type: array, items: {type: string}}}}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1729,9 +1729,10 @@ paths:
   /api/takes/{take}/upload/{name}:
     get:
       tags: [serve]
-      summary: "How far a resumable upload got: {take, file, offset, done}; send the rest from offset"
+      summary: "How far a resumable upload got: {take, file, offset, done}; send the rest from offset. With mark also same: the file that is there is this one"
       parameters:
         - {$ref: "#/components/parameters/take"}
+        - {name: mark, in: query, schema: {type: string, pattern: "^[0-9a-f]{8,64}$"}}
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1750,9 +1751,11 @@ paths:
         file, appended to a hidden .<name>.resume (no link followed, expires after seven days without writes). It answers 202 {take, file, offset, size}
         until the last chunk, which publishes the file (201). A chunk that does not start where the upload is gets
         416 (the message says the byte to send from); what arrived before a dropped connection is kept, so GET of
-        this URL says where to go on from.
+        this URL says where to go on from. mark tells one file from another of the same name: each has a hidden part of
+        its own (.<name>~<mark>.resume), so two recordings are never joined into one.
       parameters:
         - {$ref: "#/components/parameters/take"}
+        - {name: mark, in: query, schema: {type: string, pattern: "^[0-9a-f]{8,64}$"}}
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
         - {name: Content-Length, in: header, required: true, schema: {type: integer, minimum: 0}}
       requestBody:

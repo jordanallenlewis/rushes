@@ -1,7 +1,7 @@
 // From an empty start to a storyboard in two clicks (#1149). The mock stands in for `rushes serve`: a computer without
 // projects and without the speech model, where a storyboard can be made (`--empty --board --speech ...`).
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
@@ -22,6 +22,7 @@ test.beforeAll(() => {
   writeFileSync(join(dir, 'long day.mp4'), Buffer.alloc(3_000_000, 1));
   writeFileSync(join(dir, 'big day.mp4'), Buffer.alloc(40_000_000, 1));
   writeFileSync(join(dir, 'notes.pdf'), 'x');
+  mkdirSync(join(dir, 'other'));
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -151,6 +152,50 @@ test('the button waits for choices that are still on their way, and writes over 
   await expect(page.getByTestId('asked')).toHaveText('Keep the harbour');
 });
 
+test('leaving while the choices are still being read changes none of them, and it still starts', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await page.getByRole('radio', { name: /Vlog/ }).check();
+  await page.getByRole('radio', { name: /Upright/ }).check();
+  await expect(page.getByTestId('saved')).toHaveText('Saved');
+  let down = true; const saved: Record<string, unknown>[] = [];
+  await page.route('**/api/takes/take/start', async (r) => { if (r.request().method() !== 'GET') saved.push(r.request().postDataJSON()); else if (down) return r.fulfill({ status: 503, body: '' }); await r.continue(); });
+  await page.reload();
+  await expect(page.getByTestId('saved')).toHaveText('Reading your choices, trying again');
+  await make(page).click();
+  await page.getByRole('link', { name: 'Finish later' }).click();
+  await page.waitForTimeout(500);
+  expect(saved).toEqual([]);
+  const made = page.waitForRequest((q) => q.url().endsWith('/storyboard/make'), { timeout: 20_000 });
+  down = false;
+  expect((await made).postDataJSON()).toMatchObject({ profile: 'vlog' });
+  expect(saved.some((x) => 'style' in x || 'shape' in x)).toBe(false);
+});
+
+test('choices that cannot be read are said, and the button does not pretend', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await page.route('**/api/takes/take/start', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve start', ok: false, data: null, warnings: [], error: { kind: 'usage', message: 'The history of this project is damaged', fix: 'Restore it from a backup' } }) }));
+  await page.reload();
+  await expect(page.getByText('Your choices cannot be read. The history of this project is damaged. Restore it from a backup.')).toBeVisible();
+  await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('an older window does not undo what was picked in another one', async ({ page, context }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await expect(page.locator('.up')).toHaveCount(0);
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await second.getByRole('radio', { name: /Vlog/ }).check();
+  await second.getByRole('radio', { name: /Upright/ }).check();
+  await expect(second.getByTestId('saved')).toHaveText('Saved');
+  await make(page).click();
+  await expect(page).toHaveURL(/\/vlog\/storyboard$/);
+  const there = await (await page.request.get('api/takes/take/start')).json();
+  expect(there.data).toMatchObject({ style: 'vlog', shape: 'upright' });
+});
+
 test('typing and closing the tab at once loses nothing', async ({ page, context }) => {
   await page.goto('');
   await choose(page, TAKE);
@@ -190,6 +235,34 @@ test('a name that another project has leads to that one', async ({ page }) => {
     await expect(page.getByText('You already have a project called Shoot.')).toBeVisible({ timeout: 8000 });
     await page.getByRole('button', { name: 'Continue it' }).click();
     expect(page.url()).not.toBe(first);
+  }
+});
+
+test('the name of a project that has a storyboard is not taken twice without a word', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await make(page).click();
+  await expect(page).toHaveURL(/\/storyboard$/);
+  await page.goto('#/new');
+  await page.getByRole('button', { name: 'Start without a file' }).click();
+  await page.getByLabel('Project name').fill('take'); await page.getByLabel('Project name').press('Enter');
+  await expect(page.getByText('You already have a project called take.')).toBeVisible({ timeout: 8000 });
+});
+
+test('the menu of the first project can be read and pressed', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('#/new');
+  await page.getByRole('button', { name: 'Start without a file' }).click();
+  await expect(page.getByLabel('Project name')).toBeVisible();
+  await page.goto('#/');
+  for (const layout of ['List', 'Grid']) {
+    const as = page.getByRole('radio', { name: layout }).or(page.getByRole('button', { name: layout, exact: true }));
+    if (await as.count()) await as.first().click();
+    await page.getByRole('main').getByRole('button', { name: /^More/ }).first().click();
+    const item = page.getByRole('menuitem').first();
+    await expect(item).toBeVisible();
+    expect(await item.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+    await page.keyboard.press('Escape');
   }
 });
 
@@ -360,15 +433,73 @@ test.describe('a recording that takes long', () => {
     await page.goto('');
     page.on('dialog', (d) => void d.accept());
     await choose(page, join(dir, 'big day.mp4'));
-    await expect(page.locator('.up')).toContainText(/ of 38 MB/);
+    await expect(page.locator('.up')).toContainText(/(1\d|2\d) MB of 38 MB/, { timeout: 15_000 });
     await page.reload();
     await expect(page.locator('.up')).toContainText('It was not finished when the page closed. It goes on from there when you choose it again.');
     await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
     await expect(page.getByText('Choose your recording again first.')).toBeVisible();
     const picker = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Choose it again' }).click();
+    const next = page.waitForRequest((q) => q.method() === 'PUT' && !!q.headers()['content-range']);
     await (await picker).setFiles(join(dir, 'big day.mp4'));
     await expect(page.getByRole('progressbar', { name: 'big day.mp4 on its way' })).toBeVisible();
+    expect((await next).headers()['content-range']).toMatch(/^bytes [1-9]\d*-/); // what had arrived is not sent again
+  });
+  test('another file of the same name and size begins at its own start', async ({ page }) => {
+    const sent: string[][] = [];
+    page.on('request', (q) => { if (q.method() === 'PUT') sent.push([new URL(q.url()).searchParams.get('mark')!, q.headers()['content-range']]); });
+    await page.goto('');
+    await choose(page, join(dir, 'big day.mp4'));
+    await expect.poll(() => sent.length).toBeGreaterThan(1);
+    await page.getByRole('button', { name: 'Cancel sending big day.mp4' }).click();
+    writeFileSync(join(dir, 'other', 'big day.mp4'), Buffer.alloc(40_000_000, 2));
+    await choose(page, join(dir, 'other', 'big day.mp4'));
+    const first = () => sent.find(([mark]) => mark !== sent[0][0]);
+    await expect.poll(first).toBeTruthy();
+    expect(first()![1]).toMatch(/^bytes 0-/);
+  });
+  test('what is chosen while it waits for the file is what is made', async ({ page }) => {
+    await page.goto('');
+    await choose(page, join(dir, 'long day.mp4'));
+    await make(page).click();
+    await expect(page.getByText(/It starts by itself when your file is here/)).toBeVisible();
+    await page.getByRole('radio', { name: /Vlog/ }).check();
+    await page.getByLabel('What should this video be?').fill('a 30 second upright video');
+    const saved = page.waitForRequest((q) => q.url().endsWith('/start') && q.method() === 'POST' && !!q.postDataJSON().likely?.includes('length') && q.postDataJSON().length === 30, { timeout: 20_000 });
+    const made = page.waitForRequest((q) => q.url().endsWith('/storyboard/make'), { timeout: 20_000 });
+    expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30 });
+    expect((await made).postDataJSON()).toMatchObject({ profile: 'vlog' });
+    await expect(page).toHaveURL(/\/vlog\/storyboard$/);
+  });
+  test('cancelling the only file ends the wait without an error', async ({ page }) => {
+    await page.goto('');
+    await choose(page, join(dir, 'big day.mp4'));
+    await make(page).click();
+    await page.getByRole('button', { name: 'Cancel sending big day.mp4' }).click();
+    await expect(page.getByText('Add a recording first.')).toBeVisible();
+    await expect(page.getByText(/could not be started/)).toHaveCount(0);
+  });
+  test('its project can be deleted meanwhile', async ({ page }) => {
+    await page.goto('');
+    await choose(page, join(dir, 'big day.mp4'));
+    await expect(page.locator('.up')).toContainText(/ of 38 MB/);
+    await page.getByRole('link', { name: 'Finish later' }).click();
+    const card = page.locator('[data-take="big day"]');
+    await card.getByRole('button', { name: /^More/ }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByText('Deleted big day', { exact: true })).toBeVisible();
+  });
+  test('a second window says that the first one sends it', async ({ page, context }) => {
+    await page.goto('');
+    await choose(page, join(dir, 'big day.mp4'));
+    await expect(page.locator('.up')).toContainText(/ of 38 MB/);
+    const second = await context.newPage();
+    await second.goto(page.url());
+    await expect(second.locator('.up')).toContainText('Another window of this browser is sending it.');
+    await expect(second.getByText('Your recording is on its way from another window.')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel sending big day.mp4' }).click();
+    await expect(second.locator('.up')).toHaveCount(0);
   });
   test('a lost connection says Paused, and it goes on by itself', async ({ page }) => {
     await page.goto('');

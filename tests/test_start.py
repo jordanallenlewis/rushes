@@ -108,6 +108,15 @@ def test_what_the_page_worked_out_is_not_the_persons_choice(beach):
     assert post(beach.c, f"{beach.url}/start", likely=["name"]).status_code == 400
 
 
+def test_what_a_page_worked_out_never_replaces_what_was_picked_on_another(beach):
+    start.save(beach.take, {"style": "vlog", "shape": "upright"})
+    old = {"style": "talking-head", "shape": "wide", "length": 30, "likely": ["style", "shape", "length"]}
+    got = start.save(beach.take, old)
+    assert (got["style"], got["shape"], got["length"], got["likely"]) == ("vlog", "upright", 30, ["length"])
+    assert start.save(beach.take, {"shape": "wide"})["shape"] == "wide"  # picked again: the later pick wins
+    assert start.settings_of({"shape": "wide", "likely": ["shape"], "style": "vlog"}, prof("short-vertical")) == {}
+
+
 def test_two_pages_at_once_lose_nothing(beach):
     want = {"style": "vlog", "shape": "wide", "length": 60, "about": "x", "name": "Y"}
     ts = [threading.Thread(target=start.save, args=(beach.take, {k: v})) for k, v in want.items()]
@@ -324,6 +333,15 @@ def test_a_video_nobody_speaks_in_needs_no_model(waiting):
     assert w.speech.started == 0
 
 
+def test_somebody_who_speaks_after_all_is_said(waiting, tmp_path):
+    w = waiting
+    error = {"ok": False, "error": {"message": "x", "reason": speech_model.REASON}}
+    (tmp_path / "maker.py").write_text(f"import json, sys\nprint(json.dumps({error!r}))\nsys.exit(1)")
+    post(w.c, f"{w.url}/make", profile="talking-head", silent=True)
+    got = w.making(lambda m: m["state"] != "running")
+    assert got["needs"] == "speech-model" and "hears somebody speak" in got["error"]
+
+
 def test_waiting_can_be_stopped(waiting):
     w = waiting
     post(w.c, f"{w.url}/make", profile="talking-head")
@@ -358,6 +376,32 @@ def test_a_transcript_is_read_in_the_ways_programs_write_it_and_can_be_replaced(
     assert waiting.c.put(f"{url}/transcript.srt", content=SRT.encode(code), headers=AUTH).status_code == 201
     assert sorted(p.name for p in (root / "a").glob("*.*") if p.name[0] != ".") == ["transcript.srt"]
     assert (root / "a" / "transcript.srt").read_text(encoding="utf-8") == SRT
+
+
+@pytest.mark.parametrize(
+    "text, code", [("Привет, как дела", "cp1251"), ("こんにちは、元気ですか", "shift-jis"), ("Γειά σου", "cp1253")]
+)
+def test_letters_that_cannot_be_read_are_refused(waiting, text, code):
+    raw = SRT.replace("Héllo there", text).encode(code)
+    got = waiting.c.put(f"{waiting.url.replace('storyboard', 'upload')}/transcript.srt", content=raw, headers=AUTH)
+    assert got.status_code == 400 and "UTF-8" in got.json()["error"]["fix"]
+
+
+@pytest.mark.parametrize("first, last", [("00:00:03,000", "00:00:01,000"), ("00:10:00,000", "00:10:02,000")])
+def test_times_that_do_not_fit_are_refused(first, last):
+    raw = f"1\n{first} --> {last}\nHello there\n".encode()
+    with pytest.raises(RushesError, match="do not fit"):
+        start.transcript(raw, "transcript.srt", 60.0)
+    if first > last:
+        with pytest.raises(RushesError, match="do not fit"):
+            start.transcript(raw, "transcript.srt")
+
+
+def test_a_linked_transcript_is_refused(waiting, root, tmp_path):
+    (tmp_path / "far.srt").write_text("mine")
+    (root / "a" / "transcript.srt").symlink_to(tmp_path / "far.srt")
+    got = waiting.c.put("/api/takes/a/upload/transcript.srt", content=SRT.encode(), headers=AUTH)
+    assert got.status_code == 409 and (tmp_path / "far.srt").read_text() == "mine"
 
 
 def test_one_storyboard_stopped_leaves_the_others_waiting(waiting):
@@ -405,11 +449,23 @@ def test_removing_waits_for_an_upload_and_spares_what_was_not_begun_here(beach):
     part.write_bytes(b"x")
     assert post(beach.c, f"{beach.url}/discard").status_code == 400
     os.utime(part, (time.time() - 600, time.time() - 600))
-    assert post(beach.c, f"{beach.url}/discard").status_code == 200
+    mine = beach.take / ".clip.mp4~0123456789abcdef.resume"
+    mine.write_bytes(b"x")
+    assert post(beach.c, f"{beach.url}/discard", mine=["ffffffff"]).status_code == 400  # somebody else sends it
+    assert post(beach.c, f"{beach.url}/discard", mine="all").status_code == 400
+    assert beach.take.is_dir()
+    assert post(beach.c, f"{beach.url}/discard", mine=["0123456789abcdef"]).status_code == 200  # given up by the one who sent it
 
 
 @pytest.mark.parametrize(
-    "own, seen, want", [((1080, 1920), (1920, 1080), 1080), ((0, 0), (360, 640), 1920), ((0, 0), (1920, 1080), None)]
+    "own, seen, want",
+    [
+        ((1080, 1920), (1920, 1080), 1080),
+        ((0, 0), (360, 640), 1920),
+        ((0, 0), (1920, 1080), None),
+        ((0, 0), (480, 480), 1920),
+        ((0, 0), (1440, 1080), None),
+    ],
 )
 def test_the_storyboard_is_drawn_in_the_shape_the_video_gets(own, seen, want):
     from rushes.serve import storyboard

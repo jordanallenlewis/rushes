@@ -50,7 +50,7 @@
   const mine = $derived(take ? uploads.of(take).filter((u) => u.state !== 'done') : []);
   const sending = $derived(!!take && uploads.busy(take));
   /** Every recording with what is known of it: from the server, else from the look at it in this page. */
-  const all = $derived<TakeFile[]>([...serverFiles, ...(take ? uploads.of(take) : []).filter((u) => u.state !== 'failed' && u.state !== 'lost' && !serverFiles.some((f) => f.name === u.as)).map((u) => ({ name: u.as, size: u.size, mtime: 0, kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.as) ? 'audio' as const : 'video' as const, ...uploads.look(take!, u.as) }))]
+  const all = $derived<TakeFile[]>([...serverFiles, ...(take ? uploads.of(take) : []).filter((u) => !['failed', 'lost', 'elsewhere'].includes(u.state) && !serverFiles.some((f) => f.name === u.as)).map((u) => ({ name: u.as, size: u.size, mtime: 0, kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.as) ? 'audio' as const : 'video' as const, ...uploads.look(take!, u.as) }))]
     .map((f) => { const seen = take ? uploads.look(take, f.name) : null; return { ...f, duration: f.duration ?? seen?.duration, width: f.width ?? seen?.width, height: f.height ?? seen?.height }; }));
   const main = $derived(all.filter((f) => f.kind === 'video').sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0) || b.size - a.size)[0] ?? all[0]);
   const footage = $derived(main?.duration ?? null);
@@ -104,15 +104,16 @@
   const waits = $derived(!!take && starting.is(take));
   const waitsFor = $derived(sending ? 'your file' : growing.size || importing ? 'the copy' : '');
   const broken = $derived(serverFiles.filter((f) => f.broken && !growing.has(f.name)));
-  const why = $derived(blocked ? blocked : broken.length && broken.length === all.length ? 'Rushes cannot open this recording. Is the file whole?' : !all.length ? (importing ? 'Your recording is being copied.' : mine.some((u) => u.state === 'lost') ? 'Choose your recording again first.' : 'Add a recording first.') : '');
+  const why = $derived(blocked ? blocked : s?.unread ? s.unread : broken.length && broken.length === all.length ? 'Rushes cannot open this recording. Is the file whole?' : !all.length ? (importing ? 'Your recording is being copied.' : mine.some((u) => u.state === 'lost') ? 'Choose your recording again first.' : mine.some((u) => u.state === 'elsewhere') ? 'Your recording is on its way from another window.' : 'Add a recording first.') : '');
   const left = $derived(leftText(mine.reduce<number | null>((n, u) => (u.left === null ? n : (n ?? 0) + u.left), null)));
   async function go(what: 'board' | 'run') {
     if (!take || !s || why || waits || saving) return;
+    const project = take; // the page may be left before the answer is here
     saving = true;
     try { await s.settle(); } catch (e) { app.error(e, 'Your choices could not be saved'); return; } finally { saving = false; }
     const profile = s.styleNow; // after the choices are known
     const board = what === 'board' && app.caps.storyboard;
-    void starting.begin({ take, name: s.name, profile, ...(board ? {} : { run: runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval) }) });
+    void starting.begin({ take: project, name: s.name, profile, ...(board ? {} : { run: (now) => runRequestFor(now, autonomy.of(now), app.caps.signoff, copilot, app.caps.storyboard_approval) }) });
   }
   const primary = $derived(app.caps.storyboard ? 'Make storyboard' : 'Make the video');
 
@@ -121,8 +122,12 @@
   $effect(() => { if (s && !nameOn) nameText = s.name; });
   function saveName() { nameOn = false; const t = nameText.replace(/\s+/g, ' ').trim(); if (s && t && t !== s.name) s.choose({ name: t }); nameText = s?.name ?? ''; }
 
-  /** Another project, not begun yet, that is called the same: most likely the one that was meant. */
-  const clash = $derived(s?.named === 'person' ? (shell.takes.find((t) => t.take !== take && !t.hidden && !t.runs.length && takeName(t).toLowerCase() === s.name.toLowerCase())?.take ?? null) : null);
+  /** Another project that is called the same: most likely the one that was meant. */
+  const clash = $derived(s?.named === 'person' ? (shell.takes.find((t) => t.take !== take && !t.hidden && takeName(t).toLowerCase() === s.name.toLowerCase()) ?? null) : null);
+  function toClash() {
+    const run = clash?.runs[0];
+    if (clash) app.go(run ? { view: run.master ? 'review' : 'run', take: clash.take, profile: run.profile, section: undefined } : { view: 'new', take: clash.take });
+  }
 
   // recordings that are with the server already and wait for a project
   let arrived = $state<HereFile[]>([]);
@@ -177,7 +182,7 @@
         </div>
         <h1 class="sr-only">{s.name}</h1>
         <div class="named"><input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />{#if app.caps.start}<span aria-hidden="true"><Icon name="pencil" size={14} /></span>{/if}</div>
-        {#if clash}<p class="clash" role="status"><span>You already have a project called {s.name}.</span><button class="btn sm" onclick={() => clash && app.go({ view: 'new', take: clash })}>Continue it</button></p>{/if}
+        {#if clash}<p class="clash" role="status"><span>You already have a project called {s.name}.</span><button class="btn sm" onclick={toClash}>{clash.runs.length ? 'Open it' : 'Continue it'}</button></p>{/if}
         <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
         {@render recordings()}
         {#if !forBoard && app.caps.start && all.length}<SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />{/if}
@@ -191,7 +196,7 @@
           {/if}
           <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
           {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
-          <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
+          <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">
               <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>
               {#if app.caps.copilot}<div><div><b>Co-pilot</b><p>Looks at the finished edit and suggests changes.</p></div><CopilotChoice named={false} take={s.take} profile={s.styleNow} bind:level={copilot} /></div>{/if}
@@ -255,7 +260,7 @@
   code { display: block; margin-top: var(--s-2); overflow-wrap: anywhere; color: var(--c-muted); font-size: var(--fs-sm); }
   .nav { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-height: 56px; padding: var(--s-4) max(var(--s-8), calc((100% - 1140px) / 2)); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .quiet { flex: 1; min-width: 0; margin: 0; color: var(--c-muted); } .quiet a { color: var(--c-text); }
-  @media (pointer: coarse) { .quiet a { display: inline-block; padding-block: calc((var(--h-touch) - 1lh) / 2); } }
+  @media (pointer: coarse) { .quiet:has(a) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-2); } .quiet a { display: inline-block; padding-block: calc((var(--h-touch) - 1lh) / 2); } }
   .saved { min-width: 48px; color: var(--c-faint); font-size: var(--fs-sm); text-align: right; }
   .dropping { position: absolute; z-index: 20; inset: var(--s-4); display: grid; place-items: center; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: var(--c-smoke); pointer-events: none; }
   .dropping p { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); }

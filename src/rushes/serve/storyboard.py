@@ -324,9 +324,14 @@ def _frame(p: Any, entries: dict, first: dict) -> dict | None:
     """The shape the video gets: what was chosen for it, else the style's. None: it is that of its recording."""
     size = [entries.get(f"profile/render.{k}") or (p.get(f"render.{k}") if p is not None else 0) for k in ("width", "height")]
     seen = [first.get("width") or 0, first.get("height") or 0]
-    if not all(size) or not all(seen) or (size[1] > size[0]) == (seen[1] > seen[0]):
+    if not all(size) or not all(seen) or _lies(*size) == _lies(*seen):
         return None
     return {"width": int(size[0]), "height": int(size[1])}
+
+
+def _lies(width: float, height: float) -> int:
+    """1: wide, -1: upright, 0: square or nearly."""
+    return (width > height * 1.1) - (height > width * 1.1)
 
 
 def _tall(doc: dict, files: dict[str, dict]) -> bool:
@@ -466,6 +471,7 @@ class Making:
     waits: dict | None = None  # how far that is (``speech_model.Fetch.view``)
     give_up: Callable[[], None] | None = None
     needs: str = ""  # what it ended without: "speech-model"
+    silent: bool = False  # the person said that nobody speaks
     started: float = field(default_factory=time.time)
     step: str = "files"
     files: list[dict] = field(default_factory=list)
@@ -504,6 +510,9 @@ class Making:
             self.step = "sketch-pictures" if step == "sketch" and not ev.get("complete") else step
 
 
+HEARD = "Rushes hears somebody speak in it. To know what is said, it needs the speech model or your own transcript."
+
+
 class Makers:
     """The storyboards being made by this server, one per take and profile."""
 
@@ -533,7 +542,7 @@ class Makers:
 
     def start(
         self, take: str, prof: str, flags: list[str], first: Callable[[Making], None] | None = None,
-        give_up: Callable[[], None] | None = None,
+        give_up: Callable[[], None] | None = None, silent: bool = False,
     ) -> dict:  # fmt: skip
         """``first``: what must be there before it can begin, waited for on a thread of its own; it raises when it
         cannot be had. ``give_up`` ends that wait."""
@@ -541,7 +550,7 @@ class Makers:
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:
                 return old.view()  # pressed twice: the same one
-            made = Making(give_up=give_up)
+            made = Making(give_up=give_up, silent=silent)
             if first is None:
                 made.proc = self._launch(argv)
             else:
@@ -594,6 +603,8 @@ class Makers:
             error = envelope.get("error") or {}
             made.error = str(error.get("message") or "Rushes stopped before the storyboard was finished.")
             made.needs = "speech-model" if error.get("reason") == speech_model.REASON else ""
+            if made.needs and made.silent:
+                made.error = HEARD
         made.over = True
 
     def stop(self, take: str, prof: str) -> dict | None:

@@ -5,11 +5,17 @@
   // `down`: the menu opens below its button (a toolbar); otherwise above it (a card at the foot of the list).
   let { label, items, down = false }: { label: string; items: { label: string; icon: string; danger?: boolean; run: () => void }[]; down?: boolean } = $props();
   let open = $state(false);
+  let room = $state(true); // above the button; in the first row there is none
   let root = $state<HTMLElement | null>(null);
   let button: HTMLButtonElement;
 
   function toggle() {
     open = !open;
+    if (open && !down) {
+      let top = 0;
+      for (let el = button.parentElement; el; el = el.parentElement) if (/auto|scroll|hidden/.test(getComputedStyle(el).overflowY)) top = Math.max(top, el.getBoundingClientRect().top);
+      room = button.getBoundingClientRect().top - top > items.length * (matchMedia?.('(pointer: coarse)').matches ? 44 : 32) + 16;
+    }
     if (open) requestAnimationFrame(() => root?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus());
   }
   function close(focus = true) {
@@ -32,7 +38,7 @@
 <div class="pm" bind:this={root}>
   <button class="btn icon ghost" bind:this={button} aria-label={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
   {#if open}
-    <div class="menu popover" class:down role="menu" tabindex="-1" onkeydown={key}>
+    <div class="menu popover" class:down={down || !room} role="menu" tabindex="-1" onkeydown={key}>
       {#each items as item (item.label)}
         <button role="menuitem" class:danger={item.danger} onclick={() => { close(false); item.run(); }}><Icon name={item.icon} size={14} />{item.label}</button>
       {/each}
