@@ -31,6 +31,8 @@ export interface Capabilities {
   versions?: boolean;
   /** GET/POST /api/takes/{take}/edits and GET .../edits/compare: undo anything, named versions (#850). */
   edits?: boolean;
+  /** GET/POST /api/takes/{take}/shorts: choose the Shorts by their first and last sentence (#1074). */
+  shorts?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
@@ -529,7 +531,14 @@ export interface ErrorEvent extends EventBase, FailureText {
   fix: string;
   secs?: number;
 }
-export interface RunEndEvent extends EventBase, FailureText {
+/** What a build that stopped without a failure waits for: a person signs a group off, or approves the storyboard. */
+export interface WaitsFor { waits_for: 'signoff' | 'storyboard'; group?: SignoffGroupName; message: string; fix: string }
+export interface HeldEvent extends EventBase, WaitsFor {
+  type: 'held';
+  stage: string;
+  secs?: number;
+}
+export interface RunEndEvent extends EventBase, FailureText, Partial<Pick<WaitsFor, 'waits_for' | 'group'>> {
   type: 'run_end';
   ok: boolean;
   failed: string | null;
@@ -582,6 +591,7 @@ export type RushesEvent =
   | GateEvent
   | DoneEvent
   | ErrorEvent
+  | HeldEvent
   | RunEndEvent
   | FrameEvent
   | DeviceEvent;
@@ -759,6 +769,8 @@ export interface SignoffGroup {
   group: SignoffGroupName;
   stages: string[];
   missing: string[];
+  /** Steps the next run makes again because the edit changed: they come before the sign-off. Absent on older serves. */
+  waiting?: string[];
   state: 'unsigned' | 'signed' | 'stale';
   changed: string[];
   drafts_changed: string[];
@@ -864,6 +876,18 @@ export interface EditStepDone {
   changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
   /** Later changes that have to go with it: nothing was changed. */
   ask: { op: string; say: string; why: string }[];
+}
+/** A sentence where it plays in the finished video; `opening`: the copy of a line in front of the edit. */
+export interface ShortPlace { id: number; t0: number; t1: number; text: string; opening: boolean }
+export interface ShortChoice { from: number; to: number; t0?: number; t1?: number; dur?: number; text?: string; note?: string; message?: string; fix?: string }
+export interface ShortsView {
+  sentences: ShortPlace[]; chosen: ShortChoice[];
+  /** The Shorts that were made are of another choice: the next run makes these. */
+  changed: boolean;
+  /** The style leaves Shorts out: nothing chosen is made. */
+  off: boolean;
+  /** False while a run still reads the edits file: it follows by itself. */
+  written: boolean;
 }
 export interface EditDifference { entry: string; say: string; was: unknown; now: unknown }
 export interface FeedbackApplied {

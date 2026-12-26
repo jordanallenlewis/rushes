@@ -32,6 +32,7 @@ import type {
   EditStep,
   EditStepDone,
   EditsView,
+  ShortsView,
   NewTake,
   ProfileQuestion,
   ProfileRow,
@@ -201,6 +202,7 @@ export class Client {
       thread: caps.thread === true,
       versions: caps.versions === true,
       edits: caps.edits === true,
+      shorts: caps.shorts === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
@@ -298,6 +300,14 @@ export class Client {
   }
   editStep(take: string, profile: string, step: EditStep): Promise<EditStepDone> {
     return this.post<EditStepDone>(`api/takes/${enc(take)}/edits`, step, { profile });
+  }
+  /** The sentences of the finished video and the Shorts chosen from them. */
+  shorts(take: string, profile: string): Promise<ShortsView> {
+    return this.get<ShortsView>(`api/takes/${enc(take)}/shorts`, { profile });
+  }
+  /** Choose exactly these Shorts, in this order; none: Rushes picks again. It starts no run. */
+  chooseShorts(take: string, profile: string, shorts: { from: number; to: number }[]): Promise<ShortsView> {
+    return this.post<ShortsView>(`api/takes/${enc(take)}/shorts`, { shorts }, { profile });
   }
   /** What is different at `b` (now without one) against `a`. */
   compareEdits(take: string, a: string, b?: string): Promise<{ differences: EditDifference[] }> {

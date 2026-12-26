@@ -20,8 +20,8 @@
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
-  const cur = $derived(leadStage(run, lastSecs));
-  const progress = $derived(overallProgress(run, lastSecs));
+  const cur = $derived(summary.kind === 'starting' ? null : leadStage(run, lastSecs));
+  const progress = $derived(summary.kind === 'starting' ? null : overallProgress(run, lastSecs));
   const going = $derived(['running', 'paused', 'starting'].includes(summary.kind));
   const eta = $derived.by(() => {
     const text = summary.eta.text;
@@ -85,7 +85,8 @@
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
-      {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {#if summary.needsYou.next === 'sign'}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else if summary.needsYou.next === 'build'}<button class="btn primary" disabled={busy} onclick={onresume}>Build</button>
       {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
