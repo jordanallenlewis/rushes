@@ -468,3 +468,21 @@ def test_a_change_taken_back_in_the_chat_is_in_the_next_video_too(root):  # noqa
     finished(box, "matte")
     quiet(box)
     assert len(box.starts()) == 2 and not seen_by_the_last_run(box).get("captions") and told(box)[-1]["text"] == "Undone."
+
+
+def test_stop_counts_also_while_the_run_only_waits_to_go_on(root):  # noqa: F811
+    """The run stopped for a change and starts again in a moment: a person who presses Stop just then means it."""
+    box = Box(root, [["render"]])
+    run = box.start()
+    state = box.c.app.state
+    apply = state.pickup._apply
+
+    def meanwhile(change):
+        out = apply(change)
+        assert box.c.post(f"/api/runs/{run.run_id}/cancel", json={}).status_code == 200
+        return out
+
+    state.pickup._apply = meanwhile
+    say(box, "captions at the top")
+    quiet(box)
+    assert len(box.starts()) == 1 and box.edits()["profile"]["captions.position"] == 0.2

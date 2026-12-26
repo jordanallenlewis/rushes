@@ -410,8 +410,13 @@ class Runs:
         if run.state not in LIVE or run.exited:
             raise RushesError("locked", f"run {run.run_id} already ended ({run.state}); cannot {action}", fix="start a new run")
 
-    def cancel(self, run: Run, grace_s: float = KILL_GRACE_S) -> Run:
+    def cancel(self, run: Run, grace_s: float = KILL_GRACE_S, goes_on: bool = False) -> Run:
+        """Stop a run. ``goes_on``: only to take a change, the same command starts again after it; a person who stops it
+        meanwhile means it."""
         with run.lock:
+            if run.goes_on and not goes_on:
+                run.goes_on = False
+                return run
             self._need_live(run, "cancel")
             run.cancelled = True
             if os.name != "posix":
@@ -427,7 +432,7 @@ class Runs:
                             self._signal(run, signal.SIGKILL)
 
                 threading.Thread(target=kill, daemon=True).start()
-            run.state = "cancelled"
+            run.state, run.goes_on = "cancelled", goes_on
         return run
 
     def pause(self, run: Run) -> Run:

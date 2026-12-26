@@ -853,7 +853,7 @@ def _in_place(change: dict, entry: dict, ed: dict) -> bool:
         return items <= current if change["op"] == "add" else not items & current
     if path.startswith("profile."):
         now = (ed.get("profile") or {}).get(path.removeprefix("profile."))
-        return entry["id"] in (now or []) if path == "profile.sound.sfx_mute" else now == value
+        return entry["id"] in (now or []) if path.removeprefix("profile.") in ID_LISTS else now == value
     if not isinstance(value, dict):
         return ed.get(path) == value
     if own := _own(entry):

@@ -217,8 +217,7 @@ class PickUp:
                 rows = self._waiting(take)
                 if rows and self._stops_now(run, rows):
                     try:
-                        self.runs.cancel(run)
-                        run.goes_on = True
+                        self.runs.cancel(run, goes_on=True)
                     except RushesError:
                         pass  # it ended by itself
                     break
@@ -320,9 +319,11 @@ class PickUp:
         """The run again, or the one somebody else started meanwhile. The page asks what a change would make again
         while it is typed, which holds the video for a moment: that is waited for."""
         end = time.monotonic() + HELD_S
-        while True:
+        while not run.cancelled or run.goes_on:  # else somebody stopped it while it waited
             try:
-                return self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
+                new = self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
+                run.goes_on = False
+                return new
             except RushesError as e:
                 if newer := self.runs.live_for(run.outdir):
                     return newer
@@ -330,6 +331,7 @@ class PickUp:
                     log(f"serve: {run.take} did not go on after a change: {e.message}")
                     return run
             time.sleep(LOOK_S)
+        return run
 
     def _apply(self, c: dict) -> bool:
         if c["sent"]:

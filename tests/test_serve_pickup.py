@@ -730,7 +730,7 @@ def test_what_is_asked_for_while_a_run_stops_waits_like_everything_else(root, pa
     run = box.start()
     state = box.c.app.state
 
-    def cancel(r):
+    def cancel(r, goes_on=False):
         r.cancelled, r.state = True, "cancelled"  # as the real one: at once, the process ends later
 
     real = state.runs.cancel
@@ -741,7 +741,7 @@ def test_what_is_asked_for_while_a_run_stops_waits_like_everything_else(root, pa
     say(box, "captions at the top")
     run.state = "running"
     patch.undo()
-    real(run)
+    real(run, goes_on=True)
     box.until(lambda: not state.pickup._working)
     assert box.edits()["captions"][0]["text"] == "Second" and box.edits()["profile"]["captions.position"] == 0.2
 
