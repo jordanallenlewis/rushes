@@ -80,6 +80,14 @@ def test_the_studio_gets_no_access_to_the_app():
     assert files["boot"]["permissions"] == ["allow-boot-state", "allow-boot-action"]
 
 
+def test_the_app_says_when_it_cannot_save_the_graphics_choice():
+    boot = rust("src-tauri/src/boot.rs")
+    assert re.search(r'remember_graphics\([^)]*"skipped"\)', boot)
+    failure = re.search(r"if let Err\(\w+\) = \S+\.mark_graphics\(.*?\) \{(.*?)\n    \}", boot, re.S).group(1)
+    assert "window::say(" in failure, "Show the warning in the app."
+    assert "could not save" in failure and "processor" in failure and "next time" in failure
+
+
 def test_the_start_page_has_the_studios_colours():
     # ui/src/lib/tokens.ts computes the palette (OKLCH), so the values themselves are compared where it runs:
     # ui/tests/unit/desktop-start-page.test.ts. Here: the page keeps every colour in its three blocks (the system's dark

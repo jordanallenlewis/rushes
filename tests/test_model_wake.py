@@ -1,7 +1,6 @@
 """The local model is asked for one token as a run starts (``rushes.wake``), so that it is loaded when a step needs it."""
 
 import json
-import sys
 import threading
 import time
 
@@ -14,7 +13,7 @@ from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
 from tests.fake_llm import FakeLLM, closed_port_url
 
-REAL_QUIET_S = wake.QUIET_S  # the tests wait a tenth of a second; how long a refusal takes is the system's own
+REAL_QUIET_S = wake.QUIET_S
 PLAN = json.dumps(
     {
         "topic": "How stations track temperature anomalies",
@@ -224,10 +223,18 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
 
 def test_nothing_answers_is_said_at_once(project, monkeypatch):
     monkeypatch.setattr(wake, "QUIET_S", REAL_QUIET_S)
-    t0 = time.monotonic()
-    ctx, plan, events = project(closed_port_url())()
-    assert time.monotonic() - t0 < (10 if sys.platform == "win32" else 5)  # Windows takes 2 s to say that nobody listens
-    assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
+    url = "http://127.0.0.1:8080/v1"
+    probes = []
+
+    def refuse(request, timeout):
+        probes.append((request.full_url, timeout))
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(llm._DIRECT, "open", refuse)
+    ctx, plan, events = project(url, **{"llm.detect_timeout": 0.5})()
+    assert set(probes) == {(f"{url}/models", 0.5)}
+    assert _model(events) == [] and WAITS not in _said(events)
+    assert plan["text_tier"]["tier"] == "rules" and "endpoint down" in plan["text_tier"]["why"]
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 
 

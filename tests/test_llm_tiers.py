@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 
 import pytest
 
@@ -177,18 +178,38 @@ def test_requests_made_together_all_wait_for_the_model(detect_on, fake, waking):
     assert got == ["local"] * 3
 
 
-def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking):
+def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, monkeypatch):
     """A model that loads for longer than the full wait: later requests look again briefly and find it."""
-    fake.replies = [json.dumps({"topic": "three good words"})]
-    waking.delay = 1.0
-    cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 0.5}
-    t0 = time.perf_counter()
-    for _ in range(3):
+    url = "http://127.0.0.1:8080/v1"
+    short, long = 0.5, 30
+    cfg = {"provider": "openai-compatible", "base_url": url, "detect_timeout": short, "timeout": long}
+    ready = False
+    probes = []
+    topic = {"topic": "three good words"}
+
+    def answer(request, timeout):
+        if request.full_url == f"{url}/models":
+            probes.append(timeout)
+            if not ready:
+                raise TimeoutError
+            return BytesIO(b'{"data":[{"id":"local"}]}')
+        assert ready and request.full_url == f"{url}/chat/completions"
+        return BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(topic)}}]}).encode())
+
+    monkeypatch.setattr(llm._DIRECT, "open", answer)
+    for attempt in range(3):
+        probes.clear()
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
-    assert 0.5 < time.perf_counter() - t0 < 1.3, "one long wait, then only brief looks"
-    time.sleep(0.7)
-    assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
+        if attempt == 0:
+            assert probes.pop() == long
+        assert set(probes) == {short}
+
+    ready = True
+    probes.clear()
+    ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
+    assert probes == [short]
+    assert ans.tier == "local" and ans.data == topic
 
 
 def test_hosted_only_when_configured(detect_on):

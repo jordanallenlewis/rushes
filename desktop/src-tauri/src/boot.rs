@@ -525,7 +525,7 @@ fn open_current(
         } else {
             "failed"
         };
-        remember_graphics(shared, bundle, set);
+        remember_graphics(app, shared, bundle, set);
     }
     if engines.graphics(version) == "coreml" {
         return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "coreml"));
@@ -539,7 +539,7 @@ fn open_current(
             )) {
                 install_graphics(shared, bundle, mb);
             } else {
-                remember_graphics(shared, bundle, "skipped");
+                remember_graphics(app, shared, bundle, "skipped");
             }
         }
         if engines.graphics(version) == "cuda" {
@@ -746,10 +746,15 @@ fn with_engine_before(app: &AppHandle, shared: &Shared, root: &std::path::Path) 
     true
 }
 
-/// Note which engine files this computer uses. Without the note, the next start only asks again.
-fn remember_graphics(shared: &Shared, bundle: &Bundle, set: &str) {
+fn remember_graphics(app: &AppHandle, shared: &Shared, bundle: &Bundle, set: &str) {
     if let Err(e) = shared.engines.mark_graphics(bundle, set) {
         shared.log(&format!("the choice of engine files was not saved: {e}"));
+        let message = if set == "skipped" {
+            "Rushes could not save your choice to use the processor, so it may ask again next time."
+        } else {
+            "Rushes could not save the graphics setting and will check it again next time."
+        };
+        window::say(app, "Graphics settings", message);
     }
 }
 

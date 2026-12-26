@@ -64,7 +64,7 @@ You do this once. Updates that the app installs do not ask again.
 
 ### What the app does then
 
-The app does this by itself, each once:
+Rushes sets itself up the first time you open it.
 
 1. It says what it is about to do, and asks whether to look for updates.
 2. It downloads [FFmpeg](https://ffmpeg.org), which reads and writes the video files, unless the computer has it. The
@@ -75,6 +75,7 @@ The app does this by itself, each once:
    its download size (about 1.8 GB on Windows or 2.2 GB on Linux). You can skip it even while it downloads.
    These are NVIDIA's own libraries from PyPI, under
    [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They are not open source and not part of the installer.
+   If you choose **Use processor** and Rushes cannot save that choice, it tells you and may ask again next time.
    Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes
    the extra packages and opens on the processor. To try again, open Hardware and choose **Install NVIDIA support**.
    The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
