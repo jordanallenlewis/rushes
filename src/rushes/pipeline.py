@@ -1278,6 +1278,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         key = prev["key"]
     have_outputs = all((ctx.outdir / o).exists() for o in st.outputs)
     have_outputs &= all((ctx.outdir / o).exists() for o in prev.get("made") or [])  # outputs a run chose to write
+    have_outputs &= "instead_of" not in prev  # somebody went back: the video there is an earlier one, not this result
     if have_outputs and prev.get("status") == "done" and prev.get("key") == key and not force:
         bad = [r for o in st.outputs if (r := stale_reason(ctx.outdir / o))]
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure

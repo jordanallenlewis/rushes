@@ -25,6 +25,7 @@
   {"after": ["change", "approve", "run", "go back"], "list": {"status": "done"}, "next": "The version you went back to is there", "home": ["Done", "Open"]},
   {"after": ["change", "approve", "run", "go back", "undo change", "approve"], "list": {"status": "done"}, "next": "The version you went back to is there", "home": ["Done", "Open"]},
   {"after": ["change", "approve", "run", "go back", "undo change", "approve", "change", "approve"], "list": {"status": "done", "ready": "storyboard"}, "next": "The storyboard is approved. Run it.", "home": ["Storyboard approved", "Make the video"]},
+  {"after": ["change", "approve", "run", "go back", "undo change", "approve", "change", "approve", "run"], "list": {"status": "done"}, "next": "The video is there", "home": ["Done", "Open"]},
   {"after": ["edit", "a run whose check fails", "go back"], "list": {"status": "done"}, "next": "The version you went back to is there", "home": ["Done", "Open"]},
   {"after": ["edit", "a run whose check fails", "go back", "fail check"], "list": {"status": "failed", "interrupted": false, "checks_failed": 1}, "next": "The step qa failed", "home": ["1 check failed", "See the checks"]},
   {"after": ["fail check", "edit", "a cut that is killed"], "list": {"status": "failed", "interrupted": true}, "next": "The last run was stopped", "home": ["Stopped", "Resume"]},
