@@ -54,6 +54,17 @@ test('the question is answered from the storyboard too, and the page stays', asy
   }
 });
 
+test('Change something leads to the words for it, from every page', async ({ page }) => {
+  await lay(page, { end: 'signoff', board: 'made' });
+  for (const view of PAGES) {
+    await page.goto('about:blank');
+    await page.goto(T + view);
+    await runLine(page).getByRole('button', { name: 'Change something' }).click();
+    await expect(page).toHaveURL(/\/review$/);
+    await expect(page.getByLabel('Message to Rushes')).toBeFocused();
+  }
+});
+
 test('sign-off is not offered on a finished video that nothing holds', async ({ page }) => {
   await page.goto(`${T}review`);
   await expect(page.locator('li.dec').first()).toBeVisible();

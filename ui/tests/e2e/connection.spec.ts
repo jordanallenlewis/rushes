@@ -45,6 +45,9 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
       server = await serve(server.port);
       await runLine(page).getByRole('button', { name: 'Try again' }).click();
       await expect(runLine(page)).toContainText('Connected again');
+      const said = Date.now();
+      await expect(runLine(page)).not.toContainText('Connected again', { timeout: 6000 });
+      expect(Date.now() - said).toBeGreaterThan(2500); // long enough to read
       await expect(runLine(page)).toHaveAttribute('data-line', 'ready', { timeout: 10_000 }); // read again: that run is over
       await expect(page.locator('.notice.error')).toHaveCount(0);
       await expect(page.getByText(/Connection to Rushes lost/)).toHaveCount(0);

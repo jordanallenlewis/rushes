@@ -7,8 +7,10 @@ const hold = (page: Page) => page.route(/\/(api|media)\//, () => undefined);
 
 for (const [width, height] of [[1920, 1080], [1280, 800], [390, 844]] as const) {
   test(`with every answer held, the frame is there at once and nothing claims to be empty at ${width}`, async ({ page }) => {
+    test.slow();
     await page.setViewportSize({ width, height });
-    for (const at of ['#/', `${T}review`, `${T}run`, `${T}outputs`, '#/settings']) {
+    await page.routeWebSocket(/\/api\/events\//, () => undefined);
+    for (const at of ['#/', `${T}review`, `${T}run`, `${T}outputs`, `${T}storyboard`, '#/new', '#/profiles', '#/styles', '#/hardware', '#/settings']) {
       await page.goto('about:blank');
       await hold(page);
       await page.goto(at, { waitUntil: 'commit' });

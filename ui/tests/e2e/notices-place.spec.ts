@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { endingRuns, type End } from './util';
+import { lay } from './world';
 
 // A card never lies on what a page is used with, at three sizes, on every page: not an offer (which never floats), not
 // an edit that finished, not an error, and not three at once.
@@ -12,7 +13,8 @@ const bell = (page: Page) => page.getByRole('button', { name: /^Notices/ });
 const list = (page: Page) => page.getByRole('dialog', { name: 'Notices' });
 
 /** What a card covers now: every button, field, tab and player that can be seen, and the lines that say what is going on.
- *  A row of a long list may lie under a card; its buttons may not. */
+ *  One exception, on purpose: where a page has no free place at all, a card may lie over the words of a row of a long
+ *  list (the row itself opens its item), never over the buttons in it. */
 const covered = (page: Page) => page.evaluate(() => {
   const out: string[] = [];
   const cards = [...document.querySelectorAll('.notice:not(.leaving)')].filter((c) => c.checkVisibility({ visibilityProperty: true })).map((c) => c.getBoundingClientRect());
@@ -38,11 +40,6 @@ const open = async (browser: import('@playwright/test').Browser, w: number, h: n
 };
 const go = async (page: Page, hash: string) => { await page.evaluate((h) => { location.hash = h; }, hash); await page.waitForTimeout(700); };
 
-/** The line that says what is happening, under the toolbar of a project: where a build does not draw it yet, one stands in. */
-const runLine = (page: Page, h = page.viewportSize()!.width < 600 ? 56 : 32) => page.evaluate((h) => {
-  if (location.hash.includes('/take/') && !document.querySelector('.run-line')) document.querySelector('.toolbar')?.insertAdjacentHTML('afterend', `<div class="run-line" style="flex:none;height:${h}px">Finished</div>`);
-}, h);
-
 for (const [w, h] of SIZES) {
   test(`an offer never floats, ${w} x ${h}`, async ({ browser }) => {
     const page = await open(browser, w, h);
@@ -57,12 +54,14 @@ for (const [w, h] of SIZES) {
       test.slow();
       for (const [name, hash] of Object.entries(PAGES)) {
         const page = await open(browser, w, h);
+        if (name === 'storyboard') await lay(page, { board: 'made' }); // the page itself, not the one shown without it
         const r = await endingRuns(page, ends);
         await page.goto(hash);
+        if (name === 'storyboard') await expect(page.locator('.board')).toBeVisible();
+        if (hash.includes('/take/')) await expect(page.locator('.run-line')).toBeVisible();
         await expect(bell(page)).toBeVisible();
         await page.waitForLoadState('networkidle').catch(() => undefined); // the page is all there: a card finds its place on what is drawn
         await page.waitForTimeout(600);
-        await runLine(page);
         await r.end();
         await expect.poll(() => page.locator('.notice, .bell .new.on').count(), { message: name }).toBeGreaterThan(0);
         for (const wait of [60, 600]) { await page.waitForTimeout(wait); expect.soft(await covered(page), name).toEqual([]); }
@@ -84,7 +83,6 @@ for (const [w, h] of SIZES) {
     await page.goto('#/');
     for (const [name, hash] of Object.entries(PAGES)) {
       await go(page, hash);
-      await runLine(page);
       await page.route(/\/api\/takes(\?|$)/, (route) => route.fulfill({ status: 500, body: 'x' }));
       await page.keyboard.press('Control+p');
       await page.keyboard.press('Escape');

@@ -1,3 +1,4 @@
+import { lay } from './world';
 import { expect, test, type Page } from '@playwright/test';
 import { drawn } from './util';
 
@@ -130,8 +131,10 @@ test('"Skip to content" is the first Tab stop on every page and lands in the pag
   const P = '#/take/sample-take/talking-head';
   for (const hash of ['#/', '#/new', '#/profiles', '#/styles', '#/hardware', '#/settings/general', `${P}/run`, `${P}/review`, `${P}/outputs`, `${P}/storyboard`]) {
     await page.goto('about:blank');
+    if (hash.endsWith('storyboard')) await lay(page, { board: 'made' });
     await page.goto(hash);
     await drawn(page);
+    if (hash.endsWith('storyboard')) await expect(page.locator('.board')).toBeVisible();
     await expect(page.locator('.toolbar')).toBeVisible();
     await page.waitForTimeout(300);
     const skip = page.getByRole('link', { name: 'Skip to content' });

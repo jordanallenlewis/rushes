@@ -27,12 +27,25 @@ for (const [name, end, word, look] of SIX) {
     for (const view of ['run', 'review', 'outputs']) {
       await page.goto(T + view);
       await expect(standing(page).first()).toHaveText(new RegExp(word.source.replace('$', '( · .*)?$')));
+      if (end !== 'fresh') await expect(page.locator('header.toolbar .cur')).toHaveAccessibleName(new RegExp(`, ${word.source.replace(/^\^|\$$/g, '')}\\.`));
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator('.status-pill')).toHaveText(end === 'running' ? 'Building' : word);
     if (end === 'running') await waitIdle(page);
   });
 }
+
+test('what waits for a person stands first, in heavier letters', async ({ page }) => {
+  await lay(page, { end: 'signoff', projects: 9 });
+  await page.goto('#/');
+  const cards = page.locator('article[data-take]');
+  await expect(cards).toHaveCount(9);
+  const words = await cards.evaluateAll((all) => all.map((c) => { const w = c.querySelector('[data-testid="project-status"]')!; return [w.textContent!.trim(), getComputedStyle(w).fontWeight]; }));
+  const last = words.map(([w]) => w).lastIndexOf('Waiting for you');
+  expect(words.slice(0, last + 1).every(([w]) => /^Waiting for you|^Storyboard|checks failed/.test(w))).toBe(true);
+  for (const [w, weight] of words) if (w === 'Waiting for you') expect(weight).toBe('600');
+  expect(words.find(([w]) => w === 'Ready')?.[1]).not.toBe('600');
+});
 
 test('a finished video with a remark names it everywhere, with the way to it', async ({ page }) => {
   await page.route('**/api/takes', async (r) => {
