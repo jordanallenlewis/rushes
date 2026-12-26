@@ -196,6 +196,10 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
     )
     worker_only = not backends
     notices: list[dict] = []
+
+    def warn(message: str) -> None:
+        ctx.events.notice("warning", message, stage=ctx.stage)
+
     eng, backends = remote_api.wrap(
         eng,
         backends,
@@ -207,7 +211,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         resume=lambda: ctx.events.end_message(),
         notices=notices,
         probe=probe,
-        warn=lambda s: ctx.events.notice("warning", s, stage=ctx.stage),
+        warn=warn,
         ledger=None if probe else ledger(ctx),
     )
     if not backends:  # chosen for the worker only, and the worker is not usable now: the local choice after all
@@ -228,6 +232,17 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
             n["message"] = f"{ctx.stage}: {why}; it runs on {backends[0] if backends else 'nothing'} instead"
             notices.append(n)
             ctx.events.notice("warning", n["message"], fix="choose another device for it in Where steps run", stage=ctx.stage)
+    if (
+        not probe
+        and ctx.stage == family
+        and not backends[0].startswith("remote:")
+        and (n := _better_model(eng, backends[0], ctx))
+    ):
+        notices.append(n)
+        if n["message"] not in ctx.model_notices and ctx.events.notice(
+            "notice", n["message"], fix=n["fix"], models=n["models"], stage=ctx.stage
+        ):
+            ctx.model_notices.add(n["message"])  # once per run; not said while the run is only being planned
     bound = BoundEngine(eng, backends)
     bound.notices = notices
     check_params(port, bound, ctx)
@@ -240,6 +255,12 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         except RushesError:
             pass  # nothing runs here: a refusal fails the stage, as before
     return bound
+
+
+def _better_model(eng: Engine, backend: str, ctx: Ctx) -> dict | None:
+    """The engine's own notice that its ``"auto"`` choice had to do with less than what fits this machine, if any."""
+    ask = getattr(getattr(eng, "inner", eng), "better_model", None)
+    return ask(BoundEngine(eng, (backend,))._given(ctx), backend) if callable(ask) else None
 
 
 def _chosen_gpu_gone(eng: Engine, backends: tuple[str, ...], accel: str) -> dict | None:

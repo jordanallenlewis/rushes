@@ -1723,10 +1723,13 @@ def _plan_candidate(ctx: Ctx, bound: Any, backend: str) -> tuple[dict, tuple[str
 
 
 def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[dict, tuple[str, ...]]]) -> None:
-    """Verify/fetch every registry model a possible local fallback needs, before stage threads start."""
+    """Verify/fetch every registry model a possible local fallback needs, before stage threads start. Where this
+    computer has the model for its best device, one that only the next device would need (the smaller model of the CPU
+    behind a graphics card) does not stop the run: it is named, and the step stops there should the first one fail."""
     from . import models  # noqa: PLC0415
 
     checked: set[str] = set()
+    first = next((c["backend"] for c, _ in candidates if not c["backend"].startswith("remote:")), None)
     for candidate, ids in candidates:
         if candidate["backend"].startswith("remote:"):
             continue
@@ -1739,27 +1742,41 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
                 continue
             except RushesError:
                 pass
-            fix = f"rushes models fetch {model}"
-            if not ctx.p("models.auto_fetch_core", False):
-                err = StageFailed(
-                    f"{stage_name} preflight: model {model} is not downloaded",
-                    kind="missing_tool",
-                    fix=fix,
-                )
-                err.stage = stage_name
-                raise err
-            try:
-                models.fetch(model)
-                candidate["fetched"] = True
-                log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
-            except RushesError as e:
-                err = StageFailed(
-                    f"{stage_name} preflight: could not fetch model {model}: {e.message}",
-                    kind=e.envelope_kind,
-                    fix=e.fix or fix,
-                )
-                err.stage = stage_name
-                raise err from e
+            fix, kind, cause = f"rushes models fetch {model}", "missing_tool", None
+            why = f"model {model} is not downloaded"
+            if ctx.p("models.auto_fetch_core", False):
+                try:
+                    models.fetch(model)
+                    candidate["fetched"] = True
+                    log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
+                    continue
+                except RushesError as e:
+                    why, kind, fix, cause = f"could not fetch model {model}: {e.message}", e.envelope_kind, e.fix or fix, e
+            if candidate["backend"] != first:
+                candidate.update(available=False, reason=why, fix=fix)
+                log(f"{stage_name} preflight: no fallback to {candidate['backend']}, {why} ({fix})")
+                continue
+            err = StageFailed(f"{stage_name} preflight: {why}", kind=kind, fix=fix)
+            err.stage = stage_name
+            raise err from cause
+
+
+def _with_better_model(sctx: Ctx, name: str, bound: Any) -> Any:
+    """With ``models.auto_fetch_core`` the best model that fits is fetched, also when a smaller one is there to go on
+    with. A fetch that fails (no network) costs the run nothing: it goes on with that one, and its notice."""
+    better = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "better_model"), None)
+    if better is None or not sctx.p("models.auto_fetch_core", False):
+        return bound
+    from . import models  # noqa: PLC0415
+
+    try:
+        for model in better["models"]:
+            models.fetch(model)
+            log(f"{name} preflight: fetched {model} (models.auto_fetch_core)")
+    except RushesError as e:
+        log(f"{name} preflight: {e.message}; going on with the {better['to']} model")
+        return bound
+    return sctx.engines.select(bound.manifest.family)
 
 
 def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> None:
@@ -1835,7 +1852,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         if st.engine not in HEAVY_ENGINE_FAMILIES or not engine_in_use(ctx, st):
             continue
         sctx = ctx.for_stage(name)
-        bound = sctx.engines.select(st.engine)
+        bound = _with_better_model(sctx, name, sctx.engines.select(st.engine))
         bound, rejected = _without_the_model(sctx, name, st.engine, bound)
         candidates = [_plan_candidate(sctx, bound, backend) for backend in bound.backends]
         if bound.local is not None:
