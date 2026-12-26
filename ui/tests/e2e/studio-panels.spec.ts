@@ -70,14 +70,18 @@ test('keyboard upload recovers from a listing error and resumes a partial file',
   await expect(page.getByText('No footage yet')).toBeVisible();
   const size = 8 * 1024 * 1024 + 1;
   const url = `api/takes/${encodeURIComponent(take)}/upload/clip.mp4`;
-  const partial = await page.request.put(url, {
+  // the first try does not get through: it tells which file it is, and then ten bytes of that file are there
+  await page.route('**/upload/clip.mp4**', (route) => (route.request().method() === 'PUT' ? route.abort() : route.continue()));
+  const first = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(url));
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Drop a video here, or choose one' }).press('Space');
+  await (await picker).setFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(size) });
+  const partial = await page.request.put((await first).url(), {
     headers: { Authorization: 'Bearer e2e', 'Content-Range': `bytes 0-9/${size}` }, data: Buffer.alloc(10),
   });
   expect(partial.status()).toBe(202);
-  const picker = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Drop a video here, or choose one' }).press('Space');
+  await page.unroute('**/upload/clip.mp4**');
   const chunk = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(url));
-  await (await picker).setFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(size) });
   expect((await chunk).headers()['content-range']).toMatch(/^bytes 10-/);
   await expect(page.locator('.facts')).toContainText('clip.mp4');
 });

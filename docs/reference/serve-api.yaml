@@ -1729,7 +1729,7 @@ paths:
   /api/takes/{take}/upload/{name}:
     get:
       tags: [serve]
-      summary: "How far a resumable upload got: {take, file, offset, done}; send the rest from offset. With mark also same: the file that is there is this one"
+      summary: "How far a resumable upload got: {take, file, offset, done}; send the rest from offset. With mark also there: the name under which this very file was sent before"
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: mark, in: query, schema: {type: string, pattern: "^[0-9a-f]{8,64}$"}}

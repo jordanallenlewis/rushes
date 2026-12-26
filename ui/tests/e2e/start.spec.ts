@@ -175,6 +175,7 @@ test('leaving while the choices are still being read changes none of them, and i
 test('choices that cannot be read are said, and the button does not pretend', async ({ page }) => {
   await page.goto('');
   await choose(page, TAKE);
+  await expect(page.locator('.up')).toHaveCount(0); // a reload in the middle would ask first
   await page.route('**/api/takes/take/start', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve start', ok: false, data: null, warnings: [], error: { kind: 'usage', message: 'The history of this project is damaged', fix: 'Restore it from a backup' } }) }));
   await page.reload();
   await expect(page.getByText('Your choices cannot be read. The history of this project is damaged. Restore it from a backup.')).toBeVisible();
@@ -489,6 +490,8 @@ test.describe('a recording that takes long', () => {
     await page.getByRole('menuitem', { name: 'Delete' }).click();
     await expect(card).toHaveCount(0);
     await expect(page.getByText('Deleted big day', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Undo' }).click(); // the file goes on, too
+    await expect(card.getByTestId('project-status')).toHaveText(/\d+% here/);
   });
   test('a second window says that the first one sends it', async ({ page, context }) => {
     await page.goto('');

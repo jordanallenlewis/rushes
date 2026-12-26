@@ -1894,7 +1894,7 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve upload")
     async def upload_status_ep(request: Request) -> Response:
         """How far a resumable upload got: ``offset`` bytes have arrived (send the rest from there); ``done`` when the
-        file is in the take already, and ``same`` when that is the very file ``mark`` stands for."""
+        file is in the take already, and ``there``: the name under which the very file ``mark`` stands for was sent."""
         take, name = request.path_params["take"], request.path_params["name"]
         _upload_name(name)
         mark = _mark(request)
@@ -1905,8 +1905,8 @@ def build_app(cfg: Config) -> Starlette:
             except Refused:
                 raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
             done = folder.regular(name)
-        same = {"same": done and start_mod.sent_as(take_dir(take), name) == mark} if mark else {}
-        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done} | same)
+        there = {"there": start_mod.sent_before(take_dir(take), mark)} if mark else {}
+        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done} | there)
 
     async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
         """One chunk of a resumable upload (#44): ``Content-Range: bytes S-E/T`` appends bytes S..E of a T-byte file

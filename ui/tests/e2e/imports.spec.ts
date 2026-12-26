@@ -93,7 +93,7 @@ test('the button waits for a file that is still being copied, also after a reloa
   await expect(page.locator('.facts')).toContainText('camera.mp4');
   await page.getByRole('button', { name: 'Make the video' }).click();
   await expect(page.getByText('starts by itself when the copy is here')).toBeVisible();
-  await page.getByRole('button', { name: 'Not yet' }).click();
+  await page.getByRole('button', { name: 'Don’t start yet' }).click();
   await expect(page.getByRole('button', { name: 'Make the video' })).toBeVisible();
 });
 

@@ -668,8 +668,8 @@ export class Client {
   uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, mark = ''): Promise<{ file: string; size: number }> {
     return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal, { mark: mark || undefined });
   }
-  /** Whether what is there under this name is this very file; undefined where the server cannot tell. */
-  async sentBefore(take: string, name: string, mark: string): Promise<boolean | undefined> { return (await this.get<{ same?: boolean }>(`api/takes/${enc(take)}/upload/${enc(name)}`, { mark })).same; }
+  /** The name under which this very file is in the project already; '' when it is not, or the server cannot tell. */
+  async sentBefore(take: string, name: string, mark: string): Promise<string> { return (await this.get<{ there?: string }>(`api/takes/${enc(take)}/upload/${enc(name)}`, { mark })).there ?? ''; }
   /** A whole file as the body, with its progress. */
   private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, query: Record<string, string | undefined> = {}): Promise<T> {
     return new Promise((resolve, reject) => {

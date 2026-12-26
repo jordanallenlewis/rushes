@@ -673,7 +673,7 @@ route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!takeOk(res, take)) return;
   const done = filesOf(take).some((file) => file.name === name);
   const mark = markOf(req);
-  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}~${mark}`) ?? 0, done, ...(mark ? { same: done && sentAs.get(`${take}/${name}`) === mark } : {}) }));
+  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}~${mark}`) ?? 0, done, ...(mark ? { there: filesOf(take).find((file) => sentAs.get(`${take}/${file.name}`) === mark)?.name ?? '' } : {}) }));
 });
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');

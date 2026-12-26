@@ -164,13 +164,15 @@ def test_two_files_of_one_name_are_never_joined(root):
     assert put(two, 600, 999, b).status_code == 416
     assert put(two, 0, 999, b).status_code == 201
     assert (root / "take1" / "C0001.mp4").read_bytes() == two
-    assert (at(b)["done"], at(b)["same"], at(a)["same"]) == (True, True, False)  # known again after a reload
+    assert (at(b)["done"], at(b)["there"], at(a)["there"]) == (True, "C0001.mp4", "")  # known again after a reload
+    assert c.put(f"/api/takes/take1/upload/C0001 2.mp4?mark={a}", content=one, headers=AUTH).status_code == 201
+    assert at(a)["there"] == "C0001 2.mp4"  # under whatever name it is
     (root / "take1" / "C0001.mp4").write_bytes(one)
-    assert at(b)["same"] is False  # replaced since
+    assert at(b)["there"] == ""  # replaced since
     assert c.get(f"{url}?mark=../x", headers=AUTH).status_code == 400
-    small = "/api/takes/take1/upload/small.mp4?mark=" + a
+    small = "/api/takes/take1/upload/small.mp4?mark=" + "c" * 16
     assert c.put(small, content=b"x", headers=AUTH).status_code == 201
-    assert c.get(small, headers=AUTH).json()["data"]["same"] is True
+    assert c.get(small, headers=AUTH).json()["data"]["there"] == "small.mp4"
 
 
 def test_an_old_part_with_a_mark_is_removed_too(root):

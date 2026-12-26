@@ -119,6 +119,7 @@ class Uploads {
   looks = $state<Record<string, FirstLook>>({});
   look(take: string, name: string): FirstLook | null { return this.looks[`${take}/${name}`] ?? null; }
   private files = new Map<number, { file: File; key: string; /** Known once it was read. */ mark: string; stop: AbortController }>();
+  private given = new Map<string, string[]>(); // cancelled: their parts hold up no Delete
   private last = 0;
   private going = false;
 
@@ -143,7 +144,7 @@ class Uploads {
       if (same?.state === 'elsewhere') continue;
       if (same) { if (!ALIVE.includes(same.state)) same.state = 'here'; continue; }
       const id = ++this.last;
-      const lost = this.of(take).find((u) => u.state === 'lost' && this.foreign.get(u.id) === key);
+      const lost = this.of(take).find((u) => u.state === 'lost' && u.name === file.name && u.size === file.size); // whether it is the very file, the server tells
       const as = lost?.as ?? this.arrived.get(take)?.get(key) ?? this.free(take, plainFileName(file.name));
       this.files.set(id, { file: named(file, as), key, mark: '', stop: new AbortController() });
       void firstLook(file).then((seen) => { if (seen) this.looks = { ...this.looks, [`${take}/${as}`]: seen }; });
@@ -170,7 +171,9 @@ class Uploads {
   }
   /** Stop sending it and forget it. What has arrived is kept by the server for a week, so choosing it again goes on from there. */
   cancel(id: number): void {
-    this.files.get(id)?.stop.abort();
+    const f = this.files.get(id); const u = this.find(id);
+    f?.stop.abort();
+    if (f?.mark && u && ALIVE.includes(u.state)) this.given.set(u.take, [...(this.given.get(u.take) ?? []), f.mark]);
     this.drop(id);
   }
   /** Finished rows go once the project's own list shows the file. */
@@ -180,19 +183,21 @@ class Uploads {
   }
   /** Delete a project that never got a recording, also while one is on its way from here: that is stopped first, and goes
    *  on when the project stays after all. */
-  async discard(take: string): Promise<void> {
+  async discard(take: string): Promise<File[]> {
     const mine = this.of(take).filter((u) => ALIVE.includes(u.state));
-    const marks = mine.map((u) => this.files.get(u.id)!.mark).filter(Boolean);
+    const files = mine.map((u) => named(this.files.get(u.id)!.file, u.name)); // for Undo
+    const marks = [...mine.map((u) => this.files.get(u.id)!.mark), ...(this.given.get(take) ?? [])].filter(Boolean);
     for (const u of mine) { this.files.get(u.id)!.stop.abort(); u.state = 'paused'; }
     try {
       for (let n = 0; ; n++) {
         try { await app.client.discard(take, marks); break; } catch (e) {
-          if (!mine.length || n === 4 || !(e instanceof ApiError) || e.status < 400) throw e;
+          if (!marks.length || n === 4 || !(e instanceof ApiError) || e.status < 400) throw e;
           await new Promise((go) => setTimeout(go, 300)); // the server is just learning that nothing more comes
         }
       }
     } catch (e) { for (const u of mine) this.again(u.id); throw e; }
-    this.forget(take);
+    this.forget(take); this.given.delete(take);
+    return files;
   }
   forget(take: string): void { this.arrived.delete(take); for (const u of this.of(take)) this.cancel(u.id); }
 
@@ -235,7 +240,8 @@ class Uploads {
         if (e instanceof ApiError && e.status === 409) {
           const there = await this.names(u.take);
           // this very recording is there: sent before, or copied into the folder. Else it gets a name of its own
-          if (await this.isThere(u, f, there.find((x) => x.name === u.as))) { u.state = u.sent ? 'done' : 'here'; u.sent = u.size; this.keep(); return; }
+          const known = await this.isThere(u, f, there);
+          if (known) { u.as = known; u.state = u.sent ? 'done' : 'here'; u.sent = u.size; this.keep(); return; }
           const as = this.free(u.take, plainFileName(u.name), there.map((x) => x.name));
           if (there.length && as !== u.as) { u.as = as; u.sent = 0; this.files.set(id, { ...f, file: named(f.file, as) }); this.keep(); continue; }
         }
@@ -247,11 +253,12 @@ class Uploads {
     }
   }
   private async names(take: string): Promise<{ name: string; size: number; mtime: number }[]> { try { return (await app.client.files(take)).files; } catch { return []; } }
-  private async isThere(u: Upload, f: { file: File; key: string; mark: string }, row: { size: number; mtime: number } | undefined): Promise<boolean> {
-    if (!row || row.size !== u.size) return false;
-    if (this.arrived.get(u.take)?.get(f.key) === u.as) return true;
-    if (await app.client.sentBefore(u.take, u.as, f.mark).catch(() => undefined)) return true;
-    return Math.abs(row.mtime * 1000 - f.file.lastModified) < 2000; // a copy keeps the day of its file
+  /** The name under which this very file is there. */
+  private async isThere(u: Upload, f: { file: File; key: string; mark: string }, there: { name: string; size: number; mtime: number }[]): Promise<string> {
+    const row = there.find((x) => x.name === u.as);
+    const before = this.arrived.get(u.take)?.get(f.key) ?? await app.client.sentBefore(u.take, u.as, f.mark).catch(() => '');
+    if (there.some((x) => x.name === before)) return before;
+    return row?.size === u.size && Math.abs(row.mtime * 1000 - f.file.lastModified) < 2000 ? row.name : ''; // a copy keeps the day of its file
   }
   private why(u: Upload, e: unknown): string {
     if (!(e instanceof ApiError)) return 'It could not be read. Is the file still where it was?';

@@ -75,10 +75,27 @@ def _text(value: str) -> str:
     return value
 
 
-def _readable(text: str) -> bool:
-    """Whether a file in a western code page was one: another alphabet read as that is nearly all accented letters."""
-    letters = [c for c in text if c.isalpha()]
-    return not any("\x80" <= c < "\xa0" for c in text) and sum(c > "\x7f" for c in letters) <= len(letters) * 0.3
+# Signs that stand beside a letter only when a file was read in the wrong code page: Polish, or an old Mac file.
+_NOT_WESTERN = re.compile(r"[^\W\d_][¹³¿¶±¼¾¥£§†‡ƒŸ]|[¹³¶±¼¾¥£†‡ƒ][^\W\d_]")
+_POLISH = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
+
+
+def _decoded(raw: bytes) -> str | None:
+    """The text of a subtitle file, whichever program wrote it; None when its letters cannot be told."""
+    for code in ("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig",):
+        with contextlib.suppress(UnicodeDecodeError):
+            return raw.decode(code)
+    for code in ("cp1252", "cp1250", "iso8859-2"):
+        with contextlib.suppress(UnicodeDecodeError):
+            text = raw.decode(code)
+            letters = [c for c in text if c.isalpha()]
+            other = [c for c in letters if c > "\x7f"]
+            # another alphabet read as a western one is nearly all accented letters
+            few = len(other) <= len(letters) * (0.3 if len(letters) >= 20 else 0.6)
+            clean = not any("\x80" <= c < "\xa0" for c in text) and not _NOT_WESTERN.search(text)
+            if few and clean and (code == "cp1252" or set(other) <= _POLISH):
+                return text
+    return None
 
 
 def transcript(raw: bytes, name: str, seconds: float | None = None) -> bytes:
@@ -86,14 +103,7 @@ def transcript(raw: bytes, name: str, seconds: float | None = None) -> bytes:
     none with a time in a recording of ``seconds``."""
     from ..stages.transcribe import read_sidecar  # noqa: PLC0415
 
-    codes = ("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252")
-    for code in codes:
-        with contextlib.suppress(UnicodeDecodeError):
-            said = raw.decode(code)
-            break
-    else:
-        said = None
-    if said is None or (code == "cp1252" and not _readable(said)):
+    if (said := _decoded(raw)) is None:
         raise _bad("The letters in this file cannot be read.", "Save it as UTF-8 and choose it again.")
     text = said.encode()
     with tempfile.TemporaryDirectory() as d:
@@ -339,15 +349,14 @@ def remember(take: Path, name: str, mark: str) -> None:
                 tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 
 
-def sent_as(take: Path, name: str) -> str:
-    """The mark of the file that was sent as ``name``; "" when that is not known, or the file was changed since."""
-    row = _sent(take).get(name)
-    try:
-        st = (take / name).stat()
-    except OSError:
-        return ""
-    known = isinstance(row, list) and len(row) == 3 and row[1:] == [st.st_size, st.st_mtime_ns]
-    return str(row[0]) if known else ""
+def sent_before(take: Path, mark: str) -> str:
+    """The name under which the file ``mark`` stands for was sent; "" when it was not, or was changed since."""
+    for name, row in _sent(take).items():
+        with contextlib.suppress(OSError):
+            st = (take / name).stat()
+            if row == [mark, st.st_size, st.st_mtime_ns]:
+                return name
+    return ""
 
 
 # -------------------------------------------------------------------------------------------------------------- remove

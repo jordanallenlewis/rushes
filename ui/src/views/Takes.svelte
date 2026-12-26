@@ -114,10 +114,10 @@
   }
   async function discard(t: Take, name: string) {
     try {
-      const { name: called, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
-      await uploads.discard(t.take);
+      const { name: called, named: by, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
+      const files = await uploads.discard(t.take);
       const back = async () => {
-        try { await app.client.newTake(t.take); await app.client.saveStart(t.take, { name: called, style, shape, length, about, likely }); } catch (e) { app.error(e, `Could not bring back ${name}`); }
+        try { const { take } = by === 'file' ? await app.client.newProject(`${called}.mp4`) : await app.client.newTake(t.take); await app.client.saveStart(take, { ...(by === 'person' ? { name: called } : {}), style, shape, length, about, likely }); if (files.length) uploads.add(take, files); } catch (e) { app.error(e, `Could not bring back ${name}`); }
         refresh(); void shell.refresh();
       };
       app.toast('ok', `Deleted ${name}`, undefined, { label: 'Undo', run: () => void back() });
@@ -145,7 +145,7 @@
     const { t, run } = r;
     const length = run?.length ?? takeSources(t).find((s) => s.duration)?.duration; // the video's own, once there is one
     const n = t.sources?.length ?? t.videos.length;
-    return [uploads.busy(t.take) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    return [uploads.busy(t.take) || (!n && uploads.of(t.take).some((u) => u.state === 'elsewhere')) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;

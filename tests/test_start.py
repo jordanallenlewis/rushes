@@ -397,6 +397,26 @@ def test_times_that_do_not_fit_are_refused(first, last):
             start.transcript(raw, "transcript.srt")
 
 
+@pytest.mark.parametrize(
+    "text, code",
+    [
+        ("Cześć, wszyscy są już na miejscu", "cp1250"),
+        ("Cześć, wszyscy są już na miejscu", "iso8859-2"),
+        ("Voilà ! Déjà ? Très tôt", "cp1252"),
+        ("Öl", "cp1252"),
+        ("¿Dónde está el niño?", "cp1252"),
+        ("Größe, Straße, schöne Grüße", "cp1252"),
+    ],
+)
+def test_old_western_files_keep_their_letters(text, code):
+    assert text in start.transcript(SRT.replace("Héllo there", text).encode(code), "transcript.srt").decode()
+
+
+def test_an_old_mac_file_is_refused_not_garbled():
+    with pytest.raises(RushesError, match="letters"):
+        start.transcript(SRT.replace("Héllo there", "schöne Grüße, für alle").encode("mac-roman"), "transcript.srt")
+
+
 def test_a_linked_transcript_is_refused(waiting, root, tmp_path):
     (tmp_path / "far.srt").write_text("mine")
     (root / "a" / "transcript.srt").symlink_to(tmp_path / "far.srt")

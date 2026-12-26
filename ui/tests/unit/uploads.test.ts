@@ -22,7 +22,7 @@ it('pauses while Rushes cannot be reached and goes on by itself', async () => {
 it('takes a recording that is there already for what it is', async () => {
   vi.spyOn(app.client, 'upload').mockRejectedValue(new ApiError(409, null));
   const files = vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: [{ name: 'cut.mp4', size: 4, mtime: 1, kind: 'video' }] });
-  const before = vi.spyOn(app.client, 'sentBefore').mockResolvedValue(true);
+  const before = vi.spyOn(app.client, 'sentBefore').mockResolvedValue('cut.mp4');
   uploads.add('a', [file()]);
   await settled();
   expect(uploads.of('a')[0].state).toBe('here');
@@ -32,7 +32,7 @@ it('takes a recording that is there already for what it is', async () => {
 it('takes a copy in the folder for what it is, and no other file of that name and size', async () => {
   const there = [{ name: 'copied.mp4', size: 4, mtime: 0.001, kind: 'video' as const }, { name: 'song.wav', size: 4, mtime: 900, kind: 'audio' as const }];
   vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: there });
-  vi.spyOn(app.client, 'sentBefore').mockResolvedValue(false);
+  vi.spyOn(app.client, 'sentBefore').mockResolvedValue('');
   vi.spyOn(app.client, 'upload').mockImplementation(async (_t, f) => { if (there.some((x) => x.name === f.name)) throw new ApiError(409, null); return { file: f.name, size: f.size }; });
   uploads.add('a', [file('copied.mp4'), file('song.wav')]);
   await settled();
@@ -41,10 +41,12 @@ it('takes a copy in the folder for what it is, and no other file of that name an
 
 it('knows a file by what is in it, not only by its name and size', async () => {
   const big = (n: number, at = 0) => { const b = new Uint8Array(900_000); b[at] = n; return new File([b], 'C0001.mp4', { lastModified: 1 }); };
-  const marks = await Promise.all([big(0), big(1), big(1, 899_999), new File([new Uint8Array(900_000)], 'x', { lastModified: 2 }), file()].map(markOf));
-  expect(new Set(marks).size).toBe(5);
+  const marks = await Promise.all([big(0), big(1), big(1, 899_999), file()].map(markOf));
+  expect(new Set(marks).size).toBe(4);
   expect(marks.every((m) => /^[0-9a-f]{16}$/.test(m))).toBe(true);
-  expect(await markOf(big(0))).toBe(marks[0]);
+  expect(await markOf(new File([big(0)], 'copy.mp4', { lastModified: 2 }))).toBe(marks[0]); // a phone hands over a fresh copy
+  const huge = (at: number) => { const b = new Uint8Array(40 << 20); b[at] = 1; return new File([b], 'x.mp4'); };
+  expect(await markOf(huge(0))).not.toBe(await markOf(huge((40 << 20) - 1)));
 });
 
 it('deletes a project while its recording is on its way, and goes on sending when it stays', async () => {
@@ -59,6 +61,26 @@ it('deletes a project while its recording is on its way, and goes on sending whe
   gone.mockResolvedValue({ removed: true });
   await uploads.discard('a');
   expect(uploads.of('a')).toEqual([]);
+});
+
+it('deletes a project right after its upload was cancelled', async () => {
+  const send = vi.spyOn(app.client, 'upload').mockImplementation((_t, _f, _p, signal) => new Promise((_, no) => signal!.addEventListener('abort', () => no(new ApiError(0, null)))));
+  const gone = vi.spyOn(app.client, 'discard').mockResolvedValue({ removed: true });
+  uploads.add('a', [file()]);
+  await vi.waitFor(() => expect(send).toHaveBeenCalled());
+  uploads.cancel(uploads.of('a')[0].id);
+  await uploads.discard('a');
+  expect(gone).toHaveBeenCalledWith('a', [await markOf(file())]);
+});
+
+it('knows the second of two files of one name again', async () => {
+  const there = [{ name: 'clip.mp4', size: 9, mtime: 1, kind: 'video' as const }, { name: 'clip 2.mp4', size: 4, mtime: 1, kind: 'video' as const }];
+  vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: there });
+  vi.spyOn(app.client, 'upload').mockRejectedValue(new ApiError(409, null));
+  vi.spyOn(app.client, 'sentBefore').mockResolvedValue('clip 2.mp4');
+  uploads.add('a', [file('clip.mp4')]);
+  await settled();
+  expect(uploads.of('a')).toMatchObject([{ as: 'clip 2.mp4', state: 'here' }]);
 });
 
 it('gives another recording of the same name one of its own, and loses neither', async () => {
