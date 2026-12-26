@@ -506,7 +506,7 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
-            raise RushesError("usage", str(e), fix="fix the profile answers and preview them again") from e
+            raise RushesError("usage", str(e), fix=e.fix) from e
         return _ok("profile save", {"path": str(path), "name": path.stem})
 
     @handle("serve open")

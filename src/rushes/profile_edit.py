@@ -119,16 +119,29 @@ def _name_re(name: str) -> re.Pattern:
     return re.compile(rf'^\s*(?:{q}|"{q}"|\'{q}\')\s*=')
 
 
+def _headers(lines: list[str]) -> dict[int, str]:
+    """Line -> the name of the table that starts there. A line of a list, or of a text, that only looks like one is none."""
+    text = "\n".join(lines)
+    bare = _WORDS.sub(lambda m: re.sub(r"[^\n]", "x", m[0]), text).split("\n")  # no bracket of a text or a comment counts
+    inside = {text.count("\n", 0, m.end()) for m in _WORDS.finditer(text) if "\n" in m[0]}  # a text ends there
+    out, depth = {}, 0
+    for i, line in enumerate(lines):
+        if not depth and i not in inside and bare[i].lstrip().startswith("[") and (m := _HEADER.match(line)):
+            out[i] = m.group(1).strip()
+        depth += bare[i].count("[") - bare[i].count("]")
+    return out
+
+
 def _set_in_table(lines: list[str], table: str | None, name: str, value: str) -> list[str]:
     """``lines`` with ``name = value`` in ``table`` (None: the top level, before the first header)."""
-    start, end = 0, len(lines)
+    start, heads = 0, _headers(lines)
     if table is not None:
-        hdr = next((i for i, ln in enumerate(lines) if (m := _HEADER.match(ln)) and m.group(1).strip() == table), None)
+        hdr = next((i for i, name_ in heads.items() if name_ == table), None)
         if hdr is None:
             tail = [""] if lines and lines[-1].strip() else []
             return [*lines, *tail, f"[{table}]", f"{name} = {value}"]
         start = hdr + 1
-    end = next((i for i in range(start, len(lines)) if _HEADER.match(lines[i])), len(lines))
+    end = next((i for i in heads if i >= start), len(lines))
     pat = _name_re(name)
     for i in range(start, end):
         if pat.match(lines[i]):
@@ -229,13 +242,13 @@ OFF = "style.off"  # a rule that is switched off: its key with its value, so it 
 def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
     """``lines`` without ``name`` in ``table``, also where it stands as a table of its own (``[transitions.cut]``). The
     comments on lines of their own stay."""
-    now, pat, out, skip = None, _name_re(name), [], 0
+    now, pat, out, skip, heads = None, _name_re(name), [], 0, _headers(lines)
     own = f"{table}.{name}" if table else name
     for i, line in enumerate(lines):
         if i < skip:
             continue
-        if m := _HEADER.match(line):
-            now = m.group(1).strip()
+        if i in heads:
+            now = heads[i]
         elif now == table and pat.match(line):
             skip = _until(lines, i)
             continue
@@ -246,7 +259,7 @@ def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
 
 
 def _own_table(lines: list[str], key: str) -> bool:
-    return any((m := _HEADER.match(x)) and m.group(1).strip() == key for x in lines)
+    return key in _headers(lines).values()
 
 
 def _put_line(lines: list[str], table: str | None, name: str, value: str) -> list[str]:
@@ -260,10 +273,10 @@ def _put_line(lines: list[str], table: str | None, name: str, value: str) -> lis
 def _said(lines: list[str], table: str | None, name: str) -> str:
     """The comment behind ``name`` in ``table``: it goes with a rule that is switched off, and comes back with it. Of a
     table of its own, the comments behind its header and its values; those on lines of their own stay where they are."""
-    now, pat, own, words = None, _name_re(name), f"{table}.{name}" if table else name, ""
+    now, pat, own, words, heads = None, _name_re(name), f"{table}.{name}" if table else name, "", _headers(lines)
     for i, line in enumerate(lines):
-        if m := _HEADER.match(line):
-            now = m.group(1).strip()
+        if i in heads:
+            now = heads[i]
         elif now == table and pat.match(line):
             return _comment(*lines[i : _until(lines, i)])
         if now == own and not line.lstrip().startswith("#"):

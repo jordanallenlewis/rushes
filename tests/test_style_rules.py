@@ -536,8 +536,9 @@ def test_a_file_that_cannot_be_read_is_not_saved_over(tmp_path, monkeypatch, bro
     given = {**defaults(), "name": "Mine", "base_profile": "talking-head"}
     path = save_profile(given, directory=tmp_path, keys={})
     path.write_bytes(broken)
-    with pytest.raises(ProfileBuilderError, match="cannot be read"):
+    with pytest.raises(ProfileBuilderError, match="cannot be read") as e:
         save_profile(given, directory=tmp_path, overwrite=True, keys={}, cleared=[])
+    assert "text editor" in e.value.fix  # the answers are not what is wrong
     assert path.read_bytes() == broken
 
 
@@ -553,6 +554,20 @@ def test_a_rule_before_a_list_of_tables_goes_off_on_and_back(mine, header) -> No
     mine.change(remove=["captions.bold"])
     doc = mine.doc()
     assert doc["captions"] == {"size": 0.074074, "lines": 2} and doc["cards"] == sources and doc["sound"] == {"music": "none"}
+
+
+def test_a_line_of_a_list_or_a_text_is_no_table(mine) -> None:
+    """The last row of a list of lists, on a line of its own, looks like the start of a table."""
+    rows = 'marks = [\n  [[1, 2]],  # ]\n  [\n    ["captions"],\n    ["sound"]\n  ],\n  [[3, 4]]\n]\n'
+    text = 'words = """\n[captions]\n[sound]"""  # [sound]\n'
+    for more in (rows, text, rows + text):
+        lines = ("[own]\n" + more + FILE).splitlines()
+        assert list(profile_edit._headers(lines).values()) == ["own", "captions", "sound", "style", "provenance"]
+        lines = profile_edit._set_in_table(lines, "own", "last", "1")
+        assert tomllib.loads("\n".join(lines))["own"]["last"] == 1
+    mine.path.write_text(FILE.replace('locks = ["sound.music"]', 'locks = [\n["sound.music"]\n]'))
+    lines = profile_edit._drop(mine.path.read_text().splitlines(), "captions", "size")
+    assert tomllib.loads("\n".join(lines)) == {**mine.doc(), "captions": {"bold": True}}
 
 
 def test_quotes_in_a_comment_lose_no_comment(mine) -> None:

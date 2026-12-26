@@ -26,6 +26,14 @@ from .cache import read_text_shared, rename_shared, replace_shared
 class ProfileBuilderError(profiles.ProfileError):
     """A plain-language error in first-run answers."""
 
+    fix = "fix the profile answers and preview them again"
+
+
+class ProfileFileError(ProfileBuilderError):
+    """The profile's own file is what stops a save, not an answer."""
+
+    fix = "open the profile file in a text editor, repair it, then save again"
+
 
 class ProfileExistsError(ProfileBuilderError):
     """Saving would replace an existing profile."""
@@ -519,7 +527,7 @@ def _carried(old: Path, new: str, own: set[str]) -> str:
     try:
         was = tomllib.loads(read_text_shared(old))
     except ValueError as e:  # not TOML, or not text: saving over it would lose what it holds
-        raise ProfileBuilderError(f"{old.name} cannot be read, so nothing was saved: repair it in a text editor") from e
+        raise ProfileFileError(f"{old.name} cannot be read, so nothing was saved: repair it in a text editor") from e
     whence, off = was.pop("provenance", {}), (was.get("style") or {}).pop("off", {})
     had, has = profiles.flatten(was), profiles.flatten(tomllib.loads(new))
     lines = new.splitlines()
@@ -551,9 +559,7 @@ def _carried(old: Path, new: str, own: set[str]) -> str:
     try:
         tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        raise ProfileBuilderError(
-            "This profile's file holds something the studio cannot carry over: change it in the file"
-        ) from e
+        raise ProfileFileError("This profile's file holds something the studio cannot carry over: change it in the file") from e
     return text
 
 

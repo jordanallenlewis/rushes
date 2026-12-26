@@ -315,6 +315,11 @@ def test_profile_draft_and_save_take_reviewed_keys(tmp_path, root, monkeypatch):
                 headers=AUTH,
             )
             assert refused.status_code == 400 and "not a key the studio may set" in refused.json()["error"]["message"]
+            assert "answers" in refused.json()["error"]["fix"]
+            Path(saved.json()["data"]["path"]).write_text("[broken", encoding="utf-8")
+            again = {"answers": answers, "overwrite": True, "cleared": []}
+            refused = await c.post("/api/profile/save", json=again, headers=AUTH)
+            assert refused.status_code == 400 and "text editor" in refused.json()["error"]["fix"]
 
     asyncio.run(scenario())
 
