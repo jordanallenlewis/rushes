@@ -3,21 +3,47 @@
 Invariants:
 - What was made again after the video, or failed since, is not in it. Test: tests/test_cut_first.py::test_a_video_older_than_its_steps_is_not_published
 - A video from before a change that waits for its person is not published. Test: tests/test_cut_first.py::test_a_video_from_before_the_question_is_not_published
+- A video made around a step of another edit is not published. Test: tests/test_cut_first.py::test_a_video_made_around_steps_that_do_not_fit_is_not_published
+- The check counts for the video it looked at, whenever that was put in place. Test: tests/test_cut_first.py::test_the_video_of_an_edit_that_came_back_stays_checked
+- A damaged record is a refusal in words. Test: tests/test_cut_first.py::test_a_damaged_record_is_said_in_words
 - Nothing else that waits, failed or was signed holds it back. Test: tests/test_cut_first.py::test_only_what_the_video_was_made_from_holds_it_back
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ..contract import RushesError
 from ..util import jload
 
 
+def _record(p: Path) -> dict[str, Any] | None:
+    """A record of the run; None when nobody can read it, or it has not the shape of one."""
+    try:
+        doc = jload(p)
+    except (OSError, ValueError, RecursionError):
+        return None
+    stages = doc.get("stages", {}) if isinstance(doc, dict) else None
+    row = lambda r: isinstance(r, dict) and isinstance(r.get("before") or {}, dict)  # noqa: E731
+    return doc if isinstance(stages, dict) and all(map(row, stages.values())) else None
+
+
+def _looked_at(qa: dict[str, Any], render: dict[str, Any]) -> bool:
+    """Whether the check looked at the video of this ``render``: at what a render of this key wrote (its ``inputs``). An
+    earlier video that is brought back is put in place later than its check was made, and is still the one it was. Where
+    the record does not say it, the times do."""
+    inputs = qa.get("inputs")
+    read = [str(fp).partition(":render:")[2] for fp in inputs.values()] if isinstance(inputs, dict) else []
+    if any(read):
+        return {k for k in read if k} == {str(render.get("key"))}
+    return str(qa.get("at", "")) >= str(render.get("at", ""))
+
+
 def check_publishable(outdir: Path) -> None:
-    """Raise ``gate_failed`` unless out/qa.json passed AND state.json shows render then qa both done, qa after render, and
-    every step the video was made from still has the result it had then (``made_with`` of the render; a video of a version
-    that did not note it has none). A step that waits for its person (a sign-off or the storyboard) counts by what it had
+    """Raise ``gate_failed`` unless out/qa.json passed AND state.json shows render and qa both done, qa of this very
+    render (``_looked_at``), and every step the video was made from still has the result it had then (``made_with`` of the
+    render, None for a step that did not fit the edit then; a video of a version that did not note it has none). A step that waits for its person (a sign-off or the storyboard) counts by what it had
     made, as long as that still stands (``pipeline.standing_record``); steps after the video do not count at all.
 
     A missing qa.json is ``usage`` (the run never got that far). Render deletes qa.json when it starts and writes a
@@ -31,9 +57,17 @@ def check_publishable(outdir: Path) -> None:
         )
     from ..pipeline import changed_since, finished_record, standing_record  # noqa: PLC0415
 
-    qa = jload(qa_p)
-    st_p = Path(outdir) / "state.json"
-    state = jload(st_p) if st_p.exists() else {}
+    qa, st_p = _record(qa_p), Path(outdir) / "state.json"
+    state = _record(st_p) if st_p.exists() else {}
+    if qa is None or state is None:
+        name = "out/qa.json" if qa is None else "state.json"
+        raise RushesError(
+            "gate_failed",
+            f"publish refused: {name} is damaged, so nobody can say that this video was checked",
+            stage="qa",
+            file=name,
+            fix="run `rushes run` until render and qa pass (it makes the record anew), then publish",
+        )
     stages = state.get("stages", {})
     r, q = standing_record(stages.get("render")), finished_record(stages.get("qa")) or stages.get("qa", {})
     noted = isinstance(r.get("made_with", {}), dict)
@@ -52,10 +86,10 @@ def check_publishable(outdir: Path) -> None:
     elif not noted:
         why = "the record of what the master was made from is damaged"
     elif changed:
-        why = f"{', '.join(changed)} changed or failed after the master was rendered"
+        why = f"{', '.join(changed)} changed or failed after the master was rendered, or did not fit the edit when it was"
     elif state.get("unsure"):
         why = "the edit changed after the master was rendered, and not every step before it was looked at again"
-    elif str(q.get("at", "")) < str(r.get("at", "")):
+    elif not _looked_at(q, r):
         why = "qa ran before the latest render: the master on disk was never gated"
     if why:
         raise RushesError(

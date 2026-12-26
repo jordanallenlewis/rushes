@@ -1,0 +1,1 @@
+`rushes publish` refuses a video that has a new cut with the sound, picture or captions of the cut before. A run of single steps (`--to scan`, then `--from render`) could make one. A whole run makes the right video.

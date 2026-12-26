@@ -1394,7 +1394,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
         if st.name == "render":
-            info["made_with"] = _before_render(ctx)
+            info["made_with"] = _before_render(ctx) | dict.fromkeys(_unfit(ctx))
         info["made_of"] = _open_edit().made_of(st, tool_fingerprint(st.tool), _key_settings(ctx, st, st.reads))
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         if st.name == "render":
@@ -1590,6 +1590,39 @@ def _before_render(ctx: Ctx) -> dict[str, str | None]:
     found = _with_what_they_use(ctx, {"render"}) - {"render"}
     records = load_state(ctx)["stages"]
     return {n: result_key(standing_record(records.get(n))) for n in sorted(found)}
+
+
+def _unfit(ctx: Ctx) -> set[str]:
+    """The steps the video is made from that do not fit the edit as it is now, and those made from them: a run of a part
+    (``--from render`` after a new cut) left them as they were, so the video has what they made of another edit. What this
+    run made or found in place fits. A result of another Rushes or another version of its program is judged by the files
+    it read and the edits alone: that the new one would make it anew says nothing about this edit."""
+    stages, skip = load_stages(), ctx.p("stages.skip") or []
+    records, judged = load_state(ctx)["stages"], ctx._shared.get("judged", set())
+    graph, names = stage_graph(ctx.profile, stages), _with_what_they_use(ctx, {"render"}) - {"render"}
+
+    def fits(n: str) -> bool:
+        st, record = stages[n], finished_record(records.get(n))
+        if n in judged or not record:  # one without a result has no key to name (``_before_render``)
+            return (records.get(n) or {}).get("status") != "skipped" or n in skip
+        if n in skip or still_asks(ctx, st, record) or reads_others(ctx, st, record):
+            return False
+        made = _open_edit().made_from(record)
+        here = _open_edit().made_of(st, tool_fingerprint(st.tool), {})
+        same = made is not None and all(made.get(k) == here[k] for k in ("version", "code", "tool"))
+        return not same or _stands(ctx, st, record)
+
+    def known(n: str) -> bool:
+        try:
+            return fits(n)
+        except (OSError, RushesError):  # a file nobody can read: the video is made, and that it fits is not known
+            return False
+
+    bad = {n for n in names & stages.keys() if not known(n)}
+    for n in STAGE_NAMES:  # in this order every step comes after what it uses
+        if n in names and n not in judged and graph.get(n, set()) & bad:
+            bad.add(n)
+    return bad
 
 
 def result_key(record: dict | None) -> str | None:

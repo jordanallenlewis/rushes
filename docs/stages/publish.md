@@ -47,6 +47,9 @@ Alternatives:
 
 - Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
+- Which video it takes: only one that was checked after it was made, and that is the video of the edit as it stands. It refuses one that was made around a step
+  of another edit, for example with `--from render` after only the cut was made anew: run without `--from`, then publish. A
+  damaged `state.json` or `out/qa.json` is a refusal as well; the next run makes the record anew.
 - Exit codes: 0 on success, 1 (`gate_failed`) when `out/qa.json` says the master failed its gates, 2 when there is no finished run or no shorts, 4 (`publish_refused`) when the upload is refused, when it is not known whether the video has generated media, or when the privacy read-back differs.
 
 ## Setup

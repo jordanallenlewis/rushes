@@ -1,0 +1,1 @@
+A finished video that you come back to by undoing a change can be published again. `rushes publish` refused it with "qa ran before the latest render", although it was the very video that had been checked.

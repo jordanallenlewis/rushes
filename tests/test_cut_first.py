@@ -798,6 +798,131 @@ def test_a_failure_that_waited_is_one_again_when_its_group_is_asked_for(desk):
     assert records(desk)["matte"]["status"] == "failed"
 
 
+# ------------------------------------------------------------------------------- the check belongs to a video, not to a time
+def a_second_apart(monkeypatch) -> None:
+    """Every record gets a time of its own, as with steps that take a while."""
+    import itertools
+
+    seconds = itertools.count()
+    monkeypatch.setattr(pipeline, "now", lambda: "2026-01-01T{:02}:{:02}:{:02}Z".format(*_clock(next(seconds))))
+
+
+def _clock(n: int) -> tuple[int, int, int]:
+    return n // 3600, n // 60 % 60, n % 60
+
+
+@pytest.mark.parametrize("asks", [True, False], ids=["sign-off", "sign-off off again"])
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+def test_the_video_of_an_edit_that_came_back_stays_checked(desk, monkeypatch, schedule, asks):
+    """A is finished, then B, and A is there again. C waits for its question and is taken back: the video of A and its check
+    are the ones from before, though the video was put in place last."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    a_second_apart(monkeypatch)
+    desk.values["hardware.schedule"] = schedule
+    with_extras(desk)
+    for ms in (6, 5):  # B, and back to A
+        desk.values["cut.fade_ms"] = ms
+        assert run(desk.ctx()) and publishable(desk)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.values |= {"cut.fade_ms": 5, "review.signoff": asks}
+    desk.ran.clear()
+    run(desk.ctx())
+    assert "render" not in desk.ran and "qa" not in desk.ran
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_check_of_another_video_counts_for_none(desk, monkeypatch):
+    """The video of A is put back alone: the check that is there is the one of B, however late it was made."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    a_second_apart(monkeypatch)
+    finished(desk)
+    desk.values["cut.fade_ms"] = 6
+    assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+    desk.values["cut.fade_ms"] = 5
+    assert run(desk.ctx(), stop="render")
+    assert "qa" in refused(desk)
+    rewrite(desk, lambda stages: stages["qa"].update(at="2027-01-01T00:00:00Z"))
+    assert "qa" in refused(desk)
+    assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+@pytest.mark.parametrize("then", [{"start": "render"}, {"only": ["render", "qa"]}])
+@pytest.mark.parametrize("what", ["the cut", "a setting", "the edits"])
+def test_a_video_made_around_steps_that_do_not_fit_is_not_published(desk, what, then, schedule):
+    """Only the cut was made again, then the video: it has the new cut, and the sound and the captions of the old one."""
+    desk.values["hardware.schedule"] = schedule
+    desk.stages["render"].reads.append("render.crf")
+    desk.own |= {"captions.max_chars", "render.crf"}
+    desk.values["render.crf"] = 18
+    finished(desk)
+    desk.values["render.crf"] = 20  # so the video is made anew
+    if what == "the cut":
+        desk.values["cut.fade_ms"] = 9
+        assert run(desk.ctx(), stop="cut")
+    elif what == "a setting":
+        desk.values["captions.max_chars"] = 21
+    else:
+        (desk.take / "edits.json").write_text('{"captions": [{"t": 0, "text": "x"}]}')
+    desk.ran.clear()
+    assert run(desk.ctx(), **then) and desk.ran == ["render", "qa"]
+    assert "captions" in refused(desk)
+    assert run(desk.ctx(), **then)  # the same command again changes nothing about it
+    assert "captions" in refused(desk)
+    desk.ran.clear()
+    assert run(desk.ctx()) and {"captions", "render", "qa"} <= set(desk.ran)
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_an_update_alone_makes_no_step_unfit(desk):
+    """The style of the render is changed after an update of a finished edit: the steps before it are of the Rushes before,
+    and they are the ones of this edit. The person does not wait for them again to publish."""
+    desk.stages["render"].reads.append("render.crf")
+    desk.own.add("render.crf")
+    desk.values["render.crf"] = 18
+    finished(desk)
+    desk.update()
+    desk.values["render.crf"] = 20
+    desk.ran.clear()
+    assert run(desk.ctx(), start="render") and desk.ran == ["render", "qa"]
+    check_publishable(desk.take / "_rushes/t")
+
+
+BROKEN = {
+    "cut off": '{"stages": {"render": {"status": "do',
+    "empty": "",
+    "no object": "[]",
+    "nested too deep": "[" * 100_000,
+    "no text": b"\xff\xfe\x00{",
+    "steps that are no table": '{"stages": [1, 2]}',
+    "a step that is no table": '{"stages": {"render": "done", "qa": 5}}',
+    "a step before the question that is no table": '{"stages": {"render": {"status": "held", "before": "done"}}}',
+    "the reads that are no table": '{"stages": {"render": {"status": "done", "key": "k", "at": "1"}, "qa": {"status": "done", "at": "2", "inputs": [1]}}}',
+}
+
+
+@pytest.mark.parametrize("file", ["state.json", "out/qa.json"])
+@pytest.mark.parametrize("how", BROKEN)
+def test_a_damaged_record_is_said_in_words(desk, capsys, how, file):
+    """Nobody can say that the video was checked, so it is refused, by the command as well, and never with a raw error."""
+    finished(desk)
+    where, text = desk.take / "_rushes/t", BROKEN[how]
+    (where / file).write_bytes(text if isinstance(text, bytes) else text.encode())
+    if how != "the reads that are no table" or file != "state.json":  # there the time still tells
+        refused(desk)
+    else:
+        check_publishable(where)
+    (where / "out/meta.json").write_text("{}")
+    capsys.readouterr()
+    assert main(["publish", str(desk.take), "--profile", "talking-head", "--out", str(where), "--json"]) != 0
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"]["kind"] != "internal" and "Traceback" not in json.dumps(env)
+
+
 # --------------------------------------------------------------------------------------------------- the real pipeline
 @pytest.mark.e2e
 def test_the_studio_plays_the_cut_when_it_asks_for_it(sample_run, tmp_path, capsys, monkeypatch):
