@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -72,6 +73,66 @@ def test_a_project_deleted_while_the_clock_stood_in_the_past_keeps_its_week(tmp_
     assert projects.purge(take)["removed"] == [] and len(projects.trash_list(take)) == 1
     clock.shift = 8 * DAY
     assert len(projects.purge(take)["removed"]) == 1
+
+
+def test_a_project_worked_on_with_a_clock_years_ahead_goes_after_its_week(tmp_path, clock):
+    """Its files are dated 2030: the week of the delete does not begin then."""
+    take = _project(tmp_path)
+    ahead = time.time() + 4 * 365 * DAY
+    os.utime(take / "_rushes" / "talking-head" / "state.json", (ahead, ahead))
+    gone = projects.delete(take, ["talking-head"])["projects"][0]
+    assert gone["expires"] == pytest.approx(time.time() + 7 * DAY, abs=60)
+    assert projects.trash_list(take)[0]["expires"] == pytest.approx(time.time() + 7 * DAY, abs=60)
+    clock.shift = 6 * DAY
+    assert projects.purge(take)["removed"] == []
+    clock.shift = 8 * DAY
+    assert len(projects.purge(take)["removed"]) == 1
+
+
+def test_a_project_deleted_with_a_clock_years_ahead_goes_a_week_after_that_is_noticed(tmp_path, clock):
+    take = _project(tmp_path)
+    clock.shift = 4 * 365 * DAY
+    projects.delete(take, ["talking-head"])
+    for day in range(1, 8):  # the studio looks every day
+        clock.shift = day * DAY
+        assert projects.purge(take)["removed"] == []
+    clock.shift = 8.5 * DAY
+    assert len(projects.purge(take)["removed"]) == 1
+
+
+def test_a_look_with_a_clock_in_the_past_shortens_no_week(tmp_path, clock):
+    take = _project(tmp_path)
+    projects.delete(take, ["talking-head"])
+    clock.shift = 1000.0 - time.time()
+    assert projects.purge(take)["removed"] == []
+    clock.shift = 1 * DAY
+    assert projects.purge(take)["removed"] == []
+    clock.shift = 8 * DAY
+    assert len(projects.purge(take)["removed"]) == 1
+
+
+def test_a_style_can_be_saved_any_number_of_times_after_a_clock_ran_ahead(tmp_path, monkeypatch):
+    file = tmp_path / "mine.toml"
+    file.write_text("# 0\n")
+    real = time.gmtime
+    monkeypatch.setattr(time, "gmtime", lambda s=None: real((time.time() if s is None else s) + 4 * 365 * DAY))
+    first = profile_history.snapshot(file, "test")
+    monkeypatch.setattr(time, "gmtime", real)
+    first.rename(first.with_name(f"{first.stem}-999.toml"))  # as if it had been saved so often since
+    file.write_text("# 1\n")
+    assert profile_history.snapshot(file, "test").read_text() == "# 1\n"
+    assert [profile_history.version_file(file, n).read_text() for n in (1, 2)] == ["# 0\n", "# 1\n"]
+
+
+def test_half_written_files_of_a_clock_that_ran_ahead_go_too(tmp_path):
+    from rushes.pipeline import clear_unfinished
+
+    now = time.time()
+    for name, at in ((".old.x.tmp", now - DAY), (".ahead.x.tmp", now + 900 * DAY), (".new.x.tmp", now)):
+        (tmp_path / name).write_text("x")
+        os.utime(tmp_path / name, (at, at))
+    clear_unfinished(tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == [".new.x.tmp"]
 
 
 def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch, tmp_path):
@@ -145,6 +206,45 @@ def test_a_computer_that_sets_its_clock_at_every_start_gets_the_space_back(tmp_p
             looks.append(watch.right())
         emptied.append(any(looks))
     assert all(a or b for a, b in zip(emptied[1:], emptied[2:]))
+
+
+def test_one_start_with_a_clock_years_ahead_does_not_keep_the_trash_for_ever(tmp_path, monkeypatch):
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
+    from rushes.serve.app import ClockWatch
+
+    at = {"wall": 1.7e9, "steady": 0.0}
+    monkeypatch.setattr(copies, "wall", lambda: at["wall"])
+    monkeypatch.setattr(copies, "steady", lambda: at["steady"])
+
+    def session(day: float, wrong: float = 0.0) -> bool:
+        """Eight hours of work, a look every hour."""
+        at.update(steady=0.0)
+        looks = []
+        for hour in range(8):
+            at.update(wall=1.7e9 + (day * 24 + hour) * 3600 + wrong, steady=hour * 3600.0)
+            if not hour:
+                watch = ClockWatch(tmp_path)
+            looks.append(watch.right())
+        return any(looks)
+
+    assert session(0)
+    assert not session(1, wrong=4 * 365 * DAY)
+    emptied = [session(day) for day in range(2, 122)]
+    assert any(emptied[:4]) and all(emptied[4:])
+    assert not session(200, wrong=4 * 365 * DAY)  # and the next wrong start is noticed like the first
+
+
+def test_the_clock_watch_reads_a_note_of_any_shape(tmp_path, monkeypatch):
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
+    from rushes.serve.app import ClockWatch
+
+    ClockWatch(tmp_path).right()
+    note = next(tmp_path.rglob("studio-clock/*.json"))
+    for text in ("", "[]", "7", "[1, null]", "[1, 2]", '[1, ["x"]]', "{}"):
+        note.write_text(text)
+        assert ClockWatch(tmp_path).right()
 
 
 def test_a_day_that_has_begun_does_not_cover_a_clock_a_year_ahead(tmp_path, monkeypatch):

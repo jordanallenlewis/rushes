@@ -214,11 +214,12 @@ def _move(src: Path, dst: Path, again: Callable[[], None] | None = None) -> None
         raise RushesError("locked", e.said, fix=e.fix) from e
 
 
-def _not_before(folders: list[Path]) -> float:
-    """Now, but never earlier than the last work in ``folders``: a clock that stands in the past (an empty battery) would
-    date a delete years back, and the trash would be emptied the moment the clock is right again."""
+def _not_before(folders: list[Path], now: float) -> float:
+    """``now``, but never earlier than the last work in ``folders``: a clock that stands in the past (an empty battery)
+    would date a delete years back, and the trash would be emptied the moment the clock is right again. The work can also
+    carry a date from a clock that ran ahead: `_began` sees to that."""
     worked = [f.stat().st_mtime for od in folders for f in (od / "state.json", od) if f.exists()]
-    return max([time.time(), *worked])
+    return max([now, *worked])
 
 
 def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run: bool = False, now: float | None = None) -> dict:
@@ -230,7 +231,8 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
     if not profiles:
         raise RushesError("usage", "no project named", fix="pass -p <profile> (repeatable) or --all")
     folders = [run_folder(take, p) for p in dict.fromkeys(profiles)]
-    t = _not_before(folders) if now is None else now
+    clock = time.time() if now is None else now
+    t = _not_before(folders, clock) if now is None else now
     trash = take / "_rushes" / TRASH_DIR
     moved: list[tuple[Path, Path, dict]] = []
     with _held(take, folders):
@@ -259,6 +261,7 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
                         with contextlib.suppress(FileNotFoundError):  # the record's name is ours: never followed
                             (trash / tid / TRASH_FILE).unlink()
                         record = {k: row[k] for k in ("profile", "name", "bytes")} | {"trashed_at": round(t, 3)}
+                        record["clock"] = round(clock, 3)
                         jsave(trash / tid / TRASH_FILE, record)
             except BaseException:
                 _put_back(moved)
@@ -272,7 +275,7 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
                 _remove_tree(dst)
                 out.append({**row, "expires": None})
             else:
-                out.append({**row, "expires": round(t + TRASH_DAYS * 86400, 3)})
+                out.append({**row, "expires": round(min(t, clock) + TRASH_DAYS * 86400, 3)})
         if permanent and trash.is_dir() and not trash.is_symlink() and not any(trash.iterdir()):
             trash.rmdir()
     return {
@@ -321,6 +324,16 @@ def _remove_tree(p: Path) -> None:
         shutil.rmtree(p)
 
 
+def _began(at: float, clock: object, now: float) -> float:
+    """When the undo week of a trashed project began, for a clock that says ``now``. ``at``: the delete, no earlier than the
+    last work on the project. When that lies in the future, either the work or the clock of today is wrong: then what the
+    clock said at the delete counts (``clock``), and when that lies ahead too, the week begins now."""
+    if at <= now:
+        return at
+    said = isinstance(clock, (int, float)) and not isinstance(clock, bool)
+    return min(float(clock), now) if said else now
+
+
 def trash_list(take: Path, now: float | None = None) -> list[dict]:
     trash = Path(take) / "_rushes" / TRASH_DIR
     if trash.is_symlink() or not trash.is_dir():
@@ -336,6 +349,8 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
             # no record (a delete from before records, or one lost by hand): never older than the delete itself, which
             # the id carries; the folder's own time is the time of its last change before the delete
             at = max(_trashed_at(d.name) or 0.0, d.stat().st_mtime)
+        clock = m.get("clock")
+        at = _began(at, clock, t)
         profile = m.get("profile") if isinstance(m.get("profile"), str) else d.name.split("~", 1)[0]
         expires = at + TRASH_DAYS * 86400
         out.append(
@@ -377,9 +392,15 @@ def restore(take: Path, trash_id: str) -> dict:
 
 def purge(take: Path, *, days: float = TRASH_DAYS, now: float | None = None) -> dict:
     """Delete the trash entries of ``take`` older than ``days`` (0: all of them)."""
+    from .util import jsave  # noqa: PLC0415
+
     t = time.time() if now is None else now
     gone = []
     for e in trash_list(take, now=t):
+        if e["trashed_at"] == round(t, 3) and days > 0:  # every date of it lies ahead: its week begins now, and it stays so
+            record = Path(take) / "_rushes" / TRASH_DIR / e["trash_id"] / TRASH_FILE
+            with contextlib.suppress(OSError):
+                jsave(record, {**_read_json(record), "clock": round(t, 3)})
         if e["trashed_at"] + days * 86400 <= t:
             _remove_tree(Path(take) / "_rushes" / TRASH_DIR / e["trash_id"])
             gone.append(e)

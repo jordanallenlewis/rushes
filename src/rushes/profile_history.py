@@ -60,7 +60,8 @@ def snapshot(profile_file: Path, reason: str) -> Path | None:
     # never before the newest one: a clock that was set back would put this version in front of older ones, and
     # "name@3" would then mean another version than it did
     stamp = max([time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), *(v["at"] for v in versions(src))])
-    for k in range(1, 1000):  # two writes in one second keep both
+    used = max((int(m["k"] or 1) for v in versions(src) if (m := _SNAP.match(v["file"])) and v["at"] == stamp), default=0)
+    for k in range(used + 1, used + 1000):  # two writes in one second keep both, and all behind a clock that ran ahead
         name = f"{stamp}.toml" if k == 1 else f"{stamp}-{k}.toml"
         try:
             with open(d / name, "xb") as f:

@@ -1445,13 +1445,13 @@ def clear_unfinished(outdir: Path) -> None:
     """Remove the half-written files (``.name.xyz.tmp``) of a run that was killed or lost its power in the middle of a
     write; one of them can be as large as a film. Only those nobody has written to for an hour: the studio writes here
     as well, without the run lock."""
-    before = time.time() - UNFINISHED_S
+    now = time.time()
     for folder, _dirs, names in os.walk(outdir):
         for name in names:
             if name.startswith(".") and name.endswith(".tmp"):
                 p = Path(folder) / name
                 with contextlib.suppress(OSError):
-                    if p.lstat().st_mtime < before:
+                    if abs(now - p.lstat().st_mtime) > UNFINISHED_S:  # also one from a clock that ran ahead
                         p.unlink()
 
 

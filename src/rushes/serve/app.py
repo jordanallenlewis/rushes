@@ -1701,12 +1701,8 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError(
                 "usage", f"{name!r} is not a video or audio file Rushes reads", fix=f"save it as one of these: {kinds}"
             )
-        if not guard.media_name_ok(name):
-            raise RushesError(
-                "usage",
-                f"Rushes cannot use the file name {name!r}",
-                fix='rename the file: a shorter name, without / \\ : * ? " < > | and without a dot, dash or underscore in front',
-            )
+        if fix := guard.media_name_problem(name):
+            raise RushesError("usage", f"Rushes cannot use the file name {name!r}", fix=fix)
 
     @handle("serve upload")
     async def upload_status_ep(request: Request) -> Response:
@@ -2861,6 +2857,7 @@ class ClockWatch:
     HOLD_S = 86400.0
     GAP_S = 5 * 86400.0
     KEPT_S = 60 * 86400.0  # a day that began longer ago says nothing about the clock of today
+    CLOCKS = 4  # so many different clocks are remembered
 
     def __init__(self, root: Path) -> None:
         from .. import copies  # noqa: PLC0415
@@ -2868,26 +2865,27 @@ class ClockWatch:
         self._wall, self._steady, self._jump = lambda: copies.wall(), lambda: copies.steady(), copies.JUMP_S
         now = self._wall()
         self._ahead, self._hold = now - self._steady(), 0.0
-        self._since: float | None = None  # what the clock said when the trash began to wait
         name = hashlib.sha256(os.fsencode(os.path.realpath(root))).hexdigest()[:16]
         self._seen = copies.user_cache_dir() / "studio-clock" / f"{name}.json"
+        # what the clock said when the trash began to wait: more than one time where it has jumped since, for nobody knows
+        # yet which of them was the right one
+        self._since: list[float] = []
         try:
             last, since = json.loads(self._seen.read_text(encoding="utf-8"))
-            last, since = float(last), None if since is None else float(since)
+            last, self._since = float(last), [float(t) for t in since]
         except (OSError, ValueError, TypeError):
-            last, since = now, None  # the first look at this folder: nothing to compare with
-        self._since = since
-        if since is not None or not last - self._jump <= now <= last + self.GAP_S:
+            last = now  # the first look at this folder: nothing to compare with
+        if self._since or not last - self._jump <= now <= last + self.GAP_S:
             self._wait()
 
     def _wait(self) -> None:
-        """Wait for the rest of the day that has begun, or for a new one when the clock says nothing about that."""
-        now, since = self._wall(), self._since
-        if since is None or not since <= now <= since + self.KEPT_S:
-            if since is None or now > since:
-                self._since = now
-            since = now  # the clock went back: the day that had begun is kept for when it is right again
-        self._hold = self._steady() + max(0.0, since + self.HOLD_S - now)
+        """Wait for the rest of a day that has begun, or for a new one when the clock says nothing about that. A day that
+        began in what is the future now is kept for when that clock comes back, and stands in the way of none."""
+        now = self._wall()
+        begun = [t for t in self._since if t <= now <= t + self.KEPT_S]
+        if not begun:
+            self._since = [*(t for t in self._since if t > now), now][-self.CLOCKS :]
+        self._hold = self._steady() + max(0.0, min(begun, default=now) + self.HOLD_S - now)
 
     def right(self) -> bool:
         steady = self._steady()
@@ -2896,7 +2894,7 @@ class ClockWatch:
             self._wait()
         self._ahead = ahead
         if ok := steady >= self._hold:
-            self._since = None
+            self._since = []
         with contextlib.suppress(OSError):
             self._seen.parent.mkdir(parents=True, exist_ok=True)
             self._seen.write_text(json.dumps([round(self._wall()), self._since]), encoding="utf-8")
