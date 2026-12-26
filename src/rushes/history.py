@@ -25,6 +25,7 @@ from typing import Any
 
 from .cache import read_text_shared
 from .folders import move_folder, remove_folder
+from .util import jsave
 
 FILE = "history.json"
 
@@ -228,11 +229,75 @@ def _same(a: list[dict], b: list[dict]) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ versions (#43)
-VERSIONS = "versions"  # <run>/versions/<n>/: out/ (its files, not its folders) and the take's edits.json then
+VERSIONS = "versions"  # <run>/versions/<n>/: out/ (its files, not its folders), the take's edits.json then and `STEPS`
+STEPS = "steps.json"  # how the steps that make out/ had ended
 
 
 def _out_files(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink()) if folder.is_dir() else []
+
+
+def _state(run: Path) -> dict:
+    """``state.json`` of the run; {} where there is none, or one of an older Rushes, whose steps are all made again."""
+    from .pipeline import STATE_SCHEMA  # noqa: PLC0415
+
+    doc = _jload(Path(run) / "state.json")
+    fits = isinstance(doc, dict) and doc.get("schema") == STATE_SCHEMA and isinstance(doc.get("stages"), dict)
+    return doc if fits else {}
+
+
+def _finishing(state: dict) -> dict[str, dict]:
+    """The records of the steps whose result lies in ``out/`` alone: render, qa, package, thumbnails and shorts."""
+    from .pipeline import load_stages  # noqa: PLC0415
+
+    mine = [n for n, st in load_stages().items() if st.outputs and all(o.startswith("out/") for o in st.outputs)]
+    return {n: state["stages"][n] for n in mine if n in state.get("stages", {})}
+
+
+def _leave(run: Path, back: dict[str, Path]) -> dict[str, dict]:
+    """The files ``back`` (by name) are about to take the place of those in ``out/``: from now on no step whose files change
+    counts as finished, or as what its key says. The records until now."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+    from .pipeline import _file_id  # noqa: PLC0415
+
+    if not (state := _state(run)):
+        return {}
+    ends, files = _finishing(state), state.get("files") or {}
+    for name, record in state["stages"].items():
+        mine = {
+            rel[4:]: f["id"] for rel, f in files.items() if f["stage"] == name and rel.startswith("out/") and rel.count("/") == 1
+        }
+        stays = all(f in back and _file_id(back[f]) == known == _file_id(run / "out" / f) for f, known in mine.items())
+        if name in ends and not (mine and stays and record.get("status") == "done"):
+            state["stages"][name] = {"status": "running", "at": record.get("at"), "key": None}
+        elif not stays:
+            state["stages"][name] = {**record, "key": None}
+    write_artifact(run / "state.json", "state", state)
+    return ends
+
+
+def _arrive(run: Path, version: Path, before: dict[str, dict], at: str) -> None:
+    """The outputs of ``version`` are in ``out/``: its steps ended as they did then, and stand for no key, so the next run
+    makes them again (or finds them by their key). ``before``: `_leave`, for a version that did not note how they ended."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+
+    if not (state := _state(run)):
+        return
+    then = _jload(version / STEPS)
+    for name in then if isinstance(then, dict) else before:
+        if name in before and state["stages"][name].get("status") != "running":
+            continue  # its files are the same in both
+        if not isinstance(then, dict):
+            state["stages"][name] = {**before[name], "key": None}
+        elif then[name] in ("done", "skipped"):
+            state["stages"][name] = {"status": then[name], "at": at, "key": None, "note": "went back to an earlier version"}
+        else:
+            why = {"error": "this version was kept before the step was finished", "kind": "interrupted"}
+            state["stages"][name] = {"status": "failed", "at": at, "key": None, **why}
+    for name in before:
+        if isinstance(then, dict) and name not in then and state["stages"][name].get("status") == "running":
+            del state["stages"][name]  # that version had no such step
+    write_artifact(run / "state.json", "state", state)
 
 
 def keep(run: Path, take: Path, n: int) -> str:
@@ -250,6 +315,8 @@ def keep(run: Path, take: Path, n: int) -> str:
     edits = Path(take) / "edits.json"
     if edits.is_file():
         shutil.copy2(edits, tmp / "edits.json")
+    if steps := _finishing(_state(run)):
+        jsave(tmp / STEPS, {name: record.get("status") for name, record in steps.items()})
     move_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
@@ -348,9 +415,11 @@ def revert(run: Path, take: Path, n: int) -> dict:
             shutil.copy2(ep, before)
         out = run / "out"
         out.mkdir(exist_ok=True)
-        # all copies first, then the videos, then what says what they show: a stop never leaves one beside the lists of another version
-        lists = (".json", ".txt")
-        back = {out / f".{f.name}.revert": f for f in sorted(_out_files(src / "out"), key=lambda f: f.suffix in lists)}
+        # all copies first, then the videos, then what says what they show: a stop never leaves one beside the lists of another
+        # version. A list goes before the texts of what it names, and comes after them.
+        lists = {".json": 0, ".txt": 2}
+        order = {".txt": 1, ".json": 2}
+        back = {out / f".{f.name}.revert": f for f in sorted(_out_files(src / "out"), key=lambda f: order.get(f.suffix, 0))}
         try:
             for tmp, f in back.items():
                 shutil.copy2(f, tmp)
@@ -358,12 +427,14 @@ def revert(run: Path, take: Path, n: int) -> dict:
             for tmp in back:
                 tmp.unlink(missing_ok=True)
             raise
+        ended = _leave(run, {f.name: f for f in back.values()})
         keep_names = {f.name for f in back.values() if f.suffix not in lists} | {tmp.name for tmp in back}
-        for f in _out_files(out):
+        for f in sorted(_out_files(out), key=lambda f: lists.get(f.suffix, 1)):
             if f.name not in keep_names:
                 f.unlink()  # kept in the newer version's folder
         for tmp, f in back.items():
             tmp.replace(out / f.name)
+        _arrive(run, src, ended, now())
         kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
         edits = read_artifact(kept, "edits") if kept.is_file() else {}
         edit_history.become(take, edits, f"Went back to the finished version {n}", origin.who())

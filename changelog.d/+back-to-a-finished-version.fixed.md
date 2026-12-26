@@ -1,0 +1,1 @@
+After you go back to a version that was finished, `rushes publish` sends it, also when a later build had failed. The next run no longer takes the files of the older version for those of the newer one.

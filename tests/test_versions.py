@@ -150,6 +150,74 @@ def test_a_revert_that_stops_leaves_no_video_beside_the_list_of_another(take, ca
     assert "master.mp4" in left and not [n for n in left if n.endswith((".json", ".txt"))]
 
 
+def _ended(run, **steps) -> None:
+    """What the runner notes after a build: how each step ended, with its key and its files in out/."""
+    from rushes.pipeline import _file_id
+
+    key = steps.pop("key")
+    whose = {"master.mp4": "render", "master.json": "render", "short_1.mp4": "shorts", "shorts.json": "shorts"}
+    ids = {n: _file_id(run / "out" / n) for n in whose if (run / "out" / n).is_file()}
+    files = {f"out/{n}": {"stage": whose[n], "key": key, "id": i} for n, i in ids.items()}
+    files["work/captions.json"] = {"stage": "captions", "key": key, "id": [1, 1]}
+    stages = {n: {"status": s, "at": "2026-01-01T00:00:00Z", "key": key if s == "done" else None} for n, s in steps.items()}
+    doc = {"take": "t", "created": "x", "stages": stages, "history": [], "notes": [], "files": files}
+    write_artifact(run / "state.json", "state", doc)
+
+
+def _steps(run) -> dict:
+    return json.loads((run / "state.json").read_text())["stages"]
+
+
+@pytest.mark.parametrize("noted", [True, False], ids=["", "kept by an older Rushes"])
+def test_the_state_after_going_back_is_that_of_the_version(noted, take, capsys):
+    """A version that was finished can be published although a later build failed, and what lies there is not taken for the
+    result of the later settings."""
+    from rushes import history
+    from rushes.publish.gate import check_publishable
+
+    run = take / "_rushes" / "talking-head"
+    good = {"render": "done", "qa": "done", "shorts": "done", "captions": "done"}
+
+    def build(n, cut, **ended):
+        write_artifact(take / "edits.json", "edits", {"cut": cut})
+        pipeline.run(None)
+        (run / "out" / "qa.json").write_text(json.dumps({"pass": True, "n": n}))
+        _ended(run, key=f"key {n}", **ended)
+        history.record(run, take)
+        if not noted:
+            (run / "versions" / str(n) / history.STEPS).unlink()
+
+    build(1, [3], **good)
+    build(2, [4, 5], **good | {"shorts": "failed", "render": "failed", "thumbnails": "done"})
+    history.revert(run, take, 1)
+    now = _steps(run)
+    assert now["captions"] == {"status": "done", "at": "2026-01-01T00:00:00Z", "key": "key 2"}, "its files are the same"
+    if noted:
+        assert {n: r["status"] for n, r in now.items()} == good  # version 1 had no thumbnails
+        check_publishable(run, short=True)
+        history.revert(run, take, 2)  # forward again: that one was not finished
+        assert _steps(run)["shorts"]["status"] == _steps(run)["render"]["status"] == "failed"
+    else:  # nobody knows how it had ended: what was said until now stays
+        assert (now["render"]["status"], now["shorts"]["status"], now["qa"]["status"]) == ("failed", "failed", "done")
+    assert all(r["key"] is None for n, r in _steps(run).items() if n in ("render", "shorts", "qa"))
+
+
+def test_going_back_to_what_lies_there_changes_no_step(take, capsys):
+    from rushes import history
+
+    run = take / "_rushes" / "talking-head"
+    write_artifact(take / "edits.json", "edits", {"cut": [3]})
+    pipeline.run(None)
+    _ended(run, key="key 1", render="done", shorts="done")
+    history.record(run, take)
+    was = _steps(run)
+    history.revert(run, take, 1)
+    assert _steps(run) == was
+    (run / "state.json").write_text(json.dumps({"stages": {"render": {"status": "done", "key": "old"}}}))
+    history.revert(run, take, 1)  # the state of an older Rushes is left alone: all of it is made again
+    assert _steps(run) == {"render": {"status": "done", "key": "old"}}
+
+
 def test_revert_keeps_outputs_no_turn_holds_yet(take, capsys, monkeypatch):
     _run(capsys, take)
     run = take / "_rushes" / "talking-head"
