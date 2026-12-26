@@ -1,34 +1,49 @@
 #!/usr/bin/env python3
 """One word: an editing style is called "style" in every text people read, never "profile" (issue 1121).
 
-    python3 scripts/style_word.py              the check (CI runs it): lists each text that still says profile, exit 1
-    python3 scripts/style_word.py --fix        changes them, and leaves the ones a person must read (see below)
-    python3 scripts/style_word.py --fix --all  changes those too: read them first
+    python3 scripts/style_word.py                    the check (CI runs it): each text that still says profile, exit 1
+    python3 scripts/style_word.py --fix              changes the ones it is sure of, lists the others with the reason
+    python3 scripts/style_word.py --fix --all a.md:12 b.md    changes everything in the lines or files you name
 
-After a merge or a rebase: settle a conflict with the other branch's text, then run --fix, rewrite by hand what it
-leaves, and run the check. Tests that quote a changed text follow with `--fix tests ui/tests`: files or folders after
-the options are read instead of the usual ones. Write generated files again: `rushes style schema`, `rushes deps docs`, and
-with RUSHES_HUB_URL=none `rushes contract --markdown`. tests/test_style_word.py says when a command, an option or a file lost its new name or
-its old one.
+After a merge or a rebase:
+1. Settle a conflict with the other branch's text, and run --fix. Running it again is safe: it changes nothing more.
+2. Read what it lists. Reword it by hand, or name its line with --all. Tests that quote a changed text follow with
+   `--fix tests ui/tests`: files or folders after the options are read instead of the usual ones.
+3. Write the generated files again, each into its own place:
+       uv run rushes style schema > src/rushes/data/schema/profile.schema.json
+       uv run rushes style schema --markdown > docs/profile-reference.md
+       RUSHES_HUB_URL=none uv run rushes contract --markdown > docs/reference/cli.md
+       uv run rushes deps docs                       writes docs/components/ itself
+4. Empty WAITING, and run the check. tests/test_style_word.py says when a command, an option or a file lost its new
+   name or its old one.
 
-A sentence that already says "style" is left for a person: with the word twice it may no longer say which is which. So is
-a text that is compared with another: files made before may hold the old one, and then both have to be accepted.
-Names in code are not text and stay: modules, functions, setting keys, JSON fields, API addresses, stored files,
-and the words of a command that a program passes on ("--profile" alone in quotes). A line of code that must
-know the old name says so in a comment: `style_word: the old name`. Comments and docstrings are for people who change
-Rushes; they are not read here. Where "profile" means something else, add it to OTHER_MEANINGS.
+WAITING below names texts that are left to the work on another branch. While it is not empty the check FAILS. Only while
+such merges are still going on, set STYLE_WORD_MERGING=1: the check then lists them and passes. Never set it in CI.
+
+--fix is sure of little on purpose. An option changes only in a rushes command, the word only where it reads as a plain noun
+("the profile", "your own profiles"). Everything else is listed for a person, with file and line: code blocks, SQL, commands of
+other programs, what may be the name of a field, a text that is compared (files made before may hold the old one, and
+then both have to be accepted), and a sentence that says "style" already (with the word twice it may no longer say which is
+which). Where the old word is right, say so: `style_word: the old name` in a comment on that line for something old that
+keeps working, OTHER_MEANINGS where "profile" means something else.
+
+Names in code are not text and are not listed: modules, functions, setting keys, JSON fields, API addresses, stored
+files, a name alone in quotes or as code, and the words of a command that a program passes on. Comments and docstrings are for
+people who change Rushes; they are not read here.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = HERE = Path(__file__).resolve().parent.parent
 
 # Reviewed: what else "profile" means in our texts: (files, the text around the word, what it is).
 OTHER_MEANINGS: list[tuple[str, str, str]] = [
@@ -52,7 +67,8 @@ LEFT_ALONE: list[tuple[str, str]] = [
     (r"src/rushes/vendor/|skills/(agent-video-editor|auto-editor|hyperframes|packaging|video-use)/", "other people's work"),
     (ALWAYS := r"scripts/style_word\.py|tests/test_style_word\.py|tests/fixtures/", "this file, its tests, and files of old"),
 ]
-# Known and left to the work on that folder: shown, no failure, and gone from here when the text is.
+# Left to the work on another branch. The check fails while there is anything here, unless MERGING is set.
+MERGING = "STYLE_WORD_MERGING"
 WAITING: list[tuple[str, str]] = [
     ("ui/src/components/styles/FirstStyle.svelte", "Make a profile of your own, or open one you have"),
     ("ui/src/components/styles/FirstStyle.svelte", "Open your profiles"),
@@ -60,9 +76,11 @@ WAITING: list[tuple[str, str]] = [
     ("ui/src/components/styles/GetStyle.svelte", "It becomes a profile of yours, to choose for any project"),
     ("ui/src/components/styles/GetStyle.svelte", "Name in your profiles"),
 ]
+# Written by a command (step 3 above): --fix changes where their texts come from, never the files themselves.
+GENERATED = re.compile(r"src/rushes/data/schema/profile\.schema\.json|docs/(profile-reference|reference/cli)\.md|docs/components/.*")
 READ = re.compile(
-    r"(src|ui/(src|mock|index|README)|desktop|site|docs|examples|skills|plugins|components|scripts|changelog\.d|\.github/ISSUE)"
-    r".*\.(py|svelte|ts|js|mjs|html|svg|rs|md|txt|toml|json|ya?ml)|[^/]+\.(md|txt)|\.github/[^/]+\.md"
+    r"(src|ui/(src|mock|index|README|public)|desktop|site|docs|examples|skills|plugins|components|scripts|changelog\.d|\.github/ISSUE)"
+    r".*\.(py|svelte|ts|js|mjs|html|svg|rs|md|txt|toml|json|ya?ml|sh|ps1|wxs|plist|webmanifest)|[^/]+\.(md|txt|cff|sh)|\.github/([^/]+\.md|.*\.sh)"
 )
 
 # A span of a file that is read by people, with everything else in it blanked (same length, so places stay true).
@@ -177,8 +195,20 @@ def script(src: str, at: int = 0, end: int | None = None, stop: str = "") -> Ite
         yield end
 
 
+SHOWN = re.compile(r"""(?:^|\?[^?]*:|[?]|\|\||&&)\s*(["'`])(?P<s>[Pp]rofiles?)\1(?=\s*($|:|\|\||\)))""")
+
+
+def shown(src: str, at: int, end: int) -> Iterator[Span]:
+    """The word alone, where it is what an expression of a page gives: ``{'profile'}``, ``{own ? 'profile' : 'preset'}``."""
+    code = src[at:end]
+    if code[:1] in tuple("#:@/"):
+        return
+    for m in SHOWN.finditer(code):
+        yield at + m.start("s"), m["s"]
+
+
 CODE_ATTRIBUTES = re.compile(r"(class|id|for|href|src|type|rel|key|d|data-.*|on:?[a-z]+|(bind|style|use|class):.*|style|aria-(controls|labelledby|describedby))$")
-SEEN_ATTRIBUTES = re.compile(r"(aria-label|title|placeholder|alt|label)$")
+SEEN_ATTRIBUTES = re.compile(r"(aria-label|title|placeholder|alt|label|text|heading|hint|caption|description)$")
 
 
 def page(src: str) -> Iterator[Span]:
@@ -208,6 +238,7 @@ def page(src: str) -> Iterator[Span]:
             yield from text(i)
             for part in code(i + 1):
                 if isinstance(part, int):
+                    yield from shown(src, i + 1, part)
                     i = text_at = part + 1
                 else:
                     yield part
@@ -219,6 +250,8 @@ def page(src: str) -> Iterator[Span]:
                 if src[i] == "{":
                     for part in code(i + 1):
                         if isinstance(part, int):
+                            if SEEN_ATTRIBUTES.match(name):
+                                yield from shown(src, i + 1, part)
                             i = part + 1
                         elif not CODE_ATTRIBUTES.match(name) or name.startswith("on"):  # a click can say something
                             yield part
@@ -232,6 +265,8 @@ def page(src: str) -> Iterator[Span]:
                             for part in code(k + 1):
                                 if isinstance(part, int):
                                     stop = part + 1
+                                    if SEEN_ATTRIBUTES.match(name):
+                                        yield from shown(src, k + 1, part)
                                 elif not CODE_ATTRIBUTES.match(name):
                                     yield part
                             close = src.find(src[i], stop)
@@ -283,9 +318,19 @@ def yaml(src: str) -> Iterator[Span]:
     yield 0, fields(blank(text, r"(?<=[:|] )[a-z][\w|-]*(?=\s*([,}|]|$))|\$ref|\"#/[^\"]*\"", re.M, END))
 
 
+def shell(src: str) -> Iterator[Span]:
+    """Shell and PowerShell: what a script says (its strings and the text it holds), not what it runs."""
+    text = blank(src, r"(?m)(?:^|(?<=\s))#[^\n]*")
+    for m in re.finditer(r"""<<-?\s*(["']?)(\w+)\1[^\n]*\n(.*?)\n\s*\2$|"((?:\\.|[^"\\])*)"|'([^']*)'|\b(?:echo|printf|Write-Host)[ \t]+([^"'\n|;&]+)""", text, re.S | re.M):
+        part = next(n for n in (3, 4, 5, 6) if m[n] is not None)
+        if part in (3, 6) or said(m[part]):
+            yield m.start(part), m[part]
+
+
 READERS = {
     ".py": python, ".svelte": page, ".html": page, ".svg": page, ".ts": script, ".js": script, ".mjs": script,
     ".rs": script, ".md": markdown, ".txt": markdown, ".toml": toml, ".json": data, ".yaml": yaml, ".yml": yaml,
+    ".sh": shell, ".ps1": shell, ".wxs": page, ".plist": page, ".webmanifest": data, ".cff": yaml,
 }  # fmt: skip
 
 # ------------------------------------------------------------------------------------------- the word
@@ -293,6 +338,7 @@ WORD = re.compile(
     r"(?P<typed>(?<=rushes )profile\b(?!-|\.\w)|(?<![\w-])--profile(-path)?(?![\w-])|(?<=\.rushes-)profile(?=\.toml)|(?<=<)profile(?=>))"
     r"|(?<![\w/.$@{\\-])(?<!\w[(|])(?P<word>[Pp]rofiles?|PROFILES?)(?![\w/=(]|\\[^u'\x22]|\.\w|-\w+\.\w|\s=\s|:\s*[{\[]|:\S|\](?!\())|(?<![\w/])(?P<some>profile)(?=\(s\))"
     r"|(?<=[a-z]-)(?P<part>profiles?)(?![\w./=-])"
+    r"|(?P<either>(?<!\w)[Pp]rofiles?(?=/[A-Za-z])|(?<=[A-Za-z]/)[Pp]rofiles?(?!\w))"
 )
 KEEP = "style_word: the old name"  # a comment at the end of a line that must say it, so that something old keeps working
 NAME = re.compile(r"[\"'`]profiles?\\?[\"'`]")  # the name of a field, in quotes or as code
@@ -327,7 +373,7 @@ class Hit:
         return f"{self.path}:{self.line}: {self.twice}{self.around}"
 
 
-PROGRAMS = (".py", ".svelte", ".ts", ".js", ".mjs", ".html", ".rs")
+PROGRAMS = (".py", ".svelte", ".ts", ".js", ".mjs", ".html", ".rs", ".sh", ".ps1")
 COMPARED = re.compile(
     r"""((\bin|[=!]=|\bcase|(startswith|endswith|startsWith|endsWith|includes|indexOf|replace|find|search|split|partition|index|match|count|compile|remove(pre|suf)fix|\bre\.\w+)\()"""
     r"""\s*([(\[][^)\]\n]*)?|=\s*r)[rfRF]?(["']|\"\"\"|''')$"""
@@ -340,6 +386,187 @@ ONE_OR_MORE = re.compile(r"""([=<>]\s*\d+\s*)?\?\s*["'](?:profile["']\s*:\s*["']
 ONE_WORD = re.compile(r"""\b(title|label|description|summary|placeholder|alt)["']?\s*[:=]\s*["']?(?P<word>profiles?)\b(?=["']?\s*([,}>#/]|$))""", re.M)
 
 
+# ------------------------------------------------------------------------------------------- what --fix is sure of
+def rushes_commands() -> set[str]:
+    """The commands there are, as the parsers name them."""
+    code = (p.read_text(encoding="utf-8", errors="replace") for p in (HERE / "src/rushes").glob("*.py"))
+    return {name for text in code for name in re.findall(r"""add_parser\(\s*["']([a-z][a-z-]*)["']""", text)} | {"style", "profile"}
+
+
+COMMANDS = rushes_commands()
+CALL = re.compile(rf"(?<![\w./@=<-])(?<!-p )(?<!--package )(?<!--bin )(?<!--name )rushes(\.exe)? ({'|'.join(sorted(COMMANDS, key=len, reverse=True))})(?![\w-])")
+QUOTED = re.compile(r"""\\?"[^"\n]*"|'[^'\n]*'|\[[^\]\n]*\]""")
+# what no command holds between its name and its options: the end of a sentence, or a word that begins something else
+PROSE = re.compile(
+    r"""[,.:](?=\s|$)|[()]|(?<![\w-])(a|the|then|and|or|with|without|after|before|like|as|when|if|use|uses|takes|while|instead|not|but|unlike"""
+    r"""|cargo|rustup|aws|docker|podman|npm|npx|pnpm|uv|pip|git|gh|kubectl|terraform|chrom\w+|firefox|ffmpeg|python3?|node|make|cmake|gcloud|az|ssh)(?![\w=-])"""
+)
+
+
+def in_rushes_command(text: str, at: int) -> bool:
+    """Whether the option at this place belongs to ``rushes <command> ...``: the same line (or one that goes on after a
+    backslash) and the same piece of code, with nothing between them that starts another command or a sentence."""
+    before = re.sub(r"\\\r?\n[ \t]*", " ", text[max(0, at - 600) : at])
+    before = re.split(r"[\n`]|\s(?:&&|\|\|?|&)\s|;\s|\$\(", before)[-1]
+    calls = [*CALL.finditer(before)]
+    return bool(calls) and not PROSE.search(QUOTED.sub("", before[calls[-1].end() :]))
+
+
+def blocks(path: str, text: str) -> list[tuple[int, int]]:
+    """Where a text holds a block of code: between fences, in <pre>, and in a document also what is set in by four."""
+    found = [m.span() for m in re.finditer(r"(?ms)^[ \t>]*(?:[-*] |\d+\. )?[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(^[ \t>]*\1[`~]*[ \t]*\r?$|\Z)", text)]
+    found += [m.span() for m in re.finditer(r"(?is)<pre\b.*?(</pre>|\Z)", text)]
+    if not path.endswith((".md", ".txt")):
+        return found
+    at, in_list, blank_before, inside = 0, False, True, False
+    for line in text.splitlines(keepends=True):
+        deep = bool(re.match(r"( {4}|\t)\s*\S", line))
+        inside = deep and not in_list and (inside or blank_before)
+        if inside:
+            found.append((at, at + len(line)))
+        elif not line[:1].isspace():
+            in_list = bool(re.match(r"([-*+]|\d+[.)])\s", line))
+        blank_before = not line.strip()
+        inside = inside or (blank_before and inside)
+        at += len(line)
+    return found
+
+
+SQL = re.compile(
+    r"\b(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|WHERE|FROM|JOIN|ORDER BY|GROUP BY|PRAGMA)\b|\bselect\s[^.;]*?\sfrom\s+[\w\0]+(\s+(where|order|group|limit|join)\b|\s*;?\s*$)"
+    r"|\b(insert into|delete from|(create|alter|drop) (table|index|view)|order by|group by)\b|\bupdate\s+\w+\s+set\b"
+)
+OWNER = set(
+    """a an the your my his her their our its this that these those each every any no some one both which whose what such
+    another two three four five six seven eight nine ten many several all most few""".split()
+)  # fmt: skip
+KIND = set(
+    """built-in own new old shared named normal installed other same first second last next current chosen saved custom different
+    single whole edited existing wrong unknown missing right base default earlier good right personal private public
+    person's take's project's video's user's show's author's hub's channel's""".split()
+)  # fmt: skip
+BEFORE_MANY = set("of in for with from between to by across without into on over than where are has have and or list lists".split())
+OTHER_NOUN = re.compile(  # "the profile field", "a profile picture", "a profile of the noise"
+    r"\W{0,2}\s+(fields?|parameters?|params?|arguments?|args?|property|properties|columns?|attributes?|members?|variables?|headers?|table|flags?|options?"
+    r"|pictures?|photos?|images?|view|shot|drawing|guided|run|trace|data)\b|\s+of\s+((the|a|an|its)\s+)?(noise|sound|light|lens|face|head|car|body|speed|memory|time|cpu|gpu)\b",
+    re.I,
+)
+
+
+def style_names() -> set[str]:
+    return {p.stem for p in (HERE / "src/rushes/data/profiles").glob("*.toml")}
+
+
+def plain_noun(text: str, m: re.Match, names: set[str] = style_names()) -> bool:  # noqa: B006 - read once
+    """Whether the word here can only be the noun for an editing style: ``your own profiles``, ``the vlog profile``, ``Profile
+    not found``. Not: ``neither decision nor profile`` (a field?), ``the noise profile``, ``a profile picture``."""
+    before = "\n" * (m.start() <= 120) + re.sub(r"[*_`\"“”‘]|</?\w+[^>]*>", " ", text[max(0, m.start() - 120) : m.start()])
+    if OTHER_NOUN.match(text, m.end()) or re.search(r"\b(call(s|ed)?|names?d?) (it|them|this|these|one)\s+(an?\s+)?$", before):
+        return False  # the second: "Rushes calls it a profile" is about the word
+    words = re.split(r"\n\s*\n|\n\s*(?:[-+|#>]+|\d+\.)\s|[.!?:;,()|=→…·\[\]{}\0]|\s[-–—]\s", before)[-1].lower().replace("’", "'").split()
+    words = [w.lstrip("'") for w in words]
+    while words and (words[-1] in KIND or words[-1] in names or words[-1].isdigit()):
+        words.pop()
+        if words[-1:] == ["and"] and words[-2:-1] and words[-2] in KIND | names:  # "the first and second profile"
+            words.pop()
+    if words and (words[-1] in OWNER or words[-1].endswith("'s")):
+        return True
+    if m[0][0].isupper():
+        return not words  # it begins a sentence or is a title of its own
+    many = m[0].endswith("s") or text.startswith("(s)", m.end())
+    clean = not re.search(r"(,|\b(and|or|nor))\s*$", text[max(0, m.start() - 12) : m.start()])  # a list of names, maybe fields
+    return many and clean and (not words or words[-1] in BEFORE_MANY)
+
+
+def compared_names(src: str) -> set[str]:
+    """The names a program compares or looks for: a text kept under one of them may be in files of old."""
+    here = r"([A-Za-z_]\w*)"
+    found = set()
+    for pattern in (
+        rf"(?:===?|!==?|\bin|\bcase|\bis)\s+\(?(?:\w+\.)*{here}", rf"\b{here}(?:\[[^\]\n]*\])?\)?\s*(?:===?|!==?|\bin\b|\bnot in\b)",
+        rf"\b(?:starts_?with|ends_?with|startsWith|endsWith|includes|indexOf|has|contains|replace|replaceAll|find|search|split|partition|index|match|count|compile|remove(?:pre|suf)fix|re\.\w+|eq|assert\w*)\(\s*(?:\w+\.)*{here}",
+        rf"\b{here}\.(?:includes|has|contains|index|get|test|indexOf|match)\(",
+    ):  # fmt: skip
+        found.update(re.findall(pattern, src))
+    return found
+
+
+def kept_as(src: str, at: int) -> str:
+    """The name a text is kept under: ``OLD = "..."``, also inside a list or a table that starts on a line above."""
+    depth = 0
+    for line in reversed(src[max(0, at - 3000) : at].split("\n")):
+        depth += len(re.findall(r"[(\[{]", line)) - len(re.findall(r"[)\]}]", line))
+        if m := re.match(r"\s*(?:export |pub |static |const |let |var |readonly |final )*([A-Za-z_]\w*)\s*(?::[^=\n]*)?\s*=(?![=>])", line):
+            opens = re.match(r"[^=]*=\s*(\w*[(\[{]|frozenset|set)?", line)
+            return m[1] if depth >= 0 and (depth == 0 or opens and opens[1]) else ""
+        if depth <= 0 and line.strip() and not re.search(r"(^\s*[rbufRBUF]*[\"'`]|,)\s*$", line):
+            return ""
+    return ""
+
+
+_everywhere: dict[Path, set[str]] = {}
+
+
+def compared_everywhere() -> set[str]:
+    """Constants (IN CAPITALS) that any program of the repository compares: one file may keep what another looks for."""
+    if ROOT not in _everywhere:
+        found: set[str] = set()
+        for name in files([], all_of_them=True):
+            if name.endswith((".py", ".ts", ".js", ".mjs", ".svelte", ".rs")):
+                found |= compared_names((ROOT / name).read_text(encoding="utf-8", errors="replace"))
+        _everywhere[ROOT] = {n for n in found if n.isupper()}
+    return _everywhere[ROOT]
+
+
+SAYS = re.compile(r"\b(echo|printf|die|fail|say|step|log|warn|error|usage|throw|Write-\w+)\b[^;|&]*$")
+
+
+def doubt(path: str, src: str, at: int, text: str, m: re.Match, code: list[tuple[int, int]]) -> str:
+    """Why this one is for a person, or "". Whatever is not known for sure has a reason here."""
+    if GENERATED.fullmatch(path):
+        return "a generated file"
+    program = path.endswith(PROGRAMS)
+    if any(a <= m.start() < z for a, z in code):
+        return "in a block of code"
+    line = text[text.rfind("\n", 0, m.start()) + 1 :].partition("\n")[0]
+    if SQL.search(text if program and len(text) < 2000 else line):
+        return "SQL?"
+    if program:
+        after = src[at + len(text) :][:20]
+        if COMPARED.search(src[max(0, at - 90) : at]) or src[at - 1 : at] == "/" or IN.match(after):
+            return "a comparison: does the old text exist in files?"
+        if re.match(r"""["']\s*\]""", after) and re.search(r"[\w)\]]\[[rbuf]?.$", src[max(0, at - 6) : at]) or (
+            not re.search(r"\s", text) and re.match(r"""["']\s*:""", after) and re.search(r"[{,]\s*.$", src[max(0, at - 90) : at])
+        ):
+            return "the name of a field?"
+        if path.endswith((".sh", ".ps1")) and not SAYS.search(src[src.rfind("\n", 0, at) + 1 : at]) and "\n" not in src[max(0, at - 1) : at]:
+            return "what does the command do with it?"
+        name = kept_as(src, at)
+        if name and (name in compared_names(src) or name.isupper() and name in compared_everywhere()):
+            return f"kept as {name}, which is compared: does the old text exist in files?"
+    word = m["typed"]
+    if word and word.startswith("--"):
+        return "" if in_rushes_command(text, m.start()) else "an option of which command?"
+    if word and text[: m.start()].endswith(".rushes-"):
+        return "the name of a file in a program?" if program and not re.search(r"\s", text.strip()) else ""
+    if word and text[: m.start()].endswith("<"):
+        known = re.search(r"/_rushes/<$|\s(-p|--profile|--style)[ =]<$", text[: m.start()]) and "_rushes/<" in text[: m.start()][-10:]
+        return "" if known or in_rushes_command(text, m.start()) else "of which command?"
+    if word:
+        return "" if CALL.search(text[max(0, m.start() - 9) : m.end()]) else "of which command?"
+    if m["either"]:
+        return "a path, or two words?"
+    if pair := ONE_OR_MORE.match(src, at):
+        return "" if re.search(r"[=<>]\s*\d", pair[0]) else "one and more of them, or two names?"
+    if path.endswith((".md", ".txt")) and line[: m.start() - text.rfind("\n", 0, m.start()) - 1].count("`") % 2:
+        return "a name in code?"
+    if m["part"]:
+        return "" if re.search(r"\b(per|my)-$", text[: m.start()]) else "another kind of profile?"
+    if text.strip() == m[0]:  # the whole of a title or a label
+        return "the name of a field?" if path.endswith((".yaml", ".yml", ".json", ".webmanifest", ".cff")) else ""
+    return "" if plain_noun(text, m) else "a field, or another kind of profile?"
+
+
 def spans(path: str, src: str) -> Iterator[Span | int]:
     yield from READERS[Path(path).suffix](src)
     if path.endswith(PROGRAMS):
@@ -350,6 +577,16 @@ def spans(path: str, src: str) -> Iterator[Span | int]:
             yield m.start("word"), m["word"]
 
 
+passed_over: set[tuple[str, int]] = set()  # places of a reviewed other meaning: counted, so that nothing is skipped unsaid
+
+
+def two_words(text: str, m: re.Match) -> bool:
+    """``profile/preset`` between spaces, not a part of a longer path or address."""
+    chars = r"[\w/.<>*{}@:$#?=~\0\\-]*"
+    whole = re.search(chars + "$", text[: m.start()][-120:])[0] + re.match(chars, text[m.start() :][:120])[0]
+    return bool(re.fullmatch(r"[A-Za-z]+/[A-Za-z]+[.:?]?", whole)) and not (ROOT / whole.rstrip(".:?")).exists()
+
+
 def hits(path: str, src: str) -> list[Hit]:
     found = []
     for part in spans(path, src):
@@ -358,13 +595,17 @@ def hits(path: str, src: str) -> list[Hit]:
         at, text = part
         if path.endswith((*PROGRAMS, ".json")):
             text = re.sub(r"(?<!\\)\\[nrt]", "  ", text)
-        compared = path.endswith(PROGRAMS) and (COMPARED.search(src[max(0, at - 90) : at]) or src[at - 1 : at] == "/" or IN.match(src[at + len(text) :][:20]))
+        code = blocks(path, text)
         for m in WORD.finditer(text):
             if KEEP in src[at + m.start() :].partition("\n")[0]:
+                continue
+            line = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
+            if m["either"] and (not two_words(text, m) or path.endswith((".md", ".txt")) and line.count("`") % 2):
                 continue
             if NAME.match(text[max(0, m.start() - 1) : m.end() + 2]):
                 continue
             if other_meaning(path, text, m):
+                passed_over.add((path, at + m.start()))
                 continue
             if m["typed"] == "profile" and (file := re.search(r"[\w-]+(?=\.rushes-$)", text[: m.start()][-90:])):
                 if (ROOT / f"examples/styles/{file[0]}.rushes-profile.toml").exists():
@@ -372,11 +613,10 @@ def hits(path: str, src: str) -> list[Hit]:
             a = max((s.end() for s in SENTENCE.finditer(text, 0, m.start())), default=0)
             z = s.start() if (s := SENTENCE.search(text, m.end())) else len(text)
             around = text[max(a, m.start() - 160) : min(z, m.end() + 160)]
-            twice = "[a comparison: does the old text exist in files?] " if compared else ""
-            if (pair := ONE_OR_MORE.match(src, at)) and not re.search(r"[=<>]\s*\d", pair[0]):
-                twice = "[one and more of them, or two names?] "
-            if not twice and not m["typed"] and STYLE.search(around):
-                twice = "[says style already] "
+            why = doubt(path, src, at, text, m, code)
+            if not why and not m["typed"] and STYLE.search(around):
+                why = "says style already"
+            twice = f"[{why}] " if why else ""
             found.append(Hit(path, src, at + m.start(), m[0], around, twice))
     return list({h.at: h for h in found}.values())
 
@@ -392,7 +632,7 @@ def other_meaning(path: str, text: str, m: re.Match) -> bool:
     return False
 
 
-def files(asked: list[str]) -> list[str]:
+def files(asked: list[str], all_of_them: bool = False) -> list[str]:
     here = [str(Path(a).resolve()) for a in asked]
     if missing := [a for a, p in zip(asked, here) if not Path(p).exists()]:
         sys.exit(f"not found: {', '.join(missing)}")
@@ -400,43 +640,77 @@ def files(asked: list[str]) -> list[str]:
         sys.exit(f"not in this repository: {', '.join(outside)}")
     known = subprocess.run(["git", "ls-files", "-zco", "--exclude-standard", "--", *here], cwd=ROOT, capture_output=True, encoding="utf-8", check=True)
     names = sorted(n for n in known.stdout.split(BLANK) if Path(n).suffix in READERS and (ROOT / n).is_file())
-    if asked:
+    if asked or all_of_them:
         return [n for n in names if not re.match(ALWAYS, n)]
     return [n for n in names if READ.fullmatch(n) and not any(re.match(p, n) for p, _why in LEFT_ALONE)]
 
 
+def named(paths: list[str]) -> tuple[list[str], dict[str, set[int]]]:
+    """The paths, and the lines asked for in some of them: ``docs/a.md:12``, as this script prints them."""
+    plain, lines = [], {}
+    for p in paths:
+        m = re.fullmatch(r"(.+?):(\d+):?", p)
+        if m and not Path(p).exists():
+            lines.setdefault(str(Path(m[1]).resolve()), set()).add(int(m[2]))
+            p = m[1]
+        else:
+            lines[str(Path(p).resolve())] = set()  # the whole file, whatever else is said of it
+        plain.append(p)
+    return plain, {p: n for p, n in lines.items() if n}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--fix", action="store_true", help="write style where it is clear")
-    ap.add_argument("--all", action="store_true", help="with --fix: also where the sentence says style already")
-    ap.add_argument("paths", nargs="*", help="files or folders to read instead of every text people read")
+    ap.add_argument("--fix", action="store_true", help="write style where it is sure")
+    ap.add_argument("--all", action="store_true", help="with --fix and a file or file:line: also where it is not sure")
+    ap.add_argument("paths", nargs="*", help="files, folders or file:line to read instead of every text people read")
     args = ap.parse_args()
+    if args.all and not (args.fix and args.paths):
+        ap.error("--all goes with --fix and the files or lines you have read (docs/a.md:12)")
+    paths, lines = named(args.paths)
     left: list[Hit] = []
     waiting: list[Hit] = []
     changed = 0
-    for name in files(args.paths):
+    passed_over.clear()
+    for name in files(paths):
         src = (ROOT / name).read_bytes().decode("utf-8", "surrogateescape")
         found = hits(name, src)
+        if only := lines.get(str((ROOT / name).resolve())):
+            found = [h for h in found if h.line in only]
         waits = [h for h in found if any(name == f and text in h.around for f, text in WAITING)]
         waiting += waits
         found = [h for h in found if h not in waits]
         now = [h for h in found if args.fix and (args.all or not h.twice)]
         left += [h for h in found if h not in now]
-        put = [(h.at, h.old, new_word(h.old)) for h in now]
+        put = {(h.at, h.old, new_word(h.old)) for h in now}
         if name.endswith(".md"):
-            put += {(link[0], "", link[1]) for h in now if (link := old_link(src, h.at))}
+            put |= {(link[0], "", link[1]) for h in now if (link := old_link(src, h.at))}
         for h in now if name.endswith((".md", ".txt")) else []:  # a comment behind a command keeps its column
             if m := re.search(r"  (?=# )", src[h.at :].partition("\n")[0]):
-                put.append((h.at + m.start(), "", " " * (len(h.old) - len(new_word(h.old)))))
+                put.add((h.at + m.start(), "", " " * sum(len(x.old) - len(new_word(x.old)) for x in now if x.line == h.line)))
         for at, old, new in sorted(put, reverse=True):
             src = src[:at] + new + src[at + len(old) :]
         if now:
             (ROOT / name).write_bytes(src.encode("utf-8", "surrogateescape"))
             changed += len(now)
-    print("".join(f"{h}\n" for h in left), end="")
-    print(f"{changed} changed, {len(left)} left" + (f", {len(waiting)} known and waiting (WAITING)" if waiting else ""))
+    places = Counter(h.path for h in left if GENERATED.fullmatch(h.path))
+    print("".join(f"{h}\n" for h in dict.fromkeys(str(h) for h in left if h.path not in places)), end="")
+    print("".join(f"{p}: a generated file, {n} place(s): write it again after --fix (step 3 of the first lines)\n" for p, n in places.items()), end="")
+    merging = os.environ.get(MERGING) == "1"
+    print("".join(f"{h.path}:{h.line}: [WAITING] {h.around}\n" for h in waiting), end="")
+    if WAITING and not paths:
+        if len(waiting) < len(WAITING):
+            print(f"{len(WAITING) - len(waiting)} of the texts in WAITING are gone: take them out of it")
+    print(
+        f"{changed} changed, {len(left)} left"
+        + (f", {len(waiting)} waiting" if waiting else "")
+        + (f" ({len(passed_over)} passed over: another meaning, reviewed in OTHER_MEANINGS)" if passed_over else "")
+    )
     if left:
-        print('Say "style", or run: python3 scripts/style_word.py --fix (its first lines say more)')
+        print('Say "style" by hand, or run: python3 scripts/style_word.py --fix (its first lines say more)')
+    if WAITING and not paths and not merging:
+        print(f"WAITING in scripts/style_word.py is not empty: reword its texts and empty it. Only while merges go on: {MERGING}=1")
+        return 1
     return 1 if left else 0
 
 

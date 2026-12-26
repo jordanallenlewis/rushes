@@ -74,5 +74,5 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
     update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`
     fails while a place in this repository is behind; `--site` also checks the website and lists what to look at again.
 11. People read and type one word for an editing style: **style**, never "profile". Names in code, setting keys, JSON
-    fields and API addresses keep the old word. `python3 scripts/style_word.py` checks it, `--fix` changes it; run it
-    again after a merge.
+    fields and API addresses keep the old word. `python3 scripts/style_word.py` checks it, `--fix` changes what is
+    sure and lists the rest for you to read; run it again after a merge (its first lines say how).
