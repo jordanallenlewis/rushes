@@ -89,6 +89,7 @@ from ..voice_activity import near as with_a_voice
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
 LITTLE_LEFT = 0.25  # of the sound: with less left after a "no" to every line, the sound under those lines stays
+SHORTEST_S = 0.15  # a piece may stay this short (the validator refuses under 0.12 s, and the frames take some of it)
 PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
 PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer leftover is a silence the cut missed
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
@@ -1104,6 +1105,9 @@ def merge_small(
         lo = out[k - 1]["src1"] if k > 0 else 0.0
         hi = min([hi] + [x for x, _y in forbidden if x >= p["src1"]])
         lo = max([lo] + [y for _x, y in forbidden if y <= p["src0"]])
+        if p["src1"] - p["src0"] >= SHORTEST_S:  # cut speech whose times overlap its edge: it is not heard further either
+            hi = p["src1"] if any(x < p["src1"] < y for x, y in forbidden) else hi
+            lo = p["src0"] if any(x < p["src0"] < y for x, y in forbidden) else lo
         grow = min(short / 2, max(0.0, hi - p["src1"]))
         p["src1"] += grow
         p["src0"] = max(lo, p["src0"] - (short - grow))
@@ -2155,9 +2159,11 @@ def build_edl(
     on_damage = {s["id"] for s in sents if speech_on(avoid, words[s["w0"] : s["w1"] + 1], float(ing["fps"]))} if avoid else set()
 
     left_over: dict[int, str] = {}
+    asked_ending: int | None = None  # the finished sentence the edit ends on because they took out what came after it
 
     def decide(selected: set[int]) -> tuple[set[int], list[str]]:
         """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
+        nonlocal asked_ending
         warn_edges: list[str] = []
         cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])}
         cut |= set(extra_cut or ()) | selected
@@ -2216,6 +2222,17 @@ def build_edl(
             # a sentence with made-up words after it was no ending: the noise came over it
             noise = max((k for k, s in enumerate(sents) if s["id"] in unsaid - keep_ids), default=-1)
             trimmed = [s["id"] for s in sents[noise + 1 :] if s["id"] in unfinished.difference(turned_down, prohibit or ())]
+            # A line they took out may run straight on from the finished one before it: that one is the ending they asked for.
+            out = cut - keep_ids | set(prohibit or ())
+            last = next((k for k in range(len(sents) - 1, -1, -1) if sents[k]["id"] not in out | said_out.keys()), None)
+            asked_ending = None
+            if (
+                trimmed
+                and last is not None
+                and any(s["id"] in by_person | said_out.keys() for s in sents[last + 1 :])
+                and edgelib.full_stop(words[sents[last]["w1"]]["w"])
+            ):
+                asked_ending, trimmed = sents[last]["id"], []
             if trimmed:
                 ending = quotes.sentence(trimmed[-1], last=40)
                 warn_edges.append(
@@ -2670,12 +2687,12 @@ def build_edl(
         elif not use_selector:
             # Each retry removes at least one whole sentence and preserves explicit keeps and scan drops.
             gone = {sid: f"{CUT_REPAIR}dropped sentence {sid}: {reason}" for sid, reason in conflicts if sid not in keep_ids}
-            if not_said:  # a lone "uh" beside a line nobody said stays, but not when the cut fails on its trim
-                plays = {sent_of[i] for i in sent_of.keys() - removed}
-                gone |= {
-                    sid: f"{CUT_REPAIR}dropped sentence {sid}: there is no clean cut around its only word"
-                    for sid in kept - plays - keep_ids
-                }
+            # a lone "uh" beside a line that is out stays, but not when the cut fails on its trim
+            plays = {sent_of[i] for i in sent_of.keys() - removed}
+            gone |= {
+                sid: f"{CUT_REPAIR}dropped sentence {sid}: there is no clean cut around its only word"
+                for sid in kept - plays - keep_ids
+            }
             if not_said and board is None and not kept & plays and not sids <= (extra_cut or set()):
                 return build_edl(ctx, set(sids), _degraded, _selector, prohibit, extra_why)  # nothing said plays
             if gone and kept - gone.keys():
@@ -2711,7 +2728,7 @@ def build_edl(
         last_kept = max(kept) if kept else None
         if (frag["end"] is not None and frag["end"] in keep_ids) or (last_kept is not None and last_kept in keep_ids):
             edge_info["override"] = True  # the user confirmed the ending (edits.json keep, or feedback restoring a trimmed one)
-        if ended_by_hand or (last_kept is not None and any(x > last_kept for x in turned_down)):
+        if ended_by_hand or (last_kept is not None and (last_kept == asked_ending or any(x > last_kept for x in turned_down))):
             edge_info["override"] = True  # they took out the last word themselves
         edge_info["start_open"] = frag["start"] is not None and cold is None  # a cold open starts later in the take
         edge_info["start_keep"] = edge_info["start_open"] and frag["start"] in keep_ids

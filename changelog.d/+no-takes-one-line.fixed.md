@@ -1,0 +1,1 @@
+A "no" to the first or the last line no longer takes the finished sentence beside it along: also not when the voice runs straight on, when the times of two words overlap, or when a word has no length. What you took out goes with the waits in it, and a very short sentence beside it no longer grows into it.

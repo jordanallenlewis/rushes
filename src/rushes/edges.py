@@ -38,6 +38,7 @@ VOICED_DB = 6.0  # voiced = floor + this
 FRAGMENT_DB = 10.0  # a fragment's voice is still this far over the floor at the source edge
 EDGE_TOL = 0.15  # a word this close to the source's first/last instant touches it
 MAX_BACK = 1.0  # the longest walk back to an onset; a longer voiced run is noise, not a word
+NO_LENGTH_S = 0.03  # a word this short is one instant: the aligner found no length for it
 DIP_FRAMES = 3  # a dip this short (30 ms) inside a word does not end the voiced run
 SENTENCE_END = re.compile(r"[.?!][\"')]*$")
 MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before the onset
@@ -289,7 +290,7 @@ def edge_fragments(
     return out
 
 
-def _complete(word: str) -> bool:
+def full_stop(word: str) -> bool:
     """A sentence ends complete on . ? ! (not an ellipsis: the recogniser writes "..." where the voice just stops)."""
     w = word.rstrip().rstrip("\"')]”’")
     return w.endswith((".", "?", "!")) and not w.endswith(("...", "…"))
@@ -353,16 +354,16 @@ def sentence_complete(
     bare = txt.rstrip(".?!,;:-\u2026").lower()
     nxt = words[sents[k]["w1"] + 1] if sents[k]["w1"] + 1 < len(words) else None
     paused = (nxt["t0"] - w["t1"] >= min_gap) if nxt is not None else (end_t is not None and end_t - w["t1"] >= SOURCE_END_S)
-    if (bare in DANGLING and not (bare == "that" and _complete(w["w"]) and paused)) or txt.endswith(
+    if (bare in DANGLING and not (bare == "that" and full_stop(w["w"]) and paused)) or txt.endswith(
         ("...", "\u2026", ",", ";", ":", "-")
     ):
         return False
     if nxt is None and end_t is not None and end_t - w["t1"] < SOURCE_END_S:  # the source stops right after it: on its own
-        if not _complete(w["w"]) or falls is False:  # that proves nothing, but with another sign it means cut off
+        if not full_stop(w["w"]) or falls is False:  # that proves nothing, but with another sign it means cut off
             return False
     if falls is False and not txt.endswith("?") and not paused:  # a flat voice that runs straight on has not finished
         return False
-    if _complete(w["w"]):
+    if full_stop(w["w"]):
         return True
     if nxt is not None:
         return nxt["t0"] - w["t1"] >= min_gap
@@ -610,8 +611,8 @@ def fit_edges(
       never shows for the last frames; the cut holds the last picture for the rest of the beat). No piece ends in the
       scene after the one its last word is in.
 
-    ``by_hand``: the words a person took out. Over something loud nobody can tell where the last word's voice ends: it ends
-    where they begin, so that none of them is heard.
+    ``by_hand``: the words a person took out; the waits between them go too. Over something loud nobody can tell where the
+    last word's voice ends: it ends where they begin, so that none of them is heard.
 
     Returns the facts the EDL records under ``edges`` (``onset``, ``lead_s``, ``tail_s``, ``scene_start``,
     ``last_word_t1``, ``sentence_end``, ...)."""
@@ -619,8 +620,10 @@ def fit_edges(
     kw = [w for w in words if sent_of.get(w["i"]) in kept]
     if not pieces or not kw:
         return {}
+    # a word of next to no length right where the piece starts is its first word all the same
+    begins = lambda w, p: w["t1"] > p["src0"] or w["t0"] >= p["src0"] - NO_LENGTH_S  # noqa: E731
     for p in pieces:  # never start in a scene before the one the piece's first word is in, nor end in the next one
-        first = next((w for w in kw if w["t1"] > p["src0"]), None)
+        first = next((w for w in kw if begins(w, p)), None)
         if first is not None:
             c = max((x for x in scene_starts if x <= first["t0"] + 0.01), default=0.0)
             if p["src0"] < c < p["src1"]:
@@ -631,8 +634,17 @@ def fit_edges(
             if c is not None and p["src0"] < c < p["src1"]:
                 p["src1"] = c  # the pause after its last word crosses a picture cut: the next shot never flashes in
     p0, pn = pieces[0], pieces[-1]
-    hand = {(w["t0"], w["t1"]) for w in words if w["i"] in by_hand}
-    w0 = next((w for w in kw if w["t1"] > p0["src0"]), kw[0])
+    # what a person took out goes with the waits in it: words of no length would cover nothing of their line
+    hand: set[tuple[float, float]] = set()
+    line: list[dict] = []
+    for w in [*words, None]:
+        if w is not None and w["i"] in by_hand:
+            line.append(w)
+        elif line:
+            hand.add((min(x["t0"] for x in line), max(x["t1"] for x in line)))
+            line = []
+    forbidden = [*forbidden, *sorted(hand)]
+    w0 = next((w for w in kw if begins(w, p0)), kw[0])
     scene = max((x for x in scene_starts if x <= w0["t0"] + 0.01), default=0.0)
     # cut speech before the first word ends where its voice does (its word time can run early), but never later than
     # the first word itself (a trim's cut ends right at the next word)
@@ -641,7 +653,7 @@ def fit_edges(
         + [
             voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03
             for a, b in forbidden
-            if b <= w0["t0"] or (a < w0["t0"] and (a, b) in hand)
+            if b <= w0["t0"] + NO_LENGTH_S or (a < w0["t0"] and (a, b) in hand)
         ]
     )
     lo = min(lo, w0["t0"])
@@ -662,7 +674,8 @@ def fit_edges(
                 p0["src0"] = after
     clean_start, clean_reason, needs_fade = clean_inpoint(p0["src0"], onset, min_lead_s, face_samples)
     p0["src0"] = clean_start
-    wl = next((w for w in reversed(kw) if w["t0"] < pn["src1"]), kw[-1])
+    # the word that sounds last: where word times overlap, one before it can go on longer
+    wl = max((w for w in kw if w["t0"] < pn["src1"]), key=lambda w: (w["t1"], w["i"]), default=kw[-1])
     ve = voice_end(env, wl["t1"], floor, hi=duration, hop=hop)
     nx = next((w for w in words[wl["i"] + 1 :] if sent_of.get(w["i"]) not in kept), None)
     if nx is not None and nx["t0"] - wl["t1"] < 0.15 and nx["t0"] < ve:
@@ -690,7 +703,7 @@ def fit_edges(
     # of it the source holds says nothing about the edit; the edit ends before it (``next_voice``) and the gate checks that
     next_voice = None
     bare = wl["w"].rstrip().rstrip("\"')]\u201d\u2019").rstrip(".?!").lower()
-    if live and _complete(wl["w"]) and bare not in DANGLING and live[0] * hop - ve >= SENTENCE_GAP:
+    if live and full_stop(wl["w"]) and bare not in DANGLING and live[0] * hop - ve >= SENTENCE_GAP:
         next_voice = onset_back(env, live[0] * hop, floor, lo=ve + SENTENCE_GAP / 2, hop=hop)
         live = [k for k in live if k * hop < next_voice]
     unaccounted = round(len(live) * hop, 3)
