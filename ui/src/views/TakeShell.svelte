@@ -33,6 +33,7 @@
   import RunSwitcher from '../components/RunSwitcher.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import { TakeRuns } from '../lib/takeRuns.svelte';
+  import { serverNow } from '../lib/serverClock';
   import { altered as alteredVideos } from '../lib/altered.svelte';
   import { projectName, tabTitle } from '../lib/projects';
   import { deleteProjects } from '../lib/projectActions';
@@ -55,7 +56,7 @@
   autonomy.profile = profile;
   void autonomy.ready(app.client);
   let startedMode = $state(autonomy.level);
-  let now = $state(Date.now() / 1000);
+  let now = $state(serverNow());
   let moreOpen = $state(false);
   let moreButton = $state<HTMLButtonElement>();
   let moreWrap = $state<HTMLDivElement>();
@@ -210,7 +211,7 @@
   onMount(() => {
     s.open(); runs.open(); mounted = now;
     const unlend = tasks.lend(take, profile, () => s.run);
-    const timer = setInterval(() => (now = Date.now() / 1000), 1000);
+    const timer = setInterval(() => (now = serverNow()), 1000);
     const unbind = commands.register([
       { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
@@ -242,9 +243,35 @@
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
       await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); if (!opts?.stay) app.go({ view: 'run' });
+      if (s.applying?.stage === 'failed') s.apply({ ...s.applying, stage: 'making' }); // these changes are in this one
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = asked = false; }
   }
+  // Rushes was stopped before the run that was to make them said anything: nothing will make them by itself.
+  const vanished = $derived(s.applying?.stage === 'making' && s.runKnown && !s.active && !app.away && (s.run.run === s.applying.before || summary.kind === 'stopped'));
+  $effect(() => {
+    if (!vanished) return;
+    const timer = setTimeout(() => { if (s.applying) s.apply({ ...s.applying, stage: 'failed' }); }, 10_000); // a run that was just asked for may take a moment
+    return () => clearTimeout(timer);
+  });
+  // Changes promised to a run that could not take them (an older server), while Review is not open: made when it is over.
+  $effect(() => {
+    if (!s.afterRun || live || onReview || app.away || !s.toApply) return;
+    untrack(() => {
+      s.afterRun = false;
+      const sent = { count: s.toApply, ids: s.waitingIds(), before: s.run.run };
+      void (async () => {
+        try {
+          if (s.fb.dirty && !(await s.saveFeedback())) return;
+          const r = await app.client.applyFeedback(take, profile);
+          if (r) await s.written(r);
+          if (!r?.edits_changed) return;
+          s.apply({ ...sent, stage: 'failed' }); // until it has started
+          await startRun({ stay: true });
+        } catch (error) { app.error(error, 'Your change is saved but not applied'); }
+      })();
+    });
+  });
   async function startFromHeader() {
     if (hasRun) {
       confirmState = { title: 'Run from the start?', message: `Run “${named.name}” again? A new full run may replace its videos for the profile ${profileName(profile)}.${copilot === 'off' ? '' : copilot === 'advise' ? ' The co-pilot will suggest changes.' : ' The co-pilot will apply changes automatically.'}`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
@@ -317,13 +344,15 @@
   const versions = $derived(s.status?.versions ?? []);
   const line = $derived(lineOf({
     lostFor: app.lost === 'away' ? app.lostFor : null, refuses: app.known && (app.lost === 'link' || app.lost === 'error') ? app.lost : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
-    planning: own ? shell.doing : null, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
+    planning: own ? shell.doing : null, showsBefore: s.showsBefore, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
     newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
     pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null,
     behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard,
   }));
   let failureOpen = $state(false);
-  $effect(() => { void run.run; failureOpen = false; });
+  const runId = $derived(run.run); // a new event is no new run
+  $effect(() => { void runId; failureOpen = false; });
+  $effect(() => { if (onRun && summary.kind === 'failed' && openRequest.why) { openRequest.why = false; failureOpen = true; } });
   // One white button on a page: the page's own where it is about the same thing, else the one of the line.
   const linePlain = $derived((onReview && s.toApply > 0) || (onRun && failureOpen && !!(summary.failure?.remedy || summary.failure?.checks)));
   const lineAsks = $derived(!linePlain && line.acts.some((a) => a.main));
@@ -334,14 +363,14 @@
       case 'pause': case 'resume': return void (live ? control(a.id) : startRun({ stay: true }));
       case 'cancel': return cancelRun();
       case 'sign': return void signOff();
-      case 'change': return onReview ? shell.talk() : app.go({ view: 'review' });
+      case 'change': app.go({ view: 'review' }); return void tick().then(() => shell.talk()); // the words for it go in the message box
       case 'board': return void openBoard(take, profile, summary.needsYou?.board === 'make');
       case 'review': return app.go({ view: 'review' });
       case 'build': case 'retry': return void startRun({ stay: true });
       case 'remedy': return void remedy(summary.failure!.remedy!.primary);
-      case 'why': failureOpen = !(onRun && failureOpen); return app.go({ view: 'run' });
+      case 'why': openRequest.why = !(onRun && failureOpen); failureOpen = false; return app.go({ view: 'run' });
       case 'watch': s.closeNew(); return app.go({ view: 'outputs' });
-      case 'compare': s.comparing = true; return app.go({ view: 'review' });
+      case 'compare': s.comparing = s.showsBefore ? 'new' : 'before'; return app.go({ view: 'review' });
       case 'close': return s.closeNew();
       case 'checks': openRequest.checks = true; return app.go({ view: 'outputs' });
     }
@@ -363,6 +392,7 @@
   // reads the same files. Only what can be read changes here.
   $effect(() => {
     void s.changes; void s.fb; void s.edits.view; void s.settledNow;
+    untrack(() => { s.remakes = null; }); // what it said was about fewer changes
     if (!app.caps.edits || !s.toApply || s.active || s.applying?.stage === 'sending') return void (s.remakes = null);
     const timer = setTimeout(() => void untrack(() => s.preview()).catch(() => undefined), 600);
     return () => clearTimeout(timer);

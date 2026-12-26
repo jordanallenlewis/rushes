@@ -36,6 +36,8 @@ export interface LineInput {
   /** changes that were sent and that the run that ended did not make */
   unmade: number;
   newVideo: NewVideo | null;
+  /** Review shows the video from before that one */
+  showsBefore?: boolean;
   /** changes that Apply would send now and what they make again */
   pending: number;
   remakes: string | null;
@@ -58,7 +60,8 @@ const ASKS = { cut: ['is the cut right?', 'Chapters, cuts and what was left out.
 function waits(n: NeedsYou, i: LineInput): Line {
   const say = (text: string, more: string, acts: Act[]) => line('waiting', 'ask', `${WORDS.waiting}: ${text}`, more, i.readOnly ? [] : acts);
   if (n.next === 'sign' && n.group) {
-    const [ask, about] = ASKS[n.group];
+    const [ask, covers] = ASKS[n.group];
+    const about = i.pending ? `${changes(i.pending)} not in it yet.` : covers;
     return say(ask, about, [{ id: 'sign', label: 'Looks right, continue', short: 'Looks right', main: true }, { id: 'change', label: 'Change something', short: 'Change' }]);
   }
   if (n.next === 'review') return say('look at the edit', n.covers, [{ id: 'review', label: 'Review', main: true }]);
@@ -73,19 +76,19 @@ export function lineOf(i: LineInput): Line {
   if (i.lostFor !== null && i.lostFor >= LOST_AFTER) {
     const going = ['running', 'starting', 'paused'].includes(sum.kind) ? bar : null;
     return i.lostFor >= LOST_LONG
-      ? line('lost', 'bad', 'Connection to Rushes lost. Is Rushes still running?', 'Your work is safe.', [{ id: 'again', label: 'Try again' }], going)
+      ? line('lost', 'bad', 'Connection to Rushes lost. Is Rushes still running?', 'What you did is kept in this browser.', [{ id: 'again', label: 'Try again' }], going)
       : line('lost', 'bad', 'Connection to Rushes lost. Trying again…', '', [], going);
   }
   if (i.refuses) {
     const going = ['running', 'starting', 'paused'].includes(sum.kind) ? bar : null;
     return i.refuses === 'link'
-      ? line('lost', 'bad', 'This address is no longer valid.', 'Open Rushes again from the app, or with the address it printed. Your work is safe.', [], going)
-      : line('lost', 'bad', 'Rushes had a problem. Trying again…', 'Your work is safe.', [{ id: 'again', label: 'Try again' }], going);
+      ? line('lost', 'bad', 'This address is no longer valid.', 'Open Rushes again from the app, or with the address it printed. What you did is kept in this browser.', [], going)
+      : line('lost', 'bad', 'Rushes had a problem. Trying again…', 'What you did is kept in this browser.', [{ id: 'again', label: 'Try again' }], going);
   }
   if (i.back) return line('back', 'good', 'Connected again');
   if (sum.kind === 'loading') {
     const waited = i.waited ?? 0;
-    return waited >= LOST_LONG ? line('silent', 'bad', 'Rushes does not answer.', 'Your work is safe.', [{ id: 'again', label: 'Try again' }]) : waited >= 5 ? line('still', 'plain', 'Still loading…') : line('blank', 'plain', '');
+    return waited >= LOST_LONG ? line('silent', 'bad', 'Rushes does not answer.', 'What you did is kept in this browser.', [{ id: 'again', label: 'Try again' }]) : waited >= 5 ? line('still', 'plain', 'Still loading…') : line('blank', 'plain', '');
   }
   const cancel: Act = { id: 'cancel', label: 'Cancel' };
   if (sum.kind === 'starting') return line('starting', 'going', 'Starting…', i.time, [], bar);
@@ -105,7 +108,9 @@ export function lineOf(i: LineInput): Line {
     return line('failed', 'bad', sum.failure.title, '', [...(fix ? [fix] : []), { id: 'why', label: 'See why', short: 'Why' }]);
   }
   if (sum.kind === 'stopped') return line('stopped', 'plain', sum.headline.replace(/^Stopped · (.*)$/, (_, step: string) => `Stopped at “${lower(step)}”`), 'Finished steps are kept.', i.readOnly ? [] : [{ id: 'resume', label: 'Resume', main: true }]);
-  if (i.newVideo) return line('new-video', 'good', 'New video ready', i.newVideo.changes ? changes(i.newVideo.changes) : '', [{ id: 'watch', label: 'Watch' }, ...(i.newVideo.before ? [{ id: 'compare' as const, label: 'Compare with before', short: 'Compare' }] : []), { id: 'close', label: 'Close' }]);
+  // the run never started, so there is no failure of its own to name
+  if (i.unmade) return line('unmade', 'bad', `Your ${i.unmade === 1 ? 'change is' : 'changes are'} saved. The video was not made.`, '', i.readOnly ? [] : [{ id: 'retry', label: 'Try again', main: true }]);
+  if (i.newVideo) return line('new-video', 'good', 'New video ready', i.newVideo.changes ? changes(i.newVideo.changes) : '', [{ id: 'watch', label: 'Watch' }, ...(i.newVideo.before ? [{ id: 'compare' as const, ...(i.showsBefore ? { label: 'Show the new video', short: 'Show new' } : { label: 'Compare with before', short: 'Compare' }) }] : []), { id: 'close', label: 'Close' }]);
   if (i.pending) return line('pending', 'plain', `${changes(i.pending)} not in the video yet`, i.remakes ?? '');
   if (sum.kind === 'done') {
     if (i.behind !== null) return line('changed', 'plain', WORDS.changed, `Not in the video yet. ${i.behind}`.trim(), i.readOnly ? [] : [{ id: 'build', label: 'Make the video' }]);

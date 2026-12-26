@@ -5,6 +5,8 @@ class OpenRequest {
   decision = $state<string | null>(null);
   /** The checks of the finished video, opened in Outputs. */
   checks = $state(false);
+  /** Why the run failed, opened on the Run page. */
+  why = $state(false);
 
   /** The request of `kind`, cleared: the view acts on it once. */
   take(kind: 'output' | 'decision'): string | null {

@@ -31,6 +31,7 @@ afterEach(() => { cleanup(); app.caps = original; autonomy.set('guided'); vi.res
 function open() {
   const s = new Session('take', 'profile');
   vi.spyOn(s, 'loadFeedback').mockResolvedValue();
+  s.fbAvailable = true; // it was read
   const panel = render(AgentPanel, { s, summary: { kind: 'done' } as RunSummary });
   return { s, panel };
 }

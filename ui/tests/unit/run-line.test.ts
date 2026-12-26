@@ -53,14 +53,14 @@ describe('the one line', () => {
     expect(says(at({ summary: running, lostFor: 15 }))[2]).toBe('Try again');
     expect(says(at({ back: true }))[0]).toBe('Connected again');
     // started again with another key: this page cannot go on, and must not go on saying that a run is going
-    expect(says(at({ summary: running, refuses: 'link' }))).toEqual(['This address is no longer valid.', 'Open Rushes again from the app, or with the address it printed. Your work is safe.', '']);
+    expect(says(at({ summary: running, refuses: 'link' }))).toEqual(['This address is no longer valid.', 'Open Rushes again from the app, or with the address it printed. What you did is kept in this browser.', '']);
     expect(says(at({ summary: running, refuses: 'error' }))[0]).toBe('Rushes had a problem. Trying again…');
   });
   it('claims nothing while nothing is known', () => {
     const loading = sum({ kind: 'loading' });
     expect(says(at({ summary: loading, waited: 1 }))).toEqual(['', '', '']);
     expect(says(at({ summary: loading, waited: 5 }))[0]).toBe('Still loading…');
-    expect(says(at({ summary: loading, waited: 15 }))).toEqual(['Rushes does not answer.', 'Your work is safe.', 'Try again']);
+    expect(says(at({ summary: loading, waited: 15 }))).toEqual(['Rushes does not answer.', 'What you did is kept in this browser.', 'Try again']);
   });
 });
 

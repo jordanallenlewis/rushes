@@ -12,11 +12,13 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 INDEX_NAME = "hidden-takes.json"
 INDEX_SCHEMA = "rushes.hidden-takes/1"
+_LOCK = threading.Lock()  # the studio hides and shows from several threads: each change is read, made and written alone
 
 
 def index_path() -> Path:
@@ -66,21 +68,23 @@ def is_hidden(take: Path) -> bool:
 
 def hide(take: Path, now: float | None = None) -> dict:
     """Record the take as hidden (idempotent). ``{take, hidden: True, changed}``."""
-    takes = _load()
     k = _key(take)
-    changed = k not in takes
-    if changed:
-        takes[k] = {"hidden_at": round(time.time() if now is None else now, 3)}
-        _save(takes)
+    with _LOCK:
+        takes = _load()
+        changed = k not in takes
+        if changed:
+            takes[k] = {"hidden_at": round(time.time() if now is None else now, 3)}
+            _save(takes)
     return {"take": Path(take).name, "hidden": True, "changed": changed}
 
 
 def unhide(take: Path) -> dict:
     """Bring the card back (idempotent). ``{take, hidden: False, changed}``."""
-    takes = _load()
-    changed = takes.pop(_key(take), None) is not None
-    if changed:
-        _save(takes)
+    with _LOCK:
+        takes = _load()
+        changed = takes.pop(_key(take), None) is not None
+        if changed:
+            _save(takes)
     return {"take": Path(take).name, "hidden": False, "changed": changed}
 
 

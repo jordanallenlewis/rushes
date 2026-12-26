@@ -7,6 +7,7 @@
 // - The server allows a few sockets only: at most MAX_FOLLOWED here, and a refused one is asked for again slowly. A run
 //   without events goes by the last one the server tells (pace.ts, roughView).
 // - Nothing here asks the server on a clock. Only the expectation of a run that an older server started is asked, once.
+import { serverNow } from './serverClock';
 import { app } from './app.svelte';
 import { endKind } from './happenings';
 import { projectName } from './projects';
@@ -80,7 +81,7 @@ export function taskRows(
     const pace = see.pace(r);
     return {
       id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, phase: phaseText(r, see.view(r), see.expected(r) ?? {}),
-      progress: pace.progress, elapsed: typeof r.started === 'number' ? Math.max(0, now - r.started) : null, time: pace.text, ended: null,
+      progress: pace.progress, elapsed: typeof r.started === 'number' ? worked(r, now) : null, time: pace.text, ended: null,
     };
   }).sort((a, b) => (b.elapsed ?? 0) - (a.elapsed ?? 0) || a.id.localeCompare(b.id));
   const busy = new Set(active.map(taskKey));
@@ -92,12 +93,15 @@ export function taskRows(
   }
   const finished = [...newest.values()].sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, MAX_FINISHED).map((r): TaskRow => ({
     id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, ...ending(r, row(r)),
-    progress: null, elapsed: typeof r.started === 'number' && typeof r.ended === 'number' ? Math.max(0, r.ended - r.started) : null, time: '', ended: r.ended ?? null,
+    progress: null, elapsed: typeof r.started === 'number' && typeof r.ended === 'number' ? worked(r, r.ended) : null, time: '', ended: r.ended ?? null,
   }));
   return { active, finished };
 }
 
 /** "2:14 · about 3 min left": the time a row shows. */
+/** How long a run has worked: the time it was paused is not counted. */
+const worked = (r: Run, until: number): number => Math.max(0, until - (r.started ?? until) - (r.pauses ?? []).reduce((n, [from, to]) => n + Math.max(0, (to ?? until) - from), 0));
+
 export function taskTime(elapsed: number | null, time: string): string {
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   return [elapsed != null ? clock(elapsed) : '', time].filter(Boolean).join(' · ');
@@ -110,7 +114,7 @@ export const MAX_FOLLOWED = 6;
 const FLUSH_MS = 200;
 /** A run whose events have not come by then is shown from the last one the server tells. */
 const ROUGH_AFTER_S = 4;
-const clockNow = () => Date.now() / 1000;
+const clockNow = serverNow;
 
 interface Followed { sock: WebSocket | null; tries: number; timer?: ReturnType<typeof setTimeout> }
 

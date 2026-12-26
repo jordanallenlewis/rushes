@@ -46,6 +46,7 @@
   let editing = $state(!!kept);
   let noteAt = $state(kept?.at ?? 0);
   $effect(() => keepTyped(noteKey, editing && text ? { text, at: noteAt } : null));
+  if (kept) untrack(() => onunfold?.()); // on a phone it is in the tools, which are closed
   let opener = $state<HTMLButtonElement | null>(null);
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);

@@ -3301,7 +3301,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 "runs": rows,
                 "hidden": str(d.resolve()) in hidden_paths,
                 "started": mark is not None,
-                "started_at": at if mark and isinstance(at := mark.get("at"), int | float) else None,
+                "started_at": at if mark and isinstance(at := mark.get("at"), int | float) and math.isfinite(at) else None,
             }
         )
     return out

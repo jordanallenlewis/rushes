@@ -3,6 +3,7 @@
 taking such a project back never deletes a file somebody put there."""
 
 import json
+import shutil
 import time
 
 import pytest
@@ -131,3 +132,39 @@ def test_a_cancelled_upload_goes_and_nothing_else(root):
     assert (root / "take1" / "take.mp4").read_bytes() == kept
     assert c.delete("/api/takes/take1/upload/notes.txt", headers=AUTH).status_code == 400
     assert c.delete(url, headers={**AUTH, "Origin": "http://evil.example"}).status_code == 403
+
+
+def test_projects_taken_off_the_list_at_the_same_moment_are_all_gone(root):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rushes import hidden
+
+    names = [f"Shoot {i}" for i in range(24)]
+    for n in names:
+        (root / n).mkdir()
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: hidden.hide(root / n), names))
+        assert hidden.hidden_set() >= {str((root / n).resolve()) for n in names}
+        list(pool.map(lambda n: hidden.unhide(root / n), names))
+    assert not hidden.hidden_set()
+
+
+def test_a_damaged_date_does_not_take_the_list_away(root):
+    c = make_client(root)
+    make(c, "Shoot")
+    mark = root / "Shoot" / "_rushes" / "started.json"
+    for at in ("NaN", "Infinity", '"soon"', "null"):
+        mark.write_text(f'{{"schema": "rushes.started/1", "at": {at}}}')
+        text = c.get("/api/takes", headers=AUTH).text
+        assert "NaN" not in text and "Infinity" not in text
+        assert json.loads(text)["data"], at
+
+
+def test_a_project_made_again_under_a_hidden_name_is_listed(root):
+    from rushes import hidden
+
+    project_desk.new(root / "Again")
+    hidden.hide(root / "Again")
+    shutil.rmtree(root / "Again")
+    project_desk.new(root / "Again")
+    assert not hidden.is_hidden(root / "Again")

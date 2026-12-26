@@ -129,6 +129,7 @@
     const { t, state, profile } = r;
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
     if (state.action.id === 'storyboard') return void openBoard(t.take, profile, r.run?.storyboard === false);
+    if (state.action.id === 'checks') openRequest.why = true;
     if (state.action.id === 'watch' || state.action.id === 'checks') return app.go({ view: 'run', take: t.take, profile });
     // a finished project opens where its video plays and can be changed; the files are one tab further
     if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });

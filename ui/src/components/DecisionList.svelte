@@ -102,7 +102,7 @@
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
               {#if isUnsure(a)}<span class="unsure" title="The agent was unsure of this one ({Math.round((a?.confidence ?? 0) * 100)}%)"><Icon name="warn" size={12} /><span class="sr-only">unsure</span></span>{/if}
-              {#if at}<span class="tag" data-testid="place">{at === 'in' ? 'In the video' : 'In the next video'}</span>{/if}
+              {#if at}<span class="tag" data-testid="place">{state === 'rejected' ? (at === 'in' ? 'Out of the video' : 'Out of the next video') : at === 'in' ? 'In the video' : 'In the next video'}</span>{/if}
               {#if d.stale}<span class="tag stale" title="Its stage ran on an older cut; re-run it">stale</span>{/if}
               {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}

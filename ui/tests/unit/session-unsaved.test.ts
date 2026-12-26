@@ -28,6 +28,7 @@ describe('something is unsaved only while something differs from the file', () =
 
   it('after a save, undoing back to the saved state is clean, and undoing past it is not', async () => {
     const { app, s } = await session();
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [] });
     const sent: unknown[] = [];
     vi.spyOn(app.client, 'saveFeedback').mockImplementation(async (_t, _p, f) => {
       sent.push(f);
@@ -90,7 +91,7 @@ describe('something is unsaved only while something differs from the file', () =
     expect(s.saver.state).toBe('saved');
   });
 
-  it('offers what could not be stored when the project changed since, and lays nothing over it by itself', async () => {
+  it('what a page could not store is joined with what others stored since, and Undo takes only that back', async () => {
     const { app, s } = await session();
     const { Session } = await import('../../src/lib/session.svelte');
     const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
@@ -100,9 +101,100 @@ describe('something is unsaved only while something differs from the file', () =
     const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
     const next = new Session('t', 'p');
     await next.loadFeedback();
+    expect(next.feedbackFile().notes?.map((n) => n.text)).toEqual(['newer', 'mine']);
+    expect(next.fb.dirty).toBe(true); // it is stored next
+    expect(toast).not.toHaveBeenCalled();
+    next.undo();
     expect(next.feedbackFile().notes?.map((n) => n.text)).toEqual(['newer']);
-    toast.mock.calls[0][3]!.run();
-    expect(next.feedbackFile().notes?.map((n) => n.text)).toEqual(['mine']);
+  });
+
+  it('when both changed the same choice, a person is asked', async () => {
+    const { app, s } = await session();
+    const { Session } = await import('../../src/lib/session.svelte');
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [{ id: d.id, rev: 'r1', action: 'approve' }], notes: [], rev: 'b' });
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
+    const next = new Session('t', 'p');
+    await next.loadFeedback();
+    expect(next.fb.votes[d.id].action).toBe('approve');
+    expect(toast.mock.calls[0][1]).toContain('not stored');
+    // not answered: the next page asks again
+    const third = new Session('t', 'p');
+    await third.loadFeedback();
+    expect(toast).toHaveBeenCalledTimes(2);
+    toast.mock.calls[1][3]!.run();
+    expect(third.fb.votes[d.id].action).toBe('reject');
+  });
+
+  it('an undo made while the save is on its way counts, also when the page closes before the answer', async () => {
+    const { app, s } = await session();
+    const { Session } = await import('../../src/lib/session.svelte');
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
+    await s.loadFeedback();
+    const save = vi.spyOn(app.client, 'saveFeedback').mockReturnValue(new Promise(() => {}));
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    const file = s.feedbackFile();
+    void s.saveFeedback();
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    s.undo();
+    expect(s.fb.dirty).toBe(true); // the reject may be stored by now
+    read.mockResolvedValue({ ...file, rev: 'b' }); // it was
+    const next = new Session('t', 'p');
+    await next.loadFeedback();
+    expect(next.fb.votes).toEqual({});
+    expect(next.fb.dirty).toBe(true);
+  });
+
+  it('nothing is sent while the file could not be read: an older server would lose what it has', async () => {
+    const { app, s } = await session();
+    const { ApiError } = await import('../../src/lib/api');
+    const read = vi.spyOn(app.client, 'feedback').mockRejectedValue(new ApiError(500, null));
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'c' });
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    expect(await s.saveFeedback()).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    expect(s.saver.state).toBe('failed');
+    read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [{ id: 'cut:a', rev: 'r', action: 'reject' }], notes: [], rev: 'b' });
+    expect(await s.saveFeedback()).toBe(true);
+    expect((save.mock.calls[0][2].decisions ?? []).map((x) => x.id)).toEqual(['cut:a', d.id]);
+  });
+
+  it('a file that was asked for before a save is an old one', async () => {
+    const { app, s } = await session();
+    const none = { schema: 'rushes.feedback/1' as const, decisions: [], notes: [], rev: 'a' };
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue(none);
+    await s.loadFeedback();
+    let late!: () => void;
+    read.mockReturnValue(new Promise((r) => (late = () => r(none))));
+    const slow = s.loadFeedback();
+    vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'b' });
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    expect(await s.saveFeedback()).toBe(true);
+    late();
+    await slow;
+    expect(s.fb.votes[d.id].action).toBe('reject');
+  });
+
+  it('two that save at the same time both keep what they decided, and their steps back', async () => {
+    const { app, s } = await session();
+    const { ApiError } = await import('../../src/lib/api');
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [{ id: 'cut:a', rev: 'r', action: 'reject' }], notes: [], rev: 'b' });
+    const save = vi.spyOn(app.client, 'saveFeedback').mockImplementation(async (_t, _p, _f, rev) => {
+      if (rev === 'b') return { rev: 'c' };
+      throw new ApiError(409, { ok: false, data: { code: 'changed' }, error: { kind: 'locked', message: 'x', fix: 'y' } } as never);
+    });
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
+    expect(await s.saveFeedback()).toBe(true);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(Object.keys(s.fb.votes).sort()).toEqual(['cut:a', d.id]);
+    expect(toast).not.toHaveBeenCalled();
+    s.undo();
+    expect(Object.keys(s.fb.votes)).toEqual(['cut:a']);
   });
 
   it('a loaded file is the saved state: an edit and its undo leave it clean', async () => {
@@ -132,7 +224,7 @@ describe('something is unsaved only while something differs from the file', () =
     const undone = new Session('t', 'p');
     await undone.loadFeedback();
     expect(undone.changes).toEqual([]);
-    // another project's edits, or a file changed since, are left alone
+    // another project's edits are left alone; a file changed since keeps both
     s.edit((fb, changes) => ({ fb, changes }));
     const other = new Session('t2', 'p');
     await other.loadFeedback();
@@ -140,7 +232,8 @@ describe('something is unsaved only while something differs from the file', () =
     read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [{ t: 1, text: 'from elsewhere' }] });
     const later = new Session('t', 'p');
     await later.loadFeedback();
-    expect(later.changes).toEqual([]);
+    expect(later.changes).toEqual([{ ...drag, stage: 'cut' }]);
+    expect(later.feedbackFile().notes?.map((n) => n.text)).toEqual(['from elsewhere']);
   });
 
   it('preserves a delivered removal through local answer edits and syncs its Undo', async () => {
@@ -162,10 +255,10 @@ describe('something is unsaved only while something differs from the file', () =
     expect(s.feedbackFile().text).toContain('Key lines only');
   });
 
-  it('a save that somebody else was ahead of writes nothing, keeps yours, and Load theirs is one step', async () => {
+  it('a save of a choice that somebody else changed too writes nothing, keeps yours, and Load theirs is one step', async () => {
     const { app, s } = await session();
     const { ApiError } = await import('../../src/lib/api');
-    const theirs = { schema: 'rushes.feedback/1' as const, decisions: [], notes: [{ t: 1, text: 'theirs' }], rev: 'b' };
+    const theirs = { schema: 'rushes.feedback/1' as const, decisions: [{ id: d.id, rev: 'r1', action: 'approve' as const }], notes: [], rev: 'b' };
     const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
     const save = vi.spyOn(app.client, 'saveFeedback').mockImplementation(async (_t, _p, _f, rev) => {
       if (rev === 'b') return { rev: 'c' };
@@ -173,16 +266,16 @@ describe('something is unsaved only while something differs from the file', () =
     });
     const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
     await s.loadFeedback();
-    s.edit((fb, changes) => ({ fb: addNote(fb, 2, 'mine'), changes }));
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    read.mockResolvedValue(theirs);
     expect(await s.saveFeedback()).toBe(false);
     expect(save.mock.calls[0][3]).toBe('a');
-    expect(s.feedbackFile().notes?.[0].text).toBe('mine');
-    read.mockResolvedValue(theirs);
+    expect(s.fb.votes[d.id].action).toBe('reject');
     toast.mock.calls[0][3]!.run();
-    await vi.waitFor(() => expect(s.feedbackFile().notes?.[0].text).toBe('theirs'));
+    await vi.waitFor(() => expect(s.fb.votes[d.id].action).toBe('approve'));
     expect(s.fb.dirty).toBe(false);
     s.undo();
-    expect(s.feedbackFile().notes?.[0].text).toBe('mine');
+    expect(s.fb.votes[d.id].action).toBe('reject');
     expect(await s.saveFeedback()).toBe(true);
   });
 });

@@ -18,7 +18,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from . import projects
+from . import hidden, projects
 from .contract import RushesError
 from .media import AUDIO_EXT, VIDEO_EXT
 
@@ -66,6 +66,7 @@ def new(folder: Path, *, example: bool = False) -> dict:
     if not made:
         raise RushesError("usage", f"{folder.name!r} already exists", fix="pick another name, or add footage to that one")
     home.mark_started(folder.parent, folder.name, made=True)
+    hidden.unhide(folder)  # one that was taken off the list had this name
     if files:
         with home.Folder(folder.parent, folder.name) as into:
             for f in files:

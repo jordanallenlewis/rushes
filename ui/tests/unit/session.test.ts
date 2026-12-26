@@ -80,14 +80,17 @@ it('keeps skipped profile keys pending after Apply', async () => {
   const { app } = await import('../../src/lib/app.svelte');
   const { Session } = await import('../../src/lib/session.svelte');
   const s = new Session('t', 'p');
+  const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'none' });
+  await s.loadFeedback();
   const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
   try {
     s.changes = [{ id: 'band', label: 'Move captions', profile: { 'captions.position': 0.8, 'captions.size': 0.05 } }];
     await s.dropApplied([], [{ path: 'profile.captions.size', source: 'profile', op: 'set', value: 0.05 }]);
     expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
-    expect(save).toHaveBeenCalledWith('t', 'p', s.feedbackFile(), 'none');
+    expect(save).toHaveBeenCalledWith('t', 'p', s.feedbackFile(), 'none', false, expect.anything());
   } finally {
     save.mockRestore();
+    read.mockRestore();
   }
 });
 
@@ -95,6 +98,8 @@ it('keeps a change that was made again after it was sent to the run (#1050)', as
   const { app } = await import('../../src/lib/app.svelte');
   const { Session } = await import('../../src/lib/session.svelte');
   const s = new Session('t', 'p');
+  const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'none' });
+  await s.loadFeedback();
   const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
   const at = (time: number) => ({ id: 'graphic:l3', label: '', fb: { id: 'graphic:l3', rev: '1', action: 'change', time } }) as never;
   const cut = { id: 'cut:a', label: '', fb: { id: 'cut:a', rev: '1', action: 'change', edges: { src1: 2 } } } as never;
@@ -107,5 +112,6 @@ it('keeps a change that was made again after it was sent to the run (#1050)', as
     expect(save).toHaveBeenCalledOnce();
   } finally {
     save.mockRestore();
+    read.mockRestore();
   }
 });

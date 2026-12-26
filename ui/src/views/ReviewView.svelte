@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepTyped, readTyped, typedKey } from '../lib/typed';
   import { ApiError } from '../lib/api';
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
@@ -154,7 +155,8 @@
     const main = before?.outputs.find((o) => o.kind === 'main');
     return before && main ? app.client.preview(s.take, s.profile, `${before.version}/${main.path}`) : null;
   });
-  $effect(() => { if (s.comparing && wasUrl) untrack(() => { s.comparing = false; show('was', true); }); });
+  $effect(() => { if (s.comparing && wasUrl) untrack(() => { show(s.comparing === 'new' ? 'master' : 'was', true); s.comparing = null; }); });
+  $effect(() => { s.showsBefore = source === 'was'; return () => { s.showsBefore = false; }; });
   // another video has another address: the page never goes on showing the one before it
   const src = $derived(source === 'was' && wasUrl ? wasUrl : source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master', { v: s.videoOf ?? undefined }));
   // it opens where the one before it stood, and goes on when that one played
@@ -345,7 +347,7 @@
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save now', group: 'Review', keys: 'Mod+S', unlisted: true, inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void s.saveFeedback() }, // it saves by itself; the key only hurries it, and keeps the browser's own dialog away
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', keys: 'Mod+Enter', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -461,9 +463,14 @@
   }
   // #601: a note drawn on the paused frame. The drawing waits for the picture to stop; a note added with nothing
   // drawn points at the decision picked in the list (the keyboard way).
-  let marking = $state(false);
-  let markShape = $state<NoteShape>('circle');
-  let markDraft = $state<Pick<NoteMark, 'shape' | 'x0' | 'y0' | 'x1' | 'y1'> | null>(null);
+  let marking = $state(untrack(() => !!readTyped(typedKey(s.take, s.profile, 'mark'))));
+  type Drawn = Pick<NoteMark, 'shape' | 'x0' | 'y0' | 'x1' | 'y1'>;
+  // what is drawn for a note that is not added yet is kept like its words
+  const drawnKey = untrack(() => typedKey(s.take, s.profile, 'mark'));
+  const drawnBefore = readTyped<Drawn>(drawnKey);
+  let markShape = $state<NoteShape>(drawnBefore?.shape ?? 'circle');
+  let markDraft = $state<Drawn | null>(drawnBefore);
+  $effect(() => keepTyped(drawnKey, markDraft && { ...markDraft, shape: markShape }));
   let videoAspect = $state<number | undefined>(undefined); // a vertical or cropped master sits inside bars
   $effect(() => {
     if (marking && playing) video?.pause();
@@ -521,10 +528,10 @@
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
     if (!app.caps.feedback || !pending || saving || app.away || readOnly) return;
-    if (activeId && !app.caps.live_edit) return void (afterRun = true); // the run reads the same files: it follows
+    if (activeId && !app.caps.live_edit) return void (s.afterRun = true); // the run reads the same files: it follows
     saving = true;
     const before = s.run.run;
-    const ids = [...s.changes.filter(applies).map((c) => c.id), ...Object.entries(s.fb.votes).filter(([id, v]) => v.action === 'reject' && !s.settledNow.has(id)).map(([id]) => id)];
+    const ids = s.waitingIds();
     const sending = { stage: 'sending' as const, count: pending, ids, before };
     const had = s.applying;
     const making = () => s.apply({ ...sending, stage: 'making', ...(had?.stage === 'making' && activeId ? { count: had.count + sending.count, ids: [...had.ids, ...ids], before: had.before } : {}) });
@@ -568,9 +575,9 @@
       saving = false;
     }
   }
-  /** Asked for while a run works that cannot take it: applied as soon as that run is over. */
-  let afterRun = $state(false);
-  $effect(() => { if (afterRun && !activeId && !saving) untrack(() => { afterRun = false; if (pending) void apply(); }); });
+  // asked for while a run works that cannot take it: applied as soon as that run is over (on another page: TakeShell)
+  const afterRun = $derived(s.afterRun);
+  $effect(() => { if (afterRun && !activeId && !saving) untrack(() => { s.afterRun = false; if (pending) void apply(); }); });
   const readOnly = $derived(!!s.profileMissing);
   const applyLabel = $derived(saving ? `Applying ${changesOf(s.applying?.count ?? pending)}` : !pending ? 'Apply' : waits ? 'Sent to the run' : activeId ? (afterRun ? `${pending} after this run` : `Apply ${pending} more`) : `Apply ${changesOf(pending)}`);
   const applyOff = $derived(saving || !pending || waits || afterRun || readOnly || app.away);
@@ -947,7 +954,7 @@
     {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
     <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => show('draft', true)}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
     <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
-    {#if wasUrl && (source === 'was' || s.newVideo)}<button role="tab" aria-selected={source === 'was'} title="The finished video from before this one" onclick={() => show('was', true)}>Last video</button>{/if}
+    {#if wasUrl && (source === 'was' || s.newVideo)}<button role="tab" aria-selected={source === 'was'} title="The finished video from before this one" onclick={() => show('was', true)}>Video before</button>{/if}
     <button role="tab" aria-selected={source === 'ba'} onclick={() => show('ba', true)}>Before / after</button>
   </div>
 {/snippet}
@@ -1078,7 +1085,7 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'was' ? 'the video before' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved} class:always={source === 'was'}>{source === 'live' ? 'planned edit' : source === 'was' ? 'The video before' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
 
@@ -1152,7 +1159,7 @@
   /* what is drawn over the picture says its name only when you point at the picture, or while arranging */
   .markshape { position: absolute; z-index: 3; top: 8px; left: 50%; transform: translateX(-50%); }
   .srcchip, .box span { opacity: 0; transition: opacity var(--m-fast) var(--ease); }
-  .stage:hover .srcchip, .stage:hover .box span, .stage.arranging .srcchip, .stage.arranging .box span, .stage:focus-within .box span { opacity: 1; }
+  .srcchip.always, .stage:hover .srcchip, .stage:hover .box span, .stage.arranging .srcchip, .stage.arranging .box span, .stage:focus-within .box span { opacity: 1; }
   /* over the picture nothing follows the theme, because the picture does not: light marks on a dark scrim */
   .stage { --edge: color-mix(in srgb, var(--c-on-media) 70%, transparent); }
   .srcchip { position: absolute; left: var(--s-4); top: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); pointer-events: none; }

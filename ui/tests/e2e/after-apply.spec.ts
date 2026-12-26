@@ -33,12 +33,12 @@ test('the change goes into the next video, the video opens at the same second, a
   await expect(apply(page)).toHaveText('Applying 1 change');
   await expect(apply(page)).toHaveAttribute('aria-disabled', 'true');
   go();
-  await expect(row(page, 4).getByTestId('place')).toHaveText('In the next video');
+  await expect(row(page, 4).getByTestId('place')).toHaveText('Out of the next video');
   await expect(apply(page)).toHaveText('Apply');
   await expect(runLine(page)).toHaveAttribute('data-line', 'new-video', { timeout: 40_000 });
   await expect(runLine(page)).toContainText('New video ready');
   await expect(runLine(page)).toContainText('1 change');
-  await expect(row(page, 4).getByTestId('place')).toHaveText('In the video');
+  await expect(row(page, 4).getByTestId('place')).toHaveText('Out of the video');
   await expect(apply(page)).toHaveText('Apply');
   await expect(apply(page)).not.toHaveClass(/primary/);
   await expect(video(page)).not.toHaveAttribute('src', address!);
@@ -63,8 +63,8 @@ test('a change made while a run works waits for it, without an error, and is mad
   await apply(page).click();
   await expect(apply(page)).toHaveText('1 after this run');
   await expect(page.locator('.notice.error')).toHaveCount(0);
-  await expect(row(page, 2).getByTestId('place')).toHaveText('In the next video', { timeout: 40_000 });
-  await expect(row(page, 2).getByTestId('place')).toHaveText('In the video', { timeout: 40_000 });
+  await expect(row(page, 2).getByTestId('place')).toHaveText('Out of the next video', { timeout: 40_000 });
+  await expect(row(page, 2).getByTestId('place')).toHaveText('Out of the video', { timeout: 40_000 });
 });
 
 test('when the video could not be made the change is safe, and says so', async ({ page }) => {
@@ -73,6 +73,18 @@ test('when the video could not be made the change is safe, and says so', async (
   await apply(page).click();
   await expect(page.locator('.notice.error')).toContainText('Your change is saved. The video was not made');
   await expect(page.locator('li.dec').nth(1)).toHaveAttribute('data-state', 'rejected');
+  // the way on stays on every page, also after a reload, and leads to the video
+  await expect(runLine(page)).toContainText('Your change is saved. The video was not made.');
+  await page.reload();
+  await page.getByRole('tab', { name: 'Outputs' }).click();
+  await page.unroute(/\/api\/takes\/sample-take\/run$/);
+  await runLine(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('.olist .live')).toHaveText('These are from before your changes. The new video is being made.');
+  await expect(runLine(page)).toContainText('New video ready', { timeout: 40_000 });
+  await expect(runLine(page)).toContainText('1 change');
+  await runLine(page).getByRole('button', { name: 'Watch' }).click();
+  await expect(page).toHaveURL(/outputs$/);
+  await expect(runLine(page)).toHaveAttribute('data-line', 'ready');
 });
 
 test('Compare with before plays the video from before at the same second', async ({ page }) => {
@@ -82,8 +94,31 @@ test('Compare with before plays the video from before at the same second', async
   await apply(page).click();
   await expect(runLine(page)).toHaveAttribute('data-line', 'new-video', { timeout: 40_000 });
   await runLine(page).getByRole('button', { name: 'Compare with before' }).click();
-  await expect(page.getByRole('tab', { name: 'Last video' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Video before' })).toHaveAttribute('aria-selected', 'true');
   await expect(video(page)).toHaveAttribute('src', /\/preview\//);
-  await page.getByRole('tab', { name: 'Master' }).click();
+  await expect(page.locator('.stage .srcchip')).toHaveText('The video before');
+  await expect(page.locator('.stage .srcchip')).toHaveCSS('opacity', '1');
+  await runLine(page).getByRole('button', { name: 'Show the new video' }).click();
   await expect(video(page)).toHaveAttribute('src', /\/master\?/);
+});
+
+test('a change promised to the end of a run is made then, also when Review is not open', async ({ page }) => {
+  await reject(page, 1);
+  await apply(page).click();
+  await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
+  await reject(page, 2);
+  await apply(page).click();
+  await expect(apply(page)).toHaveText('1 after this run');
+  await page.getByRole('tab', { name: 'Run', exact: true }).click();
+  const second = page.waitForRequest((r) => r.method() === 'POST' && /\/sample-take\/run$/.test(r.url()), { timeout: 40_000 });
+  await second;
+  await expect(runLine(page)).toContainText('New video ready', { timeout: 40_000 });
+  await page.getByRole('tab', { name: 'Review' }).click();
+  await expect(row(page, 2).getByTestId('place')).toHaveText('Out of the video');
+});
+
+test('Apply has a key of its own', async ({ page }) => {
+  await reject(page, 1);
+  await page.keyboard.press('Control+Enter');
+  await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
 });

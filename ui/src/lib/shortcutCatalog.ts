@@ -54,6 +54,7 @@ export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', where: 'review' },
   { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', where: 'review' },
   { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', where: 'review' },
+  { id: 'review.apply', title: 'Apply the changes', group: 'Review', keys: 'Mod+Enter', where: 'review' },
   { id: 'review.save', title: 'Save now', group: 'Review', keys: 'Mod+S', where: 'review' },
   { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', where: 'review' },
   { id: 'review.zoom-out', title: 'Zoom the picture out', group: 'Review', keys: '-', where: 'review' },

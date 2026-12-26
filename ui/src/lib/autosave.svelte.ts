@@ -59,6 +59,8 @@ export class AutoSave {
   }
   /** Try now: the connection is back. */
   again(): void { if (this.state === 'failed') void this.flush(); }
+  /** This part of the page closes, the page stays: what is left is sent in turn, once. */
+  finish(): void { void this.flush().finally(() => this.close()); }
   close(): void {
     this.closed = true;
     clearTimeout(this.rest);

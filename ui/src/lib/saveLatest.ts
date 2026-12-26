@@ -8,7 +8,11 @@
 
 /** The waits before the next tries, in milliseconds; the last one is repeated. */
 export const AGAIN_MS = [2000, 5000, 10_000];
+/** A request that is not answered by then is sent again. */
+export const LIMIT_MS = 15_000;
 export type SaveState = 'saving' | 'saved' | 'again';
+
+const inTime = <R>(asked: Promise<R>): Promise<R> => new Promise((done, fail) => { const late = setTimeout(() => fail(new Error('no answer')), LIMIT_MS); asked.then(done, fail).finally(() => clearTimeout(late)); });
 
 export class SaveLatest<T> {
   private wanted: { value: T; tell: (state: SaveState) => void } | null = null;
@@ -22,6 +26,10 @@ export class SaveLatest<T> {
     if (this.going) this.wake?.(); // a new choice does not wait for the next try
     else void this.run();
   }
+  /** What was chosen and is not saved yet: a page that opens again shows this, not the older one the server has. */
+  get waiting(): T | null { return this.wanted?.value ?? null; }
+  /** The page that shows it now is told how it goes. */
+  follow(tell: (state: SaveState) => void): void { if (this.wanted) this.wanted.tell = tell; }
   /** Something else was chosen in its place: what was not saved yet is not wanted any more. */
   drop(): void {
     this.wanted = null;
@@ -32,7 +40,7 @@ export class SaveLatest<T> {
     for (let tries = 0; this.wanted; ) {
       const now = this.wanted;
       try {
-        await this.send(now.value);
+        await inTime(this.send(now.value));
         tries = 0;
         if (this.wanted !== now) continue;
         this.wanted = null;

@@ -2,6 +2,7 @@
   import CopilotChoice from '../components/CopilotChoice.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
+  import { keepTyped, readTyped, typedKey } from '../lib/typed';
   import { needsServer } from '../lib/needsServer.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -49,6 +50,9 @@
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
   const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && !importing && !mine.some(isActive));
   $effect(() => { autonomy.profile = profile; });
+  // the style that was chosen is still chosen when somebody comes back to a project they started
+  untrack(() => { if (take && !hub.picked && !hub.forProfile) profile = readTyped<string>(typedKey(take, '', 'style')) ?? profile; });
+  $effect(() => { if (take) keepTyped(typedKey(take, '', 'style'), profile); });
   // "Change" in the last step's list opens the step that holds the choice; Continue there comes straight back.
   let changing = $state(false);
   function change(to: Step, open = false) { changing = true; if (open) advancedOpen = true; step = to; }

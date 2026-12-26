@@ -71,7 +71,9 @@
   /** another tab is sending one: the next waits for its turn */
   const elsewhere = $derived(queue.some(q => q !== sending && !!q.by));
   const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || elsewhere || !!app.lost || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
-  const said = $derived(messages.length + queue.length > 0 || !!undecided);
+  /** said in another browser while the run works: the server holds them, so they are here too */
+  const held = $derived((s?.live.waiting ?? []).filter(w => w.kind === 'chat' && w.state === 'waiting' && !queue.some(q => q.held === w.id || (q === sending && (q.words ?? q.text) === w.say))));
+  const said = $derived(messages.length + queue.length + held.length > 0 || !!undecided);
   const confirm = $derived(!!undecided || !!minutes || !!failed);
   const target = $derived(!confirm && !point && answering?.id === replyId ? answering : null);
   const choice = $derived(!point && !confirm && answering ? option(text, answering.options) : undefined);
@@ -280,6 +282,14 @@
     if (i >= 0) queue.splice(i, 1);
     if (turn.about) onsent?.(turn.about);
   }
+  /** Whether a message whose answer was lost is in the conversation: then it is not sent again. */
+  async function here(turn: Turn): Promise<boolean> {
+    const now = await app.client.thread(take).then(r => r.messages, () => null);
+    if (!now || !arrived(turn, now)) return false;
+    messages = now;
+    done(turn);
+    return true;
+  }
   async function deliver(turn: Turn, confirmed = false) {
     sending = turn;
     let claimed = false;
@@ -327,6 +337,11 @@
       if (said.run) await onrun?.();
       if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
     } catch {
+      // the answer was lost, or the message: the conversation knows
+      if (turn.sent !== undefined && queue.includes(turn) && (await here(turn))) {
+        if (turn.mode !== 'ask') { await onrun?.(); await s?.loadFeedback(turn.point?.id); }
+        return;
+      }
       if (!queue.includes(turn)) {
         app.toast('info', 'Message delivered. Reload to see the latest edit.');
         return;
@@ -339,6 +354,13 @@
       if (claimed) { line.write($state.snapshot(queue) as Turn[]); line.release(turn); }
       sync();
     }
+  }
+  async function retry(turn: Turn) {
+    failed = null;
+    sending = turn;
+    const there = turn.sent !== undefined && (await here(turn));
+    if (!there) { turn.sent = undefined; turn.lost = undefined; line.write($state.snapshot(queue) as Turn[]); }
+    sending = null;
   }
   /** Put the caret in the box (a Change button, the D key in Review). */
   export function focus() { box?.focus(); }
@@ -357,7 +379,7 @@
         <p class="quiet">Loading messages…</p>
       {:else if phase === 'error'}
         <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
-      {:else if !rows.length && !filled && !queue.length}
+      {:else if !rows.length && !filled && !queue.length && !held.length}
         <p class="quiet">Say what to change, or ask about the edit.</p>
       {/if}
       {#each rows as row (row.key)}
@@ -384,6 +406,7 @@
         {/if}
       {/each}
       {@render tail?.()}
+      {#each held as w (w.id)}<div class="msg you">{w.say}<small>The run picks this up</small></div>{/each}
       {#each queue as q, i}
         <div class="msg you">{q.words ?? q.text}
           {#if q === sending || q.by}<small>Reading…</small>
@@ -407,7 +430,7 @@
           {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
           <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
-            <button class="btn sm" onclick={() => { if (failed) { failed.sent = undefined; failed.lost = undefined; failed = null; } else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
+            <button class="btn sm" onclick={() => { if (failed) void retry(failed); else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
             <button class="btn sm ghost" onclick={() => cancel(failed ? queue.indexOf(failed) : 0)}>Cancel</button>
           </div>
         </div>

@@ -306,7 +306,7 @@
 {:else}
   <div class="outputs" aria-busy={!out}>
     <nav class="olist" aria-label="Outputs">
-      {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
+      {#if live}<p class="live"><i></i>{s.applying?.stage === 'making' || s.applying?.stage === 'sending' ? 'These are from before your changes. The new video is being made.' : 'Still running: showing what exists so far'}</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
         {#each GROUPS as group (group)}

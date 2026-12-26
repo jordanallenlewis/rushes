@@ -109,6 +109,28 @@ test('the same file again is "Already here", and another file under its name say
   expect(puts.filter((u) => u.includes('cut.mp4'))).toHaveLength(1);
 });
 
+test('after a reload the same file goes on, and another one under its name never ends up in the same file', async ({ page }, info) => {
+  await start(page, 'Names');
+  const ranges: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'PUT') ranges.push(r.headers()['content-range']); });
+  const first = footage(info, 'big.mp4', 57 * MB, 'a');
+  await add(page, first);
+  await expect.poll(() => gone(row(page)), { timeout: 20_000 }).toBeGreaterThan(9);
+  await page.reload();
+  let from = ranges.length;
+  await add(page, first);
+  await expect.poll(() => ranges.length).toBeGreaterThan(from);
+  expect(ranges[from]).toMatch(/^bytes [1-9]/); // the same one goes on
+  await expect.poll(() => gone(row(page)), { timeout: 20_000 }).toBeGreaterThan(17);
+  await page.reload();
+  from = ranges.length;
+  await pace(page, 40 * MB);
+  await add(page, footage(info, 'big.mp4', 60 * MB, 'b'));
+  await expect.poll(() => ranges.length).toBeGreaterThan(from);
+  expect(ranges[from]).toMatch(/^bytes 0-/); // another one starts at its first byte
+  await expect(files(page)).toContainText(/big\.mp4.*60 MB.*ready/, { timeout: 25_000 });
+});
+
 test('a server that goes away pauses the upload, and it goes on where it was', async ({ browser }, info) => {
   test.setTimeout(90_000);
   const port = await new Promise<number>((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address() as { port: number }; s.close(() => done(p)); }); });

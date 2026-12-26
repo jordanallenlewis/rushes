@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import { hearClock } from './serverClock';
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
@@ -88,6 +89,15 @@ import type { ThreadSay } from './thread';
 import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
+
+/** Of which file a part has been sent, in this browser: its size and date, by project and name. */
+const PART = 'rushes.part.';
+const parts = new Map<string, string>();
+export const partSent = {
+  get(key: string): string | null { try { return localStorage.getItem(PART + key) ?? parts.get(key) ?? null; } catch { return parts.get(key) ?? null; } },
+  set(key: string, own: string): void { parts.set(key, own); try { localStorage.setItem(PART + key, own); } catch { /* for this page */ } },
+  drop(key: string): void { parts.delete(key); try { localStorage.removeItem(PART + key); } catch { /* none */ } },
+};
 
 export class ApiError extends Error {
   constructor(
@@ -180,6 +190,7 @@ export class Client {
       throw new ApiError(0, null);
     }
     this.onreach?.(true);
+    hearClock(res.headers?.get('date'));
     let env: Envelope<T> | null = null;
     try {
       env = (await res.json()) as Envelope<T>;
@@ -280,8 +291,8 @@ export class Client {
   }
   /** With `rev`, nothing is written when somebody else saved since that version (`changedElsewhere`). */
   /** `last`: the page is closing; the browser still delivers it (up to 64 KB). */
-  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string, last = false): Promise<{ rev?: string }> {
-    return this.request('POST', `api/takes/${enc(take)}/feedback`, { profile, rev }, fb, undefined, last);
+  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string, last = false, signal?: AbortSignal): Promise<{ rev?: string }> {
+    return this.request('POST', `api/takes/${enc(take)}/feedback`, { profile, rev }, fb, signal, last);
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true }): Promise<FeedbackApplied> {
@@ -630,12 +641,23 @@ export class Client {
   async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, onPause?: (sent: number) => void): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);
     const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`;
+    // what arrived earlier under this name is gone on with only when it is known to be of this very file
+    const mark = `${take}/${file.name}`, own = `${file.size}-${file.lastModified}`;
+    if (partSent.get(mark) !== own) {
+      for (let n = 1; (await this.get<{ offset: number }>(url)).offset > 0; n++) {
+        // the server may still write the last bytes of a page that was closed a moment ago; for long, somebody else is sending
+        try { await this.dropUpload(take, file.name); } catch (e) { if (!(e instanceof ApiError && e.status === 409) || n > 8 || signal?.aborted) throw e; }
+        await new Promise((done) => setTimeout(done, n * 200));
+      }
+      partSent.set(mark, own);
+    }
     await resumeUpload(file, {
       status: () => this.get<{ offset: number; done: boolean }>(url),
       send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
       stopped: () => !!signal?.aborted,
       paused: onPause,
     }, onProgress);
+    partSent.drop(mark);
     return { file: file.name, size: file.size };
   }
   /** Forget what has arrived of a file whose upload was cancelled. An older serve has no such route: the rest expires there. */

@@ -24,14 +24,23 @@
 
   let { routing, onsaved }: { routing: NonNullable<AiServices['routing']>; onsaved: () => void } = $props();
   const uid = $props.id();
-  const initial = untrack(() => $state.snapshot(routing));
+  const unsaved = saver.waiting; // chosen before this page was left
+  const initial = untrack(() => ({ ...$state.snapshot(routing), ...unsaved }));
   let mode = $state(initial.mode || 'local');
   let services = $state(initial.services);
   let frames = $state(initial.frames);
   let pins = $state(initial.pins);
   /** Whether the choices per job count already, or one service still does every job. */
   let active = $state(!!initial.mode);
-  let told = $state<{ row: string; state: SaveState } | null>(null);
+  let told = $state<{ row: string; state: SaveState } | null>(unsaved ? { row: `mode-${unsaved.mode}`, state: 'again' } : null);
+  const hear = (row: string) => (state: SaveState) => {
+    told = { row, state };
+    if (state !== 'saved') return;
+    onsaved();
+    gone = setTimeout(() => (told = null), 4000);
+  };
+  let gone: ReturnType<typeof setTimeout> | undefined;
+  if (unsaved) saver.follow(hear(`mode-${unsaved.mode}`));
   const modes = [
     { id: 'local', name: 'This computer only', about: 'A model server on this computer helps. Nothing is sent anywhere.' },
     { id: 'first', name: 'This computer first', about: 'A service you allow helps with the hard jobs when this computer cannot.' },
@@ -42,16 +51,10 @@
   const offered = (job: { services: string[] }) => job.services.filter((s) => s === 'local' || allowed.includes(s));
   const counts = (pin: string) => (['auto', 'off', 'local', ...allowed].includes(pin) ? pin : 'off');
 
-  let gone: ReturnType<typeof setTimeout> | undefined;
   function save(row: string) {
     active = true;
     clearTimeout(gone);
-    saver.save({ mode, frames, services: [...allowed], pins: Object.fromEntries(Object.entries(pins).map(([k, v]) => [k, counts(v)])) }, (state) => {
-      told = { row, state };
-      if (state !== 'saved') return;
-      onsaved();
-      gone = setTimeout(() => (told = null), 4000);
-    });
+    saver.save({ mode, frames, services: [...allowed], pins: Object.fromEntries(Object.entries(pins).map(([k, v]) => [k, counts(v)])) }, hear(row));
   }
   function choose(id: string) {
     if (id === mode && active) return;

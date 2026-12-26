@@ -1,6 +1,7 @@
 // What the studio already knows and says by itself: updates, edits that ended, devices that came or went, little space,
 // and one model at a time that would help. What only offers something goes to the bell (noticeModel.ts, `floats`).
 // The rules are in happenings.ts, suggest.ts and updateModel.ts.
+import { openRequest } from './openRequest.svelte';
 import { app } from './app.svelte';
 import { devicesSince, endedSince, runNotice, type Seen } from './happenings';
 import { bytes, ofBytes, offers } from './noticeModel';
@@ -27,7 +28,7 @@ function runsChanged(runs: Run[]): void {
     const { take, profile } = n.run;
     const row = shell.takes.find((t) => t.take === take)?.runs.find((r) => r.profile === profile) as RunRow | undefined;
     const here = app.route.take === take && app.route.profile === profile && !document.hidden;
-    notices.post({ ...runNotice(n, projectName(take, row).name, (view) => app.go({ view, take, profile })), quiet: here });
+    notices.post({ ...runNotice(n, projectName(take, row).name, (view) => { if (view === 'run') openRequest.why = true; app.go({ view, take, profile }); }), quiet: here });
   }
   before = runs;
 }

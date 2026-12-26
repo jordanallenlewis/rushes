@@ -151,3 +151,117 @@ test('a message in line is in every tab, and goes out once', async ({ page, cont
   await page.waitForTimeout(700); // time for a second one to go out, if there were one
   expect(sent).toEqual(['No music', 'Shorter opening']);
 });
+
+/** The next `n` saves are held until they are let go; the server never sees them before. `lost`: it stores them and the page never hears. */
+async function hold(page: Page, how: 'before' | 'lost' = 'before', n = 1) {
+  let left = n, go = () => {};
+  const held = new Promise<void>((done) => { go = done; });
+  await page.route(/\/feedback\?/, async (r) => {
+    if (r.request().method() !== 'POST' || left-- <= 0) return r.fallback();
+    if (how === 'lost') { await r.fetch().catch(() => null); return; }
+    await held;
+    await r.fallback().catch(() => undefined);
+  });
+  return () => go();
+}
+
+test('what is decided while a save is on its way is there after the tab was closed, with nothing to press', async ({ page, context }) => {
+  await hold(page, 'lost');
+  await reject(page, 1);
+  await page.waitForTimeout(800);
+  await reject(page, 2);
+  await page.close({ runBeforeUnload: false });
+  const next = await context.newPage();
+  await next.goto(`${T}review`);
+  await expect(decisions(next)).toContainText('2 rejected');
+  await stored(next);
+  await expect(next.locator('.notice')).toHaveCount(0);
+});
+
+test('an undo while a save is on its way counts, also after the tab was closed', async ({ page, context }) => {
+  await hold(page, 'lost');
+  await reject(page, 1);
+  await page.waitForTimeout(800);
+  await page.keyboard.press('Control+z');
+  await expect(decisions(page)).toContainText('0 rejected');
+  await page.close({ runBeforeUnload: false });
+  const next = await context.newPage();
+  await next.goto(`${T}review`);
+  await stored(next);
+  await expect(decisions(next)).toContainText('0 rejected');
+});
+
+test('a save that never gets an answer is given up and tried again', async ({ page, context }) => {
+  test.slow();
+  await hold(page, 'before');
+  await reject(page, 1);
+  await page.waitForTimeout(800);
+  await reject(page, 2);
+  await expect(page.getByTestId('save-state')).toHaveText('Not saved. Trying again…', { timeout: 18_000 });
+  await stored(page);
+  const next = await context.newPage();
+  await next.goto(`${T}review`);
+  await expect(decisions(next)).toContainText('2 rejected');
+});
+
+test('two tabs that decide in the same moment both keep their decision', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(`${T}review`);
+  await expect(decisions(other).locator('li.dec').first()).toBeVisible();
+  await Promise.all([reject(page, 1), reject(other, 2)]);
+  for (const p of [page, other]) { await expect(decisions(p)).toContainText('2 rejected'); await stored(p); await expect(p.locator('.notice')).toHaveCount(0); }
+});
+
+test('while the choices could not be read, a new one waits, and is joined with them later', async ({ page }) => {
+  await reject(page, 1);
+  await reject(page, 2);
+  await stored(page);
+  let broken = true;
+  await page.route(/\/feedback\?/, (r) => (broken && r.request().method() === 'GET' ? r.fulfill({ status: 500, body: 'x' }) : r.fallback()));
+  const sent = posts(page);
+  await page.reload();
+  await reject(page, 3);
+  await expect(page.getByTestId('save-state')).toHaveText('Not saved. Trying again…', { timeout: 6000 });
+  expect(sent).toHaveLength(0);
+  broken = false;
+  await expect(decisions(page)).toContainText('3 rejected', { timeout: 12_000 });
+  await stored(page);
+});
+
+test('the same choice changed in two places asks, and Load theirs takes the other one', async ({ page }) => {
+  let once = true;
+  await page.route(/\/feedback\?/, async (r) => { // somebody on another device keeps what is rejected here, a moment before
+    if (r.request().method() !== 'POST' || !once) return r.fallback();
+    once = false;
+    const mine = r.request().postDataJSON() as { decisions: { id: string; rev?: string }[] };
+    await page.request.post(`api/takes/sample-take/feedback?profile=talking-head`, { headers: { Authorization: 'Bearer e2e' }, data: { schema: 'rushes.feedback/1', decisions: mine.decisions.map((d) => ({ ...d, action: 'approve' })), notes: [] } });
+    return r.fallback();
+  });
+  await reject(page, 1);
+  await expect(page.getByTestId('save-state')).toContainText('Not saved. Changed elsewhere');
+  await expect(decisions(page)).toContainText('1 rejected'); // nothing was taken away
+  await page.getByTestId('save-state').getByRole('button', { name: 'Load theirs' }).click();
+  await expect(decisions(page)).toContainText('1 kept · 0 rejected');
+});
+
+test('a question whose answer was lost with a reload is not sent twice', async ({ page }) => {
+  await page.goto(`${T}run`);
+  const asked: string[] = [];
+  await page.route('**/api/takes/*/thread*', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    asked.push((r.request().postDataJSON() as { text: string }).text);
+    const got = await r.fetch(); // the server has it; its answer comes late
+    await new Promise((done) => setTimeout(done, 3000));
+    await r.fulfill({ response: got }).catch(() => undefined);
+  });
+  const box = page.getByLabel('Message to Rushes');
+  await box.fill('Why this opening, exactly?');
+  await box.press('Enter');
+  await expect.poll(() => asked.length).toBe(1);
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.getByRole('log').locator('.you').filter({ hasText: 'Why this opening, exactly?' })).toHaveCount(1);
+  await expect(page.getByText(/Could not send|page closed/)).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  expect(asked).toHaveLength(1);
+});
