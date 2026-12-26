@@ -818,6 +818,32 @@ test('a question can be answered while a storyboard is being made', async ({ pag
   await expect.poll(() => s.making?.started).toBe(1); // started again with that answer
 });
 
+test('on a phone what is being done can be read to the end', async ({ browser }) => {
+  const { context, page } = await phoned(browser);
+  const s = await open(page, grown({ making: improving({ doing: 'Round 1: comparing it with the best so far, without knowing which is new' }) }));
+  const line = page.locator('.making .now');
+  await expect(line).toContainText('which is new');
+  expect(await line.evaluate((e) => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth)).toBe(true);
+  s.making = null as never;
+  await expect(page.locator('.making')).toHaveCount(0);
+  await context.close();
+});
+
+test('on a phone the title of a video that was never made has the room its state would take', async ({ browser }) => {
+  const { context, page } = await phoned(browser);
+  await page.route('**/api/contract', async (r) => {
+    const got = await (await r.fetch()).json();
+    got.data.serve.capabilities.storyboard = true;
+    await r.fulfill({ json: got });
+  });
+  await page.goto('#/take/obs-take/screen-tutorial/run');
+  await expect(page.locator('.status-pill')).toHaveText('Not started');
+  await page.goto('#/take/obs-take/screen-tutorial/storyboard');
+  await expect(page.locator('.board').first()).toBeVisible();
+  await expect(page.locator('.status-pill')).toHaveCount(0);
+  await context.close();
+});
+
 test('on a phone: the line, what is weak, and the versions', async ({ browser }) => {
   const { context, page } = await phoned(browser);
   const s = await open(page, grown({ board: { ...data.board, weak: WEAK }, making: improving({ doing: LONG }) }));
@@ -825,7 +851,7 @@ test('on a phone: the line, what is weak, and the versions', async ({ browser })
   const stop = page.getByRole('button', { name: 'Stop and take this one' });
   await expect(stop).toBeVisible();
   const line = page.locator('.board .now');
-  expect(await line.evaluate((e) => e.scrollWidth > e.clientWidth && e.getBoundingClientRect().height < 24)).toBe(true);
+  expect(await line.evaluate((e) => e.scrollHeight > e.clientHeight && e.getBoundingClientRect().height < 48)).toBe(true);
   const at = await stop.boundingBox();
   s.making = improving({ doing: 'A new end' });
   await expect(line).toHaveText('A new end');

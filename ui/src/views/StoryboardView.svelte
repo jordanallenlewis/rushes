@@ -524,7 +524,8 @@
     .side-top { flex: 1; align-items: stretch; min-width: 0; }
     .making { flex-wrap: wrap; justify-content: flex-start; width: 100%; }
     .making .spin { order: 0; }
-    .making .now { flex: 1; }
+    /* two lines, always: the picture below stays where it is */
+    .making .now { display: -webkit-box; flex: 1; height: 2lh; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
     .making .btn { flex-basis: 100%; }
     .weak { flex-direction: column; gap: var(--s-2); }
     .weak ul { flex-direction: column; align-self: stretch; }
