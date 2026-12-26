@@ -115,13 +115,15 @@ def meant_for(marker: str, system: str) -> bool:
     }
 
     def number(text: str) -> tuple[int, ...]:
-        return tuple(int(n) for n in text.split(".")[:2])
+        return tuple(int(n) for n in (text.removesuffix(".*").split(".") + ["0", "0"])[:3])
 
     def true(m: re.Match[str]) -> str:
         name, op, value = m.groups()
         if name not in here:
             raise Refused(f"uv.lock asks for {name}, which this script does not know")
         have, want = (number(here[name]), number(value)) if name.startswith("python_") else (here[name], value)
+        if value.endswith(".*"):
+            have, want = have[:2], want[:2]
         return str(
             {"==": have == want, "!=": have != want, "<": have < want, "<=": have <= want, ">": have > want, ">=": have >= want}[
                 op
