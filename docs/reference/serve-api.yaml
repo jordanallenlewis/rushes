@@ -885,7 +885,8 @@ paths:
         One mkdir relative to the root, never through a link (a link of that name is 400). The name is one segment
         (letters, digits, space, '.', '_', '-'; starts with a letter or digit; at most 128; not ending in '.' or a
         space; not a Windows device name); "profiles" and "example" are reserved (any case). An existing folder is 409
-        locked unless exist_ok is true (then 200, created false); an existing file is always 409.
+        locked unless exist_ok is true (then 200, created false); an existing file is always 409. With file, the name
+        of one recording, instead of name: a new project called after it, always one of its own ("beach", "beach 2").
       requestBody:
         required: true
         content:
@@ -1525,6 +1526,82 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/start:
+    get:
+      tags: [serve]
+      summary: "What a project is before its first storyboard: {take, name, named: person|file|folder, style, shape: wide|upright|null, length: seconds|0|null, about}"
+      description: |
+        Kept in the take (_rushes/start.json), so a reload or another device shows the same. Making the storyboard or
+        starting a run hands the choices on: shape and length become the video's own settings in edits.json, the words
+        its brief in the edit log.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "Save some of these choices; the others stay. null takes one back"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: {type: [string, "null"], maxLength: 120}
+                style: {type: [string, "null"], description: a profile's name}
+                shape: {enum: [wide, upright, null]}
+                length: {type: [integer, "null"], description: "about this many seconds, 10 to 3600; 0: as long as it needs"}
+                about: {type: [string, "null"], maxLength: 2000, description: what the video should be, in the person's words}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/discard:
+    post:
+      tags: [serve]
+      summary: "Remove a project that never got a recording: {take, removed}. Refused (400) as soon as anything else is in it"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, additionalProperties: false}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/speech:
+    get:
+      tags: [serve]
+      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, left, message, tools}. tools: what this computer lacks altogether, in words, else empty"
+      parameters:
+        - {name: profile, in: query, schema: {type: string}}
+        - {name: take, in: query, schema: {type: string}, description: a transcript beside the recording makes the model unnecessary}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "Fetch the speech model, or stop fetching it; what has arrived is kept. The answer is GET's"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string}
+                stop: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/takes/{take}/files:
     get:
       tags: [serve]

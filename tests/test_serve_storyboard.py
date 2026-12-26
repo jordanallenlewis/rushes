@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
+from rushes import speech_model
 from rushes.cache import EditsLock, RunLock, rush_hash
 from rushes.storyboard import read
 
@@ -51,7 +52,8 @@ def take(tmp_path):
 
 
 @pytest.fixture
-def client(take):
+def client(take, monkeypatch):
+    monkeypatch.setattr(speech_model, "state", lambda prof, take=None: {"state": "ready", "size": None, "name": "m"})
     c = make_client(take.parent)
     c.headers.update(AUTH)
     return c

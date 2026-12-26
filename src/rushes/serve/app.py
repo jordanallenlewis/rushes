@@ -37,7 +37,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import hidden as hidden_mod
-from .. import projects
+from .. import projects, speech_model
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
@@ -50,6 +50,7 @@ from . import live_plan as live_mod
 from . import look as look_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
+from . import start as start_mod
 from . import storyboard as story_mod
 from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -329,6 +330,7 @@ def build_app(cfg: Config) -> Starlette:
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
+    speech = speech_model.Fetch()
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
 
     def on_done(run: Any, stage: str) -> None:
@@ -1161,6 +1163,7 @@ def build_app(cfg: Config) -> Starlette:
         argv = _run_argv(t, body)
         prof = argv[argv.index("--profile") + 1]
         _, outdir = run_dir(take, prof)
+        await anyio.to_thread.run_sync(lambda: start_mod.apply(t, _load_profile(prof)))  # chosen, and no storyboard made yet
         events = "--tier" not in argv  # the draft tier takes no --events (it runs its own stage set)
         run = await anyio.to_thread.run_sync(runs.start, take, prof, outdir, argv, events)
         return _ok("serve run", run.view(), 202)
@@ -1517,7 +1520,74 @@ def build_app(cfg: Config) -> Starlette:
         run_dir(take, prof)
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
-        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof)}, 202)
+
+    def make_board(take: str, prof: str) -> dict:
+        t, loaded = take_dir(take), _load_profile(prof)
+        start_mod.apply(t, loaded)
+        first = None if speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
+        return makers.start(take, prof, profile_flags(), first, speech.stop)
+
+    def _load_profile(prof: str) -> Any:
+        from ..profiles import load  # noqa: PLC0415
+
+        return load(prof, profile_dirs())
+
+    def await_speech(made: story_mod.Making, prof: Any, t: Path) -> None:
+        """The speech model is fetched before the storyboard begins, and the page sees how far it is."""
+        begun = speech.start(prof)
+        while not made.stopped:
+            made.waits = begun if begun["state"] == "failed" else speech.view(prof, t)
+            if made.waits["state"] in ("ready", "none"):
+                return
+            if made.waits["state"] != "downloading":
+                raise RushesError(
+                    "missing_tool", str(made.waits.get("message") or "The speech model is not here."), fix="Try again."
+                )
+            time.sleep(0.25)
+
+    # -------------------------------------------------------------------------------- before the first storyboard
+
+    @handle("serve start")
+    async def start_ep(request: Request) -> Response:
+        """What the start page shows of a project, and each choice as it is made (``rushes.serve.start``)."""
+        t = take_dir(request.path_params["take"])
+        if request.method == "GET":
+            return _ok("serve start", await anyio.to_thread.run_sync(start_mod.view, t))
+        body = await _small_body(request)
+        if body.get("style") is not None:
+            profile_of(body["style"] if isinstance(body["style"], str) else "?")
+        return _ok("serve start", await anyio.to_thread.run_sync(start_mod.save, t, body))
+
+    @handle("serve start")
+    async def discard_ep(request: Request) -> Response:
+        """Remove a project that never got a recording."""
+        take = request.path_params["take"]
+        t = take_dir(take)
+        if await _small_body(request):
+            raise RushesError("usage", "removing takes no options", fix="send {}")
+        await anyio.to_thread.run_sync(start_mod.discard, t)
+        return _ok("serve start", {"take": take, "removed": True})
+
+    @handle("serve speech")
+    async def speech_ep(request: Request) -> Response:
+        """The speech model: whether it is here, how large it is, how far its download is; POST fetches or stops it."""
+        body = await _small_body(request) if request.method == "POST" else {}
+        if set(body) - {"profile", "stop"}:
+            raise RushesError("usage", "speech takes a profile, or stop", fix='send {"profile": "talking-head"}')
+        prof = profile_of(body.get("profile") or request.query_params.get("profile"))
+        take = request.query_params.get("take")
+        t = take_dir(take) if take else None
+
+        def answer() -> dict:
+            loaded = _load_profile(prof)
+            if body.get("stop") is True:
+                speech.stop()
+            elif request.method == "POST":
+                speech.start(loaded)
+            return speech.view(loaded, t) | {"tools": _tools_missing()}
+
+        return _ok("serve speech", await anyio.to_thread.run_sync(answer))
 
     @handle("storyboard approve")
     async def storyboard_approve_ep(request: Request) -> Response:
@@ -1671,8 +1741,27 @@ def build_app(cfg: Config) -> Starlette:
 
         rows = await anyio.to_thread.run_sync(list_profiles, profile_dirs())  # the dirs a run of this server searches
         level = await anyio.to_thread.run_sync(asked_mod.levels, {n: p for n, p, _d in rows}, profile_dirs())
+        paths = {n: Path(p) for n, p, _d in rows}
         rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
+        if request.query_params.get("facts") == "1":
+            facts = await anyio.to_thread.run_sync(drawn_from, paths)
+            rows = [r | {"facts": facts.get(r["name"], {})} for r in rows]
         return _ok("profile list", rows)
+
+    drawn_kept: dict[str, tuple[int, dict]] = {}  # profile file -> (when it changed, what a card is drawn from)
+
+    def drawn_from(paths: dict[str, Path]) -> dict[str, dict]:
+        """The few settings a style's card is drawn from, the same as on the page of shared styles."""
+        from ..hub import DRAWN, _facts  # noqa: PLC0415
+
+        out = {}
+        for name, path in paths.items():
+            with contextlib.suppress(RushesError, ProfileError, OSError, ValueError):
+                changed = path.stat().st_mtime_ns
+                if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
+                    kept = drawn_kept[str(path)] = (changed, _facts(_load_profile(name).values, DRAWN))
+                out[name] = kept[1]
+        return out
 
     def new_take_name(name: object) -> str:
         if not home.new_name_ok(name):
@@ -1690,9 +1779,13 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve take new")
     async def take_new_ep(request: Request) -> Response:
         body = await _small_body(request)
-        unknown = sorted(set(body) - {"name", "exist_ok"})
+        unknown = sorted(set(body) - {"name", "exist_ok", "file"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"name": "...", "exist_ok": false}')
+        if "file" in body:  # named after a recording, always a new one
+            if set(body) != {"file"} or not isinstance(body["file"], str) or len(body["file"]) > 1024:
+                raise RushesError("usage", "file is the name of one recording", fix='send {"file": "beach.mp4"}')
+            return _ok("serve take new", await anyio.to_thread.run_sync(start_mod.create, root, body["file"]), 201)
         name = new_take_name(body.get("name"))
         exist_ok = body.get("exist_ok", False)
         if not isinstance(exist_ok, bool):
@@ -1735,7 +1828,9 @@ def build_app(cfg: Config) -> Starlette:
             ext = Path(name).suffix.lower()
             if ext in VIDEO_EXT | AUDIO_EXT:
                 kind = "video" if ext in VIDEO_EXT else "audio"
-                files.append({"name": name, "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": kind})
+                seen = await anyio.to_thread.run_sync(_probe, t / name)
+                facts = {k: seen[k] for k in ("duration", "width", "height")}
+                files.append({"name": name, "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": kind, **facts})
             else:
                 other += 1
         return _ok("serve take files", {"take": take, "path": str(t), "files": files, "other": other})
@@ -1876,7 +1971,8 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve upload")
     async def upload_ep(request: Request) -> Response:
         take, name = request.path_params["take"], request.path_params["name"]
-        if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+        own_words = name in start_mod.TRANSCRIPTS  # what was said, written down by the person: no speech model is needed
+        if not own_words and (not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT):
             raise RushesError(
                 "usage",
                 f"{name!r} is not a video or audio file name",
@@ -1891,7 +1987,7 @@ def build_app(cfg: Config) -> Starlette:
                 expire_uploads(folder, take)
         if request.headers.get("content-range") is not None:
             return await _resume_chunk(request, take, name, length, request.headers["content-range"])
-        if length > cfg.upload_max:
+        if length > (start_mod.TRANSCRIPT_MOST if own_words else cfg.upload_max):
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
             )
@@ -2771,6 +2867,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
+        Route("/api/speech", speech_ep, methods=["GET", "POST"]),
         Route("/api/profiles", profiles_ep),
         Route("/api/profiles/{profile}/explain", profile_explain_ep),
         Route("/api/profiles/{profile}/history", profile_history_ep),
@@ -2778,6 +2875,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profiles/{profile}/learn", profile_learn_ep, methods=["GET", "POST"]),
         Route("/api/profiles/{profile}/notes", profile_notes_ep, methods=["POST"]),
         Route("/api/takes/{take}/files", take_files_ep),
+        Route("/api/takes/{take}/start", start_ep, methods=["GET", "POST"]),
+        Route("/api/takes/{take}/discard", discard_ep, methods=["POST"]),
         Route("/api/takes/{take}/name", project_name_ep, methods=["POST"]),
         Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),
         Route("/api/takes/{take}/restore", project_restore_ep, methods=["POST"]),
@@ -2909,6 +3008,7 @@ def build_app(cfg: Config) -> Starlette:
         keeper.stop()
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()
+        speech.stop()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
         looks.shutdown()
 
@@ -3225,7 +3325,8 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         names = sorted(p.name for p in rr.iterdir() if safe_name(p.name)) if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
-        if not videos and not profiles:
+        begun = start_mod.name_of(d) if rr is not None else None
+        if not videos and not profiles and not begun:
             continue
         rows = []
         for prof, od in runs_dirs.items():
@@ -3240,6 +3341,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                     "running": live.run_id if live else None,
                     "storyboard": bool((f := _inside(od, "work/storyboard/proposal.json")) and f.is_file()),
                     "updated": _updated(od),
+                    **({"length": _probe(f)["duration"]} if (f := _inside(od, "out/master.mp4")) and f.is_file() else {}),
                     **_named(entry.name, od),
                 }
             )
@@ -3254,9 +3356,17 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 "profiles": profiles,
                 "runs": rows,
                 "hidden": str(d.resolve()) in hidden_paths,
+                **({"name": begun["name"], "name_source": begun["source"], "updated": begun["updated"]} if begun else {}),
             }
         )
     return out
+
+
+def _tools_missing() -> str:
+    """What this computer lacks so that no video can be made at all, in words; empty when nothing does."""
+    if all(shutil.which(x) for x in ("ffmpeg", "ffprobe")):
+        return ""
+    return "Rushes needs FFmpeg to read and make videos, and it is not on this computer."
 
 
 def _named(take: str, od: Path) -> dict:
@@ -3282,8 +3392,11 @@ def _probe(p: Path) -> dict:
             "duration": round(float(pr.get("format", {}).get("duration") or 0), 3) or None,
             "audio": len(audio_streams(pr)),
         }
+        size = (vs.get("width"), vs.get("height")) if vs else (None, None)
+        if vs and any(abs(int(x.get("rotation") or 0)) % 180 == 90 for x in vs.get("side_data_list") or []):
+            size = size[::-1]  # as it is shown: a phone held upright writes a lying picture and a turn
         info |= (
-            {"width": vs.get("width"), "height": vs.get("height"), "fps": round(fps_of(vs), 3)}
+            {"width": size[0], "height": size[1], "fps": round(fps_of(vs), 3)}
             if vs
             else {"width": None, "height": None, "fps": None}
         )

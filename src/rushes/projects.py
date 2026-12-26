@@ -69,12 +69,19 @@ def manual_name(outdir: Path) -> str | None:
 
 
 def display_name(take: str, outdir: Path) -> dict:
-    """``{name, source, title, untitled}``: source is ``manual``, ``title`` (the video's title) or ``take``."""
+    """``{name, source, title, untitled}``: source is ``manual`` (typed by a person, also before the first run), ``title``
+    (the video's title), ``file`` (the recording's name) or ``take`` (the folder's)."""
     title, manual = video_title(outdir), manual_name(outdir)
     if manual:
         return {"name": manual, "source": "manual", "title": title, "untitled": False}
+    begun = _read_json(Path(outdir).parent / "start.json")  # ``rushes.serve.start``: the name from before the first run
+    first = _clean(begun.get("name"))
+    if first and begun.get("named") == "person":
+        return {"name": first, "source": "manual", "title": title, "untitled": False}
     if title:
         return {"name": title, "source": "title", "title": title, "untitled": False}
+    if first:
+        return {"name": first, "source": "file", "title": None, "untitled": False}
     return {"name": take, "source": "take", "title": None, "untitled": True}
 
 
@@ -110,6 +117,15 @@ def run_folder(take: Path, profile: str) -> Path:
     return od
 
 
+def _forget_first_name(take: Path) -> None:
+    """A name typed before the first run counts as typed until it is taken back, like the one of ``rename``."""
+    from .util import jsave  # noqa: PLC0415
+
+    p = take / "_rushes" / "start.json"
+    if (begun := _read_json(p)).get("named") == "person":
+        jsave(p, {**begun, "named": "file"})
+
+
 def rename(take: Path, profile: str, name: str | None) -> dict:
     """Give the project a name (``None``: drop the manual name, so the video's title shows again)."""
     od = run_folder(take, profile)
@@ -119,6 +135,7 @@ def rename(take: Path, profile: str, name: str | None) -> dict:
     doc = _read_json(p)
     if name is None:
         doc.pop("name", None)
+        _forget_first_name(Path(take))
     else:
         doc["name"] = check_name(name)
     doc["schema"] = PROJECT_SCHEMA

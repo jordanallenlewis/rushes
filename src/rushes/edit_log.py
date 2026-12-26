@@ -20,6 +20,7 @@ Invariants:
 - Validate the whole transaction before repairing or writing.
 - Everything undone leaves the starting document, order included. Test: tests/test_edit_history.py::test_everything_undone_is_the_start
 - A crash at any write ends in the recorded state. Test: tests/test_edit_history.py::test_a_crash_at_any_write_is_finished_later
+- What a person chose before the first edit is where the history starts, never a step to undo. Test: tests/test_start.py::test_the_choices_are_where_the_history_starts
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from uuid import uuid4
 from . import cut_spans, word_cuts
 from .artifacts import _check as _check_artifact
 from .artifacts import _validator, read_artifact, schema_id, write_artifact
-from .cache import EditsLock, file_lock
+from .cache import EditsLock, atomic_write, file_lock
 from .contract import RushesError
 from .util import now
 
@@ -583,6 +584,51 @@ def write(
         return *_update(take, tuple(operations), check, write=True), True
     finally:
         lock.__exit__(None, None, None)
+
+
+def begin(take: Path, put: dict, drop: tuple[str, ...], operation: dict) -> None:
+    """Set the entries ``put`` and remove ``drop`` as what a project starts from. Without a recorded operation they
+    become the first line itself, so nobody undoes them by accident; a history that has begun records ``operation``."""
+    path, edits = take / LOG, take / "edits.json"
+    changes = [{"entry": k, "to": v} for k, v in put.items()] + [{"entry": k, "drop": True} for k in drop]
+    if not _begin(take, path, edits, put, drop):
+        write(take, [{**operation, "set": changes}])
+
+
+def _begin(take: Path, path: Path, edits: Path, put: dict, drop: tuple[str, ...]) -> bool:
+    """False where the history has begun, or a run reads the file now."""
+    try:
+        lock = EditsLock(take, shared=False).__enter__()
+    except RushesError as exc:
+        if exc.kind != "locked":
+            raise
+        return False
+    try:
+        with file_lock(take / ".edit-log.lock"):
+            return _first_line(take, path, edits, put, drop)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _first_line(take: Path, path: Path, edits: Path, put: dict, drop: tuple[str, ...]) -> bool:
+    if path.is_symlink() or edits.is_symlink() or (take / ".edit-log.lock").is_symlink():
+        raise _error("The edit history cannot be a link.")
+    rows = _read(path.read_bytes())[0] if path.exists() else []
+    if any(not isinstance(r, dict) or not r.keys() & {"start", "wrote"} for r in rows):
+        return False
+    current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+    held = rows[0].get("start") or {} if rows else {}
+    own = {k: v for k, v in held.items() if not file_part({k: v})}  # what edits.json has no place for
+    start = {k: v for k, v in {**current, **own}.items() if k not in drop} | put
+    first = {"schema": SCHEMA, "start": start}
+    _check(first)
+    doc = document(start)
+    _check_artifact("edits", doc, "edits.json")
+    if difference(current, _entries(doc)):
+        write_artifact(edits, "edits", doc)  # before the line: a crash in between leaves a file the log starts from
+    with atomic_write(path) as tmp:
+        tmp.write_text(json.dumps(first, allow_nan=False) + "\n", encoding="utf-8")
+    return True
 
 
 _SETTLED: dict[str, tuple] = {}  # take -> (log, file) as they were when nothing was left to write

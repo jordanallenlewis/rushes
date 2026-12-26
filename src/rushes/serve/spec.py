@@ -112,6 +112,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/updates/check", None),
     ("GET", "/api/takes/{take}/room", None),
     ("GET", "/api/takes/{take}/files", None),
+    ("GET", "/api/takes/{take}/start", None),
+    ("POST", "/api/takes/{take}/start", None),
+    ("POST", "/api/takes/{take}/discard", None),
+    ("GET", "/api/speech", None),
+    ("POST", "/api/speech", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
     ("POST", "/api/takes/{take}/restore", "project restore"),
@@ -201,6 +206,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "signoff": True,  # run / rerun bodies take "signoff": true (hands-on: the render waits for sign-off)
         "keep": "keep" in sub.choices,  # GET/POST /api/takes/{take}/keep, its pictures, POST /api/profiles/{p}/restore
         "new_take": True,  # POST /api/takes and GET /api/takes/{take}/files
+        "start": True,  # POST /api/takes {file}, GET/POST .../start, POST .../discard, /api/speech: the start page
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
         "upload_resume": True,  # PUT with Content-Range (chunks) and GET of the same URL: how far it got (#44)
         "source_media": True,  # GET /media/{take}/source/{name} (Range) and .../poster.jpg: the take before any run

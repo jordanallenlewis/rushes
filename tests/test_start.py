@@ -1,0 +1,327 @@
+# ruff: noqa: F811  (pytest fixtures imported from test_serve_api and taken by name)
+"""The start page's server side: a project named after its recording, its choices, and what the storyboard gets of them."""
+
+import json
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("httpx")
+
+from rushes import edit_log, profiles, projects, speech_model  # noqa: E402
+from rushes.contract import RushesError  # noqa: E402
+from rushes.pipeline import Ctx  # noqa: E402
+from rushes.serve import start  # noqa: E402
+from rushes.storyboard import propose  # noqa: E402
+
+from .test_serve_api import AUTH, make_client, root  # noqa: E402,F401
+
+
+def post(c, url, **body):
+    return c.post(url, json=body, headers=AUTH)
+
+
+@pytest.fixture
+def beach(root):
+    """A project begun with one recording that has not arrived yet."""
+    c = make_client(root)
+    got = post(c, "/api/takes", file="Beach day.mp4")
+    assert got.status_code == 201, got.text
+    return SimpleNamespace(c=c, take=root / got.json()["data"]["take"], url="/api/takes/Beach day", root=root)
+
+
+def listed(b):
+    return next((t for t in b.c.get("/api/takes", headers=AUTH).json()["data"] if t["take"] == b.take.name), None)
+
+
+@pytest.mark.parametrize(
+    "file, folder, name",
+    [
+        ("Beach day.mp4", "Beach day", "Beach day"),
+        ("IMG_1234.MOV", "IMG_1234", "IMG_1234"),
+        ("Übung am See (1).mp4", "Ubung am See 1", "Übung am See (1)"),
+        ("..hidden.mp4", "hidden", "..hidden"),
+        ("CON.mp4", f"Video {date.today()}", "CON"),
+        ("profiles.mp4", f"Video {date.today()}", "profiles"),
+        ("旅行.mp4", f"Video {date.today()}", "旅行"),
+        ("a/../../b.mp4", "a .. .. b", "a/../../b"),
+        (".mp4", "mp4", ".mp4"),
+        ("x" * 300 + ".mp4", "x" * 100, "x" * 120),
+    ],
+)
+def test_a_project_is_called_after_its_recording(root, file, folder, name):
+    got = post(make_client(root), "/api/takes", file=file).json()["data"]
+    assert (got["take"], got["name"]) == (folder, name)
+    assert (root / folder).is_dir()
+
+
+def test_each_recording_gets_a_name_of_its_own(root):
+    c = make_client(root)
+    (root / "IMG_1 2").write_text("a file somebody put there")
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda _: start.create(root, "IMG_1.mp4")["take"], range(8)))
+    assert len(set(got)) == 8 and "IMG_1" in got and "IMG_1 2" not in got
+    names = [post(c, "/api/takes", file="IMG_1.mp4").json()["data"]["name"] for _ in range(2)]
+    assert names == ["IMG_1 10", "IMG_1 11"]
+
+
+def test_a_project_without_footage_is_listed(beach):
+    (beach.root / "somebody's folder").mkdir()
+    row = listed(beach)
+    assert (row["name"], row["name_source"], row["videos"], row["runs"]) == ("Beach day", "file", [], [])
+    assert not [t for t in beach.c.get("/api/takes", headers=AUTH).json()["data"] if "somebody" in t["take"]]
+
+
+def test_choices_are_there_after_a_restart(beach):
+    post(beach.c, f"{beach.url}/start", style="vlog", shape="upright")
+    post(beach.c, f"{beach.url}/start", length=30, about="Our day\nat the beach", name="Summer")
+    again = make_client(beach.root).get(f"{beach.url}/start", headers=AUTH).json()["data"]
+    want = {
+        "name": "Summer",
+        "named": "person",
+        "style": "vlog",
+        "shape": "upright",
+        "length": 30,
+        "about": "Our day\nat the beach",
+    }
+    assert again == {"take": "Beach day", **want}
+    assert (listed(beach)["name"], listed(beach)["name_source"]) == ("Summer", "manual")
+
+
+def test_two_pages_at_once_lose_nothing(beach):
+    want = {"style": "vlog", "shape": "wide", "length": 60, "about": "x", "name": "Y"}
+    ts = [threading.Thread(target=start.save, args=(beach.take, {k: v})) for k, v in want.items()]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert {k: start.view(beach.take)[k] for k in want} == want
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"shape": "round"},
+        {"length": 5},
+        {"length": True},
+        {"length": 1e9},
+        {"style": "../x"},
+        {"about": "x" * 2001},
+        {"name": " "},
+        {"run": 1},
+    ],
+)
+def test_a_bad_choice_changes_nothing(beach, body):
+    before = start.read(beach.take)
+    assert post(beach.c, f"{beach.url}/start", **body).status_code == 400
+    assert start.read(beach.take) == before
+
+
+def prof(name="talking-head"):
+    return profiles.load(name)
+
+
+def test_the_choices_reach_the_storyboard_and_the_run(beach):
+    start.save(beach.take, {"shape": "upright", "length": 30, "about": "The harbour, and nothing else"})
+    start.apply(beach.take, prof())
+    ctx = Ctx(beach.take, beach.take / "_rushes" / "talking-head", prof())
+    assert (ctx.p("render.width"), ctx.p("render.height"), ctx.p("cut.selector_target_s")) == (1080, 1920, 30.0)
+    assert propose.maker_words(ctx.profile, beach.take) == "The harbour, and nothing else"
+
+
+def test_the_choices_are_where_the_history_starts(beach):
+    start.save(beach.take, {"shape": "upright", "about": "one"})
+    start.apply(beach.take, prof())
+    history = edit_log.load(beach.take)
+    assert history["operations"] == [] and history["start"]["brief"] == "one"
+    start.save(beach.take, {"about": "two", "shape": None})  # still nothing was edited
+    start.apply(beach.take, prof())
+    history = edit_log.load(beach.take)
+    assert history["operations"] == [] and history["start"] == {"brief": "two"}
+
+
+def test_a_later_choice_is_a_change_that_can_be_undone(beach):
+    start.save(beach.take, {"about": "one", "length": 30})
+    start.apply(beach.take, prof())
+    row = {
+        "schema": edit_log.SCHEMA,
+        "op": "t1",
+        "by": "person",
+        "at": "2026-01-01T00:00:00Z",
+        "say": "x",
+        "set": [{"entry": "title", "to": "T"}],
+    }
+    edit_log.write(beach.take, [row])
+    start.save(beach.take, {"about": "two", "length": 0})
+    start.apply(beach.take, prof())
+    state = edit_log.sync(beach.take)["entries"]
+    assert state == {"brief": "two", "title": "T"}
+    assert [r["say"] for r in edit_log.load(beach.take)["operations"]] == ["x", start.SAY]
+
+
+def test_words_changed_later_stay(beach):
+    """Changed on the storyboard, then the storyboard is made again: the older words of the start page stay away."""
+    start.save(beach.take, {"about": "one", "shape": "upright"})
+    start.apply(beach.take, prof())
+    row = {"schema": edit_log.SCHEMA, "op": "t1", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "x",
+           "set": [{"entry": "brief", "to": "mine"}, {"entry": "profile/captions.position", "to": 0.3}]}  # fmt: skip
+    edit_log.write(beach.take, [row])
+    start.apply(beach.take, prof())
+    assert edit_log.sync(beach.take)["entries"]["brief"] == "mine"
+    assert start.view(beach.take)["about"] == "mine"
+    start.save(beach.take, {"length": 60})
+    start.apply(beach.take, prof())
+    entries = edit_log.sync(beach.take)["entries"]
+    assert (entries["brief"], entries["profile/captions.position"], entries["profile/cut.target_s"]) == ("mine", 0.3, 60.0)
+
+
+def test_a_shape_the_style_has_anyway_changes_nothing(beach):
+    start.save(beach.take, {"shape": "wide", "length": 0})
+    start.apply(beach.take, prof())
+    assert not (beach.take / "edits.json").exists()
+    assert start.settings_of({"shape": "upright"}, prof("short-vertical")) == {}
+    assert start.settings_of({"shape": "wide"}, prof("short-vertical"))["render.width"] == 1920
+
+
+def test_as_long_as_it_needs_wins_over_a_style_with_a_length(beach):
+    own = SimpleNamespace(get=lambda k, d=None: {"cut.selector_target_s": 45, "render.width": 16, "render.height": 9}.get(k, d))
+    assert start.settings_of({"length": 0}, own) == {"cut.selector": "off", "cut.selector_target_s": 0.0}
+    assert start.settings_of({}, own) == {} and start.settings_of({"length": 0}, prof()) == {}
+
+
+def test_only_a_project_without_footage_is_removed(beach):
+    (beach.take / "clip.mp4").write_bytes(b"x")
+    assert post(beach.c, f"{beach.url}/discard").status_code == 400
+    assert (beach.take / "clip.mp4").exists()
+    (beach.take / "clip.mp4").rename(beach.take / "notes.txt")
+    assert post(beach.c, f"{beach.url}/discard").status_code == 400
+    (beach.take / "notes.txt").unlink()
+    start.save(beach.take, {"about": "x", "shape": "upright"})
+    (beach.take / ".edits.lock.d").mkdir()
+    assert post(beach.c, f"{beach.url}/discard").status_code == 200
+    assert not beach.take.exists() and listed(beach) is None
+
+
+def test_a_link_is_never_followed(beach, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("x")
+    (beach.root / "linked").mkdir()
+    (beach.root / "linked" / "_rushes").symlink_to(outside)
+    for call in (lambda: start.save(beach.root / "linked", {"about": "x"}), lambda: start.discard(beach.root / "linked")):
+        with pytest.raises(RushesError):
+            call()
+    assert [p.name for p in outside.iterdir()] == ["keep.txt"]
+
+
+def test_the_first_name_stays_until_there_is_a_better_one(beach):
+    run = beach.take / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    assert projects.display_name("Beach day", run)["source"] == "file"
+    (run / "out" / "meta.json").write_text(json.dumps({"snippet": {"title": "Lands on a word"}}))
+    assert projects.display_name("Beach day", run)["name"] == "Lands on a word"
+    start.save(beach.take, {"name": "Summer"})
+    assert projects.display_name("Beach day", run)["name"] == "Summer"  # typed by a person: no title replaces it
+    projects.rename(beach.take, "talking-head", None)
+    assert projects.display_name("Beach day", run)["name"] == "Lands on a word"
+
+
+# ---------------------------------------------------------------------------------------------- the model, and the start
+class Speech:
+    """The download as the server sees it, moved on by the test."""
+
+    def __init__(self):
+        self.now, self.started, self.stopped = {"state": "missing", "size": 100, "name": "m"}, 0, 0
+
+    def view(self, prof, take=None):
+        return dict(self.now)
+
+    def start(self, prof):
+        self.started += 1
+        self.now = {"state": "downloading", "done": 10, "total": 100, "left": 9}
+        return self.now
+
+    def stop(self):
+        self.stopped += 1
+
+
+@pytest.fixture
+def waiting(root, monkeypatch, tmp_path):
+    speech = Speech()
+    monkeypatch.setattr(speech_model, "Fetch", lambda: speech)
+    c = make_client(root)
+    take = post(c, "/api/takes", file="a.mp4").json()["data"]["take"]
+    (tmp_path / "maker.py").write_text(
+        "import pathlib, sys\npathlib.Path(sys.argv[1]).write_text(' '.join(sys.argv[2:]))\nprint('{\"ok\": true}')"
+    )
+    c.app.state.makers.prefix = [sys.executable, str(tmp_path / "maker.py"), str(tmp_path / "ran")]
+    url = f"/api/takes/{take}/storyboard"
+
+    def making(ok, within=10):
+        end = time.monotonic() + within
+        while time.monotonic() < end:
+            got = c.get(f"{url}?profile=talking-head", headers=AUTH).json()["data"]["making"]
+            if ok(got):
+                return got
+            time.sleep(0.03)
+        raise AssertionError(got)
+
+    return SimpleNamespace(c=c, speech=speech, url=url, making=making, ran=tmp_path / "ran")
+
+
+def test_the_storyboard_waits_for_the_speech_model(waiting):
+    w = waiting
+    assert post(w.c, f"{w.url}/make", profile="talking-head").status_code == 202
+    got = w.making(lambda m: m.get("waits"))
+    assert (got["state"], got["step"], got["waits"]["done"], got["waits"]["total"]) == ("running", "speech-model", 10, 100)
+    post(w.c, f"{w.url}/make", profile="talking-head")
+    assert w.speech.started == 1 and not w.ran.exists()
+    w.speech.now = {"state": "ready"}
+    got = w.making(lambda m: m["state"] != "running")
+    assert got["state"] == "done" and "waits" not in got and w.ran.exists()
+
+
+def test_a_model_that_cannot_be_had_is_told_and_tried_again(waiting):
+    w = waiting
+    post(w.c, f"{w.url}/make", profile="talking-head")
+    w.speech.now = {"state": "failed", "message": speech_model.NO_NETWORK}
+    got = w.making(lambda m: m["state"] == "failed")
+    assert (got["error"], got["needs"]) == (speech_model.NO_NETWORK, "speech-model") and "safe" in got["error"]
+    assert not w.ran.exists()
+    w.speech.now = {"state": "ready"}
+    post(w.c, f"{w.url}/make", profile="talking-head")
+    assert w.making(lambda m: m["state"] != "running")["state"] == "done"
+
+
+def test_waiting_can_be_stopped(waiting):
+    w = waiting
+    post(w.c, f"{w.url}/make", profile="talking-head")
+    w.making(lambda m: m.get("waits"))
+    post(w.c, f"{w.url}/make", profile="talking-head", stop=True)
+    assert w.making(lambda m: m["state"] != "running")["state"] == "stopped"
+    assert w.speech.stopped and not w.ran.exists()
+
+
+def test_the_words_are_shown_before_there_is_a_storyboard(waiting):
+    w = waiting
+    post(w.c, w.url.replace("storyboard", "start"), about="For my family")
+    post(w.c, f"{w.url}/make", profile="talking-head")
+    assert w.c.get(f"{w.url}?profile=talking-head", headers=AUTH).json()["data"]["brief"] == "For my family"
+
+
+def test_a_transcript_of_ones_own_can_be_sent(waiting):
+    w = waiting
+    url = w.url.replace("storyboard", "upload")
+    assert w.c.put(f"{url}/transcript.srt", content=b"1\n00:00:00,000 --> 00:00:01,000\nHello\n", headers=AUTH).status_code == 201
+    assert w.c.put(f"{url}/other.srt", content=b"x", headers=AUTH).status_code == 400
+    assert w.c.put(f"{url}/transcript.vtt", content=b"x" * (start.TRANSCRIPT_MOST + 1), headers=AUTH).status_code == 413
+
+
+def test_styles_come_with_what_their_cards_are_drawn_from(beach):
+    rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
+    tall = {r["name"]: (r["facts"].get("render.height") or 0) > (r["facts"].get("render.width") or 0) for r in rows}
+    assert tall["short-vertical"] and not tall["talking-head"]
