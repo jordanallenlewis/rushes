@@ -947,3 +947,15 @@ def test_a_spoken_storyboard_of_an_older_rushes_is_met_and_not_lost(make):
     _, _, _, two = make(Model(likes="The crane broke"))
     assert any(r["way"] == "the one there was" for r in two["made"]["ideas"]) and first_line(two).startswith("The crane broke")
     assert best.versions(m.dir)[-1]["say"] == "From before"
+
+
+def test_what_somebody_points_at_and_nobody_knows_is_asked_and_not_guessed(again, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
+    slides = [row(f"Slide{k}.png", "still", shots=[shot(0, 0, None)], duration=0.0) for k in (1, 2)]
+    m, _ = again(spoken(LONG, slides), **{"retakes.enabled": False})
+    points = {"faults": [{"beat": 2, "better": "ask", "what": "Here is the plan, and nobody sees it"}]}
+    ask = {"questions": ["Which of your slides shows the plan of the boat?"]}
+    answers(monkeypatch, *[Model(questions=ask, **{"pictures by name": points})] * 600)
+    doc = m.make()
+    assert doc["made"]["ended"] == "tried" and doc["weak"][0]["what"].startswith("Here is the plan")
+    assert doc["questions"][0]["ask"] == ask["questions"][0] and not any(b["seen"].get("file") for b in doc["beats"])

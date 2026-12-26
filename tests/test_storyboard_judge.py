@@ -268,3 +268,26 @@ def test_a_stranger_who_leaves_counts_also_when_the_quote_is_wrong(tmp_path, mon
     (right,), _ = judge.stranger(st, doc)
     assert (wrong["beat"], wrong["words"], wrong["matters"]) == (1, "", True)
     assert right["beat"] == 2 and right["words"]
+
+
+def test_nobody_guesses_what_is_on_a_slide(tmp_path, monkeypatch):
+    """The first slide is often only a title: by its number the wrong one was shown for "this is the plan"."""
+    slides = [row(f"Slide{k}.png", "still", shots=[shot(0, 0, None)], duration=0.0) for k in (1, 2)]
+    st, plan = story(tmp_path, spoken(extra=slides))
+    st.settle(plan)
+    doc = laid(st, plan)
+    asked = answers(monkeypatch, {"faults": [{"beat": 2, "better": "ask", "what": "Here is the plan, and nobody sees it"}]})
+    (one,) = judge.named(st, doc)
+    assert (one["beat"], one["better"], one["tried"], one["matters"]) == (2, "none", True, True)
+    better = asked[0]["schema"]["properties"]["faults"]["items"]["properties"]["better"]["enum"]
+    assert better == ["ask"] and "Slide1.png, Slide2.png" in asked[0]["user"]
+
+
+@pytest.mark.parametrize(
+    ("name", "nothing"),
+    [("Slide3.png", True), ("IMG_0552.mp4", True), ("20260613_123002.mp4", True), ("Screenshot 2026-04-18 at 11.31.20.png", True),
+     ("P1040233.MP4", True), ("A003_02.mp4", True), ("Folie 4.jpg", True), ("machines.jpg", False), ("last one, sunset.mp4", False),
+     ("clip_02 sticks.mp4", False), ("the boat floats.mp4", False), ("桥.jpg", False), ("map.png", False)],
+)  # fmt: skip
+def test_a_name_that_says_nothing(name, nothing):
+    assert board.says_nothing(name) is nothing

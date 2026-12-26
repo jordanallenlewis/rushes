@@ -427,7 +427,7 @@ NAMED_TASK = """You cannot see the pictures of this video, only what they are ca
 These are there as well and could be shown while the voice goes on:
 {other}
 
-First look for beats where somebody points at something ("this is the plan", "here you see", "they come in here") and only the speaker is seen: what he points at has to be there, also a second time. Numbered slides come in the order in which they are talked about, and a slide whose content nobody confirmed is still the best guess. Then for a beat where somebody would clearly want to see one of these, because it shows the very thing that is told there. Name at most {most}, the clearest first. Not where it is only roughly about it, and not where a face tells something that moves people.
+First look for beats where somebody points at something ("this is the plan", "here you see", "they come in here") and only the speaker is seen: what he points at has to be there, also a second time.{ask} Then for a beat where somebody would clearly want to see one of these, because it shows the very thing that is told there. Name at most {most}, the clearest first. Not where it is only roughly about it, and not where a face tells something that moves people.
 For each: beat = its number, better = the code of the picture, what = what is told there and not seen, in at most 20 plain words. An empty list is a good answer."""
 
 
@@ -437,13 +437,25 @@ def _files(beat: dict) -> set[str | None]:
 
 
 def named(story: Story, doc: dict) -> list[dict] | None:
-    """Without eyes: a picture that by its name shows what a beat only tells, or what somebody points at there."""
-    options = story.options()
+    """Without eyes: a picture that by its name shows what a beat only tells, or what somebody points at there. Where only
+    pictures are left whose names say nothing, nobody guesses: that the thing is not seen stays a fault, for the maker."""
+    every = story.options()
+    options = {
+        k: v for k, v in every.items() if (story.shot(v.get("shot")) or {}).get("shows") or not board.says_nothing(v["file"])
+    }
+    hidden = [v["file"] for k, v in every.items() if k not in options]
+    ask = (
+        f' When it can only be one of {", ".join(hidden[:12])}, of which nobody knows what is on them: better = "ask".'
+        if hidden
+        else ""
+    )
     row = _obj(
-        beat={"type": "integer", "minimum": 1, "maximum": len(doc["beats"])}, better={"enum": list(options)}, what=_text(200)
+        beat={"type": "integer", "minimum": 1, "maximum": len(doc["beats"])},
+        better={"enum": [*options, *(["ask"] if hidden else [])]},
+        what=_text(200),
     )
     other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s, {v['file']})" for k, v in options.items())
-    user = NAMED_TASK.format(video=numbered(doc), other=other, most=NAMED_MOST)
+    user = NAMED_TASK.format(video=numbered(doc), other=other or "nothing whose name says what it is", most=NAMED_MOST, ask=ask)
     got = story.ask(
         "pictures by name", user, _obj(faults={"type": "array", "maxItems": NAMED_MOST, "items": row}), most=400, system=WATCHER
     )
@@ -451,9 +463,10 @@ def named(story: Story, doc: dict) -> list[dict] | None:
         return None
     return [
         {"lens": "pictures", "check": "pictures", "beat": r["beat"], "what": no_numbers(" ".join(r["what"].split()).rstrip(".")) or OTHER_PICTURE,
-         "words": "", "better": r["better"], "matters": True, "by": "model"}
+         "words": "", "better": r["better"] if r["better"] in options else "none", "matters": True, "by": "model"}
+        | ({} if r["better"] in options else {"tried": True})
         for r in got["faults"]
-        if options[r["better"]]["file"] not in _files(doc["beats"][r["beat"] - 1])
+        if r["better"] not in options or options[r["better"]]["file"] not in _files(doc["beats"][r["beat"] - 1])
     ]  # fmt: skip
 
 

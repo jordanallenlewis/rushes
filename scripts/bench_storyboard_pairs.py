@@ -7,6 +7,9 @@ are asked other questions than the ones Rushes asks itself (``rushes.storyboard.
 was said in the recordings, and ``--model`` can name models that
 did not make the storyboards. A pair is won by more than half of all answers with at least two more than the other side.
 
+A ``pictures.json`` beside a recording, {file name: what is really on it}, is what the judges read over a beat. Without it they
+take a wrong slide for the right one, because all they have is its name.
+
 The storyboards hold the recordings' words: keep them outside the repository.
 
     python scripts/bench_storyboard_pairs.py OLD_DIR NEW_DIR --set llm.provider=PROVIDER [--model NAME ...] [--out FILE]
@@ -58,6 +61,20 @@ def both(old: Path, new: Path) -> tuple[dict[str, tuple[dict, dict]], list[str]]
     names = sorted({x.stem for x in old.glob("*.json")} | {x.stem for x in new.glob("*.json")})
     got = {n: (board(old / f"{n}.json"), board(new / f"{n}.json")) for n in names}
     return {n: (a, b) for n, (a, b) in got.items() if a and b}, [n for n, (a, b) in got.items() if not (a and b)]
+
+
+def truly(doc: dict, folder: Path) -> dict:
+    """The storyboard with what its pictures really show."""
+    try:
+        known = json.loads((folder / "pictures.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return doc
+    doc = json.loads(json.dumps(doc))
+    for b in doc["beats"]:
+        for s in (b["seen"], b["seen"].get("until_then") or {}, *b["seen"].get("more", [])):
+            if s.get("file") in known:
+                s["shows"] = known[s["file"]]
+    return doc
 
 
 def recorded(docs: tuple[dict, ...]) -> str:
@@ -122,7 +139,7 @@ def main() -> int:
     cfg = prof.section("llm")
     pairs, missing = both(args.old, args.new)
     jobs = [(n, m, who, flip) for n in pairs for m in args.model or [""] for who in JUDGES for flip in (False, True)]
-    shown = {n: (*(watched(d) for d in docs), recorded(docs)) for n, docs in pairs.items()}
+    shown = {n: (*(watched(truly(d, args.new / n)) for d in docs), recorded(docs)) for n, docs in pairs.items()}
     of = {
         n: Ctx(args.new / n, args.new / n / "_rushes" / prof.name / "work/storyboard", prof, apply_take_profile=False)
         for n in pairs

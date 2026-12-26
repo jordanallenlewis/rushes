@@ -809,6 +809,19 @@ def _file_text(name: str) -> str:
     return re.sub(r"[-_]+", " ", Path(name).stem)
 
 
+# what cameras, programs and phones call a picture; whoever has not seen it learns nothing from such a name
+NUMBERED = re.compile(
+    r"(?:\d|(?<![^\W\d_])(?:slides?|folien?|diapositivas?|img|image|bild|dscn?|dscf|pict?|pictures?|photos?|fotos?|screens?hots?|screenshot|"
+    r"scan|mvi|mov|movie|gopr|gh|gx|clips?|vid|videos?|rec|file|untitled|frame|still|pxl|dji|page|seite|copy|kopie|at|am|pm|[a-z])(?![^\W\d_])|[\W_])*",
+    re.I,
+)
+
+
+def says_nothing(name: str) -> bool:
+    """Whether the name of a file does not tell what is on it: a number, a date, or "Slide3"."""
+    return NUMBERED.fullmatch(Path(name).stem) is not None
+
+
 def seen_text(s: dict, before: dict | None = None) -> str:
     """What a beat shows, in words; ``before`` is what the beat before it shows, so that nothing is described twice."""
     text = _seen_text(s, before)

@@ -44,3 +44,12 @@ def test_a_recording_with_one_storyboard_is_named(tmp_path, capsys):
             (tmp_path / side / f"{n}.json").write_text(json.dumps({"ok": False}))
     got, missing = pairs.both(tmp_path / "old", tmp_path / "new")
     assert got == {} and missing == ["a", "b"]
+
+
+def test_the_judges_read_what_a_picture_really_shows(tmp_path):
+    slide = {"kind": "still", "file": "Slide1.png", "until_then": {"kind": "clip", "file": "x.mp4"}}
+    doc = {"beats": [{"seen": slide}, {"seen": {"kind": "speaker"}}]}
+    assert pairs.truly(doc, tmp_path) is doc
+    (tmp_path / "pictures.json").write_text(json.dumps({"Slide1.png": "only a title", "x.mp4": "a dog"}))
+    got = pairs.truly(doc, tmp_path)["beats"][0]["seen"]
+    assert got["shows"] == "only a title" and got["until_then"]["shows"] == "a dog" and "shows" not in slide
