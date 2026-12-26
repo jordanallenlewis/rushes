@@ -471,6 +471,18 @@ def test_failed_retranscription_with_old_sentences_is_withheld(tmp_path, monkeyp
     assert _withheld(_call(tmp_path, "rushes_status"), "transcribe did not finish")
 
 
+def test_the_settings_a_sign_off_is_about_are_not_a_phone_number():
+    """They stand in state.json, which rushes_status returns, as digests; now and then one reads like a number."""
+    from rushes import agent_rights, detect
+
+    odd = "a" * 20 + "4155550123" + "b" * 34
+    state = {"stages": {"sfx": {}}}
+    agent_rights.note_settings(state, "sfx", "done", "k", None, {"sound.sfx": "off"})
+    said = {"stages": {"sfx": dict.fromkeys(state["stages"]["sfx"], odd)}, "made_with": dict.fromkeys(state["made_with"], odd)}
+    for value, clean in ((said, True), ({"settings": "415-555-0123"}, False)):
+        assert (not detect.scan_text(gate.outgoing_text({"data": value}), True, True, [])) is clean
+
+
 def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
     """One random id in a hundred has only digits: a review pack or a status must not be withheld for it."""
     digest = "a2125551234bcdef"  # holds a ten-digit run
