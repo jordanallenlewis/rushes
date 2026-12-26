@@ -56,11 +56,13 @@ def said(e: dict, edits: dict | None) -> dict:
     return {k: row[k] for k in ("style", "duration_s") if k in row}
 
 
-def not_drawn_yet(rows: list[dict], edits: dict | None, fps: float) -> None:
-    """Give each transition of the pack that was answered since it was drawn what the answer was (``asked``)."""
+def not_drawn_yet(rows: list[dict], edits: dict | None, fps: float, drawn: list[dict] | None = None) -> None:
+    """Give each transition of the pack that was answered since it was drawn what the answer was (``asked``). ``drawn``: the
+    entries the stages had read when they drew: what they made of one, a straight cut where a dissolve would show the speaker
+    twice, is how it looks."""
     for e in rows:
         want = said(e, edits)
-        if not want:
+        if not want or (e["join"] != "bumper" and said(e, {"transitions": drawn or []}) == want):
             continue
         same = want.get("style", e["style"]) == e["style"]
         if same and (e["style"] == "none" or abs(want.get("duration_s", e["duration_s"]) - e["duration_s"]) <= 1 / fps):

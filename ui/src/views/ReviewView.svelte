@@ -274,7 +274,7 @@
     return () => { current = false; };
   });
 
-  // a transition answered, or undone, since it was drawn: the list says so (`asked`) once it is read again
+  // the edit changed: a transition answered since it was drawn says so (`asked`) once the list is read again
   let edited: number | null = null;
   $effect(() => {
     const n = s.edits.view?.total ?? null;

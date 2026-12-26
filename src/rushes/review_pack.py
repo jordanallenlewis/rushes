@@ -1158,7 +1158,13 @@ def build(
         joins=split_joins(edl, brs, lay) or None,
         transitions=review_joins.listed(edl, output_fps(edl), mvs, *seen, None if draft else done),
     )
-    review_joins.not_drawn_yet(p.get("transitions") or [], ed, output_fps(edl))
+    drawn = []  # the answers each stage had read when it wrote its file
+    for name in ("moves", "broll", "layout"):
+        made = decision_file(f"{name}.json")
+        read = made.with_name(f"edits_{name}.json")
+        if made.exists() and read.exists() and made.stat().st_mtime_ns >= read.stat().st_mtime_ns:
+            drawn += read_artifact(read, f"edits_{name}").get("transitions") or []
+    review_joins.not_drawn_yet(p.get("transitions") or [], ed, output_fps(edl), drawn)
     if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
         if findings := jload(record).get("findings"):
             p["findings"] = draft_findings(findings, p["captions"])

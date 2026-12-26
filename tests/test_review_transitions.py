@@ -389,3 +389,28 @@ def test_a_model_reads_where_a_transition_is_and_how_it_looks(monkeypatch) -> No
     assert len(lines) < len(_pack()["transitions"]) and not [x for x in lines if " none" in x]  # no line for every cut
     assert any("broll_in, dissolve 0.2 s" in x for x in lines) and not [x for x in lines if "None" in x]
     assert "transitions.cut=" not in seen[0]  # nothing is set there: no line about it
+
+
+def test_an_answer_the_picture_refused_is_not_said_to_be_on_its_way(tmp_path) -> None:
+    """The stage read it and left a straight cut: that is how the join looks now, and no next run changes it."""
+    import os
+
+    from .test_moves_covers import _jumpy_run
+    from .test_moves_stage import _events
+
+    ctx = _jumpy_run(tmp_path)
+    _events(ctx)
+    build = lambda: rp.build(ctx.outdir, tmp_path / "pack", take=ctx.take)["transitions"]  # noqa: E731
+    edits = {"schema": "rushes.edits/2", "transitions": []}
+    for t in build():
+        assert t["join"] == "cut"
+        edits["transitions"].append({**RJ.place(t), "style": "dissolve", "duration_s": 0.4})
+    (ctx.take / "edits.json").write_text(json.dumps(edits))
+    assert all(t["asked"]["style"] == "dissolve" for t in build())
+    _events(ctx)
+    rows = build()
+    assert rows and any(t["style"] == "none" for t in rows), "one is refused: the speaker jumps there"
+    assert not [t for t in rows if "asked" in t]
+    made, read = ctx.w("moves.json"), ctx.w("edits_moves.json")
+    os.utime(read, ns=(0, made.stat().st_mtime_ns + 1))  # the next run has read an answer and not drawn it yet
+    assert [t for t in build() if "asked" in t]

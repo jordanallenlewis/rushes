@@ -49,12 +49,17 @@ def test_one_apply_is_one_change_for_each_decision(project):
     assert not edits.get("cut") and edits["captions"][0]["text"] == "Changed words"
 
 
-def test_an_undone_decision_can_be_applied_again(project):
+def test_an_undone_decision_can_be_given_again(project):
+    """What was undone stays undone while the decision only stands in the file; taken out and put back, it is a new one."""
     ctx, pack = project
     save(ctx, decided(pack)[:1])
     feedback.apply_to_run(ctx, load("talking-head"))
     assert not feedback.apply_to_run(ctx, load("talking-head"))["edits_changed"]  # in place already
     edit_history.act(ctx.take, "undo", by="person")
+    assert not feedback.apply_to_run(ctx, load("talking-head"))["edits_changed"]
+    save(ctx, [])
+    feedback.apply_to_run(ctx, load("talking-head"))
+    save(ctx, decided(pack)[:1])
     again = feedback.apply_to_run(ctx, load("talking-head"))
     assert again["edits_changed"] and read_artifact(ctx.take / "edits.json", "edits")["cut"]
     assert [r["state"] for r in shown(ctx)] == ["undone", "on"]

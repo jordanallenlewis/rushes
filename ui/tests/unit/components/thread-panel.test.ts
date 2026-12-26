@@ -34,6 +34,25 @@ describe('ThreadPanel', () => {
     expect(onrun).toHaveBeenCalledOnce();
   });
 
+  it('tells the page which decisions a message answered, so that they take the place of older choices (#394)', async () => {
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+    vi.spyOn(app.client, 'say').mockResolvedValue({
+      message: { id: 'm1', from: 'you', text: 'no music', at }, reply: { id: 'm2', from: 'rushes', text: 'Changed.', at, status: 'applied', decisions: ['music:0123456789'] },
+      rerun_from: null, next: null, run: null,
+    });
+    const { Session } = await import('../../../src/lib/session.svelte');
+    const s = new Session('t', 'p');
+    s.runKnown = true;
+    const loadFeedback = vi.spyOn(s, 'loadFeedback').mockResolvedValue();
+    const had = app.caps;
+    app.caps = { ...had, thread: true };
+    render(ThreadPanel, { take: 't', profile: 'p', s });
+    await fireEvent.input(await screen.findByLabelText('Message to Rushes'), { target: { value: 'no music' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await vi.waitFor(() => expect(loadFeedback).toHaveBeenCalledWith(['music:0123456789']));
+    app.caps = had;
+  });
+
   it('has an empty and an error view, and the error retries', async () => {
     const load = vi.spyOn(app.client, 'thread').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ messages: [] });
     render(ThreadPanel, { take: 't', profile: 'p' });

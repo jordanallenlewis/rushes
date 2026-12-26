@@ -306,6 +306,16 @@ describe('the last answer about a decision counts, whatever it is about (#394)',
     s.undo();
     expect(s.feedbackFile().decisions).toEqual([]);
     expect(s.fb.dirty).toBe(false);
+    s.redo();
+    expect(s.feedbackFile().decisions).toEqual([no('removed:0123456789')]);
+  });
+
+  it('a note the chat took back goes, and mine stays', async () => {
+    const { s, read } = await open({ decisions: [], notes: [{ t: 1, text: 'from the chat' }] });
+    s.edit((fb, changes) => ({ fb: { ...fb, notes: [...fb.notes, { t: 2, text: 'mine' }] }, changes }));
+    read.mockResolvedValue({ decisions: [], notes: [], rev: 'b' } as never);
+    await s.loadFeedback([]);
+    expect(s.feedbackFile().notes).toEqual([{ t: 2, text: 'mine' }]);
   });
 
   it('a choice made here on top of what the chat took back stays', async () => {
@@ -374,10 +384,12 @@ describe('the last answer about a decision counts, whatever it is about (#394)',
   });
 
   it('a draft is found again when the file has its decisions in another order', async () => {
-    const [a, b] = ['caption:bbbbbbbbbb', 'caption:aaaaaaaaaa'];
-    const { s, read, Session } = await open({ decisions: [change(a, { text: 'One' }), no(b)] });
+    const [a, b] = ['caption:aaaaaaaaaa', 'caption:bbbbbbbbbb'];
+    const { s, save, read, Session } = await open({ decisions: [{ id: a, rev: '1', action: 'approve' }, no(b)] });
+    s.edit((fb, changes) => ({ fb, changes: [...changes, as(a, { text: 'One' })] })); // stands in the place of the Keep
+    await s.saveFeedback();
     s.edit((fb, changes) => ({ fb: { ...fb, notes: [{ t: 1, text: 'mine' }] }, changes }));
-    read.mockResolvedValue({ decisions: [no(b), change(a, { text: 'One' })], notes: [] } as never);
+    read.mockResolvedValue(save.mock.calls.at(-1)?.[2] as never);
     const again = new Session('t', 'p');
     await again.loadFeedback();
     expect(again.feedbackFile().notes).toEqual([{ t: 1, text: 'mine' }]);

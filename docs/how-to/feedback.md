@@ -241,7 +241,7 @@ the mark. The marked notes show again on the frame they were drawn on.
 - **A note keeps its answer.** A note about
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
   answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.
-  Delete the log to apply everything again.
+  Delete the log to apply everything in the file again, also what you undid.
 - **It says who decided.** Each entry saved through the studio or `rushes feedback save`, and each applied change,
   has an author: `person`, `agent` or `model` (a language model's suggestion, also when a person pressed Apply). The
   log carries it as `by`; for saved entries it is in `<take>/feedback_by.json`. A `feedback.json` written by hand has

@@ -59,7 +59,12 @@ def _entries(pack: dict) -> dict[str, dict]:
         "straight cut": (pack["transitions"][0], None),
     }
     return {
-        kind: {"id": e["id"], "rev": e["rev"], **({"action": "reject"} if ask is None else {"action": "change", **ask})}
+        kind: {
+            "id": e["id"],
+            "rev": e["rev"],
+            "key": e["key"],
+            **({"action": "reject"} if ask is None else {"action": "change", **ask}),
+        }
         for kind, (e, ask) in asks.items()
     }
 
@@ -395,6 +400,31 @@ def test_a_value_from_before_that_another_one_replaced_can_be_given_again(projec
     write_artifact(p.take / feedback.FILE, "feedback", {"profile": {"cut.max_pause": 1.0}})
     p.apply()
     assert p.edits()["profile"]["cut.max_pause"] == 1.0
+
+
+def test_an_older_answer_does_not_return_under_a_newer_one(project: Project) -> None:
+    """Saved words, other words in the chat, and then words of the page that are not applied yet: undoing the message leaves
+    the newest in the file."""
+    p = project
+    caption = p.entries["caption"]
+    p.page(caption | {"text": "First"})
+    said = p.chat("caption")
+    p.reads()
+    p.page(caption | {"text": "Newest"})
+    p.unchat(said)
+    assert [e["text"] for e in p.doc()["decisions"]] == ["Newest"]
+
+
+def test_a_page_of_another_profile_can_save_what_was_applied_in_the_first(project: Project) -> None:
+    p = project
+    p.write("piece")
+    p.apply()
+    p.opened("two")
+    p.pack["cuts"] = p.pack["cuts"][1:]  # its video has other pieces
+    p.opened("two")
+    p.reads()
+    p.page({"id": p.pack["captions"][0]["id"], "action": "approve"})
+    assert len(p.doc()["decisions"]) == 2
 
 
 def test_a_message_from_before_can_still_be_taken_back(project: Project) -> None:
