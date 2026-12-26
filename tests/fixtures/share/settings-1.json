@@ -139,6 +139,7 @@
   "cut.shot_max_s": {"kinds": ["number"], "choices": [], "limits": [0.4, 120]},
   "cut.shot_min_s": {"kinds": ["number"], "choices": [], "limits": [0.4, 60]},
   "cut.silence_db": {"kinds": ["number"], "choices": [], "limits": [-70, -15]},
+  "cut.split_edits": {"kinds": ["string"], "choices": ["off", "subtle", "strong"]},
   "cut.tail": {"kinds": ["number"], "choices": [], "limits": [0.3, 3]},
   "cut.voice_lead_frames": {"kinds": ["integer"], "choices": [], "limits": [-12, 12]},
   "description": {"kinds": ["string"], "choices": []},
