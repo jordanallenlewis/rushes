@@ -34,6 +34,10 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "chapters.strip_style",
         # cut
         "cut.engine",
+        # how long the video should be (seconds, bounded by the schema): with speech the selector, without the target
+        "cut.selector",
+        "cut.selector_target_s",
+        "cut.target_s",
         "cut.max_pause",
         "cut.loud_moments",
         "cut.loud_max_s",

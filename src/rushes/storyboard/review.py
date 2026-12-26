@@ -28,7 +28,7 @@ from .. import broll
 from ..cold_open import points_back
 from ..phrases import is_function
 from ..util import log
-from . import board, promise
+from . import board, fit_length, promise
 from .board import Plan
 from .propose import NEEDS_MOST, Story, _obj, _text, mend, no_numbers, sentence_case, unsupported
 
@@ -574,7 +574,9 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any)
         if new is not None:
             tidy(story, new)
             a, b = weight(story, plan), weight(story, new)
-            if b > a + 1.0:
+            if fit_length.leaves(plan, new, story.by_n, story.target()):
+                row["did"] = f"{did}: not kept, the video would no longer be as long as wanted"
+            elif b > a + 1.0:
                 row["did"] = f"{did}: not kept, it makes a new fault ({faults(story, new)[0]['what']})"
             else:
                 row["kept"] = prefers(story, plan, new) is True

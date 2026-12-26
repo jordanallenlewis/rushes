@@ -16,6 +16,7 @@ Invariants:
 - No card is proposed unless the person asked for it in words. Test: tests/test_storyboard_propose.py::test_no_card_unless_the_person_asks
 - What a profile says about style is never taken for what a recording is about. Test: tests/test_storyboard_propose.py::test_a_profile_never_says_what_a_take_is_about
 - Silent footage nobody described waits for one answer. Test: tests/test_storyboard_propose.py::test_silent_footage_waits_for_one_answer
+- With a wanted length the sketch and the story are about that long. Test: tests/test_storyboard_length.py::test_the_sketch_has_the_wanted_length
 - Pictures go to a model only with ``llm.frames``. Test: tests/test_storyboard_propose.py::test_pictures_need_consent
 """
 
@@ -36,7 +37,7 @@ from ..contract import RushesError
 from ..llm import ask_tiers, halves
 from ..phrases import is_function
 from ..util import log
-from . import board, promise
+from . import board, fit_length, promise
 from .board import Plan
 
 DESCRIBE_MOST = 12  # stills in one request
@@ -110,15 +111,19 @@ def cards_asked(prof: Any, about: str = "") -> set[str]:
     }
 
 
-def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "") -> Plan:
-    """What rules alone can decide: order, cuts, the profile's inserts and cards. It claims no more than that."""
+def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", *, whole: bool = False) -> Plan:
+    """What rules alone can decide: order, cuts, the length, the profile's inserts and cards. It claims no more than that.
+    ``whole``: with speech, everything usable, whatever length is wanted (what a model chooses from)."""
     plan = Plan(order=[u["n"] for u in units])
     plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], "not usable") for u in units if u["flag"]}
     if units and not board.speaks(units):
         _pick_looks(units, plan, prof)
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none
         plan.drop = {}
-    board.clean_edges(plan, {u["n"]: u for u in units})
+    by_n = {u["n"]: u for u in units}
+    board.clean_edges(plan, by_n)
+    if board.speaks(units) and not whole:
+        fit_length.hold(plan, by_n, fit_length.wanted(prof, speech=True), about)
     if units and not board.speaks(units):
         plan.waiting = not about
         _label_looks(look, units, plan)
@@ -136,17 +141,23 @@ def _label_looks(look: dict, units: list[dict], plan: Plan) -> None:
 def _pick_looks(units: list[dict], plan: Plan, prof: Any) -> None:
     """Without speech: the liveliest shots until the length the profile asks for, at most two moments of one shot."""
     target = float(prof.get("cut.target_s", 60.0) or 60.0)
+    source = str(getattr(prof, "source", {}).get("cut.target_s", ""))
+    chosen = bool(source) and Path(source).name != "base.toml"  # somebody asked for this length: it is filled if it can be
+    enough = target if chosen else min(target, 20.0)
     free = [u for u in units if u["n"] not in plan.drop]
     total, taken, per_shot = 0.0, set(), {}
     steady = lambda u: -abs(min(u["motion"], 0.06) - 0.03)  # noqa: E731 - some life, but not a blur
     for u in sorted(free, key=lambda u: (not u.get("loud"), per_shot.get(u["shot"], 0), -steady(u), u["n"])):
         again = per_shot.get(u["shot"], 0)  # a second moment of a shot only when there is little to show
-        if total + u["s"] > target + 1.0 or again >= 2 or (again and total >= min(target, 20.0)):
+        if total + u["s"] > target + 1.0 or again >= 2 or (again and total >= enough):
             continue
         taken.add(u["n"])
         per_shot[u["shot"]] = per_shot.get(u["shot"], 0) + 1
         total += u["s"]
-    plan.drop |= {u["n"]: "another moment of the same shot is in" for u in free if u["n"] not in taken}
+    for u in free:
+        if u["n"] not in taken:
+            too_long = chosen and u["shot"] not in per_shot
+            plan.drop[u["n"]] = fit_length.WHY if too_long else "another moment of the same shot is in"
 
 
 def library(ctx: Any) -> list[dict]:
@@ -455,9 +466,7 @@ class Story:
         return [u for u in self.units if not u.get("again")]
 
     def target(self) -> float:
-        if self.units and not self.speech:
-            return float(self.prof.get("cut.target_s", 0) or 0)
-        return float(self.prof.get("cut.selector_target_s", 0) or 0) if self.prof.get("cut.selector", "off") != "off" else 0.0
+        return fit_length.wanted(self.prof, self.speech or not self.units)
 
     def shot_text(self, s: dict) -> str:
         if not self.speech:
@@ -623,8 +632,13 @@ class Story:
             self.hear_again()
             if (found := promise.find(self)) is None:
                 return plan
+            if self.target():  # the sketch chose for the length; the model chooses for itself, from everything
+                full = rules_plan(self.look, self.recorded, self.prof, whole=True)
+                total = sum(u["s"] for u in self.recorded if u["n"] not in full.drop)
+            else:
+                full = plan
             start = Plan(
-                drop=dict(plan.drop), order=list(plan.order), spelling=dict(self.spelling), by="model"
+                drop=dict(full.drop), order=list(full.order), spelling=dict(self.spelling), by="model"
             )  # the sketch's beats do not bind it
             spare = total - self.least(total, self.target())
             start.promise = found["what"]
@@ -709,6 +723,8 @@ class Story:
         self.mend(new)
         if speech:
             self._close(new, got["ending"], total, target)
+            if fit_length.hold(new, self.by_n, target, self.maker_words):
+                promise.moved_for_good(self, new)
         else:
             steps = [" ".join(x.split()) for x in got.get("steps", [])]
             self._one_step_a_file(got["ideas"], len(steps))
@@ -846,7 +862,7 @@ class Story:
     @staticmethod
     def least(total: float, target: float) -> float:
         """Seconds that must stay: most of what was wanted. Of recordings no longer than that a fifth may go at most."""
-        return min(0.75 * target, 0.8 * total) if target else 0.6 * total
+        return min((1 - fit_length.BAND) * target, 0.8 * total) if target else 0.6 * total
 
     def signs(self) -> dict[str, str]:
         """{as heard: as a sign in the picture has it} for names that sound the same: "Molly's" beside a sign MALLYS."""
