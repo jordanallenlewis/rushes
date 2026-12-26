@@ -267,6 +267,31 @@ def test_the_hint_is_no_speech_for_any_engine(heard, settings):
     assert 3 not in edl["kept_sentences"] and not any("data" in w[2] for w in caption_stream(words, edl, [])[0])
 
 
+@pytest.mark.parametrize("engine", ["highlights", "silence"])
+def test_a_doubtful_line_is_asked_about_with_every_engine(heard, engine):
+    ctx, _ = heard(REAL)
+    ctx.profile.values["cut.engine"] = engine
+    edl = build_edl(ctx)
+    assert 3 not in edl["kept_sentences"] or [u["sid"] for u in edl["unsure"]] == [3]
+    assert engine == "highlights" or 3 in edl["kept_sentences"]
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+def test_the_light_read_judges_the_words_also_without_loud_moments(tmp_path, heard, monkeypatch, keeps):
+    ctx, _ = heard(ECHO)
+    ctx.profile.values["cut.loud_moments"] = keeps
+    sf.write(ctx.take / "take.wav", sf.read(ctx.w("voice16.wav"))[0], RATE)
+    monkeypatch.setattr("rushes.stages.analyze._select_face", lambda ctx: (None, "not in this test"))
+    (r,) = read.Reader(ctx, threads=2).read()["files"]
+    assert _text([r["words"][i] for i in r["made_up"]]) == HINT and bool(r["loud"]) is keeps
+
+
+def test_a_take_of_nothing_but_the_hint_asks_nothing(tmp_path, heard):
+    ctx, _ = heard(ECHO, spans=[], count=[])
+    _, doc = _storyboard(tmp_path, ctx)
+    assert doc["problems"] == [] and not any("data" in b["heard"]["text"] for b in doc["beats"])
+
+
 def test_an_ordinary_level_is_no_excuse(heard):
     """Music as loud as the voice is no loud moment: words written over it with no voice in them go, as before."""
     _, got = heard(REAL, loud=[])

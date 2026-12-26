@@ -544,3 +544,25 @@ def test_the_check_asks_for_no_more_than_a_frame_of_the_video_holds():
     pieces = [{"src0": 1.0, "src1": 2.4}, {"src0": 3.2, "src1": 3.8}]
     look = lambda out: word_over_scene.lost(pieces, words, lambda w: w["i"] == 0, env, -60.0, [2.4], 30.0, 4.0, out_fps=out)  # noqa: E731
     assert look(30.0) and not look(24.0)
+
+
+def test_a_private_word_that_sounds_on_is_not_quoted(tmp_path, monkeypatch):
+    """It plays, and its end is kept like any other: only what the cut says about it hides the word."""
+    monkeypatch.setattr(
+        "rushes.stages.scan.private_sentences", lambda ctx, sents: {s["id"] for s in sents if "there" in s["text"]}
+    )
+    _, edl = mended(tmp_path)
+    assert edl["private"] == [0] and edl["pieces"][1]["split"]["kind"] == "L"
+    said = json.dumps([edl["warnings"], edl["pieces"], edl.get("ends")])
+    assert "there." not in said and any("(private) sounds on for 0.2" in w.replace("'", "") for w in edl["warnings"])
+    assert not any(w.startswith("short release") for w in edl["warnings"])
+
+
+def test_a_word_does_not_sound_on_into_a_line_that_is_out(tmp_path):
+    """The line a person took out begins 0.1 s after the picture cut: nothing of it plays, also with a word of no length."""
+    spec = [*SAID[:3], ("No", 2.5, 2.5), ("thanks.", 2.9, 3.2), *SAID[3:]]
+    ctx, edl = mended(tmp_path, spec=spec, voiced=[(1.0, 3.2), (6.0, 7.2)], edits={"cut": [1]})
+    assert edl["kept_sentences"] == [0, 2]
+    for p in timeline.heard_pieces(edl["pieces"]):
+        assert max(0.0, min(3.2, p["src1"]) - max(2.5, p["src0"])) <= 1 / FPS + 1e-6
+    assert words_cut_off(final_check(ctx)) == [], "and the check does not ask for it"

@@ -202,7 +202,7 @@ def loud_parts(row: dict, most: float, gap: float = 1.6) -> list[dict]:
         heard = voice.words
         out, doubted = made_up(words, sents, heard, [span for span, _ in loud_moments.find(y, rate, heard)], lang)
         out |= set() if heard else voice.hint  # nothing but the hint: the cut then goes by the sound alone
-        doubted |= dict.fromkeys(voice.nobody - out - doubted.keys(), "")
+        doubted = (doubted.keys() | voice.nobody) - out
         row["made_up"] = [i for s in sents if s["id"] in out for i in range(s["w0"], s["w1"] + 1)]
         row["doubted"] = [round(words[s["w0"]]["t0"], 2) for s in sents if s["id"] in doubted]
         known = {w["i"] for w in heard}
@@ -713,10 +713,11 @@ class Reader:
                     from .board import not_understood  # noqa: PLC0415
 
                     self.tell("problem", file=r["name"], message=not_understood(r))
-                if self.ctx.p("cut.loud_moments", True):
-                    r["loud"] = loud_parts(
-                        r, float(self.ctx.p("cut.loud_max_s", 8.0)), float(self.ctx.p("transcribe.sentence_gap", 1.6))
-                    )
+                keeps = bool(self.ctx.p("cut.loud_moments", True))
+                if keeps or r["unvoiced"]:  # its words are judged also where the moments themselves are not kept
+                    most, gap = float(self.ctx.p("cut.loud_max_s", 8.0)), float(self.ctx.p("transcribe.sentence_gap", 1.6))
+                    r["loud"] = loud_parts(r, most, gap)
+                    r["loud"] = r["loud"] if keeps else []
                     if r.get("doubted"):
                         from .board import nobody_heard  # noqa: PLC0415
 

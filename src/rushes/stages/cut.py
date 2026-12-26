@@ -2842,10 +2842,9 @@ def build_edl(
         if note := board_beats(ctx, board, pieces, words, [*frame_drops, *avoid], shots, out_fps, float(ing["duration"])):
             warn_edges.append(note)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
-    line_spans: list[Any] = gone_spans(every, words, lambda i: i in hand_words, pad=0.0)
     ends = {
         "env": env, "floor": floor, "scenes": scene_starts(ctx), "fps": float(ing["fps"]), "out_fps": out_fps,
-        "duration": float(ing["duration"]), "keep_out": [*frame_drops, *hand_spans, *spanlib.seconds(ed, "cut_spans"), *line_spans],
+        "duration": float(ing["duration"]), "keep_out": [*frame_drops, *hand_spans, *spanlib.seconds(ed, "cut_spans")],
         "sound": (lambda a, b: (voice[0][max(0, int(a * voice[1])) : int(b * voice[1])], voice[1])) if voice else None,
     }  # fmt: skip
     heard_now = {i for i, sid in sent_of.items() if sid in kept and i not in removed}  # ``kept`` changes its meaning below
