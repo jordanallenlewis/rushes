@@ -35,6 +35,7 @@ const NO_OUTPUTS = argv.includes('--no-outputs');
 const HISTORY = argv.includes('--history'); // a few changes by both in the edit history
 // Like serve (GUI3): `frame_history` lists the kept live frames (#22 live scrub; serve keeps work/live/<stage>/<k>.jpg);
 // `--no-frame-history` acts as an older serve. `--no-sched` drops the SCHED graph and lane fields the mock adds.
+// `--no-expected` acts as a serve whose runs do not say what each step took before.
 CAPS.frame_history = !argv.includes('--no-frame-history');
 const SCHED = !argv.includes('--no-sched');
 // Like serve (GUI3): outputs listing, frame history and feedback are live; `cam_corner` says camoverlay.corner is a
