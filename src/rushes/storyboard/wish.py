@@ -1863,9 +1863,9 @@ def _sensed(f: Finder, w: dict, last: _Named) -> dict:
         back = last.by(who)
         if who == "one" and not back and f.selected in f.t.beats and re.search(r"\bthis\b", said, re.I):
             back = [f.selected]
-        if who and not back and kind == "stay" and f.selected not in f.t.beats:
+        if who and not back and kind in ("stay", "need") and f.selected not in f.t.beats:
             back = last.before[who]
-        keys, sure = ([], False) if subject and back else f.named(said)
+        keys = [] if subject and back else f.named(said)[0]
         if last.one and re.search(r"\bother\b", said, re.I):  # "the old satellites can go, but keep the other part about them"
             keys = [k for k in keys if k not in last.one] or keys
         if keys and not subject:
@@ -1874,7 +1874,7 @@ def _sensed(f: Finder, w: dict, last: _Named) -> dict:
         names += [k for k in keys if k not in names]
         if kind in ("stay", "need", "praise"):
             if keys:
-                speaks.append({"kind": kind, "keys": keys, "firm": sure or bool(back) or kind == "stay"})
+                speaks.append({"kind": kind, "keys": keys})
             elif kind != "praise" and not who and not _NO_PART.search(said):
                 wants, dark = wants or kind == "stay", True
         elif kind == "remark":  # "it is good, but too long": the last word counts
@@ -2005,26 +2005,30 @@ def _against(f: Finder, ready: list[dict]) -> tuple[list[dict], list[tuple[str, 
     return [w for n, w in enumerate(ready) if n not in out], left, stay
 
 
-def _spoken_for(f: Finder, wishes: list[dict], ready: list[dict]) -> tuple[list[dict], list[tuple[str, str]], dict[str, str]]:
-    """What the sentences do that speak for a part (``_sensed``): it stays, whatever else the request asks, and that is what a
-    later one finds too. Praise is less: it stops nothing that is asked after it ("I love the city, but leave it out"), and
-    nothing that it does not plainly name."""
+def _spoken_for(
+    f: Finder, wishes: list[dict], ready: list[dict]
+) -> tuple[list[dict], list[tuple[str, str]], dict[str, str], dict[str, str]]:
+    """What the sentences do that speak for a part (``_sensed``). One that wants it to stay keeps it, whatever else the request
+    asks, and that is what a later request finds too. Praise is a remark and stops nothing: the parts it names only go after
+    the others when a length has a choice (the last thing returned, each part with who praises it)."""
     left: list[tuple[str, str]] = []
     stay: dict[str, str] = {}
+    praised: dict[str, str] = {}
     for n, w in enumerate(wishes):
         for x in w.get("speaks", []):
             keys = x["keys"]
-            goes = [(y, set(f.parts_in(y["spans"]))) for y in ready if y["do"] == "leave_out" and not y.get("words")]
             if x["kind"] == "praise":
-                past = {k for y, parts in goes if n < y["n"] or not x["firm"] for k in parts}
-                keys = [k for k in keys if k not in past]
-            stay |= {k: w["text"] for k in keys if k not in stay}
+                praised = {k: w["text"] for k in keys} | praised
+                continue
+            stay = {k: w["text"] for k in keys} | stay
+            goes = [(y, set(f.parts_in(y["spans"]))) for y in ready if y["do"] == "leave_out" and not y.get("words")]
             against = [y for y, parts in goes if parts and parts <= set(keys)]
-            left += [(y["text"], "you took it back" if w.get("back") else f"{quote(w['text'])} speaks for it. Say which one counts") for y in against]  # fmt: skip
+            why = "you took it back" if w.get("back") else f"{quote(w['text'])} speaks for it. Say which one counts"
+            left += [(y["text"], why) for y in against]
             ready = [y for y in ready if not any(y is z for z in against)]
-            if keys and not against and x["kind"] != "praise":
+            if not against:
                 ready = [*ready, {"text": w["text"], "do": "keep", "spans": f.spans(keys), "sure": True, "said": True, "n": n}]
-    return ready, left, stay
+    return ready, left, stay, {k: v for k, v in praised.items() if k not in stay}
 
 
 def _open_wishes(
@@ -2164,11 +2168,15 @@ def carry_out(take: Path, run: Path, prof: Any, text: str, *, by: str = origin.P
     wishes = [w for n, w in enumerate(wishes) if n not in over]
     ready, told, dark, remarks = _open_wishes(t, f, text, wishes, early)
     ready, against, stay = _against(f, ready)
-    ready, blocked, more = _spoken_for(f, wishes, ready)
+    ready, blocked, more, praised = _spoken_for(f, wishes, ready)
     stay |= {k: v for k, v in more.items() if k not in stay}
     early += [*against, *blocked]
-    dark = {k: v for k, v in dark.items() if k not in stay} if any(w["do"] in ("leave_out", "length") for w in ready) else {}
-    ready = [w | {"spared": f.spans(list(stay)), "careful": f.spans(list(dark))} if w["do"] == "length" else w for w in ready]
+    loose = any(w["do"] in ("leave_out", "length") for w in ready)
+    if not loose:
+        remarks += [x for x in dict.fromkeys(praised.values()) if x not in remarks]
+    dark, praised = ({k: v for k, v in some.items() if k not in stay and loose} for some in (dark, praised))
+    late = f.spans(list(dict.fromkeys([*dark, *praised])))
+    ready = [w | {"spared": f.spans(list(stay)), "careful": late} if w["do"] == "length" else w for w in ready]
     for _ in range(TRIES):
         # a model may have taken a minute: what somebody did meanwhile stands
         t, fresh = _again(take, run, prof, seen)
@@ -2196,12 +2204,12 @@ def carry_out(take: Path, run: Path, prof: Any, text: str, *, by: str = origin.P
         "left": [{"text": a, "why": b or "I can only read this with an AI service"} for a, b in left],
         "ops": [r["op"] for r in c.edits],
         "moved": moved,
-        "text": _answer(c, left, told, first, moved, stay, dark, remarks),
+        "text": _answer(c, left, told, first, moved, stay, dark, praised, remarks),
     }
 
 
 def _answer(
-    c: Carrier, left: list[tuple[str, str]], told: str, before: float, moved: bool, stay: dict[str, str], dark: dict[str, str], remarks: list[str]
+    c: Carrier, left: list[tuple[str, str]], told: str, before: float, moved: bool, stay: dict[str, str], dark: dict[str, str], praised: dict[str, str], remarks: list[str]
 ) -> str:  # fmt: skip
     said = {e["op"] for w, e, _ in c.done if w.get("said") and e is not None}  # what stays is told below
     out = [
@@ -2223,6 +2231,12 @@ def _answer(
     for text in dict.fromkeys(stay.values()):
         if keys := [k for k, x in stay.items() if x == text and k in c.kept]:
             out.append(f"{quoted([c.name(k) for k in keys])} {'stays' if len(keys) == 1 else 'stay'}: {quote(text)}.")
+    for text in dict.fromkeys(praised.values()):
+        mine = [k for k, x in praised.items() if x == text]
+        for keys, is_, are in (([k for k in mine if k in c.kept], "stays", "stay"), ([k for k in mine if k not in c.kept], "is out", "are out")):  # fmt: skip
+            if keys:
+                but = "" if is_ == "stays" else ", though you say"
+                out.append(f"{quoted([c.name(k) for k in keys])} {is_ if len(keys) == 1 else are}{but or ':'} {quote(text)}.")
     for text in dict.fromkeys(dark.values()):
         for keys, is_, are in (([k for k, x in dark.items() if x == text and (k in c.kept) == in_], *how) for in_, how in ((True, ("stays", "stay")), (False, ("is out", "are out")))):  # fmt: skip
             if keys:

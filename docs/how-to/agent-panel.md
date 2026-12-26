@@ -97,7 +97,7 @@ Nothing is rendered: you still approve the storyboard.
   says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
   "leave out the city?" (a line or a title may end with a question mark).
 - Every sentence is read by itself. A reason or a remark ("they are boring", "my boss wants it today") never stops the request
-  beside it. A sentence that wants something to stay ("the city must be in it", "I need part 11") keeps that part in. One that
+  beside it, and neither does praise ("my wife loves it"): a length only takes a part that you praise after the others. A sentence that wants something to stay ("the city must be in it", "I need part 11") keeps that part in. One that
   is not understood is named in the answer and stops nothing else; a length takes the part it names after the others.
 - "It" is the last part you named, "they" and "both" the last two or more. "Actually, keep it" and "scratch that" take back what
   you asked just before in the same message, "never mind" the whole message so far. "No, 2 minutes" puts the new length in

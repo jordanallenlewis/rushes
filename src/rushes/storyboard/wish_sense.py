@@ -6,7 +6,7 @@ that keeps or takes back something, or not understood. Only one that keeps or ta
 the words here are few and plain: a sentence that is not surely about staying is a remark or not understood, and stops nothing.
 
 ``senses`` gives the kinds: ``stay`` ("the city must be in it", "we can't lose him"), ``need`` ("I need the city"), ``praise``
-("everybody loves the city"), ``remark`` ("they are boring", "thanks") and ``""`` for what is not understood.
+("everybody loves the city": a remark, and stops nothing, but a part that is praised is no first choice), ``remark`` ("they are boring", "thanks") and ``""`` for what is not understood.
 
 Invariants:
 - A reason or a remark is never taken for a wish that something stays. Test: tests/test_storyboard_wish_words.py::test_a_reason_keeps_nothing
