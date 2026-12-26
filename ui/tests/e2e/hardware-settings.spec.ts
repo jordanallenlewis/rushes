@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { drawn } from './util';
 
 // The Hardware screen and the settings, against a mock of their own: these tests turn devices off, make the worker
 // stop answering (POST /mock/hardware, the mock's own switch) and turn AI off. Each puts back what it changed.
@@ -25,6 +26,7 @@ const hardware = async (page: Page) => {
   await expect(device(page, 'nvidia-0').getByRole('meter').first()).toBeVisible();
 };
 const run = async (page: Page, words: string, title: string | RegExp) => {
+  await drawn(page);
   await page.keyboard.press('Control+k');
   await field(page).fill(words);
   await expect(palette(page).getByRole('option').first()).toHaveText(title);

@@ -80,7 +80,7 @@ test('without a site for shared styles, nothing leads to one', async ({ page }) 
   for (const to of ['#/styles', '#/styles/sam/loud', '#/profiles/vlog/share']) {
     await page.goto(to);
     await expect(page.getByRole('heading', { name: 'Shared styles are not open yet' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Go to your profiles' })).toHaveAttribute('href', '#/profiles');
+    await expect(page.getByRole('link', { name: 'Go to your styles' })).toHaveAttribute('href', '#/profiles');
   }
   await page.goto('#/new');
   await page.getByLabel('Project name').fill(`closed-${Date.now()}`);

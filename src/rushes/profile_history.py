@@ -15,6 +15,8 @@ Invariants:
 
 - A snapshot is an exact copy; restoring it gives back the same bytes. Concurrent writes never lose one.
 - Nothing is written outside the profile's folder and its ``.history``.
+- An agent session restores no version that changes what the person is asked (``[review]``, ``rushes.profile_proposal``).
+  Test: tests/test_profile_history.py::test_an_agent_cannot_bring_back_how_much_a_person_is_asked
 """
 
 from __future__ import annotations

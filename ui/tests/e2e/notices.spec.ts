@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { drawn } from './util';
 
 // The notices: the cards, the bell, the one-press update with a stand-in for the desktop app, the settings, and the one
 // model that is suggested. The mock's own switches are POST /mock/updates, /mock/readiness and /mock/room.
@@ -160,6 +161,7 @@ test('the version is easy to find: the foot, the rail, a phone, the palette, and
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Rushes: 0.4.0b2\nSystem: Example OS 1, x86_64');
   for (const words of ['Version', 'About Rushes']) {
     await page.goto('#/');
+    await drawn(page);
     await page.keyboard.press('Control+k');
     await page.keyboard.type(words);
     await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Updates');

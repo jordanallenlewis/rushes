@@ -7,6 +7,7 @@ import json
 import ntpath
 import nturl2path
 import os
+import shutil
 import socket
 import ssl
 import subprocess
@@ -1526,7 +1527,71 @@ def test_cards_edits_copy_never_persists_a_url_query_token(ctx_factory, monkeypa
     ]
 
 
-@pytest.mark.parametrize("local_html", [False, True])
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_a_source_card_notes_that_its_picture_was_generated(ctx_factory, tmp_path, monkeypatch):
+    """The upload details name it (#1063), so the step that copies the picture writes down what it is."""
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.pipeline import load_stages
+    from rushes.stages.cut import timeline
+
+    shot = tmp_path / "note.png"
+    Image.new("RGB", (1200, 800), "white").save(shot)
+    (tmp_path / "note.png.json").write_text('{"generated": true, "capability": "image"}')
+    source = {"phrase": "field note", "url": "https://example.com/note", "screenshot": str(shot)}
+    ctx = ctx_factory(**{"cards.enabled": True, "cards.sources": [source], "render.width": 1920, "render.height": 1080})
+    words = _words("the field note is useful for this example today", start=1.0)
+    pieces = [{"src0": 0.0, "src1": 8.0, "sids": [0]}]
+    timeline(pieces, FPS)
+    write_artifact(ctx.w("words.json"), "words", words)
+    write_artifact(
+        ctx.w("sentences.json"),
+        "sentences",
+        [
+            {
+                "id": 0,
+                "w0": 0,
+                "w1": 8,
+                "t0": 1.0,
+                "t1": words[8]["t1"],
+                "text": "the field note is useful for this example today",
+            }
+        ],
+    )
+    write_artifact(
+        ctx.w("edl.json"),
+        "edl",
+        {
+            "engine": "words",
+            "fps": FPS,
+            "out_fps": FPS,
+            "source": "take.mp4",
+            "pieces": pieces,
+            "runtime": 8.0,
+            "source_duration": 8.0,
+            "cut_sentences": [],
+            "kept_sentences": [0],
+            "chapters": [],
+            "reject": [],
+            "warnings": [],
+        },
+    )
+
+    def drawn(req, _ctx):  # the drawing itself needs a browser
+        clip = tmp_path / "drawn.mov"
+        frames = str(round(req.duration * req.fps))
+        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=s=64x36:r={req.fps}", "-frames:v", frames]
+        subprocess.run([*cmd, str(clip)], check=True)
+        return SimpleNamespace(clip=clip), "cpu", None
+
+    engine = SimpleNamespace(attempt=drawn, manifest=SimpleNamespace(id="graphics/drawn"))
+    monkeypatch.setattr(type(ctx.engines), "select", lambda *_a, **_k: engine)
+    ctx.stage = "cards"
+    load_stages()["cards"].fn(ctx)
+    [card] = read_artifact(ctx.w("cards.json"), "cards")["cards"]
+    assert card["capture_kind"] == "screenshot" and card["made"] == "picture"
+
+
+@pytest.mark.parametrize("local_html", [False, True, "gone", "twice"])
 def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monkeypatch, local_html):
     from rushes.artifacts import read_artifact, write_artifact
     from rushes.pipeline import load_stages, run_stage
@@ -1536,8 +1601,11 @@ def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monke
     source = {"phrase": "field note", "url": "https://example.com/note"}
     if local_html:
         html = tmp_path / "note.html"
-        html.write_text("<html><body>field note</body></html>")
+        if local_html != "gone":
+            html.write_text("<html><body>field note</body></html>")
         source["html"] = str(html)
+        if local_html == "twice":
+            source["screenshot"] = str(html)
     ctx = ctx_factory(**{"cards.enabled": True, "cards.sources": [source]})
     words = _words("the field note is useful for this example today", start=1.0)
     pieces = [{"src0": 0.0, "src1": 8.0, "sids": [0]}]
@@ -1576,9 +1644,16 @@ def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monke
         },
     )
     monkeypatch.setattr(stage, "browser_info", lambda: {"playwright": "missing", "chromium_exists": False})
-    assert not run_stage(ctx, load_stages()["cards"])
+    told, say = [], ctx.events.notice
+    monkeypatch.setattr(ctx.events, "notice", lambda *a, **kw: (told.append((a[1], kw.get("video_t"))), say(*a, **kw)))
+    done = run_stage(ctx, load_stages()["cards"])
     doc = read_artifact(ctx.w("cards.json"), "cards")
     assert doc["cards"] == []
+    ((message, at),) = told
+    assert "skipped" in message and at == doc["dropped"][0]["out0"] > 0  # and where, for the studio's Watch
+    assert done == (local_html in ("gone", "twice"))
+    if done:
+        return
     assert doc["notice"]["fix"] == "pip install 'rushes[cards]' && playwright install chromium"
 
 

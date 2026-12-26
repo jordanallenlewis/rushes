@@ -20,6 +20,7 @@ _TEXT_KEYS |= {f"layout.{k}" for k in ("opinion", "address", "demo", "cta", "vis
 # ids, not free text: each is pattern-checked by the schema and only looked up (a track id in the sound library and the
 # starter pack, never a path; SFX decision ids from the review pack)
 _ID_KEYS = {"sound.music": "^[a-z0-9][a-z0-9._-]{0,63}$", "sound.sfx_mute": "^sfx:[0-9a-f]{10,64}(-[0-9]+)?$"}
+_ID_KEYS["cut.straight_joins"] = "^split:[0-9a-f]{10,64}(-[0-9]+)?$"
 
 
 def test_safe_set_keys_are_reviewed_creative_keys():

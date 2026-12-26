@@ -1,5 +1,5 @@
-"""Pictures to look at: ``rushes look`` writes frames of a finished video, a draft, an older version, a recording or a
-storyboard as small JPEG files.
+"""Pictures to look at: ``rushes look`` writes frames of a finished video, a draft, a vertical cut, an older version, a
+recording or a storyboard, and the thumbnails, as small JPEG files.
 
 The files go to ``<run>/work/looks``; the newest ``KEEP`` stay. With no times it is one sheet of evenly spaced frames,
 which shows a whole video at once.
@@ -24,7 +24,8 @@ TIMES_MOST = 12
 SHEET_MOST = 24
 KEEP = 60
 SEE = "see `rushes project show` and `rushes version list` for what there is"
-OF = ("video", "draft", "storyboard", "recording")
+OF = ("video", "draft", "storyboard", "recording", "thumbnails", "vertical")
+STILLS = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def _no(message: str, fix: str) -> RushesError:
@@ -120,6 +121,20 @@ def _storyboard(take: Path, run: Path, prof: Any, part: str | None) -> list[tupl
     return out
 
 
+def _made(out: Path, kind: str, part: str | None) -> list[tuple[int, Path]]:
+    """The thumbnails or the vertical cuts of a finished version with their numbers; ``part``: only this one."""
+    from .history import outputs  # noqa: PLC0415
+
+    word = {"thumbnail": "thumbnail", "vertical": "vertical cut"}[kind]
+    found = [c for c in outputs(out.parent) if c["kind"] == kind]
+    rows = [(n, _plain(out, Path(c["path"]).name, word)) for n, c in enumerate(found, 1) if part in (None, str(n))]
+    if not found:
+        raise _no(f"there is no {word} yet", SEE)
+    if not rows:
+        raise _no(f"there is no {word} {part!r}", f"there are 1 to {len(found)}")
+    return rows
+
+
 def take_look(
     take: Path, run: Path, prof: Any, *, of: str = "", at: list[float] | None = None, part: str | None = None, file: str = "",
     version: int | None = None, frames: int | None = None,
@@ -138,8 +153,16 @@ def take_look(
         found = _storyboard(take, run, prof, part)[: SHEET_MOST if part is None else TIMES_MOST]
         rows = [{"path": _frame(src, t, folder, still), "at": round(t, 2), **more} for src, t, still, more in found]
         length = None
+    elif of == "thumbnails":
+        out = (run / _turn(run, version)["version"] if version is not None else run) / "out"
+        found = _made(out, "thumbnail", part)[:TIMES_MOST]
+        rows = [{"path": _frame(src, 0.0, folder, True), "at": 0.0, "part": n, "file": src.name} for n, src in found]
+        length = None
     else:
-        if of == "recording":
+        if of == "vertical":
+            out = (run / _turn(run, version)["version"] if version is not None else run) / "out"
+            src = _made(out, "vertical", part or "1")[0][1]
+        elif of == "recording":
             src = _plain(take, file, "recording")
             if src.suffix.lower() in AUDIO_EXT:
                 raise _no(f"{file} has no picture", "name a video or a picture")
@@ -152,7 +175,7 @@ def take_look(
                 "video",
                 "make a draft first: a run with tier draft" if of == "draft" else SEE,
             )
-        still = src.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+        still = src.suffix.lower() in STILLS
         length = None if still else _length(src)
         if still or at:
             if length is not None and max(at) > length:

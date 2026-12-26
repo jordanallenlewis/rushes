@@ -37,7 +37,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
     def gen(*names: str, how: str) -> tuple[bool, str]:
         return any(p["available"] for i, p in generators.items() if any(n in i for n in names)), how
 
-    matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"))
+    matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"), downloaded=True)
     have_ort = importlib.util.find_spec("onnxruntime") is not None
     fetched = {m["id"] for m in models.listing() if m["status"] == "fetched"}
     blocked = align.readiness()
@@ -99,8 +99,8 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     used = sorted(ENGINE_NAMES.get(e, e) for e in engines)
     if not cfg("graphics.enabled", False):
         return _row(job, best, None, "off", "graphics.enabled = false", "set graphics.enabled = true")
-    failed = [
-        s["reason"]
+    lost = [
+        s
         for s in doc.get("skipped", [])
         if s.get("cinetic_status") in ("blank", "failed", "unavailable")
         or (
@@ -108,6 +108,8 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
             and ("QA removed a blank cue" in s["reason"] or "QA found no non-blank frames" in s["reason"])
         )
     ]
+    # the studio reads "left out" and "did not reach the master": a card that is missing is no card drawn by another tool
+    failed, gone = [f"left out: {s['reason']}" for s in lost], [s.get("t") for s in lost]
     accepted = []
     for c in cues:
         label = c.get("id") or c.get("kind") or "card"
@@ -115,6 +117,7 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
             accepted.append(f"{label}: {c['engine_reason']}")
         elif ids is not None and c.get("id") not in ids:
             failed.append(f"{label} did not reach the master")
+            gone.append(c.get("out0"))
         elif (c.get("engine") or doc.get("engine")) != "graphics/cinetic":
             reason = c.get("engine_reason")
             failed.append(f"{label}: {reason or 'no Cinetic result'}")
@@ -133,7 +136,7 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         "fallback" if failed else "best" if best in used else "idle",
         "; ".join(failed + accepted),
         fix,
-    ) | {"version": version}
+    ) | {"version": version, **({"at": min(at)} if (at := [t for t in gone if t is not None]) else {})}
 
 
 def _sfx(outdir: Path, cfg: Cfg, ready: Ready) -> dict:

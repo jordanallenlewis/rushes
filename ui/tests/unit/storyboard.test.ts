@@ -7,6 +7,7 @@ import * as sb from '../../src/lib/storyboard';
 
 const data = examples as unknown as {
   board: sb.BoardDoc; words: sb.Words; captions: sb.BoardAnswer['captions']; cases: { name: string; entries: Record<string, unknown>; expected: sb.Resolved }[];
+  edges: { name: string; unclean: Record<string, Partial<sb.Said>>; entries: Record<string, unknown>; expected: { note: sb.EdgeNote; text: string }[] }[];
 };
 const { board, words } = data;
 const [A, B, C, D] = board.beats.map((b) => b.id);
@@ -24,6 +25,11 @@ describe('proposal + edits', () => {
   it.each(data.cases)('gives what the server gives: $name', ({ entries, expected }) => {
     expect(sb.resolve(board, words, entries)).toEqual(expected);
   });
+  it.each(data.edges)('says at once where the video cannot start or end: $name', ({ unclean, entries, expected }) => {
+    const said = Object.fromEntries(Object.entries(words).map(([id, w]) => [id, { ...w, ...unclean[id] }]));
+    const notes = sb.resolve(board, said, entries).edges ?? [];
+    expect(notes.map((note) => ({ note, text: sb.edgeText(note, said) }))).toEqual(expected);
+  });
 });
 
 describe('playing', () => {
@@ -40,6 +46,27 @@ describe('playing', () => {
     expect(shot.at).toBeCloseTo(c.from + sb.inPart(c, 12.8), 2);
     expect(shot.voice?.source).toBe('harbour.mov');
     expect(got.shots.at(-1)!.picture.source).toBe('harbour.mov');
+  });
+  it('never flashes the speaker up between two clips, also over the start of a part', () => {
+    const own = board.beats.find((b) => b.id === C)!;
+    const start = words[C].words[0][1];
+    const lay = (first: Partial<sb.Seen>, gap: number) => {
+      const seen = { kind: 'clip' as const, file: 'low-water.mp4', from: 0, hold: 0.6, otherwise: { kind: 'speaker' as const }, ...first };
+      const next = { kind: 'clip' as const, file: 'harbour.mov', from: 0, hold: 0.6, start: { word: 'x', t: start + 0.6 + gap } };
+      const doc = { ...board, beats: board.beats.map((b) => (b === own ? { ...b, seen: { ...seen, more: [next] } } : b)) };
+      const now = sb.resolve(doc, words, {});
+      const from = now.parts.find((p) => p.id === C)!.from;
+      const shots = sb.playBoard(doc, now, { files, captions: {} }, media).shots.filter((s) => s.at >= from - 0.001);
+      return shots.filter((s) => !s.speaker).map((s) => [s.picture.source, +(s.at - from).toFixed(1), +(s.at + s.dur - from).toFixed(1)]);
+    };
+    const kinds = (rows: unknown[][]) => rows.map((r) => r[0]);
+    const near = lay({}, 0.5);
+    expect(near[0][0]).toBe('low-water.mp4');
+    const until = near.filter((r) => r[0] === 'low-water.mp4').at(-1)![2] as number;
+    expect(until).toBeGreaterThan(1); // it ran on instead of stopping after 0.6 s
+    expect(kinds(near)).toContain('harbour.mov');
+    const short = lay({ from: files['low-water.mp4'].duration - 0.6 }, 0.5); // its file ends: the next one starts early
+    expect(short.filter((r) => r[0] === 'low-water.mp4').at(-1)![2]).toBeCloseTo(0.6, 1);
   });
   it('lays a missing shot over the speaker, who stays visible', () => {
     const { got } = play();

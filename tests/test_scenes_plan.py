@@ -1,6 +1,7 @@
 import pytest
 
 from rushes.scenes import doc, plan
+from rushes.scenes.say import Word
 from tests.scene_words import PLAIN, TEXTS, timed
 
 
@@ -17,6 +18,14 @@ def test_a_planned_scene_is_sound(name):
     for s in got:
         assert doc.problems(s.doc, words[s.i0 : s.i1 + 1]) == []
         assert s.t0 < s.t1
+
+
+@pytest.mark.parametrize("slower", (1.0, 1.15, 1.3))
+def test_a_chart_is_found_at_an_ordinary_pace(slower):
+    said = "In 2010, solar made four percent of the town's power. In 2018 it was seventeen percent. By 2025 it hit sixty two percent."
+    words = [Word(w.t0 * slower, w.t1 * slower, w.text) for w in timed(said)]
+    (s,) = plan.choose(words)
+    assert [x["do"] for x in s.doc["steps"]] == ["bar"] * 3
 
 
 def test_a_number_stays_with_what_it_is_said_of():

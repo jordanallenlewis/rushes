@@ -41,6 +41,7 @@ allow = []
 
 [cache]
 range_max_gb = 20
+take_ranges_max_gb = 5
 
 [models]
 auto_fetch_core = false
@@ -133,6 +134,8 @@ selector_density = 0.015
 selector_target_s = 0.0      # earned-value: about this long (s); 0 = no target
 cold_open = "off"            # auto: copy the strongest line from later in the take to the head; or a phrase from it
 cold_open_max_s = 12.0
+split_edits = "off"          # J-cuts and L-cuts: subtle or strong; the sound leads or trails the picture a little at a cut
+straight_joins = []          # ids of joins that stay straight all the same
 voice_lead_frames = 0        # the voice starts this many frames before a new picture (b-roll, card, layout); negative: trails
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 loud_moments = true          # words engine: a wait in which something much louder than the voice happens stays in
@@ -600,7 +603,7 @@ true_peak = -1.0
 target = "youtube"
 privacy = "private"
 made_for_kids = false
-synthetic_media = false
+synthetic_media = "auto"  # looks for generated pictures, clips and voices, and asks when it cannot tell; or true, false
 paid_placement = false
 publish_at = ""
 playlist = ""

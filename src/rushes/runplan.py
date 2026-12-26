@@ -470,12 +470,18 @@ class RunPlan:
 
     def _before(self, n: str, seen: list[str]) -> str | None:
         """What ``n`` waited for: the step that ended last before it began. That is one it needs, or else (a second or
-        more after all of those) one that held its place or the memory."""
+        more after all of those) one that held its place or the memory. What ``n`` still waits for comes before all that:
+        a step it needs that has work left and is later than planned."""
+        if n not in self.began:
+            still = (set(self.deps.get(n, ())) & set(self.table.end)) - set(self.ended) - set(seen)
+            if late := [m for m in still if self.steps[m].seconds > 0]:
+                return max(late, key=lambda m: (self.table.end[m], self.names.index(m)))
         at = self.began.get(n, math.inf)
         last = self._latest(m for m, t in self.ended.items() if t <= at and m != n and m not in seen)
         if last is None:
             return None
-        needed = self._latest(m for m in self.deps.get(n, ()) if m not in seen and self.ended.get(m, math.inf) <= at)
+        # not every step it needs has ended: one that is switched off or cached may still be open, and takes no time
+        needed = self._latest(m for m in self.deps.get(n, ()) if m in self.ended and m not in seen and self.ended[m] <= at)
         return needed if needed is not None and self.ended[last] - self.ended[needed] < 1.0 else last
 
     # ---- while the run goes

@@ -184,6 +184,25 @@ export function thumbnailSummary(text: string | undefined): string {
   }
 }
 
+/** What `out/meta.json` says about generated pictures, clips and voices, in one sentence; empty when it says nothing. A
+ *  video from before Rushes looked says that nobody did, unless the person had marked it. A mark that somebody changed in
+ *  the file is the one that is sent. */
+export function generatedNote(text: string | undefined): string {
+  try {
+    const meta = JSON.parse(text ?? '{}') as { generated?: { answer?: unknown; text?: unknown } | null; status?: { containsSyntheticMedia?: unknown } } | null;
+    const said = meta?.generated?.text;
+    const word = String(meta?.status?.containsSyntheticMedia).trim().toLowerCase(); // a person may write it as text
+    const mark = ['true', 'yes', '1'].includes(word) ? true : ['false', 'no', '0'].includes(word) ? false : undefined;
+    const answer = meta?.generated?.answer;
+    if (typeof answer === 'string' && typeof mark === 'boolean' && mark !== (answer === 'yes')) return `${mark ? 'Marked' : 'Not marked'} as containing generated media, because you set it so.`;
+    if (typeof said === 'string') return said;
+    if (mark === true) return 'Marked as containing generated media, because you set it so.';
+    return mark === false ? 'Not known whether it has generated media: it was made before Rushes looked. Check it before you upload.' : '';
+  } catch {
+    return '';
+  }
+}
+
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */
 export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
 /** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */

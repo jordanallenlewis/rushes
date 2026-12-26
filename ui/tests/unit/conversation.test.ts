@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateLabel, consideringLine, used, decisionRows, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, understoodLine, wording, decisionQuestion, type Pending } from '../../src/lib/conversation';
+import { candidateLabel, consideringLine, used, decisionRows, joinRepeats, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, understoodLine, wording, decisionQuestion, type Pending, type DecisionRow } from '../../src/lib/conversation';
 import type { DirectionAnswer, ReviewPack } from '../../src/lib/types';
 
 describe('Agent conversation', () => {
@@ -70,6 +70,30 @@ describe('Agent conversation', () => {
     expect(decisionRows([d(1, 0.9), d(2, 0.9)]).map(r => r.kind)).toEqual(['decision', 'decision']);
     const log = merge(rows, [{ id: 'm1', text: 'why?', from: 'you', at: new Date(3500).toISOString() }]);
     expect(log.map(r => r.key)).toEqual(['routine-camera', 'm1', 'decision-4']);
+  });
+
+  it('says two equal messages in a row once, and keeps equal ones apart when something stands between', () => {
+    const d = (t: number, choice: string, confidence = 0.9) => ({ id: String(t), decision: `cut:${t}`, choice, why: '', rejected: [], confidence, stage: 'cut', t });
+    type Rows = Parameters<typeof merge<DecisionRow>>;
+    const fold = (list: ReturnType<typeof d>[], messages: Rows[1] = []) => merge<DecisionRow>(list.map(x => ({ key: 'd' + x.t, time: x.t, kind: 'decision' as const, decision: x })), messages, joinRepeats)
+      .map(({ item: r, message }) => message ? message.id : r!.kind === 'routine' ? `${r!.same} ${r!.items.length}` : r!.key);
+    expect(fold([d(1, 'word trim: a'), d(2, 'word trim: b'), d(3, 'end screen: x'), d(4, 'word trim: c'), d(5, 'word trim: d', 0.4)])).toEqual(['I cut a few words. 2', 'd3', 'I cut a few words. 2']);
+    expect(fold([d(1, 'word trim: a', 0.4), d(2, 'word trim: b', 0.3), d(3, 'word trim: c')])).toEqual(['I cut a few words. 3']);
+    // what was decided after a message stays under it
+    const asked = { id: 'you', text: 'why?', from: 'you' as const, at: new Date(50000).toISOString() };
+    expect(fold([d(1, 'word trim: a'), d(100, 'word trim: b')], [asked])).toEqual(['d1', 'you', 'd100']);
+    expect(fold([d(1, 'word trim: a'), d(2, 'word trim: b'), d(100, 'word trim: c'), d(101, 'word trim: d')], [asked])).toEqual(['I cut a few words. 2', 'you', 'I cut a few words. 2']);
+    const said = (key: string, time: number, text: string) => ({ key, time, text });
+    const you = { id: 'm1', text: 'why?', from: 'you' as const, at: new Date(2500).toISOString() };
+    expect(merge([said('a', 1, 'Saved.'), said('b', 2, 'Saved.'), said('c', 3, 'Saved.')], [you]).map(r => r.key)).toEqual(['a', 'm1', 'c']);
+    const reply = (id: string, ms: number, text = 'Nothing changed.', undoable = false) => ({ id, text, undoable, from: 'rushes' as const, at: new Date(ms).toISOString() });
+    expect(merge([], [reply('r1', 1000), reply('r2', 2000), reply('r3', 3000, 'Done.')]).map(r => r.key)).toEqual(['r1', 'r3']);
+    expect(merge([], [{ ...you, id: 'y1' }, { ...you, id: 'y2' }]).map(r => r.key)).toEqual(['y1', 'y2']); // a person may say it twice
+    expect(merge([], [{ ...reply('r1', 1000), status: 'noted' as const }, reply('r2', 2000)]).map(r => r.key)).toEqual(['r1', 'r2']); // the first adds: not applied
+    expect(merge([], [reply('r1', 1000), reply('r2', 2000, 'Nothing changed.', true)]).map(r => r.key)).toEqual(['r2']); // the one that can be undone
+    expect(merge([], [reply('r1', 1000, 'Cut.', true), reply('r2', 2000, 'Cut.', true)]).map(r => r.key)).toEqual(['r2']); // once it is undone, the one before it is there to undo
+    expect(merge([], [reply('r1', 1000, 'Cut.', true), reply('r2', 2000, 'Cut.')]).map(r => r.key)).toEqual(['r1']);
+    expect(merge([{ ...said('o1', 1, 'Moved.'), undo: true }, { ...said('o2', 2, 'Moved.'), undo: true }], []).map(r => r.key)).toEqual(['o2']);
   });
 });
 

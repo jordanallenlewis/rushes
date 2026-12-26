@@ -378,7 +378,7 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
         noun = b in UNITS or t is not None or (single(b) != b)
         if t is not None and t.j < n:
             k = t.j  # "swimming pools"
-        if b == "a" or b == "per":
+        if b in ("a", "per") or b.endswith("'s"):  # "the town's power"
             noun = False
         if noun and many and single(b) == b and b not in (*UNITS, *_IRREGULAR) and k + 1 < n and not ends(words[k].text):
             nxt = bare(words[k + 1].text)
@@ -407,6 +407,51 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
     ):
         k += 2
     return first, k
+
+
+_IS = frozenset(  # between what a value is said of and the value
+    "is was are were made makes make has have had got gets reached reaches hit hits stood stands rose rises fell falls grew grows "
+    "dropped drops climbed climbs jumped jumps went goes came comes cost costs earned earns sold sells produced produces used uses "
+    "covered covers took takes accounted accounts supplied supplies delivered delivers brought brings generated generates".split()
+)
+
+
+def subject(words: Sequence[Word], a: Amount) -> tuple[int, int] | None:
+    """The words that say what ``a`` is a value of: "solar" in "solar made four percent of it". What is counted, when
+    nobody does it: "in 2010 there were four whales". None when the sentence does not say."""
+    start = next((k + 1 for k in range(a.i0 - 1, -1, -1) if stops(words[k].text)), 0)
+    parts, k = [], start  # what stands between the commas
+    for i in range(start, a.i0):
+        if ends(words[i].text) or i == a.i0 - 1:
+            parts.append((k, i))
+            k = i + 1
+    for lo, hi in reversed(parts):
+        verb = next((i for i in range(lo, hi + 1) if bare(words[i].text) in _IS), None)
+        if verb is None and hi == a.i0 - 1:
+            continue  # nothing there says what it did
+        i, j = lo, (hi if verb is None else verb - 1)
+        for q in range(lo, j + 1):  # "in 2010 solar was ..."
+            if y := _year(words, q):
+                i = y.i1 + 1
+        while i <= j and (is_function(bare(words[i].text)) or bare(words[i].text) in _LEAD):
+            i += 1
+        while j >= i and is_function(bare(words[j].text)):
+            j -= 1
+        if i <= j <= i + 3 and not {bare(w.text) for w in words[i : j + 1]} & _DOERS:
+            return i, j
+    return a.label if a.label and "%" not in a.format["after"] and not set(bare(words[a.label[1]].text).split()) & UNITS else None
+
+
+def fate(words: Sequence[Word], j: int) -> tuple[int, int] | None:
+    """What is said of the things that word ``j`` names, when that ends the phrase: "were already broken"."""
+    if j + 1 >= len(words) or ends(words[j].text) or bare(words[j + 1].text) not in ("is", "are", "was", "were"):
+        return None
+    last = next((k for k in range(j + 2, min(len(words), j + 6)) if ends(words[k].text) or k == len(words) - 1), None)
+    if last is None or any(
+        re.search(r"\d", w.text) or bare(w.text) in _ONES.keys() | _TENS.keys() for w in words[j + 1 : last + 1]
+    ):
+        return None
+    return j + 1, last
 
 
 def _tail(words: Sequence[Word], j: int) -> tuple[int, str, str]:

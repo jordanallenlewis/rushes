@@ -27,6 +27,7 @@ around the gap must hold no argmax letters, and the candidate's own recogniser i
 letter emissions nor energy above the take's noise floor. Only then is it marked ``unheard: true``. A misheard or
 low-SNR word is not hidden: its speech evidence vetoes the flag. Flagged candidates remain in canonical words and
 sentences to protect the cut; captions may omit them.
+A broken-off word ("fi-" before "fifth") that has neither letters nor room in the sound is marked too (``_not_said``).
 A filler is never dropped and its tokens explain no letter (the model never learnt fillers: a path may park them on
 real speech). On a reviewed long interview this marks the two deliberately added words and nothing else; on its
 verbatim transcript it marks none. Kept on purpose: a one-letter "a" the audio
@@ -35,15 +36,18 @@ holds, and words a filler's path sat on.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
+from .phrases import is_function
 from .trims import ALIGN_LANGS
 
 MODEL_ID = "wav2vec2-base-960h-onnx"
@@ -66,6 +70,13 @@ MAX_GAP_LETTERS = 0  # frames whose best guess is a letter allowed where unheard
 MAX_UNHEARD_LETTER_P = 0.05  # above this letter probability in a word's own ASR interval, keep it (low-SNR speech)
 MAX_UNHEARD_ENERGY_RATIO = 1.05  # interval must stay within 5 % of the take's quiet-frame RMS floor
 ENERGY_EPS = 1e-7  # float-audio tolerance above that floor
+BROKEN = re.compile(r"\W*[^\W\d_]+[-‐‑][,.…]*")  # "fi-": the recogniser's mark for a word broken off (a long dash is a pause)
+FRAGMENT_ROOM_S = 0.12  # voiced time between the letters of the words around it that a broken-off word needs at least
+SLACK_WORD_S = 0.12  # more, when the short word before it ("a") was itself not heard surely and its place is a guess
+HELD_DB = 5.0  # a frame's bands lie this near (rms) to those of a sound that is held; the next sound is 7 dB away or more
+TAIL_FRAMES = 3  # a word's sound goes on after its last letter for up to this long before a silence
+ONSET = 40  # samples (2.5 ms) in which the start of a sound is looked for
+VOICED_SHARE = 0.03  # a frame under this share of the take's loud frames (30 dB below) holds no word
 MIN_ROOM_S = 0.02  # an unaligned word needs at least this much room between the aligned words around it
 MIN_ANCHOR_S = 0.001  # a contained unheard anchor still has a positive interval
 VOCAB = ["<pad>", "<s>", "</s>", "<unk>", "|", *"ETAONIHSRDLUMWCFGYPBVK", "'", *"XJQZ"]
@@ -382,6 +393,182 @@ def _unheard(
     return []
 
 
+def _letter_runs(logp: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """What the letter model hears by itself: ``(first frame, last frame, letter, group)`` per letter. A letter held for
+    some frames is one letter; the word separator starts a new ``group``."""
+    out: list[tuple[int, int, int, int]] = []
+    group = 0
+    for f, k in enumerate(logp.argmax(axis=1).tolist()):
+        if k == SEP:
+            group += 1
+        elif k > SEP and out and out[-1][1] == f - 1 and out[-1][2] == k:
+            out[-1] = (out[-1][0], f, k, group)
+        elif k > SEP:
+            out.append((f, f, k, group))
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def _bands() -> np.ndarray:
+    """24 triangular filters from 80 Hz to 7.6 kHz, evenly spaced as the ear hears, over a 1024-point spectrum."""
+    mel = lambda f: 2595 * np.log10(1 + np.asarray(f) / 700)  # noqa: E731
+    at, edge = mel(np.fft.rfftfreq(1024, 1 / RATE)), np.linspace(mel(80), mel(7600), 26)
+    up, down = ((at - a) / (edge[1] - edge[0]) for a in (edge[:-2, None], edge[1:-1, None]))
+    return np.clip(np.minimum(up, 1 - down), 0, None)
+
+
+def _timbre(samples: np.ndarray) -> np.ndarray:
+    """The sound of every frame: its level per band in dB against the frame's own mean, so loudness is left out."""
+    n = len(samples) // HOP
+    rows = np.asarray(samples[: n * HOP], dtype=np.float64).reshape(n, HOP)  # no overlap: the next sound stays out
+    db = 10 * np.log10(np.abs(np.fft.rfft(rows * np.hanning(HOP), 1024)) ** 2 @ _bands().T + ENERGY_EPS)
+    db = np.maximum(db, db.max(axis=1, keepdims=True) - 40)
+    return db - db.mean(axis=1, keepdims=True)
+
+
+def _held(timbre: np.ndarray, voiced: np.ndarray, start: int) -> int:
+    """The frame after the last one that still sounds like ``start``, without a silence between. A letter is found where
+    its sound sets in, so the two frames after it are asked too, if they sound like it themselves: else they are the
+    next sound."""
+    best = start + 1
+    for a in range(start, min(start + 3, len(timbre))):
+        away = (np.sqrt(((timbre[a:] - timbre[a]) ** 2).mean(axis=1)) > HELD_DB) | ~voiced[a : len(timbre)]
+        if not voiced[start : a + 1].all() or a >= best:
+            break
+        best = max(best, a + (int(np.argmax(away)) if away.any() else len(away)))
+    return best
+
+
+def _held_until(samples: np.ndarray, voiced: np.ndarray, f: int) -> int:
+    """The frame at which the sound of frame ``f`` ends (`_held`). The frames it is measured in begin where the sound sets
+    in, not at a fixed edge: a frame that is half silence sounds like nothing after it."""
+    blocks = np.asarray(samples[f * HOP : (f + 2) * HOP], dtype=np.float64)
+    blocks = np.sqrt((blocks[: len(blocks) // ONSET * ONSET].reshape(-1, ONSET) ** 2).mean(axis=1))
+    on = int(np.argmax(blocks >= 0.25 * blocks.max())) * ONSET if len(blocks) else 0
+    timbre = _timbre(samples[f * HOP + on :])
+    at = f + (np.arange(len(timbre)) * HOP + on + HOP // 2) // HOP
+    return round(f + on / HOP + _held(timbre, voiced[np.minimum(at, len(voiced) - 1)], 0)) if len(timbre) else f + 1
+
+
+def _room(words: list[dict], prev: int, gone: list[int], voiced: np.ndarray, samples: np.ndarray | None, guess: bool) -> float:
+    """The voiced seconds that could hold the broken-off words ``gone``: ``voiced`` and ``samples`` from the last letter of
+    the word ``prev`` up to the first letter after them. The sound of that last letter does not count for as long as it
+    is held ("aaa fifth"), nor, with ``guess`` (a short word stands between them that was not heard surely), what that
+    word is held for beyond ``SLACK_WORD_S``. A fragment that starts with the letter the word before ends in ("a a-")
+    could be that very sound, so there all of it counts."""
+    count = float(voiced[1:].sum())
+    first = tokens_of(words[gone[0]]["w"])[:1]
+    if samples is not None and len(samples) >= 2 * HOP:
+        alike = lambda k: tokens_of(words[k]["w"])[-1:] == first  # noqa: E731
+        own = 1 if alike(prev) else _held_until(samples, voiced, 0)
+        n = min(len(voiced), len(samples) // HOP)
+        count -= float(voiced[1:own].sum())
+        if guess and not alike(gone[0] - 1):
+            tail = next((f for f in range(1, n) if not voiced[f]), n)  # the last sound of ``prev`` up to a silence
+            own = max(own, tail) if tail <= TAIL_FRAMES else own
+            f = next((f for f in range(own, n) if voiced[f]), n)
+            held = _held_until(samples, voiced, f) - f if f < n else 0  # what sounds first is that word
+            count -= max(0.0, held - SLACK_WORD_S * RATE / HOP)
+    return count * HOP / RATE
+
+
+def _not_said(
+    logp: np.ndarray,
+    words: list[dict],
+    idx: list[int],
+    gone: list[int],
+    voiced: np.ndarray,
+    samples: np.ndarray | None = None,
+) -> bool:
+    """Whether the words ``gone`` (one or more broken-off words side by side, "fi-") are in the text but not in the sound
+    (#1064). A recogniser that was asked for every "uh" also writes stumbles nobody made. Two witnesses must agree:
+
+    - the letter model: without them every word around still finds its letters and no letter it hears is left over, in
+      those words or as a word of its own between them;
+    - the sound: the voiced time between the letters of the words before and after is too short for one more start of a
+      word (``FRAGMENT_ROOM_S``), what the word before is held for left out (`_room`). A mumbled start that gave no
+      letters still took its time, so it stays."""
+    rest = [k for k in idx if k not in gone]
+    without, full = _force(logp, words, rest), _force(logp, words, idx)
+    if without is None or full is None or (ok := _path_ok(logp, words, without)) is None:
+        return False
+    at: dict[int, list[int]] = {}
+    sure: dict[int, list[bool]] = {}
+    for f, t, o in zip(*without):
+        at.setdefault(o, []).append(f)
+        sure.setdefault(o, []).append(bool(logp[f, t] >= math.log(0.5)))
+    said = [k for k in at if not _is_filler(words[k]["w"])]
+    before, after = [k for k in said if k < gone[0]], [k for k in said if k > gone[-1]]
+    if (after and (not ok[after[0]] or np.mean(sure[after[0]]) < MIN_SURE)) or not (before or after):
+        return False
+    placed = lambda k: ok[k] and np.mean(sure[k]) >= 0.5  # noqa: E731
+    room = FRAGMENT_ROOM_S
+    if guess := bool(before and not placed(before[-1])):  # an "a" said as "uh": measure from the word before it
+        before, room = before[:-1], room + SLACK_WORD_S
+        if not before or not placed(before[-1]):
+            return False
+    lo = at[before[-1]][-1] if before else -1
+    hi = at[after[0]][0] if after else len(logp)
+    if before:
+        between = _room(
+            words, before[-1], gone, voiced[lo:hi], samples[lo * HOP : hi * HOP] if samples is not None else None, guess
+        )
+    else:
+        between = float(voiced[:hi].sum()) * HOP / RATE
+    if between >= room:
+        return False
+    runs = _letter_runs(logp)
+
+    def left_over(path: tuple[list[int], list[int], list[int]]) -> list[tuple[int, int, int, int]]:
+        on = {(f, t) for f, t, o in zip(*path) if not _is_filler(words[o]["w"])}
+        return [run for run in runs if not any((f, run[2]) in on for f in range(run[0], run[1] + 1))]
+
+    now = left_over(without)
+    if len(now) > len(left_over(full)):
+        return False
+    # a group of letters that is neither word's own is a word nobody wrote down, also where a neighbour's letter was drawn
+    # to it: look from the word before the one before to the word after the one after
+    own: set[int] = set()
+    for k in [*before[-2:], *after[:2]]:
+        in_group = Counter(run[3] for f in at[k] for run in runs if run[0] <= f <= run[1])
+        own |= {g for g, _n in in_group.most_common(1)}
+    first = at[before[-2]][-1] if len(before) > 1 else -1
+    last = at[after[1]][0] if len(after) > 1 else len(logp)
+    return not any(first < run[0] and run[1] < last and run[3] not in own for run in now)
+
+
+def _fragment(words: list[dict], k: int) -> bool:
+    """Whether word ``k`` is written as broken off ("fi-") and is no whole word: a short everyday word before a hyphen
+    ("of- big") was said, unless the word that follows begins with it ("in- into")."""
+    word, toks = str(words[k]["w"]), tokens_of(words[k]["w"])
+    if not BROKEN.fullmatch(word) or not toks:
+        return False
+    if not is_function(re.sub(r"[^\w']", "", word)):
+        return True
+    after = tokens_of(words[k + 1]["w"]) if k + 1 < len(words) else []
+    return len(after) > len(toks) and after[: len(toks)] == toks
+
+
+def _never_said(
+    logp: np.ndarray, words: list[dict], idx: list[int], voiced: np.ndarray, samples: np.ndarray | None = None
+) -> list[int]:
+    """The broken-off words of ``idx`` that nobody said (`_not_said`): neighbours are judged together first, then alone."""
+    runs: list[list[int]] = []
+    for k in idx:
+        if _fragment(words, k):
+            if runs and runs[-1][-1] == k - 1:
+                runs[-1].append(k)
+            else:
+                runs.append([k])
+    out: list[int] = []
+    for run in runs:
+        for gone in [run, *([k] for k in run if len(run) > 1)]:
+            if _not_said(logp, words, [k for k in idx if k not in out], gone, voiced, samples):
+                out += gone
+                break
+    return out
+
+
 def _normalize_unheard_anchors(out: list[dict], done: list[bool], fixed: list[bool]) -> None:
     """Put unheard anchors in output order before any other word is placed.
 
@@ -596,8 +783,11 @@ def word_scores(vals: dict[int, list[float]], words: list[dict]) -> dict[int, fl
     return out
 
 
-def onnx_emitter(model: Path, *, window_s: float = 20.0, context_s: float = 1.0, threads: int = 0) -> Emitter:
-    """An emitter on onnxruntime (CPU): 20 s windows with 1 s of context each side, normalised over the whole take."""
+def onnx_emitter(
+    model: Path, *, window_s: float = 20.0, context_s: float = 1.0, threads: int = 0, stop: Callable[[], bool] | None = None
+) -> Emitter:
+    """An emitter on onnxruntime (CPU): 20 s windows with 1 s of context each side, normalised over the whole take.
+    ``stop``: asked before every window; the rest is then not wanted any more."""
     from .hardware import ort_session  # noqa: PLC0415
 
     sess = ort_session(Path(model), ["cpu"], threads=threads)
@@ -612,6 +802,8 @@ def onnx_emitter(model: Path, *, window_s: float = 20.0, context_s: float = 1.0,
         out[:, 1:] = -30.0
         mu, sd = float(x.mean()), float(x.std()) + 1e-7  # one normalisation for the whole take: windows agree
         for s in range(0, len(x), step):
+            if stop is not None and stop():
+                break
             a, b = max(0, s - ctx), min(len(x), s + step + ctx)
             seg = x[a:b]
             if len(seg) < 400:
@@ -681,6 +873,9 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
             np.mean(np.asarray(samples[: n_energy * HOP], dtype=np.float64).reshape(n_energy, HOP) ** 2, axis=1)
         )
     noise_floor = float(np.percentile(energy[:n_energy], 10)) if n_energy else 0.0
+    loud = float(np.percentile(energy[:n_energy], 95)) if n_energy else 0.0
+    voiced = energy > max(noise_floor * MAX_UNHEARD_ENERGY_RATIO + ENERGY_EPS, VOICED_SHARE * loud)
+    never: set[int] = set()  # broken-off words nobody said: they hold no place in the sound
     out = [dict(w, asr_t0=w["t0"], asr_t1=w["t1"], aligned=False) for w in words]
     done = [False] * len(out)
     floor_f = 0  # no chunk searches before the last committed word it follows
@@ -713,6 +908,12 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
             floor_f = max(floor_f, min(T, math.floor((words[b - 1]["t1"] - FLOOR_BACK_S) / fs)))
             start = b
             continue
+        if gone := [k for k in _never_said(logp[f0:f1], words, idx, voiced[f0:f1], samples[f0 * HOP : f1 * HOP]) if k < commit]:
+            rest = [k for k in idx if k not in gone]
+            fewer = _force(logp[f0:f1], words, rest)
+            if fewer and (still := _path_ok(logp[f0:f1], words, fewer)) is not None:
+                never.update(gone)
+                idx, path, ok = rest, fewer, still
         while not all(ok.values()):  # words the recogniser added (the audio holds none of their letters): drop, again
             gone = _unheard(logp[f0:f1], words, idx, ok, f0, energy[f0:f1], noise_floor)
             if not gone or max(gone) >= commit:  # the tail is judged again with the next chunk's words after it
@@ -744,6 +945,13 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
             done[k] = out[k]["aligned"] = True
             floor_f = max(floor_f, fr[-1] + 1)
         start = commit
-    _place_unaligned(out, done)
-    _spread_fillers(out, done)
-    return out, sum(done)
+    stay = [k for k in range(len(out)) if k not in never]
+    heard, settled = [out[k] for k in stay], [done[k] for k in stay]
+    _place_unaligned(heard, settled)
+    _spread_fillers(heard, settled)
+    for k in sorted(never, reverse=True):  # between its neighbours, taking no time from them
+        lo = next((out[j]["t1"] for j in range(k - 1, -1, -1) if j not in never), 0.0)
+        # against the word it was the start of: a sentence that opens with it does not begin in the pause before
+        hi = out[k + 1]["t0"] if k + 1 < len(out) else lo + MIN_ROOM_S
+        out[k].update(unheard=True, aligned=False, t0=max(lo, hi - MIN_ROOM_S), t1=max(lo, hi))
+    return out, sum(settled)

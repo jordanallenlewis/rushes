@@ -1224,7 +1224,7 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
         why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
         rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
         log(f"WARNING: graphics: {why}")
-        ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text")
+        ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text", video_t=plan[0][0])
         return rec
     clip = ctx.w(DIR) / "credit.png"
     CR.draw(cfg["text"], px, clip)
@@ -1314,10 +1314,10 @@ def _cards(ctx: Ctx) -> dict:
             cst = cinetic_status()
             msg = f"graphics: the Cinetic renderer is not ready ({cst['reason'] or e}); using the built-in renderer"
             log(f"WARNING: {msg}; to use it: {cst['fix']}")
-            ctx.events.notice("warning", msg, fix=cst["fix"])
             choice = "graphics/hyperframes"
             try:
                 eng = ctx.engines.select("graphics", choice=choice)
+                ctx.events.notice("warning", msg, fix=cst["fix"])  # only once it is true: without both, no card is drawn
             except EngineError as e2:
                 e = e2
         if eng is None:
@@ -1361,12 +1361,13 @@ def _cards(ctx: Ctx) -> dict:
     told: set[str] = set()
     colour_told: set[str] = set()
 
-    def warn(msg: str) -> None:  # a brand colour a template cannot take: shown in the run, not only in the log
+    def warn(msg: str, at: float) -> None:  # a brand colour a template cannot take: shown in the run, not only in the log
         log(f"WARNING: {msg}")
         if (what := msg.split(": ", 2)[-1]) in colour_told:  # once per template and colour, not once per card
             return
         colour_told.add(what)
-        ctx.events.notice("warning", msg, fix="pick a brand colour the card's text reads on (4.5:1), or a brand template")
+        fix = "pick a brand colour the card's text reads on (4.5:1), or a brand template"
+        ctx.events.notice("warning", msg, fix=fix, video_t=at)
 
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
@@ -1412,7 +1413,7 @@ def _cards(ctx: Ctx) -> dict:
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
         typography = (ctx.p("graphics.type") or {}) if grouped else None
         accent_text = isinstance((typography or {}).get("accent"), int)
-        params = {**c["params"], **_extra_for(c, extra, warn, accent_text=accent_text)}
+        params = {**c["params"], **_extra_for(c, extra, partial(warn, at=c["out0"]), accent_text=accent_text)}
         screen = None
         if c.get("end_screen"):
             screen, bd = _end_screen(ctx, c, faces, fps, W, H, backdrops)

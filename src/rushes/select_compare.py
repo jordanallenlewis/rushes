@@ -70,7 +70,7 @@ def render_proxy(ingest: dict, voice: Path, edl: dict, dst: Path, height: int, b
     re-encoding. ``boxes`` (the cut's redaction) are blurred on the source picture before the scale, as in the master."""
     from .redact import frame_size  # noqa: PLC0415
     from .safe_output import blur_lines  # noqa: PLC0415
-    from .timeline import from_dicts, video_offset_s  # noqa: PLC0415
+    from .timeline import from_dicts, heard_in, video_offset_s  # noqa: PLC0415
 
     src = ingest["main"]
     offset = video_offset_s(ingest, "main")
@@ -79,17 +79,26 @@ def render_proxy(ingest: dict, voice: Path, edl: dict, dst: Path, height: int, b
     seg = dst.with_suffix("")
     seg.mkdir(parents=True, exist_ok=True)
     listing = []
-    for i, p in enumerate(from_dicts(edl["pieces"], fps)):
+    pieces = from_dicts(edl["pieces"], fps)
+    for i, p in enumerate(pieces):
         a, b = p.src0, p.src1
+        sound = heard_in(pieces, i)  # at a split join its first or last frames carry the sound of its neighbour
         start = max(0.0, a + offset)
         f = seg / f"{i:04d}.mp4"
-        fade = f"afade=t=in:d={FADE_S},afade=t=out:st={max(0.0, b - a - FADE_S):.3f}:d={FADE_S}"
+        fades = [f"afade=t=in:d={FADE_S}"] if not p.sound0 else []  # a sound that runs on over the join is not faded there
+        fades += [f"afade=t=out:st={max(0.0, b - a - FADE_S):.3f}:d={FADE_S}"] if not p.sound1 else []
+        fade = ",".join([*fades, "aresample=48000"])
         blur = blur_lines(boxes or [], p, sw, sh, fps, "0:v", "bl")
-        graph = ";".join([*blur, f"[{'bl' if blur else '0:v'}]scale=-2:{height},format=yuv420p[v]"])
+        video = [*blur, f"[{'bl' if blur else '0:v'}]scale=-2:{height},format=yuv420p[v]"]
+        audio = ["-map", "1:a:0", "-af", fade]
+        if len(sound) > 1:
+            parts = "".join(f"[{n}:a:0]" for n in range(1, len(sound) + 1))
+            video.append(f"{parts}concat=n={len(sound)}:v=0:a=1,{fade}[a]")
+            audio = ["-map", "[a]"]
+        voices = [x for s0, s1 in sound for x in ("-ss", f"{s0:.6f}", "-to", f"{s1:.6f}", "-i", voice)]
         run(
             ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{start:.6f}", "-to", f"{start + b - a:.6f}", "-i", src,
-             "-ss", f"{a:.6f}", "-to", f"{b:.6f}", "-i", voice,
-             "-filter_complex", graph, "-map", "[v]", "-map", "1:a:0", "-af", f"{fade},aresample=48000",
+             *voices, "-filter_complex", ";".join(video), "-map", "[v]", *audio,
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-r", "30", "-c:a", "aac", "-b:a", "128k",
              "-ac", "2", *DROP, str(f)]
         )  # fmt: skip

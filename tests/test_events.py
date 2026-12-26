@@ -229,6 +229,15 @@ def test_check_sequence_rejects_bad():
     assert check_sequence([rs, _start(1, "a"), {**re_, "seq": 2}])  # start without a terminal event
     assert check_sequence([rs, _start(1, "a"), _done(2, "a"), _done(3, "a"), {**re_, "seq": 4}])  # two terminals
     assert check_sequence([rs, _ev(1, "progress", "a"), {**re_, "seq": 2}])  # progress outside a stage
+    early = _ev(1, "notice", "a", kind="warning", message="slow here", fix="")
+    assert check_sequence([rs, early, _start(2, "a"), _done(3, "a"), {**re_, "seq": 4}]) == []  # a warning ahead of the work
+    late = _ev(3, "notice", "a", kind="warning", message="slow here", fix="")
+    assert (
+        "outside its stage" in check_sequence([rs, _start(1, "a"), _done(2, "a"), late, {**re_, "seq": 4}])[0]
+    )  # a notice after the stage ended
+    assert (
+        "outside its stage" in check_sequence([rs, {**early, "stage": "b"}, _start(2, "a"), _done(3, "a"), {**re_, "seq": 4}])[0]
+    )  # not in this run
     assert check_sequence([rs, _start(1, "a"), _start(2, "b"), _done(3, "b"), {**re_, "seq": 4}])  # overlap
     assert check_sequence([rs, _start(1, "a"), _done(1, "a"), {**re_, "seq": 3}])  # seq not increasing
     assert check_sequence([_start(0, "a"), _done(1, "a")])  # no run_start / run_end

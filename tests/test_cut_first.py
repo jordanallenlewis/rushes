@@ -72,7 +72,7 @@ def test_an_undone_change_finds_the_cut_signed(desk, monkeypatch):
     (desk.take / "_rushes/t/work/captions.json").unlink()
     desk.values["cut.fade_ms"] = 5
     assert desk.go() == ["captions"] and len(prepared) == 2
-    assert not signoff.holding(desk.ctx(), ("cut",))
+    assert not signoff.holding(desk.ctx(), groups=("cut",))
 
 
 def test_what_cannot_be_prepared_after_the_cut_is_a_failure(desk, monkeypatch):
@@ -107,6 +107,25 @@ def test_a_run_that_waits_is_recorded_as_waiting(desk):
     desk.sign("cut")
     desk.go()
     assert stream(desk)[-1]["group"] == "look" and load_state(ctx)["stages"]["render"]["waits_for"] == "look"
+
+
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+def test_the_look_of_the_cut_before_cannot_be_signed(desk, schedule):
+    """A second version stopped at its new cut. What was made after the first one is still there, and is not of this cut."""
+    desk.values["hardware.schedule"] = schedule
+    desk.own.add("cut.fade_ms")
+    can = lambda: {r["group"]: r["can_sign"] for r in signoff.standing(desk.ctx())[1]}  # noqa: E731
+    desk.begin()
+    assert can() == {"cut": True, "look": True, "package": False}
+    desk.sign("look", "package")
+    assert desk.go() == ["render"] and signoff.waiting(desk.ctx()) == set()
+    desk.values["cut.fade_ms"] = 9
+    assert desk.go() == ["cut"]
+    assert can() == {"cut": True, "look": False, "package": False}
+    desk.sign("cut")
+    assert can() == {"cut": True, "look": False, "package": False}, "the slow steps have to work first"
+    assert desk.go() == ["captions", "matte"]
+    assert can() == {"cut": True, "look": True, "package": False} and signoff.waiting(desk.ctx()) == set()
 
 
 def test_a_step_that_fails_beside_the_question_is_a_failure(desk):
@@ -554,13 +573,18 @@ def held_for_two_changes(desk) -> None:
     desk.values["cut.fade_ms"] = 5
 
 
-def test_an_earlier_video_that_is_brought_back_is_held_as_well(desk, monkeypatch):
+@pytest.mark.parametrize("asks", [True, False])
+def test_an_earlier_video_that_is_brought_back_is_held_as_well(desk, monkeypatch, asks):
+    """With sign-off on it is a video to sign like a new one, so it is not even put in place. Without, it is there, and the
+    captions that were changed since are not in it."""
     monkeypatch.setattr("rushes.kept.FREE_GB", 0)
     held_for_two_changes(desk)
     assert run(desk.ctx(), stop="cut")
-    desk.values["render.crf"] = 18
+    desk.values |= {"render.crf": 18, "review.signoff": asks}
     desk.ran.clear()
-    assert run(desk.ctx(), only=["render", "qa"]) and "render" not in desk.ran
+    ctx = desk.ctx()
+    assert run(ctx, only=["render", "qa"]) is not asks and "render" not in desk.ran
+    assert bool(ctx.waits_for) is asks
     refused(desk)
 
 
@@ -809,3 +833,60 @@ def test_the_studio_plays_the_cut_when_it_asks_for_it(sample_run, tmp_path, caps
     assert {n: r["status"] for n, r in load_state(ctx)["stages"].items() if n not in done}.keys() <= {
         n for n in pipeline.STAGE_NAMES if n not in signoff.GROUPS["cut"]
     }
+
+
+@pytest.mark.e2e
+def test_everybody_gets_one_answer_at_the_cut(tmp_path, capsys, monkeypatch):
+    """Hands-on, stopped after the cut: the command line, the studio and an agent program are told the same, and the answer
+    is the person's. Once it is given, the way on is the run, not a look that nobody has made yet."""
+    import shutil
+
+    pytest.importorskip("starlette.testclient")
+    from .conftest import SAMPLE
+    from .test_serve_api import AUTH, make_client
+
+    root = tmp_path / "root"
+    take, where = root / "harbour", root / "harbour/_rushes/talking-head"
+    take.mkdir(parents=True)
+    for name in ("take.mp4", "transcript.json"):
+        shutil.copy2(SAMPLE / name, take / name)
+
+    def say(*args) -> tuple[int, dict]:
+        capsys.readouterr()
+        try:
+            rc = main([*args, "--json"])
+        except SystemExit as e:
+            rc = e.code
+        return rc, json.loads(capsys.readouterr().out)
+
+    def can(rows) -> dict:
+        return {r["group"]: r["can_sign"] for r in rows}
+
+    one = [str(take), "--profile", "talking-head"]
+    rc, env = say("run", str(take), *SAMPLE_ARGS, *HANDS_ON)
+    assert rc == 1 and (env["data"]["waits_for"], env["data"]["group"]) == ("signoff", "cut")
+    only_the_cut = {"cut": True, "look": False, "package": False}
+    # the command line
+    shown = say("project", "show", *one)[1]["data"]
+    assert shown["step"] == "draft" and "look at the cut and sign it off" in shown["next"] and shown["stopped"]["sign_off"]
+    assert can(shown["signoff"]) == only_the_cut == can(say("signoff", "status", *one)[1]["data"]["groups"])
+    # the studio
+    c = make_client(root)
+    rows = lambda: c.get("/api/takes/harbour/signoff", headers=AUTH).json()["data"]["groups"]  # noqa: E731
+    assert can(rows()) == only_the_cut
+    # an agent program: it is told the same, may not answer, and goes round it in no way
+    with monkeypatch.context() as agent:
+        agent.setenv("RUSHES_AGENT_GUARD", "1")
+        told = say("project", "show", *one)[1]["data"]
+        assert (told["step"], told["next"], told["agent_may_sign"]) == ("draft", shown["next"], False)
+        rc, env = say("signoff", "cut", *one)
+        assert rc and "an agent cannot sign off the cut here" in env["error"]["message"]
+        for more in ([], ["--from", "matte"], ["--only", "render"], ["--set", "review.signoff=false"]):
+            rc, env = say("run", str(take), *SAMPLE_ARGS, *more)
+            assert rc == 1 and env["data"]["waits_for"] == "signoff", more
+    assert not (where / "signoff.json").exists() and not (where / "out/master.mp4").exists()
+    # the person signs it in the studio
+    assert c.post("/api/takes/harbour/signoff/cut", json={"profile": "talking-head"}, headers=AUTH).json()["ok"]
+    assert can(rows()) == only_the_cut and rows()[0]["state"] == "signed"
+    shown = say("project", "show", *one)[1]["data"]
+    assert shown["step"] == "run" and shown["next"].startswith("The cut is signed off.")

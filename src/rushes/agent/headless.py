@@ -100,7 +100,7 @@ class HeadlessCLI:
 
         def expire() -> None:
             expired.set()
-            procs.stop_group(p)
+            procs.stop_group(p, whole=True)
 
         watchdog = threading.Timer(session.timeout_s, expire)
         watchdog.daemon = True
@@ -118,7 +118,7 @@ class HeadlessCLI:
         finally:  # a failing consumer, Ctrl-C or the timeout never leaves the agent (or its MCP server) running
             watchdog.cancel()
             if not finished:
-                procs.stop_group(p)
+                procs.stop_group(p, whole=True)
             p.stdout.close()
         procs.forget(p)
         writer.join(timeout=5)
