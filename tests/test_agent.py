@@ -17,7 +17,7 @@ from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
-from .programs import STUBBORN, fake_program, set_home, without_agent_programs
+from .programs import RUN_WITH_PROGRAM, STUBBORN, fake_program, set_home, without_agent_programs
 from .programs import gone as _gone
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
@@ -381,6 +381,23 @@ def test_stop_group_kills_orphans_when_the_leader_exits_on_term(tmp_path):
     gpid = int(gc.read_text())
     procs.stop_group(p, grace=5.0)
     assert p.returncode is not None and _gone(gpid), "the grandchild survived"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a run and its programs in one step")
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_stop_reaches_the_run_before_its_programs(tmp_path, whole):
+    """Else ffmpeg can end before the run hears of the stop, and the project says that a step failed."""
+    import time
+
+    from rushes.agent import procs
+
+    ready, asked = tmp_path / "ready", tmp_path / "asked"
+    p = procs.popen([sys.executable, "-c", RUN_WITH_PROGRAM, str(ready), str(asked)])
+    end = time.monotonic() + 20
+    while not ready.exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    procs.stop_group(p, whole=whole)
+    assert p.returncode == 143 and asked.exists() is whole  # all of them at once only for a program that is not ours
 
 
 def test_stop_group_signals_the_group_after_the_leader_already_exited(tmp_path):
