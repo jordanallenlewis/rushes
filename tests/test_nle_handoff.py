@@ -17,7 +17,9 @@ from rushes import nle
 from rushes.artifacts import write_artifact
 from rushes.render import camera
 
-from .test_nle_export import _run
+from .test_nle_export import _fcpxml_spans, _otio_spans, _run
+
+SAMPLE = Path(__file__).resolve().parents[1] / "examples/sample-take/take.mp4"
 
 
 def update(ctx, name, **fields):
@@ -167,7 +169,10 @@ def test_holds_dissolves_markers_titles_links_and_handles(ctx_factory):
     assert fcp.find(".//transition").get("duration") == "1/5s"
     assert fcp.find(".//chapter-marker").get("value") == "Next"
     assert {"Use this take", "Join the shots", "Keep the opening"} <= {m.get("value") for m in fcp.iter("marker")}
-    assert fcp.find(".//title[@enabled='0']/text/text-style").text == "Fish & chips"
+    title = fcp.find(".//title[@enabled='0']")
+    assert title.findtext("text/text-style") == "Fish & chips"
+    assert _fcpxml_spans(fcp, 30)["V6 titles"] == [(75, 90)]
+    assert [child.tag for child in title] == ["text", "text-style-def", "note", "adjust-transform"]
     assert fcp.find(".//asset[@name='take.mp4']").get("duration") == "44s"
     maps = fcp.findall(".//spine/asset-clip/timeMap")
     assert [k.get("value") for k in maps[0]] == ["31/30s", "31/30s"]
@@ -374,3 +379,146 @@ def test_zoom_and_speaker_position_for_type_are_composed(ctx_factory, monkeypatc
     box = camera.zoom_box([0.4, 0.45, 0.1, 0.1], *camera.transform_at(moves, f))
     _, s, x, y = next(k for k in nle._transform(clip) if k[0] == clip.src_in + f)
     assert (0.5 + x - 0.1 * s, 0.5 + y - 0.05 * s) == pytest.approx(((box[0] - 0.2) * 1.25, (box[1] - 0.08) * 1.25))
+
+
+def test_corner_camera_survives_all_writers(ctx_factory):
+    ctx = _run(ctx_factory)
+    update(ctx, "ingest", cam=str(SAMPLE), picture_end={"cam": 51 + 1 / 30})
+    pip = dict(size=0.25, margin=0.05, corner="top-right", offset=0.2)
+    write_artifact(ctx.w("picture.json"), "picture", dict(layout="pip", width=1920, height=1080, pip=pip))
+    tl = nle.build(ctx)
+    expected = [(15, 600), (615, 600)]
+    fcp = ET.fromstring(nle.fcpxml(tl))
+    assert _fcpxml_spans(fcp, 30)["V3 camera"] == expected
+    clips = ET.fromstring(nle.xmeml(tl)).findall(".//track[name='V3 camera']/clipitem")
+    assert [(int(c.findtext("start")), int(c.findtext("in"))) for c in clips] == [(15, 36), (615, 726)]
+    doc = json.loads(nle.otio_json(tl))
+    assert _otio_spans(doc)["V3 camera"] == expected
+    track = next(t for t in doc["tracks"]["children"] if t["name"] == "V3 camera")
+    assert track["children"][-1]["metadata"]["rushes"]["box"] == pytest.approx(dict(x=0.7, y=96 / 1080, w=0.25, h=0.25))
+
+
+def test_delayed_picture_holds_the_last_recorded_frame(ctx_factory):
+    ctx = _run(ctx_factory)
+    src = str(SAMPLE)
+    update(ctx, "ingest", main=src, duration=51.033333, video_delays={"main": dict(video_delay_ms=200, source="override")})
+    piece = dict(rush="main", src0=48, src1=51, out0=0, out1=3, f0=0, f1=90)
+    update(ctx, "edl", pieces=[piece], source=src, runtime=3, source_duration=51.033333)
+    finish(ctx, frames=105)
+    tl = nle.build(ctx)
+    fcp = ET.fromstring(nle.fcpxml(tl))
+    assert Fraction(fcp.find(".//asset[@name='take.mp4']").get("duration")[:-1]) * 30 == 1531
+    assert _fcpxml_spans(fcp, 30)["V1 cut"] == [(0, 15), (15, 85), (100, 5)]
+    assert [pt.get("value") for pt in fcp.findall(".//spine/asset-clip/timeMap/timept")] == ["51s", "51s"]
+    xml = ET.fromstring(nle.xmeml(tl))
+    assert xml.findtext(".//file[name='take.mp4']/duration") == "1531"
+    cut = xml.findall(".//track[name='V1 cut']/clipitem")
+    assert [(c.findtext("in"), c.findtext("end")) for c in cut[1:]] == [("1446", "100"), ("1530", "105")]
+    assert cut[-1].findtext(".//parameter[parameterid='speed']/value") == "0"
+    otio = json.loads(nle.otio_json(tl))
+    last = otio["tracks"]["children"][0]["children"][-1]
+    assert last["effects"][0]["OTIO_SCHEMA"] == "FreezeFrame.1"
+    assert last["source_range"]["start_time"]["value"] == 1530
+    assert last["media_references"]["DEFAULT_MEDIA"]["available_range"]["duration"]["value"] == 1531
+    assert _otio_spans(otio)["A4 untreated voice"] == [(15, 90)]
+
+
+def test_recorded_picture_end_applies_to_both_cameras(ctx_factory):
+    ctx = _run(ctx_factory)
+    ctx.w("voice.wav").touch()
+    update(ctx, "ingest", cam=str(ctx.take / "cam.mp4"), picture_end={"main": 43.5, "cam": 24})
+    pip = dict(size=0.25, margin=0.05, corner="top-right", offset=0)
+    write_artifact(ctx.w("picture.json"), "picture", dict(layout="pip", width=1920, height=1080, pip=pip))
+    tl = nle.build(ctx)
+    main, cam = tl.tracks[:2]
+    assert [(c.src_in, c.frames, c.speed) for c in main.clips[1:]] == [(720, 585, 1), (1304, 15, 0)]
+    assert [(c.src_in, c.frames, c.speed) for c in cam.clips[1:]] == [(719, 600, 0)]
+    assert tl.lengths[cam.clips[0].media] == 720
+    assert tl.lengths[main.clips[0].media] == 1305
+    assert tl.lengths[str(ctx.w("voice.wav"))] == 1320
+
+
+def test_unknown_last_frame_leaves_the_cut_alone_and_warns(ctx_factory):
+    ctx = _run(ctx_factory)
+    update(ctx, "ingest", offsets={"main": 0.2})
+    tl = nle.build(ctx)
+    assert any("last frame" in note and "take.mp4" in note for note in tl.notes)
+    assert [(c.src_in, c.frames) for c in tl.tracks[0].clips] == [(36, 600), (726, 600)]
+
+
+def test_bumpers_fit_even_when_the_main_picture_is_cropped(ctx_factory):
+    path = str(SAMPLE)
+    ctx = _run(ctx_factory, **{"render.intro": path, "render.outro": path})
+    finish(ctx, 360, 640, frames=1245)
+    write_artifact(ctx.w("picture.json"), "picture", dict(layout="single", width=360, height=640, fit="crop"))
+    tl = nle.build(ctx)
+    fcp = ET.fromstring(nle.fcpxml(tl))
+    asset = fcp.find(".//asset[media-rep][@name='take.mp4']")
+    fmt = fcp.find(f"./resources/format[@id='{asset.get('format')}']")
+    assert (fmt.get("width"), fmt.get("height")) == ("640", "360")
+    clips = fcp.findall(f".//spine/asset-clip[@ref='{asset.get('id')}']")
+    assert [c.find("adjust-transform").get("scale") for c in clips] == ["0.5625000 0.5625000"] * 2
+    assert tl.tracks[0].clips[1].fit == pytest.approx(640 / 1080)
+
+
+def test_unknown_bumper_size_keeps_the_original_and_warns(ctx_factory, tmp_path):
+    ctx = _run(ctx_factory, **{"render.outro": str(tmp_path / "ending.mov")})
+    finish(ctx, 360, 640, frames=1245)
+    check = nle.preflight(ctx, "resolve")
+    assert "ending.mov" in check["missing"]
+    assert any("ending.mov" in msg and "size" in msg for msg in check["limits"])
+    assert nle.build(ctx).tracks[0].clips[-1].fit == 1
+
+
+@pytest.mark.parametrize("fmt", nle.FORMATS)
+def test_watermark_limit_before_and_after_saving(ctx_factory, tmp_path, fmt):
+    ctx = _run(ctx_factory)
+    finish(ctx)
+    assert not any("watermark" in s.lower() for s in nle.preflight(ctx, fmt)["limits"])
+    ctx.profile.values["render.watermark"] = True
+    check = nle.preflight(ctx, fmt)
+    (warning,) = [s for s in check["limits"] if "watermark" in s.lower()]
+    assert "finished video" in warning and "layer" in warning
+    report = nle.export_zip(ctx, fmt, tmp_path / "project.zip")
+    assert warning in report["limits"] + report["notes"]
+    with zipfile.ZipFile(report["file"]) as z:
+        assert warning in z.read("README.txt").decode()
+
+
+def test_word_cuts_at_the_join_in_all_writers(ctx_factory):
+    ctx = _run(ctx_factory)
+    word = dict(
+        anchor="trim:main:21100-21300",
+        id="trim:1234567890",
+        rush="main",
+        reason="filler",
+        w0=1,
+        w1=1,
+        t0=21.1,
+        t1=21.3,
+        words=["um"],
+        action="cut",
+        cut0=21,
+        cut1=24,
+    )
+    kept = word | dict(action="keep", words=["er"])
+    hand = dict(ref="words:2", words=["well"], t0=22, t1=23, w0=2, w1=2, cut0=21, cut1=24, join="quiet")
+    write_artifact(ctx.w("trims.json"), "trims", dict(timing="aligned", kinds=["filler"], items=[word, kept], hand=[hand]))
+    tl = nle.build(ctx)
+    xml = ET.fromstring(nle.xmeml(tl))
+    names = {m.findtext("name") for m in xml.findall(".//marker[in='615']")}
+    assert any("filler" in s and "um" in s for s in names)
+    assert any("well" in s for s in names)
+    assert len(names) == 2
+    fcp = ET.fromstring(nle.fcpxml(tl))
+    assert {m.get("value") for m in fcp.findall(".//spine/asset-clip[@offset='41/2s']/marker[@start='24s']")} == names
+    stack = json.loads(nle.otio_json(tl))["tracks"]
+    assert {m["name"] for m in stack["markers"] if m["marked_range"]["start_time"]["value"] == 615} == names
+
+
+def test_unplaced_word_cut_warns_without_guessing(ctx_factory):
+    ctx = _run(ctx_factory)
+    hand = dict(ref="words:2", words=["well"], t0=3, t1=4, w0=2, w1=2, cut0=3, cut1=4)
+    write_artifact(ctx.w("trims.json"), "trims", dict(timing="sidecar", kinds=[], items=[], hand=[hand]))
+    assert any("word" in s and "marker" in s for s in nle.preflight(ctx, "fcp")["limits"])
+    assert not any("well" in m.text for m in nle.build(ctx).markers)

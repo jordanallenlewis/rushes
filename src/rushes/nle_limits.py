@@ -66,10 +66,10 @@ INVENTORY = {
         "captions": "captions words_out edits_captions",
         "sound": "audio music sfx voice_bus fx_bus mix music_bed mix_sfx",
         "links": "ingest voice cam_audio main_audio",
-        "markers": "decisions",
+        "markers": "decisions trims",
         "records": """cut package short* analysis copy highlights qa-heal signs main voice16 voice_clean voice_edit voice_music mix_fit qa_audio qa_speech16 edit_log features feedback feedback_by feedback_log flags followed history keep meta
          notes_log pins plan plan_llm publish qa redact review_pack salience scan schedule selection sentences shorts signoff
-         state storyboard storyboard_approved thread thumbnails titles transcribe trims utilization words""",
+         state storyboard storyboard_approved thread thumbnails titles transcribe utilization words""",
     }.items()
     for name in names.split()
 }

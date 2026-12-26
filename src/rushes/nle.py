@@ -23,10 +23,13 @@ sidecar. What each format keeps is listed in docs/how-to/nle-export.md.
 
 Invariants:
 - The available media and source offsets survive the handoff. Test: tests/test_nle_handoff.py::test_holds_dissolves_markers_titles_links_and_handles
+- Delayed picture holds the last recorded frame without moving sound. Test: tests/test_nle_handoff.py::test_delayed_picture_holds_the_last_recorded_frame
 - A move maps a source point to the same pixel as the render. Test: tests/test_nle_handoff.py::test_rates_and_vertical_camera_math
 - Music gain follows the mix across speech and overlapping sections. Test: tests/test_nle_handoff.py::test_music_levels_follow_the_speech_in_all_writers
 - Both Resolve files use the same portable media. Test: tests/test_nle_handoff.py::test_caption_alpha_and_portable_resolve_archive
 - Delivery holds, bumpers and overlapping beds retain master frames across formats. Test: tests/test_nle_export.py::test_finished_master_round_trip
+- Intro and outro fit inside the canvas at their own aspect ratio. Test: tests/test_nle_handoff.py::test_bumpers_fit_even_when_the_main_picture_is_cropped
+- A removed word gets a marker at the sound join in master time. Test: tests/test_nle_handoff.py::test_word_cuts_at_the_join_in_all_writers
 - Offline media keep relative relink targets. Test: tests/test_nle_export.py::test_missing_media_stays_relative
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
 - In FCPXML every connected clip sits at its plan frame through its parent's local time, on a frame boundary. Test: tests/test_nle_export.py::test_fcp_zip_fcpxml_round_trip_with_relative_media
@@ -44,7 +47,7 @@ import subprocess
 import tempfile
 import unicodedata
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -53,10 +56,10 @@ from xml.sax.saxutils import escape
 from .artifacts import read_artifact
 from .contract import RushesError
 from .footage import owed
-from .media import fps_rational, probe, source_frame
+from .media import fps_rational, picture_end, probe, probe_media, source_frame
 from .nle_limits import FORMATS, guide
 from .source_tags import carries_source_tags, clean_copy
-from .timeline import edited_words, from_dicts, master_chapters, master_offset_s, output_fps, video_offset_s
+from .timeline import edited_words, from_dicts, heard, master_chapters, master_offset_s, output_fps, runs, video_offset_s
 from .util import put_in_place
 
 if TYPE_CHECKING:
@@ -151,7 +154,55 @@ def _lanes(clips: list[Clip], order: int, family: str, kind: str = "video") -> l
     return tracks
 
 
-def _cut(ctx: Ctx, edl: dict, ing: dict, fps: float, off: int) -> list[Clip]:
+def _picture_ends(ing: dict, fps: float, notes: list[str]) -> dict[str, int]:
+    ends = {}
+    for role in ("main", "cam"):
+        if not (path := ing.get(role)):
+            continue
+        end = (ing.get("picture_end") or {}).get(role)
+        if end is None and video_offset_s(ing, role) <= 0 and ing.get("duration"):
+            continue
+        if end is None:
+            try:
+                end = picture_end(probe_media(path), path)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                pass
+        if end and (frames := round(end * fps)) > 0:
+            ends[path] = frames
+        else:
+            notes.append(f"Rushes could not check the last frame of {Path(path).name}, so it left the picture cuts unchanged.")
+    return ends
+
+
+def _hold_tail(clips: list[Clip], ends: dict[str, int]) -> list[Clip]:
+    out = []
+    for c in clips:
+        if not c.media or not (end := ends.get(c.media)):
+            out.append(c)
+            continue
+        c.available = end
+        left = end - c.src_in
+        if left > 0 and round(c.frames * c.speed) <= left:
+            out.append(c)
+            continue
+        moving = math.floor(left / c.speed) if left > 0 else 0
+        if moving:
+            out.append(replace(c, frames=moving))
+        out.append(
+            replace(
+                c,
+                start=c.start + moving,
+                frames=c.frames - moving,
+                src_in=end - 1,
+                speed=0,
+                keyframes=[],
+                meta=c.meta | {"hold": "picture"},
+            )
+        )
+    return out
+
+
+def _cut(ctx: Ctx, edl: dict, ing: dict, fps: float, off: int, ends: dict[str, int]) -> list[Clip]:
     from .holds import split  # noqa: PLC0415
 
     out = []
@@ -176,6 +227,7 @@ def _cut(ctx: Ctx, edl: dict, ing: dict, fps: float, off: int) -> list[Clip]:
                     speed=0 if frozen else speed,
                 )
             )
+    out = _hold_tail(out, ends)
     intro, intro_file = edl.get("intro") or {}, str(ctx.p("render.intro") or "")
     if intro_file and intro.get("place") == "after_hook":
         f = str(Path(intro_file).expanduser())
@@ -486,8 +538,36 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
     return out
 
 
-def _markers(ctx: Ctx, edl: dict, master: dict | None, tracks: list[Track], fps: float, off: int) -> list[Marker]:
+def _word_markers(trims: dict, edl: dict, tl: Layered, off: int) -> list[Marker]:
+    cuts = [row for row in trims.get("items", []) if row["action"] == "cut"]
+    cuts.extend(row for row in trims.get("hand", []) if "cut0" in row)
+    if not cuts:
+        return []
+    pieces = [heard(p) for p in from_dicts(edl["pieces"], tl.fps) if not p.copy]
+    gaps = [(a.src1, b.src0, b.out0) for run in runs(pieces) for a, b in zip(run, run[1:]) if a.src1 < b.src0]
+    marks = []
+    skipped = False
+    for row in cuts:
+        start, end = row.get("cut0", row["t0"]), row.get("cut1", row["t1"])
+        frames = {round(at * tl.fps) for left, right, at in gaps if max(left, start) < min(right, end)}
+        if pieces and abs(pieces[0].src0 - end) * tl.fps < 0.5:
+            frames.add(pieces[0].f0)
+        if pieces and abs(pieces[-1].src1 - start) * tl.fps < 0.5:
+            frames.add(pieces[-1].f1 - 1)
+        if len(frames) != 1:
+            skipped = True
+            continue
+        reason = row.get("reason", "by hand").replace("_", " ")
+        marks.append(Marker(off + frames.pop(), f"Removed “{' '.join(row['words'])}” ({reason})"))
+    if skipped:
+        tl.notes.append("Rushes left out markers for word cuts it could not place in the edit.")
+    return marks
+
+
+def _markers(ctx: Ctx, edl: dict, master: dict | None, tl: Layered, off: int) -> list[Marker]:
+    tracks, fps = tl.tracks, tl.fps
     marks = [Marker(round(q["t"] * fps), q["title"], True) for q in master_chapters(edl, master)]
+    marks.extend(_word_markers(_read(ctx, "trims.json"), edl, tl, off))
     for track in tracks:
         for c in track.clips:
             if (reason := c.meta.get("reason")) and c.meta.get("hold") != "picture":
@@ -572,7 +652,9 @@ def _insert_sources(ctx: Ctx, ing: dict, fps: float, off: int, width: int, heigh
     return lanes
 
 
-def _picture(ctx: Ctx, edl: dict, ing: dict, master: dict, cut: list[Clip], fps: float, off: int, W: int, H: int) -> list[Track]:
+def _picture(
+    ctx: Ctx, edl: dict, ing: dict, master: dict, cut: list[Clip], fps: float, off: int, W: int, H: int, ends: dict[str, int]
+) -> list[Track]:
     from .holds import split  # noqa: PLC0415
     from .render.moves_io import load_dissolves  # noqa: PLC0415
 
@@ -625,6 +707,7 @@ def _picture(ctx: Ctx, edl: dict, ing: dict, master: dict, cut: list[Clip], fps:
                         speed=0 if frozen else 1,
                     )
                 )
+        camera.clips = _hold_tail(camera.clips, ends)
         tracks.append(camera)
     overlays = _overlays(ctx, fps, off)
     for t in overlays:
@@ -659,13 +742,17 @@ def _picture(ctx: Ctx, edl: dict, ing: dict, master: dict, cut: list[Clip], fps:
 
 def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     """The run's decisions as tracks, every clip at its master-time frame."""
+    from .engines.face import display_size  # noqa: PLC0415
+
     edl, ing = _read(ctx, "edl.json"), _read(ctx, "ingest.json")
     master = read_artifact(ctx.o("master.json"), "master") if ctx.o("master.json").exists() else None
     fps = float(fps_rational(output_fps(edl, ing)))
     off = round(master_offset_s(edl, master) * fps)
     W = int((master or {}).get("width") or ctx.p("render.width") or 1920)
     H = int((master or {}).get("height") or ctx.p("render.height") or 1080)
-    cut = _cut(ctx, edl, ing, fps, off)
+    notes = []
+    ends = _picture_ends(ing, fps, notes)
+    cut = _cut(ctx, edl, ing, fps, off, ends)
     runtime = round(float(edl["runtime"]) * fps)
     if master and master.get("frames"):
         # The renderer holds a composited picture. Reuse exactly those frames, without its mixed audio.
@@ -681,8 +768,20 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
         if outro and master["frames"] > at:
             path = Path(outro).expanduser()
             cut.append(Clip(path.name, str(path), at, master["frames"] - at, 0, {"outro": True}))
-    notes = []
-    tracks = _picture(ctx, edl, ing, master or {}, cut, fps, off, W, H)
+    if ctx.p("render.watermark", False):
+        notes.append("The watermark appears only in the finished video and has no separate layer.")
+    for c in cut:
+        if c.media and (c.meta.get("intro") or c.meta.get("outro")):
+            try:
+                w, h = display_size(Path(c.media))
+            except (OSError, ValueError, RushesError, subprocess.CalledProcessError):
+                w = h = 0
+            if w > 0 and h > 0:
+                c.fit = min(W / w, H / h)
+                c.extent = (w * c.fit / W, h * c.fit / H)
+            else:
+                notes.append(f"Rushes could not read the picture size of {c.name}, so it left the scale unchanged.")
+    tracks = _picture(ctx, edl, ing, master or {}, cut, fps, off, W, H, ends)
     n = _moves(ctx, cut, off)
     if bake_moves and master and n and ctx.o("master.mp4").is_file():
         # OTIO has no standard transform keys. These master slices include all layers, so start disabled.
@@ -756,7 +855,7 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
         mix = Clip("Finished mix", str(ctx.o("master.mp4")), 0, master["frames"], meta={"link": "master"})
         tracks.append(Track("A5 finished mix", "audio", [mix], False))
     tl = Layered(fps, W, H, tracks, srt, notes, caption_picture=alpha)
-    tl.markers = _markers(ctx, edl, master, tracks, fps, off)
+    tl.markers = _markers(ctx, edl, master, tl, off)
     if master and master.get("frames"):
         for t in tracks:
             t.clips = [c for c in t.clips if c.start < master["frames"]]
@@ -768,7 +867,7 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
                 used = c.src_in + max(1, round(c.frames * c.speed))
                 tl.lengths[c.media] = max(tl.lengths.get(c.media, 0), used, c.available)
     for path in (ing["main"], ing.get("audio_file"), str(ctx.w("voice.wav"))):
-        if path in tl.lengths:
+        if path in tl.lengths and path not in ends and ing.get("duration"):
             tl.lengths[path] = max(tl.lengths[path], round(ing["duration"] * fps))
     return tl
 
@@ -1283,9 +1382,10 @@ def fcpxml(tl: Layered, urls: dict[str, str] | None = None, lang: str = "en") ->
             if t.kind == "title":
                 inner[k].append(
                     f'<title ref="title" enabled="0" lane="{lanes[t.name]}" offset="{tm(local)}" '
-                    f'duration="{tm(c.frames)}" name="{_attr(c.name)}">{note(t, c)}{transform(c)}'
+                    f'duration="{tm(c.frames)}" name="{_attr(c.name)}">'
                     f'<text><text-style ref="ts{n}">{escape(c.meta["text"])}</text-style></text>'
-                    f'<text-style-def id="ts{n}"><text-style font="Helvetica" fontSize="48"/></text-style-def></title>'
+                    f'<text-style-def id="ts{n}"><text-style font="Helvetica" fontSize="48"/></text-style-def>'
+                    f"{note(t, c)}{transform(c)}</title>"
                 )
             else:
                 inner[k].append(

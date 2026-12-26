@@ -1,0 +1,1 @@
+Editor exports hold the last frame when delayed video runs out, fit intros and outros, mark word cuts and warn when the watermark stays in the finished video. Titles now follow the XML format for Final Cut and Resolve.

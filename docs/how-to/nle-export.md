@@ -32,14 +32,14 @@ tracks are switched on after import. Listen for doubled sound, especially with s
 
 | Part of the edit | What the files contain |
 | --- | --- |
-| Cuts and timing | The original recording and its duration let you move a cut wherever there are spare frames. Holds and speed changes use time maps in XML and time effects in OTIO. Where available, original inserts sit on switched-off tracks with their own timing. The visible copies include their finished appearance. |
-| Intro, outro and joins | Lead and tail holds use frames from the finished picture. Intro and outro use their source clips. Check their joins and the frames either side of a dissolve. The editor can choose different frames for a transition. |
+| Cuts and timing | The original recording and its duration let you move a cut wherever there are spare frames. When the sound runs past the last recorded picture, Rushes holds that frame. Holds and speed changes use time maps in XML and time effects in OTIO. Where available, original inserts sit on switched-off tracks with their own timing. The visible copies include their finished appearance. |
+| Intro, outro and joins | Lead and tail holds use frames from the finished picture. Intro and outro fit inside the frame with space around them when the proportions differ. If Rushes cannot read the size, check the scale after import. Check their joins and the frames either side of a dissolve. The editor can choose different frames for a transition. |
 | Moves and fades | The XML files have position and scale keys sampled at picture frames, opacity changes and sound levels. OTIO keeps these numbers in clip notes. Its switched-off baked moves use the whole finished picture, including graphics. |
-| Extra footage and graphics | Overlaps go on separate tracks. Layouts, camera inserts and graphics use rendered pictures. Check their position, size and transparency. Colour, skin work, background effects and the final composition are in the finished video. |
+| Extra footage and graphics | Overlaps go on separate tracks. Layouts, camera inserts and graphics use rendered pictures. Check their position, size and transparency. Colour, skin work, background effects and the watermark are in the finished video. The watermark has no separate layer. |
 | Titles | The design is a picture. Where the words are available, the XML files also have switched-off plain titles. OTIO keeps the words in notes. |
 | Captions | The zip includes editable SRT text when there are cues. FCPXML also carries captions and OTIO has text clips. With the saved caption design, V7 has a switched-off transparent movie. Hide the text before enabling the movie. |
 | Voice and sound | A1 has the processed voice when available. A4 then has the untreated recording switched off. Music sections overlap for crossfades. XML volume keys follow the recorded speech ducking settings. OTIO keeps levels in notes. Check short fades, room sound and loudness against the finished mix. |
-| Links and markers | Premiere XML has clip links. FCPXML connects clips to the main story. OTIO keeps shared IDs, so link picture and sound by hand. Check chapter and reason markers. Reasons without a time start at frame zero. |
+| Links and markers | Premiere XML has clip links. FCPXML connects clips to the main story. OTIO keeps shared IDs, so link picture and sound by hand. Check chapter and reason markers. Word cut markers name the removed words at the sound join. Rushes warns if it cannot place a word cut. Other reasons without a time appear at the start of the edit. |
 
 Review history, unused proposals and publishing files stay in Rushes. Before a render there is no finished
 comparison track and the opening and ending holds may be incomplete.
@@ -70,6 +70,23 @@ They compare the position of a point with the Rushes camera calculation on a ver
 check music levels through speech and a crossfade, and check media paths after moving the zip.
 They cannot tell us how an editor interprets those values. Screenshots, comparisons of five moments,
 renders from each editor and loudness comparisons are still outstanding.
+
+### Checks to do in each editor
+
+No editor has been tried yet. Start with Resolve, then check Kdenlive, Premiere Pro and Final Cut Pro.
+
+1. Export three projects of about a minute each. Use a talk with captions and zooms, an edit with
+   extra footage and music, and a vertical video with a landscape intro or outro.
+2. Move the unzipped folders and open them on each supported system. Include spaces, accents and long
+   filenames. Record the editor version, import settings and any files that need relinking.
+3. Read back each track. Compare clip counts, cuts, spare frames, holds, links, keyframes, fades,
+   sound levels and markers with the plan. Check which layers are switched off.
+4. Save screenshots of the tracks and compare five moments with the finished video, including a cut,
+   a move, a title or caption, an overlap and the ending. Render without changes and compare every
+   frame and the loudness. Record differences and screenshots here.
+5. Repeat the checks in Resolve with FCPXML, Final Cut Pro 7 XML, OTIO and Resolve scripting.
+   In Premiere compare Final Cut Pro 7 XML, OTIO and a native project. Record which approach keeps
+   the most of the edit before recommending one.
 
 ### Checks with the sample take
 
