@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -42,19 +43,29 @@ def holder_process(device: str, wait_s: float = 0.0) -> subprocess.Popen:
 
 
 def wait_held(p: subprocess.Popen) -> int:
-    """The id of the process that holds it: not ``p.pid`` on Windows, where a virtual environment's Python is a launcher."""
-    assert p.stdout is not None
-    said, _, pid = p.stdout.readline().strip().partition(" ")
-    assert said == "held"
-    return int(pid)
+    """The id of the process that holds it: not ``p.pid`` on Windows, where a virtual environment's Python is a launcher.
+    One that says nothing fails this test and does not hang the run."""
+    lines: list[str] = []
+    reader = threading.Thread(target=lambda: lines.append(p.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(60)
+    state = "still runs" if p.poll() is None else f"ended with {p.returncode}"
+    assert lines and lines[0].startswith("held "), f"the holder said {lines or 'nothing'} and {state}"
+    return int(lines[0].split()[1])
 
 
 def end(p: subprocess.Popen) -> None:
-    """Kill it as a crash does. On Windows ``p`` can be a launcher; the pipe ends when the Python behind it is gone too."""
+    """Kill it as a crash does. On Windows ``p`` can be a launcher; the pipe ends when the Python behind it is gone too.
+    The system there lets go of a dead process's locks a moment later: look for that with ``wait_until``."""
     p.kill()
     p.communicate()
-    if os.name == "nt":
-        time.sleep(0.2)  # the system lets go of a dead process's locks a moment later
+
+
+def wait_until(cond, what: str) -> None:
+    end = time.monotonic() + 60
+    while not cond():
+        assert time.monotonic() < end, what
+        time.sleep(0.02)
 
 
 @pytest.fixture(autouse=True)
@@ -112,7 +123,7 @@ def test_a_second_process_waits_and_a_killed_holder_frees_the_device():
         second_pid = wait_held(second)
         assert lease.holder("fake-0") == f"pid {second_pid}: test holder"
         end(second)
-        assert lease.try_acquire("fake-0", "me")
+        wait_until(lambda: lease.try_acquire("fake-0", "me"), "a dead process kept the device")
     finally:
         for p in (first, second):
             if p is not None and p.poll() is None:
@@ -156,19 +167,23 @@ def test_a_wait_says_so_once_then_every_minute_not_every_poll(other_holds):
 
 def test_a_cancelled_wait_stops_at_once(other_holds):
     other_holds("fake-0")
-    t = time.monotonic()
+    now, polls = [0.0], []
+
+    def sleep(s):
+        polls.append(s)
+        now[0] += s
+
     with pytest.raises(KeyboardInterrupt):
-        lease.acquire("fake-0", "me", wait_s=60, cancelled=lambda: True)
-    assert time.monotonic() - t < 0.5
+        lease.acquire("fake-0", "me", wait_s=60, cancelled=lambda: True, clock=lambda: now[0], sleep=sleep)
+    assert polls == []
 
 
 def test_cpu_openvino_and_remote_never_take_a_lease(ctx_factory, other_holds):
-    ctx = run_ctx(ctx_factory)
+    ctx = run_ctx(ctx_factory, **{"hardware.remote_busy": "fail"})  # whoever asks for the busy device fails
     other_holds()
-    t = time.monotonic()
     for b in ("cpu", "openvino", "remote:cuda"):
         lease.for_stage(ctx, b)
-    assert time.monotonic() - t < 0.5 and lease.held() == [] and ctx._shared["leases"].devices == []
+    assert lease.held() == [] and ctx._shared["leases"].devices == []
 
 
 def test_every_gpu_backend_shares_one_lease(monkeypatch):
@@ -212,13 +227,14 @@ def test_a_run_holds_its_gpu_until_it_is_closed_and_then_takes_nothing(ctx_facto
     assert not lease.open_run(ctx).closed  # the next run on a reused Ctx starts open
 
 
-def test_a_waiting_stage_stops_when_its_run_is_cancelled_or_closed_and_holds_nothing(ctx_factory, other_holds):
+def test_a_waiting_stage_stops_when_its_run_is_cancelled_or_closed_and_holds_nothing(ctx_factory, other_holds, monkeypatch):
     """Finding 2: a wait follows cancellation, and a thread that would get the lease after its run ended never keeps
     it."""
     for how in ("cancelled", "closed"):
         ctx = run_ctx(ctx_factory, **{"hardware.remote_wait_max": 60})
         other_holds()
-        out = []
+        out, waits = [], threading.Event()
+        monkeypatch.setattr(ctx.events, "progress", lambda waits=waits, **k: waits.set())  # it says so when it begins to wait
 
         def wait(ctx=ctx, out=out):
             try:
@@ -229,33 +245,38 @@ def test_a_waiting_stage_stops_when_its_run_is_cancelled_or_closed_and_holds_not
 
         t = threading.Thread(target=wait, daemon=True)
         t.start()
-        time.sleep(0.3)
-        assert t.is_alive()  # waiting
+        assert waits.wait(60) and t.is_alive()
         if how == "cancelled":
             ctx._shared["cancelled"] = True
         else:
             lease.close_run(ctx)
         other_holds.free()  # the GPU becomes free at the same moment
-        t.join(3)
+        t.join(60)
         assert not t.is_alive() and out == ["KeyboardInterrupt"], how
         if how == "cancelled":
             lease.close_run(ctx)
         assert lease.held() == [], how
 
 
-def test_the_wait_budget_is_per_run(ctx_factory, other_holds):
+def test_the_wait_budget_is_per_run(ctx_factory, other_holds, monkeypatch):
     """Finding 4: a run that waited its hardware.remote_wait_max does not wait again in a later stage."""
-    ctx = run_ctx(ctx_factory, **{"hardware.remote_wait_max": 0.6})
+    ctx = run_ctx(ctx_factory, **{"hardware.remote_wait_max": 90})
     other_holds()
-    t = time.monotonic()
+    now, polls = [0.0], []
+
+    def sleep(s):
+        polls.append(s)
+        now[0] += s
+
+    monkeypatch.setattr(lease, "acquire", partial(lease.acquire, clock=lambda: now[0], sleep=sleep))
+    monkeypatch.setattr(lease, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: now[0]}))
     with pytest.raises(EngineError) as e:
         lease.for_stage(ctx, "cuda")
-    assert 0.5 < time.monotonic() - t and e.value.notice["waited_s"] == 1
-    t = time.monotonic()
+    assert sum(polls) == 90 and e.value.notice["waited_s"] == 90
     with pytest.raises(EngineError):
         ctx.stage = "depth"
         lease.for_stage(ctx, "cuda")
-    assert time.monotonic() - t < 0.3
+    assert sum(polls) == 90  # not a second more
     other_holds.free()
     lease.for_stage(ctx, "cuda")  # free again: a later stage still takes it, without waiting
     assert lease.held() == [lease.LEASE]
@@ -364,13 +385,6 @@ def _fake_run(tmp_path, monkeypatch, fn, **values):
     return pipeline.Ctx(take=take, outdir=tmp_path / "out", profile=prof)
 
 
-def _wait_until(cond, what: str, s: float = 5.0) -> None:
-    end = time.monotonic() + s
-    while not cond():
-        assert time.monotonic() < end, what
-        time.sleep(0.02)
-
-
 def test_an_interrupted_run_keeps_the_gpu_until_its_straggling_stage_thread_ends(tmp_path, monkeypatch):
     """Finding 1, through the real runner: a stage thread still on the GPU after the interruption keeps the lease (as
     it keeps the run lock); the reaper gives both back once it has ended."""
@@ -393,7 +407,7 @@ def test_an_interrupted_run_keeps_the_gpu_until_its_straggling_stage_thread_ends
         assert lease.held() == [lease.LEASE]  # the straggler is still on the GPU
     finally:
         release.set()
-    _wait_until(lambda: lease.held() == [], "the reaper never gave the GPU back")
+    wait_until(lambda: lease.held() == [], "the reaper never gave the GPU back")
 
 
 def test_a_qa_repair_rerun_keeps_the_gpu(tmp_path, monkeypatch):
@@ -472,10 +486,11 @@ def test_gpu_programs_names_the_big_ones(monkeypatch):
 
 def test_a_stuck_nvidia_smi_never_blocks(monkeypatch):
     """Nit: `subprocess.run` waits for a killed process; a tool stuck in the kernel would block doctor or a stage."""
-    monkeypatch.setattr(hardware, "_cmd", lambda args, timeout=10: time.sleep(5) or "never")
-    t = time.monotonic()
+    ends = threading.Event()
+    monkeypatch.setattr(hardware, "_cmd", lambda args, timeout=10: ends.wait(60) and "never")
     assert hardware._cmd_bounded(["nvidia-smi"], timeout=0) == ""
-    assert time.monotonic() - t < 2
+    assert not ends.is_set()  # it answered while the tool still ran
+    ends.set()
 
 
 def test_independent_runs_in_one_process_contend(ctx_factory):

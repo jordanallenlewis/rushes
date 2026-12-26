@@ -20,7 +20,7 @@ from rushes.pipeline import load_state, preflight_plan, run
 from rushes.profiles import ProfileError, load
 from rushes.serve import ai
 
-from .test_lease import end, holder_process, wait_held
+from .test_lease import end, holder_process, wait_held, wait_until
 from .test_remote_preflight import _fake_client, _health, _matte_ctx, _matte_stage
 
 WORKER = "http://worker.invalid"
@@ -285,7 +285,7 @@ def test_a_studio_reservation_is_busy_for_others_and_open_to_its_own_runs(monkey
     finally:
         end(studio)
     monkeypatch.delenv(lease.STUDIO_ENV)
-    assert not lease.reserved_by_studio()  # a studio that died reserves nothing
+    wait_until(lambda: not lease.reserved_by_studio(), "a studio that died still reserves the GPU")
 
 
 def test_one_action_releases_every_reservation(gpu, capsys):
@@ -304,6 +304,7 @@ def test_one_action_releases_every_reservation(gpu, capsys):
             assert len(lease.release_everything()["kept"]) == 2 and lease.reserved_by_studio()
             for p in (other, studio):
                 end(p)
+            wait_until(lambda: not lease.busy(lease.LEASE) and not lease.reserved_by_studio(), "the dead still hold the GPU")
         assert not lease.busy(lease.LEASE) and not lease.reserved_by_studio()
         assert lease.try_acquire(lease.LEASE, "me")
         lease.release_all()
