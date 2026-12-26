@@ -49,6 +49,7 @@ EDL = "work/edl.json"
 EDIT = [f"work/{n}.json" for n in ("edl", "words", "ingest", "redact", "picture", "broll")]
 BURNED = "work/captions.ass"  # the captions as the video shows them, made together with their file
 OTHER = "are from a different edit than the finished video"
+MAYBE = "may be from a different edit than the finished video"
 AGAIN = "were made again after the finished video"
 UNKNOWN = "were made by an older Rushes, which did not note the edit they belong to"
 UNFINISHED = "are not finished"
@@ -127,7 +128,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
         EDL not in video and film is now and _cut_at(now) <= _at(now, "render")
     ):  # made by an older Rushes, of the cut that is there
         video = {rel: fp for rel in EDIT if (fp := _now(out, now, rel))}
-    moved = EDL not in video or any(not _same(out, now, rel, _now(out, now, rel), video[rel]) for rel in EDIT if rel in video)
+    moved = EDL not in video or any(_now(out, now, rel) != video[rel] for rel in EDIT if rel in video)
     force, left = UNREADABLE in faults.values(), False  # `left`: the runner would leave the file of another version where it is
     for name, rel in FILES.items():
         if name in faults or not (out / rel).is_file():
@@ -336,11 +337,10 @@ def _now(run: Path, state: dict, rel: str) -> str | None:
     return pipeline.run_file_fp(run, state.get("files") or {}, p) if p.is_file() else None
 
 
-def _same(run: Path, state: dict, rel: str, a: str | None, b: str | None) -> bool:
-    """Whether two notes of an input say the same. A step notes a file by the step that made it, and by its content where
-    that is not known: in a copied project, whose files have new times. The file that is there has both names."""
-    if a == b or a is None or b is None:
-        return a == b
+def _unclear(run: Path, state: dict, rel: str, a: str, b: str) -> bool:
+    """Whether two different notes of an input can still mean the same file. A step notes a file by the step that made it,
+    and by its content where the file has another time than that step left: in a copied project, but after a change by hand
+    as well. When it is as long as before, nothing tells the two apart."""
     made, there = (state.get("files") or {}).get(rel) or {}, pipeline._file_id(run / rel)
     if not there or (made.get("id") or [None])[0] != there[0]:
         return False
@@ -381,8 +381,8 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
     if EDL not in video:
         return UNKNOWN
     of = EDIT[:2] if name == "captions" else EDIT  # captions say the words of the cut, whatever is in the picture
-    if any(not _same(ctx.outdir, now, rel, made[rel], video[rel]) for rel in of if rel in made and rel in video):
-        return OTHER
+    if other := [rel for rel in of if rel in made and rel in video and made[rel] != video[rel]]:
+        return MAYBE if all(_unclear(ctx.outdir, now, rel, made[rel], video[rel]) for rel in other) else OTHER
     if name == "captions":
         return ""
     title = made.get("out/meta.json", "")  # the thumbnails have the title on them

@@ -912,10 +912,24 @@ def test_a_part_that_is_made_again_in_a_copied_project(publish, project, tmp_pat
     shutil.copytree(project.take, other, copy_function=shutil.copyfile)
     project.take, project.run = other, other / "_rushes" / P
     project.make("package", "thumbnails", force=True)
+    # nothing tells it from a file that was changed by hand and is as long as before: refused, and said as what it is
+    project.command(refused(publish(), why="may be from a different edit than the finished video")["fix"])
     assert publish() is None
-    project.edits(cut=[3])
-    project.make("cut", "scan", "package", "thumbnails")
-    assert publish()["kind"] == "gate_failed"
+
+
+@pytest.mark.parametrize("longer", [False, True])
+@pytest.mark.parametrize("name", ["redact", "words"])
+def test_a_work_file_that_was_changed_by_hand(publish, project, name, longer):
+    """A blur that was moved: the video has it in the new place, and the thumbnail can show what it hides now."""
+    rel = project.run / f"work/{name}.json"
+    text = rel.read_text()
+    rel.write_text(text.replace(name if name in text else '"by"', "x" * len(name if name in text else '"by"')) + " " * longer)
+    os.utime(rel, ns=(1, 1))
+    project.make("render", "qa", force=True)
+    why = OTHER if longer else "may be from a different edit than the finished video"
+    what = {"redact": "the thumbnails", "words": WORDS.replace("the chapters and", "the chapters, the captions and")}[name]
+    project.command(refused(publish(), what, why)["fix"])
+    assert publish() is None
 
 
 def test_captions_beside_a_video_of_captions_changed_by_hand(publish, project):
