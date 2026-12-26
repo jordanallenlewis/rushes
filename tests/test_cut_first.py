@@ -904,6 +904,19 @@ def test_a_video_made_around_steps_that_do_not_fit_is_not_published(desk, what, 
     check_publishable(desk.take / "_rushes/t")
 
 
+def test_what_follows_a_step_that_does_not_fit_does_not_fit_either(desk):
+    """The cut-out read the arrangement alone, and that is still the one of the cut before."""
+    desk.stages["layout"] = desk.step("layout", ["layout"], ["work/cut.json"])
+    desk.stages["matte"].inputs = ["work/layout.json"]
+    finished(desk)
+    desk.mp.setattr(pipeline, "STAGE_NAMES", ["cut", "layout", "matte", "captions", "render", "qa"])
+    assert run(desk.ctx())
+    desk.values["cut.fade_ms"] = 9
+    assert run(desk.ctx(), stop="cut")
+    assert run(desk.ctx(), start="render", force=True)
+    assert "older results of captions, layout, matte (" in refused(desk)
+
+
 def test_an_update_alone_makes_no_step_unfit(desk):
     """The style of the render is changed after an update of a finished edit: the steps before it are of the Rushes before,
     and they are the ones of this edit. The person does not wait for them again to publish."""

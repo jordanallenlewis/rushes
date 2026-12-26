@@ -265,6 +265,18 @@ def test_an_agent_is_told_the_time_up_to_the_persons_question(measured, monkeypa
     assert signoff.before(measured, "captions") == ("cut",) and fx.until_the_question(measured, every) == ["cut"]
 
 
+def test_an_agent_that_signs_nothing_is_told_the_time_up_to_the_final_video(measured, monkeypatch):
+    """``rushes mcp --sign-off none``: nobody asked to see the cut first, and the final video waits."""
+    from rushes import agent_rights, signoff
+
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    monkeypatch.setenv(agent_rights.ENV, "none")
+    assert signoff.before(measured, "captions") == () and signoff.before(measured, "render") == signoff.ORDER
+    assert fx.until_the_question(measured, ["cut", "captions", "render", "qa"]) == ["cut", "captions"]
+    said = fx.effect(measured, {}, {"schema": "rushes.edits/2", "captions": [{"t": 0.0, "text": "Hi"}]})
+    assert "render" not in said["stages"] and said["say"].endswith("Then it asks you again.")
+
+
 def test_the_time_before_go_ahead_is_of_the_touched_pieces(measured, monkeypatch):
     """What the person reads, not only the sums behind it."""
     monkeypatch.setattr(fx, "until_the_question", lambda ctx, names: ["bokeh"])

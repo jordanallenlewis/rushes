@@ -36,7 +36,7 @@ from .pipeline import (
     stage_graph,
 )
 from .profiles import Profile
-from .signoff import GATED_STAGE, GROUPS, ORDER, asks_for_the_cut, holding
+from .signoff import GATED_STAGE, GROUPS, ORDER, asks_for_the_cut, enforced, holding
 from .storyboard.bind import STEPS
 
 NOT_KNOWN = "not known yet"
@@ -126,7 +126,7 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
     then = " Once the storyboard is approved." if out["approve"] else ""
     if not every:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again."}
-    if not names and asks_for_the_cut(ctx):
+    if not names and enforced(ctx):
         return out | {"seconds": 0.0, "say": "Nothing is made again before Rushes asks you." + then}
     if not names:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again: the steps it changes have not run yet." + then}
@@ -238,13 +238,13 @@ def until_the_question(ctx: Ctx, names: list[str]) -> list[str]:
     *again*."""
     records = load_state(ctx)["stages"]
     waits = any(r.get("status") == "held" and r.get("waits_for") in ORDER for r in records.values())
-    asks = asks_for_the_cut(ctx)
-    if not (waits or asks):
+    signs, asks = enforced(ctx), asks_for_the_cut(ctx)  # an agent may be asked for the final video alone
+    if not (waits or signs):
         return names
-    if any(n in GROUPS["cut"] for n in names):
+    if (asks or not signs) and any(n in GROUPS["cut"] for n in names):
         return [n for n in names if n in GROUPS["cut"]]
-    unsigned = {r["group"] for r in holding(ctx)} if asks else set()
-    if "cut" in unsigned:
+    unsigned = {r["group"] for r in holding(ctx)} if signs else set()
+    if asks and "cut" in unsigned:
         return []
     if waits or unsigned or any(n in GROUPS[g] for g in ORDER for n in names):
         names = [n for n in names if STAGE_NAMES.index(n) < STAGE_NAMES.index(GATED_STAGE)]
