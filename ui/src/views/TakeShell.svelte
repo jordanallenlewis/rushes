@@ -363,7 +363,10 @@
       case 'pause': case 'resume': return void (live ? control(a.id) : startRun({ stay: true }));
       case 'cancel': return cancelRun();
       case 'sign': return void signOff();
-      case 'change': app.go({ view: 'review' }); return void tick().then(() => shell.talk()); // the words for it go in the message box
+      case 'change':
+        if (onReview) return shell.talk();
+        window.addEventListener('hashchange', () => void tick().then(() => shell.talk()), { once: true }); // once Review is there
+        return app.go({ view: 'review' }); // the words for it go in the message box
       case 'board': return void openBoard(take, profile, summary.needsYou?.board === 'make');
       case 'review': return app.go({ view: 'review' });
       case 'build': case 'retry': return void startRun({ stay: true });

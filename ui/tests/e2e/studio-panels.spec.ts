@@ -58,7 +58,7 @@ test('versions show sizes and compare the selected cuts', async ({ page }) => {
   await expect(compare.locator('video')).toHaveCount(2);
 });
 
-test('keyboard upload recovers from a listing error and resumes a partial file', async ({ page }) => {
+test('keyboard upload recovers from a listing error and builds on no part it did not send itself', async ({ page }) => {
   const take = `footage-${Date.now()}`;
   await page.goto('#/new');
   const name = page.getByLabel('Project name');
@@ -86,6 +86,6 @@ test('keyboard upload recovers from a listing error and resumes a partial file',
   await page.getByRole('button', { name: 'Choose files' }).press('Space');
   const chunk = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(url));
   await (await picker).setFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(size) });
-  expect((await chunk).headers()['content-range']).toMatch(/^bytes 10-/);
+  expect((await chunk).headers()['content-range']).toMatch(/^bytes 0-/); // whose ten bytes those are nobody can say (going on after a reload: uploads.spec.ts)
   await expect(page.getByTestId('take-files')).toContainText('clip.mp4');
 });

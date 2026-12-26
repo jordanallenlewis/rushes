@@ -373,7 +373,7 @@ for (const scheme of ['dark', 'light'] as const) test(`accessible, ${scheme}`, a
   await page.goto('#/settings/updates');
   await app.tell({ ...READY, during: null, why: null });
   await check('.settings');
-  await page.goto('#/settings/notices');
+  await page.evaluate(() => { location.hash = '#/settings/notices'; }); // a question to the app may be on its way: it would end a page.goto
   await check('.settings');
 });
 
