@@ -34,6 +34,7 @@ PALE = 0.5  # what is left of the others when some of them are meant
 SHELF = 150.0  # where the upper one of two stands in an upright picture
 FEW = 14  # places each one of a crowd chooses from
 HEAP = 230  # pictures in a heap
+SMALLEST_SOURCE = 21.0  # its capitals: 30 px of a line of text
 UNIT = 4
 FAR = 0.35  # how much of the camera's way the horizon follows
 SKY = 0.86  # and the words that hang before it
@@ -868,6 +869,14 @@ class Director:
         lines = [(head[:1].upper() + head[1:], 118.0 if self.tall else 104.0, about["subject"]["word"])]
         if "of" in about:
             lines.append((" ".join(["%", *about["of"]["words"]]), 66.0 if self.tall else 56.0, about["of"]["word"]))
+        if self.doc.get("sources"):  # there as long as the chart is, for the values nobody said
+            source = "Source: " + ", ".join(self.doc["sources"])
+            high = min(32.0, 32.0 * (900.0 if self.tall else 820.0) / self.measure(source, 32.0, "label")[2])
+            if high < SMALLEST_SOURCE:
+                from .pictures import NoPictures  # noqa: PLC0415 - that module reads this one
+
+                raise NoPictures("the name of the source is too long for the picture")
+            lines.append((source, high, about["subject"]["word"]))
         most, y, words = 900.0 if self.tall else 820.0, win.y + (0.06 * win.h if self.tall else 62.0), []
         for text, high, word in lines:
             while (box := self.measure(text, high, "label"))[2] - box[0] > most and high > 40:

@@ -110,6 +110,18 @@ def test_a_file_that_was_changed_is_said(board, client):  # noqa: F811
     assert any("was changed" in n for n in board.view()["notices"])
 
 
+def test_an_agent_adds_a_chart_with_the_same_change(board):
+    """Not only the same argument: the tool is run, and writes the row the command line writes."""
+    from rushes.agent import tools
+
+    board.do(CHANGE)
+    by_hand = rows(board.take)
+    board.do({"do": "no_numbers", "part": 1})
+    got = tools.call_tool("rushes_storyboard_edit", {"take": board.take.name, "changes": [CHANGE]}, root=board.take.parent)
+    assert got["data"]["command_ok"], got  # the answer is withheld here: this made-up recording has no transcript to check
+    assert rows(board.take) == by_hand
+
+
 def test_an_approval_is_about_the_numbers_too(board):
     approve.approve(board.take, board.run, "talking-head", seen=board.view()["approval"]["seen"], profile=board.prof)
     board.do(CHANGE)

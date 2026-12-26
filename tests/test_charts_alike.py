@@ -135,7 +135,7 @@ def test_the_grain_is_as_strong_at_every_size(size):
 
 
 # ------------------------------------------------------------------------------------------------------------ one rule
-def test_a_number_nobody_said_needs_its_source_and_shows_it():
+def test_a_number_nobody_said_needs_its_source_and_shows_it(tmp_path):
     words = timed(TEXTS["solar"])
     s, part = said()
     doc = {**s.doc, "steps": [*s.doc["steps"][:-1], {**s.doc["steps"][-1], "number": {"value": 62, "after": "%", "source": "the grid office"}}]}  # fmt: skip
@@ -148,8 +148,27 @@ def test_a_number_nobody_said_needs_its_source_and_shows_it():
         for f in (0, score["frames"] // 2, score["frames"] - 1):  # whole, on every frame, and above the captions
             (box,) = [r for n, _, r in check.boxes(score, f) if n.get("_text") == "Source: the grid office"]
             assert box[2] - box[0] > 200 and box[3] <= (floor or 0.97) * score["h"]
-    with pytest.raises(NoPictures, match="source"):  # its picture is the one that shows the source
-        wanted(doc, part, (640, 360), LOOKS["paper"])
+    for material in LOOKS:  # and in the material of the style, not in another look
+        for size in SIZES.values():
+            look = look_of(M.style_of({"style": material}))
+            assert wanted(doc, part, size, look) == []
+            made = made_scene(doc, part, scene.t1, 99.0, 30.0, look, size, tmp_path, [], [], 0.85)
+            (line,) = [w for w in made.film.set.words if w.text == "Source: the grid office"]
+            assert line.f <= 0 and line.until > made.f1 - made.f0
+            film = made.film
+            assert np.abs(film.frame(0).astype(int) - film.frame(made.f1 - made.f0 - 1)).max() > 60
+    long = {**doc, "steps": [*doc["steps"][:-1], {**doc["steps"][-1], "number": {"value": 62, "source": "W" * 60}}]}
+    with pytest.raises(NoPictures, match="too long"):
+        made_scene(long, part, scene.t1, 99.0, 30.0, LOOKS["paper"], (640, 360), tmp_path, [], [], 0.85)
+    count = {
+        "objects": {"t": {"icon": "tree"}},
+        "steps": [
+            {"word": 1, "do": "show", "of": "t"},
+            {"word": 2, "do": "number", "of": "t", "number": {"value": 7, "source": "nobody"}},
+        ],
+    }
+    with pytest.raises(NoPictures, match="where its source has a place"):
+        wanted(count, part, (640, 360), LOOKS["paper"])
 
 
 @pytest.mark.parametrize(

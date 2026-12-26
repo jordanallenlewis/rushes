@@ -74,7 +74,8 @@ Each picture is checked: one thing (or four), on an even ground, nothing touchin
 it (needs the `ocr` extra). One that fails is made again once.
 
 **The whole scene is drawn with icons, never a mix,** when there is no image service, when a picture fails twice, when the
-video is neither 16:9 nor 9:16, or when its words find no clear place. Rushes says so once, and `work/scenes.json` has the
+video is neither 16:9 nor 9:16, when its words find no clear place, or when a number you gave a source yourself is no value of a chart (a made
+chart writes the source under what it is of). Rushes says so once, and `work/scenes.json` has the
 reason in `style_why`.
 
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut

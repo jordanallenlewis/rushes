@@ -3,9 +3,11 @@ import re
 
 import pytest
 
+from rushes.scenes import make as M
 from rushes.scenes.numbers import BUILD, D, T
 from rushes.storyboard import steer
-from tests.number_scenes import CASES, TABLES, case
+from tests.number_scenes import CASES, TABLES, case, folder, row
+from tests.scene_words import timed
 
 
 def table(name):
@@ -86,6 +88,23 @@ def test_the_design_and_the_page_name_every_field():
 
     text = (Path(__file__).parents[1] / "docs/design/data-pictures.md").read_text(encoding="utf-8")
     assert [k for k in D.SCHEMA["properties"] if not re.search(rf"`{k}`", text)] == []
+
+
+def test_the_example_of_the_page_is_drawn_as_it_is_printed(tmp_path):
+    from pathlib import Path
+
+    text = (Path(__file__).parents[1] / "docs/stages/data-pictures.md").read_text(encoding="utf-8")
+    (change,) = json.loads(
+        re.search(r"edit talks/climate --do '(\[\{\"do\": \"numbers\", \"part\": 2, \"data\".*?)'", text, re.DOTALL)[1]
+    )
+    words = timed(
+        "Look at the world. In the end the bars climb, year after year after year, all the way to 2024, the warmest of them all."
+    )
+    data = change["data"]
+    data["marks"][0]["t"] = next(w.t0 for w in words if "2024" in w.text)
+    (s,), left = M.plans(words, [w.t0 for w in words], [row(words, data)], [], False, 3, 20, folder(tmp_path))
+    made = M.make(s, words, 30.0, words[-1].t1 + 5, M.style_of({"style": "paper"}), (1920, 1080), 0.8, take=tmp_path)
+    assert not left and {"+1.28 °C", "Source: NASA GISTEMP v4"} <= {n.get("_text") for n in made.score["nodes"]}
 
 
 def test_an_average_is_the_one_of_the_file():
@@ -830,6 +849,10 @@ def test_a_start_that_two_names_share_is_asked():
         found, _ = numbers_of(raw.format(columns), title="The temp in May")
         assert "'temp max' or 'temp min'" in found and "as y" in found
         assert numbers_of(raw.format(columns), title="The temp in May", y=["temp min"])[1].y == ["temp min"]
+    found, _ = numbers_of("year,births,deaths per 1000\n2001,5,3\n2002,6,4\n", title="Births and deaths", kind="lines")
+    assert "'births' and 'deaths per 1000'" in found and "as y" in found
+    found, s = numbers_of("year,deaths,deaths per 1000\n2001,5,3\n2002,6,4\n", title="Deaths", kind="lines")
+    assert found == "" and s.y == ["deaths"]
     found, _ = numbers_of(raw.format("rain,births per 1000,deaths per 1000"), title="Births and deaths", kind="lines")
     assert "'births per 1000'" in found and "'deaths per 1000'" in found and "as y" in found
 

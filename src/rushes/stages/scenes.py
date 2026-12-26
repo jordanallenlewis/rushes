@@ -196,9 +196,12 @@ def scenes(ctx: Ctx) -> None:
             if more["style"] in (ICONS, NUMBERS):
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))
                 if icons_why := more.get("style_why"):  # said once the icons are there
+                    from ..scenes.tableau.pictures import SOURCED  # noqa: PLC0415
+
                     ctx.events.notice(
                         "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}", video_t=round(f0 / fps, 3),
-                        fix='Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
+                        fix='Nothing to do: its source is on the picture. scenes.style = "icons" draws every scene so.' if icons_why == SOURCED
+                        else 'Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
                     )  # fmt: skip
         except Exception as e:  # noqa: BLE001 - one scene never costs the edit
             clip.unlink(missing_ok=True)

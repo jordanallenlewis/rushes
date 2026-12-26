@@ -61,6 +61,9 @@ COUNTED = frozenset([*Y._ONES, *Y._TENS, *Y._SCALE, "single", "dozen"])  # how m
 WARM = frozenset("coffee bowl-steam cooking-pot".split())
 
 
+SOURCED = "a number with a source of its own is drawn with icons, where its source has a place"
+
+
 class NoPictures(Exception):
     """Why a scene has no pictures, in plain words."""
 
@@ -105,8 +108,9 @@ def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, i
         raise NoPictures("made scenes are for wide (16:9) and upright (9:16) pictures")
     if other := sorted({s["do"] for s in resolved["steps"]} - DOES):
         raise NoPictures(f"a made scene has no {' and no '.join(other)} yet")
-    if resolved["sources"]:
-        raise NoPictures("a number with a source of its own is written into the drawn scene")
+    typed = [s["do"] for s in doc["steps"] if any(isinstance(s.get(k), dict) for k in ("number", "label"))]
+    if set(typed) - {"bar"}:  # a chart has a place for its source, under what it is of
+        raise NoPictures(SOURCED)
     doing = [s["do"] for s in resolved["steps"]]
     heaps = {s["of"] for s in resolved["steps"] if s["do"] == "count" and s["n"] > EACH}
     if "map" in doing and set(doing[doing.index("map") + 1 :]) - {"place", "number", "label"}:

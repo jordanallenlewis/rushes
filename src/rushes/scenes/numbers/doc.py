@@ -286,12 +286,17 @@ _COUNTS = set(  # a name that begins with one of these does not say yet what it 
 )
 
 
-def _begun(doc: dict, table: Table, x: str) -> dict[str, str]:
+def _begun(doc: dict, table: Table, x: str, beside: bool = False) -> dict[str, str]:
     """The columns whose names begin with what the title says, when it names none in full: "Deaths are falling" for "deaths per
-    1000 people". Column -> the words the title has of it; the longest beginning counts."""
-    if _named(doc, table, x):
-        return {}
+    1000 people". Column -> the words the title has of it; the longest beginning counts. ``beside``: also when it names others
+    in full, from what it says besides them."""
     title, out, most = _words_of(str(doc.get("title", ""))), {}, 0
+    if (whole := _named(doc, table, x)) and not beside:
+        return {}
+    for c in whole:
+        for name in (_words_of(c), _words_of(_BRACKETS.sub("", c))):
+            while name and (at := _said_at(name, title, True)):
+                title = f"{title[: at[0]]}\n{title[at[1] :]}"
     small = _COUNTS | {w.lower() for name in (x, *map(str, MONTHS)) for w in _words_of(name).split()}
 
     def says(w: str) -> bool:
@@ -375,7 +380,7 @@ def unsure(doc: dict, table: Table) -> str:
         return (
             f"the title can name {' or '.join(repr(c) for c in begun if c == y[0] or c in alike)}. Name the column to draw as y"
         )
-    if doc["kind"] == "lines" and len(named := named or set(begun)) > 1:
+    if doc["kind"] == "lines" and len(named := named | set(_begun(doc, table, x, True))) > 1:
         return f"the title names {listed([repr(c) for c in table.columns if c in named])}. Name the lines to draw as y"
     others = [c for c in table.columns if table.kind(c) == "number" and c not in (x, y[0]) and c not in places_of(table)[0]]
     if y[0] in places_of(table)[1] and others and not named:

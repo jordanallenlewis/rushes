@@ -74,6 +74,7 @@ rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "data":
 rushes look talks/climate --of storyboard --part 2          # how it ends, as a picture
 ```
 
+The `word` of a mark has to be one you say in that part, or Rushes says so; say what to show [in words](#say-it-in-words) and it finds one.
 `word` and `until` (beside `part`) are the first and the last word it is shown on; without them it is the whole part. `no_numbers` takes it away.
 An agent sends the same change with `rushes_storyboard_edit`, and gets the file into the project with `rushes_project`.
 
@@ -147,7 +148,7 @@ It has the look of the drawn scenes of your style (`[scenes] style`):
 | `icons` | `paper`, `ink` and `fonts` of `[scenes]` | `accent` | blue |
 
 An `accent` in `[scenes]`, or the accent colour of your brand, takes the place of the red everywhere, also in the charts Rushes draws from what you say. It is made
-darker where it could not be told from the paper. A name with letters that the display face lacks is set in Inter, with all of its page.
+darker where it could not be told from the paper. A name with letters that the display face lacks is set in the plain letters of `[scenes] fonts`, with all of its page.
 The storyboard plays the picture in flat colours; the video adds the grain of the paper and soft shadows.
 
 ## How it moves
