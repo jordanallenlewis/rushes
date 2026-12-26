@@ -371,6 +371,8 @@ def make(c: Clip, folder: Path) -> Path:
     vf, sub = [], out.with_suffix(".ass")
     if c.maker == "libass":
         sub.write_text(_ass(c), encoding="utf-8")
+        from rushes.render.compose import ass_filter
+
         fonts = folder / "fonts"  # libass takes one folder: it holds every font of the set
         fonts.mkdir(exist_ok=True)
         for f in (c.font, c.large):
@@ -378,7 +380,7 @@ def make(c: Clip, folder: Path) -> Path:
                 part = there.with_suffix(f".{os.getpid()}")
                 shutil.copy(f.file, part)
                 part.replace(there)
-        vf.append(f"ass={sub}:fontsdir={fonts}")
+        vf.append(ass_filter(sub, str(fonts)))
     if c.soft < 1:
         vf += [f"scale={round(w * c.soft / 2) * 2}:{round(h * c.soft / 2) * 2}"]
         if c.maker == "pillow":  # a blurry copy; the other stays a small one
