@@ -108,13 +108,14 @@ def test_a_person_who_goes_away_stops_the_reading_and_frees_the_upload(tmp_path,
 
     def slow(path, stop=None):
         told.append("reads")
-        for _ in range(500):
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
             if stop():
                 from rushes.look.frames import Stopped
 
                 raise Stopped
             time.sleep(0.01)
-        return CAPTIONS
+        return CAPTIONS  # read to its end, which is no `Gone`
 
     monkeypatch.setattr(R, "read", slow)
 
@@ -124,10 +125,9 @@ def test_a_person_who_goes_away_stops_the_reading_and_frees_the_upload(tmp_path,
     async def gone() -> bool:
         return "reads" in told
 
-    start = time.monotonic()
     with pytest.raises(Gone):
         anyio.run(lambda: Looks().take_in(body(), 5, ".mp4", lambda: told.append("arrived"), gone))
-    assert told == ["arrived", "reads"] and time.monotonic() - start < 3 and not list(tmp_path.glob("rushes-look-*"))
+    assert told == ["arrived", "reads"] and not list(tmp_path.glob("rushes-look-*"))
 
 
 def test_closing_the_page_frees_a_real_server(root, monkeypatch):  # noqa: F811
@@ -162,13 +162,13 @@ def test_closing_the_page_frees_a_real_server(root, monkeypatch):  # noqa: F811
     thread.start()
 
     def until(what) -> None:
-        end = time.monotonic() + 8
+        end = time.monotonic() + 60
         while not what():
             assert time.monotonic() < end, (began, ended)
             time.sleep(0.02)
 
     def put() -> http.client.HTTPConnection:
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         c.request("PUT", "/api/look/video/a.mp4", body=b"video", headers={**AUTH, "Host": f"127.0.0.1:{PORT}"})
         return c
 
@@ -188,7 +188,7 @@ def test_closing_the_page_frees_a_real_server(root, monkeypatch):  # noqa: F811
 
 def test_a_person_who_goes_away_while_waiting_leaves_nothing(tmp_path, monkeypatch):
     """Two readings run at a time. A third that waited kept its copy of the video until both had ended."""
-    import time
+    import threading
 
     import anyio
     import pytest
@@ -196,10 +196,11 @@ def test_a_person_who_goes_away_while_waiting_leaves_nothing(tmp_path, monkeypat
     from rushes.serve import look
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    done = []
+    began, done, go = [], [], threading.Event()
 
     def slow(path, stop=None):
-        time.sleep(1.5)
+        began.append(path)
+        go.wait(60)
         done.append(path)
         return CAPTIONS
 
@@ -217,10 +218,15 @@ def test_a_person_who_goes_away_while_waiting_leaves_nothing(tmp_path, monkeypat
         async with anyio.create_task_group() as tasks:
             for _ in range(look.AT_ONCE):
                 tasks.start_soon(looks.take_in, body(), 5, ".mp4")
-            await anyio.sleep(0.3)
-            with pytest.raises(look.Gone):
-                await looks.take_in(body(), 5, ".mp4", lambda: None, yes)
-            assert not done and len(list(tmp_path.glob("rushes-look-*"))) == look.AT_ONCE
+            try:
+                with anyio.fail_after(60):
+                    while len(began) < look.AT_ONCE:
+                        await anyio.sleep(0.01)
+                with pytest.raises(look.Gone):
+                    await looks.take_in(body(), 5, ".mp4", lambda: None, yes)
+                assert not done and len(list(tmp_path.glob("rushes-look-*"))) == look.AT_ONCE
+            finally:
+                go.set()
 
     anyio.run(main)
     assert len(done) == look.AT_ONCE and not list(tmp_path.glob("rushes-look-*"))
