@@ -51,7 +51,7 @@ from ..media import (
     video_stream,
 )
 from ..picture import transitions as T
-from ..pipeline import Ctx, StageFailed, stage
+from ..pipeline import Ctx, StageFailed, as_runner, stage
 from ..render import ff
 from ..render.camera import Seg, move_filter, sample, zoom_box
 from ..storyboard import follow, made, pins
@@ -579,7 +579,8 @@ def _say_generated(ctx: Ctx) -> None:
                 "id": key, "generated": True, "of": "storyboard", "capability": g["capability"], "provider": g["provider"],
                 "model": g["model"], "prompt": g["prompt"], "request": g["request"], "seed": g["seed"], "asset": g["file"],
             }  # fmt: skip
-    decisions.replace(ctx.work, lambda d: d.get("generated") is True and d.get("of") == "storyboard", list(rows.values()))
+    with as_runner():  # a file of all steps, changed under its own lock: no input and no result of this one
+        decisions.replace(ctx.work, lambda d: d.get("generated") is True and d.get("of") == "storyboard", list(rows.values()))
 
 
 @stage(
