@@ -66,6 +66,17 @@ describe('the speaker beside the large words', () => {
   });
 });
 
+describe('the camera in the corner', () => {
+  const pip = { corner: 'bottom-right', size: 0.25, margin: 0.03, offset: 0, aspect: 16 / 9 };
+  const cams = (p: LivePlan) => liveBoard(p, urls).inserts!.filter((i) => i.picture.kind === 'video' && i.picture.source === 'cam');
+  it('stands still over a flash of damage in its file', () => {
+    const flash = { ...plan, pip, pieces: [{ ...piece(0, 0), cam_runs: [[0, 0, 10, false], [10, 9, 3, true], [13, 13, 47, false]] as [number, number, number, boolean][] }, plan.pieces[1]] };
+    expect(cams(flash).map((i) => [Math.round(i.at * 30), Math.round(i.dur * 30), Math.round((i.picture as { from: number }).from * 30), !!i.draw!.held])).toEqual([
+      [0, 10, 0, false], [10, 3, 9, true], [13, 47, 13, false], [60, 60, 300, false],
+    ]);
+  });
+});
+
 describe('a change on the planned edit', () => {
   it('is the same plan when nothing changed, so nothing is drawn again', () => expect(changed(plan, pack, [], {})).toEqual({ ...plan }));
 

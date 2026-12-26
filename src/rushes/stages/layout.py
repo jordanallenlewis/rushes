@@ -35,6 +35,7 @@ from ..cache import read_text_shared
 from ..engines.face import display_size
 from ..exposure_match import grade, source_filter
 from ..hardware import mezzanine_encoder
+from ..holds import held_sources
 from ..media import count_frames, output_colour, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
@@ -195,11 +196,14 @@ def render_face(
         tail_clone = max(0, int(s.get("tail_clone", TAIL_CLONE)))
         seek, vf = conformed_read(s["path"], f0, fps, PREROLL_S, tail_clone)
         cmd += [*seek, "-i", str(s["path"])]
-        vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
+        shown = 1 if s.get("hold") else int(s["frames"])
+        vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + shown},"
         vf += "setpts=PTS-STARTPTS," + redact.camera_filters(s, f"face{k}")
         vf += f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
-        correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps)
+        correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, shown, fps)
         vf += (f",{correction}" if correction else "") + ",format=yuv420p"
+        if s.get("hold"):
+            vf += f",tpad=stop_mode=clone:stop={int(s['frames']) - 1}"
         chains.append(f"[{k}:v:0]{vf}[s{k}]")
     graph = ";".join(chains)
     graph += ";" + "".join(f"[s{k}]" for k in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]"
@@ -269,19 +273,20 @@ def cam_sources(
             if processed is not None:
                 source, source_f0 = processed, a - p.f0
                 processed_source = True
-        out.append(
-            {
-                "path": str(source),
-                "f0": source_f0,
-                "grade_offset": s0 if processed_source else 0,
-                "frames": z - a,
-                "matrix": col.matrix,
-                "range": col.src_range,
-                "tail_clone": TAIL_CLONE if processed_source else tail_clone,
-            }
-        )
+        src = {
+            "path": str(source),
+            "f0": source_f0,
+            "grade_offset": s0 if processed_source else 0,
+            "frames": z - a,
+            "matrix": col.matrix,
+            "range": col.src_range,
+            "tail_clone": TAIL_CLONE if processed_source else tail_clone,
+        }
+        runs = held_sources(src, p.hold, a - p.f0, p.frames)
         if boxes and cam_size:
-            redact.camera_source(out[-1], boxes, a, fps, cam_size)
+            for run in runs:  # a still shows, and hides, what its own frame does
+                redact.camera_source(run, boxes, a + run["f0"] - src["f0"], fps, cam_size)
+        out += runs
     return out
 
 

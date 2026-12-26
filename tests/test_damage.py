@@ -190,16 +190,16 @@ def cut_with_damage(
     ]
     rushes = {role: {"scenes": [], "faces": [], "activity": [], "damaged": rows}}
     ctx.w("analysis.json").write_text(json.dumps({"schema": "rushes.analysis/1", "rushes": rushes}))
-    ing = json.loads(ctx.w("ingest.json").read_text()) | {"offsets": {"main": offset}}
+    ing = json.loads(ctx.w("ingest.json").read_text()) | {"offsets": {role: offset}}
     ctx.w("ingest.json").write_text(json.dumps(ing))
     return build_edl(ctx)
 
 
-def shown(edl: dict, offset: float = 0.0) -> set[int]:
+def shown(edl: dict, offset: float = 0.0, role: str = "main") -> set[int]:
     """The source frames the render shows."""
     out: set[int] = set()
     for p in from_dicts(edl["pieces"], CUT_FPS):
-        for _k, a, n, held in holds.split(max(0, round((p.src0 + offset) * CUT_FPS)), p.frames, p.hold):
+        for _k, a, n, held in holds.split(max(0, round((p.src0 + offset) * CUT_FPS)), p.frames, p.held(role)):
             out |= {a} if held else set(range(a, a + n))
     return out
 
@@ -265,13 +265,70 @@ def test_damage_of_a_faster_camera_is_avoided_where_it_is(monkeypatch):
     assert spans_ == [(pytest.approx(301 / 30), pytest.approx(331 / 30))]
 
 
-def test_a_flash_in_a_separate_camera_is_reported(tmp_path):
-    """Only the main file's picture can be held, so the edit says where the camera file would show a damaged frame."""
-    edl = cut_with_damage(tmp_path, [(165, 168), (300, 302)], role="cam")
-    assert 1 in edl["kept_sentences"]
-    assert [w for w in edl["warnings"] if "camera" in w] == [
-        "the camera file has damaged frames the edit may show at 5.50s; cut the sentence there or cover it with B-roll"
-    ]
+@pytest.mark.parametrize("offset", [0.0, 0.05, -0.137])
+@pytest.mark.parametrize("engine", ["words", "silence", "none"])
+def test_a_flash_in_a_separate_camera_is_reported(tmp_path, engine, offset):
+    """The camera shows its last good picture over it, wherever it lies in the piece, and the edit says so (#705)."""
+    bad = [(70, 71), (165, 168), (214, 219), (300, 302)]
+    edl = cut_with_damage(tmp_path, bad, role="cam", offset=offset, **{"cut.engine": engine})
+    broken_frames = {k for a, b in bad for k in range(a, b)}
+    assert 1 in edl["kept_sentences"] and any(p.get("cam_hold") for p in edl["pieces"])
+    assert not shown(edl, offset, "cam") & broken_frames
+    assert shown(edl) == shown(
+        {"pieces": [{k: v for k, v in p.items() if k != "hold"} for p in edl["pieces"]]}
+    )  # the main file runs on
+    assert not [w for w in edl["warnings"] if "camera" in w]
+    logged = json.loads((tmp_path / "run" / "work" / "decisions.json").read_text(encoding="utf-8"))["decisions"]
+    assert any(d["kind"] == "hold" and d["rush"] == "cam" and "in the camera file" in d["reason"] for d in logged)
+
+
+def test_a_piece_with_no_good_camera_picture_is_named(tmp_path):
+    from rushes.stages.cut import hold_camera_flashes
+
+    ctx = _camera_ctx(tmp_path, [(40, 45)])
+    pieces = [{"src0": 40 / 30, "src1": 45 / 30, "f0": 0, "f1": 5}, {"src0": 2.0, "src1": 3.0, "f0": 5, "f1": 35}]
+    assert hold_camera_flashes(ctx, pieces, 30.0, 0.0) == [pytest.approx(40 / 30)]
+    assert "cam_hold" not in pieces[0] and "cam_hold" not in pieces[1]
+
+
+def _camera_ctx(tmp_path, bad):
+    from .test_edges import TAKE, VOICE, _cut_ctx
+
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
+    rows = [{"t0": a / 30, "t1": b / 30, "frame": a, "frames": b - a, "fps": 30.0, "kinds": ["black"]} for a, b in bad]
+    ctx.w("analysis.json").write_text(json.dumps({"schema": "rushes.analysis/1", "rushes": {"cam": {"damaged": rows}}}))
+    return ctx
+
+
+@pytest.mark.parametrize("where", ["pip", "beat", "card", None])
+def test_qa_fails_a_flash_of_the_camera_without_a_hold(tmp_path, where):
+    from types import SimpleNamespace
+
+    from rushes.stages.qa import scene_cut_in_piece_gate
+
+    ctx = _camera_ctx(tmp_path, [(40, 43)])
+    docs = {
+        "picture": {"pip": {"corner": "bottom-right"} if where == "pip" else None},
+        "layout": {"appearances": [{"f0": 0, "f1": 9}] if where == "beat" else []},
+        "camoverlay": {"role": "cam" if where == "card" else "main", "overlays": [{"id": "cam-0000"}]},
+        "analysis": json.loads(ctx.w("analysis.json").read_text()),
+        "ingest": {"offsets": {"cam": 0.1}},
+    }
+    piece = {"src0": 1.0, "src1": 2.0, "f0": 0, "f1": 30}
+    r = SimpleNamespace(
+        art=lambda path, name, default=None: docs.get(name, default), edl={"out_fps": 30.0, "pieces": [piece]}, fps=30.0
+    )
+    r.info, r.gates = {}, {}
+    scene_cut_in_piece_gate(r)
+    if where is None:  # nothing shows the camera
+        assert not r.gates
+        return
+    assert r.gates["scene_cut_in_piece"] is False
+    assert r.info["scene_cut_in_piece"] == [{"piece": 0, "cuts": [], "frames": 3, "rush": "cam"}]
+    holds.hold_camera([piece], 30.0, [(40, 43)], 0.1)
+    assert piece["cam_hold"] == [[7, 10]]
+    scene_cut_in_piece_gate(r)
+    assert r.gates["scene_cut_in_piece"] is True
 
 
 def test_qa_finds_damage_without_a_hold():

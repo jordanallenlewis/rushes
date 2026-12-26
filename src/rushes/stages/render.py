@@ -379,7 +379,12 @@ def window_path(
     if plan.get("pip") and ing.get("cam"):
         co = float(plan["pip"].get("offset", 0.0))
         cam_tail = video_tail_clone_frames(ing, "cam", fps)
-        cam = [(p.f0, Source(ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, cam_tail)) for p in pieces if p.frames > 0]
+        cam = [
+            run
+            for p in pieces
+            if p.frames > 0
+            for run in held_runs(p.f0, ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, p.cam_hold, cam_tail)
+        ]
     overlays = load_overlays(ctx)
     vs = video_stream(probe(ing["main"])) or {}
     src_pix = vs.get("pix_fmt")
@@ -729,7 +734,7 @@ def _picture_ends_early(ing: dict, edl: dict, plan: dict) -> bool:
     pieces = from_dicts(edl["pieces"], fps)
     for role in ["main"] + (["cam"] if plan.get("pip") and ing.get("cam") else []):
         offset = video_offset_s(ing, "main") if role == "main" else plan["pip"]["offset"]
-        runs = fastpath.piece_starts(pieces, fps, offset, holds=role == "main")
+        runs = fastpath.piece_starts(pieces, fps, offset, role=role)
         last = max((a + (1 if any(held) else n) for a, n, *held in runs), default=0)
         if runs_past(ing[role], last, video_tail_clone_frames(ing, role, fps), fps):
             return True

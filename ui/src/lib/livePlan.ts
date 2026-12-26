@@ -14,9 +14,9 @@ import type { Box, CutEntry, ReviewPack } from './types';
 
 export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string }
 export interface Colour { curves?: number[][]; colour?: number }
-/** `runs`: [offset in the piece, first frame of the recording, frames, held]. */
+/** `runs`: [offset in the piece, first frame of the recording, frames, held]. `cam_runs`: the same for the camera file, only where a part of it is held. */
 export interface LivePiece {
-  at: number; frames: number; start: number; src0: number; src1: number; runs: [number, number, number, boolean][]; finished?: string;
+  at: number; frames: number; start: number; src0: number; src1: number; runs: [number, number, number, boolean][]; cam_runs?: [number, number, number, boolean][]; finished?: string;
   /** Set by `changed`: which planned piece it is (null: brought back), and how many of its first frames are cut off. */
   was?: number | null; off?: number;
   /** With `was`: where it lies in the mix that was made of the plan, and for how many frames. */
@@ -108,7 +108,7 @@ function relay(pieces: LivePiece[]): Lay {
 function stretch(p: LivePiece, src0: number, src1: number, fps: number): LivePiece {
   const head = Math.round((src0 - p.src0) * fps);
   const frames = Math.max(1, Math.round((src1 - src0) * fps));
-  return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head, finished: undefined, runs: [[0, Math.max(0, p.start + head), frames, false]] };
+  return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head, finished: undefined, cam_runs: undefined, runs: [[0, Math.max(0, p.start + head), frames, false]] };
 }
 
 /** Where the dragged edges end up: the cut fits its edges around whole sentences (feedback.edge_effect). */
@@ -426,8 +426,10 @@ export function liveBoard(plan: LivePlan, urls: LiveUrls): PlayBoard {
     const x = corner.endsWith('right') ? 1 - w - m / plan.width : m / plan.width;
     const y = corner.startsWith('bottom') ? 1 - h - m / plan.height : m / plan.height;
     for (const p of plan.pieces) {
-      const from = Math.max(0, Math.round((p.src0 + offset) * fps));
-      inserts.push({ at: p.at / fps, dur: p.frames / fps, box: [x, y, w, h], picture: { kind: 'video', source: 'cam', from: from / fps }, draw: { fit: 'fill', over: 0.6, optional: true } });
+      const first = Math.max(0, Math.round((p.src0 + offset) * fps));
+      for (const [k, from, n, still] of p.cam_runs ?? [[0, first, p.frames, false] as const]) {
+        inserts.push({ at: (p.at + k) / fps, dur: n / fps, box: [x, y, w, h], picture: { kind: 'video', source: 'cam', from: from / fps }, draw: { fit: 'fill', over: 0.6, optional: true, ...(still ? { held: true } : {}) } });
+      }
     }
   }
   const layers = [...plan.layers].sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1));

@@ -17,6 +17,7 @@ Invariants:
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
+- The same holds for the picture of a separate camera file. Test: tests/test_damage.py::test_a_flash_in_a_separate_camera_is_reported
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
@@ -1731,18 +1732,34 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
         damaged = damage.frame_ranges(main, out_fps)
     except Exception:  # noqa: BLE001 - holds are a safeguard, never a reason to stop the cut
         return []
-    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset)
+    return _record_holds(ctx, pieces, holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset))
+
+
+def hold_camera_flashes(ctx: Ctx, pieces: list[dict], out_fps: float, offset: float) -> list[float]:
+    """The same over a short flash of damage in the separate camera file (#705), and the source times that no held picture
+    can cover: a piece with no good camera frame in it."""
+    cam = damaged_rushes(ctx).get("cam")
+    ranges = damage.frame_ranges(cam, out_fps)
+    _record_holds(ctx, pieces, holdslib.hold_camera(pieces, out_fps, ranges, offset), {"rush": "cam"})
+    left = holdslib.unheld_crossings(pieces, out_fps, [], [], (), ranges, offset, "cam_hold")
+    bare = [(float(pieces[x["piece"]]["src0"]), float(pieces[x["piece"]]["src1"])) for x in left]
+    return [a for a, b in damage.take_spans(cam) if any(a < y and x < b for x, y in bare)]
+
+
+def _record_holds(ctx: Ctx, pieces: list[dict], held: list[dict], of: dict | None = None) -> list[dict]:
+    """Log each hold; ``of``: what else its record says (the rush, when it is not the main one)."""
     for h in held:
         q = pieces[h["piece"]]
         where = ", ".join(f"{a:.2f}-{b:.2f}s" for a, b in h["spans"])
+        file = " in the camera file" if of else ""
         why = (
-            f"speech runs on over a picture the edit cannot show ({' and '.join(h['reasons'])}) at {where}: "
+            f"speech runs on over a picture the edit cannot show ({' and '.join(h['reasons'])}{file}) at {where}: "
             f"held the last good picture for {h['frames']} frames"
         )
-        did = decision_key("hold", [ms(float(q["src0"])), ms(float(q["src1"])), h["hold"]])
+        did = decision_key("hold", [ms(float(q["src0"])), ms(float(q["src1"])), h["hold"], *(of or {}).values()])
         decisions.record(
             ctx.work,
-            {"id": did, "stage": "cut", "kind": "hold", "reason": why, "src0": q["src0"], "src1": q["src1"], **h},
+            {"id": did, "stage": "cut", "kind": "hold", "reason": why, "src0": q["src0"], "src1": q["src1"], **h, **(of or {})},
         )
         ctx.events.decided("picture hold", why, chosen=h["hold"], decision_id=did, rejected=["show the source picture"])
     return held
@@ -2703,8 +2720,7 @@ def build_edl(
             [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids],
             spanlib.seconds(ed, "keep_spans"),
         )
-    flashes = [a for a, b in damage.take_spans(damaged_rushes(ctx).get("cam")) if b - a <= damage.HOLD_S + 1e-6]
-    if flashes := [t for t in flashes if any(p["src0"] <= t < p["src1"] for p in pieces)]:
+    if flashes := hold_camera_flashes(ctx, pieces, out_fps, video_offset_s(ing, "cam")):
         warn.append(
             f"the camera file has damaged frames the edit may show at {', '.join(f'{t:.2f}s' for t in flashes)}; "
             "cut the sentence there or cover it with B-roll"

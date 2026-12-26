@@ -53,6 +53,7 @@ from ..captions_place import SIDE as CAPTION_SIDE
 from ..engines.face import display_size, proxy_size
 from ..exposure_match import grade
 from ..ffpipe import Pipe
+from ..holds import held_sources
 from ..media import fps_rational, output_colour, probe, video_stream
 from ..picture import camoverlay as C
 from ..pipeline import Ctx, StageFailed, stage
@@ -699,7 +700,6 @@ def camoverlay(ctx: Ctx) -> None:
                 src = dict(recs[f"{k:04d}"]["src"])
                 src["f0"] = int(src["f0"]) + (aa - p.f0)
                 src["frames"] = zz - aa
-                redact.camera_source(src, boxes, aa, fps, (src_w, src_h))
                 if s == "cutout":
                     alpha, alpha_f0, why = matte_asset(ctx, matte, role, k, aa, zz, p.f0, p.frames)
                     if why or alpha is None:
@@ -715,7 +715,10 @@ def camoverlay(ctx: Ctx) -> None:
                         alpha_coverage.append(float(matte_rec["foreground_coverage"]))
                     if matte_rec.get("foreground_dropout") is not None:
                         alpha_dropout.append(float(matte_rec["foreground_dropout"]))
-                sources.append(src)
+                runs_ = held_sources(src, p.hold, aa - p.f0, p.frames)
+                for run_ in runs_:  # a still shows, and hides, what its own frame does
+                    redact.camera_source(run_, boxes, aa + run_["f0"] - src["f0"], fps, (src_w, src_h))
+                sources += runs_
             enter = (sp["enter"] if a == F0 else True) and not (morph and a in ends)
             exit_ = (sp["exit"] if z == F1 else True) and not (morph and z in starts)
             run = {"style": s, "size": [W, H], "fps": fps, "box": [bx, by, bw, bh], "overlay": [x - bx, y - by, w, h]}
@@ -852,8 +855,10 @@ def _morphs(
                         "range": col.src_range,
                         "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
                     }
-                    redact.camera_source(src, boxes, aa, fps, cam_size)
-                    covered.append((aa, zz, src))
+                    for run in held_sources(src, p.hold, aa - p.f0, p.frames):
+                        redact.camera_source(run, boxes, aa + run["f0"] - src["f0"], fps, cam_size)
+                        covered.append((aa, aa + run["frames"], run))
+                        aa += run["frames"]
             # An after-hook intro is a deliberate hole between EDL pieces.  The layout solver's sentence-sized beat
             # may reach into that hole; the sting covers it, so a partial overlap can safely hold the nearest camera
             # frame while keeping the transition's output span exact.
@@ -863,6 +868,7 @@ def _morphs(
             sources = []
             cursor = a
             previous = None
+            last = lambda s: s["f0"] if s.get("hold") else s["f0"] + s["frames"] - 1  # noqa: E731
             for aa, zz, src in covered:
                 gap = aa - cursor
                 if gap > 0:
@@ -870,13 +876,13 @@ def _morphs(
                         sources.append({**src, "frames": gap, "hold": True})
                     else:  # an internal gap: each half holds its nearest camera-side frame
                         left = (gap + 1) // 2
-                        sources.append({**previous, "f0": previous["f0"] + previous["frames"] - 1, "frames": left, "hold": True})
+                        sources.append({**previous, "f0": last(previous), "frames": left, "hold": True})
                         if gap > left:
                             sources.append({**src, "frames": gap - left, "hold": True})
                 sources.append(src)
                 previous, cursor = src, zz
             if cursor < z:  # the transition ends in the gap: hold the last camera frame before it
-                sources.append({**previous, "f0": previous["f0"] + previous["frames"] - 1, "frames": z - cursor, "hold": True})
+                sources.append({**previous, "f0": last(previous), "frames": z - cursor, "hold": True})
             oid = f"morph-{i:04d}-{direction}"
             dst = out_dir / f"{oid}.mov"
             plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}

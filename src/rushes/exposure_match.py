@@ -571,7 +571,7 @@ def _lookup(record: dict) -> Callable[[float], tuple]:
 
 def _source_runs(piece: Piece, role: str, offset: float, fps: float) -> list[tuple[int, int, int, bool]]:
     start = max(0, round((piece.src0 + offset) * fps))
-    return split(start, piece.frames, piece.hold if role == "main" else ())
+    return split(start, piece.frames, piece.held(role))
 
 
 def cut_steps(record: dict, rows: list[list[float]], pieces: list[Piece], fps: float, role: str) -> list[dict]:

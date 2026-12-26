@@ -473,6 +473,9 @@ class Plans:
                 "at": p.f0, "frames": p.frames, "start": start, "src0": p.src0, "src1": p.src1,
                 "runs": [[k0, a, n, held] for k0, a, n, held in holds.split(start, p.frames, p.hold)],
             }  # fmt: skip
+            if p.cam_hold:  # a flash of damage in the camera file: its corner picture stands still there
+                first = max(0, round((p.src0 + video_offset_s(ing, "cam")) * f))
+                piece["cam_runs"] = [[k0, a, n, held] for k0, a, n, held in holds.split(first, p.frames, p.cam_hold)]
             if p.sound0 or p.sound1:
                 piece |= {"sound0": round(p.sound0 * f), "sound1": round(p.sound1 * f)}
             order.append((start / f, (start + p.frames) / f))

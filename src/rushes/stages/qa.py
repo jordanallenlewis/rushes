@@ -2709,19 +2709,36 @@ def _scenes_shown(r: QARun) -> set[int]:
 
 def scene_cut_in_piece_gate(r: QARun) -> None:
     """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
-    damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
-    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    damaged frames, with no picture hold over them shows them in the master (``rushes.holds``). So does one whose separate
+    camera file has damaged frames, where the edit shows that file (#705)."""
+    rushes = (r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}
+    main, cam = rushes.get("main") or {}, rushes.get("cam") or {}
     scenes = [float(x["t"]) for x in main.get("scenes") or []]
-    if not scenes and not main.get("damaged"):
+    flashes = bool(cam.get("damaged")) and _shows_camera(r)
+    if not scenes and not main.get("damaged") and not flashes:
         return
     fps = float(r.edl.get("out_fps") or r.edl.get("fps") or r.fps)
     pieces = [p for p in r.edl.get("pieces") or [] if p.get("rush", "main") == "main"]
-    offset = video_offset_s(r.art("work/ingest.json", "ingest", {}) or {}, "main")
+    ing = r.art("work/ingest.json", "ingest", {}) or {}
+    offset = video_offset_s(ing, "main")
     bad = holdslib.unheld_crossings(
         pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [], damage.frame_ranges(main, fps), offset
     )
+    if flashes:
+        ranges, offset = damage.frame_ranges(cam, fps), video_offset_s(ing, "cam")
+        loose = holdslib.unheld_crossings(pieces, fps, [], [], (), ranges, offset, "cam_hold")
+        bad += [x | {"rush": "cam"} for x in loose]
     r.info["scene_cut_in_piece"] = bad[:20]
     r.gates["scene_cut_in_piece"] = not bad
+
+
+def _shows_camera(r: QARun) -> bool:
+    """Whether the edit shows the separate camera file: in a corner, on a card or full frame."""
+    return bool(
+        (r.art("work/picture.json", "picture", {}) or {}).get("pip")
+        or (r.art("work/layout.json", "layout", {}) or {}).get("appearances")
+        or ((c := r.art("work/camoverlay.json", "camoverlay", {}) or {}).get("role") == "cam" and c.get("overlays"))
+    )
 
 
 def cold_open_gate(r: QARun) -> None:

@@ -715,9 +715,9 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         m = mezz.get(i)
         runs = (
-            held_runs(p.f0, str(m), 0, p.frames, p.hold)
+            held_runs(p.f0, str(m), 0, p.frames, p.held(role))
             if m
-            else held_runs(p.f0, rush, max(0, round((p.src0 + off) * f)), p.frames, p.hold, rush_tail)
+            else held_runs(p.f0, rush, max(0, round((p.src0 + off) * f)), p.frames, p.held(role), rush_tail)
         )
         for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
             x, y = max(at, a), min(at + src.frames, b)
