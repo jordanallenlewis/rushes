@@ -219,16 +219,20 @@ def test_a_chain_of_links_through_a_private_take_counts(take, web, tmp_path):  #
     (origin_ / "walk.mp4").write_bytes(b"x")
     (take / "walk.mp4").symlink_to(origin_ / "walk.mp4")
     (other := tmp_path / "other").mkdir()
-    (other / "walk.mp4").symlink_to("../root/harbour/walk.mp4")
+    # Keep the intermediate take in the relative target, with native separators on Windows.
+    (other / "walk.mp4").symlink_to(os.path.relpath(take / "walk.mp4", other))
+    assert (other / "walk.mp4").samefile(origin_ / "walk.mp4")
+    assert ask(other) == 0 and web.asked
+    web.asked.clear()
     private(take)
     assert (other / "walk.mp4").exists() and ask(other) == 2 and not web.asked
     (folder := tmp_path / "folder").mkdir()
-    (folder / "clips").symlink_to(take)  # the whole private take as a folder inside another
+    (folder / "clips").symlink_to(take, target_is_directory=True)  # the whole private take as a folder inside another
     assert ask(folder) == 2 and not web.asked
     (clips := tmp_path / "clips").mkdir()
     (clips / "v.mp4").write_bytes(b"x")
-    (take / "more").symlink_to(clips)
-    (between := tmp_path / "between").symlink_to(take / "more")  # a folder link over a folder link of the private take
+    (take / "more").symlink_to(clips, target_is_directory=True)
+    (between := tmp_path / "between").symlink_to(take / "more", target_is_directory=True)
     (far := tmp_path / "far").mkdir()
     (far / "v.mp4").symlink_to(between / "v.mp4")
     assert (far / "v.mp4").exists() and ask(far) == 2 and not web.asked

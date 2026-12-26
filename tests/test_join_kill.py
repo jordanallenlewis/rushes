@@ -145,6 +145,16 @@ def _state(ctx, shorts: str) -> None:  # noqa: ANN001
     jsave(ctx.outdir / "state.json", doc)
 
 
+def _write_master(ctx, *, generated: bool) -> None:  # noqa: ANN001
+    """The master describes the same cut as the package, even when its description is edited by hand."""
+    master = ctx.o("master.mp4")
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    made = {"file": str(master), "runtime": edl["runtime"], "width": 960, "height": 540, "captions_burned": True}
+    facts = made_facts.Facts({"a": "picture"} if generated else {}).record(master)
+    made |= {"pieces": len(edl["pieces"]), "shown": owed.of_run(ctx.outdir, ctx.p), "generated": facts}
+    write_artifact(ctx.o("master.json"), "master", made)
+
+
 def _two_results(tmp_path: Path, monkeypatch, finished):  # noqa: ANN001, ANN202
     """Two finished runs one after the other in one folder: three chosen Shorts and nothing generated, then two of others
     with a generated picture. ``finished(ctx, n)`` keeps each."""
@@ -161,9 +171,7 @@ def _two_results(tmp_path: Path, monkeypatch, finished):  # noqa: ANN001, ANN202
         _package(ctx), _pass(ctx)
         master = ctx.o("master.mp4")
         master.write_text(f"{build[0]} video")
-        made = {"file": str(master), "runtime": 10.0, "width": 960, "height": 540, "captions_burned": True, "pieces": 1}
-        facts = made_facts.Facts({"a": "picture"} if n else {}).record(master)
-        write_artifact(ctx.o("master.json"), "master", made | {"shown": owed.of_run(ctx.outdir, ctx.p), "generated": facts})
+        _write_master(ctx, generated=bool(n))
         truth |= _truth(ctx) | {master.read_bytes(): (read_artifact(ctx.o("master.json"), "master"), None)}
         _recorded(ctx, f"key {n}")
         finished(ctx, n + 1)
@@ -171,8 +179,8 @@ def _two_results(tmp_path: Path, monkeypatch, finished):  # noqa: ANN001, ANN202
 
 
 def _recorded(ctx, key: str) -> None:  # noqa: ANN001
-    """What the runner notes of finished steps: the key and the files of each."""
-    from rushes.pipeline import _file_id
+    """Record the inputs publish compares across versions, along with each step's key and files."""
+    from rushes.pipeline import _file_id, _run_inputs
 
     doc = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))
     steps = {"master": "render", "short": "shorts", "qa": "qa", "meta": "package", "description": "package"}
@@ -182,8 +190,9 @@ def _recorded(ctx, key: str) -> None:  # noqa: ANN001
     }
     doc["files"] = {rel: {"stage": whose[rel], "key": key, "id": _file_id(p)} for rel, p in files.items()}
     doc["stages"]["package"] = {"status": "done", "at": "2026-01-01T00:00:00Z"}
-    for record in doc["stages"].values():
-        record["key"] = key
+    stages = load_stages()
+    for name, record in doc["stages"].items():
+        record.update(key=key, inputs=_run_inputs(ctx, stages[name]))
     rest = {"take": str(ctx.take), "created": "2026-01-01T00:00:00Z", "history": [], "notes": []}
     write_artifact(ctx.outdir / "state.json", "state", {**rest, **doc})
 
@@ -306,10 +315,11 @@ def test_going_back_to_a_version_stopped_after_every_file_step(tmp_path, monkeyp
         covers = agent_rights.video_steps(ctx.outdir, ctx.take) or {}
         assert not first or not covers, "a sign-off of the later version would count for the earlier video"
         goes = _publish_tells(ctx, capsys, truth, 3)
-        code, _said = _cli(capsys, "publish", ctx.take, "--dry-run")
+        code, said = _cli(capsys, "publish", ctx.take, "--dry-run")
         videos = {p.read_bytes()[:3] for p in ctx.o("x").parent.glob("*.mp4") if not p.name.startswith(".")}
         assert len(videos) == 1 or not (any(goes) or code == 0), "it goes while the videos of two versions lie there"
-    assert goes == [True] * 3 and code == 0 and state["shorts"]["status"] == "done" and state["shorts"]["key"] is None
+    assert code == 0, said
+    assert goes == [True] * 3 and state["shorts"]["status"] == "done" and state["shorts"]["key"] is None
 
 
 @needs_fork
@@ -442,10 +452,7 @@ def test_a_reel_and_a_copy_say_whether_they_were_generated(generated, tmp_path, 
     _choose(ctx, (0, 1))
     load_stages()["shorts"].fn(ctx)
     _package(ctx), _pass(ctx)
-    master = ctx.o("master.mp4")
-    made = {"file": str(master), "runtime": 10.0, "width": 960, "height": 540, "captions_burned": True, "pieces": 1}
-    facts = made_facts.Facts({"a": "picture"} if generated else {}).record(master)
-    write_artifact(ctx.o("master.json"), "master", made | {"shown": owed.of_run(ctx.outdir, ctx.p), "generated": facts})
+    _write_master(ctx, generated=generated)
     _reel(ctx, capsys, monkeypatch)
     assert made_facts.look(ctx.take.parent / "reel.mp4").generated is generated
     other = tmp_path / "other"
@@ -491,13 +498,10 @@ def test_a_publish_needs_the_credit_and_the_answer(tmp_path, monkeypatch, capsys
     load_stages()["shorts"].fn(ctx)
     ctx.profile.values["publish.target"] = "youtube"
     _package(ctx), _pass(ctx)
-    master = ctx.o("master.mp4")
-    made = {"file": str(master), "runtime": 10.0, "width": 960, "height": 540, "captions_burned": True, "pieces": 1}
-    facts = made_facts.Facts({"a": "picture"}).record(master)
-    made |= {"shown": owed.of_run(ctx.outdir, ctx.p), "generated": facts}
-    write_artifact(ctx.o("master.json"), "master", made)
+    _write_master(ctx, generated=True)
     meta = {k: v for k, v in read_artifact(ctx.o("meta.json"), "meta").items() if k != "thumbnail"}
     write_artifact(ctx.o("meta.json"), "meta", meta)
+    _recorded(ctx, "key 0")
     sent: list[dict] = []
     upload = {"video_id": "v", "requested": "private", "read_back": "private"}
     monkeypatch.setattr("rushes.publish.youtube.upload", lambda meta, *a: sent.append(meta) or upload)
@@ -507,6 +511,8 @@ def test_a_publish_needs_the_credit_and_the_answer(tmp_path, monkeypatch, capsys
         code, said = _cli(capsys, "publish", ctx.take, *short)
         assert (code == 0) is bool(sent)
         if code:
+            if said["error"]["kind"] == "gate_failed":
+                assert "does not credit" in said["error"]["message"], said
             return said["error"]["kind"]
         body = sent.pop()
         assert "Jane Doe" in body["snippet"]["description"] and body["status"]["containsSyntheticMedia"] is True

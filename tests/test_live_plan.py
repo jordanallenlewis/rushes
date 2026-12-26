@@ -110,6 +110,22 @@ def test_a_flash_in_the_camera_file_stands_still_in_the_corner(sample_run):
     assert "cam_runs" not in pieces[0] and [r[3] for r in pieces[1]["runs"]] == [False]
 
 
+def test_the_player_keeps_polling_for_the_camera_alone(sample_run):
+    ctx, plans = ctx_of(sample_run), Plans()
+    built(ctx, plans)  # all the copies of the main recording are there
+    for name, change in (
+        ("ingest.json", {"cam": str(ctx.o("master.mp4"))}),
+        ("picture.json", {"pip": {"corner": "bottom-right", "size": 0.25, "margin": 0.03, "offset": 0.0}}),
+    ):
+        path = ctx.w(name)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(doc | change), encoding="utf-8")
+    first = plans.build(ctx)
+    assert all(first["sources"]["main"]["files"]) and not any(first["sources"]["cam"]["files"])
+    assert first["making"] == len(first["sources"]["cam"]["files"]) > 0
+    assert all(built(ctx, plans)["sources"]["cam"]["files"])
+
+
 def test_an_old_layer_is_not_shown_on_a_new_cut(sample_run):
     ctx = ctx_of(sample_run)
     before = built(ctx)
@@ -368,3 +384,33 @@ def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
     doc = built(ctx)
     assert "scenes" not in [s["id"] for s in doc["stand_ins"]]
     assert [(x["out0"], x["out1"], x["ready"]) for x in doc["layers"] if x["owner"] == "scenes"] == [(0.5, 1.5, True)]
+
+
+def test_a_copy_that_arrives_during_the_plan_gets_another_poll(sample_run, monkeypatch):
+    from rushes import overlays
+
+    ctx, plans = ctx_of(sample_run, **{"scenes.enabled": True}), Plans()
+    built(ctx, plans)  # only the new layer will be missing
+    ctx.stage = "scenes"
+    clip = ctx.take / "take.mp4"
+    overlays.register(ctx, "scene-01", "drawn-scene", 0.5, 1.5, (0, 0, 1, 1), clip, 20, layer="base")
+    folder = ctx.take / "_rushes" / live_plan.read.LOOK_DIR / live_plan.clip_key(clip)
+    dst = live_plan.clip_copy(clip, folder, live_plan.CLIP_SIDE)["file"]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    pending = dst.with_suffix(".part")
+    pending.write_bytes(clip.read_bytes())
+    is_file = Path.is_file
+
+    def arrives(path):
+        there = is_file(path)
+        if path == dst and not there:
+            pending.replace(dst)  # the worker finishes just after the plan checks this layer
+        return there
+
+    monkeypatch.setattr(Path, "is_file", arrives)
+    first = plans.build(ctx)
+    assert [x["ready"] for x in first["layers"] if x["owner"] == "scenes"] == [False]
+    assert first["making"] == 1
+    second = plans.build(ctx)
+    assert [x["ready"] for x in second["layers"] if x["owner"] == "scenes"] == [True]
+    assert second["making"] == 0 and second["rev"] != first["rev"]
