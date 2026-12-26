@@ -77,6 +77,7 @@ HARD = [
     ("#11 is a must.", (FATHER,)),
     ("Number 11 is a must.", (FATHER,)),
     ("The 11th is a must.", (FATHER,)),
+    ("The eleventh is a must.", (FATHER,)),
     ("The eleventh part is a must.", (FATHER,)),
     ("Twelve is gold.", (CITY,)),
     ("Part 11+12 are gold.", (FATHER, CITY)),

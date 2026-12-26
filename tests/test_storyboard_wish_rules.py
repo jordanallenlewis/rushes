@@ -51,6 +51,7 @@ def test_what_is_not_understood_stops_what_was_asked_to_go(it, say, names):  # n
     [
         "The penguins have to stay.", "The penguins should stay.", "The penguins must not go.", "Keep the penguins.", "Don't cut the penguins.",
         "Leave the penguins in.", "The part about the penguins stays.", "My dad has to stay.", "I want the penguins to stay.",
+        "The penguins cannot go.", "The penguins cannot be cut.", "The penguins can't be missing.",
     ],
 )  # fmt: skip
 def test_not_understood_a_length_waits_when_what_should_stay_is_not_found(it, say):  # noqa: F811
@@ -64,10 +65,28 @@ def test_not_understood_two_that_contradict_each_other_name_the_part_too(it):  #
     assert CITY in it.titles() and "“The city” stays" in got["text"] and it.view()["seconds"] < 90
 
 
+def test_not_understood_and_both_are_all_named_before(it):  # noqa: F811
+    it.ask("Leave out the city. Leave out my father. Both are a must.")
+    assert {CITY, FATHER} <= set(it.titles())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Leave out part 1. One thing is clear.",
+        "Leave out part 2. There were two of us.",
+        "Leave out parts 10 to 14. We waited 12 minutes.",
+    ],
+)
+def test_a_number_of_something_else_names_no_part(it, text):  # noqa: F811
+    before = len(it.titles())
+    it.ask(text)
+    assert len(it.titles()) == before - (5 if "to" in text.split() else 1)
+
+
 def test_not_understood_counts_beyond_what_is_done_at_once(it):  # noqa: F811
-    many = " ".join(f"Leave out part {n}." for n in (2, 3) for _ in range(8))
-    it.ask(f"{many} Make it 1 minute. My father is a must.")
-    assert FATHER in it.titles()
+    it.ask(f"Make it 1 minute. {'Leave out part 2. ' * 15}My father is a must.")
+    assert FATHER in it.titles() and it.view()["seconds"] < 90
 
 
 def test_already_true_a_longer_video_is_noted(it):  # noqa: F811

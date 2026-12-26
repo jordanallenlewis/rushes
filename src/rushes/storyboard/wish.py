@@ -80,7 +80,7 @@ _FROM = re.compile(r"^(?:(?:everything|anything|all|the parts|the rest)\s+)?(aft
 _TO_STAY = re.compile(  # said of something that no rule read: it may be just what a length takes out
     r"\b(?:stays?|remains?|be (?:kept|included|there|left in|in))(?=\s*$|,| (?:in|as|there|put|too|untouched|please|of course)\b)|"
     r"\b(?:survives?|untouched|neither|no circumstances|(?:nobody|no one) (?:cuts?|touch(?:es)?) (?:the|my|our)|keep (?:the|my|our|his|her)|to keep$|be in (?:it|there|the video)|have (?:the|my|our) .+ in|(?:anything|everything|all) (?:but|except))\b|"
-    r"(?:\bnot|\bnever|n['’]t) (?:be |get )?(?:go|cut|removed|dropped|left out|taken out|touched)\b|^(?:protect|preserve|hold on to|(?:but )?not the)\b|"
+    r"(?:\bnot|\bcannot|\bnever|n['’]t) (?:be |get )?(?:go|missing|cut|removed|dropped|left out|taken out|touched)\b|^(?:protect|preserve|hold on to|(?:but )?not the)\b|"
     r"^(?:the|my|our|his|her|their) (?:\w+ ){1,2}in (?:it|there|the (?:video|film))$",
     re.I,
 )
