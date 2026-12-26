@@ -453,9 +453,13 @@ mod tests {
         fs::create_dir_all(python.parent().unwrap()).unwrap();
         fs::write(&python, "").unwrap();
         engines.mark_installed(&bundle()).unwrap();
+        let rebuilt = Bundle {
+            wheel_sha256: "another".into(),
+            ..bundle()
+        };
         let other = hold(&python);
         let said = engines
-            .install_steps(&bundle(), Path::new("res"), Path::new("uv"))
+            .install_steps(&rebuilt, Path::new("res"), Path::new("uv"))
             .unwrap_err()
             .to_string();
         assert!(said.contains("Another program"), "{said}");
