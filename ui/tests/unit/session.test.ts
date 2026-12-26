@@ -153,6 +153,27 @@ describe('an answer about a transition leaves with the Apply that did it (#394)'
     expect(s.feedbackFile().decisions).toEqual([]);
   });
 
+  it('takes the same answer out and puts it in again when it is given again over one that still stands', async () => {
+    const { app } = await import('../../src/lib/app.svelte');
+    const { s, save, send } = await open();
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [no(T)], notes: [], rev: 'r0' } as never);
+    await s.loadFeedback();
+    expect(s.fb.dirty).toBe(false); // read, not given
+    reject(s, C);
+    await s.saveFeedback();
+    expect(save).toHaveBeenCalledTimes(1);
+    s.edit((fb, changes) => ({ fb: { ...fb, votes: { [C]: fb.votes[C] } }, changes }));
+    reject(s, T);
+    expect(s.fb.dirty).toBe(true);
+    await s.saveFeedback();
+    expect(save.mock.calls.slice(1).map((c) => (c[2].decisions ?? []).map((d) => d.id))).toEqual([[C], [C, T]]);
+    expect(s.fb.dirty).toBe(false);
+    send();
+    s.edit((fb, changes) => ({ fb: { ...fb, votes: {} }, changes }));
+    s.undo();
+    expect(s.fb.dirty).toBe(false);
+  });
+
   it('keeps a look that was picked while the reject before it was on its way', async () => {
     const { s, send } = await open();
     reject(s, T);

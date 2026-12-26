@@ -82,6 +82,9 @@ export class Session {
   private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
+  /** Answers about transitions that were given here since the last save. One that is word for word what the file still
+   * holds from before is taken out and put in again when it is saved: only then is it a new answer. */
+  private again = new Set<string>();
   fbAvailable = $state<boolean | null>(null);
   private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
   private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
@@ -276,7 +279,8 @@ export class Session {
    * the only change (or back to what was saved) clears "Save feedback". */
   private settle(fb: FeedbackState, changes: Session['changes']): void {
     this.changes = changes;
-    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
+    const file = this.fileOf(fb, changes);
+    this.fb = { ...fb, dirty: JSON.stringify(file) !== this.savedKey || this.givenAgain(file).length > 0 };
     this.keepDraft();
   }
   /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
@@ -296,6 +300,12 @@ export class Session {
       return null;
     }
   }
+  /** The answers of `again` that the saved file holds already, in the same words. */
+  private givenAgain(file: Feedback): string[] {
+    if (!this.again.size) return [];
+    const saved = new Set(((JSON.parse(this.savedKey) as Feedback).decisions ?? []).map((d) => JSON.stringify(d)));
+    return (file.decisions ?? []).filter((d) => this.again.has(d.id) && saved.has(JSON.stringify(d))).map((d) => d.id);
+  }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
     const f = toFeedback(fb);
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
@@ -307,6 +317,8 @@ export class Session {
     this.redoStack = [];
     this.wentBack = [];
     const next = fn(this.fb, this.changes);
+    for (const [id, v] of Object.entries(next.fb.votes)) if (id.startsWith('transition:') && this.fb.votes[id]?.action !== v.action) this.again.add(id);
+    for (const c of next.changes) if (c.id.startsWith('transition:') && !this.changes.includes(c)) this.again.add(c.id);
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
@@ -315,6 +327,7 @@ export class Session {
     const prev = this.undoStack.pop();
     if (!prev) return;
     this.redoStack.push({ fb: this.fb, changes: this.changes });
+    this.again.clear();
     this.settle(prev.fb, prev.changes);
     this.canUndo = this.undoStack.length > 0;
     this.canRedo = true;
@@ -322,6 +335,7 @@ export class Session {
   redo(): void {
     const next = this.redoStack.pop();
     if (!next) return;
+    this.again.clear();
     this.undoStack.push({ fb: this.fb, changes: this.changes });
     this.settle(next.fb, next.changes);
     this.canUndo = true;
@@ -379,6 +393,7 @@ export class Session {
         this.settle(saved, changes);
         if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
       }
+      this.again.clear(); // what was read is not given now
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
@@ -390,14 +405,23 @@ export class Session {
   }
 
   async saveFeedback(): Promise<boolean> {
+    const given = [...this.again];
     try {
       const file = this.feedbackFile();
+      const again = this.givenAgain(file);
+      this.again.clear(); // what is given from here on belongs to the next save
+      if (again.length) {
+        const without = { ...file, decisions: file.decisions?.filter((d) => !again.includes(d.id)) };
+        this.savedRev = (await app.client.saveFeedback(this.take, this.profile, without, this.savedRev))?.rev;
+        this.savedKey = JSON.stringify(without);
+      }
       const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
       this.savedRev = done?.rev;
       this.savedKey = JSON.stringify(file);
       this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
       return true;
     } catch (e) {
+      for (const id of given) this.again.add(id);
       if (e instanceof ApiError && e.notYet) this.fbAvailable = false;
       if (e instanceof ApiError && e.changedElsewhere) {
         app.toast('error', 'Not saved: somebody else changed these choices since you opened them. Yours are still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
@@ -415,6 +439,8 @@ export class Session {
       this.fbText = plainText(f);
       this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
       this.edit(() => ({ fb: fromFeedback(f), changes: changesFrom(f) }));
+      this.again.clear();
+      this.settle(this.fb, this.changes);
     } catch (e) {
       app.error(e, 'Could not load the choices');
     }

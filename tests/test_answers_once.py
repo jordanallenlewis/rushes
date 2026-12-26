@@ -133,7 +133,8 @@ DISSOLVE = {"style": "dissolve", "duration_s": 0.4}
 
 
 def test_the_four_steps_of_the_review(video) -> None:
-    """Reject the dissolve, choose it again, change only a caption: the dissolve stays."""
+    """Reject the dissolve, choose it again, change only a caption: the dissolve stays. ``studio`` leaves the file as the
+    page does since then (ui/tests/unit/session.test.ts proves that half, and fails without it)."""
     v = video
     v.studio(v.answer("cut", NONE, pinned=True))
     v.render()
@@ -283,6 +284,23 @@ def test_a_save_while_an_apply_reads_gives_nothing_anew(video, monkeypatch) -> N
     monkeypatch.setattr(review_pack, "build", meanwhile)
     v.apply()
     assert v.looks()["cut"] == SHORT
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_an_apply_without_it_between_two_files_written_by_hand(video, value: bool) -> None:
+    """Nobody saves anything: only the log can tell that the answer was gone for a while."""
+    v, old = video, {"style": "dissolve", "duration_s": 0.7}
+    file = ([], True, {"transitions.bumper": old}) if value else ([v.answer("ends", old)], True)
+    v.write(*file)
+    v.apply()
+    v.by_hand("ends", NONE)
+    v.apply()
+    assert v.looks()["ends"] == NONE
+    v.write([], by_hand=True)
+    v.apply()
+    v.write(*file)
+    v.apply()
+    assert v.looks()["ends"] == old
 
 
 def test_taken_out_by_hand_and_put_back_by_hand_is_given_again(video) -> None:
