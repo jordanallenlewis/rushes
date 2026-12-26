@@ -832,12 +832,12 @@ async function site(page: Page, s: Board) {
     asked.push(body);
     if (body.look === 'light' && s.slow) await new Promise((done) => setTimeout(done, 700));
     if (body.look === 'light' && s.noLight) return reply(r, { ok: false, error: { kind: 'usage', message: 'The page took too long to answer.', fix: 'Use a screenshot of your own instead.' } }, 400);
-    if (body.address?.includes('192.168')) return reply(r, { ok: false, error: { kind: 'usage', message: 'This address is in a private network. Rushes opens public pages only.', fix: 'Use a screenshot of your own instead.' } }, 400);
+    if (body.address?.includes('192.0.2')) return reply(r, { ok: false, error: { kind: 'usage', message: 'This address is in a private network. Rushes opens public pages only.', fix: 'Use a screenshot of your own instead.' } }, 400);
     return reply(r, { data: { ...doc, look: body.look ?? 'dark', ...s.doc } });
   });
   await page.route('**/api/takes/sample-take/storyboard/page/own?**', (r) => { asked.push({ own: r.request().method() });
     if (s.noOwn) return reply(r, { ok: false, error: { kind: 'usage', message: 'This is not a picture.', fix: 'Use a PNG, JPEG or WebP file.' } }, 400);
-    const refused = r.request().url().includes('192.168');
+    const refused = r.request().url().includes('192.0.2');
     return reply(r, { data: { ...doc, kind: 'screenshot', lines: [], notices: 0, ...(refused && { address: '', title: 'Your screenshot', note: 'The address was not kept with it: Rushes keeps only addresses of public pages, without a sign-in.' }) } }); });
   await page.route('**/api/takes/sample-take/storyboard/page/shot', (r) => {
     const body = r.request().postDataJSON(), name = body.line === undefined ? 'page-b.png' : 'page-a.png';
