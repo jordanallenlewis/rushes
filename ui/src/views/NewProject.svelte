@@ -263,7 +263,7 @@
   .rows > div { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); padding: var(--s-5) 0; border-top: 1px solid var(--c-line); }
   .rows > div > div:first-child { min-width: 0; } .rows p { margin: 0; color: var(--c-muted); } .rows b { font-weight: 550; } .rows .btn { flex: none; }
   code { display: block; margin-top: var(--s-2); overflow-wrap: anywhere; color: var(--c-muted); font-size: var(--fs-sm); }
-  .nav { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-height: 56px; padding: var(--s-4) var(--s-8); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+  .nav { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-height: 56px; padding: var(--s-4) max(var(--s-8), calc((100% - 1140px) / 2)); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .quiet { flex: 1; min-width: 0; margin: 0; color: var(--c-muted); } .quiet a { color: var(--c-text); }
   .saved { min-width: 48px; color: var(--c-faint); font-size: var(--fs-sm); text-align: right; }
   .dropping { position: absolute; z-index: 20; inset: var(--s-4); display: grid; place-items: center; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: var(--c-smoke); pointer-events: none; }

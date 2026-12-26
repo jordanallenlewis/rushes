@@ -85,7 +85,7 @@ test('one page holds the recording, the words, shape, length and style, with one
   await expect(page.getByLabel('What should this video be?')).toHaveValue('');
   for (const name of ['Shape', 'Length', 'Style']) await expect(page.getByRole('group', { name })).toBeVisible();
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
-  await expect(page.getByRole('radio', { name: /As it needs/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /As needed/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeChecked();
   expect(await page.getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0); // each has a picture
   expect(await white(page)).toBe(1);

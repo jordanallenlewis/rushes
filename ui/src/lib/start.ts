@@ -49,7 +49,7 @@ export function lengthChoices(footage: number | null, wanted: number | null): Le
   // it takes the place of the nearest one, so that the page stays where it is while somebody types
   const near = wanted && !sensible.includes(wanted) ? [...sensible].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0] : null;
   const all = [...sensible.filter((s) => s !== near), ...(wanted && !sensible.includes(wanted) ? [wanted] : [])].sort((a, b) => a - b);
-  return [{ id: 0, label: 'As it needs', says: 'Only pauses and slips go', share: 1 },
+  return [{ id: 0, label: 'As needed', says: 'Only pauses and slips go', share: 1 },
     ...all.map((s) => ({ id: s, label: `About ${clock(s)}`, says: footage && s >= footage ? 'Longer than your recording' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
 }
 
