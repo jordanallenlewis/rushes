@@ -3,7 +3,7 @@
 ``services`` reports only: the local model server ``llm.provider = "auto"`` would use, the agent programs on ``PATH``
 (``rushes.agent.detect``) and the API providers in ``PROVIDERS``. For a key it says whether the named environment
 variable is set, never its value; no other program's login is read. ``test`` sends one short text request. ``choose``
-writes the choice to this computer's settings (`rushes.settings`) as the same ``llm.*`` keys a profile uses.
+writes the choice to this computer's settings (`rushes.settings`) and ``choose_profile`` writes only to the selected file.
 """
 
 from __future__ import annotations
@@ -191,28 +191,69 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
 def choose(service: str, model: str | None = None) -> dict[str, Any]:
     """Select rules, local detection, a signed-in program or an API. An API provider needs its key in
     the environment and a model name; only the variable's name is written."""
-    clear = dict.fromkeys(("llm.routing", "llm.frames", "llm.services", "llm.pins"))
+    cfg = {k.removeprefix("llm."): v for k, v in settings.read().items()}
+    return settings.write(_choice(service, model, cfg))
+
+
+def _choice(service: str, model: str | None, cfg: dict) -> dict[str, Any]:
+    clear = dict.fromkeys(("llm.routing", "llm.frames", "llm.services", "llm.pins", "llm.model", "llm.api_key_env"))
     if service in detect.TEXT_PROGRAMS:
-        # detect = false, as for an API below: a local model server would answer before the program you chose
-        return settings.write({**clear, "llm.provider": service, "llm.model": None, "llm.api_key_env": None, "llm.detect": False})
+        return {**clear, "llm.provider": service, "llm.detect": False}
     if service in ("none", "local"):
-        new = {"llm.provider": "none" if service == "none" else "auto"}
-        return settings.write({**clear, "llm.model": None, "llm.api_key_env": None, "llm.detect": None, **new})
+        return {**clear, "llm.provider": "none" if service == "none" else "auto", "llm.detect": None}
     p = next(x for x in PROVIDERS if x.id == service)
-    env = _key_env(p, {k.removeprefix("llm."): v for k, v in settings.read().items()})
+    env = _key_env(p, cfg)
     if not os.environ.get(env):
         raise RushesError("usage", f"{env} is not set", fix=f"put your key in {env} before you start Rushes")
     if not model:
         raise RushesError("usage", f"{p.label} needs a model name", fix="send the model you want to use")
-    # detect = false: a local model server would be asked before the service you chose
-    return settings.write({**clear, "llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False})
+    return {**clear, "llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False}
+
+
+def choose_profile(name: str, dirs: list[str], service: str, model: str | None) -> None:
+    """Save a single choice in an existing profile, without changing the computer's defaults."""
+    from .. import origin, profile_edit, profiles  # noqa: PLC0415
+
+    p = profiles.load(profiles.checked_name(name), dirs)
+    path = p.path
+    if (
+        origin.guarded()
+        or path.is_relative_to(profiles.BUILTIN.resolve())
+        or path == settings.path().resolve()
+        or profiles.shared_file(path)
+        or not any(not d.is_symlink() and d.resolve() / f"{name}.toml" == path for d in profiles.search_path(dirs))
+        or not path.is_file()
+        or path.stat().st_nlink != 1
+    ):
+        raise RushesError("usage", "This profile cannot be changed here.", fix="Save your own copy first.")
+    if service == "inherit":
+        keys = [k for k in profiles.SERVICE_KEYS if p.source.get(k) == str(path)]
+        if keys:
+            profile_edit.unset_keys(path, keys, reason="Use the inherited service")
+        return
+    # A missing key would inherit permissions, job choices or a model from another layer.
+    values = _choice(service, model, p.section("llm"))
+    # Explicitly allow only this service on text jobs, including project questions and co-pilot.
+    # Detection would put a local server ahead of the one chosen here.
+    outside = service not in ("none", "local")
+    values.update(
+        {
+            "llm.detect": not outside,
+            "llm.routing": "best" if outside else "",
+            "llm.services": [service] if outside else [],
+            "llm.pins": [],
+            "llm.frames": False,
+        }
+    )
+    changes = [(k, v if v is not None else "", profiles.PROFILE_ONLY) for k, v in values.items()]
+    profile_edit.set_keys(path, changes, lock=False, reason="Choose a service for this profile")
 
 
 def check_row() -> dict[str, Any]:
     """The AI line of the setup check (`rushes.devices.check`): one short request to the service in use, if any."""
     from ..profiles import load  # noqa: PLC0415
 
-    cfg = load("talking-head").section("llm")
+    cfg = load("builtin:base").section("llm")
     s = services(cfg, "talking-head")
     used = "local" if s["local"]["in_use"] else next((p["id"] for p in s["providers"] if p["in_use"]), None)
     if used is None and s["provider"] in detect.TEXT_PROGRAMS:

@@ -13,6 +13,7 @@
   import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, saysOf, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
   import { shell } from '../lib/shell.svelte';
   import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
+  import AiChoice from '../components/AiChoice.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -25,7 +26,7 @@
 
   type Kind = 'builtin' | 'own' | 'draft';
   interface Entry { id: string; kind: Kind; label: string; about: string; editable: boolean }
-  type Tab = 'preview' | 'questions' | 'file' | 'style';
+  type Tab = 'preview' | 'questions' | 'file' | 'style' | 'services';
 
   let questions = $state<ProfileQuestion[] | null>(null); let rows = $state<ProfileRow[] | null>(null);
   let failed = $state(false); let saving = $state(false); let looking = $state(false); let said = $state('');
@@ -60,13 +61,14 @@
   const canSet = $derived(!!app.caps.profile_keys);
   // the style panel (#397) reads and writes a saved profile, so a draft has none
   const styled = $derived(!!app.caps.style && !!current && current.kind !== 'draft');
-  const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : [])]);
+  const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : []), ...(app.caps.ai_services && current?.kind === 'own' ? ['services'] as Tab[] : [])]);
   const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0]);
-  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style' };
+  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style', services: 'Services' };
   const status = $derived.by(() => {
     if (!current) return '';
     if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'Built in. It cannot be changed here.';
-    if (!current.editable) return 'Made outside the studio. Change it in its file.';
+    if (shownTab === 'services') return 'Service changes are saved right away.';
+    if (!current.editable) return 'Made outside the studio.';
     if (current.kind === 'draft') return 'Not saved yet';
     return dirty ? 'Changed, not saved' : 'Saved';
   });
@@ -101,14 +103,17 @@
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
   const taken = () => [...(rows ?? []).map((r) => r.name), ...Object.values(store.edits).map((d) => profileSlug(String(d.answers.name ?? '')))];
-  async function duplicate() {
+  let copyForService = $state<ProfileDraft | null>(null);
+  const toSave = $derived(copyForService ?? (saving ? work : null));
+  async function duplicate(forService = false) {
     if (!current || current.kind !== 'builtin' || !questions?.length) return;
     const source = current;
     try {
       const values = canSet ? await app.client.profileExplain(source.id) : undefined;
       if (current.id !== source.id) return;
-      const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
-      select(id);
+      const copy = duplicateOf(source.id, source.label, questions, taken(), values);
+      if (forService) { copyForService = copy; return; }
+      select(store.add(copy));
       said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
     } catch (e) { app.error(e, 'Could not copy the profile'); }
   }
@@ -145,6 +150,7 @@
     saving = false;
     try { rows = await app.client.profiles(); } catch { /* the list is asked for again on the next visit */ }
     select(name);
+    if (copyForService) { tab = 'services'; copyForService = null; }
     said = `Saved as ${name}. Choose it when you start a project.`;
   }
   async function lookSaved(name: string, open: number) {
@@ -222,24 +228,24 @@
     return () => { dead = true; clearTimeout(timer); };
   });
 
-  // which AI service a saved profile uses (the choice itself is in the settings)
+  // The summary follows the selected file and any changes in the Services tab.
   $effect(() => {
     const entry = current;
     ai = null;
-    if (!entry || entry.kind === 'draft' || !app.caps.ai_services) return;
+    if (!entry || entry.kind === 'draft' || !app.caps.ai_services || shownTab === 'services') return;
     let dead = false;
     app.client.aiServices(entry.id).then((a) => { if (!dead) ai = a; }).catch(() => undefined);
     return () => { dead = true; };
   });
-  function openAi() {
-    if (!current) return;
-    shell.aiProfile = current.id;
-    app.go({ view: 'settings', take: null, section: 'ai' });
+  function openServices() {
+    if (current?.kind === 'builtin') return void duplicate(true);
+    tab = 'services';
+    document.getElementById('pf-tab-services')?.focus();
   }
 
   onMount(() => commands.register([
     { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Profiles', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['style', 'sliders', 'right pane'], run: () => shell.toggleInspector('profiles') },
-    { id: 'profiles.duplicate', title: 'Duplicate this profile to edit', group: 'Profiles', icon: 'copy', aliases: ['copy', 'customise', 'own profile'], when: () => current?.kind === 'builtin' && !!questions?.length, run: duplicate },
+    { id: 'profiles.duplicate', title: 'Duplicate this profile to edit', group: 'Profiles', icon: 'copy', aliases: ['copy', 'customise', 'own profile'], when: () => current?.kind === 'builtin' && !!questions?.length, run: () => duplicate() },
     { id: 'profiles.new', title: 'New profile: build from questions', group: 'Profiles', icon: 'plus', aliases: ['profile builder', 'create', 'channel'], when: () => !!questions?.length, run: fromQuestions },
     { id: 'profiles.look', title: 'New profile: use the look of a video', group: 'Profiles', icon: 'film', aliases: ['copy a look', 'reference', 'style from video'], when: () => !!app.caps.look, run: () => (looking = true) },
     { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
@@ -324,7 +330,8 @@
         <h3 class="label" id="pf-ai">AI service</h3>
         <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
         <p class="note">{ai.own ? 'This profile names its own service in its file.' : 'It follows the choice in the settings.'}</p>
-        <button class="btn" onclick={openAi}>AI services for this profile</button>
+        {#if current?.kind === 'builtin'}<p class="note">Save a copy first to choose a service for it.</p>{/if}
+        <button class="btn" onclick={openServices}>Services for this profile</button>
       </section>
     {/if}
   </div>
@@ -421,11 +428,15 @@
           </form>
         {:else if shownTab === 'style' && current.kind !== 'draft'}
           {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={(saved) => { if (current) store.wrote(current.id, saved); void load(); }} />{/key}
+        {:else if shownTab === 'services' && current.kind === 'own'}
+          {#key current.id}
+            <div class="filed"><AiChoice profile={current.id} onloaded={(data) => { if (data.profile === current?.id) ai = data; }} /></div>
+          {/key}
         {:else if shownTab === 'file'}
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
             {:else if !file}<div class="skeleton blank"></div>{/if}
-            <p class="note">What “Save as…” writes: the same file <span class="mono">rushes profile new</span> writes for these answers. Only settings that differ from the base are in it.</p>
+            <p class="note">What “Save as…” writes: the same file <span class="mono">rushes profile new</span> writes for these answers. When you replace a profile, it keeps the service you chose for it.</p>
           </div>
         {/if}
       </div>
@@ -449,7 +460,7 @@
           <button class="btn" data-command="profiles.revert" disabled={!dirty} onclick={revert}>Revert</button>
           <button class="btn" class:primary={!saving} data-command="profiles.save" title="Save as… ({saveKeys})" onclick={() => (saving = true)}>Save as…</button>
         {:else if current.kind === 'builtin' && questions?.length}
-          <button class="btn primary" data-command="profiles.duplicate" onclick={duplicate}><Icon name="copy" size={14} />Duplicate to edit</button>
+          <button class="btn primary" data-command="profiles.duplicate" onclick={() => duplicate()}><Icon name="copy" size={14} />Duplicate to edit</button>
         {/if}
       </footer>
     </main>
@@ -463,7 +474,7 @@
   {/if}
 </div>
 
-{#if saving && work}<SaveProfile draft={work} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => (saving = false)} onsaved={saved} />{/if}
+{#if toSave}<SaveProfile draft={toSave} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => { saving = false; copyForService = null; }} onsaved={saved} />{/if}
 {#if looking}<LookOfVideo bases={builtIn.length ? builtIn : ['talking-head']} {taken} onclose={() => (looking = false)} onsaved={lookSaved} />{/if}
 
 <style>

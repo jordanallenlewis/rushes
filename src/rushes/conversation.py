@@ -63,7 +63,7 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
     kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
     if not provider.enabled:
-        return "Choose a service in Settings to ask questions. You can still request simple edits."
+        return "Choose a service in this profile to ask questions. You can still request simple edits."
     rows = []
     for section in feedback.KINDS:
         for item in pack.get(section) or []:

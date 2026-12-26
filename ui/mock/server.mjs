@@ -780,21 +780,25 @@ CAPS.copilot = CAPS.feedback;
 CAPS.ai_services = !argv.includes('--no-ai-services');
 const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
 let aiChoice = { service: argv.includes('--no-service') ? 'none' : 'local', model: null }; // what POST /api/ai/choose last wrote
-let aiJobs = { mode: '', frames: false, services: [], pins: {} };
+const profileServices = new Map();
+const noJobs = { mode: '', frames: false, services: [], pins: {} };
+let aiJobs = noJobs;
 const AI_JOBS = [
   ['plan', 'Content plan', false, true], ['retakes', 'Best takes'], ['package', 'Titles and description'], ['shorts', 'Shorts picks'],
   ['copilot', 'Edit brief and direction', false, true], ['critic', 'Co-pilot draft critic', false, true],
   ['ideas', 'Cards and B-roll ideas'], ['concept', 'Thumbnail concepts', false, true], ['judge', 'Thumbnail judging', true, true], ['review', 'Draft review', true, true],
 ];
 function aiServices(profile) {
-  const on = (id) => aiChoice.service === id;
+  const choice = profileServices.get(profile) ?? aiChoice;
+  const on = (id) => choice.service === id;
+  const own = profileServices.has(profile);
   return {
-    profile, provider: on('local') ? 'auto' : aiChoice.service, own: profile === 'podcast-2cam',
+    profile, provider: on('local') ? 'auto' : choice.service, own,
     none: { sends: 'nothing', in_use: on('none') },
     local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: on('local') },
     providers: [
       { id: 'anthropic', label: 'Anthropic API', sends: 'text', key_env: 'ANTHROPIC_API_KEY', key_set: false, installed: false, install: 'pip install "rushes[llm-anthropic]"', model: null, in_use: false },
-      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? aiChoice.model : null, in_use: on('openai') },
+      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? choice.model : null, in_use: on('openai') },
     ],
     agents: [
       agent('demo-agent', { login: 'signed-in', adapter: true }),
@@ -804,7 +808,7 @@ function aiServices(profile) {
     ],
     agent_terms_issue: 589,
     routing: {
-      ...aiJobs, available: ['local', 'cli:claude', 'cli:codex'],
+      ...(own ? noJobs : aiJobs), available: ['local', 'cli:claude', 'cli:codex'],
       jobs: AI_JOBS.map(([id, label, frames = false, hard = false]) => ({ id, label, hard, sends: frames ? ['text', 'frames'] : ['text'], default: id === 'review' ? 'off' : 'auto', services: frames ? ['local'] : ['local', 'cli:claude', 'cli:codex'] })),
     },
   };
@@ -812,7 +816,8 @@ function aiServices(profile) {
 route('GET', '/api/ai', (req, res, p, url) => {
   if (!CAPS.ai_services) return fail(res, 404, 'serve', 'usage', 'not found: /api/ai', 'update rushes');
   if (url.searchParams.get('job') === 'copilot') {
-    const copilot = aiChoice.service !== 'none' && aiJobs.pins.copilot !== 'off';
+    const data = aiServices(url.searchParams.get('profile'));
+    const copilot = data.provider !== 'none' && data.routing.pins.copilot !== 'off';
     return send(res, 200, env('serve ai', { copilot }));
   }
   send(res, 200, env('serve ai', aiServices(url.searchParams.get('profile') || 'talking-head')));
@@ -831,6 +836,13 @@ route('POST', '/api/ai/test', async (req, res) => {
 });
 route('POST', '/api/ai/choose', async (req, res) => {
   const b = await body(req);
+  if (b && 'profile' in b) {
+    if (!mockProfiles.has(b.profile) || !['none', 'local', 'openai', 'cli:demo-agent', 'inherit'].includes(b.service)
+        || (b.service === 'openai' && !b.model)) return fail(res, 400, 'serve ai choose', 'usage', 'Choose a saved profile and service.', '');
+    if (b.service === 'inherit') profileServices.delete(b.profile);
+    else profileServices.set(b.profile, { service: b.service, model: b.model ?? null });
+    return send(res, 200, env('serve ai choose', { service: b.service, profile: b.profile }));
+  }
   if (b?.service === 'jobs') {
     const j = b.jobs;
     if (!j || Object.keys(j).sort().join() !== 'frames,mode,pins,services') return fail(res, 400, 'serve ai choose', 'usage', 'Invalid job choices', 'Choose a routing mode, allowed services, frame permission and compatible job preferences.');
@@ -840,7 +852,7 @@ route('POST', '/api/ai/choose', async (req, res) => {
   if (!b || !['none', 'local', 'openai'].includes(b.service)) return fail(res, 400, 'serve ai choose', 'usage', `service ${JSON.stringify(b?.service)}`, 'none, local or openai');
   if (b.service === 'openai' && !b.model) return fail(res, 400, 'serve ai choose', 'usage', 'OpenAI API needs a model name', 'send the model you want to use');
   aiChoice = { service: b.service, model: b.model ?? null };
-  aiJobs = { mode: '', frames: false, services: [], pins: {} };
+  aiJobs = noJobs;
   send(res, 200, env('serve ai choose', { service: b.service }));
 });
 

@@ -47,7 +47,7 @@ describe('proposal rows', () => {
   });
   it('say what to do next when the AI is off or did not answer, and claim "no setting" only when it looked', () => {
     expect(aiNote({ ai: { state: 'failed', message: 'the AI did not finish within 60 seconds' } })).toBe('The AI did not finish within 60 seconds. Try again, or use fewer and shorter wishes.');
-    expect(aiNote({ ai: { state: 'off', message: 'no AI service (llm.provider)' } })).toMatch(/Settings/);
+    expect(aiNote({ ai: { state: 'off', message: 'no AI service (llm.provider)' } })).toMatch(/this profile/);
     expect(notSetTitle({ ai: { state: 'used', message: '' } })).toBe('Not set, no sure match. Look in All settings');
     expect(notSetTitle({ ai: { state: 'failed', message: 'x' } })).toBe('Not set, no match found. Look in All settings');
   });

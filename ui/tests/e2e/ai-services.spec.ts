@@ -41,16 +41,9 @@ test('a test makes one request and says what came back', async ({ page }) => {
   await page.goto('#/ai');
   await page.getByRole('button', { name: 'Test Local model server' }).click();
   await expect(page.locator('[data-service="local"]').getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
-  // a profile that names its own service shows the lines for its file, and can be tested from there
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await page.goto('#/profiles/podcast-2cam');
-  await page.getByRole('button', { name: 'AI services for this profile' }).click();
-  await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
-  await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
   await page.getByRole('button', { name: 'Test OpenAI API' }).click();
   await expect(page.locator('[data-service="provider:openai"]').getByRole('status')).toContainText('Not sent:');
-  await page.getByRole('button', { name: 'Use it: No AI' }).click();
-  await expect(page.locator('#step-none pre')).toHaveText('[llm]\nprovider = "none"');
+  await expect(page.locator('[data-service="local"] .act')).toContainText('All profiles without their own choice');
 });
 
 test('steps open from the keyboard and name the program or variable, never a key', async ({ page }) => {

@@ -97,7 +97,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/signin {service, device?}` | start `cli:claude-code` or `cli:codex` sign-in on the computer running Rushes when the row reports `signin`. Device mode requires both `device` and `terminal` so the program can display instructions directly. Waits up to ten minutes for exit. Check `GET /api/ai` again for status. |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
-| `POST /api/ai/choose {service, model?}` | use `none`, `local`, an API provider, `cli:claude-code` or `cli:codex` on this computer from now on (`llm.*` in `settings.toml`); never a key |
+| `POST /api/ai/choose {service, model?, profile?}` | choose `none`, `local`, an API provider or a signed-in program. With `profile`, save only in that profile or use `inherit` to remove its choice. Without it, set the default in `settings.toml`. |
 | `GET /api/setup`, `POST /api/setup {}` | whether the first run is done; finish or skip it |
 | `GET /api/setup/tools`, `POST /api/setup/tools {}` | list missing tools with download sizes and licences, or start the confirmed installation. Poll `GET /api/runs/{run_id}` for its result |
 | `GET /api/telemetry`, `POST /api/telemetry {enabled?, seen?, reset?}` | `rushes telemetry status`, `on`, `off`, `reset`: the [usage reports](telemetry.md), which are not collected yet |

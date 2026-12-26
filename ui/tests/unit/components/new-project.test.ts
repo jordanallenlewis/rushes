@@ -150,3 +150,17 @@ it('leaves the length alone and says why when a clock has no length wording', as
   expect(screen.getByText(/could not tell how long/)).toBeVisible();
   expect(screen.getByRole('radio', { name: /As needed/ })).toBeChecked();
 });
+
+it('checks the service of the style picked for the storyboard', async () => {
+  server();
+  app.caps.ai_services = true;
+  const check = vi.spyOn(app.client, 'aiServices').mockImplementation(async (profile) => ({
+    profile: profile!, own: true, provider: 'none', none: { sends: 'nothing', in_use: true },
+    local: { url: null, model: null, why: '', sends: 'text', in_use: false },
+    agents: [], providers: [], agent_terms_issue: 589,
+  }));
+  render(NewProject, { take: 'take' });
+  await fireEvent.click(await screen.findByRole('radio', { name: /Vlog/ }));
+  await waitFor(() => expect(check).toHaveBeenLastCalledWith('vlog'));
+  expect(await screen.findByRole('link', { name: 'Choose one' })).toHaveAttribute('href', '#/profiles/vlog');
+});

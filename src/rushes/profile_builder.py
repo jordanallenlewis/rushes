@@ -528,6 +528,22 @@ def save_profile(
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
     and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
     text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    if overwrite:
+        from .profile_edit import toml_value  # noqa: PLC0415
+
+        # The builder replaces the style. A service belongs to the saved name, never to a new copy.
+        path = (directory or user_profiles_dir()).expanduser() / f"{slug}.toml"
+        if path.is_file() and not path.is_symlink():
+            try:
+                old = tomllib.loads(read_text_shared(path))
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+                old = {}
+            marks = old.get("provenance", {})
+            if isinstance(marks, dict) and marks.get("llm.provider") == profiles.PROFILE_ONLY:
+                flat = profiles.flatten(old)
+                keys_to_keep = [k for k in profiles.SERVICE_KEYS if k in flat and marks.get(k) == profiles.PROFILE_ONLY]
+                text += "\n[llm]\n" + "".join(f"{k[4:]} = {toml_value(flat[k])}\n" for k in keys_to_keep)
+                text += "\n[provenance]\n" + "".join(f'"{k}" = "{profiles.PROFILE_ONLY}"\n' for k in keys_to_keep)
     return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
 
 

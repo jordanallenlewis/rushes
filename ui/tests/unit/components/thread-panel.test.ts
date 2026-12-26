@@ -34,6 +34,21 @@ describe('ThreadPanel', () => {
     expect(onrun).toHaveBeenCalledOnce();
   });
 
+  it('points to the project profile when questions are off', async () => {
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+    const check = vi.spyOn(app.client, 'aiServices').mockResolvedValue({
+      profile: 'private', own: true, provider: 'none', none: { sends: 'nothing', in_use: true },
+      local: { url: null, model: null, why: '', sends: 'text', in_use: false },
+      agents: [], providers: [], agent_terms_issue: 589,
+    });
+    app.caps.ai_services = true;
+    try {
+      render(ThreadPanel, { take: 't', profile: 'private' });
+      expect(await screen.findByRole('link', { name: /this profile/i })).toHaveAttribute('href', '#/profiles/private');
+      expect(check).toHaveBeenCalledWith('private');
+    } finally { delete app.caps.ai_services; }
+  });
+
   it('has an empty and an error view, and the error retries', async () => {
     const load = vi.spyOn(app.client, 'thread').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ messages: [] });
     render(ThreadPanel, { take: 't', profile: 'p' });

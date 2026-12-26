@@ -543,9 +543,9 @@ test.describe('without an AI service', () => {
   test('the quiet line names it, and leads there', async ({ page }) => {
     await page.goto('');
     await choose(page, TAKE);
-    await expect(page.locator('.quiet')).toHaveText('An AI service finds a better story. Choose one');
+    await expect(page.locator('.quiet')).toHaveText('This profile has no service for the storyboard. Choose one');
     await page.getByRole('link', { name: 'Choose one' }).click();
-    await expect(page.getByRole('heading', { name: 'AI services' }).first()).toBeVisible();
+    await expect(page).toHaveURL(/#\/profiles\/talking-head$/);
   });
 });
 

@@ -90,7 +90,7 @@ export const checkedAtFirst = (rows: NoteRow[]): Set<string> => new Set(rows.fil
 export function aiNote(notes: Pick<StyleNotes, 'ai'>): string {
   const ai = notes.ai;
   if (!ai) return '';
-  if (ai.state === 'off') return 'No AI service is on, so Rushes matched only the wishes it knows itself. Turn one on in Settings, under AI services.';
+  if (ai.state === 'off') return 'Rushes used its built-in rules. To get more suggestions, choose a service for this profile.';
   const said = ai.message ? `${ai.message.charAt(0).toUpperCase()}${ai.message.slice(1)}.` : '';
   return ai.state === 'failed' ? `${said} Try again, or use fewer and shorter wishes.` : said;
 }

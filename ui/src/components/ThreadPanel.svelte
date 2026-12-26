@@ -4,6 +4,7 @@
   // makes it ask once: do it or explain it. The panel around it (AgentPanel) adds its own rows to the log, in time
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
   import { tick, untrack, type Snippet } from 'svelte';
+  import { serviceInUse } from '../lib/aiServices';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
@@ -97,9 +98,13 @@
   }
   $effect(() => { void take; void enabled; untrack(() => void load()); });
   $effect(() => {
-    if (s && enabled && app.caps.ai_services) void app.client.aiServices(profile).then(data => {
-      noService = data.none.in_use || (data.provider === 'auto' && !data.local.in_use && !data.routing?.available.length);
+    noService = false;
+    if (!enabled || !app.caps.ai_services) return;
+    let current = true;
+    app.client.aiServices(profile).then(data => {
+      if (current) noService = !serviceInUse(data);
     }).catch(() => {});
+    return () => { current = false; };
   });
   // A change said while a run works: when the run has picked it up, the message and its answer are in the conversation.
   // A server that started again knows nothing of it: it is sent once more.
@@ -377,7 +382,7 @@
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
-    {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
+    {#if noService && !target}<small>Choose a service in <a href="#/profiles/{encodeURIComponent(profile)}">this profile</a> for questions.</small>{/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}

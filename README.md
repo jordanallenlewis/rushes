@@ -114,7 +114,7 @@ with the measurements and sources.
 [Every case is listed](SECURITY.md#what-can-use-the-network). Rushes itself sends no usage data.
 
 **Do I need an AI model or an API key?** No. If you want AI suggestions, use a local model, an API or a program you are
-already signed in to ([models](docs/models.md)).
+already signed in to ([models](docs/models.md)). You can [allow a service for just one profile](docs/how-to/first-run-profile.md#choose-a-service-for-one-profile).
 
 **Why not just ask Claude or ChatGPT to edit my video?** You can, and it will write you commands to run. Rushes is the
 rest of the job: it listens to and looks at the recording itself, shows a storyboard and a player, gives a reason for

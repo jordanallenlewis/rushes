@@ -27,7 +27,7 @@ it('keeps a saved Run it off without a service', async () => {
   stageDevices.chosen = { bread: { copilot: 'run-it' } };
   vi.spyOn(app.client, 'copilotAvailable').mockResolvedValue({ copilot: false });
   render(CopilotChoice, project);
-  expect(await screen.findByText(/allow a service or local model/i)).toBeVisible();
+  expect(await screen.findByText(/allow a service or local model in this profile/i)).toBeVisible();
   expect(screen.getByRole('combobox')).toBeDisabled();
   expect(screen.getByRole('combobox')).toHaveValue('off');
 });

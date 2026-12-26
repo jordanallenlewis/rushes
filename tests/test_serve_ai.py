@@ -342,3 +342,168 @@ esac""",
         ai.signin({"service": "cli:codex", "device": True})
     assert ai.signin({"service": "cli:codex"}) == {"ok": False}
     assert SECRET not in str(capfd.readouterr())
+
+
+def test_profile_choices_can_be_changed_and_removed_without_touching_settings(tmp_path):
+    from rushes import profiles, settings
+
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    write_profile(tmp_path, 'provider = "none"')
+    c = make_client(tmp_path)
+    for service, provider in (("cli:claude-code", "cli:claude-code"), ("local", "auto"), ("none", "none"), ("inherit", "auto")):
+        r = c.post("/api/ai/choose", headers=AUTH, json={"profile": "aitest", "service": service})
+        assert r.status_code == 200, r.text
+        cfg = profiles.load("aitest", [str(folder)]).section("llm")
+        assert cfg["provider"] == provider and not cfg["api_key_env"] and not cfg["model"]
+        assert cfg["detect"] is (service != "cli:claude-code")
+        assert c.get("/api/ai?profile=aitest", headers=AUTH).json()["data"]["own"] == (service != "inherit")
+    assert not settings.exists()
+
+
+def test_profile_choice_is_not_copied_or_lost_on_replace(tmp_path):
+    from rushes import profiles, settings
+    from rushes.profile_builder import save_profile
+
+    folder = tmp_path / "profiles"
+    path = save_profile({"name": "Harbour"}, directory=folder)
+    (folder / "other.toml").write_text('extends = "harbour"\n')
+    settings.write({"llm.provider": "none"})
+    c = make_client(tmp_path)
+    r = c.post("/api/ai/choose", headers=AUTH, json={"profile": "harbour", "service": "cli:claude-code"})
+    assert r.status_code == 200, r.text
+    assert profiles.load("other", [str(folder)]).get("llm.provider") == "none"
+    save_profile({"name": "Harbour", "pacing": "tight"}, directory=folder, overwrite=True)
+    assert profiles.load(str(path)).get("llm.provider") == "cli:claude-code"
+
+
+def test_only_a_saved_profile_can_be_changed(tmp_path):
+    from rushes import settings
+
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    write_profile(tmp_path, "")
+    path = folder / "aitest.toml"
+    before = path.read_bytes()
+    (folder / "alias.toml").symlink_to(path)
+    c = make_client(tmp_path)
+    for profile in ("", None, False, [], "../aitest", "missing", "alias", "talking-head", "base"):
+        r = c.post("/api/ai/choose", headers=AUTH, json={"profile": profile, "service": "none"})
+        assert 400 <= r.status_code < 500, r.text
+    for extra in ({"key": "k"}, {"service": "jobs", "jobs": {}}, {"service": "other"}, {"model": "a\nb"}):
+        body = {"profile": "aitest", "service": "local", **extra}
+        assert c.post("/api/ai/choose", headers=AUTH, json=body).status_code == 400
+    assert not settings.exists() and path.read_bytes() == before
+
+
+def test_storyboard_and_questions_use_only_the_saved_service(tmp_path, monkeypatch):
+    from rushes import profiles, settings
+    from rushes.pipeline import Ctx
+    from rushes.storyboard.propose import Story
+
+    calls = []
+
+    def answer(self, system, user, schema=None, **kwargs):
+        calls.append((self.cfg["job"], self.cfg["provider"], self.cfg["model"]))
+        return '{"answer":"The harbour opens the story."}'
+
+    monkeypatch.setattr(llm.Provider, "complete", answer)
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    settings.write({"llm.provider": "none"})
+    (tmp_path / "profiles").mkdir()
+    take = tmp_path / "take"
+    take.mkdir()
+    write_profile(tmp_path, "")
+    c = make_client(tmp_path)
+    for service in ("openai", "none"):
+        choice = {"profile": "aitest", "service": service}
+        if service == "openai":
+            choice["model"] = "example"
+        assert c.post("/api/ai/choose", headers=AUTH, json=choice).status_code == 200
+        p = profiles.load("aitest", [str(tmp_path / "profiles")])
+        ctx = Ctx(take, take / "_rushes" / p.name, p)
+        story = Story(ctx, {}, [], lambda *a: None)
+        result = story.ask("opening", "What comes first?", {"type": "object"})
+        r = c.post("/api/takes/take/thread", headers=AUTH, json={"profile": p.name, "mode": "ask", "text": "What opens it?"})
+        assert r.status_code == 200, r.text
+        reply = r.json()["data"]["reply"]["text"]
+        if service == "openai":
+            assert result and result["answer"] == reply == "The harbour opens the story."
+        else:
+            assert result is None and "profile" in reply
+        assert calls == [("storyboard", "openai", "example"), ("notes", "openai", "example")]
+
+
+def test_settings_are_separate_from_a_profile_named_like_the_default(tmp_path):
+    from rushes import settings
+
+    settings.write({"llm.provider": "none"})
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles/talking-head.toml").write_text('extends = "builtin:talking-head"\n[llm]\nprovider = "auto"\n')
+    c = make_client(tmp_path)
+    assert c.get("/api/ai?profile=talking-head", headers=AUTH).json()["data"]["own"]
+    defaults = c.get("/api/ai", headers=AUTH).json()["data"]
+    assert not defaults["own"] and defaults["provider"] == "none"
+
+
+def test_misplaced_profile_cannot_change_the_default(tmp_path):
+    from rushes import settings
+
+    c = make_client(tmp_path)
+    r = c.post("/api/ai/choose?profile=harbour", headers=AUTH, json={"service": "none"})
+    assert r.status_code == 400 and not settings.exists()
+
+
+def test_a_profile_choice_never_writes_through_a_linked_profiles_folder(tmp_path):
+    folder = tmp_path / "other"
+    folder.mkdir()
+    (tmp_path / "profiles").symlink_to(folder, target_is_directory=True)
+    write_profile(tmp_path, "")
+    path = folder / "aitest.toml"
+    before = path.read_bytes()
+    c = make_client(tmp_path)
+    r = c.post("/api/ai/choose", headers=AUTH, json={"profile": "aitest", "service": "none"})
+    assert r.status_code == 400 and path.read_bytes() == before
+
+
+def test_profile_choice_stays_in_one_profile(tmp_path, monkeypatch):
+    from rushes import profiles, settings
+
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    (tmp_path / "profiles").mkdir()
+    write_profile(tmp_path, "")
+    settings.write({"llm.provider": "none", "llm.routing": "local", "llm.frames": True, "llm.pins": ["notes=off"]})
+    before = settings.path().read_bytes()
+    path = tmp_path / "profiles" / "aitest.toml"
+    path.write_text(path.read_text() + "# Keep this comment\ntimeout = 42\n")
+    dirs = [str(path.parent)]
+    c = make_client(tmp_path)
+    body = {"profile": "aitest", "service": "openai", "model": "demo"}
+    r = c.post("/api/ai/choose", headers=AUTH, json=body)
+    assert r.status_code == 200, r.text
+    assert SECRET not in r.text + path.read_text()
+    assert "# Keep this comment" in path.read_text()
+    cfg = profiles.load("aitest", dirs).section("llm")
+    assert cfg["timeout"] == 42 and cfg["provider"] == "openai" and cfg["model"] == "demo"
+    assert cfg["api_key_env"] == "OPENAI_API_KEY" and not cfg["detect"] and not cfg["frames"]
+    for job in ("storyboard", "notes", "copilot"):
+        tiers, _ = llm.tiers({**cfg, "job": job})
+        assert [t.provider.cfg["provider"] for t in tiers] == ["openai"]
+    assert c.get("/api/ai?profile=aitest&job=copilot", headers=AUTH).json()["data"]["copilot"]
+    assert c.get("/api/ai?profile=aitest", headers=AUTH).json()["data"]["own"]
+    assert not c.get("/api/ai", headers=AUTH).json()["data"]["own"]
+    assert profiles.load("talking-head", dirs).get("llm.provider") == "none"
+    assert settings.path().read_bytes() == before
+
+
+def test_profile_choice_leaves_settings_in_a_profile_folder_alone(tmp_path, monkeypatch):
+    from rushes import settings
+
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    monkeypatch.setenv("RUSHES_SETTINGS", str(folder / "settings.toml"))
+    settings.write({"llm.provider": "none"})
+    before = settings.path().read_bytes()
+    c = make_client(tmp_path)
+    r = c.post("/api/ai/choose", headers=AUTH, json={"profile": "settings", "service": "local"})
+    assert r.status_code == 400 and settings.path().read_bytes() == before

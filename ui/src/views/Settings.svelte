@@ -129,7 +129,7 @@
         <Appearance />
 
       {:else if section === 'ai'}
-        <p class="lede">Rushes works without AI. A service you turn on gets only what its row says.</p>
+        <p class="lede">These settings apply to all profiles without their own choice. To change just one, open it in Profiles.</p>
         <AiChoice />
 
       {:else if section === 'models'}

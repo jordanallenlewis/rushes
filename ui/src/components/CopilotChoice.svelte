@@ -20,7 +20,7 @@
   const help = $derived(
     failed ? 'Couldn’t check services. The co-pilot stays off.'
     : available === null ? 'Checking services…'
-    : !available ? 'Allow a service or local model in Settings → AI services.'
+    : !available ? 'Allow a service or local model in this profile.'
     : level === 'off' ? 'The co-pilot can suggest changes or apply them on the next run.'
     : level === 'advise' ? 'Review suggestions before applying them.'
     : 'Applies changes automatically. Undo individual changes in Review.');

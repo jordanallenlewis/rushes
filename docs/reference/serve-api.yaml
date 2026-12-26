@@ -331,7 +331,7 @@ paths:
   /api/ai/choose:
     post:
       tags: [serve]
-      summary: "Use one AI service on this computer from now on: writes llm.* to settings.toml. An API provider needs its key's variable set and a model name; the key itself is never read here or written"
+      summary: "Save a service in one profile or set the default for this computer. An API provider needs a model name and a key set in the environment. Never send the key."
       requestBody:
         required: true
         content:
@@ -341,6 +341,7 @@ paths:
               required: [service]
               additionalProperties: false
               properties:
+                profile: {type: string, description: "A saved profile name. Use service inherit to remove its choice. Omit profile to change settings.toml. Job choices apply only to the default."}
                 service: {type: string, description: "none, local, cli:claude-code, cli:codex, or a provider id from GET /api/ai; jobs: a choice per job instead of one service"}
                 model: {type: string, maxLength: 200}
                 jobs: {type: object, description: "only with service jobs, and then without model: all four of mode (local, first, best), frames (boolean), services (list) and pins (job: service, off or auto)"}

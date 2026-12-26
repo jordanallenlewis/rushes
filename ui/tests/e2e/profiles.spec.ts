@@ -337,15 +337,24 @@ test('an older Rushes: answers only, no sample, and the keys to write by hand', 
   await expect(page.getByRole('heading', { name: 'No sample from here yet' })).toBeVisible();
 });
 
-test('a profile says which AI service it uses, and opens the settings for it', async ({ page }) => {
+test('a built-in gets a copy with its own service, and every other profile keeps the default', async ({ page }) => {
   await open(page, 'podcast-2cam');
-  await expect(style(page).getByTestId('profile-ai')).toContainText('Sends');
-  await style(page).getByRole('button', { name: 'AI services for this profile' }).click();
-  await expect(page).toHaveURL(/#\/settings\/ai$/);
-  await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
-  await page.getByRole('link', { name: 'Open the profile' }).click();
-  await expect(page).toHaveURL(/#\/profiles\/podcast-2cam$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Two-camera podcast');
+  await style(page).getByRole('button', { name: 'Services for this profile' }).click();
+  await dialog(page).getByLabel('Name').fill('Harbour');
+  await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page).toHaveURL(/#\/profiles\/harbour$/);
+  const local = page.getByRole('switch', { name: 'Use Local model server' });
+  await expect(local).toHaveAccessibleDescription('This profile only');
+  await local.click();
+  await expect(style(page).getByTestId('profile-ai')).toContainText('Sends nothing');
+  await page.reload();
+  await expect(style(page).getByTestId('profile-ai')).toContainText('Sends nothing');
+  await page.getByRole('tab', { name: 'Services' }).click();
+  await expect(local).toHaveAttribute('aria-checked', 'false');
+  await page.goto('#/settings/ai');
+  await expect(local).toHaveAttribute('aria-checked', 'true');
+  await open(page, 'podcast-2cam');
+  await expect(style(page).getByTestId('profile-ai')).toContainText('Local model server');
 });
 
 test('duplicate starts with typed values from the selected profile', async ({ page }) => {

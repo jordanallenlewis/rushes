@@ -124,6 +124,40 @@ it.each(['claude-code', 'codex'])('offers text and agent sessions for %s', (id) 
 describe('AI services controls', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+  it('puts the scope beside the switch for all profiles', async () => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({ own: false }));
+    render(AiChoice);
+    const local = await screen.findByRole('switch', { name: 'Use Local model server' });
+    expect(local.parentElement).toHaveTextContent(/all profiles/i);
+    expect(local).toHaveAccessibleDescription(/all profiles/i);
+  });
+
+  it('keeps changes to a saved profile out of the computer settings', async () => {
+    const data = services({ profile: 'harbour', own: true, providers: [provider({})] });
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(data);
+    const choose = vi.spyOn(app.client, 'aiChoose').mockResolvedValue({ service: 'demo' });
+    render(AiChoice, { profile: 'harbour' });
+    const button = await screen.findByRole('switch', { name: 'Use Demo API' });
+    expect(button).toHaveAccessibleDescription(/this profile only/i);
+    await fireEvent.click(button);
+    await fireEvent.input(screen.getByLabelText('Model name'), { target: { value: 'one' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Use Demo API' }));
+    expect(choose).toHaveBeenCalledWith('demo', 'one', undefined, 'harbour');
+    expect(screen.queryByText('Save job choices')).toBeNull();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Use inherited settings' }));
+    expect(choose).toHaveBeenLastCalledWith('inherit', undefined, undefined, 'harbour');
+  });
+
+  it('can keep a private profile off even when the default is already off', async () => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
+      profile: 'private', own: false, provider: 'none', none: { sends: 'nothing', in_use: true },
+    }));
+    const save = vi.spyOn(app.client, 'aiChoose').mockResolvedValue({ service: 'none' });
+    render(AiChoice, { profile: 'private' });
+    await fireEvent.click(await screen.findByRole('button', { name: /keep services off/i }));
+    expect(save).toHaveBeenCalledWith('none', undefined, undefined, 'private');
+  });
+
   it('keeps a cold local test pending while the server wakes up', async () => {
     vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
       local: { ...services().local, url: 'http://127.0.0.1:8080', in_use: true },
@@ -162,6 +196,7 @@ it('shows job disclosures and saves the separate frame choice and pin', async ()
   expect(screen.getByText('Uses text and frames')).toBeVisible();
   const job = screen.getByLabelText('Draft review');
   expect(job).toHaveValue('off');
+  expect(screen.getByRole('switch', { name: 'Allow frames' })).toHaveAccessibleDescription(/all profiles/i);
   await fireEvent.click(screen.getByRole('switch', { name: 'Allow frames' }));
   await fireEvent.change(job,{target:{value:'local'}});
   await fireEvent.click(screen.getByText('Save job choices'));

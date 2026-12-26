@@ -23,6 +23,19 @@ built-in rules. The estimate for ten minutes of similar footage covers ingest th
 effects and finishing can add time. Rushes times a separate short 1080p encode to estimate export time.
 The sample stays on this computer. The check also asks paired devices whether they are available.
 
+## Choose a service for one profile
+
+In **Profiles**, open the profile and choose **Services for this profile** in the inspector. For a built-in
+profile, give the copy a name and save it first. You can also open **Services** on a saved profile.
+
+Choose a service or turn services off. The change is saved right away. Choosing one service replaces the
+job choices for that profile and turns off sharing pictures. The storyboard and answers to your questions
+use the service you chose. Every project using that profile gets the same choice, so use a separate profile
+for private recordings.
+
+**Use inherited settings** removes the choice from the file. The profile then follows its base and the
+defaults in **Settings**. Those defaults apply to all profiles without their own choice.
+
 ## Install first-choice tools
 
 On the studio’s Hardware screen, review the download sizes and licences and choose **Install first-choice tools**.

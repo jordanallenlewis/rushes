@@ -41,6 +41,18 @@ DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
 HUB = "hub:"
 SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
+# Only the named profile may use a service selected for it in the studio.
+PROFILE_ONLY = "Studio, this profile only"
+SERVICE_KEYS = (
+    "llm.provider",
+    "llm.model",
+    "llm.api_key_env",
+    "llm.detect",
+    "llm.routing",
+    "llm.services",
+    "llm.pins",
+    "llm.frames",
+)
 NAME_BYTES = 200  # a file name has at most 255 bytes, and the trash adds the time to a run folder's
 NAME_FIX = "the names are in `rushes profile list` (GET /api/profiles in the web API)"
 
@@ -578,6 +590,9 @@ def load(
             data, kept = _share().parted(data)
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
+        if f != path and "llm" in data and "provenance" in data:
+            inherited = {k: v for k, v in data["llm"].items() if data["provenance"].get(f"llm.{k}") != PROFILE_ONLY}
+            data = {**data, "llm": inherited}
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):

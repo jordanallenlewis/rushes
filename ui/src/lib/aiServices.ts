@@ -162,7 +162,9 @@ export interface ServiceGroups {
   missing: ServiceRow[];
 }
 
-export function serviceGroups(d: AiServices): ServiceGroups {
+export function serviceGroups(d: AiServices, editingProfile = false): ServiceGroups {
+  // In the profile editor even a saved choice can be changed.
+  if (editingProfile) d = { ...d, own: false };
   const all = d.agents.map((a) => agentRow(d, a));
   const none = noneRow(d, all.some((r) => r.tone === 'on'));
   const models = [none, localRow(d), ...d.providers.map((p) => providerRow(d, p))];

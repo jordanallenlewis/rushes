@@ -2253,7 +2253,8 @@ def build_app(cfg: Config) -> Starlette:
         from ..profiles import BUILTIN, load  # noqa: PLC0415
 
         prof = profile_of(value)
-        p = load(prof, extra=profile_flags()[1::2])
+        # The settings page has no profile. A personal copy of the default may have its own service.
+        p = load(prof if value else "builtin:base", extra=profile_dirs())
         shared = (str((BUILTIN / "base.toml").resolve()), str(settings.path()))
         keys = ("llm.provider", "llm.routing", "llm.frames", "llm.pins", "llm.services")
         return prof, p.section("llm"), any(p.source.get(key) not in shared for key in keys)
@@ -2272,19 +2273,26 @@ def build_app(cfg: Config) -> Starlette:
         from . import ai  # noqa: PLC0415
 
         body = await _small_body(request)
+        if "profile" in request.query_params:
+            raise RushesError("usage", "The profile name belongs with the service.", fix="Send both in the request body.")
         if body.get("service") == "jobs" and set(body) == {"service", "jobs"}:
             await anyio.to_thread.run_sync(ai.choose_jobs, body["jobs"])
             return _ok("serve ai choose", {"service": "jobs"})
-        unknown = sorted(set(body) - {"service", "model"})
+        profile = checked_name(body["profile"]) if "profile" in body else None
+        unknown = sorted(set(body) - {"service", "model", "profile"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and, for a provider, "model"')
         service, model = body.get("service"), body.get("model")
-        known = ("none", *ai.TEST_SERVICES)
+        known = ("none", *ai.TEST_SERVICES) + (("inherit",) if profile else ())
         if service not in known:
             raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(known)}')
         if model is not None and (not isinstance(model, str) or len(model) > 200 or not model.isprintable()):
             raise RushesError("usage", "model is not a model name", fix="one line of text, at most 200 characters")
-        await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
+        model = (model or "").strip() or None
+        if profile:
+            await anyio.to_thread.run_sync(ai.choose_profile, profile, profile_dirs(), service, model)
+            return _ok("serve ai choose", {"service": service, "profile": profile})
+        await anyio.to_thread.run_sync(ai.choose, service, model)
         return _ok("serve ai choose", {"service": service})
 
     signing_in = threading.Lock()
