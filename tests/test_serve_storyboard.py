@@ -408,3 +408,40 @@ def test_the_music_of_an_option_can_be_heard(client, take):
 
 def test_the_page_is_told_what_was_answered_before(client):
     assert show(client)["strategy"]["offer"] is None
+
+
+# ------------------------------------------------------------------- where the video cannot start or end (#993)
+def _edges(take, tag, start):
+    """What the read of one style leaves: the word at ``start`` is no start."""
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    words = json.loads((look / "words-1.json").read_text(encoding="utf-8"))["words"]
+    k = next(k for k, w in enumerate(words) if w["t0"] == start)
+    path = look / f"edges-{read.words_key(words)}-{tag}.json"
+    path.write_text(json.dumps({"starts": {str(k): "runs_on"}, "ends": {}}), encoding="utf-8")
+    return path
+
+
+def _made(take, tag):
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["made"]["edges"] = tag
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_notes_on_the_edges_are_there_after_make_again_without_a_restart(take, client):
+    """The same storyboard as before, now with the edges measured: the open page gets them with its next look."""
+    before = show(client)
+    assert "no_start" not in before["words"][A]
+    _edges(take, "aaaaaaaa", 2.0)
+    _made(take, "aaaaaaaa")
+    after = show(client, stamp=before["stamp"])
+    assert after["rev"] == before["rev"] and after["words"][A]["no_start"] == [[2.0, "runs_on"]]
+    assert show(client, stamp=after["stamp"])["same"] is True
+
+
+def test_the_page_shows_the_notes_of_its_own_style(take, client):
+    """Another style asks for more room: its notes, measured later, are not this storyboard's."""
+    _made(take, "aaaaaaaa")
+    _edges(take, "aaaaaaaa", 2.0)
+    os.utime(_edges(take, "bbbbbbbb", 2.4), (time.time() + 60,) * 2)
+    assert show(client)["words"][A]["no_start"] == [[2.0, "runs_on"]]

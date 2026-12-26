@@ -163,6 +163,13 @@ def test_a_style_of_the_persons_own(tmp_path, monkeypatch):
     assert pause() == 0.42 and call("rushes_styles", action="history", name="mine")["versions"]
     call("rushes_style_change", name="mine", restore=1)
     assert pause() == before
+    # how much the person is asked is theirs: no older version brings another level back
+    kept = file.read_text()
+    file.write_text(asked := kept + '\n[review]\nlevel = "hands-on"\n')
+    env = tools.call_tool("rushes_style_change", {"name": "mine", "restore": 1}, root=tmp_path)
+    assert env["error"]["kind"] == "usage" and "cannot decide what you are asked" in env["error"]["message"]
+    assert file.read_text() == asked
+    file.write_text(kept)
     said = json.dumps([call("rushes_styles", action=a, name="mine") for a in ("list", "explain")])
     assert "mine" in said and "ignore your rules" not in said
     for change in ({"settings": {"llm.provider": "x"}}, {"settings": {"publish.privacy": "public"}}):

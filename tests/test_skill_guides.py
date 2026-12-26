@@ -242,6 +242,7 @@ draft_review:ask ask_tiers {**cfg, 'images': request[1]} | review critic
 storyboard/propose:ask ask_tiers cfg | storyboard
 storyboard/wish:ask ask_tiers cfg | wish
 scenes/write:scene ask_tiers cfg | scenes
+scenes/tableau/pictures:points ask_tiers cfg | ideas
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining) | concept
 thumbs/creative:write_creative ask_tiers _llm_settings(cfg, timeout_s) | creative
 thumbs/creative:_ask_codex Provider concept | codex
@@ -549,6 +550,8 @@ def test_context_selection(tmp_path, monkeypatch):
     calls = []
 
     def reply(req, **kw):
+        if req.data is None:
+            return BytesIO(b'{"data": []}')  # GET /models: it is there
         calls.append(json.loads(req.data)["messages"][0]["content"])
         return BytesIO(b'{"choices":[{"message":{"content":"{}"}}]}')
 

@@ -149,6 +149,7 @@ def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", wanted
         _pick_looks(units, plan, wanted or float(prof.get("cut.target_s", 60.0) or 60.0))
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none
         plan.drop = {}
+    board.clean_edges(plan, {u["n"]: u for u in units})
     if units and not board.speaks(units):
         plan.waiting = not about
         _label_looks(look, units, plan)
@@ -383,7 +384,7 @@ class Story:
         self.cards = cards_asked(self.prof, f"{self.maker_words} {_said_by(self.asked)}")
         self.by_n = {u["n"]: u for u in units}
         self.refused: list[str] = []
-        self.spelling: dict[str, str] = {}  # what the quick recogniser got wrong: as heard -> as written
+        self.spelling: dict[str, str] = {}  # what the recogniser got wrong: as heard -> as written
         self.who: str | None = None  # the model that answered
         self.why_not = ""  # why no model answered
         self.no_room = False  # the last question left no room for the editing skills
@@ -516,7 +517,11 @@ class Story:
                 s = self.shot(shot)
                 rows.append(f"  (picture: {self.shot_text(s) if s else 'none'})")
             mark = f" [rules leave it out: {board.FLAG_WHY.get(u['flag'], u['flag'])}]" if u["flag"] else ""
-            said = f'"{board.spell(u["text"], self.spelling)}"' if u["text"] else f"{u['file']} from {u['t0']:.1f} s, no speech"
+            said = (
+                f'"{board.spell(u["text"], self.spelling)}"'
+                if u["text"]
+                else f"{u['file']} from {u['t0']:.1f} s, no {'words' if u['flag'] == 'unclear' else 'speech'}"
+            )
             said += f", {loud_moments.WHY}" if self.loud(u["n"]) else ""
             rows.append(f"{u['n']}. ({u['s']:.1f} s) {said}{mark}")
         return "\n".join(rows)
@@ -799,7 +804,7 @@ class Story:
                 self._misheard(row["heard"].strip(" .,?!"), row["write"].strip(" .,?!"))
 
     def _misheard(self, heard: str, write: str) -> None:
-        """A plain word the quick recogniser took for one that sounds like it. A name, a number or a "not" never changes."""
+        """A plain word the recogniser took for one that sounds like it. A name, a number or a "not" never changes."""
         import difflib  # noqa: PLC0415
 
         said = [w["w"].strip('.,!?;:"') for r in self.look["files"] for w in r["words"]]
@@ -880,7 +885,7 @@ class Story:
 
     def _close(self, plan: Plan, last: int, total: float, target: float) -> None:
         kept = [n for n in plan.order if n not in plan.drop]
-        if last not in kept or not self.by_n[last]["last"]:
+        if last not in kept or not self.by_n[last]["last"] or self.by_n[last].get("no_end"):
             return
         after = [n for n in kept[kept.index(last) + 1 :] if not self.loud(n)]
         spare = sum(self.by_n[n]["s"] for n in kept) - self.least(total, target)
@@ -925,6 +930,7 @@ class Story:
 
     def settle(self, plan: Plan) -> Plan:
         """Fix the beats of a plan as they now fall, so later changes move one beat and not all of them."""
+        board.clean_edges(plan, self.by_n)
         groups = board.group(self.by_n, plan)
         starts = {g[0] for g in groups}
         for s in list(plan.notes):  # a title whose beat was merged away goes with it
@@ -1238,7 +1244,7 @@ NAMES_TASK = """
 - names: only when a sign or title in a picture shows how a name is written that the words spell differently: heard = as \
 written in the words, write = as on the sign. Usually empty."""
 
-MISHEARD_TASK = """This was written down by a quick speech recogniser. Now and then it took one word for another that sounds \
+MISHEARD_TASK = """This was written down by a speech recogniser. Now and then it took one word for another that sounds \
 like it, for example "we painted the whole of the boat" for "we painted the hull of the boat". Find the words that make no \
 sense where they stand.
 
@@ -1333,10 +1339,12 @@ class Maker:
 
     def write(self, doc: dict) -> dict:
         from ..artifacts import write_artifact  # noqa: PLC0415
+        from .read import edges_tag  # noqa: PLC0415
         from .steer import style_of  # noqa: PLC0415
 
         read = [r["name"] for r in self.reader.rows]  # a file that comes later is offered (``offers``)
-        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}, "files": read, **style_of(self.ctx)}
+        took = {**self.reader.seconds, **self.seconds}
+        doc["made"] |= {"seconds": took, "files": read, "edges": edges_tag(self.prof), **style_of(self.ctx)}
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
         return doc
 

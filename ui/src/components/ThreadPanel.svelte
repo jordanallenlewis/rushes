@@ -18,11 +18,13 @@
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
 
-  let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), told = $bindable([]), matchTake, timed, onsent }: {
+  let { take, profile, s, active = false, readOnly = false, onrun, items = [], join, item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), told = $bindable([]), matchTake, timed, onsent }: {
     take: string; profile: string; s?: Session; active?: boolean; readOnly?: boolean;
     onrun?: () => void | Promise<void>;
     /** the panel's own rows, placed among the messages by time */
     items?: T[]; item?: Snippet<[T]>;
+    /** one row for two of them that follow each other, or null */
+    join?: (last: T, row: T) => T | null;
     /** what always stays at the bottom of the log; `filled` says that it shows something */
     tail?: Snippet; filled?: boolean;
     examples?: string[];
@@ -55,7 +57,7 @@
   let following = true;
   let fresh = $state(false);
   let noService = $state(false);
-  const rows = $derived(merge(items, messages));
+  const rows = $derived(merge(items, messages, join));
   const seconds = $derived(s ? estimate(s.run, s.lastSecs) : 0);
   const point = $derived(s?.point);
   const board = $derived(s?.board);
