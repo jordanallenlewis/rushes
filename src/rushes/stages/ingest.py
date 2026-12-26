@@ -11,7 +11,6 @@ Invariants:
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import os
 import re
 import subprocess
@@ -481,7 +480,7 @@ def in_time(ctx: Ctx, path: Path) -> Path:
     """``path``, or its copy in ``work/clips`` when a file does not say when its pictures are shown, or was cut off (`display_times`)."""
     if not display_times.needs_copy(path, probe(path)):
         return path
-    own = hashlib.sha256(str(path).encode()).hexdigest()[:6]  # two folders may each hold a take.avi
+    own = display_times.folder_of(path)  # two folders may each hold a take.avi
     copy = display_times.repaired(path, ctx.w(CLIPS_DIR) / own / path.name)  # its own name: the person knows it by that
     (copy.parent / display_times.SOURCE).write_text(str(path), encoding="utf-8")
     return copy
@@ -514,7 +513,7 @@ def _format_of(pr: dict) -> dict:
         )
     }
     out["rotation"] = (v.get("tags") or {}).get("rotate") or [d.get("rotation") for d in v.get("side_data_list") or []]
-    out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels")) for a in audio_streams(pr)]
+    out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels"), a.get("time_base")) for a in audio_streams(pr)]
     return out
 
 

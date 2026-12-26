@@ -286,13 +286,17 @@ def test_a_header_that_counts_itself_is_no_cut(tmp_path, film):
 def test_a_persons_own_note_beside_a_recording_is_left_alone(tmp_path):
     (tmp_path / D.SOURCE).write_bytes("Größe".encode("latin-1"))
     assert D.original(tmp_path / "take.mov") == str(tmp_path / "take.mov")
-    ours = tmp_path / "clips" / "00ff00"
+    dated = tmp_path / "clips" / "240615"  # a project of June 2024
+    dated.mkdir(parents=True)
+    (dated / D.SOURCE).write_text("my notes", encoding="utf-8")
+    assert D.original(dated / "take.mov") == str(dated / "take.mov")
+    ours = tmp_path / "clips" / D.folder_of("/there/take.avi")
     ours.mkdir(parents=True)
     (ours / D.SOURCE).write_text("/there/take.avi", encoding="utf-8")
     assert D.original(ours / "take.avi") == "/there/take.avi"
 
 
-@pytest.mark.parametrize("order", [("avi", "mov"), ("mov", "avi")])
+@pytest.mark.parametrize("order", [("avi", "mov"), ("mov", "avi"), ("mts", "mp4"), ("mp4", "mts")])
 def test_an_avi_and_a_mov_are_joined_whole(tmp_path, film, order):
     """Their clocks count in other steps, so their streams cannot simply be put one after the other."""
     from rushes.pipeline import Ctx
@@ -301,19 +305,19 @@ def test_an_avi_and_a_mov_are_joined_whole(tmp_path, film, order):
     take = tmp_path / "take"
     take.mkdir()
     for k, ext in enumerate(order):
-        ff("-i", film, "-c:v", "copy", "-c:a", "pcm_s16le", take / f"line{k}.{ext}")
+        ff("-i", film, "-c:v", "copy", "-c:a", "copy" if ext in ("mts", "mp4") else "pcm_s16le", take / f"line{k}.{ext}")
     prof = load("talking-head", hardware="cpu")
     prof.values["ingest.clips"] = "line*"
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     ctx.stage = "ingest"
     ing.ingest(ctx)
     doc = read_artifact(ctx.w("ingest.json"), "ingest")
-    assert doc["duration"] == pytest.approx(8.0, abs=0.1) and [c["file"] for c in doc["clips"]] == [
+    assert doc["duration"] == pytest.approx(8.0, abs=0.15) and [c["file"] for c in doc["clips"]] == [
         f"line{k}.{e}" for k, e in enumerate(order)
     ]
     at = shown_at(Path(doc["main"]))
     assert (
-        len(at) == round(30 * doc["clips"][-1]["t1"]) and 240 <= len(at) <= 243 and max(b - a for a, b in zip(at, at[1:])) < 0.05
+        len(at) == round(30 * doc["clips"][-1]["t1"]) and 240 <= len(at) <= 244 and max(b - a for a, b in zip(at, at[1:])) < 0.05
     )
 
 

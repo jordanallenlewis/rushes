@@ -290,6 +290,18 @@ def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
     assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"
 
 
+def test_sentences_about_something_else_are_not_taken_for_them():
+    from rushes.llm import Provider
+    from rushes.profiles import load
+    from rushes.style_notes import propose
+
+    others = ["keep the entire recording", "don't crop the intro music", "show the full picture of the graph for 5 seconds",
+              "no captions when the camera is full screen", "never cover my face with a full-screen card"]  # fmt: skip
+    for text in others:
+        rows = propose(load("screen-tutorial"), text, Provider({"provider": "none"}))["rows"]
+        assert not {"picture.fit", "layout.enabled"} & {r["key"] for r in rows}, text
+
+
 @pytest.mark.parametrize(
     ("text", "key", "value"),
     [

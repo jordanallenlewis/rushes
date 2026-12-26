@@ -17,8 +17,8 @@ Invariants:
 
 from __future__ import annotations
 
+import hashlib
 import os
-import re
 import subprocess
 from collections.abc import Iterator
 from fractions import Fraction
@@ -114,16 +114,20 @@ def lateness(path: str | Path) -> float:
     return held / float(rate) if rate else 0.0
 
 
+def folder_of(path: str | Path) -> str:
+    """The name of the folder a copy of ``path`` lies in."""
+    return hashlib.sha256(str(path).encode()).hexdigest()[:6]
+
+
 def original(path: str | Path) -> str:
-    """The person's own file: ``path``, or for a copy in ``work/clips/<6 hex>/`` the recording it was made of. Anywhere else
-    a file of that name is the person's own."""
+    """The person's own file: ``path``, or for a copy of `repaired` the recording it was made of. A note of the same name
+    that the person wrote themselves does not fit the name of its folder."""
     home = Path(path).parent
-    if home.parent.name != "clips" or not re.fullmatch(r"[0-9a-f]{6}", home.name):
-        return str(path)
     try:
-        return (home / SOURCE).read_text(encoding="utf-8")
+        said = (home / SOURCE).read_text(encoding="utf-8")
     except (OSError, ValueError):
         return str(path)
+    return said if folder_of(said) == home.name else str(path)
 
 
 def _elements(f: BinaryIO, at: int, end: int) -> Iterator[tuple[int, int, int]]:
