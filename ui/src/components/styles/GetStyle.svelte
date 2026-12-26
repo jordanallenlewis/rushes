@@ -1,11 +1,14 @@
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
   import { focusTrap } from '../../lib/focusTrap';
-  import { styleName, trouble } from '../../lib/styleWords';
+  import { codeOf, styleName, trouble } from '../../lib/styleWords';
   import type { SharedStyle } from '../../lib/types';
   import Icon from '../Icon.svelte';
   /** `project`: the one that is waiting for a style or open now, by the name people see. */
-  let { style, taken, project = '', onclose, ongot }: { style: SharedStyle; taken: string[]; project?: string; onclose: () => void; ongot: (name: string, use: boolean) => void } = $props();
+  let { style, taken, project = '', onclose, onmoved, ongot }: { style: SharedStyle; taken: string[]; project?: string; onclose: () => void; /** There is another version since: nothing was added. */ onmoved: () => void; ongot: (name: string, use: boolean) => void } = $props();
+  // the version somebody read about when they opened this, also when the page behind it has moved on
+  // svelte-ignore state_referenced_locally
+  const version = style.version;
   // svelte-ignore state_referenced_locally
   const free = (() => { let n = style.name; for (let i = 2; taken.includes(n); i++) n = `${style.name}-${i}`; return n; })();
   let name = $state(free); let busy = $state(false); let said = $state(''); let only = false;
@@ -15,7 +18,7 @@
     e.preventDefault(); if (problem || busy) return;
     const use = !!project && !only;
     busy = true; said = '';
-    try { ongot((await app.client.styleGet(style.id, slug)).profile, use); } catch (err) { const t = trouble(err); said = `${t.title}. ${t.text}`; } finally { busy = false; only = false; }
+    try { ongot((await app.client.styleGet(style.id, slug, version)).profile, use); } catch (err) { if (codeOf(err) === 'changed') { onmoved(); return; } const t = trouble(err); said = `${t.title}. ${t.text}`; } finally { busy = false; only = false; }
   }
 </script>
 
@@ -23,7 +26,7 @@
 <div class="get dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="gs-title" use:focusTrap={onclose}>
   <form onsubmit={save} novalidate>
     <h2 id="gs-title">Use {styleName(style.name)}</h2>
-    <p class="about">It becomes one of your styles, to choose for any project and to change as you like. It never changes by itself.</p>
+    <p class="about">It becomes one of your styles, to choose for any project and to change as you like. You get version {version}, and it never changes by itself.</p>
     {#if project}<p class="about">Your project: <b>{project}</b></p>{/if}
     <label><span>Its name among your styles</span><input class="input" data-first bind:value={name} type="text" autocomplete="off" spellcheck="false" maxlength="63" aria-describedby="gs-said" aria-invalid={!!problem} oninput={() => (said = '')} /></label>
     <p id="gs-said" class="said" class:bad={!!problem || !!said} role="status">{#if problem || said}<Icon name="warn" size={14} />{problem || said}{:else if slug !== name.trim()}Saved as {slug}{/if}</p>

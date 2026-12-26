@@ -13,7 +13,7 @@
 </script>
 
 <li class="tile" data-style={style.id} onpointerenter={(e) => { if (e.pointerType === 'mouse') pointed = true; }} onpointerleave={() => (pointed = false)}>
-  <StyleMedia {style} wanted={pointed || focused} />
+  {#key style.version}<StyleMedia {style} wanted={pointed || focused} />{/key}
   <a href={styleHref(style.id)} aria-describedby="{uid}-d" onfocus={(e) => (focused = e.currentTarget.matches(':focus-visible'))} onblur={() => (focused = false)}>{styleName(style.name)}</a>
   <p id="{uid}-d">{sayFacts(style.facts) || style.description || 'No description'}</p>
   <SaveStyle {style} small />

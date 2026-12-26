@@ -58,14 +58,14 @@ const SAY: Record<string, [string, (v: unknown) => string | null]> = {
 };
 /** The words for a value, null when there are none for it. */
 export const sayKnown = (key: string, v: unknown): string | null => SAY[key]?.[1](v) ?? null;
-export function sayValue(key: string, v: unknown): string {
+export function sayValue(key: string, v: unknown, most = 60): string {
   const said = SAY[key]?.[1](v);
   if (said) return said;
   if (v === true) return 'on';
   if (v === false) return 'off';
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'nothing';
   const text = typeof v === 'object' ? JSON.stringify(v) : String(v).replaceAll('_', ' ');
-  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+  return text.length > most ? `${text.slice(0, most - 3)}…` : text;
 }
 export const sayLabel = (key: string, label: string) => SAY[key]?.[0] ?? label;
 
@@ -128,6 +128,19 @@ export function styleOfLink(text: string, address: string): string {
   return `${m[2]}/${m[3]}`.toLowerCase();
 }
 
+const HANDLE = new RegExp(`^(?=.{3,30}$)${SLUG}$`), NAME = new RegExp(`^(?=.{1,60}$)${SLUG}$`);
+const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
+/** What is wrong with the address of a style (`handle/name`) or a person (`@handle`), null when nothing is. `maybe`: the style it most likely means. */
+export function brokenLink(at: string): { text: string; maybe?: string } | null {
+  if (at.startsWith('@') && !at.includes('/')) return HANDLE.test(at.slice(1)) ? null : { text: `“${short(at.slice(1))}” cannot be the name of somebody who shares styles. Such a name has 3 to 30 small letters, digits and dashes.` };
+  const [who, name, ...rest] = at.split('/');
+  if (name === undefined) return { text: `It ends after “${short(who)}”. The link of a style has two parts, who made it and what it is called, like paper-boat/quick-cuts. It may have been cut off when it was copied.` };
+  if (!rest.length && HANDLE.test(who) && NAME.test(name)) return null;
+  const low = `${who}/${name}`.trim().toLowerCase().replace(/[.,;:!?)\]}'"”’>]+$/, ''); const [w, n] = low.split('/');
+  const maybe = HANDLE.test(w) && NAME.test(n ?? '') ? low : undefined;
+  return { text: rest.length ? `“${short(at)}” has too many parts. The link of a style has two, who made it and what it is called.` : `“${short(at)}” cannot be the name of a style. It has small letters, digits and dashes, like paper-boat/quick-cuts.`, maybe };
+}
+
 /** "quick-cuts" as people write it. */
 export const styleName = (name: string) => { const s = name.replaceAll('-', ' '); return s[0].toUpperCase() + s.slice(1); };
 export function when(iso: string | null | undefined): string {
@@ -165,6 +178,7 @@ export function trouble(e: unknown): Trouble {
     case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
     case 'busy': return { kind: 'busy', title: 'Too many people are signing in or writing right now', text: again };
     case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
+    case 'changed': return { kind: 'other', title: 'It changed while you were looking', text: 'It is no longer what you were shown, so nothing was done. Look at it again.' };
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }
 }

@@ -20,7 +20,7 @@ const BASES = { 'short-vertical': { 'cut.max_pause': 0.45, 'render.width': 1080,
 
 export function hub({ route, send, env, fail, body, sendFile, argv, profiles, builtIn, takeExists, startTry }) {
   const at = argv.indexOf('--hub');
-  const s = { state: at >= 0 ? argv[at + 1] : 'open', handle: '', signin: null, own: [], said: new Map(), rated: new Map(), blocked: new Set(), gone: new Set(), slow: 0, news: new Map(), saved: [], about: {}, used: {}, tried: new Set(), look: null, takes: { writing: true, rating_kind: true, videos: true } };
+  const s = { state: at >= 0 ? argv[at + 1] : 'open', handle: '', signin: null, own: [], said: new Map(), rated: new Map(), blocked: new Set(), gone: new Set(), slow: 0, news: new Map(), saved: [], about: {}, used: {}, tried: new Map(), look: null, featured: [], newer: new Map(), takes: { writing: true, rating_kind: true, videos: true } };
   const speed = Number(argv[argv.indexOf('--speed') + 1]) || 1;
   const mine = new Map(); // profile -> {style, version, before}
   const fresh = () => {
@@ -41,14 +41,14 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const base = s.state === 'one' ? STYLES.slice(0, 1) : s.state === 'many'
       ? Array.from({ length: 500 }, (_, i) => { const x = STYLES[i % STYLES.length]; const n = Math.floor(i / STYLES.length); return n ? { ...x, id: `${x.id.slice(0, 80)}-${n}`, name: `${x.name.slice(0, 55)}-${n}`, from: x.id, age: x.age + n } : x; })
       : STYLES;
-    return [...s.own, ...base].filter((x) => !s.gone.has(x.id) && !s.blocked.has(x.id)).map((x) => ({ ...x, ...s.about[x.id] }));
+    return [...s.own, ...base].filter((x) => !s.gone.has(x.id) && !s.blocked.has(x.id)).map((x) => ({ ...x, ...s.about[x.id], facts: { ...x.facts, ...s.newer.get(x.id) } }));
   };
   const file = (x, ending) => { const f = path.join(CLIPS, `${(x.from ?? x.id).replace('/', '--')}.${ending}`); return x.clip && fs.existsSync(f) ? f : null; };
   const down = () => s.state === 'down' || s.state === 'resting';
   const because = () => (s.state === 'resting' ? 'the hub has answered enough for today' : s.state === 'down' ? 'the hub cannot be reached right now' : '');
   const card = (x) => ({
     id: x.id, handle: x.handle, name: x.name, version: version(x), description: x.description, extends: x.extends, kind: x.kind, pace: paceOf(x.facts), rating: x.rating,
-    comments: count(x), published_at: published(x), updated_at: published(x), facts: x.facts, poster: !down() && !!file(x, 'jpg'), clip: !down() && !!file(x, 'mp4'), good_for: x.good_for, not_for: x.not_for, licence: 'CC0-1.0', same_as: null,
+    comments: count(x), published_at: published(x), updated_at: published(x), facts: x.facts, poster: !down() && !!file(x, 'jpg'), clip: !down() && !!file(x, 'mp4'), drawn: { ...x.facts, ...x.drawn }, good_for: x.good_for, not_for: x.not_for, licence: 'CC0-1.0', same_as: null,
   });
   const version = (x) => s.news.get(x.id) ?? x.version;
   const count = (x) => (s.said.get(x.id) ?? []).reduce((n, c) => n + (c.text ? 1 : 0) + c.replies.length, 0);
@@ -61,6 +61,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     if (s.state === 'closed') return !say(res, 503, command, 'closed', 'shared styles are not open yet') || true;
     if (s.state === 'nothing' || (down() && !copy)) return !say(res, 503, command, 'unreachable', 'the hub cannot be reached right now') || true;
     return false;
+  };
+  /** The version somebody was shown: `changed` when there is another one now, as src/rushes/serve/shared.py says it. */
+  const moved = (res, command, x, seen) => {
+    if (!Number.isInteger(seen)) return !say(res, 400, command, 'usage', 'say which version was shown') || true;
+    return seen !== version(x) && (!say(res, 409, command, 'changed', `${x.id} has version ${version(x)} now, not ${seen}: nothing was done`, { latest: version(x) }) || true);
   };
   const outside = (res, command) => { if (s.handle) return false; say(res, 409, command, 'signed_out', 'you are not signed in to the hub'); return true; };
   const find = (res, command, p) => {
@@ -87,14 +92,14 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const lookNow = () => {
     const l = s.look; if (!l) return null;
     const part = Math.min(1, (Date.now() - l.at) / (12000 / speed)); const over = part >= 1;
-    if (over && !l.fail) s.tried.add(l.of);
+    if (over && !l.fail) s.tried.set(l.of, Number(l.style.split('@')[1]));
     return { id: l.id, style: l.style, take: l.take, state: !over ? 'running' : l.fail ? 'failed' : 'done', step: STEPS[Math.min(4, Math.floor(part * 5))], part: over ? 1 : Math.round(part * 100) / 100, seconds: 30, started: l.at / 1000, error: over && l.fail ? { message: 'no words were found in the start of the recording', fix: '' } : null };
   };
   const screenOf = (f) => (f['render.width'] === f['render.height'] ? 'square' : f['render.height'] > f['render.width'] ? 'upright' : 'wide');
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
-    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.ending = false; s.server = false; s.away = false; s.paused = false; s.revoked = false; s.state = 'open'; s.saved = []; s.about = {}; s.used = {}; s.tried.clear(); s.look = null; s.fail = false; s.takes = { writing: true, rating_kind: true, videos: true }; fresh(); }
+    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.ending = false; s.server = false; s.away = false; s.paused = false; s.revoked = false; s.state = 'open'; s.saved = []; s.featured = []; s.newer.clear(); s.about = {}; s.used = {}; s.tried.clear(); s.look = null; s.fail = false; s.takes = { writing: true, rating_kind: true, videos: true }; fresh(); }
     if (b.used) Object.assign(s.used, b.used); // style -> finished videos
     if (b.takes) Object.assign(s.takes, b.takes); // what the site takes now
     if ('fail' in b) s.fail = b.fail; // the next quick look does not work
@@ -114,7 +119,8 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     if (b.refuse && s.signin) s.signin = { state: 'failed', code: '', link: '', message: 'the sign-in was refused in the browser', why: 'access_denied', offline: false };
     if (b.block) s.blocked.add(b.block);
     if (b.withdraw) s.gone.add(b.withdraw);
-    if (b.version) s.news.set(b.version[0], b.version[1]);
+    if (b.version) { s.news.set(b.version[0], b.version[1]); if (b.version[2]) s.newer.set(b.version[0], b.version[2]); } // the author publishes: style, number, what it changes
+    if (b.featured) s.featured = b.featured; // what the people who run the site picked
     if (b.have) { mine.set(b.have[0], { style: b.have[1], version: b.have[2] }); profiles.set(b.have[0], { about: `Shared style ${b.have[1]}, version ${b.have[2]}, by ${b.have[1].split('/')[0]}` }); }
     if (b.own) profiles.set(b.own, { about: 'My own style' });
     send(res, 200, env('mock', state()));
@@ -128,7 +134,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const hit = all().filter((x) => words.every((w) => `${x.id} ${x.description} ${x.good_for}`.toLowerCase().includes(w)) && (!q.get('kind') || x.kind === q.get('kind')) && (!q.get('pace') || paceOf(x.facts) === q.get('pace')) && (!q.get('screen') || screenOf(x.facts) === q.get('screen')));
     const by = { best: (a, b) => (b.rating.average ?? 0) - (a.rating.average ?? 0), new: (a, b) => a.age - b.age, name: (a, b) => a.name.localeCompare(b.name) }[q.get('sort') || 'best'];
     hit.sort(by);
-    send(res, 200, env('profile search', { styles: hit.slice((page - 1) * 24, page * 24).map(card), page, more: hit.length > page * 24, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old }));
+    // the first page by kind of video: four on a shelf, a style on one of them, and no empty one (rushes.hub.front)
+    const on = new Set(s.featured); const picked = down() ? [] : s.featured.map((id) => all().find((x) => x.id === id)).filter(Boolean);
+    const shelf = (kind) => { const of = hit.filter((x) => x.kind === kind && !on.has(x.id)); return { id: kind, styles: of.slice(0, 4).map(card), more: of.length > 4 }; };
+    const shelves = [{ id: 'featured', styles: picked.map(card), more: false }, ...['camera', 'screen', 'narrated', 'vertical'].map(shelf)].filter((x) => x.styles.length);
+    send(res, 200, env('profile search', { styles: hit.slice((page - 1) * 24, page * 24).map(card), page, more: hit.length > page * 24, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old, ...(q.get('shelves') === '1' ? { shelves } : {}) }));
   });
   route('GET', '/api/hub/people/{handle}', (req, res, p) => {
     if (stopped(res, 'serve hub person', true)) return;
@@ -146,11 +156,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const n = version(x);
     send(res, 200, env('profile look', { ...card(x), versions: Array.from({ length: down() ? 1 : n }, (_, i) => ({ version: n - i, release: '0.4.0', extends: x.extends, parent: null, changes: i === 0 ? x.changes : i === n - 1 ? '' : 'Smaller fixes.', changed_settings: i === n - 1 ? [] : ['captions.position'], published_at: new Date(Date.parse(published(x)) - i * 12 * 864e5).toISOString() })),
       videos: x.videos ?? [], measured: down() || !x.clip ? {} : { cuts_per_min: Math.round(60 / (2 + 4 * x.facts['cut.max_pause'])), ...(x.facts['captions.burn'] ? { words_per_caption: Math.round(x.facts['captions.max_chars'] / 5.5 * 10) / 10 } : {}) },
-      used: { videos: s.used[x.id] ?? 0, tried: s.tried.has(x.id) }, takes: s.takes, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old, ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
+      used: { videos: s.used[x.id] ?? 0, tried: s.tried.has(x.id), version: Math.max(0, s.tried.get(x.id) ?? 0, ...yours(x.id).map((k) => mine.get(k).version)) }, takes: s.takes, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old, ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
   }, 'profile look', { copy: true }));
   for (const [ending, what] of [['jpg', 'poster.jpg'], ['mp4', 'clip.mp4']])
     route('GET', `${ONE}/${what}`, about((res, x, b, url, req) => { const f = file(x, ending); if (!f) return say(res, 404, 'serve hub picture', 'not_found', 'this style has no preview yet'); sendFile(req, res, f, { 'Cache-Control': 'private, max-age=600' }); }, 'serve hub picture'));
-  route('POST', `${ONE}/compare`, about((res, x, b) => { const w = b.with ?? ''; send(res, 200, env('profile diff', { style: x.id, version: version(x), with: w, changes: differ(facts(w), x.facts), settings: [...differ(USUAL, x.facts).map((r) => ({ key: r.key, label: r.label, about: '', value: r.to, usual: r.from })), ...(x.more ?? [])], works_best_with: [], not_carried: x.id === 'paper-boat/story-voice' ? ['sound.music'] : [], gone: [], notes: [] })); }, 'profile diff'));
+  route('POST', `${ONE}/compare`, about((res, x, b) => { const w = b.with ?? ''; send(res, 200, env('profile diff', { style: x.id, version: b.version ?? version(x), facts: x.facts, drawn: { ...x.facts, ...x.drawn }, with: w, changes: differ(facts(w), x.facts), settings: [...differ(USUAL, x.facts).map((r) => ({ key: r.key, label: r.label, about: '', value: r.to, usual: r.from })), ...(x.more ?? [])], works_best_with: [], not_carried: x.id === 'paper-boat/story-voice' ? ['sound.music'] : [], gone: x.id === 'lantern/plain-record' ? ['captions.sparkle'] : [], notes: [] })); }, 'profile diff'));
   route('GET', `${ONE}/comments`, about((res, x) => send(res, 200, env('serve hub comments', { comments: s.said.get(x.id) ?? [] })), 'serve hub comments'));
   route('POST', `${ONE}/comments`, about((res, x, b) => {
     const text = String(b.text ?? '').trim();
@@ -169,7 +179,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   route('POST', `${ONE}/rating`, about((res, x, b) => {
     if (x.handle === s.handle) return say(res, 403, 'profile rate', 'own_style', 'you cannot rate your own style');
     const old = s.rated.get(x.id) ?? [];
-    s.rated.set(x.id, [{ id: `r${crypto.randomUUID().slice(0, 8)}`, handle: s.handle, stars: b.stars, version: version(x), aspects: b.aspects ?? {}, kind: b.used_for ?? '', good: b.good ?? '', better: b.better ?? '', rated_at: new Date().toISOString() }, ...old.filter((r) => r.handle !== s.handle)]);
+    s.rated.set(x.id, [{ id: `r${crypto.randomUUID().slice(0, 8)}`, handle: s.handle, stars: b.stars, version: b.version ?? version(x), aspects: b.aspects ?? {}, kind: b.used_for ?? '', good: b.good ?? '', better: b.better ?? '', rated_at: new Date().toISOString() }, ...old.filter((r) => r.handle !== s.handle)]);
     send(res, 200, env('profile rate', { style: x.id, done: true }));
   }, 'profile rate', { person: true }));
   route('POST', `${ONE}/rating/remove`, about((res, x) => { s.rated.set(x.id, (s.rated.get(x.id) ?? []).filter((r) => r.handle !== s.handle)); send(res, 200, env('serve hub rating', { style: x.id, done: true })); }, 'serve hub rating', { person: true }));
@@ -179,6 +189,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const name = b.name || x.name;
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name)) return say(res, 400, 'profile get', 'usage', `the name ${JSON.stringify(name)} has a character that cannot be used`);
     if (profiles.has(name) || builtIn().includes(name)) return say(res, 400, 'profile get', 'usage', `you have a profile ${name} already`);
+    if (b.yes && moved(res, 'profile get', x, b.seen)) return;
     if (b.yes) { mine.set(name, { style: x.id, version: version(x) }); profiles.set(name, { about: `Shared style ${x.id}, version ${version(x)}, by ${x.handle}` }); }
     send(res, 200, env('profile get', { style: x.id, version: version(x), profile: name, changes: [], notes: [], done: !!b.yes }));
   }, 'profile get'));
@@ -196,6 +207,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   });
   route('POST', `${ONE}/look`, about((res, x, b) => {
     if (!takeExists(b.take)) return say(res, 404, 'serve style look', 'usage', 'there is no such project');
+    if (moved(res, 'serve style look', x, b.seen)) return;
     s.look = { id: crypto.randomUUID().slice(0, 12), of: x.id, style: `${x.id}@${version(x)}`, take: b.take, at: Date.now(), clip: file(x, 'mp4'), fail: s.fail };
     send(res, 202, env('serve style look', lookNow()));
   }, 'serve style look'));
@@ -212,6 +224,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const have = mine.get(p.profile); if (!have) return say(res, 400, 'profile update', 'usage', 'not a profile that builds on a shared style');
     const x = all().find((y) => y.id === have.style); const to = x ? version(x) : 0; const base = { profile: p.profile, style: have.style, from: have.version, blocked: s.blocked.has(have.style) ? 'it pretends to be someone else' : null };
     if (to <= have.version) return send(res, 200, env('profile update', { ...base, to: null, current: !base.blocked, note: '', done: false }));
+    if (b.yes && moved(res, 'profile update', x, b.seen)) return;
     if (b.yes) { have.before = have.version; have.version = to; profiles.set(p.profile, { about: `Shared style ${have.style}, version ${to}, by ${x.handle}` }); }
     send(res, 200, env('profile update', { ...base, to, current: false, changes: [{ key: 'captions.position', label: LABEL['captions.position'], from: 0.86, to: 0.8, yours: null, yours_wins: false }, { key: 'captions.size', label: LABEL['captions.size'], from: 0.1, to: 0.115, yours: 0.09, yours_wins: true }], yours: { 'captions.size': 0.09 }, yours_win: ['captions.size'], notes: [], done: !!b.yes }));
   });

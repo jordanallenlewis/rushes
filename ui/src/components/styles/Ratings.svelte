@@ -17,6 +17,8 @@
   /** Somebody can say how good a style is once they have used it: as one of their styles, in a finished video, or in a quick look. */
   const videos = $derived(style.used?.videos ?? 0);
   const knows = $derived(!!mine || videos > 0 || !!style.used?.tried || style.yours.length > 0);
+  /** A rating is about the version somebody used, which may not be the newest any more. */
+  const about = $derived(style.used?.version || style.version);
   const writing = $derived(!offline && style.takes?.writing !== false);
   const usedFor = (k: string | undefined) => ({ camera: 'someone on camera', screen: 'a screen recording', narrated: 'a voice over pictures', vertical: 'a short' })[k ?? ''] ?? '';
   let kind = $state(''); let open = $state(false); let stars = $state(0); let votes = $state<Record<string, string>>({}); let well = $state(''); let better = $state(''); let busy = $state(false); let bad = $state(''); let you = $state(false);
@@ -29,7 +31,7 @@
   async function send(e: SubmitEvent) {
     e.preventDefault(); if (!stars || busy) return;
     busy = true; bad = ''; you = false;
-    try { await app.client.styleRate(style.id, { stars, aspects: votes, good: well.trim(), better: better.trim(), ...(style.takes?.rating_kind && kind ? { used_for: kind } : {}) }); open = false; await onchanged(); app.toast('ok', 'Your rating is public. Thank you.'); } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = [`${t.title}. ${t.text}`, ...problemsOf(err)].join(' '); } finally { busy = false; }
+    try { await app.client.styleRate(style.id, { version: about, stars, aspects: votes, good: well.trim(), better: better.trim(), ...(style.takes?.rating_kind && kind ? { used_for: kind } : {}) }); open = false; await onchanged(); app.toast('ok', 'Your rating is public. Thank you.'); } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = [`${t.title}. ${t.text}`, ...problemsOf(err)].join(' '); } finally { busy = false; }
   }
   async function remove() { try { await app.client.styleUnrate(style.id); await onchanged(); app.toast('ok', 'Your rating is gone.'); } catch (e) { app.toast('error', trouble(e).title, trouble(e).text); } }
 </script>
@@ -55,7 +57,7 @@
           <details bind:open={parts}><summary>Rate single parts, such as captions or sound (optional)</summary>
             <div class="votes">{#each Object.entries(ASPECTS) as [k, label] (k)}<div role="group" aria-label={label}><span>{label}</span><span class="seg"><button type="button" aria-pressed={votes[k] === 'well'} onclick={() => vote(k, 'well')}>Good</button><button type="button" aria-pressed={votes[k] === 'badly'} onclick={() => vote(k, 'badly')}>Could be better</button></span></div>{/each}</div></details>
           {#if bad}<p class="bad" role="alert">{bad}</p>{#if you}<ToAccount />{/if}{/if}
-          <div class="acts"><button class="btn lg" disabled={!stars || busy}>{busy ? 'Sending…' : 'Publish my rating'}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>Cancel</button><span class="quiet">Public, as {hub.handle}</span></div>
+          <div class="acts"><button class="btn lg" disabled={!stars || busy}>{busy ? 'Sending…' : 'Publish my rating'}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>Cancel</button><span class="quiet">Public, as {hub.handle}{about !== style.version ? `, about version ${about}, the one you used` : ''}</span></div>
         </form>
       {/if}
     </div>

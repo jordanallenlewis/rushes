@@ -1033,24 +1033,28 @@ export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
   facts: StyleFacts; poster: boolean; clip: boolean;
+  /** What it is drawn from while it has no sample: a few settings as they really are. */ drawn?: StyleFacts;
 }
+/** A row of the first page: what the people who run the site picked, or a kind of video. `more`: there are others of that kind. */
+export interface StyleShelf { id: 'featured' | StyleKind; styles: StyleCard[]; more: boolean }
 /** `copy_of`: the date of the copy on this computer when the site could not be asked.
  * `list_old`: the date of the signed list when no newer one came for days. */
-export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
+export interface StyleList { styles: StyleCard[]; shelves?: StyleShelf[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
 export interface StyleVersion { version: number; changes: string; changed_settings: string[]; published_at: string }
 export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; /** What kind of video it was used for, '' when the person did not say. */ kind?: StyleKind | ''; rated_at: string }
 export interface SharedStyle extends StyleCard {
   good_for: string; not_for: string; licence: string; versions: StyleVersion[]; videos?: { title: string; url: string; site: string }[];
   ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>;
   /** What was measured on the sample, by its name. */ measured?: Record<string, number>;
-  /** Your own use of it, known on this computer only: finished videos, and whether you tried it. */ used?: { videos: number; tried: boolean };
+  /** Your own use of it, known on this computer only: finished videos, whether you tried it, and the version you used last (0 for none): a rating of yours is about that one. */ used?: { videos: number; tried: boolean; version?: number };
   /** What the site takes now. */ takes?: { writing: boolean; rating_kind: boolean; videos: boolean };
   copy_of: string | null; copy_because?: string; list_old?: string | null;
 }
 export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }
 export interface StyleSetting { key: string; label: string; about?: string; value: unknown; usual: unknown }
-/** `settings`: all it sets differently from the built-in style it starts from. */
-export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; settings?: StyleSetting[]; works_best_with: string[]; not_carried: string[] }
+/** Made from the style's own files. `settings`: all it does differently from the built-in style it starts from; `facts` and
+ * `drawn`: the settings of a card as they really are; `gone`: what this Rushes does not know. */
+export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; settings?: StyleSetting[]; facts?: StyleFacts; drawn?: StyleFacts; gone?: string[]; works_best_with: string[]; not_carried: string[] }
 export interface StyleComment { id: string; handle: string | null; author: boolean; text: string | null; at: string | null }
 export interface StyleThread extends StyleComment { replies: StyleComment[] }
 export interface StyleUpdate { profile: string; style: string; from: number; to: number | null; current: boolean; changes?: StyleChange[]; yours?: Record<string, unknown>; done: boolean; blocked: string | null }

@@ -6,7 +6,7 @@ import { app } from './app.svelte';
 import { notices } from './notices.svelte';
 import { comeForward } from './platform';
 import { codeOf, saySignIn, trouble, type Trouble } from './styleWords';
-import type { HubAccount, HubState, StyleCard, StyleHave, StyleLook, StyleScreen, StyleSort } from './types';
+import type { HubAccount, HubState, StyleCard, StyleHave, StyleLook, StyleScreen, StyleShelf, StyleSort } from './types';
 
 const OPEN = 'rushes.styles.open';
 
@@ -20,6 +20,8 @@ class Hub {
   state = $state.raw<HubState | null>(null);
   q = $state(''); kind = $state(''); pace = $state(''); screen = $state<StyleScreen | ''>(''); sort = $state<StyleSort>('best');
   styles = $state.raw<StyleCard[] | null>(null);
+  /** The first page by kind of video, before somebody looks for anything. No shelf is empty, and a style stands on one. */
+  shelves = $state.raw<StyleShelf[]>([]);
   page = $state(1); more = $state(false); copyOf = $state<string | null>(null); copyBecause = $state('');
   loading = $state(false); trouble = $state.raw<Trouble | null>(null);
   scroll = 0;
@@ -29,7 +31,7 @@ class Hub {
   /** The profile that project had chosen when somebody went looking: what to compare with, and what it keeps. */
   forProfile = $state('');
   /** A profile whose update is to be shown at once. */
-  showUpdate = '';
+  showUpdate = $state('');
   /** The project that was open last in this window: what a style is tried on, and used for, unless somebody says another. */
   openTake = $state(session(OPEN));
   /** The quick look there is: one at a time, on this computer. */
@@ -77,6 +79,8 @@ class Hub {
   /** Signed out here, and the site could not be told so far. */
   get untold(): boolean { return !!this.state?.ending && !this.handle && !this.read; }
   set untold(on: boolean) { this.read = !on; }
+  /** Nothing is searched, narrowed or sorted: the list as somebody finds it. */
+  get asFound(): boolean { return !this.filtered && this.sort === 'best'; }
   get filtered(): boolean { return !!(this.q.trim() || this.kind || this.pace || this.screen); }
 
   async load(): Promise<void> {
@@ -103,10 +107,11 @@ class Hub {
     this.loading = true;
     if (!next) this.scroll = 0;
     try {
-      const d = await app.client.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, screen: this.screen || undefined, sort: this.sort, page }, this.abort.signal);
+      const d = await app.client.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, screen: this.screen || undefined, sort: this.sort, page, shelves: page === 1 && this.asFound ? 1 : undefined }, this.abort.signal);
       if (n !== this.asked) return;
       const known = new Set(next ? this.styles?.map((s) => s.id) : []);
       this.styles = next ? [...(this.styles ?? []), ...d.styles.filter((s) => !known.has(s.id))] : d.styles;
+      if (!next) this.shelves = d.shelves ?? [];
       this.page = d.page; this.more = d.more && d.page < 50; // a search for a screen reads on by itself
       this.copyOf = d.copy_of; this.copyBecause = d.copy_because ?? ''; this.listOld = d.list_old ?? null; this.trouble = null;
     } catch (e) {
@@ -157,10 +162,10 @@ class Hub {
     return this.saving;
   }
 
-  /** Try a style on the start of a project. A look that is under way ends. */
-  async startTrial(style: string, take: string): Promise<void> {
+  /** Try the version of a style that is on the page, on the start of a project. A look that is under way ends. */
+  async startTrial(style: string, take: string, seen: number): Promise<void> {
     this.turnOfLook++; clearTimeout(this.following);
-    try { this.trial = await app.client.styleLook(style, take); } finally { this.turnOfLook++; this.follow(); } // refused: the one before goes on
+    try { this.trial = await app.client.styleLook(style, take, seen); } finally { this.turnOfLook++; this.follow(); } // refused: the one before goes on
   }
   private follow(): void {
     clearTimeout(this.following);

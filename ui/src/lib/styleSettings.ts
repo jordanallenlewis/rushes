@@ -17,8 +17,8 @@ const under = (v: unknown) => { const d = num(v); return d === null ? null : d >
 function grade(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const at = Object.fromEntries(v.split(':').map((p) => p.split('=')).map(([k, x]) => [k, Number(x)]));
-  const out: string[] = []; const step = (k: string, more: string, less: string, turn = 1) => { const d = ((at[k] ?? 1) - 1) * turn; if (Math.abs(d) >= 0.02) out.push(`${Math.abs(d) < 0.1 ? 'a little ' : ''}${d > 0 ? more : less}`); };
-  step('contrast', 'more contrast', 'less contrast'); step('saturation', 'stronger colours', 'softer colours'); step('gamma', 'brighter', 'darker');
+  const out: string[] = []; const step = (k: string, more: string, less: string, usual = 1) => { const d = (at[k] ?? usual) - usual; if (Math.abs(d) >= 0.02) out.push(`${Math.abs(d) < 0.1 ? 'a little ' : ''}${d > 0 ? more : less}`); };
+  step('contrast', 'more contrast', 'less contrast'); step('saturation', 'stronger colours', 'softer colours'); step('gamma', 'brighter', 'darker'); step('brightness', 'lifted', 'dimmed', 0);
   const warm = (at.gamma_r ?? 1) - (at.gamma_b ?? 1); if (Math.abs(warm) >= 0.02) out.push(warm > 0 ? 'warmer' : 'cooler');
   return out.join(', ') || null;
 }
@@ -26,7 +26,7 @@ const PLACES: Record<string, string> = { shorts: 'short upright videos', reels: 
 const places = (v: unknown) => (Array.isArray(v) && v.length ? [...new Set(v.map((x) => PLACES[String(x)] ?? String(x)))].join(', ') : null);
 const events: Record<string, string> = { graphics: 'cards', moves: 'camera moves', transitions: 'changes of picture', moments: 'strong moments', jokes: 'jokes', scenes: 'drawn scenes', type: 'large words' };
 const list = (v: unknown) => (Array.isArray(v) && v.length ? v.map((x) => events[String(x)] ?? String(x)).join(', ') : null);
-const card = (v: unknown) => (v && typeof v === 'object' && 'template' in v ? ((v as { template?: unknown }).template ? 'yes' : 'none') : null);
+const card = (v: unknown) => (v && typeof v === 'object' && 'template' in v ? ((v as { template?: unknown }).template ? `yes${num((v as { hold?: unknown }).hold) ? `, ${(v as { hold?: unknown }).hold} s` : ''}` : 'none') : null);
 const CHANGES: Record<string, string> = { none: 'a plain cut', dissolve: 'a soft change', dip: 'through black', whip: 'a fast swing', zoom: 'a zoom', slide: 'slides in' };
 const change = (v: unknown) => { const o = v as { style?: unknown; duration_s?: unknown } | null; const how = o && typeof o === 'object' ? CHANGES[String(o.style)] : null; return how ? `${how}${num(o!.duration_s) === null ? '' : `, ${o!.duration_s} s`}` : null; };
 
@@ -126,15 +126,17 @@ export interface FineSetting { key: string; what: string; about: string; value: 
 export function saySettings(rows: StyleSetting[], facts: StyleFacts = {}): { groups: { name: string; rows: SaidSetting[] }[]; fine: FineSetting[] } {
   const by = new Map(rows.map((r) => [r.key, r]));
   const w = num(by.get('render.width')?.value ?? facts['render.width']), h = num(by.get('render.height')?.value ?? facts['render.height']);
-  const all = [...rows.filter((r) => r.key !== 'render.width' && r.key !== 'render.height')];
-  if (w && h && all.length < rows.length) all.push({ key: 'shape', label: '', about: '', value: `${h > w ? 'upright' : h === w ? 'square' : w / h > 2 ? 'very wide' : 'wide'}, ${w} by ${h}`, usual: null });
+  // width and height make one shape. One of them alone, without the other to be found, is listed by its own name
+  const sized = !!(w && h) && rows.some((r) => r.key === 'render.width' || r.key === 'render.height');
+  const all = sized ? rows.filter((r) => r.key !== 'render.width' && r.key !== 'render.height') : [...rows];
+  if (sized) all.push({ key: 'shape', label: '', about: '', value: `${h! > w! ? 'upright' : h === w ? 'square' : w! / h! > 2 ? 'very wide' : 'wide'}, ${w} by ${h}`, usual: null });
   const said: (SaidSetting & { group: string })[] = []; const fine: FineSetting[] = [];
   const tall = isTall({ ...facts, ...(w && h ? { 'render.width': w, 'render.height': h } : {}) });
   for (const r of all) {
     const known = WORDS[r.key];
     const value = r.key === 'captions.size' ? sayCaptionSize(r.value, tall) : saidBy(r.key, r.value);
     if (known && value !== null) said.push({ group: known[0], key: r.key, what: known[1] || sayLabel(r.key, r.label), value, swatch: colour(r.value) });
-    else fine.push({ key: r.key, what: r.label, about: r.about ?? '', value: sayValue(r.key, r.value) });
+    else fine.push({ key: r.key, what: r.label || r.key, about: r.about ?? '', value: sayValue(r.key, r.value, 400) }); // by its name, and all of it
   }
   said.sort((a, b) => KEYS.indexOf(a.key) - KEYS.indexOf(b.key));
   return { groups: GROUPS.map((name) => ({ name, rows: said.filter((x) => x.group === name).map(({ group: _g, ...x }) => x) })).filter((g) => g.rows.length), fine };

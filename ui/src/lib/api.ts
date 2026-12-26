@@ -564,29 +564,32 @@ export class Client {
   /** Whether the account is the person's own. No ends the sign-in, at any time. */
   hubSignInAnswer(yes: boolean, handle = ''): Promise<HubState> { return this.post('api/hub/signin/answer', yes ? { yes, handle } : { yes }); }
   hubSignOut(): Promise<{ signed_out: boolean; told?: boolean }> { return this.post('api/hub/signout', {}); }
-  sharedStyles(query: { q?: string; kind?: string; pace?: string; screen?: string; sort?: string; page?: number }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
+  sharedStyles(query: { q?: string; kind?: string; pace?: string; screen?: string; sort?: string; page?: number; /** 1: the first page with a shelf for each kind of video. */ shelves?: 1 }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
   stylesBy(handle: string, page = 1): Promise<StyleList> { return this.get(`api/hub/people/${enc(handle)}`, { page }); }
   styleUpdates(): Promise<{ profiles: StyleHave[] }> { return this.get('api/hub/updates'); }
   sharedStyle(id: string): Promise<SharedStyle> { return this.get(stylePath(id)); }
-  styleMedia(id: string, what: 'poster.jpg' | 'clip.mp4'): string { return this.url(`${stylePath(id)}/${what}`, {}, true); }
-  styleCompare(id: string, profile: string): Promise<StyleCompare> { return this.post(`${stylePath(id)}/compare`, { with: profile }); }
-  styleGet(id: string, name: string): Promise<{ profile: string; done: boolean }> { return this.post(`${stylePath(id)}/get`, { name, yes: true }); }
+  /** The sample of the version a page shows, never of another one. */
+  styleMedia(id: string, what: 'poster.jpg' | 'clip.mp4', version: number): string { return this.url(`${stylePath(id)}/${what}`, { version }, true); }
+  styleCompare(id: string, profile: string, version: number): Promise<StyleCompare> { return this.post(`${stylePath(id)}/compare`, { with: profile, version }); }
+  /** `seen`: the version the person was shown. When there is another one now, nothing is done: the refusal is `changed`. */
+  styleGet(id: string, name: string, seen: number): Promise<{ profile: string; done: boolean }> { return this.post(`${stylePath(id)}/get`, { name, seen, yes: true }); }
   savedStyles(): Promise<{ styles: StyleCard[] }> { return this.get('api/hub/saved'); }
   saveStyle(id: string, saved: boolean): Promise<{ styles: StyleCard[] }> { return this.post('api/hub/saved', { style: id, saved }); }
   /** A quick look: the start of a project in this style, made here. The project itself is only read. */
-  styleLook(id: string, take: string): Promise<StyleLook> { return this.post(`${stylePath(id)}/look`, { take }); }
+  styleLook(id: string, take: string, seen: number): Promise<StyleLook> { return this.post(`${stylePath(id)}/look`, { take, seen }); }
   look(id: string): Promise<StyleLook> { return this.get(`api/hub/looks/${enc(id)}`); }
   stopLook(id: string): Promise<unknown> { return this.post(`api/hub/looks/${enc(id)}/stop`, {}); }
   lookVideo(id: string): string { return this.url(`api/hub/looks/${enc(id)}/video.mp4`, {}, true); }
   styleDescribe(id: string, body: { good_for: string; not_for: string; videos?: { title: string; url: string }[] }): Promise<unknown> { return this.post(`${stylePath(id)}/describe`, body); }
-  styleRate(id: string, body: { stars: number; aspects: Record<string, string>; good: string; better: string; used_for?: string }): Promise<unknown> { return this.post(`${stylePath(id)}/rating`, body); }
+  styleRate(id: string, body: { version: number; stars: number; aspects: Record<string, string>; good: string; better: string; used_for?: string }): Promise<unknown> { return this.post(`${stylePath(id)}/rating`, body); }
   styleUnrate(id: string): Promise<unknown> { return this.post(`${stylePath(id)}/rating/remove`, {}); }
   styleComments(id: string): Promise<{ comments: StyleThread[] }> { return this.get(`${stylePath(id)}/comments`); }
   styleComment(id: string, text: string, reply_to?: string): Promise<{ comments: StyleThread[] }> { return this.post(`${stylePath(id)}/comments`, reply_to ? { text, reply_to } : { text }); }
   styleUncomment(id: string): Promise<unknown> { return this.post(`api/hub/comments/${enc(id)}/remove`, {}); }
-  styleReport(id: string, body: { reason: string; note: string; type?: 'comment' | 'rating'; id?: string }): Promise<unknown> { return this.post(`${stylePath(id)}/report`, body); }
+  styleReport(id: string, body: { version?: number; reason: string; note: string; type?: 'comment' | 'rating'; id?: string }): Promise<unknown> { return this.post(`${stylePath(id)}/report`, body); }
   styleWithdraw(id: string): Promise<{ done: boolean }> { return this.post(`${stylePath(id)}/withdraw`, { yes: true }); }
-  styleUpdate(profile: string, yes: boolean): Promise<StyleUpdate> { return this.post(`api/profiles/${enc(profile)}/update`, { yes }); }
+  /** What an update would change; with `seen`, the version whose changes were shown, it is taken. */
+  styleUpdate(profile: string, seen?: number): Promise<StyleUpdate> { return this.post(`api/profiles/${enc(profile)}/update`, seen === undefined ? {} : { yes: true, seen }); }
   styleBack(profile: string): Promise<{ version: number }> { return this.post(`api/profiles/${enc(profile)}/back`, {}); }
   stylePublish(profile: string, body: Record<string, string | number>, signal?: AbortSignal): Promise<StylePlan> { return this.request('POST', `api/profiles/${enc(profile)}/publish`, {}, body, signal); }
 

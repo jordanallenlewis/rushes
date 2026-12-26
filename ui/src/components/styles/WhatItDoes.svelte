@@ -4,11 +4,12 @@
   import { saidBy, saySettings } from '../../lib/styleSettings';
   import { sayMeasured, sayWhat } from '../../lib/styleWords';
   import type { StyleFacts, StyleSetting } from '../../lib/types';
-  let { facts, measured, settings, handle }: { facts: StyleFacts; measured?: Record<string, number>; settings?: StyleSetting[]; handle: string } = $props();
+  /** `gone`: settings of it that this Rushes does not know. */
+  let { facts, measured, settings, gone = [] }: { facts: StyleFacts; measured?: Record<string, number>; settings?: StyleSetting[]; gone?: string[] } = $props();
   /** Cut by movement and sound, a style does nothing about pauses and words said twice. */
   const silent = $derived(settings?.some((s) => s.key === 'cut.engine' && s.value === 'highlights'));
   const rows = $derived(silent ? [{ key: 'cut.engine', what: 'Cuts by', value: saidBy('cut.engine', 'highlights') ?? '' }, ...sayWhat(facts).filter((r) => !/^(cut|retakes)\./.test(r.key))] : sayWhat(facts)); const found = $derived(sayMeasured(measured));
-  const all = $derived(saySettings(settings ?? [], facts)); const n = $derived(settings?.length ?? 0);
+  const all = $derived(saySettings(settings ?? [], facts)); const n = $derived(all.groups.reduce((sum, g) => sum + g.rows.length, 0) + all.fine.length);
 </script>
 
 <section aria-labelledby="st-does">
@@ -17,7 +18,7 @@
   <dl class="rows">{#each rows as r (r.key)}<div><dt>{r.what}</dt><dd>{r.value}</dd></div>{/each}</dl>
   {#if n}
     <details data-testid="all-settings"><summary>All {n} settings of this style</summary>
-      <p class="quiet">What {handle} set. Everything else is as Rushes does it usually.</p>
+      <p class="quiet">This is all that you would get with it. Everything else is as Rushes does it usually.</p>
       {#each all.groups as g (g.name)}
         <h3>{g.name}</h3>
         <dl class="rows">{#each g.rows as r (r.key)}<div><dt>{r.what}</dt><dd>{#if r.swatch}<i class="swatch" style:background={r.swatch}></i>{/if}{r.value}</dd></div>{/each}</dl>
@@ -28,6 +29,7 @@
       {/if}
     </details>
   {/if}
+  {#if gone.length}<p class="quiet" data-testid="gone">This Rushes does not know {gone.length === 1 ? 'a setting' : `${gone.length} settings`} of it, so yours can look different there: {gone.join(', ')}</p>{/if}
 </section>
 
 <style>
