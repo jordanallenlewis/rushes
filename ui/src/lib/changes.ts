@@ -38,8 +38,33 @@ export interface Change {
   value?: unknown;
   /** When it was asked for, ms on this page's clock; none for one that was there before the page was opened. */
   asked?: number;
+  /** When fields kept from an earlier edit were last changed. */
+  earlier?: Record<string, number>;
   /** Keep the question reference in the existing free-text feedback across reloads. */
   answer?: boolean;
+}
+
+/** The choices Python orders separately (feedback._parts). A start and its anchor always travel together. */
+export function parts(fb: ChangeFields): [string, ChangeFields][] {
+  return Object.entries(fb).flatMap(([key, value]): [string, ChangeFields][] => {
+    if (key === 'on' || value === undefined) return [];
+    if (key === 'time') return [[key, { time: fb.time, ...(fb.on ? { on: fb.on } : {}) }]];
+    if (key === 'params' || key === 'edges') return Object.entries(value).map(([k, v]) => [`${key}.${k}`, { [key]: { [k]: v } }]);
+    if (key === 'words') return Object.entries(fb.words!).flatMap(([way, refs]) => refs.map((ref): [string, ChangeFields] => [`words.${ref}`, { words: { [way]: [ref] } }]));
+    return [[key, { [key]: value }]];
+  });
+}
+
+export function askedAt(c: Change, old: Change | undefined, now: number): Change {
+  if (c === old) return c;
+  const { earlier: _, ...next } = c;
+  if (!old) return { ...next, asked: now };
+  const asks = (x: Change) => JSON.stringify([x.fb, x.action, x.profile]);
+  if (asks(old) === asks(c)) return { ...next, asked: old.asked, earlier: old.earlier };
+  const before = new Map(parts(old.fb ?? {}));
+  const earlier = Object.fromEntries(parts(c.fb ?? {}).filter(([k, v]) => JSON.stringify(before.get(k)) === JSON.stringify(v))
+    .map(([k]) => [k, old.earlier?.[k] ?? old.asked ?? 0]));
+  return { ...next, asked: now, ...(Object.keys(earlier).length ? { earlier } : {}) };
 }
 
 /** The parts of a layer's change that say something of their own: where it was put, and what else was done to it. */

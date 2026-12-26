@@ -2,7 +2,7 @@
 // draw from (status, words, EDL, peaks, the live run). Created by a view, closed when it unmounts.
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
-import { changesFrom, plainText, withChanges, within, type Change } from './changes';
+import { askedAt, changesFrom, isDecisionChange, plainText, withChanges, within, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
@@ -46,6 +46,14 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
   return { title: `The profile ${profile} cannot be used`, text: e.message };
 }
 
+interface Draft {
+  base: string;
+  file: Feedback;
+  asked?: Record<string, number>;
+  earlier?: Record<string, Record<string, number>>;
+  voted?: Record<string, number>;
+}
+
 export class Session {
   draft = $state('');
   // Keep dismissals across desktop and phone layouts for this run only.
@@ -85,8 +93,8 @@ export class Session {
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
   fbAvailable = $state<boolean | null>(null);
-  private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
-  private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
+  private undoStack: Pick<Session, 'fb' | 'changes' | 'voted'>[] = [];
+  private redoStack: Pick<Session, 'fb' | 'changes' | 'voted'>[] = [];
   canUndo = $state(false);
   canRedo = $state(false);
   /** Every change that was applied, by you or the agent (#850). Unsaved decisions above are undone first. */
@@ -288,14 +296,18 @@ export class Session {
   private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
   private keepDraft(): void {
     try {
-      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile(), asked: Object.fromEntries(this.changes.map((c) => [c.id, c.asked])), voted: this.voted }));
+      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({
+        base: this.savedKey, file: this.feedbackFile(), voted: this.voted,
+        asked: Object.fromEntries(this.changes.map((c) => [c.id, c.asked])),
+        earlier: Object.fromEntries(this.changes.map((c) => [c.id, c.earlier])),
+      }));
       else sessionStorage.removeItem(this.draftKey);
     } catch { /* private mode, or no room: Save feedback still keeps it */ }
   }
   /** The unsaved edits this tab held before the reload, when the file they were made on is still the same. */
-  private draftOf(base: string): { file: Feedback; asked?: Record<string, number>; voted?: Record<string, number> } | null {
+  private draftOf(base: string): Draft | null {
     try {
-      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback; asked?: Record<string, number>; voted?: Record<string, number> } | null;
+      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as Draft | null;
       return kept?.base === base ? kept : null;
     } catch {
       return null;
@@ -307,23 +319,30 @@ export class Session {
   }
 
   edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }): void {
-    this.undoStack.push({ fb: this.fb, changes: this.changes });
+    this.undoStack.push({ fb: this.fb, changes: this.changes, voted: this.voted });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
     const [was, votes] = [this.changes, this.fb.votes];
     const next = fn(this.fb, this.changes);
     const now = Date.now();
-    const asks = (c: Change) => JSON.stringify([c.fb, c.action, c.profile]);
-    this.voted = Object.fromEntries(Object.entries(next.fb.votes).map(([id, v]) => [id, votes[id]?.action === v.action ? (this.voted[id] ?? 0) : now]));
-    this.settle(next.fb, next.changes.map((c) => { const old = was.find((x) => x.id === c.id); return c === old ? c : { ...c, asked: old && asks(old) === asks(c) ? old.asked : now }; }));
+    const kept = { ...next.fb.votes };
+    const changes = next.changes.filter((c) => {
+      if (kept[c.id]?.action !== 'reject' || !(c.action || isDecisionChange(c))) return true;
+      if (votes[c.id]?.action !== 'reject') return false;
+      delete kept[c.id];
+      return true;
+    });
+    this.voted = Object.fromEntries(Object.entries(kept).map(([id, v]) => [id, votes[id]?.action === v.action ? (this.voted[id] ?? 0) : now]));
+    this.settle({ ...next.fb, votes: kept }, changes.map((c) => askedAt(c, was.find((x) => x.id === c.id), now)));
     this.canUndo = true;
     this.canRedo = false;
   }
   undo(): void {
     const prev = this.undoStack.pop();
     if (!prev) return;
-    this.redoStack.push({ fb: this.fb, changes: this.changes });
+    this.redoStack.push({ fb: this.fb, changes: this.changes, voted: this.voted });
+    this.voted = prev.voted;
     this.settle(prev.fb, prev.changes);
     this.canUndo = this.undoStack.length > 0;
     this.canRedo = true;
@@ -331,7 +350,8 @@ export class Session {
   redo(): void {
     const next = this.redoStack.pop();
     if (!next) return;
-    this.undoStack.push({ fb: this.fb, changes: this.changes });
+    this.undoStack.push({ fb: this.fb, changes: this.changes, voted: this.voted });
+    this.voted = next.voted;
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = this.redoStack.length > 0;
@@ -389,7 +409,7 @@ export class Session {
         if (draft) {
           this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom(draft.file) })); // one step: Undo goes back to what is saved
           this.voted = draft.voted ?? {}; // asked for when it was, not now
-          this.changes = this.changes.map((c) => ({ ...c, asked: draft.asked?.[c.id] }));
+          this.changes = this.changes.map((c) => ({ ...c, asked: draft.asked?.[c.id], earlier: draft.earlier?.[c.id] }));
           this.keepDraft();
         }
       }

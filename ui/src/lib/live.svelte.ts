@@ -5,7 +5,7 @@
 // the list it is drawn from there; once applied it is `kept` until the step that draws it has run again. One asked for in
 // the chat is drawn from the moment the server has read it. Whoever asked last, by hand or in the chat, is what shows, and
 // what both asked of one thing adds up as it does in the edit (`added`).
-import { fromDirection, type Change } from './changes';
+import { fromDirection, parts, type Change } from './changes';
 import type { LiveAnswer, LivePlan, Waiting } from './livePlan';
 import type { ChangeFields, DirectionAnswer, FeedbackApplied } from './types';
 
@@ -77,6 +77,7 @@ export function askedElse(held: Change[], id: string, fields: string[]): boolean
 export function inOrder(held: Change[], hand: Change[], votes: Record<string, { action: string } | undefined>, voted: Record<string, number>): Change[] {
   const no = Object.entries(votes).flatMap(([id, v]): Change[] => (v?.action === 'reject' ? [{ id, action: 'reject', label: '', asked: voted[id] }] : []));
   return [...held, ...hand, ...no]
+    .flatMap((c) => c.earlier && c.fb ? parts(c.fb).map(([k, fb]) => ({ ...c, fb, asked: c.earlier![k] ?? c.asked })) : [c])
     .map((c, n) => ({ c, n }))
     .sort((a, b) => (a.c.asked ?? 0) - (b.c.asked ?? 0) || a.n - b.n)
     .reduce<Change[]>((all, { c }) => layered(all, [c]), []);
@@ -96,11 +97,12 @@ export class LiveEdit {
 
   constructor(private readonly ask: (rev?: string) => Promise<LiveAnswer>, private readonly settled: (w: Waiting) => void) {}
 
-  /** The changes the run has and the plan has not. */
-  get held(): Change[] {
+  /** Keep messages separate until they have been ordered with the edits by hand. */
+  get requests(): Change[] {
     const said = this.waiting.filter((w) => w.state === 'waiting').flatMap((w) => read(w.changes).map((c) => ({ ...c, asked: this.came.get(w.id) })));
-    return inOrder([...this.kept.map((k) => k.change), ...said], [], {}, {});
+    return [...this.kept.map((k) => k.change), ...said];
   }
+  get held(): Change[] { return inOrder(this.requests, [], {}, {}); }
   get waits(): boolean { return this.waiting.some((w) => w.state === 'waiting'); }
   /** Something is still being made that the picture needs. */
   get busy(): boolean { return this.waits || !!this.plan?.making; }

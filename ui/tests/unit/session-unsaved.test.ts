@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { withPart } from '../../src/lib/changes';
+import { inOrder } from '../../src/lib/live.svelte';
 import type { Decision } from '../../src/lib/reviewModel';
 import { addNote, vote } from '../../src/lib/reviewModel';
 
@@ -24,6 +26,64 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(s.fb.dirty).toBe(false);
     s.redo();
     expect(s.fb.dirty).toBe(true);
+  });
+
+  it('saves a later rejection on its own and Undo restores the earlier edit', async () => {
+    const { s } = await session();
+    for (const kind of ['caption', 'move', 'graphic:title', 'broll']) {
+      for (const time of [0, 0.017, 1.433, 3, 9.98]) {
+        const item = { ...d, id: `${kind}:0123456789` };
+        const change = { ...item, label: 'Moved', fb: { time } };
+        s.edit((fb) => ({ fb, changes: [change] }));
+        s.edit((fb, changes) => ({ fb: vote(fb, item, 'reject'), changes }));
+        expect(s.feedbackFile().decisions).toEqual([{ ...item, action: 'reject' }]);
+        expect(s.changes).toHaveLength(0);
+        const rejected = s.voted[item.id];
+        s.undo();
+        expect(s.feedbackFile().decisions).toMatchObject([{ ...item, action: 'change', time }]);
+        s.redo();
+        s.edit((fb) => ({ fb, changes: [change] }));
+        expect(s.fb.votes[item.id]).toBeUndefined();
+        s.undo();
+        expect(s.voted[item.id]).toBe(rejected);
+        s.redo();
+      }
+    }
+  });
+
+  it('changing only the duration keeps a newer chat correction, even after a reload', async () => {
+    const { app, s } = await session();
+    const item = { id: 'caption:0123456789', rev: 'r1', t: 1, stage: 'captions' };
+    const text = 'Meet me on Thursday.';
+    const said = 'Meet me on Friday.';
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [{ id: item.id, rev: item.rev, action: 'change', text }], notes: [] });
+    await s.loadFeedback();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const chat = [{ id: item.id, label: said, asked: 50, fb: { text: said } }];
+    const shown = (changes: typeof s.changes) => inOrder(chat, changes, {}, {})[0].fb;
+    for (let i = 0; i < 20; i++) {
+      const hold = 1.5 + i / 10;
+      s.edit((fb, changes) => ({ fb, changes: withPart(changes, item, 'time', { hold }, 'Caption lasts longer') }));
+      expect(shown(s.changes)).toEqual({ text: said, hold });
+    }
+    const { s: again } = await session();
+    await again.loadFeedback();
+    expect(shown(again.changes)).toEqual({ text: said, hold: 3.4 });
+    clock.mockReturnValue(200);
+    again.edit((fb, changes) => ({ fb, changes: withPart(changes, item, 'rest', { text: 'Saturday.' }, 'New words') }));
+    expect(shown(again.changes)).toEqual({ text: 'Saturday.', hold: 3.4 });
+  });
+
+  it('orders the start with its anchor and each camera setting on its own', async () => {
+    const { s } = await session();
+    const id = 'move:0123456789';
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(10);
+    const move = { time: 1, on: { take: 3 }, params: { centre: [0.5, 0.5], scale: 1.2 } };
+    s.edit((fb) => ({ fb, changes: [{ id, label: '', fb: move }] }));
+    const chat = [{ id, label: '', asked: 20, fb: { time: 2, on: { take: 4 }, params: { scale: 1.3 } } }];
+    clock.mockReturnValue(30);
+    s.edit((fb) => ({ fb, changes: [{ id, label: '', fb: { ...move, params: { ...move.params, centre: [0.6, 0.5] } } }] }));
+    expect(inOrder(chat, s.changes, {}, {})[0].fb).toEqual({ time: 2, on: { take: 4 }, params: { scale: 1.3, centre: [0.6, 0.5] } });
   });
 
   it('after a save, undoing back to the saved state is clean, and undoing past it is not', async () => {

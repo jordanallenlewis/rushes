@@ -721,7 +721,12 @@ class Plans:
         if not spoken:
             self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"], quiet=True))])
         if not looks["sound"]:
-            stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
+            say = "You hear the recorded voice until the mix is ready." if voice["key"] else "The mix is on its way."
+            if not spoken:
+                say = (
+                    "The voice is being copied for the preview." if speaking else "The voice could not be copied for the preview."
+                )
+            stand_ins.append({"id": "sound", "say": say, "ready": False})
 
         beats: list[float] = []
         if looks["sound"] and (bus := work / "fx_bus.wav").is_file():
@@ -812,7 +817,7 @@ def _voice(ing: dict, take: Path) -> dict:
     if not row.get("sound"):
         return {"key": None, "file": None, "offset": 0.0, "row": row}
     offset = float((ing.get("offsets") or {}).get(role, 0.0) or 0.0)
-    return {"key": Path(row["dir"]).name, "file": Path(row["dir"]) / "voice24.wav", "offset": offset, "row": row}
+    return {"key": Path(row["dir"]).name, "file": read.voice_target(row), "offset": offset, "row": row}
 
 
 def _jobs(row: dict, pieces: list, hurry: bool = True) -> list[tuple[Path, Callable[[], Any]]]:

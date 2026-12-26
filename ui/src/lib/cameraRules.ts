@@ -5,7 +5,12 @@
 import { even, us6 as r6 } from './captionRules';
 
 /** Output frames [f0, f1): the scale and the centre of the crop from their start to their end (`Seg` of render/camera.py). */
-export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string; /** The move of the review it is part of. */ of?: string }
+export interface LiveMove {
+  f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string;
+  /** The move of the review it is part of. */
+  of?: string;
+  pauses?: { from: number; n: number; join: number }[];
+}
 type Key = [number, number, number, number]; // frame, scale, x, y
 interface Shape { f0: number; f1: number; scale0: number; scale1: number; centre: [number, number][]; ease: string; path?: Key[]; hold_to?: number }
 export interface LayMove extends Shape {
@@ -40,7 +45,14 @@ export function ease(name: string, x: number): number {
 }
 /** Scale and the corner of the crop on frame `f` of one segment. */
 function on(m: LiveMove, f: number): [number, number, number, number] {
-  const e = ease(m.ease, (f - m.f0) / Math.max(1, m.f1 - 1 - m.f0));
+  // Restored frames hold the join without using up any of the move's easing curve.
+  const frame = m.pauses?.find((p) => p.from <= f && f < p.from + p.n)?.join ?? f;
+  let elapsed = frame - m.f0, length = m.f1 - m.f0;
+  for (const p of m.pauses ?? []) {
+    if (frame >= p.from + p.n) elapsed -= p.n;
+    length -= p.n;
+  }
+  const e = ease(m.ease, elapsed / Math.max(1, length - 1));
   const s = m.s0 + (m.s1 - m.s0) * e;
   const d = 1 / m.s0 - 1 / m.s1;
   const v = Math.abs(d) < 1e-12 ? e : (1 / m.s0 - 1 / s) / d;

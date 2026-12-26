@@ -430,7 +430,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const silent = (x: { id: string }) => gone(x.id) || turnedOff(changes, x.id);
   if (mix === 'mix_sfx.wav' && hits.length && hits.every(silent)) mix = 'mix.wav';
   if (mix && beds.length && beds.every(silent)) mix = 'voice_bus.wav';
-  if (cutTo) ({ moves, shades: out.shades } = joined(plan, { ...out, moves }));
+  if (cutTo) ({ moves, shades: out.shades } = joined(plan, { ...out, moves }, changes));
   return { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix }, ...(later.size ? { later: [...later] } : {}) };
 }
 
@@ -523,11 +523,17 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
 
 /** What came back looks like its neighbours (#1104): the view the camera has at the join is held through it, and it has the
  * colours of the scene it lies in. */
-function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades'> {
-  const moves = [...now.moves];
+function joined(plan: LivePlan, now: LivePlan, changes: Change[]): Pick<LivePlan, 'moves' | 'shades'> {
+  const back = stretchesBack(plan, now);
+  const timed = new Set(changes.filter((c) => c.fb?.time !== undefined || c.fb?.hold !== undefined).map((c) => c.id));
+  const moves = now.moves.map((m) => {
+    if (m.of && timed.has(m.of)) return m;
+    const pauses = back.filter((p) => m.f0 < p.from && p.from + p.n < m.f1);
+    return pauses.length ? { ...m, pauses } : m;
+  });
   let shades = [...now.shades];
-  for (const { from, n, join, start } of stretchesBack(plan, now)) {
-    const [x, y, w] = moveAt(now.moves, join);
+  for (const { from, n, join, start } of back) {
+    const [x, y, w] = moveAt(moves, join);
     const s = 1 / w;
     let free = from; // where somebody put a move there, that is what shows
     for (const [a, b] of [...now.moves.map((m): [number, number] => [m.f0, m.f1]).filter(([a, b]) => a < from + n && from < b).sort((p, q) => p[0] - q[0]), [from + n, from + n]]) {

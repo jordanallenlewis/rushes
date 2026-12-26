@@ -207,6 +207,23 @@ describe('a part that was brought back', () => {
     const early = changed(timedPlan, timedPack, [change('cut:b', { edges: { src0: 9 } })], {});
     expect(moveAt(early.moves, 60)).toEqual(moveAt(timedPlan.moves, 60));
   });
+  it('pauses a crossing camera move at the join and resumes on the next planned frame', () => {
+    for (const ease of ['linear', 'ease-in', 'ease-out', 'ease-in-out']) {
+      for (const n of [1, 12, 30, 43, 90]) {
+        const move: LiveMove = { ...plan.moves[0], f0: 90, f1: 150, s1: 1.12, c1: [0.54, 0.46], ease };
+        const removed = [{ ...pack.removed[0], src1: 14 + n / 30 }];
+        const now = changed({ ...plan, moves: [move] }, { ...pack, removed }, [], no('removed:x'));
+        for (let f = 90; f < 150 + n; f++) {
+          const original = f < 120 ? f : Math.max(119, f - n);
+          expect(moveAt(now.moves, f)).toEqual(moveAt([move], original));
+        }
+      }
+    }
+  });
+  it('keeps the timing of a move placed by hand across the restored part', () => {
+    const now = changed(timedPlan, timedPack, [change('move:1', { time: 3, hold: 2.5 })], no('removed:x'));
+    expect(moveAt(now.moves, 120)[2]).toBeGreaterThan(moveAt(now.moves, 149)[2]);
+  });
   it('says which part of the look comes with the update', () => {
     const now = changed(finished, timedPack, [], no('removed:x'));
     expect(notShown(timedPack, finished, [], no('removed:x'), now)).toMatch(/clean cut-out of the person comes with the update\./);

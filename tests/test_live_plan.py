@@ -354,6 +354,19 @@ def test_the_routes(sample_run, tmp_path):
     assert c.get(f"/media/{take}/@font/{'0' * 20}").status_code == 404
 
 
+def test_live_says_when_the_voice_copy_failed_before_the_mix_was_ready(sample_run):
+    ctx = ctx_of(sample_run)
+    (ctx.outdir / "work/mix.wav").unlink()
+    ing = json.loads((ctx.outdir / "work/ingest.json").read_text())
+    voice = live_plan._voice(ing, ctx.take)["file"]
+    voice.unlink()
+    plans = Plans()
+    plans.voices._failed.add(voice)
+    doc = plans.build(ctx)
+    assert doc["sound"]["voice"] is None and doc["sound"]["mix"] is None
+    assert next(s["say"] for s in doc["stand_ins"] if s["id"] == "sound") == "The voice could not be copied for the preview."
+
+
 def test_the_first_picture_never_waits_for_the_voice_of_the_whole_recording(tmp_path, monkeypatch):
     run, go, pictured = tmp_path / "run", threading.Event(), threading.Event()
     voice = tmp_path / "voice24.wav"

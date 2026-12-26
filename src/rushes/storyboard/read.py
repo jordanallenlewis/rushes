@@ -13,6 +13,7 @@ Invariants:
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
+- An interrupted voice copy leaves neither WAV. Test: tests/test_play_copies.py::test_an_interrupted_voice_copy_leaves_neither_wav
 """
 
 from __future__ import annotations
@@ -153,15 +154,37 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------- sound
+def voice_target(row: dict) -> Path:
+    """The file whose presence tells the run and Live that both voice copies are ready."""
+    import soundfile as sf  # noqa: PLC0415
+
+    folder = Path(row["dir"])
+    play, hear, done = folder / "voice24.wav", folder / VOICE, folder / "voice.done"
+    for wav in (play, hear):
+        if not wav.is_file():
+            return wav
+    if done.is_file():
+        return play
+    # Older copies have no exit check. A genuinely shorter audio track needs just one successful retry.
+    try:
+        if row.get("duration") and all(sf.info(p).duration >= row["duration"] for p in (play, hear)):
+            return play
+    except (OSError, sf.SoundFileError):
+        pass
+    return done
+
+
 def voice_files(row: dict, quiet: bool = False) -> tuple[Path, Path]:
     """(24 kHz mono for playing, 16 kHz mono for the recogniser). ``quiet``: behind other work, such as the first picture."""
+    import soundfile as sf  # noqa: PLC0415
+
     folder = Path(row["dir"])
     play, hear = folder / "voice24.wav", folder / VOICE
-    if play.is_file() and hear.is_file():
+    if voice_target(row).is_file():
         return play, hear
     folder.mkdir(parents=True, exist_ok=True)
     with file_lock(folder / ".voice.lock"):
-        if play.is_file() and hear.is_file():  # a run and a studio may both want it
+        if voice_target(row).is_file():  # a run and a studio may both want it
             return play, hear
         with atomic_write(play) as a, atomic_write(hear) as b:
             one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
@@ -171,8 +194,15 @@ def voice_files(row: dict, quiet: bool = False) -> tuple[Path, Path]:
             # a broken stream still gives its good part; -xerror would throw that away
             cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
             r = in_the_background([*cmd, *one, *mixed, "-ar", "16000", str(b)], hurry=not quiet)
-            if a.stat().st_size <= 44 if a.is_file() else True:
-                raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
+            if was_stopped(r.returncode) or r.returncode < 0:
+                raise Stopped("The voice copy was stopped.")
+            try:
+                complete = r.returncode == 0 and all(p.is_file() and sf.info(p).frames > 0 for p in (a, b))
+            except sf.SoundFileError:
+                complete = False
+            if not complete:
+                raise OSError("The voice could not be copied for the preview.")
+        (folder / "voice.done").touch()
     return play, hear
 
 

@@ -1,11 +1,14 @@
 """An edit planned without the studio has its light copies too (rushes.play_copies, #1069)."""
 
 import json
+import subprocess
 import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from rushes import play_copies
 from rushes.play_copies import PlayCopies
@@ -106,6 +109,49 @@ def test_an_interrupted_run_stops_its_copies_at_once(monkeypatch, tmp_path):
     copies.close(False)
     assert time.monotonic() - began < 5
     assert copies._children.started and all(p.poll() is not None for p in copies._children.started)
+
+
+@pytest.mark.parametrize("code", [-9, -15, 255, 130, 1])
+@pytest.mark.parametrize("seconds", [0.05, 0.25, 0.5, 0.95])
+def test_an_interrupted_voice_copy_leaves_neither_wav(monkeypatch, tmp_path, code, seconds):
+    read = live_plan.read
+    source = tmp_path / "recording.wav"
+    sf.write(source, np.zeros(48000), 48000)
+    voice = live_plan._voice({"main": str(source)}, tmp_path)
+    real = read.in_the_background
+
+    def stopped(cmd, hurry):
+        i = cmd.index("-i")
+        short = real([*cmd[:i], "-t", str(seconds), *cmd[i:]], hurry=hurry)
+        assert short.returncode == 0 and sf.info(cmd[-1]).duration == pytest.approx(seconds)
+        return subprocess.CompletedProcess(cmd, code, b"", b"")
+
+    with monkeypatch.context() as m:
+        m.setattr(read, "in_the_background", stopped)
+        with pytest.raises(OSError, match="voice"):
+            read.voice_files(voice["row"], quiet=True)
+    assert not voice["file"].exists()
+    assert not (voice["file"].parent / read.VOICE).exists()
+    play, hear = read.voice_files(voice["row"])
+    assert [sf.info(p).duration for p in (play, hear)] == [1, 1]
+
+
+def test_live_retries_an_older_short_voice_copy_once(tmp_path, monkeypatch):
+    source = tmp_path / "recording.wav"
+    sf.write(source, np.zeros(48000), 48000)
+    ing = {"main": str(source)}
+    folder = live_plan._voice(ing, tmp_path)["file"].parent
+    for name, rate in (("voice24.wav", 24000), (live_plan.read.VOICE, 16000)):
+        sf.write(folder / name, np.zeros(rate // 2), rate)
+    voice = live_plan._voice(ing, tmp_path)
+    assert not voice["file"].exists()
+    row = voice["row"]
+    row["duration"] = 2.0  # even a complete audio track can end before the picture
+    both = live_plan.read.voice_files(row)
+    assert all(sf.info(p).duration == 1 for p in both)
+    monkeypatch.setattr(live_plan.read, "in_the_background", lambda *a, **kw: pytest.fail("already complete"))
+    assert live_plan.read.voice_files(row) == both
+    assert live_plan._voice(ing, tmp_path)["file"].is_file()
 
 
 def test_a_run_goes_on_when_no_copy_can_be_made(monkeypatch, tmp_path):

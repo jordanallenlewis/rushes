@@ -127,7 +127,7 @@
 
   /** Every change that is on the picture, in the order it was asked for: sent and not made yet, asked for in the chat, and
    * the ones in the list. */
-  const laid = $derived(inOrder(s.live.held, s.changes, s.fb.votes, s.voted));
+  const laid = $derived(inOrder(s.live.requests, s.changes, s.fb.votes, s.voted));
   const list = $derived(pack ? decisions(pack) : []);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
@@ -136,11 +136,12 @@
   const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
   const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
-  const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
+  const spans = $derived(shownList.map((d) => placeNow(d, laid, pack)));
+  const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked, spans); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
-  const markers = $derived<Marker[]>(shownList.map((d) => ({
-    id: d.id, ...placeNow(d, laid, pack), track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
+  const markers = $derived<Marker[]>(shownList.map((d, i) => ({
+    id: d.id, ...spans[i], track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
@@ -453,9 +454,10 @@
     untrack(() => pick(d, true));
   });
   function pick(d: Decision, focus = false) {
-    seek(d.t0 + 0.001);
+    const { t0 } = placeNow(d, laid, pack);
+    seek(t0 + 0.001);
     picked = d.id;
-    s.point = { id: d.id, at: d.t0, label: d.label };
+    s.point = { id: d.id, at: t0, label: d.label };
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -501,7 +503,9 @@
   }
   const selected = $derived.by(() => {
     const d = picked ? list.find((x) => x.id === picked) : undefined;
-    return d && t >= d.t0 - 1e-3 && t < Math.max(d.t1, d.t0 + 0.25) ? d.id : null;
+    if (!d) return null;
+    const { t0, t1 } = placeNow(d, laid, pack);
+    return t >= t0 - 1e-3 && t < Math.max(t1, t0 + 0.25) ? d.id : null;
   });
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
   let lastSet = 0;

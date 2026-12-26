@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
+import { placeNow } from '../../src/lib/tracks';
 import pack from '../../mock/fixtures/root/sample-take/_rushes/talking-head/work/draft/review.json';
 import { addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView, tally, toFeedback, vote, openRejects } from '../../src/lib/reviewModel';
 import type { ReviewPack, SignoffGroup } from '../../src/lib/types';
@@ -50,6 +51,22 @@ describe('decision list', () => {
     expect(two[currentIndex(two, at, undefined, r.id)].id).toBe(r.id);
     expect(two[currentIndex(two, at, undefined, 'other')].id).toBe('other');
     expect(currentIndex(two, at + 10, undefined, r.id)).toBe(-1);
+  });
+
+  it('keeps the picked caption through repeated frame moves, until the playhead leaves it', () => {
+    const [first, second] = list.filter((d) => d.kind === 'caption');
+    for (const fps of [24, 25, 30, 50, 60]) {
+      const start = 44 / fps;
+      const pair = [{ ...first, t0: 0, t1: start }, { ...second, t0: start, t1: start + 1 }];
+      for (const frames of [1, 2, 3, 4]) {
+        const t = (44 - frames) / fps;
+        const moved = [{ id: second.id, label: '', fb: { time: Math.round(t * 1000) / 1000 } }];
+        const spans = pair.map((d) => placeNow(d, moved));
+        expect(currentIndex(pair, t, undefined, second.id, spans)).toBe(1);
+        expect(currentIndex(pair, t - 1 / fps, undefined, second.id, spans)).toBe(0);
+        expect(currentIndex(pair, spans[1].t1, undefined, second.id, spans)).toBe(-1);
+      }
+    }
   });
 
   it('the playhead picks the innermost decision that contains it', () => {
