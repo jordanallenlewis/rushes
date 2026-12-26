@@ -855,17 +855,31 @@ def test_one_health_probe_per_url_per_process(worker_factory, ctx_factory, monke
 
 def test_unreachable_worker_is_probed_and_woken_once(ctx_factory, monkeypatch, tmp_path):
     """A worker that does not answer is asked (and its wake command run) once per process, not once per key."""
+
+    class Clock:  # only a pause of the client moves it: the start of the wake command takes no time
+        now, pauses = 0.0, []
+
+        def monotonic(self) -> float:
+            return self.now
+
+        def sleep(self, seconds: float) -> None:
+            self.pauses.append(seconds)
+            self.now += seconds
+
     marker = tmp_path / "woken"
     monkeypatch.setenv("RUSHES_REMOTE_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("RUSHES_REMOTE_PROBE_TIMEOUT", "0.5")
     monkeypatch.setenv("RUSHES_REMOTE_WAKE", f"\"{sys.executable}\" -c \"open(r'{marker}', 'a').write('x')\"")
     monkeypatch.setenv("RUSHES_REMOTE_WAKE_TIMEOUT", "0.5")
     ctx = ctx_factory(**{"fake.engine": "fake/flaky-gpu"})
-    t0 = time.monotonic()
+    clock, asked, ask = Clock(), [], rm.Client._health_once
+    monkeypatch.setattr(rm, "time", clock)
+    monkeypatch.setattr(rm.Client, "_health_once", lambda *a, **k: asked.append(1) or ask(*a, **k))
     for _ in range(4):
         assert select("fake", ctx).backends == ("cuda", "cpu")
     assert marker.read_text().count("x") == 1
-    assert time.monotonic() - t0 < 4.0
+    # asked, woken, asked, asked again when the wake limit has passed, and never after that
+    assert len(asked) == 3 and clock.pauses == [0.5]
 
 
 # ---------------------------------------------------------------------------------------------- model = "auto" remotely
