@@ -72,6 +72,7 @@ test('what was decided since is not in the video, so it is not called ready', as
   await page.goto('#/');
   await expect(page.locator('article[data-take="sample-take"]').getByTestId('project-status')).toHaveText('Changed');
   await page.goto(`${T}review`);
+  await expect(page.locator('li.dec').nth(1)).toHaveAttribute('data-state', 'rejected');
   await page.keyboard.press('Control+z'); // taken back: ready again, everywhere
   await expect(page.locator('.statusbar .state')).toContainText('Ready');
   await page.goto('#/');

@@ -60,6 +60,7 @@ for (const [w, h] of SIZES) {
         const r = await endingRuns(page, ends);
         await page.goto(hash);
         await expect(bell(page)).toBeVisible();
+        await page.waitForLoadState('networkidle').catch(() => undefined); // the page is all there: a card finds its place on what is drawn
         await page.waitForTimeout(600);
         await runLine(page);
         await r.end();
