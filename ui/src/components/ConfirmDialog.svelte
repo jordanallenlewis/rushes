@@ -8,13 +8,12 @@
   let dialog: HTMLDivElement;
   let cancel: HTMLButtonElement;
 
-  // Focus returns to whatever opened the dialog (or the document's More button when that has gone).
+  // Focus returns to whatever opened the dialog; when that has gone, focusKeep.ts finds the nearest place.
   onMount(() => {
     const opener = document.activeElement as HTMLElement | null;
     cancel.focus();
     return () => {
-      const back = opener && opener.isConnected ? opener : document.querySelector<HTMLElement>('button[aria-haspopup="menu"]');
-      requestAnimationFrame(() => back?.focus());
+      requestAnimationFrame(() => opener?.isConnected && opener.focus());
     };
   });
   function key(e: KeyboardEvent) {

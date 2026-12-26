@@ -24,6 +24,7 @@
   import Icon from './components/Icon.svelte';
   import NoticeStack from './components/NoticeStack.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import SkipLink from './components/SkipLink.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TasksPopover from './components/TasksPopover.svelte';
@@ -77,10 +78,11 @@
 
 <svelte:window onkeydown={(e) => { if (commands.dispatch(e)) keyed = performance.now(); }} />
 
+<SkipLink />
 <div class="app">
   <Sidebar />
   <div class="col">
-    <div class="view">
+    <div class="view" id="content" tabindex="-1">
       {#if !app.known && app.lost}
         <!-- nothing is known of this server, so no page claims that something is missing or was not started -->
         <Toolbar crumbs={[{ label: 'Rushes' }]} />

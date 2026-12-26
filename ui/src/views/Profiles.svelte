@@ -3,10 +3,11 @@
   // middle, and the sliders in the inspector; each slider stands for exact profile keys, shown on demand. A built-in
   // profile is never changed: it is duplicated. Nothing is saved until "Save as…".
   import { whenBack } from '../lib/whenBack.svelte';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app, styleHref } from '../lib/app.svelte';
   import { SENDS_TEXT, serviceGroups } from '../lib/aiServices';
   import { commands } from '../lib/commands.svelte';
+  import { focusHome } from '../lib/focusKeep';
   import { hub } from '../lib/hub.svelte';
   import { trouble } from '../lib/styleWords';
   import { cleanProfileDescription, profileName } from '../lib/home';
@@ -102,6 +103,14 @@
     select(all[to].id);
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
+  /** The button that was pressed goes with the profile it was for: the focus goes to the row of the one that is open now. */
+  let goingTo = $state('');
+  $effect(() => { if (goingTo && current?.id === goingTo) { goingTo = ''; void toRow(); } });
+  async function toRow() {
+    await tick();
+    const row = list?.querySelector<HTMLElement>('.prow.on .pick');
+    if (row?.offsetParent) row.focus(); else focusHome();
+  }
   const taken = () => [...(rows ?? []).map((r) => r.name), ...Object.values(store.edits).map((d) => profileSlug(String(d.answers.name ?? '')))];
   async function duplicate() {
     if (!current || current.kind !== 'builtin' || !questions?.length) return;
@@ -111,6 +120,7 @@
       if (current.id !== source.id) return;
       const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
       select(id);
+      goingTo = id;
       said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
     } catch (e) { app.error(e, 'Could not copy the profile'); }
   }
@@ -139,6 +149,7 @@
     const back = String(store.fresh[current.id]?.answers.base_profile ?? '');
     store.drop(current.id);
     select(back);
+    goingTo = back;
     said = 'The copy was discarded. Nothing was saved.';
   }
   async function saved(name: string, draft: ProfileDraft) {

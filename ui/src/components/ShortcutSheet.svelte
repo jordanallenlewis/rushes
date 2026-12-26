@@ -10,11 +10,13 @@
     return [...m.entries()].reverse();
   });
   let sheet = $state<HTMLDivElement>();
-  $effect(() => sheet?.focus());
+  $effect(() => sheet?.focus()); // focusKeep.ts gives the focus back when it closes
+  // one button: Tab goes there and no further
+  const tab = (e: KeyboardEvent) => { if (e.key === 'Tab') { e.preventDefault(); sheet?.querySelector('button')?.focus(); } };
 </script>
 
 <div class="smoke scrim" role="presentation" onclick={onclose}></div>
-<div class="sheet dialog" bind:this={sheet} tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" in:popIn out:popOut>
+<div class="sheet dialog" onkeydown={tab} bind:this={sheet} tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" in:popIn out:popOut>
   <header>
     <h2>Keyboard shortcuts</h2>
     <button class="btn ghost icon" aria-label="Close" onclick={onclose}>&#x2715;</button>

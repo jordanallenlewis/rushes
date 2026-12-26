@@ -33,6 +33,8 @@ small { font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .mono { font-family: 'JetBrains Mono Variable', ui-monospace, monospace; }
 img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
 :focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+/* the page itself, when the focus is sent there (focusKeep.ts) */
+[data-home]:focus, #content:focus { outline: none; }
 /* a text field that was clicked takes a quiet grey border; every focus rule reads --c-focus (lib/theme.svelte.ts) */
 :root[data-focus='pointer'] :is(input:where(:not([type]), [type='text'], [type='search'], [type='email'], [type='url'], [type='password'], [type='number'], [type='tel']), textarea, [contenteditable]) { --c-focus: var(--c-line-strong); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
