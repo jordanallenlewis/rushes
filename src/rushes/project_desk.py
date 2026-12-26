@@ -86,8 +86,8 @@ def add(take: Path, files: list[str]) -> dict:
             raise RushesError(
                 "usage", f"{p.name} is not a video, a sound or a picture Rushes reads", fix="mp4, mov, wav, mp3, jpg ..."
             )
-        if not guard.media_name_ok(p.name):
-            raise RushesError("usage", f"Rushes cannot use the file name {p.name!r}", fix="rename the file first")
+        if fix := guard.media_name_problem(p.name):
+            raise RushesError("usage", f"Rushes cannot use the file name {p.name!r}", fix=fix)
         if (take / p.name).exists():
             raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
     if len({p.name for p in found}) < len(found):

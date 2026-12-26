@@ -83,7 +83,9 @@ def test_only_such_a_name_is_an_error():
 
 
 CAMERA_NAMES = ["clip (1).mp4", "it's.mp4", "caf\u00e9.mov", "\u65e5\u672c.mkv", "\u05e9\u05dc\u05d5\u05dd.mp4", "\U0001f3ac take.mp4",
-                "Take, final & best #2 100%.mp4", "[HD] a+b=c.webm", "Screen Recording 2026-12-25 at 10.30.15\u202fPM.mov"]  # fmt: skip
+                "Take, final & best #2 100%.mp4", "[HD] a+b=c.webm", "Screen Recording 2026-12-25 at 10.30.15\u202fPM.mov",
+                "\u200eVideo 2026-12-25 at 10.30.15.mp4", "\u200f\u05e9\u05dc\u05d5\u05dd.mp4", "\U0001f1e9\U0001f1ea trip.mp4",
+                "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f hills.mp4"]  # fmt: skip
 
 
 @pytest.fixture
@@ -142,6 +144,29 @@ def test_a_refused_upload_says_what_is_wrong(studio):
     assert "is not a video or audio file Rushes reads" in why("notes.txt")
     assert "Rushes cannot use the file name 'a:b.mp4'" in why("a%3Ab.mp4")
     assert "Rushes cannot use the file name '_a.mp4'" in why("_a.mp4")
+
+
+@pytest.mark.parametrize(
+    ("name", "says"),
+    [
+        ("a\u00adb.mp4", "a character nobody can see (U+00AD)"),
+        ("a\u202eb.mp4", "a character nobody can see (U+202E)"),
+        ("a\U000e0061b.mp4", "a character nobody can see (U+E0061)"),
+        ("\U0001f3f4\U000e0067\U000e0062.mp4", "a character nobody can see (U+E0067)"),
+        ("what?.mp4", "without /"),
+        ("_a.mp4", "underscore or space in front"),
+        ("\u200e.a.mp4", "underscore or space in front"),
+        ("a.mp4 ", "a space at its end"),
+        ("x" * 300 + ".mp4", "a shorter name"),
+        ("nul.mp4", "Windows keeps the name nul"),
+        ("caf\udce9.mp4", "an old text encoding"),
+        ("\u200e", "in front"),
+    ],
+)
+def test_the_advice_fits_what_is_wrong_with_a_name(name, says):
+    from rushes.serve.guard import media_name_problem
+
+    assert says in media_name_problem(name)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows allows few of these names")

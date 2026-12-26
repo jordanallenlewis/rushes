@@ -28,6 +28,9 @@ def cookie_name(port: int) -> str:
 # A take, profile, stage or file name: one segment, no leading dot or underscore (no `..`, no `_rushes`).
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _JOINERS = "\u200c\u200d"  # inside emoji and in Persian and Indian words
+_MARKS = "\u200e\u200f"  # say how Hebrew and Arabic beside them reads; phones and messengers put one in front of a name
+_HARMLESS = _JOINERS + _MARKS
+_FLAG = re.compile("\U0001f3f4[\U000e0030-\U000e0039\U000e0061-\U000e007a]{3,6}\U000e007f")  # the flag of Scotland, of Wales ...
 _NAME_SPACES = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,127}")
 
 # Bind targets besides loopback: private LAN ranges only (RFC 1918, IPv6 unique local). Link-local fe80::/10 is left
@@ -103,23 +106,40 @@ WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"{d}{n}" for d in ("com", "lpt
 MEDIA_NAME_BYTES = 200  # a disk stores 255; what an upload adds while it runs must fit too
 
 
-def media_name_ok(name: object) -> bool:
-    """A name a recording directly in a take folder may have: what cameras, phones, browsers and people write, in every
-    language, such as ``clip (1).mp4``, ``it's café.mov`` or one with an emoji. One path segment every system can store:
-    no slash, none of the characters Windows refuses, nothing invisible that could change how a line reads, not hidden,
-    not ending in a dot or a space, not a Windows device name."""
-    if not isinstance(name, str) or not name or name[0] in "._-~ " or name[-1] in ". ":
-        return False
+def media_name_problem(name: object) -> str | None:
+    """Why a recording directly in a take folder may not have this name, as what to do about it, or None when it may. Good
+    is what cameras, phones, browsers and people write, in every language, such as ``clip (1).mp4``, ``it's café.mov`` or
+    one with an emoji. One path segment every system can store: no slash, none of the characters Windows refuses, nothing
+    invisible that could hide a text or change how a line reads, not hidden, not ending in a dot or a space, not a
+    Windows device name."""
+    if not isinstance(name, str) or not name:
+        return "give the file a name"
     try:
-        if len(name.encode()) > MEDIA_NAME_BYTES:
-            return False
+        size = len(name.encode())
     except UnicodeEncodeError:
-        return False
-    if any(
-        c in '/\\:*?"<>|' or (unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and c not in _JOINERS) for c in name
-    ):
-        return False
-    return name.split(".", 1)[0].strip().lower() not in WINDOWS_DEVICES
+        return "rename the file: its name is written in an old text encoding"
+    if size > MEDIA_NAME_BYTES:
+        return "give the file a shorter name"
+    if any(c in '/\\:*?"<>|' for c in name):
+        return 'rename the file without / \\ : * ? " < > |'
+    plain = _FLAG.sub("", name)
+    unseen = next(
+        (c for c in plain if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and c not in _HARMLESS), None
+    )
+    if unseen is not None:
+        return f"rename the file: its name holds a character nobody can see (U+{ord(unseen):04X}); type the name anew"
+    shown = name.strip(_MARKS)
+    if not shown or shown[0] in "._-~ ":
+        return "rename the file without a dot, dash, underscore or space in front"
+    if shown[-1] in ". ":
+        return "rename the file without a dot or a space at its end"
+    if shown.split(".", 1)[0].strip().lower() in WINDOWS_DEVICES:
+        return f"rename the file: Windows keeps the name {shown.split('.', 1)[0]} for itself"
+    return None
+
+
+def media_name_ok(name: object) -> bool:
+    return media_name_problem(name) is None
 
 
 def media_name_seen(name: object) -> bool:
