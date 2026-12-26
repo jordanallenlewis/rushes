@@ -16,10 +16,12 @@ rests on. The rules read what is said and the edit's own cards and find numbers 
 claims, orders and denials. A frame that is strong alone is an idea too. When a language model may be asked
 (`thumbnails.creative`, `llm`), it adds up to 12 more. Code checks all of them the same way: every word is said in the video,
 written on a card or part of the title, a number stands as it was said, somebody who has seen neither the video nor its title
-understands the words, and they do not repeat the title. Then every idea meets every other one. That comparison sees the
+understands the words, and they do not repeat the title. The words also keep what the sentence says
+(`rushes.thumbs.meaning`): when "not", "almost", "less than", "if" or a like word falls away, when it was a question or somebody
+else's claim, or when the next sentence takes it back, the line is not used. Then every idea meets every other one. That comparison sees the
 words, the layout and how good the picture is, in a random order, and never who wrote the idea. `ideas` in
 `thumbnails.json` has all of them, best first. A recording that says and shows little gives fewer than eight, and the log
-says so.
+says so. On an upright picture the words go across, above or below the face.
 
 **2. Layouts** (`rushes.thumbs.formats`). A layout is a small description: what it is, what the footage must have, how many
 words it takes and where they stand.
@@ -43,7 +45,8 @@ person in it. It takes the place of the weakest thumbnail only when it wins agai
 `auto` picks layouts that fit and differ. A list such as `["number", "statement"]` names them, in that order. `formats` in
 `thumbnails.json` says for every layout whether the recording supports it and why, and each thumbnail's `design.why` says why
 it has the one it has. When fewer layouts fit than thumbnails are asked for, the others are the same layout with another
-picture, and `notices` says so.
+picture, and `notices` says so. When you name layouts that this recording does not support, others take their place and the
+notice names them.
 
 **3. Pictures.** Frames come from the edit, under the rules of [Only clean pictures of the edit](#only-clean-pictures-of-the-edit).
 Words that are said while something is shown stand on that picture. On a recorded screen the line that shows what is said is

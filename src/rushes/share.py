@@ -51,7 +51,7 @@ import jsonschema
 
 from . import profiles as P
 from .contract import RushesError
-from .schema import json_schema
+from .schema import THUMB_FORMATS, json_schema
 
 FORMAT = 1  # version of the [share] table and of the lock
 SCHEMA = 1  # version of the profile keys (#50); an older file would be migrated, a newer one is refused
@@ -336,6 +336,15 @@ def _music(v: Any) -> Verdict:
 
 def _cold_open(v: Any) -> Verdict:
     return None if v in ("off", "auto") else ("own", "a phrase of one video")
+
+
+def _layouts(v: Any) -> Verdict:
+    """``auto``, ``off``, or names of built-in layouts, each once."""
+    if isinstance(v, str):
+        return None if v in ("auto", "off", *THUMB_FORMATS) else ("own", "a layout that is not built in")
+    if len(set(v)) < len(v):
+        return "list", "holds an item twice"
+    return None if all(x in THUMB_FORMATS for x in v) else ("own", "a layout that is not built in")
 
 
 def _at_most(count: int) -> Callable[[Any], Verdict]:
@@ -675,6 +684,7 @@ _shared(
     max_candidates=(3, 240),
     work_height=(0, 2160, _off_or(240)),
     skin_finish=(0, 0.2),
+    formats=_layouts,
     min_phash_distance=(1, 32),
     min_eye_open=(0, 1.5),
     max_pucker=(0, 1),

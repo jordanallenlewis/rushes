@@ -128,7 +128,7 @@ def supported(material: Material, ideas: list[dict]) -> dict[str, dict[str, Any]
     found = {name: [idea for idea in ideas if idea["format"] == name] for name in NAMES}
     out: dict[str, dict[str, Any]] = {}
 
-    def say(name: str, fits: bool, why: str) -> None:
+    def say(name: str, fits: object, why: str) -> None:
         out[name] = {"fits": bool(fits), "why": why}
 
     def quoted(name: str) -> str:

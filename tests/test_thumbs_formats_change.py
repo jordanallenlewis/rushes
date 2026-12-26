@@ -230,3 +230,14 @@ def test_only_a_person_keeps_a_second_picture_behind_them(monkeypatch):
     assert design_set._with_pictures(None, idea, {"pictures": pair})["pictures"] == pair[:1]
     behind = [{"kind": "person", "path": "a"}, pair[1]]
     assert design_set._with_pictures(None, idea, {"pictures": behind})["pictures"] == behind
+
+
+@ffmpeg_only
+def test_a_chosen_frame_for_one_thumbnail_is_never_half_of_a_pair(ctx_factory, tmp_path, monkeypatch):
+    """One thumbnail is asked for, and two opposing words are the best idea: the person's own frame still gets one that shows it."""
+    real = design_set.thinking.choose
+    pairs = lambda ranked, *a, **k: [i for i in ranked if i["format"] == "contrast"][:1] or real(ranked, *a, **k)  # noqa: E731
+    monkeypatch.setattr(design_set.thinking, "choose", pairs)
+    ctx = _recording(ctx_factory, tmp_path, monkeypatch, "film", **{"thumbnails.count": 1})
+    card = _change(ctx, frame=2.0)["items"][0]
+    assert card["layout"] not in ("contrast", "before_after") and card["take_t"] == pytest.approx(2.0, abs=0.1)

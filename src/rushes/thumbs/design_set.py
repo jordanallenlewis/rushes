@@ -36,6 +36,7 @@ from .formats import BY_ID, Material, supported
 from .rounds import Card, Look, improve, look, passes, start
 
 DRAFT = (480, 270)
+PAIRS = ("contrast", "before_after")  # layouts of two pictures
 DRAFTS = 10  # ideas that are drawn small
 WAITING = 8  # ideas kept for a thumbnail that has to start again
 PEOPLE_FIRST = ("number", "statement", "callout", "episode", "chart")  # layouts that a speaker carries
@@ -340,8 +341,14 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
     cards: list[Card] = []
     sides = ("left", "right", "left")
     if shop.first is not None and chosen:
-        best = next((i for i, idea in enumerate(chosen) if idea["format"] not in ("contrast", "before_after")), 0)
-        chosen.insert(0, chosen.pop(best))
+        best = next((i for i, idea in enumerate(chosen) if idea["format"] not in PAIRS), None)
+        if best is not None:
+            chosen.insert(0, chosen.pop(best))
+        else:  # their own frame is never half of a pair
+            alone = {"id": "i0", "format": "cinematic", "words": [], "quote": "", "at": None, "by": "person"}
+            single = next((idea for idea in waiting if idea["format"] not in PAIRS), None)
+            waiting = [idea for idea in waiting if idea is not single]
+            chosen[0] = single or {**alone, "promise": thinking.promise(alone)}
         maker.fixed[chosen[0]["id"]] = shop.first
     for idea in ranked:
         maker.turn[idea["id"]] = 0
