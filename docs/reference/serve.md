@@ -102,7 +102,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/profile/preview/{id}` | preview status and picture coordinates for the beforeafter route with `view=before` or `view=after`. The server holds up to 12 previews in memory. |
 | `POST /api/hardware {gpu?, worker?, reserve?}` | choose the devices and `"reserve": "run"` or `"studio"` (`hardware.*` in `settings.toml`) |
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
-| `GET /api/takes` | the takes under the root, their run folders and states |
+| `GET /api/takes` | the takes under the root, their run folders and states. A folder without a video or a run is listed only when it was made as a project here (`started: true`, a mark in `_rushes/started.json`) |
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
 | `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device or through a proxy `here` is `false`, and nothing about the account is in the answer; `account` is `false` with `--no-account`. `ending`: signed out, and the site has not heard of it yet |
 | `GET /api/hub/account` | asks the site whether it still knows the sign-in: `{handle, may_write, why_not, since}`; `why_not` is null or `{code, message}`: `read_only` (paused for everyone), `muted` (this person, the reason is on their account page) or `no_handle`. 409 `signed_out` when it does not; the sign-in is then gone here too |
@@ -122,6 +122,8 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
 | `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart. Partials expire after seven days without writes. Studio checks at startup, hourly and when uploads start or resume |
+| `DELETE /api/takes/{take}/upload/{name}` | forget a resumable upload that was cancelled: the hidden part that has arrived goes, never a file of the take |
+| `POST /api/takes/{take}/discard {}` | take a project that never ran off the list: an empty one goes with its folder, one with any file in it keeps every file and is hidden |
 | `GET /api/doctor` | `rushes doctor` for the first run: `{ok, report, error, warnings}`, whole even when doctor fails (no ffmpeg) |
 | `POST /api/takes/example {}` | copy the bundled CC0 sample take to `<root>/sample-take` (501 when the install has none) |
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |

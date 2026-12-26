@@ -7,12 +7,16 @@ Without openat (Windows) the same steps go by path after an lstat check: best ef
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
+import json
 import os
 import secrets
 import stat
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from ..cache import rename_shared
@@ -113,21 +117,22 @@ def is_link(root: Path, name: str) -> bool:
 
 
 class Folder:
-    """A take folder ``root/name`` held open without following a link (a descriptor on POSIX, a checked path
+    """A take folder ``root/name`` (or one inside it: ``root, name, "_rushes"``) held open without following a link (a descriptor on POSIX, a checked path
     elsewhere). Use as a context manager; ``Refused`` when it is a link, missing or not a folder."""
 
-    def __init__(self, root: Path, name: str):
+    def __init__(self, root: Path, *names: str):
         self.fd: int | None = None
-        self.path = Path(os.path.realpath(root)) / name
+        self.path = Path(os.path.realpath(root)).joinpath(*names)
+        what = "/".join(names)
         try:
             if guard._AT:  # noqa: SLF001
-                self.fd = guard._open_dir_beneath(root, [name])  # noqa: SLF001
+                self.fd = guard._open_dir_beneath(root, list(names))  # noqa: SLF001
             else:
-                self.path = guard._no_links(root, [name])  # noqa: SLF001
+                self.path = guard._no_links(root, list(names))  # noqa: SLF001
                 if not self.path.is_dir():
-                    raise Refused(name)
+                    raise Refused(what)
         except OSError:
-            raise Refused(name) from None
+            raise Refused(what) from None
 
     def __enter__(self) -> Folder:
         return self
@@ -153,6 +158,28 @@ class Folder:
         except OSError:
             return False
         return stat.S_ISREG(st.st_mode)
+
+    def names(self) -> list[str]:
+        return os.listdir(self.fd if self.fd is not None else self.path)
+
+    def mkdir(self, name: str) -> None:
+        """Make the folder ``name`` in here unless there is one (or anything else of that name)."""
+        with contextlib.suppress(FileExistsError):
+            if self.fd is not None:
+                os.mkdir(name, 0o755, dir_fd=self.fd)
+            else:
+                os.mkdir(self.path / name, 0o755)
+
+    def rmdir(self, name: str) -> bool:
+        """Remove the folder ``name``, only when it is empty."""
+        try:
+            if self.fd is not None:
+                os.rmdir(name, dir_fd=self.fd)
+            else:
+                os.rmdir(self.path / name)
+        except OSError:
+            return False
+        return True
 
     def create_temp(self, name: str) -> tuple[str, int]:
         """A new hidden ``.<name>.<hex>.part`` opened for writing (O_CREAT | O_EXCL | O_NOFOLLOW, mode 0644)."""
@@ -278,3 +305,68 @@ def copy_new(folder: Folder, src: Path, name: str) -> None:
         folder.remove(temp)
         raise
     folder.publish(temp, name)
+
+
+# ------------------------------------------------------------------------------------------------ projects without footage
+# A project somebody made that has no footage and no run yet is only a folder. ``_rushes/started.json`` in it says that
+# Rushes made it (or was told to use it), so the project list shows it and leaves every other folder alone. The mark is
+# in the folder, so it moves with the folder and goes with it.
+STARTED_FILE = "started.json"
+STARTED_SCHEMA = "rushes.started/1"
+
+
+def mark_started(root: Path, name: str, made: bool) -> None:
+    """Mark ``root/name`` as a project. ``made``: Rushes made the folder, so it may remove it again while it is empty. A
+    mark that is there stays as it is. A folder that takes no mark is still a folder to put footage in: no error."""
+    doc = {"schema": STARTED_SCHEMA, "made": made, "at": round(time.time(), 3)}
+    with contextlib.suppress(OSError, Refused):
+        with Folder(root, name) as take:
+            take.mkdir("_rushes")
+        with Folder(root, name, "_rushes") as rushes:
+            if rushes.lexists(STARTED_FILE):
+                return
+            temp, fd = rushes.create_temp(STARTED_FILE)
+            try:
+                write_all(fd, (json.dumps(doc, indent=2) + "\n").encode())
+            finally:
+                os.close(fd)
+            with contextlib.suppress(Exists):
+                rushes.publish(temp, STARTED_FILE)
+
+
+def started(take: Path) -> dict | None:
+    """The mark of ``mark_started`` in the take folder, or None (no mark, a link, not ours)."""
+    p = Path(take) / "_rushes" / STARTED_FILE
+    try:
+        if p.is_symlink() or p.parent.is_symlink() or not p.is_file() or p.stat().st_size > 4096:
+            return None
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) and doc.get("schema") == STARTED_SCHEMA else None
+
+
+def discard(root: Path, name: str, partial: Callable[[str], bool]) -> bool:
+    """Take a project back that never ran and holds nothing: its mark goes, the parts of files that never arrived whole
+    (``partial`` knows their names) go, and so does the folder when Rushes made it. False, with nothing touched, when
+    anything else is in the folder: footage is never deleted. Folders go with rmdir alone, so a file that comes in
+    meanwhile stays, and its folder with it."""
+    mark = started(Path(os.path.realpath(root)) / name)
+    if mark is None:
+        return False
+    with Folder(root, name) as take:
+        parts = [n for n in take.names() if partial(n) and take.regular(n)]
+        if set(take.names()) - {*parts, "_rushes"}:
+            return False
+        with Folder(root, name, "_rushes") as rushes:
+            if set(rushes.names()) != {STARTED_FILE}:
+                return False
+            for n in parts:
+                take.remove(n)
+            rushes.remove(STARTED_FILE)
+        take.rmdir("_rushes")
+    if mark.get("made") is True:
+        path = Path(os.path.realpath(root)) / name
+        with contextlib.suppress(OSError):  # not empty any more, or in use: the folder stays, without its mark
+            os.rmdir(path)
+    return True

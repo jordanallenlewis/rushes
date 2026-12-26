@@ -65,6 +65,7 @@ def new(folder: Path, *, example: bool = False) -> dict:
         made = False
     if not made:
         raise RushesError("usage", f"{folder.name!r} already exists", fix="pick another name, or add footage to that one")
+    home.mark_started(folder.parent, folder.name, made=True)
     if files:
         with home.Folder(folder.parent, folder.name) as into:
             for f in files:

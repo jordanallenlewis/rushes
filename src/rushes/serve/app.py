@@ -1256,6 +1256,34 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "send only hidden: true or false", fix='send {"hidden": true}')
         return await cli(["project", "hide" if body.get("hidden", True) else "unhide", str(t)])
 
+    def _is_partial(name: str) -> bool:
+        whole = name[1:].removesuffix(".resume")
+        return (
+            name.startswith(".")
+            and name.endswith(".resume")
+            and home.new_name_ok(whole)
+            and Path(whole).suffix.lower() in VIDEO_EXT | AUDIO_EXT
+        )
+
+    @handle("serve take discard")
+    async def take_discard_ep(request: Request) -> Response:
+        """Take a project that never ran off the list. An empty one goes, with its folder when Rushes made it; one with
+        anything in its folder keeps every file and is hidden, as ``project hide`` does."""
+        take = request.path_params["take"]
+        t = take_dir(take)
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        with open_take(take):  # not through a link
+            pass
+        if projects.list_projects(t, sizes=False):
+            raise RushesError("locked", f"{take} has runs", fix="delete them with POST /api/takes/{take}/delete")
+        if any(which == take for which, _name in resuming):
+            raise RushesError("locked", f"a file is still being sent to {take}", fix="stop sending it, then try again")
+        removed = home.discard(root, take, _is_partial)
+        if not removed:
+            await anyio.to_thread.run_sync(hidden_mod.hide, t)
+        return _ok("serve take discard", {"take": take, "removed": removed, "hidden": not removed})
+
     @handle("project restore")
     async def project_restore_ep(request: Request) -> Response:
         t = take_dir(request.path_params["take"])
@@ -1713,6 +1741,8 @@ def build_app(cfg: Config) -> Starlette:
             raise taken from None
         if not created and not exist_ok:
             raise taken
+        await anyio.to_thread.run_sync(home.mark_started, root, name, created)
+        await anyio.to_thread.run_sync(hidden_mod.unhide, path)  # a card taken off the list under this name comes back
         return _ok("serve take new", {"take": name, "path": str(path), "created": created}, 201 if created else 200)
 
     def open_take(take: str) -> home.Folder:
@@ -1751,12 +1781,7 @@ def build_app(cfg: Config) -> Starlette:
         cutoff = time.time() - 7 * 86400
         with os.scandir(folder.fd if folder.fd is not None else folder.path) as entries:
             for entry in entries:
-                if not entry.name.startswith(".") or not entry.name.endswith(".resume"):
-                    continue
-                name = entry.name[1:].removesuffix(".resume")
-                if not home.new_name_ok(name):
-                    continue
-                if (take, name) in resuming or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+                if not _is_partial(entry.name) or (take, entry.name[1:].removesuffix(".resume")) in resuming:
                     continue
                 with contextlib.suppress(OSError):
                     if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
@@ -1784,6 +1809,22 @@ def build_app(cfg: Config) -> Starlette:
                 raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
             done = folder.regular(name)
         return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done})
+
+    @handle("serve upload")
+    async def upload_drop_ep(request: Request) -> Response:
+        """Forget a resumable upload somebody cancelled: only the hidden part that has arrived goes, never a file of the
+        take. 409 while a chunk of it is being written."""
+        take, name = request.path_params["take"], request.path_params["name"]
+        _upload_name(name)
+        with open_take(take) as folder:
+            if (take, name) in resuming:  # no await from here to the remove: no chunk starts in between
+                raise RushesError("locked", f"{name} is still being sent", fix="stop sending it, then try again")
+            try:
+                dropped = folder.partial_size(name)
+            except Refused:
+                raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
+            folder.remove(home.Folder.resume_name(name))
+        return _ok("serve upload", {"take": take, "file": name, "dropped": dropped})
 
     async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
         """One chunk of a resumable upload (#44): ``Content-Range: bytes S-E/T`` appends bytes S..E of a T-byte file
@@ -2783,9 +2824,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),
         Route("/api/takes/{take}/restore", project_restore_ep, methods=["POST"]),
         Route("/api/takes/{take}/hide", project_hide_ep, methods=["POST"]),
+        Route("/api/takes/{take}/discard", take_discard_ep, methods=["POST"]),
         Route("/api/trash", trash_ep),
         Route("/api/takes/{take}/upload/{name}", upload_ep, methods=["PUT"]),
         Route("/api/takes/{take}/upload/{name}", upload_status_ep, methods=["GET"]),
+        Route("/api/takes/{take}/upload/{name}", upload_drop_ep, methods=["DELETE"]),
         Route("/api/takes/{take}/status", status_ep),
         Route("/api/takes/{take}/run", run_ep, methods=["POST"]),
         Route("/api/takes/{take}/rerun", rerun_ep, methods=["POST"]),
@@ -3226,8 +3269,9 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         names = sorted(p.name for p in rr.iterdir() if name_problem(p.name) is None) if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
-        if not videos and not profiles:
-            continue
+        started = home.started(d) is not None
+        if not videos and not profiles and not started:
+            continue  # no footage and not made here: somebody's own folder
         rows = []
         for prof, od in runs_dirs.items():
             live = runs.live_for(od)
@@ -3256,6 +3300,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 "profiles": profiles,
                 "runs": rows,
                 "hidden": str(d.resolve()) in hidden_paths,
+                "started": started,
             }
         )
     return out

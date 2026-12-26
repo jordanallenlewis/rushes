@@ -867,7 +867,7 @@ paths:
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
+      summary: "Take folders under --root: [{take, path, hidden, started, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -1619,6 +1619,26 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/discard:
+    post:
+      tags: [serve]
+      summary: "Take a project that never ran off the list: {take, removed, hidden}"
+      description: |
+        A project made here (started: true in GET /api/takes) with nothing in its folder goes: the mark, the parts of
+        files that never arrived whole, and the folder when Rushes made it (removed: true). When anything else is in the
+        folder every file is kept and the card is hidden instead, as POST /hide does (hidden: true). 409 locked when the
+        project has runs (POST /delete takes those) or a file is being sent to it.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/restore:
     post:
       tags: [serve]
@@ -1657,6 +1677,18 @@ paths:
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
+        "409": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [serve]
+      summary: "Forget a resumable upload that was cancelled: {take, file, dropped}, the bytes that had arrived"
+      description: Removes only the hidden part that has arrived, never a file of the take. 409 locked while a chunk of it is being written.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
     put:
       tags: [serve]
@@ -2644,6 +2676,7 @@ components:
         take: {type: string, description: the id (folder name)}
         path: {type: string}
         hidden: {type: boolean, description: "the card was removed from the project list (POST /hide); the take itself is untouched"}
+        started: {type: boolean, description: "the folder was made (or taken) as a project here or with rushes project new: it is listed even before it has footage. Other folders without a video or a run are not"}
         videos: {type: array, items: {type: string}}
         sources:
           type: array
