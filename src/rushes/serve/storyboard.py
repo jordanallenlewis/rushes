@@ -124,6 +124,12 @@ class Boards:
             doc = in_time.fitted(doc, entries, self.said(take, doc, shown, self.files(take, prof)))
         return doc, shown, new[1]
 
+    def runs_on(self, run: Path) -> bool:
+        """Whether a clip runs on into the next part (``run_on``) in one of the storyboards kept here."""
+        kept = [run / "work/storyboard/proposal.json", *(run / "work/storyboard/boards").glob("*.json")]
+        docs = (got[0] for p in kept if (got := self._doc(p)) is not None)
+        return any((b.get("seen") or {}).get("runs_on") for doc in docs for b in doc["beats"])
+
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
@@ -533,7 +539,10 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
     rows = [_operation(x) for x in given]
     if dirs is not None:
         _only_ours(rows)
-    about = re.compile(r"beats/[^/]+/(?:start|end|seen|keep)|order/.+|storyboard/.+")
+    # which parts play and in what order says something about a clip only where one runs on into the next part
+    about = re.compile(
+        r"beats/[^/]+/(?:start|end|seen)|storyboard/.+" + (r"|beats/[^/]+/keep|order/.+" if boards.runs_on(run) else "")
+    )
     touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
     clips: dict[str, dict] | None = None
     if touch and dirs is not None:  # before the log is locked: looking for the style's clips reads the log as well

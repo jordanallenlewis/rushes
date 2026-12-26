@@ -1156,6 +1156,25 @@ def test_a_clip_that_came_to_the_style_after_the_shortening_is_fitted_too(dated)
     assert dated.view()["parts"][0]["shortened"] and ends_at(dated) == 2023
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_the_page_notes_the_years_when_the_next_part_goes_and_only_where_a_clip_runs_on(dated, on, monkeypatch):
+    """What fits a clip is looked up only where it is needed: a change of the order answers at once."""
+    proposed(dated, **{"from": 6.44, "hold": 1.68} if on else {})
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    if on:
+        more = {"kind": "clip", "file": "map.mp4", "from": 8.12, "hold": 0.88, "runs_on": True, "otherwise": {"kind": "speaker"}}
+        doc["beats"][1]["seen"] = more
+        path.write_text(json.dumps(doc))
+        assert ends_at(dated) == 2009
+    looked = []
+    real = Boards.pictures
+    monkeypatch.setattr(Boards, "pictures", lambda self, *a: looked.append(1) or real(self, *a))
+    on_page(dated, "out", {"entry": f"beats/{SECOND}/keep", "to": {"keep": False}})
+    assert bool(looked) is on and (f"beats/{A}/fit" in edit_log.snapshot(dated.take)) is on
+    assert ends_at(dated) == 2023
+
+
 def test_who_placed_a_clip_is_nothing_that_is_approved(dated):
     said, _ = proposed(dated)
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
