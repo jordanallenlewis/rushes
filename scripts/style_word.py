@@ -23,8 +23,8 @@ such merges are still going on, set STYLE_WORD_MERGING=1: the check then lists t
 --fix is sure of little on purpose. An option changes only in a rushes command, the word only where it reads as a plain noun
 ("the profile", "your own profiles"), and in a program only in what it plainly tells a person (a page, a help, an error).
 Everything else is listed for a person, with file and line: code blocks, SQL, commands of other programs, what may be the
-name of a field, a text that a program compares, returns or keeps (files made before may hold the old one, and then both
-have to be accepted), and a sentence that says "style" already (with the word twice it may no longer say which is
+name of a field, a text of a program that is compared, or that goes on to where nobody can see who reads it (files made before may hold
+the old one, and then both have to be accepted), and a sentence that says "style" already (with the word twice it may no longer say which is
 which). Where the old word is right, say so: `style_word: the old name` in a comment on that line for something old that
 keeps working, OTHER_MEANINGS where "profile" means something else.
 
@@ -446,7 +446,7 @@ def in_rushes_command(text: str, at: int) -> bool:  # noqa: C901
 def blocks(path: str, text: str) -> list[tuple[int, int]]:
     """Where a text holds a block of code: between fences, in <pre>, and in a document also what is set in by four."""
     found = [m.span() for m in re.finditer(r"(?ms)^[ \t>]*(?:(?:[-*+]|\w{1,3}[.)])[ \t]+)*(`{3,}|~{3,})[^\n]*\n.*?(^[ \t>]*\1[`~]*[ \t]*\r?$|\Z)", text)]
-    found += [m.span() for m in re.finditer(r"(?is)<(pre|script|style|samp)\b.*?(</\1>|\Z)", text)]
+    found += [m.span() for m in re.finditer(r"(?is)<(pre|script|samp)\b.*?(</\1>|\Z)", text)]
     if not path.endswith((".md", ".txt")):
         return found
     at, base, blank_before, inside = 0, 0, True, False  # base: how far the text of the list item we are in is set in
@@ -482,7 +482,7 @@ KIND = set(
 )  # fmt: skip
 BEFORE_MANY = set("of in for with from between to by across without into on over than where are has have and or list lists".split())
 OTHER_NOUN = re.compile(  # "the profile field", "a profile picture", "a profile of the noise"
-    r"\W{0,2}\s+(fields?|parameters?|params?|arguments?|args?|property|properties|columns?|attributes?|members?|variables?|headers?|table|flags?|options?"
+    r"\W{0,2}\s+(to|is|as)\s+[`\"]?(High|Main|Baseline)\b|\W{0,2}\s+(fields?|parameters?|params?|arguments?|args?|property|properties|columns?|attributes?|members?|variables?|headers?|table|flags?|options?"
     r"|pictures?|photos?|images?|view|shot|drawing|guided|run|trace|data)\b|\s+of\s+((the|a|an|its)\s+)?(noise|sound|light|lens|face|head|car|body|speed|memory|time|cpu|gpu)\b",
     re.I,
 )
@@ -592,7 +592,7 @@ TELLS = re.compile(
 )
 TOLD = re.compile(
     r"""(help|metavar|epilog|desc|description|title|subtitle|label|message|msg|fix|hint|text|summary|notes?|tooltip|placeholder|about|caption|heading"""
-    r"""|aria-label|lines|why|reason|detail|details|what|said|empty|shortDescription|markdownDescription)$"""
+    r"""|aria-label|lines|detail|details|what|said|empty|shortDescription|markdownDescription)$"""
 )
 STRINGS = {
     ".py": re.compile(r"""#[^\n]*|[rRbBuUfF]{0,2}(\"{3}|'{3}|"|')(?:\\.|(?!\1)[^\\])*(?:\1|\Z)""", re.S),

@@ -250,6 +250,8 @@ UNSURE = [
     ("src/a.py", 'if x.why in {"the profile"}:\n    pass'),
     ("src/a.py", 'q = ("update t " "set why = \'the profile\' where id = 1")'),
     ("src/a.py", 'x = {"Profile": 1}'),
+    ("src/a.py", 'def f():\n    return {"ok": False, "why": "the profile changed"}'),
+    ("docs/a.md", "Set the profile to High for old players."),
     ("ui/src/a.svelte", "<p>Any profile you made can become a style.</p>"),
     ("docs/a.md", "A profile is a style."),
     ("docs/a.md", "The probe ffprobe shows the profile, GOP and B-frames."),
@@ -365,6 +367,12 @@ def test_no_file_stops_the_script(repo, name, text):
     run = f"import sys, pathlib; sys.path.insert(0, {str(ROOT / 'scripts')!r}); import style_word as W; W.ROOT = pathlib.Path({str(root)!r}); W.WAITING = []; sys.argv = ['x', '--fix']; W.main()"
     r = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True, timeout=20, cwd=root)
     assert r.returncode == 0 and " left" in r.stdout, r.stderr[-900:]
+
+
+def test_the_placeholder_style_is_not_a_tag(repo):
+    old = "Look in <take>/_rushes/<style>/out.\n\n## Share your profile\n\nOpen your profile.\n"
+    new = 'Look in <take>/_rushes/<style>/out.\n\n<a id="share-your-profile"></a>\n\n## Share your style\n\nOpen your style.\n'
+    assert repo({"docs/a.md": old}, "--fix") == (0, {"docs/a.md": new})
 
 
 def test_a_long_paragraph_is_read_whole_each_time(repo):
