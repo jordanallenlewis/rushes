@@ -117,7 +117,7 @@ class Boards:
 
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
-        """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
+        """File name -> ``{key, kind, width, height, fps, source_fps, duration, light: [bool], voice}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
         found = [*read.material(take), *(made.folder(take) / r["file"] for r in made.records(take, deleted=True))]
         rushes = take / "_rushes"
@@ -135,6 +135,7 @@ class Boards:
             out[name] = {
                 "key": key, "kind": row["kind"], "duration": row["duration"], "width": row.get("width"), "height": row.get("height"),
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
+                "source_fps": row.get("fps"),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
         return out
@@ -266,6 +267,26 @@ def _log_stamp(take: Path, run: Path) -> list:
     return out
 
 
+def output_fps(take: Path, run: Path, prof: Any, files: dict[str, dict]) -> float | None:
+    """The rate cut uses, even when the page plays a slower copy."""
+    from ..pipeline import Ctx  # noqa: PLC0415
+    from ..stages.ingest import _outside, choose_rushes, media_files  # noqa: PLC0415
+
+    if prof is None:
+        return None
+    ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
+    if rate := ctx.p("render.fps"):
+        return float(rate)
+    try:
+        media = media_files(take)
+        if _outside(media, take):
+            return None
+        main, _, _ = choose_rushes(ctx, media)
+    except (OSError, RushesError):
+        return None
+    return files.get(main.name, {}).get("source_fps")
+
+
 def view(
     boards: Boards, take: Path, run: Path, prof: str, dirs: list[str], making: dict | None, rev: str | None, stamp: str
 ) -> dict:
@@ -281,7 +302,8 @@ def view(
     measured = boards.edges_ident(take, new[0], files)
     p = _profile(prof, dirs)
     have = boards.pictures(take, run, p, files)
-    style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
+    fps = output_fps(take, run, p, files)
+    style = rev_of(jsonable([have, fps, p.section("broll") if p is not None else None]))  # what can be offered
     now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
@@ -290,7 +312,7 @@ def view(
     entries = edit_log.add_up(**history)["entries"]
     doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
     said = boards.said(take, doc, shown, files)
-    offered = offers.find(doc, entries, said, p, have)
+    offered = offers.find(doc, entries, said, p, have, fps)
     laid = {s["file"] for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")}
     boards.prepare(take, run, p, laid | {o["file"] for o in offered}, files)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
@@ -309,6 +331,7 @@ def view(
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
         "files": files,
+        "out_fps": fps,
         "pictures": have,
         "offers": offered,
         "log": history,

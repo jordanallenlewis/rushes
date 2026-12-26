@@ -63,7 +63,7 @@ export class BoardSession {
   });
   readonly doc = $derived(this.answer?.state === 'ready' ? sb.pictured(this.answer.board, this.state.entries) : null);
   readonly offers = $derived(this.answer?.offers ?? []);
-  readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
+  readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries, this.answer.out_fps ?? null) : null);
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
   readonly names: Names = $derived(Object.fromEntries([...this.beats].map(([id, b]) => [id, sb.nameOf(b)])));
   readonly steps = $derived(sb.nextSteps(this.operations, this.state.undone));

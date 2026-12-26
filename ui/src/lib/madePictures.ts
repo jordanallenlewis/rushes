@@ -94,7 +94,8 @@ export function useVersion(b: Beat, p: Part, said: Said | undefined, v: MadePict
     k = laid.length - 1;
   }
   if (k < 0) return null;
-  return { rows: named(swapPicture(b, p, k, f)), instead: laid[k].seen.shows ?? fileName(laid[k].seen.file ?? '') };
+  const rows = swapPicture(b, p, k, f);
+  return rows && { rows: named(rows), instead: laid[k].seen.shows ?? fileName(laid[k].seen.file ?? '') };
 }
 /** What was looked for in a version no model saw. */
 export function checkedText(l: Looked): string {

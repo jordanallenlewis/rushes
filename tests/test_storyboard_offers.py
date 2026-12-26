@@ -127,6 +127,16 @@ def test_an_offer_can_be_one_frame_short_of_half_a_second(it):
     assert offer["seconds"] == 0.48 and offer["set"]
 
 
+def test_offer_too_short_for_the_output_rate_cannot_be_taken(it):
+    it.style(boat=BOAT | {"max_s": 0.47})
+    it.prof.own["render.fps"] = 60
+    (offer,) = it.page()["offers"]
+    assert not offer["set"]
+    with pytest.raises(RushesError, match="no time"):
+        it.do({"do": "take_offer", "offer": offer["id"]})
+    assert not it.pictures(A)
+
+
 def test_what_was_taken_off_by_hand_is_not_offered(it):
     path = it.run / "work/storyboard/proposal.json"
     doc = json.loads(path.read_text())

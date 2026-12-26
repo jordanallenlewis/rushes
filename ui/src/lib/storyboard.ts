@@ -45,6 +45,7 @@ export interface Making {
   improved: number; problems: string[]; error: string;
 }
 export interface BoardAnswer {
+  out_fps?: number | null;
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
@@ -160,6 +161,7 @@ export const TITLE_MOST = 120;
 export const STEP_S = 0.5;
 
 export interface Part {
+  outFps?: number | null;
   id: string; keep: boolean; t0: number; t1: number; spans: [number, number][]; s: number; rank: number;
   moved: boolean; cut: boolean;
   /** Where it starts in the video; for a part that is out: where it would. */
@@ -183,7 +185,7 @@ const of = <T>(entries: Entries, key: string, field: string, otherwise: T): T =>
 export const beatsOf = (doc: BoardDoc): Beat[] => [...doc.beats, ...doc.left_out];
 
 /** The parts in playing order, removed ones among them where they would play. */
-export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved {
+export function resolve(doc: BoardDoc, words: Words, entries: Entries, outFps?: number | null): Resolved {
   const parts: Part[] = beatsOf(doc).map((b) => {
     let t0 = of(entries, `beats/${b.id}/start`, 't0', b.at.t0);
     let t1 = of(entries, `beats/${b.id}/end`, 't1', b.at.t1);
@@ -192,7 +194,7 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
     if (!longEnough(t1 - t0)) [t0, t1] = [b.at.t0, b.at.t1];
     const spans = spansOf(words[b.id], t0, t1, b.heard.trims);
     return {
-      id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans,
+      id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans, outFps,
       s: r3(spans.reduce((sum, [a, c]) => sum + (c - a), 0)), rank: of(entries, `order/${b.id}`, 'rank', b.rank),
       moved: Object.hasOwn(entries, `order/${b.id}`), cut: Math.abs(t0 - b.at.t0) > EPS || Math.abs(t1 - b.at.t1) > EPS,
       from: 0, n: null, ...((entries[`beats/${b.id}/camera`] ?? {}) as Pick<Part, 'camera'>),
@@ -456,6 +458,18 @@ export function lay(id: string, rows: Seen[]): Record<string, unknown> {
 const secondsOf = (files: PictureFile[], s: Seen) => (s.kind === 'still' ? Infinity : (files.find((f) => f.file === s.file)?.seconds || Infinity) - (s.from ?? 0));
 const put = (all: Shown[], i: number, to: Seen): Seen[] => all.map((x, k) => (k === i ? to : x.seen));
 
+// Python rounds a half frame to the even frame (board.picture_fits).
+function frame(x: number): number {
+  const n = Math.floor(x);
+  return x - n === 0.5 && n % 2 === 0 ? n : Math.round(x);
+}
+function pictureFits({ outFps: fps = DEFAULT_FPS }: Part, start: number, end: number): boolean {
+  if (!longEnough(end - start)) return false;
+  if (!fps) return end - start >= PART_MIN_S - 1e-9;
+  const frames = frame(end * fps) - frame(start * fps);
+  return frames > 0 && (frames + 1) / fps >= PART_MIN_S - 1e-9;
+}
+
 /** The pictures with one of them started a word earlier or later; null when there is no such word. */
 export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number, by: -1 | 1): Seen[] | null {
   const all = laidOver(b, p), one = all[i], words = edges(b, said).starts.filter((t) => t >= p.t0 - EPS && t < p.t1 - EPS);
@@ -465,7 +479,7 @@ export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number
   const t = words[k];
   if (t === undefined) return null;
   const at = inPart(p, t), before = all[i - 1], after = all[i + 1];
-  if ((before && !longEnough(at - before.at)) || !longEnough((after?.at ?? p.s) - at)) return null;
+  if ((before && !pictureFits(p, before.at, at)) || !pictureFits(p, at, after?.at ?? p.s)) return null;
   const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
   return put(all, i, { ...one.seen, start: { word, t } });
 }
@@ -475,13 +489,15 @@ export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, b
   if (!one) return null;
   const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, one.seen));
   const now = one.end - one.at, to = r3(Math.min(room, Math.max(PART_MIN_S, now + by)));
-  return Math.abs(to - now) < 0.05 || !longEnough(to) ? null : put(all, i, { ...one.seen, hold: to });
+  return Math.abs(to - now) < 0.05 || !pictureFits(p, 0, to) ? null : put(all, i, { ...one.seen, hold: to });
 }
 /** The pictures with another file in place of one of them, at the same word. */
-export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[] {
+export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[] | null {
   const all = laidOver(b, p), { seen } = all[i];
-  const hold = Math.max(PART_MIN_S, all[i].end - all[i].at);
-  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
+  const wanted = Math.max(PART_MIN_S, all[i].end - all[i].at);
+  const hold = r3(f.kind === 'still' ? wanted : Math.min(wanted, f.seconds || wanted));
+  if (!pictureFits(p, 0, hold) || !pictureFits(p, all[i].at, all[i + 1]?.at ?? p.s)) return null;
+  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold, ...(seen.start && { start: seen.start }) });
 }
 /** The pictures with one more, allowing a shorter first picture on an empty part. */
 export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {
@@ -491,9 +507,10 @@ export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureF
     const at = inPart(p, t), next = Math.min(p.s, ...all.filter((x) => x.at >= at - EPS).map((x) => x.at));
     if (all.some((x) => at >= x.at - EPS && at < x.end - EPS)) continue;
     const room = next - at;
-    if (!longEnough(room) || (all.length && room < 1)) continue;
+    const hold = r3(Math.min(room, most, f.kind === 'still' ? most : f.seconds || most));
+    if ((all.length && room < 1) || !pictureFits(p, at, next) || !pictureFits(p, 0, hold)) continue;
     const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
-    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(room, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
+    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold, start: { word, t } }];
   }
   return null;
 }

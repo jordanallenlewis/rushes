@@ -10,6 +10,7 @@ one more ``do`` that ends in the same edit.
 
 Invariants:
 - A call that holds one wrong change changes nothing. Test: tests/test_storyboard_steer.py::test_one_wrong_change_changes_nothing
+- Moving a picture leaves enough frames for its neighbours. Test: tests/test_storyboard_steer.py::test_moving_one_picture_leaves_time_for_both_at_the_output_rate
 - One undo takes a whole call back. Test: tests/test_storyboard_steer.py::test_one_undo_takes_the_whole_call_back
 - Words shown large are changed here as on the page. Test: tests/test_storyboard_steer.py::test_large_words_are_rewritten_moved_and_taken_away
 - Every setting a storyboard is made from is in ``STYLE_KEYS``. Test: tests/test_storyboard_steer.py::test_every_setting_the_storyboard_reads_is_compared
@@ -25,7 +26,7 @@ from .. import edit_log, origin
 from ..broll import norm, phrase_tokens
 from ..contract import RushesError
 from . import approve, edits, offers, run_on, strategy
-from .board import long_enough
+from .board import long_enough, picture_fits
 from .run_on import played
 
 ABOUT_ONE_PART = (
@@ -145,7 +146,7 @@ class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
     def __init__(self, take: Path, run: Path, prof: Any):
-        from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
+        from ..serve.storyboard import Boards, output_fps  # noqa: PLC0415 - the page and this read one board the same way
 
         self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, Boards()
         self.history = {"start": {}, "operations": []}
@@ -153,6 +154,7 @@ class Table:
             self.history = edit_log.load(self.take)
         self.start = len(self.history["operations"])
         self.files = self.boards.files(self.take, prof.name)
+        self.fps = output_fps(self.take, self.run, prof, self.files)
         self.read()
         self.blocks: dict[str, list[dict]] | None = {k: v["type"] for k, v in self.said.items() if "type" in v} or None
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
@@ -194,7 +196,7 @@ class Table:
 
     def offers(self) -> list[dict]:
         """The pictures it could show and does not."""
-        return offers.find(self.doc, self.entries, self.said, self.prof, self.pictures())
+        return offers.find(self.doc, self.entries, self.said, self.prof, self.pictures(), self.fps)
 
     # -- the words of a change
     def part(self, value: Any) -> dict:
@@ -221,7 +223,7 @@ class Table:
         raise _no(f"{phrase!r} is said {len(found)} times in this part.", "name it with the words next to it")
 
 
-def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
+def _laid(b: dict, row: dict, length: dict[str, float], fps: float | None = 30.0) -> list[dict]:
     """The pictures over a part as the video will show them: where each lands, how long, and what does not fit."""
     from .bind import _shown  # noqa: PLC0415 - the same pictures the build is asked for
 
@@ -237,8 +239,8 @@ def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
             "file": s["file"], "kind": s["kind"], "from": s.get("from") or 0.0, "at": edits.r3(row["from"] + at),
             "seconds": edits.r3(plays), "word": (s.get("start") or {}).get("word", ""), "clip_seconds": clip,
         }  # fmt: skip
-        if not long_enough(plays):
-            pic["note"] = "there is no time to show it: it starts too late in the part or in the clip"
+        if not picture_fits(0, plays, fps) or not picture_fits(at, at + room, fps):
+            pic["note"] = "there is no time to show this picture"
         elif left is not None and left < wanted - 0.05:
             pic["note"] = f"the clip ends {wanted - left:.1f} s before the moment you chose"
         elif left is not None and left > plays + 0.5:
@@ -258,7 +260,7 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
         "source": {"file": b["at"]["file"], "from": row["t0"], "to": row["t1"]},
     }  # fmt: skip
     if row["keep"]:
-        out |= {"shows": seen_text(seen), "pictures": _laid(b, row, length), "join": row["join"]}
+        out |= {"shows": seen_text(seen), "pictures": _laid(b, row, length, t.fps), "join": row["join"]}
         if seen["kind"] == "missing":
             out["shot_needed"] = seen["say"]
         if cards := [{"kind": c["kind"], "text": c["text"]} for c in b.get("cards") or []]:
@@ -276,9 +278,9 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
     return out
 
 
-def _no_flash(pics: list[dict], length: dict[str, float]) -> None:
+def _no_flash(pics: list[dict], length: dict[str, float], fps: float | None) -> None:
     """The pictures as the build shows them: the speaker never flashes up between two of them."""
-    pics = [p for p in pics if long_enough(p["seconds"])]
+    pics = [p for p in pics if picture_fits(0, p["seconds"], fps)]
     rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in pics]
     for pic, was, now in zip(pics, [dict(r) for r in rows], run_on.close(rows, length)):
         if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
@@ -306,7 +308,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
-    _no_flash([pic for p in parts for pic in p.get("pictures", [])], length)
+    _no_flash([pic for p in parts for pic in p.get("pictures", [])], length, t.fps)
     used: dict[str, list[int]] = {}
     for p in parts:
         for s in p.get("pictures", []):
@@ -437,7 +439,6 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if clip is None:
         raise _no(f"There is no picture {c['file']!r} here.", "use a name from `pictures` in `rushes storyboard view`")
     seen: dict[str, Any] = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
-    left = row["s"]
     if "word" in c:
         first, _ = t.phrase(row, c["word"])
         if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
@@ -445,14 +446,31 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         seen["start"] = {"word": first[0].strip(".,;:!?"), "t": first[1]}
     elif k is not None and old.get("start"):
         seen["start"] = old["start"]
-    if "start" in seen:
-        left -= played(row["spans"], seen["start"]["t"])
+
+    def at(pic: dict) -> float:
+        return played(row["spans"], pic["start"]["t"]) if "start" in pic else 0.0
+
+    def fits(a: float, b: float) -> bool:
+        if picture_fits(a, b, t.fps):
+            return True
+        if not t.fps and long_enough(b - a):
+            raise RushesError("usage", "Leave at least half a second because the video's frame rate is unknown.")
+        return False
+
+    start = at(seen)
+    left = row["s"] - start
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
-    if not long_enough(seen["hold"]):
+    if not fits(0, seen["hold"]) or not fits(start, row["s"]):
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
+    for other in there:
+        a, b = sorted((at(other), start))
+        if b - a <= edits.EPS:
+            raise _no("Two pictures cannot start on the same word.", "start one of them on another word")
+        if not fits(a, b):
+            raise _no("There is no time to show both pictures.", "choose words farther apart")
     return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
 
 

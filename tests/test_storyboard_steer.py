@@ -14,7 +14,7 @@ from rushes.contract import RushesError
 from rushes.profiles import load
 from rushes.serve.storyboard import Boards
 from rushes.serve.storyboard import view as page
-from rushes.storyboard import approve, edits, steer
+from rushes.storyboard import approve, edits, read, steer
 
 from .test_serve_storyboard import A, B, C, D, E, take  # noqa: F401 - the fixture
 
@@ -167,6 +167,49 @@ def test_a_picture_can_be_one_frame_short_of_half_a_second(it):
     it.do(picture | {"seconds": 0.467})
     (pic,) = part(it.view(), A)["pictures"]
     assert pic["seconds"] == 0.467 and "note" not in pic
+
+
+@pytest.mark.parametrize("fps", [59.94, 60])
+def test_picture_time_uses_the_recording_rate_even_with_a_slower_preview(it, fps):
+    path = next((it.take / "_rushes" / read.LOOK_DIR).glob("*/file.json"))
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"fps": fps}))
+    picture = {"do": "picture", "part": 1, "file": "map.png"}
+    with pytest.raises(RushesError, match="no time"):
+        it.do(picture | {"seconds": 0.47})
+    assert it.ops() == []
+    it.do(picture | {"seconds": 0.48})
+    shown = page(Boards(), it.take, it.run, "talking-head", [], None, None, "")
+    assert shown["files"]["harbour.mov"]["fps"] == fps / 2
+    assert shown["out_fps"] == fps
+    assert "note" not in part(it.view(), A)["pictures"][0]
+
+
+def test_a_missing_frame_rate_allows_half_a_second_but_no_guess(it):
+    path = next((it.take / "_rushes" / read.LOOK_DIR).glob("*/file.json"))
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"fps": None}))
+    picture = {"do": "picture", "part": 1, "file": "map.png"}
+    with pytest.raises(RushesError, match="frame rate"):
+        it.do(picture | {"seconds": 0.47})
+    assert it.ops() == []
+    it.do(picture | {"seconds": 0.5})
+
+
+def test_moving_one_picture_leaves_time_for_both_at_the_output_rate(it, monkeypatch):
+    it.prof.values["render.fps"] = 60
+    real = Boards.said
+
+    def said(self, *args):
+        words = real(self, *args)
+        words[A]["words"][1][1] = 2.39
+        return words
+
+    monkeypatch.setattr(Boards, "said", said)
+    picture = {"do": "picture", "part": 1}
+    it.do(picture | {"file": "map.png"}, picture | {"file": "low-water.mp4", "also": True, "word": "lay"})
+    before = it.ops()
+    with pytest.raises(RushesError, match="no time"):
+        it.do(picture | {"which": 2, "word": "boat"})
+    assert it.ops() == before
 
 
 def test_the_page_and_the_approval_have_the_picture(it):

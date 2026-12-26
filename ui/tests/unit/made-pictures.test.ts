@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import BeatPictures from '../../src/components/BeatPictures.svelte';
 import MakePicture from '../../src/components/MakePicture.svelte';
-import type { BoardSession } from '../../src/lib/boardSession.svelte';
+import { BoardSession } from '../../src/lib/boardSession.svelte';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { about, checkedText, costText, groupsOf, jobShare, jobText, placeOf, timeText, useVersion, type MadeJob, type MadePicture, type Service } from '../../src/lib/madePictures';
-import { pictured, resolve, type BoardDoc, type Words } from '../../src/lib/storyboard';
+import { pictured, resolve, type BoardAnswer, type BoardDoc, type Words } from '../../src/lib/storyboard';
 
 const data = JSON.parse(readFileSync('../tests/data/storyboard-edits.json', 'utf8')) as { board: BoardDoc; words: Words };
 const A = data.board.beats[0].id;
@@ -74,6 +75,28 @@ describe('versions', () => {
     expect(second.instead).toBe('Fog');
     expect(second.rows[0].start).toEqual(first.rows[0].start);
     expect(useVersion(there.beat, there.part, data.words[A], all[0], all)).toBeNull(); // it is in the video
+  });
+});
+
+describe('moving a picture', () => {
+  afterEach(cleanup);
+  it.each([
+    [60, 0.47, false], [59.94, 0.474, false], [60, 0.48, true], [30, 0.47, true], [null, 0.47, false],
+  ] as const)('leaves time for the previous picture at %s fps with %s s left', async (fps, t, fits) => {
+    const beat = { ...data.board.beats[0], at: { file: 'coffee.mov', t0: 0, t1: 3 } };
+    const words: Words = { [A]: { before: null, after: null, words: [['Fresh', 0, t], ['coffee', t, 1], ['in', 1, 1.3]] } };
+    const seen = { kind: 'still', file: 'cup.png', hold: 3, more: [{ kind: 'still', file: 'beans.png', start: { word: 'in', t: 1 }, hold: 2 }] };
+    const b = new BoardSession({} as never, 'take', 'profile');
+    b.answer = { state: 'ready', board: pictured({ ...data.board, beats: [beat], left_out: [] }, { [`beats/${A}/seen`]: { seen } }),
+      out_fps: fps, words, files: {}, log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+    b.edit = vi.fn();
+    const { getByText } = render(BeatPictures, { b, id: A });
+    await fireEvent.click(getByText('beans'));
+    const earlier = getByText('Earlier');
+    expect(earlier).toHaveProperty('disabled', !fits);
+    if (!fits) expect(getByText(fps ? /too little time for the previous picture/ : /frame rate/)).toBeVisible();
+    await fireEvent.click(earlier);
+    expect(b.edit).toHaveBeenCalledTimes(fits ? 1 : 0);
   });
 });
 

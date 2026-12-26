@@ -58,6 +58,16 @@ def long_enough(seconds: float, fps: float = 30.0) -> bool:
     return math.isfinite(seconds) and seconds > 0 and seconds + 1 / fps >= PART_MIN_S - 1e-9
 
 
+def picture_fits(start: float, end: float, fps: float | None) -> bool:
+    """Keep the storyboard minimum and check the frames between the two edges, as follow.pictures does."""
+    if not long_enough(end - start):
+        return False
+    if not fps:
+        return end - start >= PART_MIN_S - 1e-9
+    frames = round(end * fps) - round(start * fps)
+    return long_enough(frames / fps, fps)
+
+
 def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float, list[list[float]]]:
     """Seconds the words ``idx`` play for, and the spans inside them that are taken out."""
     out, gone = 0.0, []

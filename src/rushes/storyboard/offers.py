@@ -20,7 +20,7 @@ from typing import Any
 from ..decision_id import rev_of
 from . import edits
 from .bind import _shown
-from .board import long_enough
+from .board import long_enough, picture_fits
 
 NEAR_S = 0.35  # a picture that starts this close to a word starts on it
 MOST = 40
@@ -45,11 +45,12 @@ def _named(file: str) -> str:
 
 
 class _Finder:
-    def __init__(self, doc: dict, entries: dict[str, Any], said: dict[str, dict], prof: Any, have: list[dict]):
+    def __init__(self, doc: dict, entries: dict[str, Any], said: dict[str, dict], prof: Any, have: list[dict], fps: float | None):
         from .approve import said_in  # noqa: PLC0415
 
         beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
         self.entries, self.prof, self.have, self.made = entries, prof, have, doc["made"]
+        self.fps = fps
         self.was = (self.made.get("style") or {}).get("broll.inserts") or {}
         self.rows = [r for r in edits.resolve(doc, said, entries)["parts"] if r["keep"]]
         self.words = {r["id"]: said_in(r, said.get(r["id"]), beats[r["id"]]["heard"]["trims"]) for r in self.rows}
@@ -88,9 +89,12 @@ class _Finder:
             old = next((p for p in there if not long_enough(abs(self.at(row, p) - t))), None)
             rest = [p for p in there if p is not old]
             before = lambda x: sum(max(0.0, min(b, x) - a) for a, b in row["spans"])  # noqa: E731
-            ends = [before(self.at(row, p)) for p in rest if self.at(row, p) > t]
-            out["seconds"] = edits.r3(max(0.0, min([hold, row["s"] - before(t), *(e - before(t) for e in ends)])))
-            if long_enough(out["seconds"]):
+            at = before(t)
+            starts = [before(self.at(row, p)) for p in rest]
+            end = min((s for s in starts if s >= at), default=row["s"])
+            out["seconds"] = edits.r3(max(0.0, min(hold, end - at)))
+            fits = all(picture_fits(s, at, self.fps) for s in starts if s < at)
+            if fits and picture_fits(at, end, self.fps) and picture_fits(0, hold, self.fps):
                 out["instead"] = old["file"] if old and old["file"] != clip["file"] else ""
                 out["set"] = [{"entry": f"beats/{row['id']}/seen", "to": laid([*rest, pic])}]
                 if gone is not None and (home := more["home"])["id"] != row["id"]:  # its words changed: it leaves the old place
@@ -123,7 +127,7 @@ class _Finder:
                 continue
             if any(self.by_hand(r["id"]) for r, _ in mine) or (same and any(self.by_hand(r["id"]) for r, _, _ in spots)):
                 continue  # somebody moved it, or took it off
-            r, w, t = next((s for s in spots if long_enough(s[0]["t1"] - s[2])), spots[0])
+            r, w, t = next((s for s in spots if picture_fits(0, s[0]["t1"] - s[2], self.fps)), spots[0])
             home, gone = mine[0] if mine and was and not same else (None, None)
             self.offer("style", clip, r, w, t, start=start, hold=hold, home=home, gone=gone)
 
@@ -144,11 +148,13 @@ class _Finder:
             self.offer("folder", clip, *(spot or (None,)), hold=hold)
 
 
-def find(doc: dict, entries: dict[str, Any], said: dict[str, dict], prof: Any, have: list[dict]) -> list[dict]:
+def find(
+    doc: dict, entries: dict[str, Any], said: dict[str, dict], prof: Any, have: list[dict], fps: float | None = None
+) -> list[dict]:
     """Every picture to take or to leave. ``have``: the files there are (``serve.storyboard.Boards.pictures``)."""
     if prof is None or not doc["beats"]:
         return []
-    f = _Finder(doc, entries, said, prof, have)
+    f = _Finder(doc, entries, said, prof, have, fps)
     f.style()
     f.folder()
     return f.out[:MOST]

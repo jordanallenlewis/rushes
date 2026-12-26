@@ -228,7 +228,7 @@ describe('the pictures of a part', () => {
 
   it('changes the second of three and leaves the others', () => {
     const { b, p } = at(three);
-    const got = sb.swapPicture(b, p, 1, files[1]);
+    const got = sb.swapPicture(b, p, 1, files[1])!;
     expect(got.map((s) => s.file)).toEqual(['a.mp4', 'map.png', 'c.mp4']);
     expect(got[1]).toMatchObject({ kind: 'still', start: three[1].start });
     const { seen } = sb.lay(id, got)[`beats/${id}/seen`] as { seen: sb.Seen };
@@ -247,6 +247,18 @@ describe('the pictures of a part', () => {
     expect(sb.holdPicture(b, p, files, 0, 0.5)![0].hold).toBe(1.1);
     expect(sb.holdPicture(b, p, files, 0, 5)![0].hold).toBe(1.2);
     expect(sb.holdPicture(b, p, files, 0, -5)![0].hold).toBe(0.5);
+  });
+  it.each([
+    [30, 0.467], [50, 0.47], [59.94, 0.476], [60, 0.476], [120, 0.488],
+  ])('checks whole frames when placing or resizing pictures at %f fps', (fps, first) => {
+    const { b, p } = at([three[0]]);
+    for (const s of [0.467, 0.47, 0.474, 0.475, 0.476, 0.48, 0.487, 0.488, 0.5]) {
+      const part = { ...p, outFps: fps };
+      const clip = { ...files[0], seconds: s };
+      expect(!!sb.holdPicture(b, part, [clip], 0, 1)).toBe(s >= first);
+      expect(!!sb.addPicture(board.beats[0], part, words[A], clip)).toBe(s >= first);
+      expect(!!sb.swapPicture(b, part, 0, clip)).toBe(s >= first);
+    }
   });
   it.each([0.466, 0.467, 0.48, 0.5])('keeps the same minimum when placing, moving and resizing a picture with %f s left', s => {
     const { b, p } = at([pic('a.mp4', 'one', starts[0], 0.2)]);
