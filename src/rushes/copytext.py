@@ -10,6 +10,7 @@ transcript nor the user's words hold (a city guessed from a landmark) is reporte
 
 Invariants:
 - A leading angle label, number or quote never reaches a title, and a said one stays. Test: tests/test_copytext.py::test_labels_go_and_said_words_stay
+- A title of words that do not play is found, one the video says stays. Test: tests/test_copytext.py::test_a_title_of_a_line_that_is_out_is_found
 - A name nobody said is found in a title, a possessive, a tag and a lower-case tag. Test: tests/test_copytext.py::test_names_nobody_said_are_found
 """
 
@@ -167,6 +168,19 @@ def unsaid_names(text: str, said: Said, listed: Iterable[str] = ()) -> list[str]
     if said.caps_mean_names:
         out += [w for w in capital_names(text) if not said.has(w)]
     return list(dict.fromkeys(out))
+
+
+def only_in_what_is_out(title: str, plays: Iterable[str], out: Iterable[str]) -> bool:
+    """Whether a title is made of what the edit left out (``out``) and not of what plays: it stands in there word for word,
+    or it holds a word that is said nowhere else. The plan names things before the cut decides what plays."""
+    line = lambda text: f" {' '.join(w.lower() for w in tokens(text))} "  # noqa: E731
+    want, played, gone = line(title), [line(t) for t in plays], [line(t) for t in out]
+    if not want.strip() or any(want in t for t in played):
+        return False
+    if any(want in t for t in gone):
+        return True
+    heard, lost = ({stem(w) for t in texts for w in t.split()} for texts in (played, gone))
+    return any(stem(w) in lost - heard for w in want.split() if not is_function(w))
 
 
 def grounded_tag(tag: str, said: Said, listed: Iterable[str] = ()) -> bool:

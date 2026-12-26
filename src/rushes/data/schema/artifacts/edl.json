@@ -37,7 +37,7 @@
     "source_duration": {"type": "number", "minimum": 0},
     "cut_sentences": {"type": "array", "items": {"type": "integer"}},
     "kept_sentences": {"type": "array", "items": {"type": "integer"}},
-    "chapters": {"type": "array", "items": {"type": "object", "required": ["t", "title"], "properties": {"t": {"type": "number"}, "title": {"type": "string"}, "id": {"type": "integer"}}}},
+    "chapters": {"type": "array", "items": {"type": "object", "required": ["t", "title"], "properties": {"t": {"type": "number"}, "title": {"type": "string"}, "id": {"type": "integer"}, "plan_id": {"type": "integer", "description": "the sentence the plan opens this chapter on, when its title was made of a sentence that does not play and is another one now"}}}},
     "topic": {"type": "string"},
     "intro": {
       "type": "object",

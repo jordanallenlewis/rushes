@@ -2,7 +2,7 @@
 
 import pytest
 
-from rushes.copytext import Said, clean, grounded_tag, titles_of, unsaid_names
+from rushes.copytext import Said, clean, grounded_tag, only_in_what_is_out, titles_of, unsaid_names
 
 TALK = "Today we fix the garden pump. In plain English the pump sucks air. The curiosity is where the leak hides."
 
@@ -81,3 +81,11 @@ def test_a_language_with_capital_nouns_keeps_its_titles():
     )
     assert unsaid_names("Wie die Pumpe den Rasen rettet", said) == []
     assert unsaid_names("Wie die Pumpe Hamburg rettet", said, ["Hamburg"]) == ["Hamburg"]
+
+
+def test_a_title_of_a_line_that_is_out_is_found():
+    plays, out = ["The weather station sends rain data home."], ["We use the data today.", "Call the station master."]
+    assert only_in_what_is_out("Use the data", plays, out)  # word for word, though "data" plays
+    assert only_in_what_is_out("A master of rain", plays, out)  # "master" is said nowhere else
+    assert not only_in_what_is_out("Rain data", plays, [*out, "Rain data is late."])  # what plays says it too
+    assert not only_in_what_is_out("Intro", plays, out) and not only_in_what_is_out("", plays, out)

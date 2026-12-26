@@ -16,7 +16,8 @@ The deterministic title, in order:
 
 1. `package.title`, when set.
 2. The plan topic, when it is a phrase (see [plan](plan.md#rules-titles-are-real-phrases)), keeping the tier that
-   produced it, else the best transcript phrase.
+   produced it, else the best transcript phrase. Only what plays counts: a topic made of a sentence that is out of the
+   edit gives way to a phrase of one that is in it.
 3. Only when the transcript gives no phrase: the take folder name, when it reads like a title a person chose (spaces
    and some capitals, two or more words, no label word such as test, take, untitled, draft, raw, final, clip, copy or
    export, no date or version number). `take_03` or `Project test` never becomes a title.

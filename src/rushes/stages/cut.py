@@ -59,6 +59,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..contract import RushesError
+from ..copytext import only_in_what_is_out
 from ..decision_id import decision_key, ms
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
@@ -1328,10 +1329,11 @@ def out_time(pieces: list[dict], t: float) -> float | None:
 
 def chapters_out(
     plan: dict, pieces: list[dict], sents: list[dict], kept: set[int], total: float, ctx: Ctx,
-    private: Collection[int] = (),
+    private: Collection[int] = (), named: bool = True,
 ) -> tuple[list[dict], list[str]]:  # fmt: skip
     """The chapters of the edit, or what is wrong with them. A title is not told when one of the ``private`` sentences is in
-    its chapter: it may be made of it."""
+    its chapter: it may be made of it. ``named``: a person chose the titles; one of the plan's that is made of a sentence
+    that does not play gives way to a phrase of the chapter that does (``plan_id`` then says which chapter of the plan it is)."""
     S = {s["id"]: s for s in sents}
     gap, pre = float(ctx.p("plan.chapter_min_gap", 10)), float(ctx.p("cut.pre_roll", 0.25))
     body = [p for p in pieces if not p.get("cold_open")]
@@ -1361,6 +1363,15 @@ def chapters_out(
         planned.append(int(c["id"]))
     if chs and total - chs[-1]["t"] < gap and len(chs) > 1:
         chs.pop()
+    if not named:
+        from .plan import chapter_title  # noqa: PLC0415
+
+        plays, gone = ([s["text"] for s in sents if (s["id"] in kept) is there] for there in (True, False))
+        for k, c in enumerate(chs):
+            if only_in_what_is_out(c["title"], plays, gone):
+                after = chs[k + 1]["id"] if k + 1 < len(chs) else math.inf
+                own = [s["text"] for s in sents if s["id"] in kept and c["id"] <= s["id"] < after]
+                chs[k] = c | {"title": chapter_title(own, k + 1), "plan_id": planned[k]}
     t0 = chs[0]["t"] if chs else 0.0  # the rules count from the first chapter (timeline.master_chapters publishes 0:00)
 
     def told(k: int) -> str:
@@ -1386,6 +1397,8 @@ def plan_sentence(ch: dict, plan: list[dict], kept: set[int]) -> int | None:
     sid, title = ch.get("id"), str(ch.get("title"))
     if sid is None:
         return None
+    if "plan_id" in ch:
+        return int(ch["plan_id"])
     best = None
     for c in plan:
         p = int(c["id"])

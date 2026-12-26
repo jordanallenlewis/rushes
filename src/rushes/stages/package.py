@@ -12,6 +12,7 @@ chapters (the model never supplies timestamps), enforces platform field rules an
 
 Invariants:
 - Without a model or explicit title, prefer a usable content phrase over the folder name. Test: tests/test_plan_package_text.py::test_package_without_model_uses_a_transcript_title
+- A title is made only from what plays. Test: tests/test_titles_that_play.py::test_the_title_never_comes_from_a_line_that_is_out
 - No prompt label, number or quote reaches a title, the description or a tag. Test: tests/test_plan_package_text.py::test_package_copy_carries_no_prompt_labels
 - A name nobody said or typed is dropped from titles, description and tags. Test: tests/test_plan_package_text.py::test_package_drops_names_nobody_said
 - Record rejected titles separately when accepting a mixed set of proposals. Test: tests/test_plan_package_text.py::test_package_local_proposal_accepted_and_bad_titles_dropped
@@ -24,7 +25,7 @@ from collections.abc import Callable
 
 from .. import generated_media
 from ..artifacts import read_artifact, write_artifact
-from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
+from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, only_in_what_is_out, titles_of, unsaid_names, words_in
 from ..endscreen import MIN_VIDEO_S
 from ..endscreen_place import studio_elements
 from ..lint import lint_text, youtube_metadata
@@ -76,6 +77,8 @@ def fallback_title(ctx: Ctx, topic: str, sentences: list[str] | None = None, top
     phrase; only then the folder name when it reads like a title; else the neutral title."""
     fixed = ctx.p("package.title") or ""
     if fixed:
+        said = "" if topic or "{topic}" not in fixed else rules_title(sentences or [])[0]
+        topic = topic or ("" if said == NEUTRAL_TITLE else said)
         return fixed.replace("{topic}", topic).replace("{take}", ctx.take.name).strip(), "profile", "package.title"
     if topic and not proposal_problems(topic, "topic"):
         tier = topic_tier if topic_tier in ("local", "hosted") else "rules"
@@ -87,6 +90,17 @@ def fallback_title(ctx: Ctx, topic: str, sentences: list[str] | None = None, top
     if named:
         return named, "folder", "no content phrase; the take folder name reads like a title"
     return title, "neutral", why
+
+
+def left_out(words: list[dict], shown: set[int]) -> list[str]:
+    """What was said and does not play, each run of words as one text."""
+    runs: list[list[str]] = [[]]
+    for k, w in enumerate(words):
+        if int(w.get("i", k)) in shown:
+            runs.append([])
+        else:
+            runs[-1].append(str(w["w"]))
+    return [" ".join(r) for r in runs if r]
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
@@ -168,7 +182,7 @@ def package(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
-    ow, _, _ = caption_stream(words, edl, items)
+    ow, shown, _ = caption_stream(words, edl, items)
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {}
     P = ctx.profile.section("package")
     keywords = plan.get("keywords", [])
@@ -257,7 +271,11 @@ def package(ctx: Ctx) -> None:
                 log(f"package: left out, nobody said it: {', '.join(copy['unsaid_names'])}")
         else:
             log(f"package: rules title and copy; the model tier gave nothing usable: {ans.why}")
-    det, det_tier, det_why = fallback_title(ctx, plan.get("topic", ""), sents, plan.get("topic_source", "rules"))
+    topic = plan.get("topic", "")
+    if only_in_what_is_out(topic, [transcript], left_out(words, set(shown))):
+        log("package: the topic of the plan is made of a line that does not play; the title comes from what plays")
+        topic = ""
+    det, det_tier, det_why = fallback_title(ctx, topic, sents, plan.get("topic_source", "rules"))
     asked = next(iter(pins.asks(ctx, "package")), None)
     named = asked["title"].strip() if asked else ""
     why_not = ""

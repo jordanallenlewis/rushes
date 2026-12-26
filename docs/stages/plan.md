@@ -17,7 +17,8 @@ bonus for a long pause before the sentence (an interviewer's question, a cut car
 on ties, keeping every chapter at least `max(chapter_min_gap, chapter_every / 3)` long (the first and the last too).
 The first chapter is the first kept sentence, titled "Intro". `cut` then applies YouTube's rules: first at 0:00, at
 least 3 chapters, each at least `chapter_min_gap` long, or none are published. A chapter title is the best phrase of
-the chapter itself, scored by the words that chapter keeps coming back to.
+the chapter itself, scored by the words that chapter keeps coming back to. The plan is made before the cut, so `cut` gives
+a chapter another phrase when its title is made of a sentence that does not play (a title you wrote stays).
 
 A model, when one answers, is asked for chapters at topic changes as well; its chapter starts must be at least
 `chapter_min_gap` apart.
