@@ -389,7 +389,7 @@ def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: f
     top = date[3] + 1.2 * AXIS - high if p.tall else date[1] - 34 - high  # upright it ends on the line under the date
     if top < words[1] - (24 if p.tall else 1):
         return []
-    made = [p.text(value, big, left, top + 0.74 * big, bold=True, f=f)]
+    made = [p.text(value, big, left, top + 0.74 * big, "figure", bold=True, f=f)]
     for n, r in enumerate(rows):
         made.append(p.text(r, NAME, left, top + 0.74 * big + 1.45 * NAME + 1.25 * NAME * n, "ink", f=f + p.when.fr(0.12)))
     return made

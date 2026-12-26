@@ -1,0 +1,1 @@
+A chart from your own table and one that Rushes draws from what you say now look alike: the paper, the letters and the colours of the style's drawn scenes (`scenes.style`), and the accent of your brand in both. There is one way to add a chart, "Show numbers here" in the studio or the change `numbers` on the command line and for an agent

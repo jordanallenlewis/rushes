@@ -25,7 +25,9 @@ the captions their strip.
 Numbers, names and places are never written into a scene. They are *pointed at* in the transcript, so a number nobody
 said cannot appear. A person can add one with a named source, and the source is then written into the picture.
 
-A chart or a map from your own file is a [data picture](data-pictures.md): the same step draws it, by hand or by request.
+These charts come from what you say, by themselves. **To add a chart or a map of your own numbers there is one way: a
+[data picture](data-pictures.md)**, with **Show numbers here** in the studio, or the change `numbers` on the command line and for an agent. The same
+step draws it, in the same look.
 
 ## Made pictures or icons
 
@@ -78,6 +80,9 @@ reason in `style_why`.
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut
 or another render uses the same ones. Delete the folder to get new ones. `work/scenes.json` names every picture under
 `pictures`, with service, prompt and checksum; the decisions list them as generated.
+
+A number said to be below zero ("minus five percent") is not drawn here, and a chart with one is left out: its columns stand on zero.
+A data picture shows such values.
 
 ## What is checked
 
@@ -135,7 +140,7 @@ soon as that is painted, and with icons until then. Looking at a storyboard neve
 | `number` | a number that does not count the picture |
 | `label` | words for it |
 | `map`, `place` | a map with the first place, and each next one (an object with `"kind": "map"`) |
-| `bar` | one more value of a chart (`"kind": "chart"`), with its year as the label |
+| `bar` | one more value of a chart (`"kind": "chart"`) that was said, with its year as the label. For numbers from a file: a [data picture](data-pictures.md) |
 
 A scene written here is drawn even with `enabled = false`. The same check applies to it. A connected agent changes a
 scene the same way.
@@ -149,9 +154,9 @@ most = 3            # scenes in one video
 apart_s = 20.0      # least time between two
 style = "paper"     # paper, ink or icons
 llm = false         # let the AI service of [llm] improve each scene; its answer is checked, the rules' scene stands in
-paper = "#f4efe4"   # paper, ink, accent and fonts: for icons
+paper = "#f4efe4"   # paper, ink and fonts: for icons
 ink = "#1b1813"
-accent = ""         # empty: brand_values.accent_color, else a gold
+accent = ""         # empty: brand_values.accent_color, else a gold (icons) or the red of the material (its newest column)
 fonts = "clean"     # or poster
 ```
 

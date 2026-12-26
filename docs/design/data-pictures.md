@@ -93,7 +93,10 @@ test as the others.
 
 - One idea in large calm type, top left. The picture has the rest of the frame.
 - No grid, no ticks, no box, no legend. The first and the last `x`, a zero line where there is one, and the value that is talked about.
-- Colours come from the profile's `[scenes]`: paper, ink and accent. A second colour stands for "below" or "before".
+- It looks as the other drawn scenes of the style do (`[scenes] style`). With `icons` the colours come from the profile: paper, ink and accent.
+  With `paper` and `ink` they are the paper, the inks and the sheets of the made scenes (`tableau.look`), in their letters; `tableau.sheet` adds the grain
+  and the shadows in the render. The accent of a profile stays in both, and a made chart gives it to its newest column (`look_of`).
+- A second colour stands for "below" or "before". In the materials it is no green: beside the red, many people could not tell the two apart.
   A mark's colour is at least 3 : 1 on the paper; text is always ink or a quiet ink of at least 4.5 : 1.
 - What is not talked about steps back when something is.
 - The first frame has values on it: the first rows, the first dot, the counter on its first value.

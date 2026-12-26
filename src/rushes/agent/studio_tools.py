@@ -216,8 +216,8 @@ _ALL = [
     ),
     StudioTool(
         "rushes_storyboard_edit",
-        "Change the storyboard: order, opening, what is in, where a part starts and ends, the pictures over it, title, music, and "
-        "the answers to its questions. Send all changes that belong together in one call.",
+        "Change the storyboard: order, opening, what is in, where a part starts and ends, the pictures over it, a chart or a "
+        "map from a table (numbers: the one way to add one), title, music, and the answers to its questions. Send all changes that belong together in one call.",
         "storyboard",
         {"changes": steer.SCHEMA},
         lambda a: ["edit", a["take"], f"--do={json.dumps(a['changes'])}"],

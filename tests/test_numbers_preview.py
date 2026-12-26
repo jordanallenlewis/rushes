@@ -134,4 +134,4 @@ def test_the_other_drawn_scenes_have_the_text_size_and_the_strip_of_the_profile(
     )
     assert seen[-1] == (drawn.TALL_FLOOR, 33.0)  # an upright sketch of a wide film keeps clear of its own captions
     drawn._score.cache_clear()
-    assert films.paint.__defaults__ == (30.0,)
+    assert films.paint.__defaults__ == (30.0, False)

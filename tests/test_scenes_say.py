@@ -54,3 +54,17 @@ def test_a_counted_thing_keeps_both_its_words():
         assert all(
             x.label is None or text.split()[x.label[1]] in ("people", "cow", "team") for x in amounts(text)
         )  # a verb is no label
+
+
+@pytest.mark.parametrize(
+    ("text", "below"),
+    [
+        ("It fell to minus five percent.", True), ("It was negative 12 degrees.", True), ("It is -12% now.", True), ("It was \u221212% then.", True),
+        ("It was 5 degrees below zero.", True), ("It was five degrees below freezing.", True), ("We lost -$40 there.", True), ("It was minus about 5 percent.", True),
+        ("It was 5 percent, below zero was last year.", False), ("It fell below 5 percent.", False), ("He was negative, 12 people left.", False), ("It has 24 eggs.", False),
+    ],
+)  # fmt: skip
+def test_a_number_below_zero_is_said_to_be_one(text, below):
+    words = timed(text)
+    got = next(a for i in range(len(words)) if (a := say.amount(words, i)))
+    assert got.below == below

@@ -85,7 +85,8 @@ SCHEMA: dict[str, Any] = {
                 "part's pictures (1 is the first; then `file` can be left out). no_picture with `which` removes that one. "
                 "take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
-                "`to` up|down|auto. numbers (a chart or a map drawn from a table over the part): `part` and `data`. "
+                "`to` up|down|auto. numbers (a chart or a map drawn from a table over the part; the only way to add one): `part` and `data`, "
+                "or `file` and `text`. "
                 "no_numbers takes it away. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
                 "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
             },

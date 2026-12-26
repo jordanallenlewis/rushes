@@ -24,8 +24,8 @@ import numpy as np
 
 from .. import shapes as S
 from ..build import OPEN, box, disc
-from ..style import Style, _mix
-from .doc import Series, unit_of
+from ..style import Style, _mix, palette
+from .doc import PLACES, Series, unit_of
 
 Box = tuple[float, float, float, float]
 TITLE, NOTE, SOURCE, VALUE, NAME, AXIS = 72.0, 36.0, 30.0, 108.0, 38.0, 34.0
@@ -36,6 +36,7 @@ LEAST_S = 0.9  # rows that come in take at least this long
 OPENING = 0.15  # the share of the rows that is there on the first frame
 END_S = 2.4  # with nothing pointed out, the last number comes this long before the end: time to read it
 MARK_CONTRAST, TEXT_CONTRAST = 3.0, 4.6
+SHADOW = 0.45  # how much of a made scene's shadow (`Look.depth`) lies under what is drawn here
 MINUS = "\u2212"
 
 
@@ -76,9 +77,19 @@ def _quiet(ink: str, paper: str, grounds: Sequence[str]) -> str:
     )
 
 
+def _look(style: Style) -> Any:
+    """What the made scenes of the style are of, or None (icons)."""
+    from ..tableau.look import LOOKS  # noqa: PLC0415
+
+    return LOOKS.get(style.made)
+
+
 def colours(style: Style) -> dict[str, str]:
     """The profile's paper, ink and accent, and what follows from them: ``mark`` (what is talked about), ``cool`` (below,
-    or before), ``rest`` (what steps back), ``quiet`` (small text), ``hair`` (thin lines), ``land`` and ``sea``."""
+    or before), ``rest`` (what steps back), ``quiet`` (small text), ``figure`` (large values), ``hair`` (thin lines), ``land``
+    and ``sea``. Where the made scenes are of a material, its colours take their place, and the profile's own accent stays."""
+    if (look := _look(style)) is not None:
+        return _of_look(look, style.own)
     p = dict(style.palette)
     paper, ink = p["paper"], p["ink"]
     cool = "#2f6f9f" if not 0.45 < _hue(p["accent"]) < 0.75 else "#c25b2e"
@@ -90,7 +101,33 @@ def colours(style: Style) -> dict[str, str]:
     }
     p |= {"land": _mix(paper, ink, 0.17), "sea": _mix(paper, p["cool"], 0.13)}
     p["quiet"] = _quiet(ink, paper, (paper, p["land"], p["sea"]))
+    p["figure"] = ink
     return p
+
+
+def _of_look(look: Any, own: str) -> dict[str, str]:
+    """The paper, the sheets and the inks of a made scene, for numbers."""
+    paper, ink, accent = look.sky[0], look.label, own or look.sheets[1]
+    # beside a green of the profile's own a blue is the second colour, and beside a blue the red
+    cool = look.cool if not own or not 0.2 < _hue(accent) < 0.75 else "#2f6f9f" if _hue(accent) < 0.42 else look.sheets[1]
+    p = palette(paper, ink, accent) | {
+        "mark": _told(accent, paper),
+        "cool": _told(cool, paper),
+        "hair": _mix(paper, ink, 0.45),
+        "rest": _mix(paper, ink, 0.34),
+        "land": look.land[1],
+        "sea": look.sea[2],
+        "shade": shaded(look, paper),
+    }
+    grounds = (paper, p["land"], p["sea"], p["shade"])
+    p["quiet"] = _quiet(ink, paper, grounds)
+    p["figure"] = look.number if min(contrast(look.number, p[g]) for g in ("paper", "shade")) >= TEXT_CONTRAST else ink
+    return p
+
+
+def shaded(look: Any, paper: str) -> str:
+    """The paper where a shadow is darkest: text is read there as well."""
+    return _mix(paper, look.shadow, SHADOW * look.depth)
 
 
 # --------------------------------------------------------------------------------------------------------------- time
@@ -158,6 +195,12 @@ class Page:
         self.nodes: list[dict] = []
         self.shapes: dict[str, Any] = {}
         self.palette = colours(style)
+        if (
+            doc["kind"] in PLACES
+            and min(contrast(self.palette["figure"], self.palette[g]) for g in ("land", "sea")) < TEXT_CONTRAST
+        ):
+            self.palette["figure"] = self.palette["ink"]  # a value can stand on the land
+        self.faces = self._faces()
         self.texts: list[Box] = []  # where text stands
         self.drawn: list[dict] = []  # which node stands for which cell: read by the check
         self.facts: list[dict] = []
@@ -177,13 +220,45 @@ class Page:
 
     # -- text
     def wide(self, text: str, size: float, bold: bool = False) -> float:
-        return S.advances(self.face(bold), text, self.tracking(bold))[-1] * size
+        lead, rest = self._sign(text, bold)
+        return (lead + (S.advances(self.face(bold), rest, self.tracking(bold))[-1] if rest else 0.0)) * size
+
+    def _sign(self, text: str, bold: bool) -> tuple[float, str]:
+        """The width of the sign before a value, and what follows it. In a display face a minus is a hairline, or looks like
+        another sign: there it is the plain face's, as in a made scene."""
+        if self.face(bold) in (self.style.small, self.style.big) or text[:1] not in ("+", MINUS):
+            return 0.0, text
+        return S.advance(self.style.big, text[0]) + self.tracking(bold), text[1:]
+
+    def outline(self, text: str, bold: bool) -> tuple[S.Polys, float]:
+        """A line of text as outlines (its left edge and baseline at 0, em 1), and its width."""
+        lead, rest = self._sign(text, bold)
+        polys, em = S.text(self.face(bold), rest, self.tracking(bold))
+        if lead:
+            polys = [[round(v + (0 if k % 2 else lead), 4) for k, v in enumerate(p)] for p in polys]
+            polys = [*S.glyph(self.style.big, text[0]), *polys]
+        return polys, em + lead
+
+    def _faces(self) -> tuple[str, str]:
+        """The faces of small and of large text. A display face of the made scenes that lacks one letter of the page leaves
+        all of it to the plain one: two faces in one title look like a mistake."""
+        plain = self.style.small, self.style.big
+        if (look := _look(self.style)) is None:
+            return plain
+        d, s = self.doc, self.s
+        marked = [*d.get("marks", []), *d.get("groups", [])]
+        said = [d["title"], d.get("note", ""), d["source"], *(m.get("label", "") for m in marked), *s.names, *s.y]
+        said += [s.table.text(s.rows[m["k"]], d["name"]) for m in s.marks if d.get("name")]
+        said += [f[k] for c in s.y for f in (self.format(c),) for k in ("before", "after")]
+        letters = "".join(dict.fromkeys("".join(said) + "0123456789.,+" + MINUS))
+        return plain if missing(look.face, letters) else (look.face, look.face)
 
     def face(self, bold: bool) -> str:
-        return self.style.big if bold else self.style.small
+        return self.faces[bold]
 
-    @staticmethod
-    def tracking(bold: bool) -> float:
+    def tracking(self, bold: bool) -> float:
+        if self.faces[bold] not in (self.style.small, self.style.big):
+            return 0.012  # as in a made scene
         return -0.022 if bold else -0.012
 
     def letters(self, text: str, bold: bool) -> None:
@@ -198,7 +273,7 @@ class Page:
         """One line with its baseline at ``y``; ``align`` 0 starts it at ``x``, 1 ends it there. From frame ``f`` on it
         is uncovered from left to right. ``turned``: it reads upwards and ends at ``y``, with its middle on ``x``."""
         self.letters(text, bold)
-        polys, em = S.text(self.face(bold), text, self.tracking(bold))
+        polys, em = self.outline(text, bold)
         id_ = self.id("text")
         if turned:
             half = 0.35
@@ -236,17 +311,18 @@ class Page:
 
         for v in values:
             self.shown(v, fmt)
-        face, letters = self.style.big, {}
+        letters, tracking = {}, self.style.tracking if self.face(True) == self.style.big else 0.012
         for ch in sorted({c for v in values for c in digits({"format": fmt}, v)}):
+            face = self.style.big if ch in ("+", MINUS) else self.face(True)
             name, wide = f"glyph-{ord(ch)}", S.advance(face, ch)
-            self.shapes.setdefault(name, [["ink", S.glyph(face, ch) if ch.strip() else []]])
+            self.shapes.setdefault(name, [["figure", S.glyph(face, ch) if ch.strip() else []]])
             letters[ch] = [name if ch.strip() else "", round(wide, 4), 0.0]
         node = {
-            "id": self.id("number"), "kind": "number", "format": fmt, "letters": letters, "tracking": self.style.tracking, "align": 0.0,
-            "value": track, "on": [int(max(0, f)), self.when.frames],
+            "id": self.id("number"), "kind": "number", "format": fmt, "letters": letters, "tracking": tracking, "align": 0.0,
+            "_role": "figure", "value": track, "on": [int(max(0, f)), self.when.frames],
             "x": [[0, round(x, 2), "lin"]], "y": [[0, round(y, 2), "lin"]], "s": [[0, round(size, 2), "lin"]],
         }  # fmt: skip
-        em = max(sum(letters[c][1] + self.style.tracking for c in digits({"format": fmt}, v)) for v in values)
+        em = max(sum(letters[c][1] + tracking for c in digits({"format": fmt}, v)) for v in values)
         if f > 0:
             self.uncover(node, f, em)
         self.texts.append((x, y - 0.80 * size, x + em * size, y + 0.24 * size))
@@ -327,7 +403,8 @@ class Page:
         given = unit_of(self.doc, column or self.s.y[0], self.s.y) if self.s.y else self.doc.get("unit")
         before, after = (col.before, col.unit) if given is None else ("", given)  # else as the file writes it
         return {
-            "before": before, "after": after, "decimals": self.s.decimals(column), "group": max(map(abs, have)) >= 10_000,
+            "before": before, "after": after, "decimals": self.s.decimals(column),
+            "group": max(map(abs, have)) >= 1000,  # as a number that was said
             "sign": min(have) < 0 < max(have),
         }  # fmt: skip
 
@@ -382,7 +459,7 @@ class Page:
             raise ValueError(f"there is no room for {value!r} in the picture. Show fewer rows, or point out less")
         _, left, top = best
         before = len(self.texts)
-        made = [self.text(value, big, left, top + 0.74 * big, bold=True, f=f)]
+        made = [self.text(value, big, left, top + 0.74 * big, "figure", bold=True, f=f)]
         for k, r in enumerate(rows):
             made.append(
                 self.text(r, NAME, left, top + 0.74 * big + 1.45 * NAME + 1.25 * NAME * k, "ink", f=f + self.when.fr(0.12))
@@ -447,7 +524,7 @@ class Page:
             "w": self.w, "h": self.h, "fps": self.when.fps, "frames": n, "palette": self.palette,
             "camera": {"x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "z": [[0, 1.0, "lin"], [n, 1.0 + 0.3 * self.style.push, "lin"]]},
             "shapes": self.shapes, "nodes": self.nodes, "facts": self.facts, "area": list(self.area), "map": None,
-            "_drawn": self.drawn, "_scale": self.scale, "_source": self.source,
+            "_drawn": self.drawn, "_scale": self.scale, "_source": self.source, **({"look": self.style.made} if _look(self.style) else {}),
         }  # fmt: skip
 
 

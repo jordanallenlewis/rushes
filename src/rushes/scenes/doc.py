@@ -225,6 +225,8 @@ def problems(doc: Any, words: Sequence[Y.Word]) -> list[str]:
             else:
                 if w < ref[0]:
                     found.append(f"{at}: the number would be seen before it is said")
+                if isinstance(got, Y.Amount) and got.below:
+                    found.append(f"{at}: the number is said to be below zero, and would be shown without its minus")
                 if do in ("number", "bar") and isinstance(got, Y.Share):
                     found.append(f"{at}: a share needs do = share")
                 elif do == "count" and isinstance(got, Y.Amount) and (got.size < 2 or got.size != int(got.size)):

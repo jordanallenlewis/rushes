@@ -129,6 +129,7 @@ def _record(
 
 @stage(
     "scenes",
+    version=2,  # 2: pictures of numbers and made charts share one look, and a number below zero is never drawn above it
     edits=("scenes",),
     reads=["scenes", "llm", "generate", "brand_values", "render.width", "render.height", "qa.min_text_px", *BAND_KEYS],
     inputs=_inputs,
@@ -153,7 +154,7 @@ def scenes(ctx: Ctx) -> None:
     fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest") if ctx.w("ingest.json").exists() else None)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     words, took = spoken(ctx)
-    style = M.style_of(ctx.p("scenes") or {}, str(ctx.p("brand_values.accent_color") or ""))
+    style = M.style_of(ctx.profile.section("scenes"), str(ctx.p("brand_values.accent_color") or ""))
     cfg = {**ctx.profile.section("llm"), "job": "ideas"} if on and ctx.p("scenes.llm") else None
     rows, skipped = in_take_time(ctx, rows)
     most, apart = int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0))
@@ -164,10 +165,10 @@ def scenes(ctx: Ctx) -> None:
     from ..scenes import draw  # noqa: PLC0415
 
     look = None
-    if (chosen := str(ctx.p("scenes.style", ICONS))) != ICONS:
-        from ..scenes.tableau import LOOKS  # noqa: PLC0415
+    if style.made:
+        from ..scenes.tableau import look_of  # noqa: PLC0415
 
-        look = LOOKS[chosen]
+        look = look_of(style)
     taken = sorted([t for t, _ in busy(ctx)] + [s.t0 for s in plans])
     done: list[dict] = []
     for n, s in enumerate(plans):

@@ -56,6 +56,12 @@ class Painter:
             for n in score["nodes"]
             if n["kind"] == "many"
         }
+        self.sheet: Any = None
+        if made := score.get("look"):  # of what the made scenes of the style are
+            from .tableau.look import LOOKS  # noqa: PLC0415
+            from .tableau.sheet import Sheet  # noqa: PLC0415
+
+            self.sheet = Sheet(LOOKS[made], width, height, self.palette["paper"])
 
     def frame(self, f: int) -> np.ndarray:
         """Frame ``f`` as RGB."""
@@ -68,7 +74,8 @@ class Painter:
             self._moment(one, f + SHUTTER * k / n, f, jx, jy)
             np.add(total, one, out=total)
         img = ((total + n // 2) // n).astype(np.uint8)
-        return img if self.fine == 1 else cv2.resize(img, (self.w // 2, self.h // 2), interpolation=cv2.INTER_AREA)
+        img = img if self.fine == 1 else cv2.resize(img, (self.w // 2, self.h // 2), interpolation=cv2.INTER_AREA)
+        return img if self.sheet is None else self.sheet.over(img)
 
     # ------------------------------------------------------------------------------------------------ one moment
     def _colour(self, role: str, mix: list) -> tuple[float, ...]:

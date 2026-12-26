@@ -7,6 +7,11 @@
 You have numbers in a file and say something about them. Rushes draws that one thing over the whole frame, in the colours of your
 style, on the word that says it. It needs no other program, no AI service and no script.
 
+This is the one way to add a chart or a map of your own, in the studio, on the command line and for an agent. With
+`[scenes] enabled = true` Rushes also draws charts by itself, from numbers you *say* ([scenes](scenes.md)). Both have
+[the same look](#how-it-looks) and keep to the same rules: no number that is neither in the file nor said, and a source on the picture for every
+number you did not say. Where you put a picture of numbers, it takes the place of one Rushes would have drawn there.
+
 | Kind | The picture |
 |---|---|
 | `bars` | a bar for each row, above and below a zero line |
@@ -35,14 +40,14 @@ A table in plain text (`.csv` or `.tsv`): the first line names the columns, ever
 bars work between the cells, and so does what a spreadsheet saves on Windows in another language (when a name can be read in two ways, Rushes asks; "CSV UTF-8" is always sure). At most 2 MB, 20,000 rows and 60 columns.
 
 - **Numbers** may have a decimal point or a decimal comma, thousands with a comma, a point, a space or an apostrophe, an exponent
-  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown.
+  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown. From 1,000 on a value is written with commas, like a number Rushes draws from what you say.
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
   week in a column that is called week, and `2021-W05` everywhere. Lines need rows in their order: months by the alphabet are asked about, and so are dates like `03/04/2021`,
   unless they stand in even steps. Weeks, months, days or hours that are written as numbers (up to 366, or as times of a clock) without their year and go up and down (51, 52, 1, 2, or by the clock 2200, 2300, 0, 100) are asked about in
-  every kind. So are the numbers of any other column that look like one run cut in two (30, 40, 10, 20, or from high to low 20, 10, 40, 30). Three rows and more that only fall count as from new to old and are
-  turned round. Other whole numbers are sorted, also the years of a column that is called year; ones with decimals that go up and down are asked about, but for maps, since 30.11 can be a day. Names and times like `22:00` stay as they stand in the file; `lines`, `record` and `averages` ask when those are not in their order.
+  every kind. So are the numbers of any other column that look like one run cut in two, with two rows and more on either side (30, 40, 10, 20, or from high to low 20, 10, 40, 30). Three rows and more that only fall count as from new to old and are
+  turned round. Other whole numbers are sorted, also the years of a column that is called year, `TIME` or `TIME_PERIOD` (in one called "time", 1800, 1930, 2100 can be hours: Rushes asks); ones with decimals that go up and down are asked about, but for maps, since 30.11 can be a day. Names and times like `22:00` stay as they stand in the file; `lines`, `record` and `averages` ask when those are not in their order.
 - **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. Small letters (`25.1n` beside `78.6w`) are read when both columns have them;
   in a column that stands alone they are asked about. A short name like `long` is a place only beside its partner (`lat`) and with values on the globe: "Long" beside "Short" is none.
   Rows that have no place, no reach or no value for the size of their dot are refused with their lines, and so are ones whose dot would be too small to be seen beside the largest, also
@@ -88,7 +93,7 @@ Rules read the request, in English:
 | You want | Say, for example |
 |---|---|
 | a kind | "as bars", "as a line", "the record so far", "on a map", "on a globe", "compare the average of 1900 to 1930 with 1990 to 2020" (two stretches compared are always their averages) |
-| columns | their names: "births and deaths", "the yearly change"; "by latitude" when a place orders the rows |
+| columns | their names: "births and deaths", "the yearly change"; "by latitude" when a place orders the rows, also when its column is called `lat` |
 | a stretch | "from 1950 to 2025", "since 1950", "after 2000", "in the 1990s", "the last 10 years", "the last 3 months" |
 | rows pointed out | "mark 2024", "mark Germany and Peru", "mark the highest and the last", `mark 1998 as "a dry year"` |
 | the rest | `title "Up and up"`, "with 1 decimal", "source NASA" |
@@ -116,7 +121,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `kind`, `file` | the picture, and the table in the project's `data` folder |
 | `title` | the one idea, in a few words |
 | `source` | who measured it: always shown |
-| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers. A column of latitudes or longitudes is never taken for either. When a short name like "Long" or "lat" leaves open whether it is one, Rushes asks, unless it is the only column of numbers beside the one that orders the rows; it also asks when the title names another column. What was taken is written into the document |
+| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers. A column of latitudes or longitudes is never taken for either. When a short name like "Long" or "lat" leaves open whether it is one, Rushes asks, unless it is the only column of numbers beside the one that orders the rows; it also asks when the title names another column. A title that says how one column's name begins chooses that column: "Deaths are falling" draws "deaths per 1000 people". When two names begin so, Rushes asks. What was taken is written into the document |
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file; several lines: a list, one for each, such as `[" °C", " mm"]`), fewer decimals than the file has. An average has one more than the file |
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
@@ -130,6 +135,20 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 
 It is kept in `edits.json` under `scenes`, with the times of its words and the checksum of the file, so every change can be
 undone and the picture can be made again.
+
+## How it looks
+
+It has the look of the drawn scenes of your style (`[scenes] style`):
+
+| `style` | Paper and letters | Pointed out | Below zero, or before |
+|---|---|---|---|
+| `paper` (default) | the cut paper and the letters of made scenes | red | the green-blue of its water |
+| `ink` | the warm paper and the letters of an old plate | crimson | grey-blue |
+| `icons` | `paper`, `ink` and `fonts` of `[scenes]` | `accent` | blue |
+
+An `accent` in `[scenes]`, or the accent colour of your brand, takes the place of the red everywhere, also in the charts Rushes draws from what you say. It is made
+darker where it could not be told from the paper. A name with letters that the display face lacks is set in Inter, with all of its page.
+The storyboard plays the picture in flat colours; the video adds the grain of the paper and soft shadows.
 
 ## How it moves
 

@@ -168,7 +168,7 @@ class Bars:
             if self.labels:
                 v = self.values[k]
                 y = self.tip(k) - 0.32 * LABEL if v >= 0 else self.tip(k) + 1.05 * LABEL
-                made = p.text(self.labels[k], LABEL, self.x[k], y, bold=True, f=max(0.0, f + 0.55 * d), align=0.5)
+                made = p.text(self.labels[k], LABEL, self.x[k], y, "figure", bold=True, f=max(0.0, f + 0.55 * d), align=0.5)
                 p.stands_for(made, "text", k, format=p.format())
         p.scale = {"zero": self.zero, "one": self.one}
         p.hair([p.area[0], self.zero, p.area[2], self.zero])
@@ -536,7 +536,7 @@ def lines(p: Page) -> None:
                 and low < plane.box[3] + 6
                 and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head])
             ):
-                made = p.text(begin, 44.0, right - p.wide(begin, 44.0, True), low - 6, bold=True)
+                made = p.text(begin, 44.0, right - p.wide(begin, 44.0, True), low - 6, "figure", bold=True)
                 p.stands_for(made, "text", 0, format=p.format())
                 # its own point: the pen has gone on already
                 p.add({"id": p.id("begin"), "kind": "shape", "shape": "point-0", "x": [[0, round(plane.x[0], 2), "lin"]],
@@ -584,6 +584,6 @@ def _ends(p: Page, plane: Plane, ends: list[int], f: float) -> None:
         c, k = s.y[n], ends[n]
         if abs(v - own) > 12:
             p.hair([plane.box[2] + 16, own, x - 8, v], f, 0.3)
-        made = p.text(p.write(s.value(k, c) or 0.0, c), 46.0, x, v + 8, bold=True, f=f)
+        made = p.text(p.write(s.value(k, c) or 0.0, c), 46.0, x, v + 8, "figure", bold=True, f=f)
         p.stands_for(made, "text", k, c, format=p.format(c))
         p.text(c, NAME, x, v + 8 + 1.2 * NAME, "quiet", f=f + p.when.fr(0.1))

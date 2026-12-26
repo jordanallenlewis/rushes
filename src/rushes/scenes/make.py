@@ -42,10 +42,9 @@ class Made:
 def style_of(cfg: dict, accent: str = "") -> Style:
     """The look of the profile's ``[scenes]``; the accent is the brand's unless the profile sets its own."""
     small, big = FACES[str(cfg.get("fonts") or "clean")]
-    colours = palette(
-        str(cfg.get("paper") or "#f4efe4"), str(cfg.get("ink") or "#1b1813"), str(cfg.get("accent") or accent or ACCENT)
-    )
-    return Style(palette=colours, small=str(FONTS / small), big=str(FONTS / big))
+    own, made = str(cfg.get("accent") or accent or ""), str(cfg.get("style") or "")
+    colours = palette(str(cfg.get("paper") or "#f4efe4"), str(cfg.get("ink") or "#1b1813"), own or ACCENT)
+    return Style(colours, str(FONTS / small), str(FONTS / big), made="" if made == "icons" else made, own=own)
 
 
 def plans(

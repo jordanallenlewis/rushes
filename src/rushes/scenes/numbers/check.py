@@ -114,6 +114,7 @@ def _texts(score: dict, text_px: float) -> list[str]:
     pal, area = score["palette"], score["area"]
     grounds = {
         "paper",
+        *(("shade",) if "shade" in pal else ()),
         *(("land", "sea") if any(n["kind"] == "globe" or n.get("shape") == "land" for n in score["nodes"]) else ()),
     }
     for n in score["nodes"]:

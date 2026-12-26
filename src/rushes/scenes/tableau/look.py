@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from ..style import FONTS
+from ..style import FONTS, Style
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,8 @@ class Look:
     sea: tuple[str, str, str]  # its water, from far out to the shore
     way: str  # the way that was travelled
     sheets: tuple[str, ...]  # what a drawn vehicle is cut from (`vehicles`): main, red, warm, light, glass, dark
+    cool: str  # the second colour of a picture of numbers: also told from the red by who cannot tell red from green
+    mark: str = ""  # what a chart is about (its newest column, the row that is pointed out); "": the red sheet
     back: str = ""  # the sheet behind a cut letter
     pen: bool = False  # drawn with a pen: contours and hatching
     shadow: str = "#2a1608"
@@ -56,6 +58,7 @@ PAPER = Look(
     sea=("#5f938c", "#7fada1", "#a6c8b6"),
     way="#b3302c",
     sheets=("#2f5a41", "#b23a30", "#c96f4b", "#f6e8cc", "#3d5f5b", "#43281a"),
+    cool="#2f7f78",
     back="#f7ead2",
 )
 INK = Look(
@@ -78,10 +81,20 @@ INK = Look(
     sea=("#d3dfd2", "#c3d4ca", "#a5c1bb"),
     way="#a3202a",
     sheets=("#5d7a58", "#a83a3c", "#c79a58", "#f7ecd2", "#93aeb0", "#5b4030"),
+    cool="#4f7f84",
     pen=True,
     depth=0.40,
 )
 LOOKS = {"paper": PAPER, "ink": INK}
+
+
+def look_of(style: Style) -> Look | None:
+    """The material of a style's made scenes, None for icons. What a chart is about has the colour it has in a picture of
+    numbers (`rushes.scenes.numbers`): the accent of the profile when it names one."""
+    from ..numbers.base import colours  # noqa: PLC0415 - that one looks its colours up here
+
+    look = LOOKS.get(style.made)
+    return look and replace(look, mark=colours(style)["mark"])
 
 
 def rgb(c: str) -> np.ndarray:

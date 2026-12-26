@@ -24,15 +24,18 @@ from ..source_tags import DROP
 from ..util import log
 from .read import LOOK_DIR
 
-RECIPE = 2
+RECIPE = 3
 SIZE = (1280, 720)  # the other way round for an upright video
 FPS_MOST = 30.5
 
 
 def _look(profile: Any) -> Any:
-    from ..scenes.tableau import LOOKS  # noqa: PLC0415
+    from ..scenes.make import style_of  # noqa: PLC0415
+    from ..scenes.tableau import look_of  # noqa: PLC0415
 
-    return LOOKS.get(str(profile.get("scenes.style") or "icons")) if profile is not None else None
+    if profile is None:
+        return None
+    return look_of(style_of(profile.section("scenes"), str(profile.get("brand_values.accent_color") or "")))
 
 
 class Pictures:
@@ -122,7 +125,7 @@ class _Shelf:
         what = [
             RECIPE,
             P.RECIPE,
-            self.look.name,
+            [self.look.name, self.look.mark],
             doc,
             said,
             round(t1, 3),

@@ -40,3 +40,10 @@ def test_planned_scenes_keep_clear_and_apart():
     assert len(first) > 1 and all(b.t0 - a.t1 >= 1.0 for a, b in zip(first, first[1:]))
     taken = (first[0].t0, first[0].t1)
     assert all(s.t1 <= taken[0] or s.t0 >= taken[1] for s in plan.choose(words, most=5, apart=1.0, busy=[taken]))
+
+
+def test_a_value_below_zero_is_no_column():
+    text = "In 2010, solar was {}. In 2018 it was {}. By 2025 it hit sixty two percent."
+    assert [x["do"] for x in plan.choose(timed(text.format("four percent", "nine percent")))[0].doc["steps"]] == ["bar"] * 3
+    for a, b in (("minus four percent", "nine percent"), ("four percent", "-9%"), ("four percent", "negative nine percent")):
+        assert not any(x["do"] == "bar" for s in plan.choose(timed(text.format(a, b))) for x in s.doc["steps"])

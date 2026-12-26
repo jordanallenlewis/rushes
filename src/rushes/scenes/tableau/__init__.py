@@ -15,13 +15,13 @@ from .. import doc as D
 from .. import say as Y
 from ..make import AHEAD_S
 from . import check, direct, film, letters, pictures, route, vehicles
-from .look import LOOKS, Look
+from .look import LOOKS, Look, look_of
 from .pictures import NoPictures
 
 FEWEST_S = 1.0
 TRIES = ((0.0, 0.0), (0.25, 0.0), (0.0, 500.0), (0.45, 300.0))  # the camera sooner, the places further apart
 
-__all__ = ["LOOKS", "Made", "NoPictures", "make", "wanted"]
+__all__ = ["LOOKS", "Made", "NoPictures", "look_of", "make", "wanted"]
 
 
 @dataclass

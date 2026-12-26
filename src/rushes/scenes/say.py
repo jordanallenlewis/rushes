@@ -4,6 +4,7 @@ Everything found points at the words it was found in, so a scene can show nothin
 
 Invariants:
 - A number is read as it was said, or not at all. Test: tests/test_scenes_say.py::test_numbers_as_said
+- A number below zero is known as one. Test: tests/test_scenes_say.py::test_a_number_below_zero_is_said_to_be_one
 - A range or a denied number is not a number. Test: tests/test_scenes_say.py::test_what_is_not_a_number
 """
 
@@ -81,6 +82,7 @@ class Amount:
     label: tuple[int, int] | None = None
     icon: str = ""
     noun: int = -1
+    below: bool = False  # said to be below zero: a drawing of ``value`` would say something else, so there is none
 
 
 @dataclass(frozen=True)
@@ -573,6 +575,23 @@ def _one(t: Thing | None) -> Thing | None:
     return Thing(t.i, t.j, "person") if t and t.icon == "users-three" else t
 
 
+def _below(words: Sequence[Word], i: int, k: int) -> bool:
+    """Whether the number on words ``i..k`` is said to be below zero: minus five, -5%, five degrees below zero."""
+    if re.match(r"[(\"'\u201c]*[-\u2212\u2013][$\u00a3\u20ac]?\d|[$\u00a3\u20ac][-\u2212]\d", words[i].text):
+        return True
+    q = i - 1
+    while q >= 0 and bare(words[q].text) in _LESS and not ends(words[q].text):  # "minus about five"
+        q -= 1
+    if q >= 0 and not ends(words[q].text) and (bare(words[q].text) in ("minus", "negative") or words[q].text in ("-", "\u2212")):
+        return True
+    after = []
+    for w in words[k : k + 4]:
+        after.append(bare(w.text))
+        if ends(w.text):
+            break
+    return any(a == "below" and b in ("zero", "freezing") for a, b in zip(after, after[1:]))
+
+
 def amount(words: Sequence[Word], i: int) -> Amount | None:
     """The number said from word ``i`` on, with what it counts."""
     got = _figure(words, i)
@@ -608,7 +627,7 @@ def amount(words: Sequence[Word], i: int) -> Amount | None:
             if t := _one(thing(words, q)):
                 icon, noun = t.icon, q
                 break
-    return Amount(i, k, value, size, fmt, label, icon, noun)
+    return Amount(i, k, value, size, fmt, label, icon, noun, _below(words, i, k))
 
 
 def found(words: Sequence[Word]) -> list[Any]:
