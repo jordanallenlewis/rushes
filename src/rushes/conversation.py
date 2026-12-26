@@ -213,7 +213,9 @@ def _put_back(doc: dict, delta: dict) -> None:
             doc[key] = [*rows, *took]
 
 
-def _undo(ctx: Any, reply: dict) -> None:
+def _undo(ctx: Any, reply: dict) -> set[str]:
+    """Take back what a message changed. Returns what is in the feedback file again (``feedback.choices``): that is as old as
+    it was, not new."""
     receipt = _receipt(ctx.take, reply)
     if not receipt.is_file():
         raise RushesError("usage", "This change is no longer available.", fix="Reload the conversation.")
@@ -223,10 +225,12 @@ def _undo(ctx: Any, reply: dict) -> None:
     edit_log.settle(ctx.take)
     with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False):
         files = _files(ctx)
-        docs = {}
+        docs, back = {}, set()
         for kind, delta in changes["delta"].items():
             doc = _read(files[kind], kind)
+            was = feedback.choices(doc) if kind == "feedback" else set()
             (_put_back if kind == "feedback" else _restore)(doc, delta)
+            back |= feedback.choices(doc) - was if kind == "feedback" else set()
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
@@ -238,6 +242,7 @@ def _undo(ctx: Any, reply: dict) -> None:
             else:
                 write_artifact(files[kind], kind, doc)
         receipt.unlink()
+    return back
 
 
 def turn(
@@ -254,7 +259,7 @@ def turn(
     """One turn. ``parsed``: what a language model read in ``text`` already (``directions.parse_to_run``), so that it is
     not asked twice; it is checked against the edit as it is now like every decision. ``held``: what the take's
     feedback file has asked for ever since the message was sent (``feedback.choices``), for one that had to wait; what
-    this message writes there is added to it. The answer's ``shows`` is what was
+    this message writes there, or an undo brings back, is added to it. The answer's ``shows`` is what was
     changed, for the player."""
     text, read, shows = text.strip(), parsed, []
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -288,7 +293,9 @@ def turn(
             target = next((m for m in msgs if m["id"] == undo and m.get("status") == "applied"), None)
             if not target:
                 raise RushesError("usage", "Unknown change.", fix="Reload the conversation.")
-            _undo(ctx, target)
+            back = _undo(ctx, target)
+            if held is not None:
+                held |= back
             reply["text"] = "Undone. Run again to update the video."
         elif selected and selected.startswith("board:"):
             reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
@@ -320,12 +327,13 @@ def turn(
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
             scoped, again = thread._merge({}, parsed, note), set()
+            index = feedback.reviewed(ctx.outdir)
             if not pick and not unavailable and not refused:
                 for again_ in range(SAVES):  # the page can save at this moment: what it wrote is read then, not written over
                     seen = feedback.rev(take)
                     before["feedback"] = _read(files["feedback"], "feedback")
                     waits = feedback.waits(before["feedback"], before["feedback_log"])
-                    merged = thread._merge(before["feedback"], parsed, note, waits, held=held)
+                    merged = thread._merge(before["feedback"], parsed, note, waits, held=held, index=index)
                     try:
                         feedback.save(take, ctx.outdir, merged, profile, seen, kept=before["feedback"])
                         break

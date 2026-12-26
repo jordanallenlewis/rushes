@@ -58,6 +58,7 @@ class Run:
     envelope: dict | None = None
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
+    goes_on: bool = False  # stopped to take a change (``pickup``): the next one goes on with it
     done: threading.Event = field(default_factory=threading.Event)
     # Signals and state changes happen under ``lock``. ``exited`` is set (under the lock) once the process has exited
     # but before it is reaped, so its pid and process group cannot have been reused while ``exited`` is false.
@@ -193,6 +194,19 @@ class Runs:
     def live_for_take(self, take: str) -> Run | None:
         """Newest live run of ``take``, across profiles."""
         return next((r for r in self.list() if r.take == take and r.state in LIVE and not r.exited), None)
+
+    def last_of(self, take: str) -> list[Run]:
+        """The newest run of each profile of ``take``, also one that has ended."""
+        with self._lock:
+            return list({_key(r.outdir): r for r in self._runs.values() if r.take == take}.values())
+
+    def alone(self, take: str, secs: float) -> None:
+        """Wait until nobody but the caller holds the take (``hold``)."""
+        end = time.monotonic() + secs
+        while self._held.get(take, 0) > 1:
+            if time.monotonic() > end:
+                raise RushesError("locked", f"{take} is being read", fix="try again in a moment")
+            time.sleep(0.02)
 
     def lock_held(self, profile: str, take: str) -> bool:
         return _lock_held(self.cwd / take / "_rushes" / profile)

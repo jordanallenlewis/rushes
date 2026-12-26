@@ -9,6 +9,9 @@ with the change is never thrown away.
 Invariants:
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
+- A message has its place from the moment it is sent, also while it is still being read. Test: tests/test_pickup_runs.py::test_a_message_that_was_read_while_the_run_stopped_is_in_the_video
+- What was written while no run looked is made by a new one, whichever run it was sent to; only a run a person stopped stays stopped. Test: tests/test_pickup_runs.py::test_the_next_video_has_what_was_asked_last_whenever_runs_stop
+- Nobody else writes the edit while the changes that waited are written. Test: tests/test_pickup_runs.py::test_a_question_of_the_page_never_refuses_a_change
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - A change asked for in words is told to the page as soon as it is read, before the run has it. Test: tests/test_serve_pickup.py::test_a_message_is_on_the_picture_before_the_run_has_it
 - At most one Apply of a video waits, the last: it holds all the person's choices, so what was taken back is not made. Test: tests/test_serve_pickup.py::test_a_card_that_is_kept_again_before_the_run_has_it_stays
@@ -97,11 +100,15 @@ class PickUp:
         apply: Callable[[], dict],
         changes: list[dict] | None = None,
         held: set[str] | None = None,
+        there: Callable[[], set[str]] | None = None,
     ) -> dict:
         """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed). ``changes``:
         what a message was read as (``directions.parse``), for the page to show at once. ``held``: what the feedback file asked
-        for when it was sent (``feedback.choices``); a choice that leaves the file is taken out of it (``seen``)."""
+        for when it was sent (``feedback.choices``); a choice that leaves the file is taken out of it (``seen``). ``there``
+        reads that now, so that no save falls between the two."""
         with self._lock:
+            if there is not None and held is not None:
+                held |= there()
             return self._add(run, kind, say, touches, changes, held=held, apply=apply)
 
     def run_of(self, outdir: Path) -> Run | None:
@@ -144,7 +151,7 @@ class PickUp:
 
     def _add(self, run: Run, kind: str, say: str, touches: set[str], changes: list[dict] | None, **more: Any) -> dict:
         item: dict[str, Any] = {
-            "id": uuid.uuid4().hex[:10], "take": run.take, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
+            "id": uuid.uuid4().hex[:10], "take": run.take, "run": run, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
             "state": "waiting", "why": None, "result": None, "touches": set(touches), "changes": changes or [],
             "held": None, "sent": None, "turns": {}, **more,
         }  # fmt: skip
@@ -175,12 +182,24 @@ class PickUp:
             if not self._lock.wait_for(lambda: take not in self._writing, PASS_S):
                 raise RushesError("locked", "earlier changes are still being written", fix="press Apply again in a moment")
 
-    def learn(self, take: str, item: str, changes: list[dict], touches: set[str]) -> None:
-        """A message that took longer to read: what it changes, and the steps that makes again."""
+    def writing(self, take: str) -> bool:
+        with self._lock:
+            return take in self._writing
+
+    def learn(self, take: str, item: str, changes: list[dict], touches: set[str]) -> dict | None:
+        """A message as it was read: what it changes, and the steps that makes again."""
         with self._lock:
             for c in self._all.get(take, []):
-                if c["id"] == item and c["state"] == "waiting":
-                    c.update(changes=changes, touches=set(touches))
+                if c["id"] == item:
+                    if c["state"] == "waiting":
+                        c.update(changes=changes, touches=set(touches))
+                    return _told(c)
+        return None
+
+    def forget(self, take: str, item: str) -> None:
+        """A message that was refused while it was read: it never waited."""
+        with self._lock:
+            self._all[take] = [c for c in self._all.get(take, []) if c["id"] != item]
 
     def _waiting(self, take: str) -> list[dict]:
         with self._lock:
@@ -194,22 +213,20 @@ class PickUp:
 
     def _work(self, take: str, run: Run) -> None:
         while True:
-            stopped = False
             while run.state in LIVE and not run.done.is_set():
                 rows = self._waiting(take)
                 if rows and self._stops_now(run, rows):
                     try:
                         self.runs.cancel(run)
-                        stopped = True
+                        run.goes_on = True
                     except RushesError:
                         pass  # it ended by itself
                     break
                 run.done.wait(LOOK_S)
             run.done.wait()
             end = time.monotonic() + PASS_S
-            while self.runs.lock_held(run.profile, take) and time.monotonic() < end:
+            while self._busy(run, take) and time.monotonic() < end:
                 time.sleep(LOOK_S)  # somebody else is in the folder for a moment: nothing is refused for that
-            by_hand = run.cancelled and not stopped
             try:
                 with self.runs.hold(take):
                     changed = self._write(take)
@@ -220,28 +237,41 @@ class PickUp:
                 else:
                     run = self._run[take] = newer
                 continue
-            if stopped or (any(changed) and not by_hand):
-                run = self._run[take] = self._go_on(run)
+            for last in self._to_make(take, changed):
+                run = self._run[take] = self._go_on(last)
             with self._lock:
                 if not any(c["state"] == "waiting" for c in self._all.get(take, [])):
                     self._working.discard(take)
                     del self._run[take]
                     return
 
-    def _write(self, take: str) -> list[bool]:
-        """Everything that waits, in the order it was asked for: each message, before it what the Apply that waits holds from
+    def _busy(self, run: Run, take: str) -> bool:
+        """Whether somebody else has the folder, who is no run of this server (that one picks the changes up itself)."""
+        return self.runs.live_for_take(take) is None and self.runs.lock_held(run.profile, take)
+
+    def _to_make(self, take: str, changed: list[Run]) -> list[Run]:
+        """The runs that go on now: each one that was stopped for a change, and the last one of every video that ``changed``.
+        Others can have come and gone since the change was sent. What a person stopped stays stopped."""
+        last = self.runs.last_of(take)
+        want = {r.outdir for r in changed}
+        return [r for r in last if r.goes_on or r.outdir in want and not r.cancelled]
+
+    def _write(self, take: str) -> list[Run]:
+        """Everything that waits, and the runs whose edit it changed. In the order it was asked for: each message, before it what the Apply that waits holds from
         before that message, and the rest of the Apply where it was sent."""
         with self._lock:
             rows = [c for c in self._all.get(take, []) if c["state"] == "waiting"]
             self._writing.add(take)
         try:
+            self.runs.alone(take, PASS_S)
             changed = []
             for c in rows:
                 for a in rows:
                     if part := a["turns"].get(c["id"]):
                         self._part(a, part, anew=c["id"] != next(iter(a["turns"])))
                 had = set(c["held"] or ())
-                changed.append(self._apply(c))
+                if self._apply(c):
+                    changed.append(c["run"])
                 if wrote := (c["held"] or set()) - had:  # that is older than the messages after it
                     with self._lock:
                         for later in self._all[take]:
@@ -294,7 +324,7 @@ class PickUp:
             try:
                 return self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
             except RushesError as e:
-                if newer := self.runs.live_for_take(run.take):
+                if newer := self.runs.live_for(run.outdir):
                     return newer
                 if e.kind != "locked" or time.monotonic() > end:
                     log(f"serve: {run.take} did not go on after a change: {e.message}")

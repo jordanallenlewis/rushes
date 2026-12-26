@@ -30,7 +30,9 @@ say = lambda **k: os.write(fd, (json.dumps({"schema": "rushes.event/1", "seq": 0
 starts = json.loads((here / "starts.json").read_text())
 starts.append(argv)
 (here / "starts.json").write_text(json.dumps(starts))
-steps = json.loads((here / "plan.json").read_text())[len(starts) - 1]
+edits = pathlib.Path(argv[argv.index("run") + 1]) / "edits.json"
+(here / f"edits-{len(starts)}.json").write_text(edits.read_text() if edits.exists() else "{}")  # what this video will have
+steps = [*json.loads((here / "plan.json").read_text()), *([[]] * 99)][len(starts) - 1]
 say(type="run_start", stage=None)
 for stage in steps:
     say(type="start", stage=stage)

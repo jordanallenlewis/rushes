@@ -69,7 +69,7 @@ import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable, Iterable, NamedTuple
 
 from . import cut_spans, notes, word_cuts
 from .artifacts import read_artifact
@@ -316,6 +316,14 @@ def profile_errors(values: object) -> list[str]:
 
 def _index(pack: dict) -> dict[str, tuple[str, dict]]:
     return {e["id"]: (sec, e) for sec in KINDS for e in pack.get(sec) or []}
+
+
+def reviewed(run: Path) -> dict[str, tuple[str, dict]]:
+    """The decisions of the review as it was built last; none when that is damaged or not there."""
+    try:
+        return _index(read_artifact(Path(run) / "work" / "draft" / "review.json", "review_pack"))
+    except (RushesError, OSError, AttributeError, KeyError, TypeError):
+        return {}
 
 
 def _set(ed: dict, field: str, add: set | tuple = (), drop: set | tuple = ()) -> None:
@@ -795,6 +803,12 @@ _OWN = {
 }
 
 
+def _own(entry: dict) -> set[str]:
+    """The fields of an ``edits.json`` row that say what an entry asks for; of ``params`` only the keys it names."""
+    own = {k for f in entry for k in _OWN.get(f, ())}
+    return own - ({"centre", "scale"} - set(entry["params"])) if isinstance(entry.get("params"), dict) else own
+
+
 def _in_place(change: dict, entry: dict, ed: dict) -> bool:
     """Whether one change of an applied entry is what the edit still has. Only what the entry itself asked for counts: a
     caption moved after its text was corrected still has the text."""
@@ -809,9 +823,10 @@ def _in_place(change: dict, entry: dict, ed: dict) -> bool:
         return entry["id"] in (now or []) if path == "profile.sound.sfx_mute" else now == value
     if not isinstance(value, dict):
         return ed.get(path) == value
-    own = {k for f in entry for k in _OWN.get(f, ())}
-    if own:
+    if own := _own(entry):
         value = {k: v for k, v in value.items() if k in own or k in _ANCHORS}
+        if isinstance(value.get("params"), dict):
+            value["params"] = {k: v for k, v in value["params"].items() if k in entry["params"]}
 
     def has(row: dict) -> bool:
         return all(row.get(k) == v or isinstance(v, dict) and v.items() <= (row.get(k) or {}).items() for k, v in value.items())
@@ -902,6 +917,21 @@ def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
             if mine & places(ofp):
                 return True
     return False
+
+
+def _overruled(values: dict, decisions: list[dict], changes: list[dict], index: dict, settings: list[dict]) -> list[str]:
+    """The values of this file that were done before one of its decisions set the same thing another way: the file still
+    lists the older one, and the later one counts."""
+    out = []
+    for k, v in values.items():
+        last = max((n for n, s in enumerate(settings) if (s["key"], s["value"]) == (k, v)), default=None)
+        if last is None:
+            continue  # it is new itself
+        now = any(c["path"] == f"profile.{k}" for c in changes)
+        mine = {d["id"] for d in decisions if k in values_of(d, index)}
+        if now or any(s["key"] == k and s["value"] != v and s.get("source") in mine for s in settings[last + 1 :]):
+            out.append(k)
+    return out
 
 
 def copilot_items(report: dict) -> list[dict]:
@@ -1198,6 +1228,8 @@ def apply(
     for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
     requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
+    for k in _overruled(requested, decisions, changes, index, (log or {}).get("settings") or []):
+        requested.pop(k)
     if requested:
         bad = profile_errors(requested)
         if bad:
@@ -1540,6 +1572,35 @@ def ids_of(doc: dict, some: set[str]) -> set[str]:
     return {d["id"] for d in doc.get("decisions") or [] if some & {_choice(p) for p in _parts(d)}}
 
 
+def values_of(entry: dict, index: dict[str, tuple[str, dict]]) -> dict[str, Any]:
+    """The values for the whole video a decision sets (``_map``): a message asks for the same thing as a value."""
+    sec, e = index.get(str(entry.get("id")), ("", {}))
+    if entry["action"] == "approve" or sec not in ("overlays", "sound", "intro") or e.get("kind") == "sfx":
+        return {}
+    if sec == "overlays" and entry["action"] == "change" and "params" not in entry:
+        return {}
+    changes, _ = _map(sec, e, entry, {}, {}, {})
+    return {str(c["path"]).removeprefix("profile."): c["value"] for c in changes}
+
+
+def one_name(
+    decisions: list[dict], keys: Iterable[str], index: dict[str, tuple[str, dict]], held: set[str] | None
+) -> tuple[list[dict], set[str]]:
+    """A message asks for these values (``keys``): the decisions without what was chosen before it for the same thing, and the
+    values that were chosen after it as a decision (``held``: as in ``stay``)."""
+    out, later = [], set()
+    for d in decisions:
+        for p in _parts(d) if values_of(d, index).keys() & set(keys) else []:
+            same = values_of(p, index).keys() & set(keys)
+            if same and held is not None and _choice(p) not in held:
+                later |= same
+            elif same and d is not None:
+                d = without(d, p)
+        if d is not None:
+            out.append(d)
+    return out, later
+
+
 def stay(old: dict, entry: dict, waits: bool, held: set[str] | frozenset[str]) -> dict | None:
     """What stays in the feedback file of ``old`` when a message asks for ``entry``: what was chosen after the message was sent
     (not in ``held``, the ``choices`` that were there then), and what still ``waits`` and the message does not name."""
@@ -1560,12 +1621,17 @@ def _stands(part: dict, pack: dict, edits: dict, anchors: dict) -> bool:
 def _open(part: dict, pack: dict, edits: dict, anchors: dict) -> bool:
     """Whether the edit has nothing in the place of this piece of an entry: a message that took it out for a moment left
     none, or its own turn was refused."""
-    fields = {k for f in part for k in _OWN.get(f, ())}
+    fields = _own(part)
     got = apply(pack, {"decisions": [part]}, edits, graphics_anchors=anchors) if fields else {"changes": []}
     for c in got["changes"]:
-        rows = edits.get(c["path"]) or []
-        here = [r for r in rows if all(r.get(k) == v for k, v in c["value"].items() if k in _ANCHORS and k != "hide")]
-        if any(k in r for r in here for k in fields):
+        path, value = str(c["path"]), c["value"]
+        if path.startswith("profile."):  # a value for the whole video: asked for in the chat, it has the same place
+            if path.removeprefix("profile.") in (edits.get("profile") or {}):
+                return False
+            continue
+        here = [r for r in edits.get(path) or [] if all(r.get(k) == v for k, v in value.items() if k in _ANCHORS and k != "hide")]
+        names = set(part.get("params") or ()) if "params" in value else set()
+        if any(k in r for r in here for k in fields - {"params"}) or any(names & set(r.get("params") or ()) for r in here):
             return False
     return bool(got["changes"])
 
@@ -1737,7 +1803,7 @@ def apply_to_run(
         seen, gone = log, []
         if direction is not None and not dry_run:  # who says a thing twice means it twice: the edit can have changed between
             asked = {entry_fp(d) for d in doc.get("decisions") or []}
-            seen = log | {"applied": [{**r, "left": True} if r["entry"] in asked else r for r in log["applied"]]}
+            seen = log | {"applied": [{**r, "left": True} if r["entry"] in asked else r for r in log["applied"]], "settings": []}
         if sent:  # what left the file only after Apply was pressed was not asked for anew
             again = {entry_fp(d) for d in sent.doc.get("decisions") or []} if sent.anew else set()
             rows: list[dict] = [{**r, "left": r["entry"] in sent.left} for r in log["applied"] if r["entry"] not in again]

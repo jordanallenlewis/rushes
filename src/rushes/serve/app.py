@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -644,6 +645,17 @@ def build_app(cfg: Config) -> Starlette:
                 argv.append(f"--{k}={_text(body[k], k)}")  # one token: a value starting with - stays a value
         return await cli(argv)
 
+    @contextlib.asynccontextmanager
+    async def writer(take: str) -> AsyncIterator[None]:
+        """Hold the take (``runs.hold``) for a page that reads or writes its edit, never beside the changes that waited for a
+        run while they are written: those come first, and neither is refused for the other."""
+        while True:
+            await anyio.to_thread.run_sync(pickup.written, take)
+            with runs.hold(take):
+                if not pickup.writing(take):
+                    yield
+                    return
+
     # ---- keep choices from a finished video (rushes keep)
     @handle("keep")
     async def keep_ep(request: Request) -> Response:
@@ -776,7 +788,7 @@ def build_app(cfg: Config) -> Starlette:
             return _ok("feedback apply", got | {"waiting": item}, 202 if item else 200)
         # edits.json is the take's: a run of any profile this server accepted holds it from the moment it is
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
-        with runs.hold(take):
+        async with writer(take):
             if "copilot" in body or "action" in body:
                 from .. import feedback  # noqa: PLC0415
                 from ..pipeline import Ctx  # noqa: PLC0415
@@ -864,9 +876,10 @@ def build_app(cfg: Config) -> Starlette:
             # not understood without help: no step stops for it until it is read
             return steps(ctx, [c.get("stage") for c in got["changes"]]), got
 
+        # its place is where it was sent: what is asked for while it is read comes after it
         read: dict = {}
-        passes = pickup.passes(live.take)
-        held = feedback.choices(feedback.read_doc(t))  # what was chosen before the message; ``pickup`` keeps it true
+        held: set[str] = set()  # what was chosen before the message; ``pickup`` keeps it true
+        known = threading.Event()
 
         def read_on(item: str) -> None:
             """With the language model, as ``turn`` would: it then writes what is read here."""
@@ -881,23 +894,34 @@ def build_app(cfg: Config) -> Starlette:
                 log(f"serve: a message was not read ahead ({type(e).__name__}: {e})")
 
         def write() -> dict:
+            known.wait()
+            if "no" in read:
+                raise read["no"]
             if "reading" in read:
                 read["reading"].join()
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
             return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"), held=held)
 
-        touches, got = await anyio.to_thread.run_sync(look)
-        unread = got is not None and not got["understood"] and not got.get("refused")
-        begin = threading.Event()  # its item is there before it is read
-        mine: dict = {}
-        if unread:
-            read["reading"] = threading.Thread(target=lambda: (begin.wait(), read_on(mine["id"])), daemon=True)
-            read["reading"].start()
-        if pickup.passes(live.take) != passes:  # what the messages before this one wrote meanwhile is older too
-            held |= feedback.choices(feedback.read_doc(t))
-        item = pickup.add(live, "chat", str(words or text), touches, write, (got or {}).get("changes"), held)
-        mine.update(item)
-        begin.set()
+        def there() -> set[str]:
+            return feedback.choices(feedback.read_doc(t))
+
+        def listen() -> dict:
+            place = pickup.add(live, "chat", str(words or text), set(), write, held=held, there=there)
+            try:
+                touches, got = look()
+                told = pickup.learn(live.take, place["id"], (got or {}).get("changes") or [], touches) or place
+                if got is not None and not got["understood"] and not got.get("refused"):
+                    read["reading"] = threading.Thread(target=read_on, args=(place["id"],), daemon=True)
+                    read["reading"].start()
+                return told
+            except BaseException as e:
+                read["no"] = e
+                pickup.forget(live.take, place["id"])
+                raise
+            finally:
+                known.set()
+
+        item = await anyio.to_thread.run_sync(listen)
         return _ok(
             "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
         )
@@ -939,7 +963,7 @@ def build_app(cfg: Config) -> Starlette:
         ):
             return await _say_during(t, folder, prof, live, body)
         # Questions read edit snapshots and record the conversation and model attempts.
-        with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):
+        async with contextlib.nullcontext() if body.get("mode") == "ask" else writer(take):
             if "mode" in body:
                 from ..conversation import turn  # noqa: PLC0415
                 from ..pipeline import Ctx  # noqa: PLC0415
@@ -997,7 +1021,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
         n = _version_n(request.path_params["n"])
-        with runs.hold(take):  # edits.json and out/ are rewritten: no run of the take starts meanwhile
+        async with writer(take):  # edits.json and out/ are rewritten: no run of the take starts meanwhile
             return await cli(["version", "revert", str(t), n, "--profile", prof, *profile_flags()])
 
     # -------------------------------------------------------------------------------- outputs and frame history

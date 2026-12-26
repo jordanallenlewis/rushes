@@ -57,14 +57,16 @@ def _merge(
     waits: set[str] | None = None,
     together: bool = False,
     held: set[str] | None = None,
+    index: dict | None = None,
 ) -> dict:
     """``feedback.json`` with the parsed direction's entries in it (one entry per decision id: the newest wins) or,
     when nothing read it, the note (once). ``waits`` (``feedback.waits``): the decisions of the file that are not in the edit
     yet. ``held`` (``feedback.choices``): what the file has held since the message was sent, for one that had to wait. The
     last one asked for counts: what was chosen after the message stays, and of what was there only what waits and the message
     does not name. The message is applied on its own, or, with ``together`` (the whole file is applied next), the two become
-    one entry."""
-    waits = waits or set()
+    one entry. ``index``: the decisions of the review, to find what a decision and a value for the whole video both set, such as
+    the corner of the camera picture: that has one place in the file too."""
+    waits, index = waits or set(), index or {}
     doc = {"schema": "rushes.feedback/1", **{k: v for k, v in doc.items() if k != "schema"}}
     decisions = list(doc.get("decisions") or [])
     profile = dict(doc.get("profile") or {})
@@ -77,9 +79,13 @@ def _merge(
             elif old:
                 entry = fb.stay(old, entry, entry["id"] in waits, fb.choices(doc) if held is None else held) or entry
             decisions = [d for d in decisions if d["id"] != entry["id"]] + [entry]
+            for k in fb.values_of(c["decision"], index).keys() & profile.keys():
+                if held is None or fb.setting_fp(k, profile[k]) in held:
+                    del profile[k]
         else:
             later = {k for k, v in profile.items() if held is not None and fb.setting_fp(k, v) not in held}
-            profile |= {k: v for k, v in c["profile"].items() if k not in later}
+            decisions, by_hand = fb.one_name(decisions, c["profile"], index, held)
+            profile |= {k: v for k, v in c["profile"].items() if k not in later | by_hand}
     doc["decisions"] = decisions
     if profile:
         doc["profile"] = profile
@@ -146,7 +152,7 @@ def say(
         with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
             doc = fb.read_doc(take)
             waits = fb.waits(doc, _record(run / fb.LOG_FILE, "feedback_log"))
-            fb.save(take, run, _merge(doc, parsed, note, waits, together=True), base_profile)
+            fb.save(take, run, _merge(doc, parsed, note, waits, together=True, index=fb.reviewed(run)), base_profile)
         res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
