@@ -286,7 +286,7 @@ def test_nobody_guesses_what_is_on_a_slide(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("name", "nothing"),
     [("Slide3.png", True), ("IMG_0552.mp4", True), ("20260613_123002.mp4", True), ("Screenshot 2026-04-18 at 11.31.20.png", True),
-     ("P1040233.MP4", True), ("A003_02.mp4", True), ("Folie 4.jpg", True), ("machines.jpg", False), ("last one, sunset.mp4", False),
+     ("P1040233.MP4", True), ("IMG-20240101-WA0003.jpg", True), ("Chat Image 2024-01-01 at 10.11.12.jpeg", True), ("chat-2024-01-01-101112.jpeg", True), ("Bildschirmfoto 2024-01-01 um 10.11.12.png", True), ("Screenshot from 2024-01-01.png", True), ("Presentation1.png", True), ("Diapositive4.png", True), ("Capture.PNG", True), ("MAH01234.MP4", True), ("presentation of the boat.png", False), ("A003_02.mp4", True), ("Folie 4.jpg", True), ("machines.jpg", False), ("last one, sunset.mp4", False),
      ("clip_02 sticks.mp4", False), ("the boat floats.mp4", False), ("桥.jpg", False), ("map.png", False)],
 )  # fmt: skip
 def test_a_name_that_says_nothing(name, nothing):

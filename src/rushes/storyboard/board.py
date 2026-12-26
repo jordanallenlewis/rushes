@@ -809,17 +809,21 @@ def _file_text(name: str) -> str:
     return re.sub(r"[-_]+", " ", Path(name).stem)
 
 
-# what cameras, programs and phones call a picture; whoever has not seen it learns nothing from such a name
+# What cameras, programs and phones call a picture; whoever has not seen it learns nothing from such a name: a short prefix with
+# a number, a word that only says "picture", or anything with a date and a time.
 NUMBERED = re.compile(
-    r"(?:\d|(?<![^\W\d_])(?:slides?|folien?|diapositivas?|img|image|bild|dscn?|dscf|pict?|pictures?|photos?|fotos?|screens?hots?|screenshot|"
-    r"scan|mvi|mov|movie|gopr|gh|gx|clips?|vid|videos?|rec|file|untitled|frame|still|pxl|dji|page|seite|copy|kopie|at|am|pm|[a-z])(?![^\W\d_])|[\W_])*",
+    r"(?:(?<![^\W\d_])[a-z]{1,4}[\W_]?\d{3,}|\d|[\W_]|(?<![^\W\d_])(?:slides?|folien?|diapositiv[ae]s?|presentation|image|bild|picture|"
+    r"photo|foto|screen|shot|screenshot|bildschirmfoto|capture|scan|movie|clip|video|file|untitled|frame|still|page|seite|copy|kopie|"
+    r"from|img|pic|vid|at|um|am|pm|[a-z])(?![^\W\d_]))*",
     re.I,
 )
+STAMPED = re.compile(r"(?:19|20)\d\d-?\d\d-?\d\d\D{1,6}\d\d[.:-]?\d\d[.:-]?\d\d")
 
 
 def says_nothing(name: str) -> bool:
     """Whether the name of a file does not tell what is on it: a number, a date, or "Slide3"."""
-    return NUMBERED.fullmatch(Path(name).stem) is not None
+    stem = Path(name).stem
+    return NUMBERED.fullmatch(stem) is not None or STAMPED.search(stem) is not None
 
 
 def seen_text(s: dict, before: dict | None = None) -> str:
@@ -848,7 +852,7 @@ def _seen_text(s: dict, before: dict | None) -> str:
     if word := (s.get("start") or {}).get("word"):
         what += f'\nfrom "{word}" on, for {max(1, round(s["hold"]))} s'
     for m in s.get("more", []):
-        what += f'\nthen {_file_text(m["file"])} ({m["file"]}) from "{m["start"]["word"]}" on'
+        what += f'\nthen {_lower(m.get("shows") or _file_text(m["file"]))} ({m["file"]}) from "{m["start"]["word"]}" on'
     return what
 
 

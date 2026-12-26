@@ -52,4 +52,8 @@ def test_the_judges_read_what_a_picture_really_shows(tmp_path):
     assert pairs.truly(doc, tmp_path) is doc
     (tmp_path / "pictures.json").write_text(json.dumps({"Slide1.png": "only a title", "x.mp4": "a dog"}))
     got = pairs.truly(doc, tmp_path)["beats"][0]["seen"]
+    from rushes.storyboard import board
+
+    later = {"kind": "clip", "file": "y.mp4", "more": [{"file": "Slide1.png", "start": {"word": "x"}, "shows": "only a title"}]}
+    assert "then only a title (Slide1.png)" in board.seen_text(later).lower().replace("slide1", "Slide1")
     assert got["shows"] == "only a title" and got["until_then"]["shows"] == "a dog" and "shows" not in slide

@@ -536,7 +536,7 @@ def test_silent_clips_somebody_saw_are_not_ordered_blind_later(again, monkeypatc
 
 def test_a_detour_the_editor_names_may_go(make):
     """However much was kept when the ideas were made: a repair may take out a third of what plays, if that wins."""
-    detours = [fault(k, w, check="one point") for k, w in ((2, "two summers"), (4, "numbered by my sister"))]
+    detours = [fault(k, w, check="one point") for k, w in ((4, "numbered by my sister"),)]
     shorter = lambda t: t.split("Which one would")[0].count("heard:")  # noqa: E731
 
     def judged(req):
@@ -749,7 +749,7 @@ def test_pairs_nobody_had_time_for_are_told(make):
         return {"difference": "d", "better": "same"} if len(answered) <= 8 else None
 
     _, _, _, doc = make(Model(comparison=some))
-    assert "There was time for 2 of the 6 pairs only." in rounds.told(doc)
+    assert "Only 2 of the 6 pairs could be compared." in rounds.told(doc)
 
 
 def test_a_picture_finding_without_words_ends_nothing(make, again, monkeypatch):  # noqa: F811
@@ -963,16 +963,19 @@ def test_what_somebody_points_at_and_nobody_knows_is_asked_and_not_guessed(again
     assert doc["questions"][0]["ask"] == ask["questions"][0] and not any(b["seen"].get("file") for b in doc["beats"])
 
 
+LONGER = [*LONG, "We paid for the mast in cash .", "Why did the keel split ?", "Because nobody oiled it .", "Then the tide came back .", "And the whole harbour stood there ."]  # fmt: skip
+
+
 @pytest.mark.parametrize(("wins", "stays"), [(True, False), (False, True)])
 def test_a_small_detour_goes_when_the_video_wins_by_it(make, wins, stays):
     """The bar was met, so a detour that everybody named as a small one was never tried without."""
-    small = fault(4, "The hull is oak", "earns its place", matters=False, what="The oak leads nowhere")
-    score = by_score(lambda v: wins and "The hull is oak" not in v)
-    _, _, _, doc = make(Model(ideas={"ideas": []}, finds=[[small], []], comparison=score))
-    assert any("The hull is oak" in b["heard"]["text"] for b in doc["beats"]) is stays
+    small = fault(5, "The crane broke", "earns its place", matters=False, what="The crane leads nowhere")
+    score = by_score(lambda v: wins and "The crane broke" not in v)
+    _, _, _, doc = make(Model(ideas={"ideas": []}, finds=[[small], []], comparison=score), texts=LONGER)
+    assert any("The crane broke" in b["heard"]["text"] for b in doc["beats"]) is stays
     assert doc["made"]["ended"] == "bar" and not doc["weak"]
     assert doc["made"]["rounds"] == (1 if stays else 2)  # what changed is read once more
-    assert next(r["kept"] for r in doc["review"] if r["what"] == "The oak leads nowhere") is not stays
+    assert next(r["kept"] for r in doc["review"] if r["what"] == "The crane leads nowhere") is not stays
 
 
 def test_a_small_detour_stays_when_a_new_fault_would_come_of_it(make):
@@ -980,3 +983,16 @@ def test_a_small_detour_stays_when_a_new_fault_would_come_of_it(make):
     score = by_score(lambda v: "Hello and welcome" not in v)  # the next line would open the video with "this boat"
     _, _, _, doc = make(Model(ideas={"ideas": []}, finds=[[small], []], comparison=score))
     assert first_line(doc).startswith("Hello") and doc["made"]["ended"] == "bar"
+
+
+@pytest.mark.parametrize(("matters", "keeps"), [(False, 0.8), (True, 0.5)])
+def test_many_cuts_together_leave_most_of_the_video(make, matters, keeps):
+    """Each cut alone was small enough. Together, and round after round, they took three quarters."""
+    named = [fault(b, w, "earns its place", matters=matters, what=f"The part on {w} leads nowhere") for b, w in
+             ((2, "under water"), (3, "The cabin"), (4, "The hull"), (5, "The crane"))]  # fmt: skip
+    seconds = lambda doc: doc["seconds"]  # noqa: E731
+    _, _, _, whole = make(Model(ideas={"ideas": []}, comparison=by_score(lambda v: 0)), texts=LONG * 2)
+    _, _, _, doc = make(
+        Model(ideas={"ideas": []}, finds=[named], comparison=by_score(lambda v: -v.count("heard:"))), texts=LONG * 2
+    )
+    assert keeps * seconds(whole) - 0.5 <= seconds(doc) <= seconds(whole)

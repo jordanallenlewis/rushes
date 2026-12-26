@@ -63,6 +63,13 @@ def total_of(story: Story) -> float:
     return sum(u["s"] for u in story.recorded if u["flag"] is None)
 
 
+def floor(story: Story, now_: float) -> float:
+    """Seconds a repair has to leave of a video of ``now_`` seconds. As every one (``review.repair``) it may take a third at
+    once and has to win for it. However many there are, half of what can be used stays, or most of the length that was wanted."""
+    total, target = total_of(story), story.target()
+    return min(story.least(total, target), max((1 - GONE_MOST) * now_, 0.7 * min(target, total) if target else 0.5 * total))
+
+
 def arrange(
     story: Story, runs: list[dict], like: Plan, why: dict[int, str] | None = None, least: float | None = None
 ) -> tuple[Plan | None, list[str]]:
@@ -403,8 +410,7 @@ def rework(story: Story, plan: Plan, way: str, faults: list[dict], tried: list[s
     from .review import board_text  # noqa: PLC0415
 
     total, now_ = total_of(story), sum(board._length(story.by_n, g) for g in board.group(story.by_n, plan))
-    # as every repair (``review.repair``): a third of what plays may go at once, and it has to win for it
-    least = min(story.least(total, story.target()), max((1 - GONE_MOST) * now_, 0.7 * min(story.target(), total)))
+    least = floor(story, now_)
     out = [u["n"] for u in story.recorded if u["n"] in plan.drop and not u["flag"]]
     parts = "".join(f"\nAnother storyboard, which lost against it:\n{o}\n" for o in others)
     base = REWORK_TASK.format(

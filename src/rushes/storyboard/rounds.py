@@ -49,6 +49,7 @@ LOOKS_SMALL = 3  # faults a small model takes up in one round, one at a time
 LAST_S = 60.0  # for the last questions, after the time for the rounds
 WEAK_MOST = 4
 DETOURS = ("one point", "repeats", "earns its place")  # what is mended by leaving the part out
+SMALL_MOST = 0.2  # the share of the video that may go for detours that do not matter much
 LINE_MOST = 140  # letters in the line that says what is being done
 
 
@@ -501,7 +502,7 @@ class Work:
         ]
         rows: list[Version] = []
         for some in (small, small[:1]):  # all of them, and only the worst
-            cut, gone = self._without(plan, some)
+            cut, gone = self._without(plan, some, SMALL_MOST)
             worse = gone and review.weight(self.story, cut) > review.weight(self.story, plan)  # no new fault for a small one
             if gone and not worse and gone not in [v.mends for v in rows]:
                 rows.append(Version(cut, {}, "tighter", mends=gone))
@@ -517,15 +518,18 @@ class Work:
 
         return self._duel(self.together([lambda st, v=v: whole(st, v) for v in rows]), [], "")
 
-    def _without(self, plan: Plan, faults: list[dict]) -> tuple[Plan, list[dict]]:
+    def _without(self, plan: Plan, faults: list[dict], most: float = 1.0) -> tuple[Plan, list[dict]]:
         """The video without the parts these faults name, and the faults it takes care of: a detour, or a part that is over
-        before it is heard and has no neighbour to join (``review.tidy``)."""
+        before it is heard and has no neighbour to join (``review.tidy``). All of it together leaves what every repair has to
+        leave, and takes no more than the share ``most``."""
         groups, gone = board.group(self.story.by_n, self.best.plan), []
+        plays = lambda p: sum(board._length(self.story.by_n, g) for g in board.group(self.story.by_n, p))  # noqa: E731
+        least = max(ideas.floor(self.story, plays(self.best.plan)), (1 - most) * plays(self.best.plan))
         for f in faults:
             part = groups[f["beat"] - 1]
             cut = {"fix": "drop", "first": part[0], "last": part[-1], "beat": f["beat"], "what": f["what"]}
             new, _ = review.repair(self.story, plan, cut)
-            if new is not None:
+            if new is not None and plays(new) >= least:
                 plan, gone = new, [*gone, f]
         return plan, gone
 
@@ -772,7 +776,7 @@ def told(doc: dict) -> list[str]:
         rows.append("These recordings gave only one idea.")
     pairs, every = made.get("pairs"), n * (n - 1) // 2
     if pairs and pairs < every:
-        rows.append(f"There was time for {pairs} of the {every} pairs only.")
+        rows.append(f"Only {pairs} of the {every} pairs could be compared.")
     if n > 1 and made.get("near"):
         rows.append("Some of them share the point, the opening or the order.")
     if made["rounds"]:
