@@ -76,14 +76,18 @@ def new(folder: Path, *, example: bool = False) -> dict:
 
 
 def _notes(p: Path, given: Path) -> dict[str, Path | bytes]:
-    """The files that say whom a recording owes a credit, by name; for an output of a run they are made."""
+    """The files that say whom a recording owes a credit, by name; for an output of a run they are made, and say too
+    whether it was generated."""
+    from . import made_facts  # noqa: PLC0415
     from .footage import owed  # noqa: PLC0415
 
     if there := owed.notes_of(p):
         return {n.name: n for n in there}
-    shown = owed.of_file(given)
-    said = json.dumps({"file": p.name, "sources_shown": shown}, ensure_ascii=False, indent=2) + "\n"
-    return {p.with_suffix(".json").name: said.encode()} if shown else {}
+    shown, made = owed.of_file(given), made_facts.finished(given) or made_facts.finished(p)
+    if not shown and (made is None or made.generated is False):
+        return {}
+    doc = {"file": p.name, "sources_shown": shown} | ({"generated": made.record(p)} if made else {})
+    return {p.with_suffix(".json").name: (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode()}
 
 
 def _bytes(note: Path | bytes) -> bytes:

@@ -278,7 +278,8 @@ def _finished(path: Path) -> Facts | None:
             if not start or start.startswith(b'"clip"'):
                 return Facts(unsure=[f"{made.name} cannot be read"])
             doc = None
-        if isinstance(doc, dict) and {"clip", "steps", "gates"} <= doc.keys():
+        listed = isinstance(doc, dict) and doc.get("sources_shown") is not None  # a reel, or a copy of a run's output
+        if isinstance(doc, dict) and ({"clip", "steps", "gates"} <= doc.keys() or (listed and "generated" in doc)):
             return from_record(doc.get("generated"), path)
     if path.parent.name != "out":
         return None
@@ -301,6 +302,13 @@ def _finished(path: Path) -> Facts | None:
         return from_record(jload(path.parent / "master.json").get("generated"), path if path == master else None)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
         return Facts(unsure=[f"nobody noted how {path.name} was made"])
+
+
+def finished(path: Path) -> Facts | None:
+    """What the record of a file says that Rushes finished (`_finished`); None for any other file. Never fails."""
+    found: list[Facts | None] = []
+    said = safely(lambda: found.append(_finished(Path(path))) or Facts())
+    return found[0] if found else said
 
 
 def file_name(path: object) -> str:

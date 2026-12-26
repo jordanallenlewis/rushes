@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import made_facts
 from .contract import RushesError
 from .fonts import INTER_DIR
 from .footage import owed
@@ -652,8 +653,11 @@ def build_showcase(
         **({"credits_file": str(owed.beside(target))} if said else {}),
         **({"sources_shown": shown} if shown else {}),
     }
+    made = made_facts.finished(run / "out" / "master.mp4") or made_facts.Facts(unsure=["nobody noted what went into it"])
     try:
         assemble(clips, [layer.label for layer in layers], new)
+        if made.generated is not False:  # a reel without a list counts as the person's own
+            manifest |= {"sources_shown": shown, "generated": made.record(new)}
         with owed.goes_along(target, shown, manifest):
             put_in_place(new, target)
     finally:
