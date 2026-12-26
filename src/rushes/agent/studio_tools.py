@@ -660,6 +660,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/feedback/parse": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "propose": _ASKS_ITSELF,
+        "signoff": "it only counts the time the page shows, up to the next question",
     },
     "POST /api/takes/{take}/storyboard/edits": {
         "seen": "the changes of a call are checked against the storyboard as it is", "operations": "rushes_storyboard_edit:changes",
@@ -705,7 +706,7 @@ COVERS |= {
         (
             *(f"{m} /api/{p}" for m in ("GET", "POST") for p in ("going", "hardware", "setup", "setup/tools", "telemetry", "updates")),
             "GET /api/hardware/live", "POST /api/hardware/release", "POST /api/setup/check", "GET /api/telemetry/report",
-            "POST /api/updates/check",
+            "POST /api/updates/check", "POST /api/updates/edits",
         ),
         _HOUSE,
     ),

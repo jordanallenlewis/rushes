@@ -160,6 +160,11 @@ const RULES: Rule[] = [
       parts.length ? `Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '',
       whole.length ? `Not as you approved: ${and(whole)}.` : '', unsure ? `I couldn’t check ${many(unsure, 'thing')}.` : ''].filter(Boolean).join(' ');
   } },
+  // why a finished step is made again after an update (rushes.open_edit.why_again)
+  { on: /^The update changed how this step works, so it is made again\.$/, say: 'The update changed how this step works, so I make it again.' },
+  { on: /^The update changed a built-in setting of this step, so it is made again\.$/, say: 'The update changed a built-in setting of this step, so I make it again.' },
+  { on: /^.+ has another version now, so this step is made again\.$/, say: 'A program this step uses was updated, so I make the step again.' },
+  { on: /^An earlier version of Rushes made this step\. /, say: 'An earlier version of Rushes made this step. It no longer fits, so I make it again.' },
   { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repair it and check again.` },
   { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
   // said before a step knows whether it has work: the final check says what happened, but it does not look at thumbnails

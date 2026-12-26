@@ -480,7 +480,7 @@ def test_a_project_of_an_unknown_version_says_that_it_starts_over(desk, monkeypa
     desk.values["review.signoff"] = False
     desk.update("newer")
     assert desk.go() == ["captions", "cut", "matte", "render"]
-    said = open_edit.OLDER
+    said = "An earlier version of Rushes made this step. It does not fit this version or what you changed since, so it is made again."
     assert [m for _, m in desk.notices()] == [said], "once, not for every step"
 
 

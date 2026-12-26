@@ -545,7 +545,25 @@
     "say": "Your profile asks for “the host's card”, but I don’t know this feature. Check its name in the profile."
    }
   ],
-  "pipeline.py::run": [
+  "open_edit.py::why_again": [
+   {
+    "message": "The update changed how this step works, so it is made again.",
+    "say": "The update changed how this step works, so I make it again."
+   },
+   {
+    "message": "The update changed a built-in setting of this step, so it is made again.",
+    "say": "The update changed a built-in setting of this step, so I make it again."
+   },
+   {
+    "message": "ffmpeg has another version now, so this step is made again.",
+    "say": "A program this step uses was updated, so I make the step again."
+   },
+   {
+    "message": "An earlier version of Rushes made this step. It does not fit this version or what you changed since, so it is made again.",
+    "say": "An earlier version of Rushes made this step. It no longer fits, so I make it again."
+   }
+  ],
+  "pipeline.py::_run_and_repair": [
    {
     "message": "QA repaired audio, overlays automatically and is re-checking once",
     "say": "The final check found a problem with the sound and graphics. I repair it and check again."
@@ -906,6 +924,7 @@
    "engines/remote.py::Ledger.idle"
   ],
   "pipeline.py::_run_stage": [
+   "open_edit.py::why_again",
    "toolreport.py::preflight",
    "workfiles.py::lack_of_space"
   ],

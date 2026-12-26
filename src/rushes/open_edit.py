@@ -280,13 +280,8 @@ def _engines(record: dict) -> list[dict]:
     return [e for e in used if isinstance(e, dict)] if isinstance(used, list) else []
 
 
-OLDER = (
-    "An earlier version of Rushes made this step. It does not fit this version or what you changed since, so it is made again."
-)
-
-
 def why_again(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> str | None:
-    """Why a finished step is made again, when it is not for something the person did. ``OLDER`` once in a run."""
+    """Why a finished step is made again, when it is not for something the person did. The last of them once in a run."""
     made = made_from(record)
     if made:
         ports = importlib.import_module("rushes.engines").PORTS
@@ -306,7 +301,7 @@ def why_again(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> str | None
     if ctx._shared.get("said_older"):
         return None
     ctx._shared["said_older"] = True
-    return OLDER
+    return "An earlier version of Rushes made this step. It does not fit this version or what you changed since, so it is made again."
 
 
 def _new_default(ctx: Ctx, st: Stage, doc: dict) -> bool:
