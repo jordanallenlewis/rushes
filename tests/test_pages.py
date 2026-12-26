@@ -928,6 +928,8 @@ LAW = "By going on you agree to the terms of use and to how we keep your data. "
         "<h1>Connexion</h1><form><input type=email><button>Suivant</button></form>",
         "<h1>ログイン</h1><form><input type=email><button>次へ</button></form>",
         "<h1>Zaloguj się</h1><form><input type=email><button>Dalej</button></form>",
+        "<h1>Inicia sesión</h1><form><input type=email name=correo><button>Siguiente</button></form><p>{law}</p>",
+        "<title>Connexion</title><h1>Connexion</h1><form><input type=email><button>Suivant</button></form><p>{law}</p>",
     ],
 )
 def test_a_form_to_sign_in_is_no_page(tmp_path, body):

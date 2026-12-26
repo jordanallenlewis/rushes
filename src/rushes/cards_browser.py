@@ -255,133 +255,6 @@ def _capture(request: dict) -> dict:
         _stop_quietly(pw, manager)
 
 
-# What a page shows of a cookie or consent notice: a box over the page, one that stays at an edge, or one named like a
-# notice, whose words speak of using cookies or of consent, with a button to accept or refuse, and that holds none of the
-# page's own text. It is taken off the picture, and with it an empty layer that covers the page; nothing in it is pressed, so
-# nothing is accepted. A box that may be the page itself stays: one with its main heading, with most of its text, or with
-# nothing else beside it. ``left``: something that looks like a notice is still there, and the person is told so.
-_NOTICE_JS = r"""
-() => {
-  const cookie = 'cookie|kaker|kakor|kapsler|ciastecz|eväste|çerez|süti|クッキー|쿠키|куки|печив';
-  const agreed = 'consent|gdpr|dsgvo|einwillig|rgpd';
-  // consent alone is no cookie notice: a study, a boat trip and a form for parents ask for it too
-  const named_ = new RegExp(cookie, 'i'), asked = new RegExp(agreed, 'i');
-  const says = text => named_.test(text) || (asked.test(text) && /tracking|partner|advertis|personal data|personenbezogen|données/i.test(text));
-  const about = new RegExp(`${cookie}|consent|privacy|datenschutz|gdpr|partner|personal data`, 'i');
-  const names = /cookie|consent|gdpr|cmp-|privacy-(banner|notice)/i;
-  // "has-cookie-banner" on a page says that there is one, not that this is it
-  const named = e => names.test((e.id + ' ' + (e.getAttribute('class') || '')).replace(/(^|\s)(has|with|show|no|is)-\S+/gi, ' '));
-  // in the page's own flow a name has to say what it is: "cookie-banner", not "cookie-tips" or "consent-form"
-  const what = 'cookies?|consent|gdpr|cmp|privacy', kind = 'banner|bar|notice|popup|modal|overlay|layer|message|wall|dialog';
-  const called = e => new RegExp(`(${what})[-_ ]?(consent[-_ ]?)?(${kind})(?![a-z])|(${kind})[-_ ]?(${what})(?![a-z])`, 'i')
-    .test((e.id + ' ' + (e.getAttribute('class') || '')).replace(/(^|\s)(has|with|show|no|is)-\S+/gi, ' '));
-  // it has to speak of using them: a shop and a list of recipes name cookies too
-  const plain = /(us(e|es|ed|ing)|stor(e|es|ing)|sets?|plac(e|es|ing)|policy|third.party|necessary|essential|non-essential|verwende\w*|nutze\w*|utilis\w*|utiliz\w*|usa\w*|usiamo)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|help us|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
-  const uses = 'gebruik|plaats|bruker|benytter|bruger|anvend|använd|używa|korzyst|stosuj|käytä|käyttä|použív|utiliz|usamos|usiamo|kullan|haszn|folosi|использ|использу|використ|使用|利用|사용';
-  const other = new RegExp(`(${uses})[^.!?。]{0,60}(${cookie})|(${cookie})[^.!?。]{0,60}(${uses})`, 'i');
-  const strong = new RegExp('\\b(accept|agree|allow|reject|decline|refuse|deny|consent)\\b|akzeptier|annehm|zustimm|ablehn|accepter|refuser|aceptar|rechazar|accetta|rifiuta'
-    + '|accepteren|accepteer|akkoord|toestaan|weiger|godta|aksepter|avvis|tillat|tillad|afvis|godkänn|acceptera|avvisa|neka'
-    + '|akceptuj|zgadzam|zgoda|odrzuć|hyväksy|hylkää|přijmout|přijímám|souhlasím|odmítnout|aceitar|aceito|concordo|rejeitar|recusar|acepto'
-    + '|kabul|reddet|elfogad|elutasít|refuz|принять|принимаю|соглас|отклон|прийняти|погоджу|відхил|同意|許可|拒否|受け入れ|接受|拒绝|拒絕|동의|수락|거부|허용', 'i');
-  const weak = /\b(understand|got it|necessary|essential)\b|^\W*(ok|okay|close|dismiss|continue)\W*$/i;  // on a button, not on a link
-  const all = [...document.body.querySelectorAll('*')].slice(0, 60000);
-  const shown = e => e.checkVisibility({visibilityProperty: true, opacityProperty: true});
-  const seen = b => { const r = b.getBoundingClientRect(); return shown(b) && r.width > 1 && r.height > 1; };
-  const over = e => getComputedStyle(e).position === 'fixed'
-    || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
-  const edge = e => getComputedStyle(e).position === 'sticky';
-  const press = 'button, [role=button], input[type=submit], input[type=button]';
-  const own = 'main, article, nav, h1';
-  const notice = e => {
-    if (!e.checkVisibility() || e.matches(own) || e.querySelector('main, article, nav')) return false;
-    const text = e.innerText || '';
-    if (!text.trim() || text.length > 4000 || !says(text) || !(plain.test(text) || other.test(text))) return false;
-    return [...e.querySelectorAll(`a, ${press}`)].filter(seen)
-      .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && (strong.test(t) || weak.test(t)) && (b.tagName !== 'A' || b.getAttribute('role') === 'button' || (over(e) && strong.test(t))); });
-  };
-  // the page beside a box: how much text there is outside its head and foot, and whether there is a picture
-  const written = e => {
-    let much = 0;
-    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
-    for (let n; (n = walk.nextNode());) {
-      const p = n.parentElement;
-      if (n.nodeValue.trim() && !p.closest('header, footer, nav, script, style, template, noscript') && shown(p)) much += n.nodeValue.trim().length;
-    }
-    return much;
-  };
-  let everything = null;
-  const beside = e => (everything ??= written(document.body)) - written(e);
-  const picture = e => [...document.querySelectorAll('img, video, svg, canvas')]
-    .some(p => { const r = p.getBoundingClientRect(); return !e.contains(p) && !p.closest('header, footer, nav') && r.width > 120 && r.height > 80; });
-  const heads = [...document.querySelectorAll('h1')].filter(shown);
-  const main = heads.length ? heads : [...document.querySelectorAll('h2, h3')].filter(shown).slice(0, 1);
-  const kept = new Map();
-  const page = e => {
-    if (kept.has(e)) return kept.get(e);
-    const heading = main.find(h => e.contains(h)), rest = beside(e), size = (e.innerText || '').trim().length;
-    // a heading in a box over the page is the notice's own, unless it is what a page about cookies is called
-    const mine = heading && !main.some(h => !e.contains(h)) && (!over(e) || (heading.tagName === 'H1'
-      && /policy|statement|how we use|richtlinie|erklärung|politique|política|informativa|beleid|erklæring|polityka|ポリシー|政策/i.test(heading.innerText || '')));
-    const is = !!mine || (size > 600 && size > rest) || (!rest && !picture(e));
-    kept.set(e, is);
-    return is;
-  };
-  const found = all.filter(e => notice(e) && (over(e) || edge(e) || called(e)) && !page(e));
-  // of boxes in boxes the innermost one, with those around it whose other words are about the notice, too: a box around it
-  // may be the page itself, whatever its name is
-  const drawn = e => [...e.querySelectorAll('img, video, svg, canvas')].some(p => { const r = p.getBoundingClientRect(); return r.width > 120 && r.height > 80; });
-  const around = (p, e) => {
-    if (drawn(p) || [...p.querySelectorAll('h1, h2, h3')].some(h => !e.contains(h) && (h.innerText || '').trim() && !/cookie|consent|privacy|datenschutz|gdpr/i.test(h.innerText))) return false;
-    let near = 0, far = 0;
-    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
-    for (let n; (n = walk.nextNode());) {
-      if (e.contains(n) || !n.parentElement.checkVisibility()) continue;
-      const text = n.nodeValue.trim();
-      if (about.test(text)) near += text.length; else far += text.length;
-    }
-    return far <= near / 2;
-  };
-  const go = [...new Set(found.filter(e => !found.some(o => o !== e && e.contains(o))).map(e => {
-    let whole = e;
-    for (let p = e.parentElement; p && p !== document.body && !p.matches('main, article, nav') && !page(p) && around(p, e); p = p.parentElement) whole = p;
-    return whole;
-  }))];
-  for (const e of go) e.style.setProperty('display', 'none', 'important');
-  if (go.length) {
-    for (const e of all) {
-      if (!e.checkVisibility() || getComputedStyle(e).position !== 'fixed' || (e.innerText || '').trim() || e.querySelector('img, video, svg, canvas')) continue;
-      const r = e.getBoundingClientRect();
-      if (r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95) e.style.setProperty('display', 'none', 'important');
-    }
-    for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important');
-  }
-  // what is left and may be one, in any language: a box over the page, at an edge or named like it that speaks of using
-  // cookies, or of cookies or privacy with something to press; a box in the page that would be one but for its place; a frame
-  const more = 'עוגיות|ملفات تعريف|كوكيز|คุกกี้|kolačić|slapuk|sīkdat|küpsis|piškot|бисквит|колачић';
-  const word = new RegExp(`${cookie}|${agreed}|${more}|privacy|datenschutz|privacidad|privacidade|confidentialité|personvern|prywatno|integritet|プライバシー|隐私|隱私|개인정보|конфиденц|information on (your|a) device`, 'i');
-  const roots = all.filter(e => e.shadowRoot && shown(e));
-  const words = e => (e.innerText || '') + (e.shadowRoot ? ' ' + [...e.shadowRoot.childNodes].filter(c => !['STYLE', 'SCRIPT'].includes(c.nodeName)).map(c => c.textContent).join(' ') : '');
-  const tap = `${press}, a, label, [onclick], [class*=btn], [class*=button]`;
-  const left = all.some(e => {
-    if (!shown(e) || e.matches('body, main')) return false;
-    const box = e.getBoundingClientRect(), placed = over(e) || edge(e) || named(e);
-    if (e.tagName === 'IFRAME') return names.test([e.id, e.className, e.title, e.name, e.src].join(' ')) && box.height > 40;
-    // a closed part of the page that nobody can read: said when it is called so, or is a component over the page
-    if (!e.shadowRoot && !e.childNodes.length && box.width > 100 && box.height > 30 && (named(e) || (over(e) && e.tagName.includes('-')))) return true;
-    const inside = roots.filter(r => e.contains(r));
-    if (!placed && !inside.length && !e.querySelector(press)) return false;
-    if (e.querySelector('main') || (!over(e) && !edge(e) && e.closest('footer'))) return false;
-    const text = [words(e), ...inside.filter(r => r !== e).map(words)].join(' ').trim();
-    if (!word.test(text)) return false;
-    if (notice(e)) return true;
-    if (!placed && !inside.includes(e)) return false;
-    const pressed = [...e.querySelectorAll(tap)].some(seen) || inside.some(r => r.shadowRoot.querySelector(tap));
-    return (plain.test(text) || other.test(text)) ? pressed || text.length > 40 : pressed && text.length > 40;
-  });
-  return {gone: go.length, left};
-}
-"""
-
 # The lines of text of a page that can be seen, as the browser broke them, each with its box in CSS pixels.
 _LINES_JS = r"""
 ({most, height}) => {
@@ -463,9 +336,33 @@ _SIGN_IN_JS = r"""
   if (!says.test(title + ' ' + head)) return secret ? 'also' : '';
   // called that and little more: "Sign in", "Sign in to Bay Notes", not "How to sign in without a password"
   const called = new RegExp(`^\\W*(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])(\\s+(to|with|bei|op|en|à|a|på|til|do)\\s.*|\\s*[|·:–-].*|\\W*)$`, 'iu');
-  const name = there.some(e => e.form && (/username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
+  const name = there.some(e => e.form && (e.type === 'email' || /username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
   const only = (called.test(head.trim()) || called.test(title.trim())) && head.length < 80 && (secret || !document.querySelector('article'));
   return only && (secret || name) ? 'only' : secret || asks ? 'also' : '';
+}
+"""
+
+
+# Whether the page scrolls in a box of its own, which holds more than it shows: the picture has only what it shows.
+_INNER_JS = r"""
+() => {
+  const most = [innerWidth / 2, innerHeight / 2], html = getComputedStyle(document.documentElement);
+  const turns = s => /auto|scroll|overlay/.test(s.overflowY);
+  return [...document.querySelectorAll('body, body *')].slice(0, 60000).some(e => {
+    if (e.scrollHeight < e.clientHeight + 40 || e.clientWidth < most[0] || e.clientHeight < most[1] || e.matches('textarea, select')) return false;
+    if (e === document.body && html.overflowY === 'visible') return false;  // the window scrolls, not the body
+    return turns(getComputedStyle(e)) && e.checkVisibility({visibilityProperty: true, opacityProperty: true});
+  });
+}
+"""
+
+
+# A body that scrolls in place of the window is drawn as far as the window goes and stays empty below: let it out.
+_UNFOLD_JS = r"""
+() => {
+  const html = document.documentElement, body = document.body;
+  if (getComputedStyle(html).overflowY === 'visible' || body.scrollHeight < body.clientHeight + 1) return;
+  for (const e of [html, body]) e.style.setProperty('overflow', 'visible', 'important');
 }
 """
 
@@ -476,6 +373,7 @@ PAGE_DENSITY = 2  # of the screen a page is laid out for, whenever it is drawn
 def _page(request: dict) -> dict:
     """The picture of a page for the storyboard (``rushes.pages``): all of it with its lines, or only ``clip``, sharper."""
     from .cards import safe_card_data  # noqa: PLC0415
+    from .page_notices import NOTICE_JS, words  # noqa: PLC0415
 
     timeout_ms, width, height = (int(request[k]) for k in ("timeout_ms", "width", "height"))
     ends = time.monotonic() + timeout_ms / 1000
@@ -498,7 +396,8 @@ def _page(request: dict) -> dict:
             page.wait_for_load_state("load", timeout=max(1, min(12_000, (ends - time.monotonic() - 8) * 1000)))
         except Exception:  # noqa: BLE001
             pass
-        notices = page.evaluate(_NOTICE_JS)
+        notices = page.evaluate(NOTICE_JS, words())
+        page.evaluate(_UNFOLD_JS)
         whole = page.evaluate("() => Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))")
         full = max(height, min(int(whole), int(request["most"])))
         clip = request.get("clip") or {"x": 0, "y": 0, "width": width, "height": full}
@@ -518,7 +417,12 @@ def _page(request: dict) -> dict:
             if not any(plain(x["text"]) == line["text"] and abs(x["x"] - line["box"][0]) < 3
                        and abs(x["y"] - line["box"][1]) < 3 for x in now):  # fmt: skip
                 raise RuntimeError("the page is drawn another way than before")
-        out = {"notices": notices["gone"], "notice_left": notices["left"], "height": full, "cut_off": int(whole) > full}
+        out = {
+            "notices": notices["gone"],
+            "notice_left": notices["left"],
+            "height": full,
+            "cut_off": int(whole) > full or page.evaluate(_INNER_JS),
+        }
         if not request.get("clip"):
             out["lines"] = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
             out["title"] = safe_card_data(page.title())[:300]

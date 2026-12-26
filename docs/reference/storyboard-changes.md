@@ -75,7 +75,7 @@ knows. `heard: true` means that the address itself was only heard and may be spe
 and shows it, from the word where the name was found; add `line` to mark one.
 
 With `--json` the first command also says `notices` (how many cookie notices were taken off), `notice_left` (one may still be in the
-picture), `cut_off` (the page is longer than 12,000 pixels and its end is missing) and `note` (what became of a refused address).
+picture), `cut_off` (the page is longer than 12,000 pixels or scrolls inside a box of its own, and its end is missing) and `note` (what became of a refused address).
 
 The picture goes to `pages/` in the project, beside it a `.json` with the address and the day. Addresses with a sign-in or a
 key, private addresses and the local network are refused. The limits are those of [source cards](../stages/cards.md#network-capture-and-containment).

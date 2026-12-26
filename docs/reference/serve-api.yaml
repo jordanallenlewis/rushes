@@ -1892,7 +1892,7 @@ paths:
         and 30 s in all; Linux), and kept in the project. Its picture is GET /media/{take}/@page/{id}.jpg. lines are the lines
         of text, {text, box, area}: box in the page's pixels, area the part to show around it. fresh opens it again; page in
         place of address gives one that was opened before. notice_left: a cookie notice may still be in the picture; cut_off: the
-        page is longer than what is kept (12,000 pixels). Nothing in the storyboard changes. 400 with one sentence when the page cannot be shown.
+        page is longer than what is kept (12,000 pixels) or scrolls inside a box of its own. Nothing in the storyboard changes. 400 with one sentence when the page cannot be shown.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true

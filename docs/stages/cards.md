@@ -85,7 +85,7 @@ local captures and alpha clips under `work/cards/`, daily network captures in th
 ## Pages in the storyboard
 
 [Show a page](../how-to/gui.md#show-the-page-you-talk-about) opens an address with the same capture and the same limits
-(`rushes.pages`). It differs in this: the page may be dark or light, a cookie notice is hidden (nothing is pressed; a box that may be the page itself stays, and `notice_left` says so), and a
+(`rushes.pages`). It differs in this: the page may be dark or light, a cookie notice is hidden (nothing is pressed; a box goes only when all it holds belongs to the notice, else it stays and `notice_left` says so), and a
 picture or style sheet that is refused is left out instead of refusing the page. What the page sent is kept in
 `_rushes/.pages/`, and the part you choose is drawn from it again without the network, sharp at the video's size. The `broll` step
 shows it as a full picture.
