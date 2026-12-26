@@ -31,8 +31,7 @@ def cell(path: Path) -> float:
     """The height of a font's cell per em, as libass counts it: a caption of ``Fontsize`` 100 has letters 100 / cell px an em.
 
     libass reads the font's Windows ascent and descent, Pillow another table; for a few faces (Anton) they differ by 15 %.
-    Test: tests/test_look_propose.py::test_the_size_that_is_set_is_the_size_that_is_drawn
-    """
+    Test: tests/test_look_propose.py::test_the_size_that_is_set_is_the_size_that_is_drawn"""
     try:
         with open(path, "rb") as f:
             head = f.read(16)
