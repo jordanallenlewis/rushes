@@ -393,11 +393,7 @@ def answer(it, words, **more):
 
 
 def test_own_words_that_name_a_line_move_the_opening(it):
-    long = (
-        "People should remember this one question above all the others, and I say it at some length here because it matters to me "
-        * 2
-    )
-    words = f"{long}: how would anyone know that a year is the hottest?"
+    words = "The one question people should always remember from this video is: how would anyone know that a year is the hottest?"
     answer(it, words)
     row = it.ops()[-1]
     assert it.titles()[0] == QUESTION and words.rstrip("?") in row["say"] and "opens with “How would anyone know" in row["say"]
@@ -406,6 +402,14 @@ def test_own_words_that_name_a_line_move_the_opening(it):
     assert given["chosen"] == words
     edit_history.act(it.take, "undo", by="person")
     assert it.titles()[0] == "The institute" and "brief" not in it.entries()
+
+
+def test_a_long_answer_is_kept_whole_and_moves_nothing_when_it_says_more(it):
+    words = "I say it at some length here because it matters to me, " * 20 + "how would anyone know that a year is the hottest?"
+    answer(it, words)
+    given = next(d for d in it.view()["decided"] if d["id"] == "point")
+    assert it.entries()["brief"] == given["chosen"] == words
+    assert it.titles()[0] == "The institute" and it.ops()[-1]["say"].endswith("says nothing else")
 
 
 def test_another_answer_takes_the_opening_back(it):
@@ -466,9 +470,9 @@ def test_an_answer_to_a_question_of_the_storyboard(it):
 
 
 def test_an_agent_asks_in_words_too(it, monkeypatch):
-    got = steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "leave out part 5 and paint it blue"}])
-    assert got["changed"] == ["Left out “Thousands of stations”"] and [x["text"] for x in got["left"]] == ["paint it blue"]
-    assert "paint it blue" in got["text"] and got["parts"] == 16 and got["seen"]
+    got = steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "leave out part 5 and paint the sky blue"}])
+    assert got["changed"] == ["Left out “Thousands of stations”"] and [x["text"] for x in got["left"]] == ["paint the sky blue"]
+    assert "paint the sky blue" in got["text"] and got["parts"] == 16 and got["seen"]
     with pytest.raises(RushesError, match="stands alone"):
         steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "x"}, {"do": "leave_out", "part": 1}])
     assert it.ops()[-1]["by"] == origin.who()
@@ -1272,18 +1276,6 @@ def test_own_words_that_ask_for_something_else_leave_the_opening(it, words):
     assert it.titles()[0] == "The institute" and "stays as it is" in it.ops()[-1]["say"]
 
 
-@pytest.mark.parametrize(
-    "words",
-    [
-        "We do not go back to what it was",
-        "The most important and different thing I want to say: how would anyone know that a year is the hottest?",
-    ],
-)
-def test_own_words_with_a_not_that_was_said_move_the_opening(it, words):
-    answer(it, words)
-    assert it.titles()[0] in ("Cooler than normal", QUESTION)
-
-
 def test_a_line_with_the_opposite_meaning_is_not_found(it):
     before = it.titles()
     it.ask("start with the city does not make the readings warmer")
@@ -1442,22 +1434,14 @@ def test_a_remark_does_not_hold_a_length_back(it, text):
     "words, title",
     [
         ("How would anybody know that a year is the hottest", QUESTION),
-        ("My father wrote a diary of the first frost", "My father"),
         ("Last summer was the hottest one we have ever measured", "A warm record"),
         ("Water warms slower than land", "Sea and land"),
         ("A normal is the average of 30 years", "What a normal is"),
-        ("How would anyone know that a year is the hottest, that is the heart of it", QUESTION),
-        ("“How would anyone know that a year is the hottest” is what it is about", QUESTION),
-        ("My father kept a diary of the first frost, because it is so personal", "My father"),
-        ("People forget to ask: how would anyone know that a year is the hottest?", QUESTION),
         ("Even when it is cooler than normal, we don't go back to what it was", "Cooler than normal"),
-        ("I would like people to look at the long line, not at its last point", "What I would like"),
-        ("People get this wrong: how would anyone know that a year is the hottest?", QUESTION),
-        ("We are in the middle of it: how would anyone know that a year is the hottest?", QUESTION),
         ("Never forget: how would anyone know that a year is the hottest?", QUESTION),
     ],
 )
-def test_own_words_that_say_a_line_nearly_or_say_why_move_the_opening(it, words, title):
+def test_own_words_that_say_a_line_nearly_move_the_opening(it, words, title):
     answer(it, words)
     assert it.titles()[0] == title
 

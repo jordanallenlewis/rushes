@@ -1,1 +1,1 @@
-An answer in your own words to the first question of the storyboard is kept whole, and the video opens on the line it names. When the answer wants something else with that line, such as ending on it, the opening stays and History says so.
+An answer in your own words to the first question of the storyboard is kept whole. When it is a line from the recordings, from the start of its sentence, the video opens there; "people should remember that ..." may stand before it. When the answer says anything else, the opening stays and History says so.

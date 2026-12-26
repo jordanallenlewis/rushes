@@ -95,8 +95,12 @@ Nothing is rendered: you still approve the storyboard.
 - "Leave out the satellites, not the models" and "leave out parts 3 to 8 except part 5" leave the exception alone.
 - When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
   says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
-  "leave out the city?" (a line or a title may end with a question mark). When it is not clear which part should stay, the
-  length waits too.
+  "leave out the city?" (a line or a title may end with a question mark).
+- When a sentence is not understood and names a part ("my father is a must"), nothing else in that request takes the part
+  out, and the answer names it. When a sentence says that something has to stay and Rushes finds no such part, the length
+  waits.
+- A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
+  when they were out before.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.
@@ -108,9 +112,10 @@ Nothing is rendered: you still approve the storyboard.
   followed, and for each part the latest word counts: a part you brought back yourself, or asked to
   keep later, is not left out again.
 
-When you answer the first question with a line that is said in the recording, the video opens there. An opening you chose
-yourself stays. When the answer says more about the line, such as "end with ..." or "not ...", the opening stays as well and
-History says so.
+When you answer the first question with a line that is said in the recording, the video opens there. Write the line from the
+start of its sentence. A plain start such as "people should remember that ..." may stand before it. When the answer says
+anything else, before or after the line, or in other words, the opening stays and History says so. An opening you chose
+yourself stays too.
 
 ## Decide together what the video should be
 

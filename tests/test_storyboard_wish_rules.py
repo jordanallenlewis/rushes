@@ -1,0 +1,237 @@
+"""Three rules a request about the storyboard keeps to, whatever its words are (#1034), each tried with many sentences."""
+
+import json
+
+import pytest
+
+pytest.importorskip("starlette")
+
+from rushes import edit_history
+from rushes.serve import storyboard as page
+from rushes.storyboard import wish
+
+from . import storyboard_interview as interview
+from .storyboard_look import profile
+from .storyboard_rule_sentences import CITY, FATHER, HARD, OPENS, SNOW, STAYS, TRUE_ALREADY
+from .test_storyboard_wish import QUESTION, answer, build, change, it, over, reads, switch  # noqa: F401 - ``it`` is a fixture
+
+
+def test_every_rule_is_tried_with_many_sentences():
+    assert min(len({x[0] for x in HARD}), len({x[1] for x in TRUE_ALREADY}), len({x[0] for x in OPENS} | set(STAYS))) >= 60
+
+
+# --------------------------------------------------------- what is not understood and names a part takes nothing of it out
+def stays_and_is_named(it, got, names):  # noqa: F811
+    assert set(names) <= set(it.titles()), (got["text"], it.titles())
+    if got["moved"]:
+        assert not [n for n in names if f"“{n}”" not in got["text"]], got["text"]
+
+
+@pytest.mark.parametrize("say, names", HARD)
+def test_what_is_not_understood_takes_no_part_out(it, say, names):  # noqa: F811
+    stays_and_is_named(it, it.ask(f"Make it 1 minute. {say}"), names)
+
+
+@pytest.mark.parametrize("say, names", HARD[::3])
+def test_what_is_not_understood_counts_wherever_it_stands(it, say, names):  # noqa: F811
+    end = "" if say[-1] in ".!?" else "."
+    stays_and_is_named(it, it.ask(f"{say}{end} No longer than 90 seconds!"), names)
+
+
+@pytest.mark.parametrize("say, names", [x for x in HARD if CITY in x[1]])
+def test_what_is_not_understood_stops_what_was_asked_to_go(it, say, names):  # noqa: F811
+    got = it.ask(f"Leave out the city. {say}")
+    assert CITY in it.titles() and CITY.lower() in got["text"].lower() and not got["moved"], got["text"]
+
+
+def test_the_rest_of_a_request_is_still_carried_out(it):  # noqa: F811
+    got = it.ask("Make it 2 minutes. Leave out the snow. My father is a must.")
+    assert it.view()["seconds"] < 135 and SNOW not in it.titles() and FATHER in it.titles()
+    assert "“My father” stays" in got["text"] and "“My father is a must”" in got["text"]
+
+
+def test_what_is_not_understood_counts_on_a_new_version_too(it):  # noqa: F811
+    it.ask("Make it 1 minute. My father is a must.")
+    over(it, "a", left=(0,))
+    assert FATHER in it.titles() and it.view()["seconds"] < 90
+    it.ask("leave out my father")
+    assert FATHER not in it.titles()
+    over(it, "b", left=())
+    assert FATHER not in it.titles()
+
+
+def test_what_a_model_does_not_understand_takes_no_part_out(it, monkeypatch):  # noqa: F811
+    reads(monkeypatch, {"changes": [change(1, "no", why="that is no change")]})
+    stays_and_is_named(it, it.ask("Make it 1 minute. My father is a must."), [FATHER])
+    edit_history.act(it.take, "undo", by="person")
+    reads(monkeypatch, {"changes": [change(1, "later")]})
+    stays_and_is_named(it, it.ask("Make it 1 minute. Tell my father more calmly."), [FATHER])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Take the city out and put it back at the end", "Leave out the city. Please don't", "Leave out the city. Please don't do that.",
+        "Leave out the city. It really must not go though.", "Cut the city and then show it as a card",
+    ],
+)  # fmt: skip
+def test_nice_what_points_back_to_a_part_names_it(it, text):  # noqa: F811
+    got = it.ask(text)
+    assert CITY in it.titles() and "city" in got["text"].lower() and not got["moved"]
+
+
+@pytest.mark.parametrize(
+    "text", ["Leave out the city, no my father", "Leave out the city, no the snow", "Leave out the city. No, my father"]
+)
+def test_nice_a_word_taken_back_leaves_both(it, text):  # noqa: F811
+    before = it.titles()
+    assert not it.ask(text)["moved"] and it.titles() == before
+
+
+@pytest.mark.parametrize("text", ["Leave out the city. Thanks, that would be great!", "Leave out the city. Make sure it flows.", "Leave out the city. I like the rest.",
+                                  "Leave out the city. That would help a lot.", "Leave out the city and make it more lively"])  # fmt: skip
+def test_a_remark_that_names_no_part_stops_nothing(it, text):  # noqa: F811
+    it.ask(text)
+    assert CITY not in it.titles()
+
+
+# ------------------------------------------------------------------------------- every wish that is understood is stored
+def over_to_one_that_ends_elsewhere(it):  # noqa: F811
+    doc, _ = interview.document(left=(0,))
+    last = next(b for b in doc["beats"] if b["title"] == "What I would like")
+    last["rank"] = 20.0  # it plays near the start there
+    (it.run / "work/storyboard/proposal.json").write_text(json.dumps(doc))
+    switch(it, page.Boards().newest(it.run)[1])
+
+
+@pytest.mark.parametrize("first, say, do, names", TRUE_ALREADY)
+def test_already_true_is_stored_and_holds(tmp_path, monkeypatch, first, say, do, names):
+    it = build(tmp_path, monkeypatch)  # noqa: F811
+    if first:
+        it.ask(first.replace(", then ", ". ").split(". ")[0])
+        for more in first.split(", then ")[1:]:
+            it.ask(more)
+    before, known = it.titles(), {w["text"] for w in wish.asked(it.take)}
+    if do == "leave_out":
+        assert not set(names) & set(before)
+    if do in ("keep", "bring_back"):
+        assert set(names) <= set(before)
+    got = it.ask(say)
+    assert it.titles() == before and not got["left"], got
+    if first != say:
+        assert [w for w in wish.asked(it.take) if w["do"] == do and w["text"] not in known], got
+    else:
+        assert len([w for w in wish.asked(it.take) if w["do"] == do]) == 2
+    assert got["text"].strip()
+    if do == "leave_out":
+        it.ask("make it 4 minutes")
+        assert not set(names) & set(it.titles()), it.titles()
+        over(it, "a", left=(0,))
+        assert not set(names) & set(it.titles()), it.titles()
+    elif do in ("keep", "bring_back"):
+        it.ask("make it 1 minute")
+        assert set(names) <= set(it.titles())
+        over(it, "a", left=(0,))
+        assert set(names) <= set(it.titles())
+    elif do == "open":
+        over(it, "a", left=())  # this one keeps the greeting before it
+        assert it.titles()[0] == names
+    elif do == "end":
+        over_to_one_that_ends_elsewhere(it)
+        assert it.titles()[-1] == names
+
+
+def test_already_true_one_undo_takes_it_back(it):  # noqa: F811
+    it.ask("make it 1 minute")
+    it.ask("leave out the satellites")
+    assert len(wish.asked(it.take)) == 2
+    edit_history.act(it.take, "undo", by="person")
+    assert [w["do"] for w in wish.asked(it.take)] == ["length"]
+    it.ask("make it 4 minutes")
+    assert "The satellites" in it.titles()
+
+
+def test_already_true_in_part_is_stored_for_all_of_it(it):  # noqa: F811
+    """One of the two is out by hand of Rushes: the wish is about both."""
+    it.by_hand("x", title="Mine")
+    over(it, "a", left=(0, 8, 17))
+    it.ask("leave out the satellites")
+    over(it, "b", left=(0,))
+    assert not {"The satellites", "Old satellites"} & set(it.titles())
+
+
+def test_already_true_with_longer_parts_on_a_new_version(it):  # noqa: F811
+    it.ask("cut 1 minute")
+    assert CITY not in it.titles()
+    it.ask("leave out the city")
+    over(it, "a", left=(0,), together=2)
+    assert "People ask whether the city" not in " ".join(p["text"] for p in it.view()["parts"])
+
+
+def test_already_true_the_latest_word_still_wins(it):  # noqa: F811
+    it.ask("make it 1 minute")
+    it.ask("leave out the city")
+    it.ask("bring back the city")
+    over(it, "a", left=(0,))
+    assert CITY in it.titles()
+
+
+def test_already_true_a_place_by_hand_after_it_wins(it):  # noqa: F811
+    it.ask("start with the institute")
+    it.by_hand("Moved", **{f"order__{it.id(FATHER)}": {"rank": -500}})
+    over(it, "a", left=())
+    assert it.titles()[0] == FATHER
+
+
+def test_already_true_the_line_of_the_first_answer(it):  # noqa: F811
+    it.ask("no longer than 5 minutes")  # as on the page, the first edit notes which version it is about
+    answer(it, "The institute was founded by two brothers")
+    assert "opens there already" in it.ops()[-1]["say"]
+    over(it, "a", left=())
+    assert it.titles()[0] == "The institute"
+
+
+@pytest.mark.parametrize("text", ["Leave out everything after part 10", "Leave out the last seven parts"])
+def test_nice_a_stretch_covers_what_is_out_already(it, text):  # noqa: F811
+    it.ask(text)
+    assert "The way home" not in it.titles()
+    over(it, "a", left=(0,))
+    assert "The way home" not in it.titles()
+
+
+# ----------------------------------------------------------- the answer to the first question opens on a line, or on nothing
+@pytest.mark.parametrize("words, title", OPENS)
+def test_the_first_answer_opens_on_the_line_it_is(it, words, title):  # noqa: F811
+    answer(it, words)
+    first = it.view()["parts"][0]
+    assert first["title"] == title and "opens with" in it.ops()[-1]["say"]
+    whole = next(text for name, text in interview.SAID if name == title)
+    assert first["text"].split()[:3] == whole.split()[:3]
+    assert it.entries()["brief"] == words
+
+
+@pytest.mark.parametrize("words", STAYS)
+def test_the_first_answer_that_says_more_leaves_the_opening(it, words):  # noqa: F811
+    before = it.view()["parts"]
+    answer(it, words)
+    assert it.view()["parts"] == before
+    assert "The opening stays as it is" in it.ops()[-1]["say"] and it.entries()["brief"] == words
+
+
+@pytest.mark.parametrize("words", STAYS[:3] + STAYS[45:52])
+def test_the_opening_asked_for_loosely_is_a_line_too(it, words):  # noqa: F811
+    before = it.titles()
+    it.ask(f"How should it open? {words}")
+    assert it.titles() == before
+
+
+@pytest.mark.parametrize("words", [7, None, ["a"], {"a": 1}, True])
+def test_nice_the_first_answer_of_a_wrong_kind_is_no_error_of_ours(it, words):  # noqa: F811
+    from rushes.contract import RushesError
+
+    body = {"operations": [{"op": "x1", "say": "x", "set": [{"entry": "strategy/point", "to": {"choice": "own", "by": "person", "words": words, "entries": []}}]}]}  # fmt: skip
+    try:
+        page.edit(page.Boards(), it.take, it.run, profile().name, body)
+    except RushesError:
+        pass
+    assert it.titles()[0] == "The institute" and QUESTION in it.titles() and json.dumps(it.view())

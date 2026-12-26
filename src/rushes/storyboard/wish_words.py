@@ -456,7 +456,7 @@ _ASKS = re.compile(
 )
 _TAKEN_BACK = re.compile(
     r"^(?:(?:actually|no|oh|hm+|sorry),? (?:wait|no|keep|leave|do not|don['’]t)|(?:no|nope|not|stop|cancel|hold on|hang on)(?: that| it| this)?$|scratch (?:that|it)|cancel (?:that|it)|hang on|on reflection|not (?:that|this|the)\b|hm+,? (?:not|no|maybe)|(?:no,? )?wait|on second thoughts?|never ?mind|forget (?:it|that|this)|scrap that|undo (?:it|that|this)|or (?:maybe|rather|better)|"
-    r"maybe not|better not|(?:just |only )?(?:kidding|joking)|(?:sorry,? )?i mean|(?:but )?(?:only if|unless)|sorry|actually,? (?:keep|leave|no))\b|^no,",
+    r"maybe not|better not|(?:just |only )?(?:kidding|joking)|(?:sorry,? )?i mean|(?:but )?(?:only if|unless)|sorry|actually,? (?:keep|leave|no))\b|^no(?:,|\s+(?:the|my|our|his|her|their)\b)",
     re.I,
 )
 
@@ -735,10 +735,13 @@ def read(text: str) -> list[dict]:
         start = sentence.strip(" ,;:-–.!?•*")
         back |= bool(rows and _TAKEN_BACK.match(start))
         first = _bare_start(sentence)
+        little = set(re.findall(r"[\w']+", first.lower().replace("’", "'")))
+        back |= bool(rows and little & _DENIED and little <= _BARE)
         why = _HANGS if _DEPENDS.match(first) else ""
         if _TURNS.search(sentence):
             why = _CHANGED_MIND
         whole = why or back or _ASKS.match(first) and not _LEADS.match(start)
+        piece_no = 0
         for piece, unsure in [(sentence, why)] if whole else _pieces(sentence):
             c = _bare_start(piece)
             if _NOTHING.match(c):
@@ -746,6 +749,9 @@ def read(text: str) -> list[dict]:
             got = [{"text": plain(c), "do": None}] if whole and not why else row(c, unsure)
             if "?" in stop and not _FOR_SURE.search(start):  # a line or a title may be a question itself
                 got = [w if w["do"] in (None, "open", "end", "edge", "title") else {"text": w["text"], "do": None, "why": _A_QUESTION} for w in got]  # fmt: skip
+            for w in got if rows and piece_no else []:
+                w["joined"] = True  # "it" in this one is what the piece before names
+            piece_no += 1
             rows += got
     if back:
         return [{"text": w["text"], "do": None, "why": _CHANGED_MIND} for w in rows]
@@ -757,9 +763,12 @@ def read(text: str) -> list[dict]:
 
 
 _TURNS = re.compile(
-    r",\s*(?:(?:oh|no),?\s+)?(?:actually|wait|sorry|i mean|or better|or rather|on second thoughts?|never ?mind|no (?:wait|sorry|keep|leave|not)|scratch that|on reflection|hang on|nope|no$|no,)(?=[\s,]|$)",
+    r",\s*(?:(?:oh|no),?\s+)?(?:actually|wait|sorry|i mean|or better|or rather|on second thoughts?|never ?mind|no (?:wait|sorry|keep|leave|not|the|my|our|his|her|their)|scratch that|on reflection|hang on|nope|no$|no,)(?=[\s,]|$)",
     re.I,
 )
+# a "don't" with nothing of its own to deny takes back what was said before it
+_DENIED = {"not", "never", "don't", "dont"}
+_BARE = {*_DENIED, *"please just really rather but so do you i we to it that this yet now after all no".split()}
 _FOR_SURE = re.compile(r"^(?:please|(?:can|could|would|will) (?:you|we))\b|\b(?:please|ok(?:ay)?|thanks|thank you)$", re.I)
 _LEADS = re.compile(r"^(?:can|could|would|will) (?:you|we)\b", re.I)
 
@@ -780,6 +789,17 @@ def part_numbers(what: str) -> list[int] | None:
             return None
         out += range(a, b + 1)
     return list(dict.fromkeys(out)) or None
+
+
+PARTS_NAMED = re.compile(  # wherever it stands in a sentence
+    rf"\bparts?\s+(?:numbers?\s+)?#?{_COUNT}\b(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s*(?:-|–|&)\s*|\s+(?:and|or|to|through|until)\s+)(?:parts?\s+)?#?{_COUNT}\b)*",
+    re.I,
+)
+
+
+def numbers_in(text: str) -> list[float]:
+    """Every whole number of a text."""
+    return [n for m in re.finditer(rf"\b{_COUNT}\b", text, re.I) if (n := number(m[0])) is not None and n == int(n)]
 
 
 _BIT = r"(?:parts?|bits?|sections?|scenes?|ones?|pieces?)"
