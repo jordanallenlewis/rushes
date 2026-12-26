@@ -1,0 +1,1 @@
+A build that waits for a sign-off or for the storyboard no longer reports an error: its events end with what it waits for. Changes you made in this video run before the sign-off that covers them; one that changes nothing holds up no sign-off. After the last sign-off the studio says that the build starts.

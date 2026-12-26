@@ -1,6 +1,6 @@
 // Folds the rushes.event/1 stream (docs/reference/events.md) into what the run view shows. Pure: no DOM, no I/O.
 import { stepDoing, stepInSentence } from './stepNames';
-import type { RushesEvent, FailureText, StageState, MissingTools } from './types';
+import type { RushesEvent, FailureText, StageState, MissingTools, WaitsFor } from './types';
 
 type RunError = FailureText & { kind: string; message: string; fix: string };
 
@@ -71,6 +71,8 @@ export interface RunView {
   failed: string | null;
   secs: number | null;
   endError: RunError | null;
+  /** The run stopped without a failure: it waits for a person. */
+  waitsFor?: WaitsFor | null;
   /** The local model, once its server said something about it: `since` is when the run asked it (event time). */
   model?: { state: 'loading' | 'ready' | 'down'; since: number } | null;
   /** Stages that went on degraded (notice events), newest last; one per stage and message. */
@@ -91,7 +93,7 @@ export const LAYER_NAMES = new Set(['source', 'words', 'safety', 'picture', 'gat
 export const layerOf = (v: unknown): string => (typeof v === 'string' && LAYER_NAMES.has(v) ? v : 'picture');
 
 const LOG_MAX = 200;
-const STAGE_EVENTS = new Set(['start', 'progress', 'device', 'frame', 'preview', 'gate', 'done', 'error', 'notice']);
+const STAGE_EVENTS = new Set(['start', 'progress', 'device', 'frame', 'preview', 'gate', 'done', 'error', 'held', 'notice']);
 
 export function emptyRun(): RunView {
   return {
@@ -142,7 +144,8 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     next.secs = ev.secs ?? null;
     next.current = null;
     if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
-    next.log = log(s, ev, ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
+    if (ev.waits_for) next.waitsFor = { waits_for: ev.waits_for, group: ev.group, message: ev.message ?? '', fix: ev.fix ?? '' };
+    next.log = log(s, ev, ev.waits_for ? 'the run waits for you' : ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
     return next;
   }
   if (ev.type === 'model') {
@@ -234,6 +237,11 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       next.log = log(s, ev, `${kind}: ${ev.message}`);
       break;
     }
+    case 'held': // not started: it waits for a person, and nothing failed
+      st.status = 'waiting';
+      st.fraction = null;
+      next.log = log(s, ev, 'waits for you');
+      break;
     case 'error':
       st.status = 'failed';
       st.error = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
