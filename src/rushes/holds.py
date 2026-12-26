@@ -161,14 +161,19 @@ def piece_holds(
         return math.floor((t + offset + slack) * fps + 0.5) - first
 
     first = max(0, round((src0 + offset) * fps))
-    out: list[list[int]] = []
-    for a, b, _why in spans:
-        k0 = 0 if a <= src0 else min(frames, max(0, at(a, -SCENE_S)))
-        k1 = min(frames, max(0, at(b, SCENE_S)))
-        if k1 <= k0:
-            continue
-        out.append([k0, k1])
-    return _merged(out, frames)
+    spans = list(spans)
+    hold: list[list[int]] = []
+    for slack in (SCENE_S, 0.0):  # the error alone never takes the piece's only own frame, or there is no still to hold
+        out: list[list[int]] = []
+        for a, b, _why in spans:
+            k0 = 0 if a <= src0 else min(frames, max(0, at(a, -slack)))
+            k1 = min(frames, max(0, at(b, slack)))
+            if k1 > k0:
+                out.append([k0, k1])
+        hold = _merged(out, frames)
+        if hold or not out:
+            break
+    return hold
 
 
 def _merged(runs: Iterable[Sequence[int]], frames: int) -> list[list[int]]:

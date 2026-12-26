@@ -253,6 +253,14 @@ def test_a_card_stays_held_when_no_sample_surely_lies_in_the_short_shot_of_the_s
     assert held >= {k for a, b in want for k in range(a + 1, b - 1)}
 
 
+def test_a_cut_on_half_a_frame_leaves_the_only_frame_of_the_speaker_as_the_still():
+    """A 50 fps recording at 25: the card starts exactly on a half. Counted as inside it, the piece would hold nothing."""
+    seen = [dict(s, box=None) if s["t"] > 3.85 else s for s in FACES_ON]
+    piece = {"src0": 3.8692, "src1": 4.4692, "f0": 0, "f1": 15}
+    holds.mark_holds([piece], 25.0, [3.9], seen)
+    assert piece["hold"] == [[1, 15]]
+
+
 def test_no_more_is_held_than_without_the_second_look_unless_the_whole_shot_has_no_face():
     """Every pair of missed samples near a camera change, for pieces that start, end or lie anywhere around it, and for a
     short shot in the middle of a piece. All shots show the speaker, so whatever is held is a mistake."""
