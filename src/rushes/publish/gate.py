@@ -86,6 +86,7 @@ class Shorts:
         ]  # the last of two equal ones: the last one wins
         self.hardware = self.hardware or hardware
         self._first = ""  # what a person has to do before the command helps
+        self._off_there = False  # the profile switches them off, so only the command makes them
 
     @property
     def command(self) -> str:
@@ -148,7 +149,7 @@ class Shorts:
 
     def _switched_on(self) -> Ctx:
         """The run that makes Shorts: ``sets`` without the ones that switch them off, and with what it takes to switch
-        them on where the profile does. How many were asked for before is told by the Shorts that are there. Shorts that
+        them on where the profile does. How many were asked for before is told by the Shorts that are there, as long as nothing else of theirs changed. Shorts that
         a person chose (``edits.json``) are made whatever ``shorts.enabled`` and ``shorts.count`` say."""
         from ..artifacts import chosen_shorts  # noqa: PLC0415
         from ..pipeline import load_stages, load_state, own_key  # noqa: PLC0415
@@ -180,6 +181,7 @@ class Shorts:
             tried = (n for n in dict.fromkeys([usual, *range(1, 11)]) if like_these(_with(ctx, {**wanted, "shorts.count": n})))
             if (count := next(tried, usual)) != now:
                 wanted["shorts.count"] = count
+        self._off_there = self._off_there or bool(wanted)  # asked twice, the sets have it already
         if wanted:
             self.sets = [text for text in self.sets if setting(text)[0] not in wanted]
             self.sets += [_said(k, v) for k, v in wanted.items()]
@@ -241,7 +243,11 @@ class Shorts:
         if not clips:
             return {}
         if said := self.outdated():
-            do = "Run again to make them new." if said["fix"] == self.command else f"To make it right: {said['fix']}"
+            do = (
+                "Run again to make them new."
+                if said["fix"] == self.command and not self._off_there
+                else f"To make it right: {said['fix']}"
+            )
             return dict.fromkeys(clips, f"{said['why']}." if _working(self.run) else f"{said['why']}. {do}")
         made = {clip_name(item) for item in self.items() or []}
         return {

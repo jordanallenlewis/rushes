@@ -419,7 +419,7 @@ def _merge_values(flat: dict[str, Any], source: dict[str, str], layer: dict[str,
 
 PATH_KEYS = (  # files and folders that a step looks for from the folder the command runs in
     *("audio.music", "sound.library", "render.intro", "render.outro", "render.watermark_image"),
-    *("picture.lut", "transcribe.whisper_cpp_model", "brand_values.font_dir", "brand_values.logo"),
+    *("picture.lut", "transcribe.whisper_cpp_model", "brand_values.font_dir", "brand_values.logo", "brand_values.templates_dir"),
 )
 
 

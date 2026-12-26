@@ -13,7 +13,7 @@ import pytest
 
 from rushes import cache, kept, pipeline
 from rushes.cli import build_parser, main
-from rushes.profiles import load
+from rushes.profiles import PATH_KEYS, from_anywhere, load
 from rushes.publish.gate import Shorts, newest_run
 
 P = "talking-head"
@@ -299,7 +299,11 @@ def test_older_storyboard(publish, project, monkeypatch):
     monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: asked.append(entries) or ({}, False))
     assert publish("--short", "1") is None and "thumbnail" in str(asked[0])
     assert "approve" not in refused(wanted({"cut": [["leave_out", 3]]}, False))
-    assert "approve it, then rushes run" in refused(wanted({"cut": [["leave_out", 3]]}, True))  # a run alone stops there
+    shorts_fix = refused(wanted({"cut": [["leave_out", 3]]}, True))
+    assert "approve it, then rushes run" in shorts_fix  # a run alone stops there
+    if os.name != "nt":
+        project.obey(shorts_fix[shorts_fix.index("rushes run") :])
+        assert wanted({}, False) is None
     assert wanted({"qa": ["x"]}, False) is None, "the check of the main video is no part of a Short"
 
 
@@ -467,7 +471,7 @@ def test_shorts_that_somebody_chose(publish, repaired, project, key):
     assert key not in repaired(publish("--short", "1"))
 
 
-@pytest.mark.parametrize("off", ["enabled = false", "count = 0"])
+@pytest.mark.parametrize("off", ["enabled = false", "count = 0", "skip"])
 def test_switched_off_by_the_profile(project, tmp_path, off):
     """Then the command switches them on, as many as there were."""
     (tmp_path / "own").mkdir()
@@ -480,11 +484,15 @@ def test_switched_off_by_the_profile(project, tmp_path, off):
         shorts = Shorts(str(project.take), project.run, P, paths)
         return shorts.outdated(), shorts
 
-    own.write_text(f'extends = "talking-head"\n[shorts]\n{off}\n' + ("count = 2\n" if "enabled" in off else ""))
+    shorts = {"count = 0": "count = 0", "skip": "count = 2"}.get(off, f"count = 2\n{off}")
+    skip = '[stages]\nskip = ["shorts"]\n' if off == "skip" else ""
+    own.write_text(f'extends = "talking-head"\n{skip}[shorts]\n{shorts}\n')
     assert ask()[0] is None
     project.edits(cut=[3])
     said, shorts = ask()
-    assert shorts.sets == ["shorts.enabled=true" if "enabled" in off else "shorts.count=2"]
+    assert shorts.sets == [{"count = 0": "shorts.count=2", "skip": "stages.skip=[]"}.get(off, "shorts.enabled=true")]
+    listed = shorts.outdated_files(["short_1.mp4"])["short_1.mp4"]
+    assert shorts.command in listed and "Run again" not in listed, "a run from the page would make none"
     if os.name != "nt":
         assert "shorts" in project.obey(said["fix"]) and ask()[0] is None
 
@@ -493,13 +501,22 @@ def test_switched_off_for_this_video(publish, project):
     """Its own settings come after every --set, so a command alone cannot switch them on."""
     project.edits(profile={"shorts.count": 0})
     assert publish("--short", "1") is None
+
+    def repair(why, **left):
+        fix = refused(publish("--short", "1"), why)
+        assert fix.startswith('take shorts.count out of the "profile" part of edits.json, then rushes run')
+        project.edits(**left)
+        if os.name != "nt":
+            project.obey(fix[fix.index("rushes run") :])
+            assert publish("--short", "1") is None
+        project.edits(profile={"shorts.count": 0}, **left)
+
     project.edits(profile={"shorts.count": 0}, cut=[3])
-    fix = refused(publish("--short", "1"))
-    assert fix.startswith('take shorts.count out of the "profile" part of edits.json, then rushes run')
-    project.edits(cut=[3])
-    if os.name != "nt":
-        project.obey(fix[fix.index("rushes run") :])
-        assert publish("--short", "1") is None
+    repair("not up to date", cut=[3])
+    project.state(lambda d: d["stages"]["shorts"].update(status="failed", key=None))
+    repair("not finished", cut=[3])
+    os.utime(project.run / "out/short_1.mp4", (1, 1))
+    repair("not the ones the last run made", cut=[3])
 
 
 @pytest.mark.parametrize("other", ['stages.skip=["shorts", "broll"]', "shorts.enabled=false"])
@@ -576,6 +593,47 @@ def test_a_project_of_a_rushes_that_noted_no_flags(publish, project):
     fix = refused(publish("--short", "1"))
     assert "older Rushes did not note (captions.max_chars) to this: rushes run" in fix
     assert publish("--short", "1", "--set", "captions.max_chars=21") is None
+    if os.name != "nt":
+        project.obey(fix[fix.index("rushes run") :] + " --set captions.max_chars=21")
+        assert publish("--short", "1") is None
+
+
+def test_a_check_that_breaks_names_the_plain_command(publish, repaired, project, monkeypatch):
+    def broken(*a):
+        raise OSError("the disk does not answer")
+
+    with monkeypatch.context() as mp:
+        mp.setattr("rushes.storyboard.approve.wanted", broken)
+        fix = refused(publish("--short", "1"), "cannot tell")
+    project.edits(cut=[3])
+    assert repaired(publish("--short", "1")) == fix
+
+
+def test_only_the_steps_of_a_short_count_after_an_undone_edit(publish, project, monkeypatch):
+    """Not a file of the main video's own steps, and not which device would be chosen today."""
+    from rushes.engines import builtin_ports
+    from rushes.engines.ports import port
+
+    builtin_ports()
+    ran = {"engine": sorted(port("face").engines())[0], "backend": "cpu", "material": {}, "params": {}}
+    choice, today = pipeline._engine_choice, pipeline._engine_fp
+    monkeypatch.setattr(pipeline, "_engine_choice", lambda ctx, st: ran if st.name == "analyze" else choice(ctx, st))
+    project.finish("analyze")
+    project.finish()
+    project.edits(captions=[{"t": 0.0, "text": "Other"}])
+    project.finish(but=("package", "thumbnails", "shorts"))
+    project.edits()
+    (project.run / "work/sfx.json").write_text("changed by hand")
+    monkeypatch.setattr(pipeline, "_engine_fp", lambda ctx, st: "another" if st.name == "analyze" else today(ctx, st))
+    assert publish("--short", "1") is None
+
+
+def test_every_path_setting_is_noted_in_full(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "x").mkdir()
+    for key in PATH_KEYS:
+        assert from_anywhere([f"{key}=x", f"{key}=missing"]) == [f"{key}={tmp_path / 'x'}", f"{key}=missing"]
+    assert "brand_values.templates_dir" in PATH_KEYS and from_anywhere(["shorts.fit=x"]) == ["shorts.fit=x"]
 
 
 QA = ("package", "thumbnails", "shorts")
