@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import DecisionItem from '../../../src/components/DecisionItem.svelte';
 import JoinChoice from '../../../src/components/JoinChoice.svelte';
+import { decisions } from '../../../src/lib/reviewModel';
 import type { Change } from '../../../src/lib/changes';
 import type { TransitionEntry } from '../../../src/lib/types';
 
@@ -34,8 +35,10 @@ describe('JoinChoice', () => {
     const { rerender } = render(JoinChoice, { s: s as never, join: { ...drawn, asked: { style: 'none' } } });
     const look = screen.getByRole('combobox') as HTMLSelectElement;
     expect(look.value).toBe('none');
+    expect(decisions({ cuts: [], removed: [], chapters: [], graphics: [], overlays: [], captions: [], transitions: [{ ...drawn, asked: { style: 'none' } }] } as never)[0].rev).toBe('');
     await fireEvent.change(look, { target: { value: 'dissolve' } });
     expect(s.changes[0].fb).toEqual({ style: 'dissolve', duration_s: 0.4 });
+    expect(s.changes[0]).not.toHaveProperty('rev'); // the picture on its way must not refuse it
     s.changes = [];
     await rerender({ s: { ...s } as never, join: { ...drawn, asked: { style: 'dissolve', duration_s: 0.6 } } });
     const long = screen.getByRole('spinbutton', { name: 'Seconds' }) as HTMLInputElement;

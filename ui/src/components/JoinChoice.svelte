@@ -4,7 +4,7 @@
   else than the picture shows: the choice shows the edit. On a piece it is the cut the piece starts with.
 -->
 <script lang="ts">
-  import { JOIN_LOOK, joinStage, joinText, longest, looks } from '../lib/joins';
+  import { JOIN_LOOK, joinStage, joinText, longest, looks, seenRev } from '../lib/joins';
   import { vote } from '../lib/reviewModel';
   import type { Session } from '../lib/session.svelte';
   import type { ChangeFields, JoinStyle, TransitionEntry } from '../lib/types';
@@ -12,6 +12,7 @@
 
   let { s, join, title = 'How it looks' }: { s: Pick<Session, 'changes' | 'edit'>; join: TransitionEntry; title?: string } = $props();
   const now = $derived(join.asked ? { ...join, ...join.asked } : join);
+  const seen = $derived(seenRev(join));
   const pending = $derived(s.changes.find((c) => c.id === join.id)?.fb);
   const style = $derived<JoinStyle>(pending?.style ?? now.style);
   const secs = $derived(pending?.duration_s ?? (now.duration_s || 0.25));
@@ -22,7 +23,7 @@
     const fb: ChangeFields = next === 'none' || next === 'material' ? { style: 'none' } : { style: next, duration_s: long };
     s.edit((votes, changes) => ({
       fb: votes.votes?.[join.id]?.action === 'reject' ? vote(votes, join, 'reject') : votes, // a reject given before it goes
-      changes: [...changes.filter((c) => c.id !== join.id), ...(same ? [] : [{ id: join.id, rev: join.rev, fb, t: join.out, stage: joinStage(join.join), label: `transition: ${joinText({ ...join, style: next, duration_s: long })}` }])],
+      changes: [...changes.filter((c) => c.id !== join.id), ...(same ? [] : [{ id: join.id, ...(seen ? { rev: seen } : {}), fb, t: join.out, stage: joinStage(join.join), label: `transition: ${joinText({ ...join, style: next, duration_s: long })}` }])],
     }));
   }
 </script>

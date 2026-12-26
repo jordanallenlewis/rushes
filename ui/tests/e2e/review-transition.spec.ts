@@ -33,8 +33,26 @@ test('the look and the length of one transition are changed in Review, and saved
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0].decisions.find((d) => d.id === id)).toMatchObject({ action: 'change', style: 'whip', duration_s: 0.3 });
   // rejected after that: the reject is the last answer, and the look chosen before it is not sent any more
+  await expect(page.getByRole('button', { name: 'Apply 1 change' })).toBeVisible();
   await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Apply 1 change' })).toBeVisible();
   await page.getByRole('button', { name: /^Save feedback/ }).click();
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1].decisions.filter((d) => d.id === id)).toEqual([{ id, rev: 'r1', action: 'reject' }]);
+});
+
+test('until the video is made again the choice shows what was applied, and the old look can be chosen', async ({ page }) => {
+  const id = 'transition:0123456789';
+  await page.route('**/api/takes/sample-take/review-pack?*', async (r) => {
+    const res = await r.fetch();
+    const body = await res.json() as { data: { transitions?: unknown[] } };
+    body.data.transitions = [{ id, rev: 'r1', n: 1, anchor: 'take', key: ['x'], stale: false, src: 1, join: 'broll_in', style: 'dissolve', duration_s: 0.2, out: 2, reason: '', ref: 'cover:x', asked: { style: 'none' } }];
+    await r.fulfill({ response: res, json: body });
+  });
+  await page.goto('#/take/sample-take/talking-head/review');
+  await page.getByRole('region', { name: 'Decisions' }).locator('li.dec').filter({ hasText: 'Transition' }).first().click();
+  const look = page.getByRole('combobox', { name: 'How it looks' });
+  await expect(look).toHaveValue('none');
+  await look.selectOption('dissolve');
+  await expect(page.getByRole('button', { name: 'Apply 1 change' })).toBeVisible();
 });

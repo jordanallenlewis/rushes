@@ -10,6 +10,9 @@ export function looks(t: Pick<TransitionEntry, 'join' | 'style'>): JoinStyle[] {
   const can = t.join.startsWith('broll') ? CLIP : PLAIN;
   return can.includes(t.style) ? can : [t.style, ...can];
 }
+/** The picture an answer is about. None while the edit says something newer than the picture: the answer is then about
+ * the edit, and the picture that is on its way must not refuse it as changed since. */
+export const seenRev = (t: Pick<TransitionEntry, 'rev' | 'asked'>): string => (t.asked ? '' : t.rev);
 /** The longest it may last, seconds. */
 export const longest = (join: JoinKind): number => (/^(broll|layout)/.test(join) ? 2 : 1);
 /** The step that draws it: what a change makes again from. */

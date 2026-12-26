@@ -1,7 +1,7 @@
 // The review pack (R2) as one decision list in output time, plus the feedback a person gives on it. Pure.
 import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
-import { joinText } from './joins';
+import { joinText, seenRev } from './joins';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
 
 export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound' | 'transition';
@@ -66,7 +66,7 @@ export function decisions(pack: ReviewPack): Decision[] {
   const joins = (pack.transitions ?? []).filter((x) => x.style !== 'none');
   const covers = new Set(joins.map((x) => x.ref));
   for (const x of joins)
-    out.push({ id: x.id, rev: x.rev, kind: 'transition', t0: x.out, t1: x.out, label: 'Transition', text: joinText(x), reason: x.reason, ...(x.ref.startsWith('cover:') ? { ref: x.ref } : {}), stale: x.stale, votable: true });
+    out.push({ id: x.id, rev: seenRev(x), kind: 'transition', t0: x.out, t1: x.out, label: 'Transition', text: joinText(x), reason: x.reason, ...(x.ref.startsWith('cover:') ? { ref: x.ref } : {}), stale: x.stale, votable: true });
   for (const m of Array.isArray(pack.moves) ? pack.moves : []) {
     if (typeof m?.out0 !== 'number' || covers.has(m.id)) continue;
     const zoom = typeof m.scale0 === 'number' && typeof m.scale1 === 'number' ? `Zoom ${Math.round(m.scale0 * 100)}% to ${Math.round(m.scale1 * 100)}%` : '';
