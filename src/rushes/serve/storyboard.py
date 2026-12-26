@@ -153,6 +153,8 @@ class Boards:
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
+            if row.get("fps") and row["fps"] != out[name]["fps"]:
+                out[name]["source_fps"] = row["fps"]
             if (run := in_time.kept_counter(folder)) is not None:
                 out[name] |= {"looked": True, **({"run": run} if run else {})}
         return out
@@ -606,27 +608,37 @@ def _operation(x: Any) -> dict:
 
 # --------------------------------------------------------------------------------------------------------------- media
 def still(take: Path, key: str, at: float) -> bytes:
-    """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it."""
+    """A small JPEG of a recording at ``at`` seconds, from its light copy unless the copy skips frames."""
     rel = f"_rushes/{read.LOOK_DIR}/{key}"
-    at = round(at, 1)
-    dst = take / rel / "stills" / f"at-{round(at * 1000):09d}.jpg"
+    with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
+        row = json.loads(f.read(1 << 20))
+    n = frame = 0
+    original = row["kind"] == "still"
+    rate = 1.0
+    if not original:
+        if not row.get("fps"):
+            raise guard.Refused(key)
+        rate = row["fps"]
+        original = rate != read.copy_fps(rate)
+        if not original:
+            n = min(int(at // read.PIECE_S), len(read.pieces_of(row)) - 1)
+        frame = int((at - n * read.PIECE_S) * rate + 1e-6)
+    dst = take / rel / "stills" / f"frame-{n}-{frame}.jpg"
     try:
         with os.fdopen(guard.open_beneath(take, f"{rel}/stills/{dst.name}"), "rb") as f:
             return f.read(4 << 20)
     except guard.Refused:
         pass
-    with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
-        row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
-    if row["kind"] == "still":
+    if original:
         src = next((p for p in read.material(take) if p.name == row["name"]), None)
         if src is None or src.is_symlink():
             raise guard.Refused(key)
-        cmd = ["-i", str(src)]
     else:
-        n = int(at // read.PIECE_S)
         os.close(guard.open_beneath(take, f"{rel}/light/{n:03d}.mp4"))
-        cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / rel / "light" / f"{n:03d}.mp4")]
+        src = take / rel / "light" / f"{n:03d}.mp4"
+    seek = ["-ss", f"{frame / rate:.6f}"] if frame else []
+    cmd = [*seek, "-i", str(src)]
     dst.parent.mkdir(exist_ok=True)
     with atomic_write(dst) as tmp:
         scale = f"scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"

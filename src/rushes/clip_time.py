@@ -104,11 +104,10 @@ _OPENERS = {
     "everyone",
     "because",
 }
-_TELLS = {"click", "press", "look", "go", "try", "start", "stop", "get", "join", "buy", "download", "let", "let's", "see", "take"}
-_OURS = {"town", "city", "country", "home", "state", "region", "village", "street", "garden", "mother", "father", "grandmother", "grandfather",
-         "parents", "grandparents", "family", "neighbours", "neighbors"}  # fmt: skip
-_ME = {"i", "i'm", "i'd", "i'll", "i've", "me", "my", "mine", "us"}
-_SAY = {"think", "believe", "guess", "say", "said", "mean", "know", "suppose", "fear", "hope", "find"}
+_BEFORE_TIME = (
+    "us", "me", "subscribe", "for watching", "watch the video", "click on the map", "click on it", "press play",
+    "uploaded this video", "made this video", "my camera broke", "my camera stopped",
+)  # fmt: skip
 _VIDEO = ("upload", "subscri", "video", "episode", "channel", "tutorial", "vlog", "film", "footage", "welcome", "thank", "sponsor",
           "livestream", "click", "comment", "lesson")  # fmt: skip
 _WARMER = set(
@@ -228,28 +227,23 @@ def _doing(verb: str, rest: Sequence[str]) -> bool:
 
 
 def _to_us(said: Sequence[str]) -> bool:
-    """ "now let us", "today I", "now you can see", "today we look at": the words after it are about the video, not a time."""
+    """ "now let us", "today I will show", "now you can see", "today we look at": the words after it are about the video, not a time."""
     who, does, rest = said[0] if said else "", said[1] if len(said) > 1 else "", said[2:]
     if who in ("we're", "you're", "we've", "you've"):
         return _doing(who, said[1:])
-    return who in ("let", "let's", "lets", "i", "i'm", "i'd", "i'll", "i've", "we'll", "you'll") or (
-        who in ("we", "you") and _doing(does, rest)
-    )
+    return who in ("let", "let's", "lets", "we'll", "you'll") or (who in ("we", "you") and _doing(does, rest))
 
 
-def _about_us(raw: list[str], toks: list[str], i: int) -> bool:
+def _about_us(toks: list[str], i: int) -> bool:
     """Whether the words around a "today" are about the video or who made it: "I uploaded this today", "thanks for watching
     today". "I think it is warmer today" is not."""
-    stops = ("because", "that", "but", "while", "where", "which")
-    a, b = i, i
-    while a > 0 and raw[a - 1][-1:] not in tuple(",;:") and toks[a - 1] not in stops:
-        a -= 1
-    while b + 1 < len(toks) and raw[b][-1:] not in tuple(",;:") and toks[b + 1] not in stops:
-        b += 1
-    here = toks[a : b + 1]
-    return any(
-        (t in _ME and not (k + 1 < len(here) and here[k + 1] in (_OURS if t == "my" else _SAY))) or t.startswith(_VIDEO)
-        for k, t in enumerate(here)
+    before = " " + " ".join(toks[:i])
+    after = " ".join(toks[i + 1 :]) + " "
+    return (
+        any(before.endswith(" " + phrase) for phrase in _BEFORE_TIME)
+        or after.startswith(("i will show ", "i want to show ", "i am going to show ", "i'll show ", "i uploaded ", "i filmed "))
+        or (before.endswith(" i") and after.startswith(("made ", "recorded ", "uploaded ")))
+        or (i >= 2 and toks[i - 2] in ("uploaded", "recorded", "filmed", "posted", "made") and toks[i - 1] in ("this", "it"))
     )
 
 
@@ -523,7 +517,7 @@ def _present(raw: list[str], toks: list[str], i: int, dated: bool = False) -> tu
     same sentence. Words that are as often about the video ("now", "today", "so far") count only where they are not."""
     at = lambda k: toks[k] if 0 <= k < len(toks) else ""  # noqa: E731
     t, a, two, now = toks[i], at(i + 1).removesuffix("'s"), (at(i), at(i + 1)), (NOW, NOW)
-    ours = lambda: _about_us(raw, toks, i)  # noqa: E731
+    ours = lambda: _about_us(toks, i)  # noqa: E731
     if dated and t in ("now", "today", "nowadays", "present") and _ends_a_stretch(toks, i):
         return now
     if t == "today":
@@ -583,7 +577,7 @@ def _present(raw: list[str], toks: list[str], i: int, dated: bool = False) -> tu
     if two == ("the", "century") and toks[max(0, i - 4) : i] == ["by", "the", "end", "of"]:
         return now
     if t in ("last", "past"):
-        return _lately(raw, toks, i)
+        return _lately(toks, i)
     if t == "century" and toks[max(0, i - 3) : i] == ["turn", "of", "the"]:
         return 2000, 2000
     if t == "ago" and (long := _LONG.get(at(i - 1))):
@@ -595,7 +589,7 @@ def _present(raw: list[str], toks: list[str], i: int, dated: bool = False) -> tu
     return None
 
 
-def _lately(raw: list[str], toks: list[str], i: int) -> tuple[int, int] | None:
+def _lately(toks: list[str], i: int) -> tuple[int, int] | None:
     """ "the last ten years", "over the past century", "last year"; "in the last century" is the one that ended in 2000."""
     at = lambda k: toks[k] if 0 <= k < len(toks) else ""  # noqa: E731
     k, before = i + 1, at(i - 1)
@@ -608,12 +602,12 @@ def _lately(raw: list[str], toks: list[str], i: int) -> tuple[int, int] | None:
     if unit == "century" and n is None and toks[i] == "last":
         over = {"over", "during", "through", "throughout", "within", "for"} & set(toks[max(0, i - 2) : i])
         return (NOW - 100, NOW) if over else _qualified(toks, i, 1901, 2000)
-    if unit not in _LONG and (unit.startswith("week") or _about_us(raw, toks, i)):
+    if unit not in _LONG and (unit.startswith("week") or _about_us(toks, i)):
         return None  # "I made this last week"
     if before in ("the", "this", "over", "these", "our", "in", "") and (toks[i] == "last" or n is not None or before != "in"):
         back = (n if n is not None else 1) * _LONG.get(unit, 0)
         return (NOW - back, NOW) if back < 1000 else None
-    return (NOW, NOW) if toks[i] == "last" and not _about_us(raw, toks, i) else None
+    return (NOW, NOW) if toks[i] == "last" and not _about_us(toks, i) else None
 
 
 def _now(raw: list[str], toks: list[str], i: int, dated: bool) -> bool:
@@ -635,9 +629,9 @@ def _now(raw: list[str], toks: list[str], i: int, dated: bool) -> bool:
         or (before != "we" and before[:2] == "we" and _doing(before, toks[i + 1 :]))
     ):
         return False
-    if who in ("we", "you") and (before in ("can", "will", "could", "should", "must", "may") or _doing(before, toks[i + 1 :])):
-        return False
-    if at(0) in _TELLS:
+    if who in ("we", "you") and (
+        before in ("can", "will", "could", "should", "must", "may") or (a and _doing(before, toks[i + 1 :]))
+    ):
         return False
     opens = i == 0 or raw[i - 1][-1:] in tuple(",;:") or all(t in _OPENERS for t in toks[:i])
     if not opens and not (dated and before in ("but", "and")):
@@ -713,6 +707,21 @@ def year_at(run: Run, share: float) -> int:
     return int(run[-1][1])
 
 
+def frame_years(run: Run, seconds: float, first: float, end: float, fps: float | None) -> list[int]:
+    """The years on the first and last frames. A uniform counter gives each year, including the last, its own frames."""
+    if not fps:
+        return [year_at(run, t / seconds) for t in (first, end)]
+    count = max(1, round(seconds * fps))
+
+    def year(t: float) -> int:
+        frame = min(count - 1, max(0, int(t * fps + 1e-6)))
+        if len(run) == 2:
+            return int(run[0][1] + frame * (run[1][1] - run[0][1] + 1) // count)
+        return year_at(run, frame / count)
+
+    return [year(first), year(max(first, end - 0.5 / fps))]
+
+
 def share_at(run: Run, year: float) -> float:
     """Where in the clip ``year`` is on screen, as a share of it."""
     if year <= run[0][1]:
@@ -768,6 +777,11 @@ def fit(
     if window == "start":
         return round(lo, 2)
     if run and (years := meant(run, named)):
-        ends = seconds * share_at(run, years[1])
+        share = share_at(run, years[1])
+        if len(run) == 2:
+            # The end is exclusive. Leave room for a frame of the named year even near the start of a uniform counter.
+            middle = (years[1] - run[0][1] + 0.5) / (run[1][1] - run[0][1] + 1)
+            share = max(share, middle)
+        ends = seconds * share
         return round(min(last, max(lo, math.ceil((ends - shown) * 100 - 1e-6) / 100)), 2)  # not a frame before that year
     return round(last, 2) if window == "end" or cumulative else None

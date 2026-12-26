@@ -335,6 +335,36 @@ def test_over_words_about_now_it_shows_the_end(tmp_path):
     assert s["from"] + secs == pytest.approx(20.0, abs=0.02) and years(s, secs)[1] == 2023
 
 
+@pytest.mark.parametrize("when", ["today", "now"])
+@pytest.mark.parametrize("sentence", [
+    "The map shows us how warm the oceans are", "The chart tells me how much ice is left",
+    "I can see how high the river is", "My children breathe cleaner air", "The sea near us is warmer",
+    "The film shows how the town looks", "The video shows where the coast lies", "The channel is deeper",
+    "The footage shows how little snow is left", "My garden gets more rain", "The river behind me is wider",
+    "Our guests tell us how far the glacier reaches", "I wonder how many people live here",
+    "Look at how hot the water is", "See how far the tide comes in", "The hills around my school are bare",
+    "The red line shows us where the ice ends", "A neighbour asked me how much coal we use",
+    "The episode of drought still affects the area", "This map tells us what the world looks like",
+])  # fmt: skip
+def test_the_subject_of_the_sentence_does_not_hide_the_present(sentence, when):
+    assert [m[2] for m in named(f"{sentence} {when}.")] == [NOW]
+
+
+@pytest.mark.parametrize("when", ["today", "now"])
+@pytest.mark.parametrize("sentence", [
+    "Join us", "Come with me", "Thanks for joining us", "Subscribe", "Press play", "Click on the map",
+    "I recorded this", "I uploaded this", "I filmed it", "I made this", "Watch the video", "Thanks for watching",
+])  # fmt: skip
+def test_an_invitation_or_a_recording_date_does_not_move_the_clip(sentence, when):
+    assert not named(f"{sentence} {when}.")
+
+
+def test_the_map_shows_us_the_present(tmp_path):
+    st, plan = told(tmp_path, "The map shows us how warm the oceans are today .", MAP)
+    s, secs, _ = pic_of(st, plan)
+    assert s["from"] + secs == pytest.approx(20.0, abs=0.02)
+
+
 def test_the_end_is_reached_where_the_part_is_shorter_than_the_clip_may_show(tmp_path):
     """``max_s`` 14 in a part of 5 s: starting 14 s before the end showed the middle."""
     st, plan = told(
@@ -1390,6 +1420,27 @@ def close_together(texts, inserts=None, seconds=20.0, **more):
 
 def maps_of(doc):
     return [s for b in doc["beats"] for s in bind._shown(b) if s["file"] == "map.mp4"]
+
+
+@pytest.mark.parametrize("gap", [0.2, 0.4, 0.5, 0.7, 0.9])
+@pytest.mark.parametrize("year", [1911, 1930, 1950, 1980, 2000])
+def test_shortening_a_map_keeps_the_spoken_year_when_the_gap_is_filled(gap, year):
+    row_ = {"t0": 0.0, "t1": 9.0, "spans": [[0, 9]], "s": 9.0, "from": 0.0}
+    marks = [[2.0, 0.0, 6.0, year, year]]
+    boat = {"file": "boat.mp4", "kind": "clip", "hold": 2.0, "start": {"word": "boat", "t": 5.6}}
+    first = {"file": "map.mp4", "kind": "clip", "hold": 4 - gap, "start": {"word": "map", "t": 1.6}}
+    first["from"] = in_time.fits(row_, [first, boat], 0, CLIPS["map.mp4"], marks)
+    pics = steer._laid(offers.laid([first, boat]), row_, CLIPS, False)
+    steer._no_flash(pics, CLIPS)
+    assert pics[0]["seconds"] == 4 and pics[0]["years"][-1] == year
+    wanted = ask(shows("map.mp4", 1.6, first["hold"], first["from"]), shows("boat.mp4", 5.6), spans=((0, 9),))
+    (sp, next_), _ = follow.pictures(
+        [wanted], clock((0, 9)), {"map.mp4": 600, "boat.mp4": 300}, [], [], layout="screen", floor_s=0
+    )
+    assert sp["f1"] == next_["f0"] == 168
+    assert sp["clip_f0"] == round(pics[0]["from"] * 30)
+    assert sp["clip_f1"] == sp["clip_f0"] + sp["f1"] - sp["f0"]
+    assert 1880 + (sp["clip_f1"] - 1) * 144 // 600 == year
 
 
 def test_a_map_runs_on_to_the_next_clip_and_still_ends_with_the_year_that_is_meant():

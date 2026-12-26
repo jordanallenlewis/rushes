@@ -153,7 +153,7 @@ class _Finder:
         if row is not None:
             pic = {"kind": clip["kind"], "file": clip["file"], "from": start, "hold": hold, "start": {"word": word, "t": t}}
             there = [p for p in self.shown[row["id"]] if p is not gone]
-            old = next((p for p in there if abs(self.at(row, p) - t) < edits.PART_MIN_S), None)
+            old = more.get("replace") or next((p for p in there if abs(self.at(row, p) - t) < edits.PART_MIN_S), None)
             rest = [p for p in there if p is not old]
             chosen = (self.prof.get("broll.inserts") or {}).get(more.get("insert", "")) if self.prof is not None else None
             if chosen and chosen.get("min_s") and clip["kind"] == "clip":  # it comes in earlier where it would be too short
@@ -209,7 +209,7 @@ class _Finder:
                 r, p, w, t = on
                 longer = cfg.get("max_s") != was.get("max_s") and abs(p["hold"] - hold) > 0.05
                 if same and longer and not self.by_hand(r):
-                    self.offer("style", clip, r, w, t, start=start, hold=hold, insert=name)
+                    self.offer("style", clip, r, w, t, start=start, hold=hold, insert=name, replace=p)
                 continue
             if any(self.by_hand(r) for r, _ in mine) or (same and any(self.by_hand(r) for r, _, _ in spots)):
                 continue  # somebody moved it, or took it off

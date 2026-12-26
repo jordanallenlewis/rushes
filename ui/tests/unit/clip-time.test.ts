@@ -10,6 +10,14 @@ import inserts from '../../../tests/data/clip-inserts.json';
 interface Case { name: string; seconds: number; shown: number; clip: ct.ClipFit; marks: ct.Mark[]; t0: number; t1: number; from: number | null; years: [number, number] | null }
 
 describe('the part of a clip that fits what is said', () => {
+  it.each([24, 25, 30])('ends on the spoken year even near the start at %i fps', (fps) => {
+    const clip: ct.ClipFit = { run: [[0, 1880], [1, 2023]] };
+    for (let year = 1909; year <= 2023; year++) {
+      const start = ct.fit(20, 4, clip, [[year, year]])!;
+      const last = Math.round((start + 4) * fps) - 1;
+      expect(1880 + Math.floor(last * 144 / (20 * fps))).toBe(year);
+    }
+  });
   it.each(examples as unknown as Case[])('gives what the build gives: $name', (c) => {
     const from = ct.fit(c.seconds, c.shown, c.clip, ct.heard(c.marks, c.t0, c.t1));
     if (c.from === null) return expect(from).toBeNull();

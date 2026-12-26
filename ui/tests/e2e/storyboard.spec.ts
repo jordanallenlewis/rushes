@@ -674,8 +674,8 @@ test('a clip that runs through years shows its first and last picture, and the s
   expect(at[1]).toBe('Last picture, 2023');
   // the two pictures are asked for at the first and the last moment that shows
   const asked = await row.getByTestId('part-shown').locator('img').evaluateAll((all) => all.map((i) => Number(new URL((i as HTMLImageElement).src).searchParams.get('at'))));
-  expect(asked[0]).toBeCloseTo(shown().from, 0);
-  expect(asked[1]).toBeGreaterThan(24.5);
+  expect(asked[0]).toBe(shown().from);
+  expect(asked[1]).toBe(25 - 0.5 / 30);
   await row.click();
   await box.getByRole('button', { name: 'Shorter' }).click();
   await expect.poll(() => shown().from + shown().hold).toBeCloseTo(25, 1); // still up to the end
@@ -729,7 +729,7 @@ test('a clip still shows the years that fit after its part or the picture beside
   await earlier.click();
   await expect(row).toContainText('to 2023'); // at once, before anything is sent
   await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['end', 'fit']); // no picture is written down
-  await expect(row).not.toContainText('Shows 2014');
+  await expect(row).not.toContainText('Shows 2015');
   await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0); // nobody chose another picture
   await shot(page, 'shortened-years');
   await row.click();
@@ -737,7 +737,7 @@ test('a clip still shows the years that fit after its part or the picture beside
   await expect(row).toContainText('to 2023'); // still not taken for a part chosen by hand
   await page.locator('[data-command="board.undo"]').first().click();
   await page.locator('[data-command="board.undo"]').first().click();
-  await expect(row).toContainText('1.5 s. Shows 2014 to 2023');
+  await expect(row).toContainText('1.5 s. Shows 2015 to 2023');
   // a picture that was added before the part was shortened is taken back alone
   const say = () => s.ops.at(-1)?.say ?? '';
   await page.getByRole('button', { name: 'Add a picture' }).click();

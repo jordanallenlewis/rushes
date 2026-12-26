@@ -240,15 +240,16 @@ def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dic
         known = clips.get(s["file"]) or {}
         clip = known.get("seconds") if s["kind"] == "clip" and known.get("kind") == "clip" else None
         left = None if clip is None else max(0.0, clip - float(s.get("from") or 0.0))
-        plays = wanted if left is None else min(wanted, left)
+        start, end = run_on.window(s.get("from") or 0.0, wanted, 0.0, clip if clip is not None else float("inf"))
+        plays = max(0.0, end - (start or 0.0))
         pic = {
-            "file": s["file"], "kind": s["kind"], "from": s.get("from") or 0.0, "at": edits.r3(row["from"] + at),
+            "file": s["file"], "kind": s["kind"], "from": start, "at": edits.r3(row["from"] + at),
             "seconds": edits.r3(plays), "word": (s.get("start") or {}).get("word", ""), "clip_seconds": clip,
         }  # fmt: skip
         if clip is not None:
-            pic["to"] = edits.r3(pic["from"] + plays)
+            pic["to"] = edits.r3(end)
             if run := in_time.fit_of(s, known).get("run"):
-                pic |= {"years": [clip_time.year_at(run, t / clip) for t in (pic["from"], pic["to"])], "run": run}
+                pic["run"] = run
         if speaker:
             pic["speaker"] = _layout(s, known) == "screen+cam"
         if plays < PICTURE_MIN_S:
@@ -298,19 +299,19 @@ def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool)
 def _no_flash(pics: list[dict], clips: dict[str, dict]) -> None:
     """The pictures as the build shows them: the speaker never flashes up between two of them."""
     length = {n: float(c["seconds"]) for n, c in clips.items() if c["kind"] == "clip" and c["seconds"]}
-    runs = [pic.pop("run", None) for pic in pics]
-    shown = [(p, r) for p, r in zip(pics, runs) if p["seconds"] >= PICTURE_MIN_S]
-    pics = [p for p, _ in shown]
-    rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in pics]
-    for (pic, run), was, now in zip(shown, [dict(r) for r in rows], run_on.close(rows, length)):
+    shown = [p for p in pics if p["seconds"] >= PICTURE_MIN_S]
+    rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in shown]
+    for pic, was, now in zip(shown, [dict(r) for r in rows], run_on.close(rows, length)):
         if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
             pic |= {"at": edits.r3(now["at"]), "seconds": edits.r3(now["end"] - now["at"])}
             if "to" in pic:
                 pic["from"] = edits.r3(now["from"])
-                pic["to"] = edits.r3(pic["from"] + pic["seconds"])
-                if run:
-                    pic["years"] = [clip_time.year_at(run, t / pic["clip_seconds"]) for t in (pic["from"], pic["to"])]
-            pic["note"] = "it runs up to the picture next to it: less than a second of the speaker would show between them"
+                pic["to"] = edits.r3(now["to"])
+            pic["note"] = "It runs up to the picture next to it so the speaker does not flash between them."
+    for pic in pics:
+        if run := pic.pop("run", None):
+            fps = clips[pic["file"]].get("fps")
+            pic["years"] = clip_time.frame_years(run, pic["clip_seconds"], pic["from"], pic["to"], fps)
 
 
 def _question(r: dict) -> dict:
@@ -329,7 +330,11 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     t.large(make=True)
     playing = {p["id"]: p["text"] for p in approve.parts_of(t.doc, t.entries, t.said)}
     pictures = t.pictures()
-    clips, speaker = {p["file"]: p for p in pictures}, speaker_over(t.run, t.prof)
+    clips = {p["file"]: dict(p) for p in pictures}
+    for name, clip in clips.items():
+        info = t.files.get(name, {})
+        clip["fps"] = info.get("source_fps", info.get("fps"))
+    speaker = speaker_over(t.run, t.prof)
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)

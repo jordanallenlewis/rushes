@@ -10,7 +10,7 @@
   const part = $derived(b.now!.parts.find((p) => p.id === id)!);
   const said = $derived(b.answer!.words[id]);
   const files = $derived(b.answer!.pictures ?? []);
-  const rows = $derived(laidOver(beat, part));
+  const rows = $derived(laidOver(beat, part, files));
   const mine = $derived(b.offers.filter((o) => o.part === id));
   const loose = $derived(b.offers.filter((o) => o.part === null));
   const own = $derived(chosenByHand(beat, part, said, files, b.entries));
@@ -21,10 +21,15 @@
   $effect(() => { void shown; open = choosing = null; });
 
   const called = (file?: string) => `“${fileName(file ?? '')}”`;
+  const rate = (file: string) => {
+    const f = b.answer!.files[file];
+    return f?.source_fps ?? f?.fps;
+  };
   const still = (file: string, from = 0) => {
     const f = b.answer!.files[file];
-    const at = f && f.kind !== 'still' ? Math.max(0, Math.min(from, f.duration - 0.2)) : 0;
-    return f && (f.kind === 'still' || f.light[Math.floor(at / 30)]) ? b.media.still(f.key, at) : null;
+    const fps = rate(file);
+    const at = fps ? Math.max(0, Math.min(from, f.duration - 0.5 / fps)) : 0;
+    return f && (f.kind === 'still' || f.light[Math.min(f.light.length - 1, Math.floor(at / 30))]) ? b.media.still(f.key, at) : null;
   };
   /** `k`: which picture it is about, `was`: which one it was before; then the part of the clip follows the words. */
   function change(say: string, to: Seen[] | null, k?: number, was?: number) {
@@ -95,13 +100,23 @@
 
 <div class="pictures" data-testid="pictures">
   {#each rows as { seen, at, end }, k (k)}
-    {@const shows = partShown(rows[k], files)}
+    {@const fps = rate(seen.file ?? '')}
+    {@const shows = partShown(rows[k], files, fps)}
     {@const stays = speakerStays(seen, files)}
     <div class="one">
       <button class="row" aria-expanded={open === k} onclick={() => { open = open === k ? null : k; choosing = null; }}>
-        {#if shows}{@render ends(seen.file ?? '', shows.first, shows.last, shows.years)}{:else}{@render thumb(seen.file ?? '', seen.kind, seen.from)}{/if}
+        {#if shows && fps}{@render ends(seen.file ?? '', shows.first, shows.last, shows.years)}{:else}{@render thumb(seen.file ?? '', seen.kind, seen.from)}{/if}
         <span class="text"><b>{seen.shows?.replace(/\.$/, '') ?? fileName(seen.file ?? '')}</b>
-          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : seen.runs_on ? 'Runs on from the part before' : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}{#if shows?.years}. Shows {shows.years[0] === shows.years[1] ? shows.years[0] : `${shows.years[0]} to ${shows.years[1]}`}{/if}{#if b.answer!.speaker && !stays}. The speaker is hidden{/if}</small></span>
+          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : seen.runs_on ? 'Runs on from the part before' : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}{#if shows?.years}. Shows {shows.years[0] === shows.years[1] ? shows.years[0] : `${shows.years[0]} to ${shows.years[1]}`}{/if}{#if b.answer!.speaker && !stays}. The speaker is hidden{/if}</small>
+          {#if end - at > (seen.hold ?? Infinity) + 0.001}
+            <small>This picture stays up until the next one starts so the speaker does not flash between them.</small>
+          {/if}
+          {#if shows && !fps}
+            <small>The last picture is unavailable until the clip’s frame rate is known.</small>
+          {:else if shows?.years && !said?.times?.length && !seen.runs_on && seen.placed !== 'hand' && !seen.from}
+            <small>The words give no clear date, so the clip keeps its start.</small>
+          {/if}
+        </span>
         <Icon name={open === k ? 'chevron-down' : 'chevron-right'} size={14} />
       </button>
       {#if open === k}

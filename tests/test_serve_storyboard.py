@@ -269,10 +269,47 @@ def test_a_still_from_the_light_copy(client, take):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=960x540:d=2", "-pix_fmt", "yuv420p", dst], check=True
     )
-    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.04")
+    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.004")
     assert r.status_code == 200 and r.content.startswith(b"\xff\xd8")
     dst.unlink()
     assert client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.0").content == r.content  # kept
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("fps", [10, 20, 24, 25, 30, 60])
+def test_the_last_picture_decodes_to_the_year_on_the_last_frame(client, take, fps):
+    import io
+    import subprocess
+
+    import numpy as np
+    from PIL import Image
+
+    from rushes.clip_time import frame_years
+
+    key = key_of(client)
+    folder = take / "_rushes" / read.LOOK_DIR / key
+    row = json.loads((folder / "file.json").read_text())
+    (folder / "file.json").write_text(json.dumps({**row, "duration": 10, "picture_s": 10, "fps": fps}))
+    # Seven black or white bars encode the last two digits of the year.
+    years = np.arange(10 * fps) * 10 // fps
+    bars = ((years[:, None] >> np.arange(7)) & 1).astype("uint8") * 255
+    frames = np.repeat(np.repeat(bars[:, None, :], 16, axis=1), 16, axis=2)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "112x16", "-r", str(fps)]
+    movie = take / row["name"] if fps > 30 else folder / "light/000.mp4"
+    subprocess.run([*cmd, "-i", "-", "-pix_fmt", "yuv420p", movie], input=frames.tobytes(), check=True)
+    if fps > 30:
+        # The light copy skips every other frame.
+        key = f"{rush_hash(movie, take / '_rushes/hashes.json')[:20]}-r{read.RECIPE}"
+        folder.rename(folder.parent / key)
+        info = show(client)["files"][row["name"]]
+        assert info["fps"] == 30 and info["source_fps"] == fps
+    for end in (2, 4, 7, 10):
+        r = client.get(f"/media/harbour/@light/{key}/still.jpg?at={end - 0.5 / fps}")
+        assert r.status_code == 200
+        image = np.asarray(Image.open(io.BytesIO(r.content)).convert("L"))
+        digits = [np.mean(bar) > 127 for bar in np.array_split(image, 7, axis=1)]
+        decoded = 1900 + sum(int(bit) << i for i, bit in enumerate(digits))
+        assert decoded == 1900 + years[end * fps - 1] == frame_years([[0, 1900], [1, 1999]], 10, 0, end, fps)[1]
 
 
 # ------------------------------------------------------------------------------------------------------------ making

@@ -71,6 +71,14 @@ export function fit(seconds: number, shown: number, clip: ClipFit, named: [numbe
   if (clip.at_s !== undefined && clip.at_s >= 0) return r2(Math.min(clip.at_s, last));
   if (clip.window === 'start') return 0;
   const years = clip.run?.length ? meant(clip.run, named) : null;
-  if (years) return r2(Math.min(last, Math.max(0, Math.ceil((seconds * shareAt(clip.run!, years[1]) - shown) * 100 - 1e-6) / 100)));
+  if (years && clip.run) {
+    const run = clip.run;
+    let share = shareAt(run, years[1]);
+    if (run.length === 2) {
+      const middle = (years[1] - run[0][1] + 0.5) / (run[1][1] - run[0][1] + 1);
+      share = Math.max(share, middle);
+    }
+    return r2(Math.min(last, Math.max(0, Math.ceil((seconds * share - shown) * 100 - 1e-6) / 100)));
+  }
   return clip.window === 'end' || clip.cumulative ? r2(last) : null;
 }

@@ -180,16 +180,18 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
 
-A clip shows its first and its last picture, and the years when it runs through some. Rushes picks the part that fits the
-words: the 1950s where you say "in the 1950s", the end where you speak about today. **Earlier part** and **Later part**
-change that. Another part you choose there stays; a clip still at the part Rushes picked is fitted again when you change
-the part of the video. A clip you add before Rushes has read the years in its picture starts at its beginning and does not
-move by itself when they are known. If the years it shows do not fit, remove it and add it again, or choose **Later part**.
+Once the preview is ready, a clip shows its first and last frames and the years they show, if known. Rushes picks the
+1950s where you say "in the 1950s" and the end where you speak about today. If **Shorter** leaves less than a second
+between pictures, Rushes fills that gap and shows the length that actually plays. It counts that time when matching the
+clip to the words. **Earlier part** and **Later part** let you choose a different start that stays in place. If you add
+a clip before Rushes has read its years, it starts at the beginning and stays there when the years are known.
+If the years it shows do not fit, remove it and add it again, or choose **Later part**.
 When your style keeps the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
 
 When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
-in it yet. It takes you to the part where each belongs: **Show it** or **Leave it out**. A new file in the footage folder
-is offered too, on the part that says its name, or on any part you choose. Nothing changes until you decide, and an approved
+in it yet. Go to the part where each belongs and choose **Show it** or **Leave it out**. If the clip is already there,
+**Show it** updates that clip. A new file in the footage folder is offered too, on the part that says its
+name, or on any part you choose. Nothing changes until you decide, and an approved
 storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
 style that were left out.
 

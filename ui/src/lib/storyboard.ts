@@ -43,7 +43,7 @@ export interface BoardDoc {
 export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
 export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[]; /** The times that are named. */ times?: Mark[] }
 export type Words = Record<string, Said>;
-export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[]; run?: Run }
+export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; source_fps?: number; voice: boolean; light: boolean[]; run?: Run }
 export interface Making {
   state: 'running' | 'done' | 'failed' | 'stopped';
   step: 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
@@ -451,12 +451,23 @@ const JOINS: Record<string, Join> = {
 };
 
 export interface Shown { seen: Seen; at: number; end: number }
-/** The clips over the voice of a part, in seconds from its start. */
-const shownOver = (b: Beat, p: Part): Shown[] => laidOver(b, p).filter((x) => x.end - x.at > 0.2);
-/** Every picture laid over a part, also one that has no time to be seen. */
-export function laidOver(b: Beat, p: Part): Shown[] {
+const FLASH_S = 1;
+/** The part of the file that plays after filling a short gap, as in storyboard/run_on.py. */
+function clipWindow<T extends number | null>(start: T | ((shown: number) => T), hold: number, gap: number, length: number) {
+  const shown = Math.min(length, hold + (gap > 0 && gap < FLASH_S - 1e-6 ? gap : 0));
+  const first = typeof start === 'function' ? start(shown) : start;
+  return { first, end: Math.min(length, (first ?? 0) + shown) };
+}
+function requested(b: Beat, p: Part): Shown[] {
   const all = picturesOf(b).map((x) => ({ seen: x, at: x.start ? inPart(p, x.start.t) : 0 }));
   return all.map(({ seen, at }, i) => ({ seen, at, end: Math.min(p.s, at + (seen.hold ?? p.s), all[i + 1]?.at ?? Infinity) }));
+}
+const shownOver = (b: Beat, p: Part): Shown[] => requested(b, p).filter((x) => x.end - x.at > 0.2);
+/** Every picture of the part, including one with no time to show. */
+export function laidOver(b: Beat, p: Part, files: PictureFile[] = []): Shown[] {
+  const rows = requested(b, p);
+  closeGaps(rows, (file) => files.find((f) => f.file === file)?.seconds);
+  return rows;
 }
 
 // ---- the pictures of a part ----
@@ -500,7 +511,7 @@ export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number
 }
 /** The pictures with one of them shown longer or shorter; null when it cannot be. */
 export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: number, said?: Said): Seen[] | null {
-  const all = laidOver(b, p), one = all[i];
+  const all = requested(b, p), one = all[i];
   if (!one) return null;
   // a part that was chosen to fit the words starts earlier when it shows longer, so all of the clip is there to show
   const free = said && one.seen.placed !== 'hand' && byItself(b, p, said, files, i) ? { ...one.seen, from: 0 } : one.seen;
@@ -536,13 +547,14 @@ export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureF
 const fitFor = (s: Seen, files: PictureFile[]): ClipFit => fitOf(files.find((f) => f.file === s.file), s.start?.word, s.insert);
 /** The second of its clip that fits what is said over a picture; null: nothing says which part. */
 function fits(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number): number | null {
-  const one = laidOver(b, p)[i], f = files.find((x) => x.file === one?.seen.file);
+  const rows = requested(b, p), one = rows[i], f = files.find((x) => x.file === one?.seen.file);
   if (!one || one.seen.kind !== 'clip' || f?.kind !== 'clip' || !f.seconds) return null;
   const shown = Math.min(one.end - one.at, f.seconds), own = one.seen.start?.t;
   if (shown < 0.2 || (one.seen.runs_on && !one.seen.start)) return null; // one that runs on goes on where the part before leaves it
-  const on = i === laidOver(b, p).length - 1 ? p.on ?? 0 : 0;
+  const next = rows[i + 1], on = next ? 0 : p.on ?? 0;
   const t0 = own !== undefined && own >= p.t0 && own <= p.t1 ? own : heardAt(p, one.at);
-  return fit(f.seconds, shown + on, fitFor(one.seen, files), named(said?.times ?? [], t0, heardAt(p, one.at + shown)));
+  const choose = (seconds: number) => fit(f.seconds, seconds + on, fitFor(one.seen, files), named(said?.times ?? [], t0, heardAt(p, one.at + seconds)));
+  return clipWindow(choose, shown, next ? next.at - one.end : 0, f.seconds).first;
 }
 /** The second of the recording that is heard `s` seconds into a part (`moment` in in_time.py). */
 function heardAt(p: Part, s: number): number {
@@ -718,32 +730,41 @@ export function shiftPicture(b: Beat, p: Part, files: PictureFile[], i: number, 
 /** Whether the speaker stays over a picture: as decided here, else as the style has it for this picture. */
 export const speakerStays = (s: Seen, files: PictureFile[]): boolean => (s.layout ?? fitFor(s, files).layout ?? 'screen+cam') === 'screen+cam';
 /** The first and the last moment of its clip that shows, and the years there when it runs through some. */
-export function partShown(x: Shown, files: PictureFile[]): { first: number; last: number; years: [number, number] | null } | null {
+export function partShown(x: Shown, files: PictureFile[], fps?: number | null): { first: number; last: number; years: [number, number] | null } | null {
   if (x.seen.kind !== 'clip' || x.end - x.at < 0.2) return null;
-  const f = files.find((y) => y.file === x.seen.file), first = x.seen.from ?? 0, end = first + x.end - x.at;
+  const f = files.find((y) => y.file === x.seen.file);
+  const { first, end } = clipWindow(x.seen.from ?? 0, x.end - x.at, 0, f?.seconds || Infinity);
   const run = fitFor(x.seen, files).run, all = f?.seconds || end;
-  return { first, last: Math.max(first, Math.min(end, all) - 0.1), years: run?.length ? [yearAt(run, first / all), yearAt(run, end / all)] : null };
+  const last = Math.max(first, Math.min(end, all) - (fps ? 0.5 / fps : 0));
+  if (!run?.length) return { first, last, years: null };
+  const year = (t: number) => {
+    if (!fps) return yearAt(run, t / all);
+    const count = Math.max(1, Math.round(all * fps)), frame = Math.min(count - 1, Math.floor(t * fps + 1e-6));
+    if (run.length !== 2) return yearAt(run, frame / count);
+    return run[0][1] + Math.floor(frame * (run[1][1] - run[0][1] + 1) / count);
+  };
+  return { first, last, years: [year(first), year(last)] };
 }
 
-const FLASH_S = 1; // less of the speaker than this between two pictures is a flash (rushes.broll.FLASH_S)
 /** The clips over every part, `at` and `end` in seconds from the part's own start. As the build lays them, the speaker
  *  never flashes up between two of them: the first runs on as far as its file goes, also into the next part, and the
  *  next one starts early for the rest (src/rushes/storyboard/run_on.py `close`). */
 function shownParts(kept: Part[], byId: Map<string, Beat>, files: Record<string, FileInfo>): Shown[][] {
   const all = kept.flatMap((p) => shownOver(byId.get(p.id)!, p).map((x) => ({ seen: x.seen, at: p.from + x.at, end: p.from + x.end })));
-  all.forEach((b, i) => {
-    const a = all[i - 1];
-    const gap = a ? b.at - a.end : 0;
+  closeGaps(all, (file) => files[file]?.duration);
+  return kept.map((p) => all.filter((x) => x.end > p.from + EPS && x.at < p.from + p.s - EPS).map((x) => ({ seen: x.seen, at: r3(x.at - p.from), end: r3(x.end - p.from) })));
+}
+
+function closeGaps(all: Shown[], duration: (file: string) => number | undefined) {
+  all.forEach((a, i) => {
+    const b = all[i + 1], gap = b ? b.at - a.end : 0;
     if (gap <= EPS || gap >= FLASH_S) return;
-    const f = files[a.seen.file ?? ''];
-    const left = a.seen.kind === 'still' ? gap : Math.min(gap, Math.max(0, (f?.duration ?? 0) - (a.seen.from ?? 0) - (a.end - a.at)));
-    b.at -= gap - left;
-    a.end = b.at;
-    // one that was chosen to end with its file still does: it starts earlier in it
-    const from = b.seen.from ?? 0, over = b.seen.kind === 'still' ? 0 : from + b.end - b.at - (files[b.seen.file ?? '']?.duration ?? Infinity);
+    const length = a.seen.kind === 'still' ? Infinity : duration(a.seen.file ?? '') ?? Infinity;
+    const { first, end } = clipWindow(a.seen.from ?? 0, a.end - a.at, gap, length);
+    a.end = b.at = r3(Math.max(a.end, Math.min(b.at, a.at + end - first)));
+    const from = b.seen.from ?? 0, over = b.seen.kind === 'still' ? 0 : from + b.end - b.at - (duration(b.seen.file ?? '') ?? Infinity);
     if (over > 1e-6) b.seen = { ...b.seen, from: Math.max(0, from - over) };
   });
-  return kept.map((p) => all.filter((x) => x.end > p.from + EPS && x.at < p.from + p.s - EPS).map((x) => ({ seen: x.seen, at: r3(x.at - p.from), end: r3(x.end - p.from) })));
 }
 
 /** The still that stands for a part on its card. */
@@ -778,7 +799,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     const f = files[file];
     if (f?.kind === 'still') return { kind: 'still', url: media.still(f.key, 0) };
     if (f && f.kind !== 'video') return { kind: 'still' };
-    return { kind: 'video', source: file, from: Math.max(0, from), still: f && media.still(f.key, Math.min(from, Math.max(0, f.duration - 0.2))) };
+    return { kind: 'video', source: file, from: Math.max(0, from), still: f && media.still(f.key, Math.min(from, Math.max(0, f.duration - (f.fps ? 0.5 / f.fps : 0)))) };
   };
   const over_ = shownParts(kept, byId, files);
   kept.forEach((p, i) => {
@@ -805,7 +826,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       const clipNow = over.find((x) => at >= x.at - EPS && at < x.end - EPS) ?? null;
       const shot: Shot = {
         at: p.from + at, dur: end - at, voice: files[b.at.file]?.voice ? { source: b.at.file, from } : undefined,
-        picture: clipNow?.seen.file ? picture(clipNow.seen.file, (clipNow.seen.from ?? 0) + at - clipNow.at) : picture(b.at.file, from),
+        picture: clipNow?.seen.file ? picture(clipNow.seen.file, (clipNow.seen.from ?? 0) + (at - clipNow.at)) : picture(b.at.file, from),
       };
       if (shots.length && last === undefined) shot.join = clipNow && clipNow.at < -EPS ? undefined : JOINS[kept[i - 1]?.join ?? ''];
       else if (last !== undefined && last !== clipNow) shot.join = { style: 'dissolve', s: 0.3 };

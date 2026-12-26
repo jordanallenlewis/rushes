@@ -15,8 +15,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..broll import FLASH_S, VETO_TOL, insert_cfg
+from ..broll import VETO_TOL, insert_cfg
 from ..decision_id import decision_key, ms
+from .run_on import close
 
 HARD = ("none", "cut", "end", "")
 EDGE_S = 0.35  # a picture this close to an edge of its part starts or ends with it: no flash of what is under it
@@ -150,18 +151,25 @@ def pictures(
             if f1 >= int(clock.pieces[-1]["f1"]):
                 spans[-1]["joins"]["out"] = "cut"
     spans.sort(key=lambda s: s["f0"])
+    rows = [
+        {
+            "file": s["insert"],
+            "still": s["insert"] in stills,
+            "from": s["clip_f0"] / fps,
+            "at": s["f0"] / fps,
+            "end": s["f1"] / fps,
+        }
+        for s in spans
+    ]
+    close(rows, {name: n / fps for name, n in frames.items()}, [(x / fps, y / fps) for x, y in gaps])
+    for s, row in zip(spans, rows):
+        s["f0"], s["f1"] = round(row["at"] * fps), round(row["end"] * fps)
+        s["out0"] = s["word_out"] = round(row["at"], 6)
+        s["out1"] = round(row["end"], 6)
+        if not row["still"]:
+            s["clip_f0"] = s["window"]["clip_f0"] = round(row["from"] * fps)
+            s["clip_f1"] = s["window"]["clip_f1"] = round(row["to"] * fps)
     for a, b in zip(spans, spans[1:]):
-        gap = b["f0"] - a["f1"]
-        if 0 < gap < round(FLASH_S * fps) and not any(a["f1"] <= x and y <= b["f0"] for x, y in gaps):
-            # the first runs on as far as its clip goes; the next one starts early for the rest: nothing freezes
-            left = gap if a["insert"] in stills else max(0, a["clip_f1"] - a["clip_f0"] - (a["f1"] - a["f0"]))
-            b["f0"] -= max(0, gap - left)
-            over = min(b["clip_f0"], b["clip_f0"] + b["f1"] - b["f0"] - b["clip_f1"])
-            if over > 0 and b["insert"] not in stills:  # chosen to end with its file: it still does
-                b["clip_f0"] -= over
-                b["window"]["clip_f0"] = b["clip_f0"]
-            a["f1"] = b["f0"]
-            a["out1"] = b["out0"] = b["word_out"] = round(b["f0"] / fps, 6)
         if a["f1"] == b["f0"]:  # picture to picture is a cut: a fade would show the speaker between them
             a["join_out"], b["join_in"] = b["id"], a["id"]
             style = a["joins"]["out"] or b["joins"]["in"]

@@ -31,7 +31,7 @@ from .. import clip_time as CT
 from ..broll import DEFAULTS, insert_cfg, insert_for, insert_said, inserts_of, phrase_tokens
 from ..cache import atomic_write, read_text_shared
 from ..util import log
-from .run_on import played
+from .run_on import played, window
 
 DECIDE = ("run", "read", "at_s", "window", "cumulative")  # of the ``facts`` of a clip: what chooses its part
 PLACED = re.compile(r"beats/[^/]+/(?:start|end|seen|keep)|order/.+")  # what changes which parts and pictures play
@@ -118,14 +118,21 @@ def begins(row: dict, pic: dict) -> float:
     return played(row["spans"], pic["start"]["t"]) if pic.get("start") else 0.0
 
 
-def over(row: dict, pics: list[dict], i: int, longest: float) -> tuple[float, float, float]:
-    """What of the recording is heard under picture ``i`` of a part, and how long it shows: up to the next one, the end of
-    the part or ``longest``. ``pics`` in the order they start."""
+def _span(row: dict, pics: list[dict], i: int) -> tuple[float, float, float, float]:
+    """Start in the part, start in the recording, requested hold and gap to the next picture."""
     pic, at = pics[i], begins(row, pics[i])
-    ends = [row["s"], at + longest, *(begins(row, x) for x in pics[i + 1 : i + 2])]
-    shown = min([float(pic.get("hold") or row["s"]), *(x - at for x in ends)])
+    next_at = begins(row, pics[i + 1]) if i + 1 < len(pics) else None
+    room = min(row["s"], next_at if next_at is not None else row["s"]) - at
+    hold = min(float(pic.get("hold") or row["s"]), room)
     own = pic["start"]["t"] if pic.get("start") else None  # also where a cut ends right before this word
     t0 = own if own is not None and row["t0"] <= own <= row["t1"] else moment(row["spans"], at)
+    return at, t0, hold, room - hold if next_at is not None else 0.0
+
+
+def over(row: dict, pics: list[dict], i: int, longest: float, *, fill: bool = True) -> tuple[float, float, float]:
+    """What is heard under the picture and for how long. A new proposal fills its gaps later in ``run_on.mend``."""
+    at, t0, hold, gap = _span(row, pics, i)
+    _, shown = window(0.0, hold, gap if fill else 0.0, longest)
     return t0, moment(row["spans"], at + shown), shown
 
 
@@ -136,9 +143,14 @@ def fits(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) ->
         return None
     if pics[i].get("runs_on") and not pics[i].get("start"):
         return None  # it goes on where the part before leaves it
-    t0, t1, shown = over(row, pics, i, clip["seconds"])
-    on = row.get("on", 0.0) if i == len(pics) - 1 else 0.0  # it runs on into the next part (``edits.resolve``)
-    return part_of(fit_of(pics[i], clip), clip["seconds"], shown + on, marks, t0, t1) if shown >= 0.2 else None
+    at, t0, hold, gap = _span(row, pics, i)
+    on = row.get("on", 0.0) if i == len(pics) - 1 else 0.0
+
+    def choose(shown: float) -> float | None:
+        t1 = moment(row["spans"], at + shown)
+        return part_of(fit_of(pics[i], clip), clip["seconds"], shown + on, marks, t0, t1) if shown >= 0.2 else None
+
+    return window(choose, hold, gap, clip["seconds"])[0]
 
 
 def by_itself(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) -> bool:
@@ -431,7 +443,7 @@ def settle(beats: list[dict], look: dict, prof: Any) -> Callable[[int, dict, flo
                 after = next(iter(shown[k + 1 : k + 2]), None)
                 earlier(s, float(raw["min_s"]), row, heard, before, floor, after, clip["duration"])
         for k, s, clip in clips:
-            t0, t1, secs = over(row, shown, k, clip["duration"])
+            t0, t1, secs = over(row, shown, k, clip["duration"], fill=False)
             if secs >= 0.5 and (start := begin(b, s, clip, secs, t0, t1)) is not None:
                 s["from"], s["hold"] = start, round(secs, 2)
     return place

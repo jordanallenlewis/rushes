@@ -72,7 +72,7 @@ export class BoardSession {
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
     music: (mood) => this.client.music(this.take, this.profile, mood),
     font: (pair, level) => this.client.typeFont(this.take, pair, level),
-    still: (key, at) => this.client.light(this.take, key, 'still.jpg', Math.round(at * 10) / 10),
+    still: (key, at) => this.client.light(this.take, key, 'still.jpg', at),
   };
 
   poster(id: string): string | null {

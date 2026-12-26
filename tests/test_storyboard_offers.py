@@ -209,6 +209,25 @@ def test_a_new_picture_is_offered_on_a_part_somebody_emptied(it):
     assert [o["file"] for o in it.page()["offers"]] == ["map.mp4"]
 
 
+@pytest.mark.parametrize("least", [2, 2.4, 2.8, 3, 3.4])
+@pytest.mark.parametrize("length", [3.6, 4, 5, 6])
+def test_a_longer_offer_replaces_the_clip_that_came_in_early(it, least, length):
+    path = it.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    old = {**BOAT, "phrases": ["eleven"], "min_s": least, "max_s": 3.5, "years": [1880, 2023]}
+    it.style(boat=old)
+    (offer,) = it.page()["offers"]
+    doc["made"]["style"]["broll.inserts"] = {"boat": old}
+    doc["beats"][0]["seen"] = {**offer["set"][0]["to"]["seen"], "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    it.style(boat={**old, "max_s": length})
+    (longer,) = it.page()["offers"]
+    it.do({"do": "take_offer", "offer": longer["id"]})
+    (pic,) = it.pictures(A)
+    assert pic["start"] == doc["beats"][0]["seen"]["start"]
+    assert pic["hold"] == length and it.page()["offers"] == []
+
+
 def test_a_picture_that_was_replaced_before_this_was_remembered_stays_away(it):
     old_board(it, style=None)
     it.style(boat=BOAT)
