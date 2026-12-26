@@ -209,8 +209,8 @@ rushes profile update quick-cuts                    # shows the difference, asks
 `get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
 terminal and without `--yes` they only show. `sign-in`, `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
 terminal and without `--yes` they are refused. **Nothing but a person at a terminal, or in the studio, can publish**:
-`--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
-people wrote. It can also `get` one when you start it with `rushes mcp --shared-styles`.
+`--yes` does not count there, and an [agent session](../agents.md) can search and look, without the texts other
+people wrote. It can `get` a style only when you start it with `rushes mcp --shared-styles`.
 
 ### What makes it safe
 

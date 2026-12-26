@@ -14,8 +14,8 @@ Rushes is CLI- and JSON-first: an agent that can run shell commands can already 
 
 The server handles `rushes_guide`, `rushes_progress` and `rushes_job` directly. It also serves the same content at `rushes://guide/edit`,
 `rushes://guide/storyboard`, `rushes://guide/feedback`, `rushes://guide/export` and `rushes://guide/recipes`. Each connection tracks successful reads separately.
-Results of the other tools repeat the skills, the person's rules and the project's decisions in a second text, because the
-agent program may have shortened what it read before (`rushes.agent.standing`).
+Results of the tools that edit or that are about a take repeat the skills, the person's rules and the project's decisions
+in a second text, because the agent program may have shortened what it read before (`rushes.agent.standing`).
 Each task returns one full skill per call. Follow `next` with the `skill` argument or append the skill name
 to the resource URI. A storyboard change, a run, feedback or an export requires every part of its task in this connection.
 
@@ -27,7 +27,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_contract` | `rushes contract --json` |
 | `rushes_doctor` | `rushes doctor --json` |
 | `rushes_stages` | `rushes stages --json` |
-| `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--profile P] [--hardware H] [--set K=V] [--out DIR] --json` |
+| `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--tier full\|draft] [--height N] [--profile P] [--hardware H] [--set K=V] [--out DIR] --json` (`hands_on` adds `--set=review.storyboard=ask --set=review.signoff=true`) |
 | `rushes_run_stage` | `rushes run <take> --only <stage> ... --json` |
 | `rushes_status` | `rushes status <take> ... --json` |
 | `rushes_profile_show` | `rushes profile show <name> ... --json` (without the `description` of a profile that is not built in: it is free text, possibly a stranger's) |
@@ -38,7 +38,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_feedback_apply` | `rushes feedback apply <take> ... --json` |
 | `rushes_export` | `rushes run <take> --only render ... --json` |
 | `rushes_projects`, `rushes_project` | `rushes project overview\|show\|new\|example\|add\|rename\|delete\|trash\|restore\|hide\|unhide ... --json` |
-| `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view <take> --json`, `rushes storyboard make <take> --json`, `rushes storyboard edit <take> --do JSON --json`, `rushes storyboard approve <take> --seen VERSION --json` or `rushes storyboard withdraw <take> --json` |
+| `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view <take> --json`, `rushes storyboard make <take> [--ask] [--sketch] --json` (`--ask` unless `hands_on` is false), `rushes storyboard edit <take> --do JSON --json`, `rushes storyboard approve <take> --seen VERSION --json` or `rushes storyboard withdraw <take> --json` |
 | `rushes_signoff` | `rushes signoff status\|cut\|look\|package <take> ... --json` |
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
@@ -108,8 +108,9 @@ that is written wrong. The words you hid in one style count for every style an a
 out of the list of projects.
 
 Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks
-that too. If it cannot read it (`rushes[ocr]` is not installed), there is no transcript, or the project is restricted, the
-result names the files and the reason, and holds no picture.
+that too. If it cannot read it (`rushes[ocr]` is not installed), or finds private text in one of them, the result names
+the files and the reason, and holds no picture. Without a transcript, or when the project is restricted, the whole result is
+withheld, as in the table above.
 
 **What this does not cover.** Rushes checks what its tools return, not what the agent program reads by itself:
 
@@ -138,10 +139,10 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   path, URL, glob, template name, raw ffmpeg argument or environment variable name. A test checks every allowed key
   against the schema. Anything else belongs in a profile the user writes.
 - **Paths are confined** to the session folder (`rushes mcp --root`, which the adapters set to the take or session
-  folder). `take`, `out`, the recordings to add and the video to read a look from are resolved, symlinks included, and
-  refused when they land outside it (`..`, absolute
-  paths elsewhere, a symlink out). A `take` or an `out` inside a project's folder is refused too: its versions, its draft and
-  its trash lie there.
+  folder). `take`, `out`, `dest`, the recordings to add and the video to read a look from are resolved, symlinks
+  included, and refused when they land outside it (`..`, absolute paths elsewhere, a symlink out). An `out` inside a run
+  folder (`<take>/_rushes/<style>`, or any folder with a `state.json`) is refused too, and so is a `take` inside `_rushes` or
+  a run folder: versions, drafts and the trash lie there.
 - **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `-`, `_`); there
   is no `profile_path` argument. Each tool child runs through `rushes.agent.child`, which sets
   `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in profiles and your own

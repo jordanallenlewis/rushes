@@ -194,6 +194,8 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
+Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
+short for that, the second one starts earlier.
 
 When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
 in it yet. It takes you to the part where each belongs: **Show it** or **Leave it out**. A new file in the footage folder

@@ -76,7 +76,8 @@ A part that says nothing about the camera is left to the profile.
 ### Hard punches and soft cuts
 
 A hard punch (a punch-in, a static cut cover, the cut back to wide after either) is kept only where it covers a jump
-cut and is at most 1.06x (a 6% step). Where face matching allows it, steps of 5.5% or more get a **4-frame soft dissolve**
+cut and is at most 1.06x (a 6% step). The closer picture that hides moving hands (`cover: "closer"`, below) is a clear
+step instead: `moves.min_cut_step`, 12% by default. Where face matching allows it, steps of 5.5% or more get a **4-frame soft dissolve**
 (2 frames when a piece beside it is shorter than 6 frames), so the change mixes over a few frames instead of landing on
 one. The framing change still covers the jump; the dissolve (`dissolves[]` with `soften: true`, `cuts[].soft` = its
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
@@ -378,8 +379,9 @@ why.
   visible cuts on screen-main takes.
 - `moves_cut_step`: the instant scale step at every cut (the scale on the cut's first frame against the frame before)
   is at most 0.07. The planner keeps every step at 0.06 or less (hard punches at 1.06x; flow steps 0.05), so the
-  defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. The one exception is a cut into or
-  out of a close-up the plan marks (`close: true`), when its step is at least the plan's `min_cut_step`
+  defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. There are two exceptions: a cut into or
+  out of a close-up the plan marks (`close: true`), and one into or out of a closer picture that hides moving hands
+  (`closer: true`), when the step is at least the plan's `min_cut_step`
   (`info.moves.close_ups`, `max_close_up_step`; `max_cut_step` leaves these out). Screen cuts, cuts into or out of a
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.

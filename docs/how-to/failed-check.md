@@ -75,6 +75,8 @@ Some checks point at a fault in the making, such as `frame_count` or `audio_offs
 rushes run my-take --profile talking-head --from render
 ```
 
+For `join_sync` (the sound and the picture change at different moments at a cut) use `--from audio`.
+
 If the same check fails again, report it with `out/qa.json`.
 
 ## Let a check warn instead of fail

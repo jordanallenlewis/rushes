@@ -98,8 +98,9 @@ for measuring only) and the **composite** (everything burned in).
 |---|---|---|
 | analyze | source, decoded once to the 960 px proxy | face tracks, scenes, activity (`analysis.json`) |
 | picture | 7 source frames at 480 px | the picture plan (`picture.json`), never pixels |
+| cut | source frames beside a join, only with `cut.split_edits` (is the mouth closed?) | the edit list (`edl.json`) |
 | scan | source frames, only with `scan.ocr` | redaction boxes, a possibly shorter EDL |
-| moves | source screen frames at 960 px, OCR | camera moves (`moves.json`, `screen.json`) |
+| moves | source frames at 960 px: of screens, and of the speaker beside each cut; OCR | camera moves (`moves.json`, `screen.json`) |
 | layout | source, cropped on the face track | full-frame face clips (FFV1), refreshed from the mezzanine |
 | matte | source, full size | alpha (`work/matte/`, FFV1 16-bit grey) |
 | skin, bokeh | source (bokeh: skin's piece) and the alpha | the mezzanine (FFV1) |
@@ -107,7 +108,7 @@ for measuring only) and the **composite** (everything burned in).
 | broll, cards, graphics, chapterstrip, scenes | their own media and templates, no take pixels | overlay clips with alpha |
 | captions | small pictures of the source and of the B-roll clips under the captions, the face track, the overlay boxes | `captions.ass`, placed clear of faces, cards and what a clip shows |
 | render | mezzanine or source, every overlay, captions | `out/master.mp4`, the only lossy encode of camera pixels |
-| qa | the composite (it is the gate) | `qa.json`, a contact sheet for people |
+| qa | the composite (it is the gate), and source frames beside cuts to compare | `qa.json`, a contact sheet for people |
 | thumbnails | source frames with the exposure plan applied, a still matte of their own, b-roll and screen frames as plates | thumbnail JPEGs |
 | shorts | mezzanine or source pieces, every overlay re-placed for 9:16, captions made again for the vertical frame | `short_*.mp4` |
 | package | none | titles, description, chapters |

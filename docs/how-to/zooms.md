@@ -45,12 +45,14 @@ By default the picture drifts slowly all the time. To move only when you say som
 rushes run my-take --profile talking-head --set moves.flow=false
 ```
 
-A video with no strong sentence then has no moves at all. The last check tells you why. To get fewer moves, not
+A video with no strong sentence then has no moves, with one exception: where your hands moved at a cut and the recording
+has pixels to spare, the next piece can be shown 12 % closer, to hide the cut. The last check tells you why. To get fewer moves, not
 none, lower `moves.max_per_min` or raise `moves.min_gap_s`.
 
 ## Cut to a close-up on a key point
 
-A punch-in goes closer at a cut and stays there until the next one, as if you had a second camera. It is off by default.
+A punch-in goes closer at a cut and stays there until the next one, as if you had a second camera. On a key
+point it is off by default.
 
 ```bash
 rushes run my-take --profile talking-head --set moves.close_up=1.3 --set moves.max_upscale=1.35

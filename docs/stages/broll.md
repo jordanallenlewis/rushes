@@ -19,7 +19,7 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
+| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes), `work/voice.wav` (only with `cut.split_edits`: where the voice really starts) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
 
 When B-roll is enabled, the stage logs a suggestion for each full minute without an insert, including
 the opening and tail. `work/broll.json` stores these under `suggestions`. Each gives an output window
@@ -27,7 +27,7 @@ the opening and tail. `work/broll.json` stores these under `suggestions`. Each g
 suggestion when the window has no usable phrase. Suggestions also work with an empty library.
 They leave the rendered picture and review decisions unchanged.
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames` and the caption band's keys (`rushes.caption_band.KEYS`).
+Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames`, `cut.split_edits`, `cut.straight_joins` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
 `broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
@@ -51,7 +51,8 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
    moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, the start is
-   that many frames after the clause's first word instead (negative: before the end of the word in front of it).
+   that many frames after the clause's first word instead (negative: before the end of the word in front of it). With `cut.split_edits` a span that ends in a
+   pause also stays until the next words have led it by those frames, plus its fade: at most 1.6 s longer, also past `max_s`.
 
    **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
    up to `BUSY_EXTRA_S` (1.5 s) longer for a busy or detailed picture (scaled by its measured `detail`, full at

@@ -17,10 +17,11 @@ Layer: picture. Runs after `broll` (beats never cover a B-roll span), before `au
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`cam`), `work/edl.json` (pieces, chapters), `work/words.json`, `work/sentences.json`, `work/analysis.json` (camera face track, screen activity), `work/salience.json` when present, `work/broll.json` (only when a span is placed), `work/edits_layout.json` (vetoes and pins), `work/picture.json` (exposure), `work/redact.json`, the camera rush | `work/layout.json` (`rushes.layout/1`), `work/layout/face-NNNN.mkv`, `work/overlays/layout.json` |
+| `work/ingest.json` (`cam`), `work/edl.json` (pieces, chapters), `work/words.json`, `work/sentences.json`, `work/analysis.json` (camera face track, screen activity), `work/salience.json` when present, `work/broll.json` (only when a span is placed), `work/edits_layout.json` (vetoes and pins), `work/picture.json` (exposure), `work/redact.json`, the camera rush, `work/voice.wav` (only with `cut.split_edits`: where the voice really starts) | `work/layout.json` (`rushes.layout/1`), `work/layout/face-NNNN.mkv`, `work/overlays/layout.json` |
 
 Profile keys: `layout.*` (see the profile reference), plus `render.width`, `render.height`, `camoverlay.enabled` and
-`stages.skip` (who renders the transition), `transitions.layout` and `cut.voice_lead_frames`.
+`stages.skip` (who renders the transition), `transitions.layout`, `cut.voice_lead_frames`, `cut.split_edits`
+and `cut.straight_joins`.
 
 Without a camera rush the stage writes an empty timeline with the reason (`needs a camera rush`): a talking-head take
 is the face throughout. Off in `base` (`layout.enabled = false`), on in `screen-tutorial` and

@@ -42,8 +42,8 @@ encoder, the default under `auto`) or `remote` (the worker's encoder, NVENC on a
 card from decoding the recording for render. On the worker, every
 lossless frame of the edit is uploaded first and the finished video comes back, so `auto` uses the worker only when a
 bench measured it faster with that transfer counted; a run-wide `hardware.remote = "on"` does not send it there. A worker
-that fails hands the encode back to this computer, with a warning. Only the window path (a pixel stage, overlays,
-bumpers or redactions) can encode on a worker; the single-pass fast path always encodes here.
+that fails hands the encode back to this computer, with a warning. Only the [window path](../stages/render.md) (for
+example with a pixel stage, overlays, bumpers, redactions or a held picture) can encode on a worker; the single-pass fast path always encodes here.
 
 ## Measured speed
 

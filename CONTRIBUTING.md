@@ -314,7 +314,7 @@ Must fix (the check fails):
   wrong name, or an edit to `CHANGELOG.md` (only a release PR, labelled `release`, writes it);
 - a new Python or npm dependency whose licence is copyleft, a vendor's own or unknown (core dependencies must be
   permissive; a maintainer can allow an optional one with the label `licence-ok`);
-- a binary, media file or file over 1 MB is added (a maintainer can allow a reviewed CC0 asset with the label
+- a binary, media file or file over 1 MB (5 MB for `uv.lock` and `ui/package-lock.json`) is added (a maintainer can allow a reviewed CC0 asset with the label
   `binary-ok`);
 - the added lines contain private data: a personal home path, a private IP address, an email address (other than
   `@example.com` or a GitHub noreply address), something that looks like a key or token, or one of the patterns in

@@ -127,4 +127,6 @@ When the video is finished and all three are signed, Rushes asks once which of y
 ```
 
 When the run has a review pack (`work/draft/review.json`), the sign-off also records its hash as `review_pack`, so
-you can tell which pack was looked at. A sign-off that a later one took the place of moves to `earlier`. Deleting `signoff.json` clears every sign-off.
+you can tell which pack was looked at. A sign-off that a later one took the place of moves to `earlier`. A package sign-off also has
+`beside`: the settings, inserts, moves, sound effects and blurred areas an agent has to keep. `leave: true` marks one an agent
+gave with your leave (`--sign-off all`). Deleting `signoff.json` clears every sign-off.

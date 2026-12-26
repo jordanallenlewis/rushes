@@ -82,7 +82,8 @@ rushes profile restore my-show@2               # put it back (the current file i
 
 An agent session cannot restore a version, or write a profile in the place of another, when that would change what you
 are asked (`[review]`: your level, the storyboard, the sign-off), in that profile or in one that builds on it. Do that
-yourself. The same holds for a profile of yours that no longer loads: an agent cannot tell what it asks, so put an earlier
+yourself. It also cannot restore a version that changes your checks, your hidden words, the steps that are off, or your
+locks (`[scan]`, `[qa]`, `[lint]`, `[stages]`, `locks`). The same holds for a profile of yours that no longer loads: an agent cannot tell what it asks, so put an earlier
 version back yourself. An agent may look first: over a profile that is there already, `rushes profile import` without
 `--yes` shows what would change and writes nothing.
 
