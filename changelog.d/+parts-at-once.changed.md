@@ -1,0 +1,1 @@
+The pieces of a long video are now put together several at a time, as many as the processor and the free memory allow, and an NVIDIA card decodes the recording where its pictures are exactly the same. The finished pictures stay the same.

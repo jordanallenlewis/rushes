@@ -17,6 +17,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - `public` needs `--confirm-public` on the command line, even if the profile says `public`.
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title. Banned words are checked by the `package` stage, not here: when that stage failed, repair the text and run it again before you publish.
+- It never says "no generated media" when it is not sure (what it [cannot see](package.md#generated-media) is listed there): it stops and tells you how to answer (`--set publish.synthetic_media=true` or `false`). `--dry-run` shows the same sentence.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists. A failed gate, a render or qa stage that is not `done`, and a qa older than the latest render are refused with `kind: gate_failed`.
 - It does not check that the texts are as new as the video. A run with `--to qa`, or `--only` with the steps of the video, leaves the title, the description, the chapters, the thumbnails and the Shorts of the run before, and they would be uploaded with the new video. After a change to the edit, let `rushes run` go to its end first.
 
@@ -31,14 +32,14 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[publish]`. The command reads `publish.target` and `publish.privacy` itself. The `package` stage writes the other keys into `out/meta.json`, so run `package` again after you change one.
+`[publish]`. The command reads `publish.target`, `publish.privacy` and `publish.synthetic_media` itself. The `package` stage writes the other keys into `out/meta.json`, so run `package` again after you change one.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `publish.target` | `"youtube"` | `youtube`, or `none` to only print the request (same as `--dry-run`). |
 | `publish.privacy` | `"private"` | `private`, `unlisted` or `public`. `--privacy` on the command line overrides it. |
 | `publish.made_for_kids` | `false` | `selfDeclaredMadeForKids`. |
-| `publish.synthetic_media` | `false` | `containsSyntheticMedia` (realistic altered or generated content). |
+| `publish.synthetic_media` | `"auto"` | `containsSyntheticMedia` (realistic altered or generated content). `auto` answers from what is in the video ([generated media](package.md#generated-media)); when Rushes cannot tell, nothing is uploaded and it asks you for `true` or `false`, which are sent as they are. |
 | `publish.paid_placement` | `false` | Declares paid product placement. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id to add the upload to. |
@@ -47,7 +48,7 @@ Alternatives:
 
 - Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: its title and description come from the words of the Short, and no thumbnail or caption file is sent.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
-- Exit codes: 0 on success, 1 (`gate_failed`) when the master failed its gates or was not checked after its latest render, 2 when there is no finished run or no Short of that number, 4 (`publish_refused`) when the upload is refused or the privacy read-back differs.
+- Exit codes: 0 on success, 1 (`gate_failed`) when the master failed its gates or was not checked after its latest render, 2 when there is no finished run or no Short of that number, 4 (`publish_refused`) when the upload is refused, when it is not known whether the video has generated media, or when the privacy read-back differs.
 
 ## Setup
 

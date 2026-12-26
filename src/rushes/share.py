@@ -33,6 +33,7 @@ import copy
 import functools
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -40,6 +41,7 @@ import socket
 import tempfile
 import tomllib
 import unicodedata
+import urllib.parse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -200,6 +202,78 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
     if _DOTTED.search(plain):
         return "url", "holds a web address or a file name"
     if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", plain, re.I) for n in names):
+        return "name", "holds the name of this computer or of its user"
+    return None
+
+
+# Names that lead somewhere only inside one home or company, and what routers and private networks add to a machine's name.
+_HOME_NET = re.compile(
+    r"(?<![\w-])(?:(?:[\w-]+\.)*(?:[\w-]+\.(?:local|localdomain|localhost|localnet|lan|home|internal|intranet|corp|private|router"
+    r"|workgroup|home\.arpa)|fritz\.box|speedport\.ip|ts\.net))\.?(?![\w.-])",
+    re.I,
+)
+_IPV4_IN_NAME = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[.-][0-9]{1,3}){3}(?![0-9])")  # 192-168-1-5.example
+_IPV4 = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?!\.?[0-9])")
+_INNER_HOST = re.compile(r"[:=]//(?:[^/?#\s@]*@)?(\[[^\]]*\]|[^/?#\s:&]*)")
+# the value is only looked at, not passed over: it may be an address with parameters of its own
+_PARAMETER = re.compile(r"(?:^|[=?&;#/\s])([^=?&;#/\s]{1,80})=(?=([^?&;#\s]+))")
+_ACCOUNT = frozenset(  # what a parameter is called that says who somebody is, or lets others in, without its dashes
+    "email emailaddress mail user username userid login loginname account accountname accountid auth authorization pass passwd pwd "
+    "sig jwt".split()
+)
+_ACCOUNT_END = re.compile(
+    r"(?:token|secret|signature|passwords?|credentials?|apikey|accesskey|accesskeyid|authkey|privatekey|secretkey|passcode|sessid)\Z"
+)
+_SESSION = re.compile(r"(?:sid|session|sessionid)\Z")
+UNPACK = 8  # how often an address may be packed into another one
+
+
+def home_network(host: str) -> bool:
+    """Whether a host is a machine in somebody's own network, or an address by numbers: nothing for a public page."""
+    return bool(_HOME_NET.search(host) or _IPV4_IN_NAME.search(host))
+
+
+def ip_address_public(text: str) -> bool:
+    """Whether ``text`` may stand in a public address: no number of a private network (a version like 1.2.3.4 is fine)."""
+    try:
+        ip = ipaddress.ip_address(".".join(str(int(x)) for x in text.split(".")))
+    except ValueError:
+        return True
+    return ip.is_global or ip.is_multicast
+
+
+def _inner_private(host: str) -> bool:
+    """Whether the host of an address inside another one is no public name."""
+    return "." not in host or host.startswith("[") or home_network(host)
+
+
+def address_problem(url: str, names: tuple[str, ...] = ()) -> tuple[str, str] | None:
+    """``text_problem`` for the address of a public web page: all of it, unpacked as often as it was packed, since whoever
+    opens it can do that too. The sentence never repeats the address."""
+    from .secrets import SECRETS  # noqa: PLC0415
+
+    plain = url
+    for _ in range(UNPACK):
+        before, plain = plain, urllib.parse.unquote_plus(plain)
+        if plain == before:
+            break
+    else:
+        return "url", "is packed too often to be read"
+    plain = clean(unicodedata.normalize("NFKC", plain))
+    if any(re.search(p, x, re.I) for _n, p in SECRETS for x in (url, plain)):
+        return "secret", "looks like it holds a password or an account key"
+    if _EMAIL.search(plain):
+        return "email", "holds an e-mail address"
+    if "\\" in plain or _HOME_NET.search(plain) or any(map(_inner_private, _INNER_HOST.findall(plain[8:]))):
+        return "address", "holds the address of a computer in somebody's own network"
+    if any(not ip_address_public(x) for x in _IPV4.findall(plain)):
+        return "address", "holds the address of a computer in somebody's own network"
+    for name, value in _PARAMETER.findall(plain):
+        what = re.sub(r"[^a-z0-9]", "", name.lower())
+        long = len(value) >= 16  # a session of somebody, not the number of a talk
+        if what in _ACCOUNT or _ACCOUNT_END.search(what) or (long and _SESSION.search(what)):
+            return "name", "names an account or holds a key"
+    if any(re.search(rf"(?<![^\W_]){re.escape(n)}(?![^\W_])", plain, re.I) for n in names):
         return "name", "holds the name of this computer or of its user"
     return None
 
@@ -690,7 +764,7 @@ _never(
     "where remote_families remote_busy remote_wait_max remote_cold_start_s",
 )
 _never("plugins", "lets a program run", "allow")
-_never("cache", "the disk of one computer", "range_max_gb")
+_never("cache", "the disk of one computer", "range_max_gb take_ranges_max_gb")
 _never(
     "generate",
     "starts paid or remote generators",
@@ -1408,17 +1482,24 @@ def hub_file(name: str) -> Path:
     return P.hub_dir() / handle / slug / f"{version}.toml"
 
 
-def store(raw: bytes, name: str, lock: bytes) -> Path:
-    """Put one version of a shared style, and its lock, into this computer's own folder: checked, rewritten from its
-    values, read-only, with its hash beside it. A version never changes: other values under the same number are refused."""
-    from .cache import atomic_write  # noqa: PLC0415
-
+def checked(raw: bytes, name: str, lock: bytes) -> tuple[Shared, Lock]:
+    """One version of a shared style and its lock, by every rule, and really the one ``name`` says. Writes nothing."""
     handle, slug, version = split_hub(name)
     shared, made = read(raw), read_lock(lock)
     if (shared.share["id"], shared.share["version"]) != (f"{handle}/{slug}", version):
         raise _refuse("share", f"is another style than {handle}/{slug}@{version}", "share.id")
     match_lock(shared, made)
     resolved(shared, made)
+    return shared, made
+
+
+def store(raw: bytes, name: str, lock: bytes) -> Path:
+    """Put one version of a shared style, and its lock, into this computer's own folder: checked, rewritten from its
+    values, read-only, with its hash beside it. A version never changes: other values under the same number are refused."""
+    from .cache import atomic_write  # noqa: PLC0415
+
+    handle, slug, version = split_hub(name)
+    shared, made = checked(raw, name, lock)
     dest = hub_file(name)
     body = shared.text().encode()
     files = {

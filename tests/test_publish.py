@@ -2,7 +2,7 @@ import pytest
 
 from rushes.publish.youtube import PublishError, build_body, upload
 
-META = {"video": "x.mp4", "snippet": {"title": "A title", "description": "d"}, "status": {}}
+META = {"video": "x.mp4", "snippet": {"title": "A title", "description": "d"}, "status": {"containsSyntheticMedia": False}}
 
 
 def test_privacy_always_explicit_default_private():

@@ -1456,3 +1456,27 @@ def test_how_each_card_was_closed_is_recorded_and_warned_about_once(ctx_factory,
     assert len(cues) == 2 and all((c["network"], c["network_why"]) == ("settings", why) for c in cues)
     said = [e for e in map(json.loads, sink.getvalue().splitlines()) if e["type"] == "notice" and why in e["message"]]
     assert len(said) == 1 and said[0]["kind"] == "warning" and "What a card can reach" in said[0]["fix"]
+
+
+def test_without_any_renderer_only_the_missing_cards_are_told(ctx_factory, monkeypatch, tmp_path):
+    """To say that the built-in renderer is used would be untrue where that one is missing as well."""
+    from rushes.engines import graphics_cinetic as gc
+    from rushes.engines.ports import EngineError
+    from rushes.stages import graphics as stage
+
+    def missing(self, family, choice=None, **kw):
+        raise EngineError("unavailable", "it is not installed")
+
+    monkeypatch.setenv(gc.ENV_DIR, str(tmp_path / "nowhere"))
+    monkeypatch.setattr(gc.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(stage.tools, "hyperframes_status", lambda *a, **k: {"ok": False, "reason": "it is not installed"})
+    monkeypatch.setattr(stage.tools, "graphics_status", lambda st: {"reason": st["reason"], "fix": "install it"})
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Title", "subtitle": ""}
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.engine": "graphics/cinetic", "graphics.lower_third": lt})
+    monkeypatch.setattr(type(ctx.engines), "select", missing)
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append(message))
+    stage.graphics(ctx)
+    (message,) = told
+    assert message.startswith("graphics: off")

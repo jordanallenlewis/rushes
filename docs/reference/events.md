@@ -53,7 +53,7 @@ A stage that cannot start yet may say so with `waiting` (`waits_on`: the missing
 `slot:<lane>` / `memory` / `placement`). A failure cancels only the stages that depend on it: they never start. In a `serial` run
 (`rushes run --serial`) every `start` has exactly one terminal event, `done`, `error` or `held`, before the next stage starts. `progress`, `preview`,
 `gate`, `frame`, `device`, `considering` and `decided` appear only between a stage's `start` and its terminal event; a `notice` may also
-come before the `start`, to warn ahead of a slow step. `seq` counts from 0 with no gaps, and every
+come before the `start`: the run warns ahead of a step that will be slow on this computer. `seq` counts from 0 with no gaps, and every
 event of a run carries the same `run` id. A stage that fails ends with `error`; a serial run stops there. `run_end` has
 `ok: false` and `failed` names the stage. An interruption (Ctrl-C) or an unexpected exception still gives the open
 stage its `error` event (`interrupted` or `internal`) and the run its `run_end`. `rushes.events.check_sequence(events)`
@@ -101,7 +101,7 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `gate` | `gate` (the name in `out/qa.json`, or `render.frame_count` / `render.av_duration`), `ok`, `warn_only` |
 | `frame` | a live frame: `path` (`work/live/<stage>.jpg`, run-relative), `kind` (`frame`, `matte`: the source with the mask laid over it, `overlay`), and when known `t_out` (output seconds), `piece`, `captioned` (the captions are already in the picture) and `kept` (the number of the copy kept as `work/live/<stage>/<kept>.jpg`) |
 | `device` | where the stage's engine runs: `backend` (`cpu`, `gpu:<backend>` such as `gpu:vulkan`, or `remote:<machine>`, the worker's own label, never a host name) and `engine` (`<family>/<name>`); once per engine and backend in a stage, so a fallback shows as a second `device` |
-| `notice` | something to know or fix while the stage goes on: `kind` (`warning` or `notice`), `message`, `fix` (one command or setting, may be empty), and when known `models` (the ones it names) and `video_t` |
+| `notice` | something to know or fix, while the stage runs or before it starts: `kind` (`warning` or `notice`), `message`, `fix` (one command or setting, may be empty), and when known `models` (the ones it names) and `video_t` |
 | `considering` | agent mind: `message` (what is being decided), `candidates`, `criteria`, `scores` (one per candidate) |
 | `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
 | `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take); `lane` |

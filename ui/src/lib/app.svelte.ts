@@ -13,7 +13,7 @@ export interface Route {
   take: string | null;
   profile: string;
   /** new: `footage` adds files to a project whose storyboard asked for a shot, and goes back to it. The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
-  /** styles: nothing for the list, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
+  /** styles: nothing for the list, `saved` for the ones somebody keeps, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
   section?: string;
 }
 
@@ -27,6 +27,8 @@ export function parseHash(hash: string): Route {
   try {
     parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   } catch {
+    // half a letter at the end of a link that was cut off: the page of the styles says so
+    if (/^#\/?styles\//.test(hash)) return { view: 'styles', take: null, profile: 'talking-head', section: hash.replace(/^#\/?styles\//, '') };
     return { view: 'takes', take: null, profile: 'talking-head' };
   }
   if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: parts[3] || 'talking-head', ...(parts[2] === 'footage' ? { section: 'footage' } : {}) };
@@ -34,7 +36,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head', ...(parts[1] === 'reports' ? { section: 'reports' } : {}) };
   if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
   if (parts[0] === 'profiles' && parts[1] && parts[2] === 'share') return { view: 'styles', take: null, profile: 'talking-head', section: `share:${parts[1]}` };
-  if (parts[0] === 'styles') return { view: 'styles', take: null, profile: 'talking-head', section: parts.slice(1, 3).join('/') || undefined };
+  if (parts[0] === 'styles') return { view: 'styles', take: null, profile: 'talking-head', section: parts.slice(1).join('/') || undefined };
   if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
   // #/ai is the AI part of the settings (and all of them on a serve without the setup)
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };

@@ -168,6 +168,19 @@ def test_bots_skip_the_description_rules():
     assert r.ok
 
 
+def test_the_ending_a_bot_adds_to_its_title_does_not_count():
+    bot = {"user": {"login": "dependabot[bot]", "type": "Bot"}}
+    bump = "chore(deps): bump peter-evans/create-pull-request from 8.1.3 to 8.1.4"
+    ending = " in the actions-minor-patch group across 1 directory"
+    assert run(p=pr(title=bump + ending, body="", user="dependabot[bot]") | bot, files=[f("uv.lock")]).ok
+    assert run(p=pr(title=bump + ending.partition(" across")[0], body="", user="dependabot[bot]") | bot, files=[f("uv.lock")]).ok
+    assert "**PR title**" in joined(run(p=pr(title=bump + ending)).must)  # a person can shorten it
+    long = bump.replace("8.1.4", "8.1.4" + "x" * 40)
+    assert "**PR title**" in joined(
+        run(p=pr(title=long + ending, body="", user="dependabot[bot]") | bot, files=[f("uv.lock")]).must
+    )
+
+
 def test_private_data_in_added_lines_fails():
     for line in [
         "+path = '/ho" + "me/alice/takes/a.mp4'",

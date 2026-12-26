@@ -107,8 +107,9 @@ footage go into that project. A notification tells you when a run ends or needs 
 
 **Signing in** opens your own browser. When you have confirmed the code there, the window of Rushes comes back by itself.
 
-**Links.** `rushes://` opens the app, for example `rushes://take/holiday`. A link only shows a page: it cannot start a
-run or change anything.
+**Links.** `rushes://` opens the app, for example `rushes://take/holiday` or, for the page of a [shared
+style](reference/shared-styles.md#a-link-to-a-style), `rushes://style/paper-boat/quick-cuts`. A link only shows a page: it
+cannot start a run or change anything.
 
 ## Keep it running in the background
 
