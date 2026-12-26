@@ -15,6 +15,7 @@ from rushes import media
 from rushes.artifacts import read_artifact
 from rushes.pipeline import Ctx, StageFailed
 from rushes.profiles import load
+from rushes.util import jload
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -205,3 +206,38 @@ def test_somebody_who_asks_for_a_slow_film_keeps_the_rate_of_the_recording(tmp_p
     main = _analysed(ctx)
     assert read_artifact(ctx.w("ingest.json"), "ingest")["fps"] == 10
     assert [s["frame"] for s in main["scenes"]] == [120]
+
+
+def test_a_slow_film_asked_for_later_is_made(tmp_path):
+    """The rate was read once and never again: the first run at 30 pictures a second stood for the second at 10."""
+    from rushes.pipeline import run
+
+    ctx = _ctx(tmp_path, "slow.mp4", _shots(tmp_path, "1", "10"))
+    assert run(ctx, None, "ingest") and jload(ctx.w("ingest.json"))["fps"] == 30.0
+    for asked, fps in ((10.0, 10.0), (0, 30.0), (25.0, 30.0)):
+        again = Ctx(take=ctx.take, outdir=ctx.outdir, profile=load("talking-head", hardware="cpu"))
+        again.profile.values["render.fps"] = asked
+        assert run(again, None, "ingest") and jload(again.w("ingest.json"))["fps"] == fps, asked
+
+
+def test_another_rate_alone_reads_no_recording_again():
+    """Only where a very slow one would be edited another way."""
+    from rushes.stages.ingest import _key_values
+
+    plain = _key_values(None, {"ingest.main": "", "render.fps": 0})
+    assert plain == _key_values(None, {"ingest.main": "", "render.fps": 60}) == {"ingest.main": ""}
+    assert plain != _key_values(None, {"ingest.main": "", "render.fps": 10})
+
+
+def test_the_rate_is_decided_once_and_a_new_one_for_the_cards_looks_at_no_picture_again(tmp_path):
+    from rushes.pipeline import REGISTRY, cache_key
+
+    ctx = _ctx(tmp_path, "slow.mp4", _shots(tmp_path, "1", "10"))
+    main = _analysed(ctx)
+    key = cache_key(ctx, REGISTRY["analyze"])
+    ctx.profile.values["render.fps"] = 10.0  # ingest still says 30, and every later step counts in its pictures
+    assert cache_key(ctx, REGISTRY["analyze"]) == key
+    from rushes.stages.analyze import analyze
+
+    analyze(ctx)
+    assert read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]["scenes"] == main["scenes"]

@@ -32,6 +32,7 @@ from ..cache import atomic_write
 from ..contract import RushesError, name_error
 from ..media import (
     AUDIO_EXT,
+    SLOWEST_FPS,
     VIDEO_EXT,
     audio_streams,
     check_moves,
@@ -255,6 +256,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     generate keys enter it only when an insert asks for a generated clip (rushes#259)."""
     if not values.get("ingest.clips"):  # one recording: the key a take had before ingest.clips existed
         values = {k: v for k, v in values.items() if k != "ingest.clips"}
+    if 0 < float(values.get("render.fps") or 0) < SLOWEST_FPS:  # a very slow recording then stays as slow as it is
+        values = {**values, "ingest.slow": True}
     if not _wants_generation(values):
         values = {k: v for k, v in values.items() if not k.startswith("generate.") and k != "render.fps"}
     elif _storyboard_waits(ctx):
