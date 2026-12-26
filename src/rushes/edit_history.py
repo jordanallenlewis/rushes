@@ -264,6 +264,31 @@ def _work_out(
     return row(by, undo=later), {"say": f"Went back {where}.", "ask": []}
 
 
+def choose_shorts(take: Path, shorts: list[dict], by: str) -> bool:
+    """Make ``shorts`` the chosen Shorts (none: Rushes picks them again), as one change that can be undone. Whether
+    edits.json has it already: while a run reads the file it follows by itself."""
+    take = Path(take)
+    say = f"Chose {'a Short' if len(shorts) == 1 else f'{len(shorts)} Shorts'}" if shorts else "Let Rushes pick the Shorts"
+    for _ in range(20):
+        state, history = edit_log._update(take)
+        now_ = edit_log.document(state["entries"])
+        want = {k: v for k, v in now_.items() if k != "shorts"} | ({"shorts": shorts} if shorts else {})
+        changes = edit_log.difference(edit_log.file_part(state["entries"]), edit_log._entries(want))
+        if not changes:
+            return edit_log.settle(take)
+        known = len(history["operations"])
+
+        def unmoved(_: dict, got: dict, known: int = known) -> None:
+            if len(got["operations"]) != known + 1:
+                raise _Moved
+
+        try:
+            return edit_log.write(take, [row(by, say=say, **changes)], unmoved)[2]
+        except _Moved:
+            continue
+    raise _usage("The edits keep changing.", "Try again in a moment.")
+
+
 # ----------------------------------------------------------------------------------------------------------- the list
 def view(history: dict, names: dict[str, str] | None = None) -> dict:
     """The history for a page: the changes in log order with who made them, whether each is in force and why not, the

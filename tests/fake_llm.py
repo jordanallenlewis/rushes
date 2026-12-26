@@ -15,13 +15,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class FakeLLM:
-    def __init__(self, replies: list[str] | None = None, model: str = "fake-local", models_doc: dict | None = None):
+    def __init__(
+        self, replies: list[str] | None = None, model: str = "fake-local", models_doc: dict | None = None, port: int = 0
+    ):
         self.replies = list(replies or [])
         self.model = model
         self.models_doc = models_doc  # override the /v1/models answer (an unrelated service, a malformed list)
+        self.props = None  # the answer to llama.cpp's GET /props (None: 404, as from every other server)
         self.respond = None  # callable(body) -> reply text, used instead of the queue when set
         self.refuse_schema = False
         self.loading = None  # callable() -> True while the model loads: completions get HTTP 503, as from llama.cpp
+        self.starting = False  # with ``loading``: everything gets that 503, as from a llama.cpp that was just started
         self.thinks = False  # a reasoning model: thinks (empty content) unless chat_template_kwargs turns it off
         self.requests: list[dict] = []
         fake = self
@@ -37,11 +41,15 @@ class FakeLLM:
 
             def do_GET(self):  # noqa: N802
                 fake.requests.append({"method": "GET", "path": self.path, "headers": dict(self.headers)})
-                if self.path == "/v1/models":
+                if fake.starting and fake.loading is not None and fake.loading():
+                    self._send(503, {"error": {"code": 503, "message": "Loading model", "type": "unavailable_error"}})
+                elif self.path == "/v1/models":
                     doc = fake.models_doc
                     self._send(
                         200, doc if doc is not None else {"object": "list", "data": [{"id": fake.model, "object": "model"}]}
                     )
+                elif self.path == "/props" and fake.props is not None:
+                    self._send(200, fake.props)
                 else:
                     self._send(404, {"error": "not found"})
 
@@ -72,7 +80,7 @@ class FakeLLM:
             def log_message(self, *a):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), H)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
         threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.02), daemon=True).start()
 

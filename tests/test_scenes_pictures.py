@@ -1,6 +1,7 @@
 """The pictures of a made scene: what is asked for, what is refused, and what is kept."""
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from rushes.generate import register, unregister
 from rushes.scenes import doc as D
 from rushes.scenes import plan
-from rushes.scenes.tableau import LOOKS, cut
+from rushes.scenes.tableau import LOOKS, cut, vehicles
 from rushes.scenes.tableau import pictures as P
 from tests.scene_pictures import GROUND, Service, picture
 from tests.scene_words import TEXTS, timed
@@ -87,13 +88,10 @@ def test_no_names_and_no_people():
 
 
 def test_what_it_cannot_play_is_drawn_with_icons():
-    for name, why in (("ship", "no map"), ("solar", "no bar"), ("sleep", "no beside")):
-        with pytest.raises(P.NoPictures, match=why):
-            needs_of(TEXTS[name])
     words = timed(TEXTS["coffee"])
     s = plan.choose(words)[0]
     with pytest.raises(P.NoPictures, match="16:9"):
-        P.needs(s.doc, D.resolve(s.doc, words), words, (1080, 1920))
+        P.needs(s.doc, D.resolve(s.doc, words), words, (1080, 1080))
 
 
 def test_looking_over(monkeypatch):
@@ -124,3 +122,49 @@ def test_other_words_are_other_pictures():
     keys = {P.key_of(needs, LOOKS["paper"]), P.key_of(needs, LOOKS["ink"])}
     keys.add(P.key_of([dataclasses.replace(needs[0], words="apple tree"), *needs[1:]], LOOKS["paper"]))
     assert len(keys) == 3
+
+
+SHIP = P.Need("boat", "boat", "container ship", False, False, True)
+
+
+def test_nothing_travels_backwards(tmp_path, service, monkeypatch):
+    service()
+    say, shown = {}, []
+
+    def answer(cfg, system, user, schema, **kw):
+        shown.append(cfg["images"])
+        return SimpleNamespace(data=say or None, why="off")
+
+    monkeypatch.setattr("rushes.llm.ask_tiers", answer)
+    ctx = SimpleNamespace(profile=SimpleNamespace(section=lambda name: {}))
+    img = np.asarray(picture("", (640, 640))).copy()
+    img[300:340, 500:600] = 0
+    assert P.points(ctx, img, SHIP) is None  # nobody answered
+    say = {"picture": "unsure", "because": "both ends look alike"}
+    assert P.points(ctx, img, SHIP) is None
+    say = {"picture": "first", "because": "the bow"}
+    got = {P.points(ctx, img, SHIP), P.points(ctx, img[:, ::-1].copy(), SHIP)}
+    say = {"picture": "second", "because": "the bow"}
+    assert got <= {"left", "right"} and {P.points(ctx, img, SHIP), *got} == {"left", "right"}
+    assert all(len(pair) == 2 and pair[0] != pair[1] for pair in shown)
+
+    monkeypatch.setattr(P, "points", lambda *a: None)  # not known: it is never sent off backwards
+    (one,) = P.make(ON, tmp_path, [SHIP], LOOKS["paper"], "")
+    assert one.drawn and P.kept(tmp_path, [SHIP], LOOKS["paper"]) == [one]  # seen from two sides, so always drawn
+    other = dataclasses.replace(SHIP, id="scooter", icon="scooter", words="scooter")
+    assert vehicles.has_front("scooter") and not vehicles.can_draw("scooter")
+    with pytest.raises(P.NoPictures, match="which way"):
+        P.make(ON, tmp_path / "b", [other], LOOKS["paper"], "")
+    monkeypatch.setattr(P, "points", lambda *a: "left")
+    (left,) = P.make(ON, tmp_path / "c", [other], LOOKS["paper"], "")
+    a, _ = P.load(tmp_path / "c", [other], [left], LOOKS["paper"])
+    b, _ = P.load(tmp_path / "c", [other], [dataclasses.replace(left, faces="right")], LOOKS["paper"])
+    assert (a["scooter"].rgba == b["scooter"].rgba[:, ::-1]).all()
+
+
+def test_a_vehicle_needs_no_service(tmp_path):
+    off = {"generate": {"enabled": False}}
+    (one,) = P.make(off, tmp_path, [SHIP], LOOKS["ink"], "")
+    cuts, art = P.load(tmp_path, [SHIP], [one], LOOKS["ink"])
+    assert one.drawn and art.aspect["boat"] > 1.5 and cuts["boat"].rgba[..., 3].max() == 1
+    assert P.kept(tmp_path, [], LOOKS["ink"]) == []

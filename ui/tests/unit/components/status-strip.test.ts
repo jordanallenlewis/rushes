@@ -51,7 +51,7 @@ describe('StatusStrip', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
   it('shows the sign-off control for needs-you', () => {
-    const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Waiting for you to sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Waiting for you to sign off the look', covers: 'the picture', group: 'look', steps: [] } };
+    const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Waiting for you to sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Waiting for you to sign off the look', covers: 'the picture', group: 'look', next: 'sign', steps: [] } };
     render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks });
     expect(screen.getByRole('button', { name: 'Sign off the look' })).toHaveClass('primary');
   });

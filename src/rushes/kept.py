@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import stage_store
 from .contract import RushesError
+from .skill_guides import one_look
 from .util import log
 
 if TYPE_CHECKING:
@@ -204,6 +205,13 @@ def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
 
 
 def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
+    from . import generated_media  # noqa: PLC0415
+
+    with generated_media.replaced(ctx) if st.name == "package" else contextlib.nullcontext():
+        return _put_back(ctx, st, key)
+
+
+def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     p = _pipeline()
     man = _found(ctx, st, key)
     if man is None:
@@ -254,6 +262,7 @@ def decisions(ctx: Ctx, edits: dict | None = None, values: dict | None = None, a
     return hashlib.sha256(said.encode()).hexdigest()[:20]
 
 
+@one_look()
 def remember(ctx: Ctx, names: list[str]) -> None:
     """After a run of the stages ``names`` that finished: these decisions made these results. A run of a part says it
     only when the stages it left out stand as well: otherwise the video is still the one from before."""

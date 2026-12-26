@@ -9,6 +9,7 @@ import pytest
 from rushes import pipeline
 from rushes.cli import main
 from rushes.contract import RushesError
+from rushes.events import check_sequence
 from rushes.pipeline import STAGE_NAMES, Ctx, cache_key, load_stages, load_state
 from rushes.profiles import load
 from rushes.storyboard import approve
@@ -86,6 +87,9 @@ def test_only_light_steps_run_before_approval(sample_run, capsys, started, args)
     err = doc["error"]
     assert err["kind"] == "gate_failed" and "waiting for your approval" in err["message"]
     assert "rushes storyboard approve" in err["fix"]
+    evs = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
+    assert check_sequence(evs) == [] and not [e for e in evs if e["type"] == "error"]
+    assert evs[-1]["waits_for"] == doc["data"]["waits_for"] == "storyboard" and evs[-1]["failed"] is None
     assert approve_cli(sample_run) == 0
     rc, doc = go(sample_run, capsys, "--only", "cut")
     assert rc == 0, doc

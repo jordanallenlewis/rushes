@@ -42,6 +42,11 @@
             },
             "additionalProperties": false
           },
+          "generated": {
+            "description": "Whether a generated picture shows in it (a scene, a background, or a frame of a generated clip or recording); null when nobody can say. A drawn background does not count.",
+            "type": ["boolean", "null"]
+          },
+          "sha256": {"type": "string", "description": "The file that generated speaks of."},
           "text": {"type": "string"},
           "creative": {
             "type": "object",

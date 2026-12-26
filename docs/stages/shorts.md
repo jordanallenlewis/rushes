@@ -6,6 +6,16 @@
 
 Finds stand-alone moments in the kept speech and renders each as a vertical 9:16 clip. A window is a run of whole kept sentences that starts on a strong opener and ends on a full stop, so a clip never starts or ends mid-thought.
 
+### Choose them yourself
+
+`edits.json` `"shorts": [{"from": 3, "to": 10}]` makes exactly that Short: from the start of sentence 3 to the end of sentence 10 **in the finished video**. Each entry is one Short, in that order, and the window finder is not asked. A choice wins over the score, `shorts.count`, `shorts.enabled` and the length settings (not over `stages.skip`).
+
+- The order is the one of the finished video. With an opening taken from later in the recording, sentence 3 can come before sentence 0, and `{"from": 3, "to": 1}` is then a passage. A line that plays twice (in the opening and in its own place) counts where the passage gets shortest; the studio marks the sentences it uses and says so.
+- A range whose first or last sentence is not in the finished video, or that runs backwards there, is left out and says so: a `notice` event, the run's `warnings`, and `not_made` in `shorts.json`. It is never another passage.
+- When a sentence between the first and the last is not in the finished video, the Short is made without it and says which one: in the run's `warnings`, in the item's `note` in `shorts.json`, and beside the Short in the studio and in `rushes edits shorts`.
+- The clip's margins stop at the words before and after it.
+- In the studio: **Outputs**, **Choose the Shorts**, then press the first and the last sentence. In a terminal: `rushes edits shorts <take>` lists the sentences with their numbers and `rushes edits shorts <take> 3-10 14-20` chooses (`auto`: Rushes picks again). Each choice is one change that can be undone.
+
 With `shorts.fit = "reframe"` (the default), each Short is built from the master's own picture, not from the raw source:
 
 - **Picture.** The frames come through the render's window path. Those are the mezzanine pieces when skin or bokeh ran (so the retouch and background blur are kept), or else the source pieces, with redaction and the picture plan (denoise, LUT, eq).
@@ -20,7 +30,7 @@ With `shorts.fit = "reframe"` (the default), each Short is built from the master
 - **No room.** An overlay that has no room left while others show (the safe box, the caption band and the face all taken) is left out of that Short and listed in `overlays_skipped` with the reason. Overlays shown at the same time never overlap.
 - **Tall sources.** A source taller than 9:16 (a phone frame) is cropped full width, and the crop's height is placed on the face (static for the Short).
 - **Beside the master, not after it.** Shorts never read `out/master.mp4`: they are rebuilt from the layers the master is made of, so the stage starts as soon as those exist and runs alongside the render and qa ([pipeline-order](../explanation/pipeline-order.md)). A master that fails a qa gate does not stop the Shorts, which have their own gates; publishing still needs a passed master.
-- **The mezzanine.** Neither qa nor this stage removes `work/mezz`. The runner removes it at the end of a run only when the whole run succeeded and its own qa stage passed the master (a passed `out/qa.json` left by an earlier run does not count), a reframed Short of this run is done (or none is wanted: `shorts.enabled`, `shorts.count > 0`, `fit = "reframe"`, not skipped) and `render.keep_mezzanine` is off. A failed or ungated master keeps it for the re-render, and so does a run that stopped before qa or before its Short. A piece that is gone anyway is linked back from the range cache. If it was pruned there too, the Short is built from the source pieces (no skin or bokeh look): a WARNING in the log, a `notice` event (kind `warning`, with the fix), `mezzanine_fallback` in `shorts.json`, and a warning in the review pack.
+- **The mezzanine.** Neither qa nor this stage removes `work/mezz`. The runner removes it at the end of a run only when the whole run succeeded and its own qa stage passed the master (a passed `out/qa.json` left by an earlier run does not count), a reframed Short of this run is done (or none is wanted: chosen ones, or `shorts.enabled` with `shorts.count > 0`; `fit = "reframe"`, not skipped) and `render.keep_mezzanine` is off. A failed or ungated master keeps it for the re-render, and so does a run that stopped before qa or before its Short. A piece that is gone anyway is linked back from the range cache. If it was pruned there too, the Short is built from the source pieces (no skin or bokeh look): a WARNING in the log, a `notice` event (kind `warning`, with the fix), `mezzanine_fallback` in `shorts.json`, and a warning in the review pack.
 
 `blur` (the source letterboxed on a blurred fill), `crop` (a centre crop) and `pad` (bars) are a single pass from the source. When a Short crosses an after-hook sting, source redactions after it are shifted onto the collapsed A-roll stream before the sting picture is inserted, so their frame ranges still match the final timeline.
 
@@ -54,7 +64,7 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `shorts.count` | `1` | How many clips to cut. 0 writes an empty list. |
+| `shorts.count` | `1` | How many clips to cut when none are chosen in `edits.json`. 0 writes an empty list. |
 | `shorts.min_s` | `20.0` | Shortest clip in seconds. |
 | `shorts.max_s` | `60.0` | Longest clip in seconds. |
 | `shorts.width` | `1080` | Clip width. |
@@ -73,8 +83,8 @@ Alternatives:
 ## Inputs and outputs
 
 - Input: `work/edl.json`, `work/ingest.json`, `work/words_out.json`, `work/captions.json`, `work/mix.wav`, `work/picture.json`, `work/sentences.json`, `work/analysis.json`, `work/redact.json`, the mezzanine manifest (when skin or bokeh ran), the overlay manifests and their clips, and the take's `edits.json` (never the master or its qa verdict).
-- `out/short_1.mp4`, `out/short_2.mp4`, ...: the clips, each a little longer than its window (0.2 s before, 0.35 s after).
-- `out/shorts.json`: `{schema, items: [...]}`, one item per Short. Each item has: window ids, times, score and text; the file and the encoder used; a title taken from the first sentence; `audio` (target, gain, measured LUFS and true peak); `id`, `key` and `rev` (review); and for `reframe`, `crop` (the size, holds with their `crop:` ids and reasons, moves), `overlays` (where each was laid out, with `short_text_px` for cards), `overlays_skipped` (and why), `layout_gates` (text size, overlap, face, captions, safe box), `captions` (the band) and `safe` (the safe box).
+- `out/short_1.mp4`, `out/short_2.mp4`, ...: the clips, each a little longer than its window (up to 0.2 s before, 0.35 s after).
+- `out/shorts.json`: `{schema, items: [...]}`, one item per Short; with a choice also `chosen` (the choice they were made for) and `not_made` (`from`, `to`, `message`, `fix`). Each item has: window ids, times, score and text; the file and the encoder used; a title taken from the first sentence; `audio` (target, gain, measured LUFS and true peak); `id`, `key` and `rev` (review); and for `reframe`, `crop` (the size, holds with their `crop:` ids and reasons, moves), `overlays` (where each was laid out, with `short_text_px` for cards), `overlays_skipped` (and why), `layout_gates` (text size, overlap, face, captions, safe box), `captions` (the band) and `safe` (the safe box).
 - `work/short<N>.ass`, `work/short<N>.wav`, `work/short<N>.crop`: the captions, audio and crop path (a `sendcmd` script) of each clip.
 
 If no window of whole sentences fits the length range, the list is empty and the log says so.

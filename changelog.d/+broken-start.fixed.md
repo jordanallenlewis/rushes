@@ -1,0 +1,1 @@
+A sentence that was begun, broken off and begun again ("a fi- It's the fifth") plays only once: the broken-off start is cut from the sound and the captions, also when the storyboard never showed it. More real words with a hyphen stay ("t- test", "an A- at school", "well- uh, known"), and so does a start you chose to keep.

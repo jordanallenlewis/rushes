@@ -107,10 +107,13 @@ def test_credited_footage_without_its_credit_fails_the_gate(ctx_factory):
     assert r.info["credit"]["uncovered"] == [{"t0": 2.0, "t1": 6.0, "sources": ["nasa"]}]
 
 
-def test_a_credit_too_long_for_the_frame_is_skipped_with_the_reason(ctx_factory):
+def test_a_credit_too_long_for_the_frame_is_skipped_with_the_reason(ctx_factory, monkeypatch):
     ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"text": TEXT * 3}})
     _broll(ctx, [_span("nasa", 2.0, 6.0)], {"nasa"})
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append((message.split(":")[1], kw.get("video_t"))))
     rec = _run(ctx)["credit"]
+    assert told == [(" credit not shown", 2.0)]  # and where, for the studio's Watch
     assert not rec["shown"] and "title-safe width" in rec["skipped"][0]["reason"]
     assert _gate(ctx).gates["credit_shown"] is False
 

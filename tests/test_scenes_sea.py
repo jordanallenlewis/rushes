@@ -1,5 +1,6 @@
 """Ways over water."""
 
+import numpy as np
 import pytest
 
 from rushes.scenes import sea
@@ -39,3 +40,10 @@ def test_no_way_to_an_inland_place():
 def test_land_between_two_places():
     assert sea.dry((2.35, 48.85), (13.4, 52.5))  # Paris, Berlin
     assert not sea.dry((-0.1, 51.5), (-74.0, 40.7))  # London, New York
+
+
+def test_a_way_over_the_open_sea_is_straight():
+    a, b = (-157.86, 21.31), (-118.24, 34.05)  # Honolulu, Los Angeles
+    at = np.array(sea.way(a, b))
+    long = np.hypot(*np.diff(at, axis=0).T).sum()
+    assert long < 1.02 * np.hypot(*(at[-1] - at[0]))

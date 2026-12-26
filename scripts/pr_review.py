@@ -42,6 +42,8 @@ MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".wav", ".mp3", ".m4a", ".
              ".jpeg", ".png", ".gif", ".webp", ".psd", ".zip", ".tar", ".gz", ".7z", ".bin", ".onnx", ".pt", ".pth",
              ".safetensors", ".ckpt", ".exe", ".dll", ".so", ".dylib", ".whl"}
 # Labels only a maintainer can add (contributors cannot label pull requests in this repository).
+FONT_LICENCE = re.compile(r"src/rushes/data/fonts/OFL-[a-z0-9-]+\.txt")
+FONT_COPYRIGHT = re.compile(r"Copyright (?:\(c\) )?(?:19|20)\d\d\b", re.IGNORECASE)
 SKIP_CHANGELOG, BINARY_OK, RELEASE_LABEL, LICENCE_OK = "no-changelog", "binary-ok", "release", "licence-ok"
 # A LicenseRef- expression names a custom text, and a vendor's own terms are not permissive just because they have a name.
 CUSTOM_LICENCE = re.compile(r"LicenseRef-|proprietary", re.I)
@@ -296,6 +298,8 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
                 text = re.sub(r"^(github: \[)[A-Za-z0-9-]+(\])$", r"\1owner\2", text)
             if n.rsplit("/", 1)[-1] in LOCK_FILES:
                 text = LOCK_VERSION.sub(r"\1<version>", text)
+            if FONT_LICENCE.fullmatch(n) and FONT_COPYRIGHT.match(text):  # the licence requires its author's notice word for word
+                text = EMAIL.sub("<author>", text)
             kinds = []
             if HOME_PATH.search(text):
                 kinds.append("a personal path")

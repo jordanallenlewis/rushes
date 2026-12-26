@@ -192,6 +192,26 @@ def test_gate_refuses_render_with_fix(tmp_path, monkeypatch):
     assert "rushes signoff look" in r["fix"] and "--no-signoff" in r["fix"]
 
 
+def _events(out) -> list[dict]:
+    return [json.loads(line) for line in (out / "work" / "events.ndjson").read_text().splitlines()]
+
+
+def test_a_build_that_waits_for_a_sign_off_is_no_error(tmp_path, monkeypatch):
+    """#1076: the events name the group the build waits for, and nothing in them reads as a failure."""
+    from rushes.events import check_sequence
+
+    ok, _, _ = _gated_run(tmp_path, monkeypatch, "review.signoff=true", sign=("cut",))
+    evs = _events(tmp_path / "run")
+    assert not ok and check_sequence(evs) == []
+    assert not [e for e in evs if e["type"] == "error"]
+    held, end = evs[-2:]
+    assert held["type"] == "held" and held["stage"] == "render"
+    assert end["type"] == "run_end" and end["ok"] is False and end["failed"] is None and "kind" not in end
+    for e in (held, end):
+        assert (e["waits_for"], e["group"]) == ("signoff", "look")
+        assert "look (not signed)" in e["message"] and "rushes signoff look" in e["fix"]
+
+
 def test_gate_passes_when_all_signed(tmp_path, monkeypatch):
     ok, calls, st = _gated_run(tmp_path, monkeypatch, "review.signoff=true", sign=signoff.ORDER)
     assert ok and calls == ["render"] and st["stages"]["render"]["status"] == "done"
@@ -299,6 +319,7 @@ def test_run_cli_refuses_then_renders_once_signed(tmp_path, monkeypatch, capsys)
     assert env["ok"] is False and env["error"]["kind"] == "gate_failed" and env["error"]["stage"] == "render"
     assert f"rushes signoff cut {take} --profile talking-head --out {out}" in env["error"]["fix"]
     assert env["data"]["stages"]["render"] == "held"
+    assert (env["data"]["waits_for"], env["data"]["group"]) == ("signoff", "cut")
     assert main(["status", str(take), "--out", str(out)]) == 0
     assert any(line.split()[:2] == ["render", "held"] for line in capsys.readouterr().out.splitlines())
     assert main([*run, "--no-signoff"]) == 0
@@ -325,7 +346,7 @@ def test_contract_lists_signoff():
 def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     """Sample take, every stage done: sign all three, change a cut-only profile key and re-run through the picture
     layer. cut goes stale by its own key; look goes stale only because audio reads the changed EDL (audio does not read
-    cut.post_roll); package stays signed because captions have not re-run yet."""
+    cut.max_pause); package stays signed because captions have not re-run yet."""
     from rushes.cli import main
 
     from .conftest import SAMPLE_ARGS
@@ -335,9 +356,9 @@ def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     for g in signoff.ORDER:
         assert main(["signoff", g, *loc]) == 0
         capsys.readouterr()
-    assert "cut.post_roll" not in load_stages()["audio"].reads and "cut" not in load_stages()["audio"].reads
+    assert "cut.max_pause" not in load_stages()["audio"].reads and "cut" not in load_stages()["audio"].reads
     was = (sample_run.out / "work" / "edl.json").read_bytes()
-    assert main(["run", *loc, "--set", "cut.post_roll=0.2", "--to", "camoverlay"]) == 0
+    assert main(["run", *loc, "--set", "cut.max_pause=0.5", "--to", "camoverlay"]) == 0
     # an identical cut would leave the look signed: nothing after it is made again
     assert (sample_run.out / "work" / "edl.json").read_bytes() != was
     capsys.readouterr()
@@ -349,7 +370,209 @@ def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     assert rows["package"]["state"] == "signed"
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_change_runs_before_the_sign_off_that_covers_it(sample_run, capsys):
+    """#1076: captions changed in edits.json and not made again yet: package waits for them, cut and look do not."""
+    from rushes.cli import main
+
+    from .conftest import SAMPLE_ARGS
+
+    loc = [str(sample_run.take), *SAMPLE_ARGS, "--out", str(sample_run.out), "--json"]
+
+    def rows() -> dict:
+        assert main(["signoff", "status", *loc]) == 0
+        return {r["group"]: r for r in _env(capsys)["data"]["groups"]}
+
+    capsys.readouterr()
+    assert not any(r["waiting"] for r in rows().values())
+    first = json.loads((sample_run.out / "work" / "words.json").read_text())["words"][0]
+    (sample_run.take / "edits.json").write_text(
+        json.dumps({"schema": "rushes.edits/2", "captions": [{"t": first["t0"], "text": "Something else"}]})
+    )
+    got = rows()
+    assert [got[g]["waiting"] for g in signoff.ORDER] == [[], [], ["captions"]]
+    for g in ("cut", "look"):
+        assert main(["signoff", g, *loc]) == 0
+        capsys.readouterr()
+    assert main(["signoff", "package", *loc]) == 2
+    err = _env(capsys)["error"]
+    assert "captions will be made again" in err["message"] and "--to captions" in err["fix"]
+    assert main(["run", *loc, "--to", "captions"]) == 0
+    capsys.readouterr()
+    got = rows()
+    assert got["package"]["waiting"] == [] and got["package"]["can_sign"] and got["look"]["state"] == "signed"
+    assert main(["signoff", "package", *loc]) == 0
+    capsys.readouterr()
+
+
+class Desk:
+    """A finished sample run as a person has it who edits, builds and signs off."""
+
+    def __init__(self, run, capsys):
+        from .conftest import SAMPLE_ARGS
+
+        self.run, self.capsys, self.edits = run, capsys, run.take / "edits.json"
+        self.loc = [str(run.take), *SAMPLE_ARGS, "--out", str(run.out), "--json"]
+
+    def ask(self, *args: str) -> dict:
+        from rushes.cli import main
+
+        self.capsys.readouterr()
+        assert main([*args]) == 0, args
+        return _env(self.capsys)["data"]
+
+    def write(self, **doc) -> None:
+        self.edits.write_text(json.dumps({"schema": "rushes.edits/2", **doc}))
+
+    def waits(self, *style: str) -> list[str]:
+        return [n for r in self.ask("signoff", "status", *self.loc, *style)["groups"] for n in r["waiting"]]
+
+    def build(self, *style: str) -> set[str]:
+        """The steps one build made. After it a person can always go on: nothing waits and all three can be signed."""
+        self.ask("run", *self.loc, *style, "--to", "captions")
+        made = {e["stage"] for e in _events(self.run.out) if e["type"] == "done" and e["cache"] == "miss"}
+        assert self.waits(*style) == [], "a build makes every change that waits"
+        for g in signoff.ORDER:
+            assert self.ask("signoff", g, *self.loc, *style)["signed"] == g
+        return made
+
+
+@pytest.fixture
+def desk(sample_run, capsys) -> Desk:
+    return Desk(sample_run, capsys)
+
+
+def _default(key: str):
+    return _profile().get(key)
+
+
+# Every way a change can be asked for and turn out to change nothing. ``build`` holds the rule: a sign-off is never
+# blocked for good. Where the steps would be asked the same, nothing waits in the first place.
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_default_asked_for_again_never_blocks_a_sign_off(desk):
+    where, music = _default("captions.position"), _default("sound.music")
+    for own in ({"captions.position": where}, {"sound.music": music}):
+        desk.write(profile=own)
+        assert desk.waits() == [] and desk.build() == set(), own
+    desk.write(profile={"captions.position": 0.5})  # a real change, then a default beside it
+    assert "captions" in desk.waits() and "captions" in desk.build()
+    desk.write(profile={"captions.position": 0.5, "sound.music": music})
+    assert desk.waits() == [] and desk.build() == set()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_change_taken_back_never_blocks_a_sign_off(desk):
+    where = _default("captions.position")
+    desk.write(profile={"captions.position": 0.5})  # taken back before any build saw it
+    assert "captions" in desk.waits()
+    desk.edits.unlink()
+    assert desk.waits() == []
+    desk.write(profile={"captions.position": 0.5})
+    desk.build()
+    desk.write(profile={"captions.position": where})  # the old value, spelled out
+    assert "captions" in desk.waits()
+    desk.build()
+    desk.write(captions=[])  # the entry is gone
+    assert desk.waits() == [] and desk.build() == set()
+    desk.edits.unlink()  # the file is gone
+    assert desk.waits() == [] and desk.build() == set()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_style_change_never_blocks_a_sign_off(desk):
+    """The style gets the value the video had of its own; and a sign-off asked for with other settings than the build
+    had, so that nobody can say whether the change matters: then the build that makes nothing ends the waiting."""
+    style, music = ("--set", "captions.position=0.5"), _default("sound.music")
+    desk.write(profile={"captions.position": 0.5})
+    desk.build()
+    desk.edits.unlink()
+    assert desk.waits(*style) == [] and desk.build(*style) == set()
+    desk.write(profile={"captions.size": _default("captions.size"), "sound.music": music})
+    assert "captions" in desk.waits()
+    assert desk.build(*style) == set() and desk.waits() == []
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_run_of_an_older_rushes_learns_its_edits_from_the_next_build(desk):
+    state = desk.run.out / "state.json"
+    doc = json.loads(state.read_text())
+    for r in doc["stages"].values():
+        r.pop("edits", None)
+    state.write_text(json.dumps(doc))
+    desk.write(profile={"sound.music": _default("sound.music")})
+    assert desk.waits() == [] and desk.build() == set()
+    desk.write(profile={"captions.position": 0.5})
+    assert "captions" in desk.waits()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_change_no_file_shows_yet_comes_before_the_sign_off(desk):
+    """An edit made while another project of the take builds stands in the history only, and edits.json follows by
+    itself; and a frame size that the size of the recording caps is a change of this video as well."""
+    from rushes import edit_history
+    from rushes.cache import EditsLock
+    from rushes.cli import main
+    from rushes.pipeline import Ctx
+
+    with EditsLock(desk.run.take, shared=True):
+        assert not edit_history.choose_shorts(desk.run.take, [{"from": 0, "to": 0}], "person")
+        size = _put({"profile": {"captions.size": _default("captions.size")}, "shorts": [{"from": 0, "to": 0}]})
+        edit_history.edit_log.write(desk.run.take, [edit_history.row("person", say="same size", **size)])
+        assert desk.waits() == [], "no sign-off covers the Shorts, and the size is the one it has"
+        row = edit_history.row("person", say="cut", **_put({"cut": [3], "shorts": [{"from": 0, "to": 0}]}))
+        assert not edit_history.edit_log.write(desk.run.take, [row])[2]
+        assert desk.waits()[:2] == ["cut", "scan"] and main(["signoff", "cut", *desk.loc]) == 2
+        off = edit_history.row("person", say="louder", **_put({"profile": {"captions.position": 0.5}}))
+        edit_history.edit_log.write(desk.run.take, [off])
+        assert "captions" in desk.waits()
+        before = Ctx(take=desk.run.take, outdir=desk.run.out, profile=_profile())
+    assert "captions" in signoff.waiting(before), "the other project finished after this one read the file"
+    assert "cut" in desk.waits() and "cut" in desk.build()
+    # the size: 640x360 is the recording's
+    desk.write(profile={"render.width": 720, "render.height": 720})
+    assert "picture" in desk.waits() and "picture" in desk.build()
+    desk.edits.unlink()
+    assert "picture" in desk.waits()
+    assert Ctx(take=desk.run.take, outdir=desk.run.out, profile=_profile()).own == {}
+
+
+def _put(doc: dict) -> dict:
+    from rushes import edit_log
+
+    return edit_log.difference({}, edit_log._entries({"schema": "rushes.edits/2", **doc}))
+
+
+def _profile():
+    from rushes.profiles import load
+
+    from .conftest import SAMPLE_SET
+
+    return load("talking-head", None, "cpu", SAMPLE_SET)
+
+
 # ------------------------------------------------------------------------------------------------- the file
+def test_a_message_about_a_short_belongs_to_the_choice_the_run_made(tmp_path, monkeypatch, capsys):
+    """A run that ends before the Shorts are made says nothing about the ones an earlier run could not make."""
+    from rushes import pipeline
+    from rushes.artifacts import write_artifact
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    lost = {"from": 5, "to": 5, "message": "The Short cannot be made.", "fix": "choose another"}
+    monkeypatch.setattr(
+        pipeline.REGISTRY["shorts"],
+        "fn",
+        lambda ctx: write_artifact(
+            ctx.o("shorts.json"), "shorts", {"items": [], "chosen": [{"from": 5, "to": 5}], "not_made": [lost]}
+        ),
+    )
+    run = ["run", str(take), "--out", str(out), "--force", "--json", "--only"]
+    assert main([*run, "shorts"]) == 0
+    assert any("cannot be made" in w for w in _env(capsys)["warnings"])
+    assert main([*run, "render"]) == 0
+    assert not any("cannot be made" in w for w in _env(capsys)["warnings"])
+
+
 def test_schema_closes_history_and_caps_it():
     schema = json.loads((SCHEMA_DIR / "signoff.json").read_text())
     ok = {"schema": "rushes.signoff/1", "signoffs": {}, "history": [{"at": "t", "group": "cut", "action": "sign"}]}

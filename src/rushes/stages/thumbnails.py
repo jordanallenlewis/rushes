@@ -39,7 +39,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, media, privacy, redact
+from .. import decisions, gatehelp, made_facts, media, privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..cache import code_fingerprint, read_text_shared
 from ..contract import RushesError
@@ -720,7 +720,7 @@ def _offered_assets(
             notes.append(f"{asset_id}: skipped unusable plate: {reason}")
             path.unlink(missing_ok=True)
             continue
-        plates[asset_id] = {"path": path, "kind": "broll"}
+        plates[asset_id] = {"path": path, "kind": "broll", "generated": row.get("generated")}
         offered_plates.append(
             {
                 "id": asset_id,
@@ -953,7 +953,8 @@ def _band_frames(
             path.unlink(missing_ok=True)
             continue
         hashes.append(value)
-        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert")})
+        made = row.get("generated")
+        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert"), "generated": made})
     picked: list[dict] = []
     left_out: list[dict] = []
 
@@ -1553,6 +1554,7 @@ def _band_thumbnails(
                 "file": str(output),
                 "brief": str(brief_file),
                 "source_t": item["t"],
+                "generated": item.get("generated", False),
                 "subject_role": None,
                 "layout": style,
                 "text": headline,
@@ -1799,6 +1801,7 @@ def _staged_card(
         "file": str(output),
         "brief": str(record_file),
         "source_t": candidate.get("t") if person is not None else None,
+        "generated": True,
         "subject_role": None,
         "layout": composite.layout,
         "text": composite.words,
@@ -2616,6 +2619,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             document["frames"] = _offered_frames(ctx, offered, fault, rush, offset, exposure)
             _number_briefs(document["items"], work)
         measured.keep("clean", clean_key, faults)
+        _noted(ctx, ingest, document["items"])
         recipes = [card.pop(RECIPE, {}) for card in document["items"]]
         for card in document["items"]:
             at = card.get("source_t")
@@ -2629,7 +2633,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             presenter=presenter, rush=rush, exposure=exposure, offset=offset, role=role, words=headline_words, title=title,
             graphics=graphics, broll=broll_frames(broll_doc, ingest), size=(width, height), work=work, count=count, fault=fault,
             unclean=unclean, screens=screens, text=fixed_text, report=report, steps_s=steps_s, threads=threads, settings=settings,
-            limits=limits, no_speaker=no_speaker, private=redacted, pick_s=time.monotonic() - pick_started, few=FEW_PICTURES if faceless else FEW_PORTRAITS,
+            limits=limits, no_speaker=no_speaker, private=redacted, ingest=ingest, pick_s=time.monotonic() - pick_started, few=FEW_PICTURES if faceless else FEW_PORTRAITS,
         )  # fmt: skip
         document, offered = _designs(ctx, lent, better, still_records, only)
         return finish(document, offered)
@@ -3083,7 +3087,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
                 usable_plate, reason = _plate_usable(generated.path, footage=False)
                 if usable_plate:
                     provider_id = "provider"
-                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic}
+                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic, "generated": True}
                     offered_plates.insert(
                         0,
                         {
@@ -3130,10 +3134,12 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             face_box=candidate.get("face_box") if has_matte else None,
         )
         fallback_used = creative.source == "fallback"
+        plate_shown = str(creative_brief.get("plate"))
         try:
             assembled = assemble(creative_brief, inputs)
         except (ValueError, OSError) as error:
             fallback_used = True
+            plate_shown = next(iter(plates))  # as ``plain_brief`` picks
             asset_notes.append(f"creative assembly fell back: {error}")
             headline = headline if fixed_text or not title else title
             assembled = plain_brief(headline, inputs)
@@ -3209,6 +3215,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             "file": str(output),
             "brief": str(brief_file),
             "source_t": candidate["t"],
+            "generated": (plates.get(plate_shown) or {}).get("generated", False),  # its background; the rest: `_noted`
             "subject_role": role if candidate["t"] is not None else None,
             "subject_source": _subject_source(candidate, still_records, role),
             "layout": "subject" if has_matte else "plain",
@@ -3556,6 +3563,7 @@ def _design_card(ctx: Ctx, card: design_set.Card, number: int, work: Path, facts
         "file": str(output),
         "brief": str(brief),
         "source_t": None if main.get("t") is None else round(float(main["t"]) + facts["offset"], 3),
+        "generated": _generated_in(ctx, design["pictures"], facts),
         "subject_role": facts["role"] if main["kind"] == "person" else None,
         "layout": idea["format"],
         "text": " ".join(drawn.words.split()),
@@ -3584,6 +3592,20 @@ def _design_card(ctx: Ctx, card: design_set.Card, number: int, work: Path, facts
         },
         RECIPE: {"design": design, "idea": idea, "shots": facts["material"]},
     }  # fmt: skip
+
+
+def _generated_in(ctx: Ctx, pictures: list[dict], facts: dict) -> bool | None:
+    """Whether a generated picture shows in a design: an insert of the edit by its own note, a second frame by the recording
+    it comes from. The first frame is looked up for every kind of thumbnail (`_noted`)."""
+    inserts = {str(shot.get("path")): shot.get("generated") for shot in facts["material"]["shots"] if shot.get("t") is None}
+    parts: list[bool | None] = []
+    for place, picture in enumerate(pictures):
+        if picture.get("t") is None:
+            parts.append(inserts.get(str(picture.get("path"))))
+        elif place:
+            at = float(picture["t"]) + facts["offset"]
+            parts.append(made_facts.safely(lambda at=at: made_facts.pictures_of(facts["ingest"], ctx.take, at)).generated)
+    return True if True in parts else None if None in parts else False
 
 
 def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str]]:
@@ -3724,7 +3746,18 @@ def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str
         if lent.unclean(str(row["file"]), float(row["t"])) or len(shots) >= SHOTS + 4:
             continue
         path = _grab(str(row["file"]), float(row["t"]), lent.work / f"insert-{len(shots)}.png")
-        add({"t": None, "file": str(row["file"]), "path": path, "kind": "thing", "strength": 0.35, "in_edit": True, "scores": {}})
+        add(
+            {
+                "t": None,
+                "file": str(row["file"]),
+                "path": path,
+                "kind": "thing",
+                "strength": 0.35,
+                "in_edit": True,
+                "scores": {},
+                "generated": row.get("generated"),
+            }
+        )
     for shot in shots:
         shot["strength"] = float(shot.get("strength") or 0.0)
     pairs = []
@@ -3823,7 +3856,7 @@ def _designs(
     for name in ("shots", "people"):
         plain[name] = [shot if lasting(shot) else {k: v for k, v in shot.items() if k != "path"} for shot in plain[name]]
     shots = {str(shot["t"]): shot for shot in [*material.shots, *material.people]}
-    facts: dict[str, Any] = {"offset": offset, "role": lent.role, "shots": shots, "material": plain}
+    facts: dict[str, Any] = {"offset": offset, "role": lent.role, "shots": shots, "material": plain, "ingest": lent.ingest}
     facts["scores"] = {name: shot.get("scores") or {} for name, shot in shots.items()}
 
     if only is not None:
@@ -4002,6 +4035,27 @@ def _why_format(idea: dict, facts: dict) -> str:
         return "you chose the words or the layout"
     said = f"the video says “{idea['quote']}”" if idea.get("quote") else facts["fits"].get(idea["format"], {}).get("why", "")
     return f"{formats.BY_ID[idea['format']].name}: {said}"
+
+
+def _noted(ctx: Ctx, ingest: dict, cards: list[dict]) -> list[dict]:
+    """The cards with ``generated`` for everything their picture shows (True, False, or None when nobody can say) and the
+    hash of the file it was said of (`rushes.generated_media`)."""
+    stills = dict(subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx)))
+    for card in cards:
+        parts = [card["generated"]]
+        source = card.get("subject_source") or {}
+        used = str((card.get("concept_key") or {}).get("plate") or "")
+        at = card.get("source_t")
+        screen = not card.get("staged") and ("screen-" in used or "panel-" in used)
+        if at is not None or screen:
+            frames = lambda at=None if screen else float(at): made_facts.pictures_of(ingest, ctx.take, at)  # noqa: E731
+            parts.append(made_facts.safely(frames).generated)
+        if source.get("kind") == "still":
+            path = stills.get(source["path"]) or source["path"]
+            parts.append(made_facts.safely(lambda path=path: made_facts.look(path)).generated)
+        card["generated"] = True if True in parts else None if None in parts else False
+        card["sha256"] = made_facts.sha256_of(Path(card["file"]))
+    return cards
 
 
 def _check_scene(ctx: Ctx) -> None:

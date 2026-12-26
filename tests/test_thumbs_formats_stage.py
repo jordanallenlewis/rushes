@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from rushes import made_facts
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import thumbnails as stage_module
 from rushes.stages.thumbnails import thumbnails
@@ -299,3 +300,20 @@ def test_a_very_short_recording_and_one_without_words_still_work(ctx_factory, tm
     write_artifact(ctx.w("words.json"), "words", [])
     thumbnails(ctx)
     assert len(_made(ctx)["items"]) >= 1
+
+
+def test_a_designed_thumbnail_says_whether_a_generated_picture_shows(ctx_factory, tmp_path, monkeypatch):
+    """By every picture in it, not only the first; and the file it was said of."""
+    ctx = _recording(ctx_factory, tmp_path, monkeypatch, "film")
+    thumbnails(ctx)
+    for item in _made(ctx)["items"]:
+        assert item["generated"] is False and item["sha256"] == made_facts.sha256_of(Path(item["file"]))
+    pictures = [{"t": 1.0, "path": "a.png"}, {"t": None, "path": "insert.png"}]
+    facts = {"offset": 0.0, "ingest": read_artifact(ctx.w("ingest.json"), "ingest"), "material": {"shots": []}}
+    for made in (True, None, False):
+        facts["material"]["shots"] = [{"t": None, "path": "insert.png", "generated": made}]
+        assert stage_module._generated_in(ctx, pictures, facts) is made
+    monkeypatch.setattr(made_facts, "look", lambda *_a, **_k: made_facts.Facts(found={"x": "clip"}))
+    assert stage_module._generated_in(ctx, [{"t": 1.0}, {"t": 2.0}], facts) is True, (
+        "the second half of a before and after counts"
+    )

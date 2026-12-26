@@ -105,15 +105,20 @@ def _edits_unknown_fields(doc: dict, where: str) -> None:
 
 
 def _edits_ranges(doc: dict, where: str) -> None:
-    """What a JSON Schema cannot say: ranges that run backwards (types are already checked)."""
+    """What a JSON Schema cannot say: ranges that run backwards (types are already checked). The sentences of ``shorts``
+    count in the order of the finished video, which only the edit knows (``rushes.shorts_choice``)."""
     for i, r in enumerate(doc.get("redact") or []):
         if r["t1"] <= r["t0"]:
             raise RushesError("usage", f"{where}: redact/{i}: t1 must be after t0", fix=f"fix {where} so t0 < t1", file=where)
-    for i, r in enumerate(doc.get("shorts") or []):
-        if r["to"] < r["from"]:
-            raise RushesError(
-                "usage", f"{where}: shorts/{i}: 'to' is before 'from'", fix=f"fix {where} so from <= to", file=where
-            )
+
+
+def chosen_shorts(take: Path) -> list[dict]:
+    """The Shorts chosen in the take's edits.json; [] without one. A file that cannot be read is reported by who needs it."""
+    try:
+        doc = json.loads(read_text_shared(Path(take) / "edits.json"))
+        return list(doc.get("shorts") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 
 def write_artifact(path: Path, name: str, data: Any) -> None:
@@ -124,7 +129,7 @@ def write_artifact(path: Path, name: str, data: Any) -> None:
         key = WRAP[name]
         doc = (
             {"schema": sid, **data}
-            if name in ("thumbnails", "flags") and isinstance(data, dict) and key in data  # flags: and the script's takes
+            if name in ("thumbnails", "flags", "shorts") and isinstance(data, dict) and key in data  # with more beside the list
             else {"schema": sid, key: data}
         )
     else:

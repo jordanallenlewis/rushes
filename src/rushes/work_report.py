@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .artifacts import read_artifact
+from .artifacts import chosen_shorts, read_artifact
 from .contract import RushesError
 
 if TYPE_CHECKING:
@@ -20,6 +20,8 @@ def work_report(ctx: Ctx, names: list[str]) -> dict:
     for name in names:
         if name in skip:
             off[name] = "Skipped for this edit"
+        elif name == "shorts" and chosen_shorts(ctx.take):
+            continue  # somebody chose them, whatever the style makes by itself
         elif (
             ctx.p(f"{name}.enabled", True) is False
             or ctx.p(switches.get(name, f"{name}.mode")) in (False, "off", "none")
