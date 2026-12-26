@@ -94,14 +94,41 @@ Agents and scripts do the same from the command line (or the matching API endpoi
 
 ```bash
 rushes project list my-take                               # names, sources and sizes
+```
+
+```bash
 rushes project rename my-take -p talking-head --name "Team demo"
+```
+
+```bash
 rushes project delete my-take -p talking-head --dry-run   # what would go and the space it frees
+```
+
+```bash
 rushes project delete my-take --all                       # to the trash; --permanent skips it (no undo)
+```
+
+```bash
 rushes project hide my-take                              # remove its card from the list; the footage and runs stay
+```
+
+```bash
 rushes project unhide my-take                            # bring the card back (`rushes project hidden .` lists them)
+```
+
+```bash
 rushes project delete my-take --all --hide               # delete the runs and remove the card
+```
+
+```bash
 rushes project trash .                                    # the trash of every take here
+```
+
+```bash
 rushes project restore my-take --id talking-head~20261216T101500
+```
+
+```bash
 rushes project trash . --empty                            # remove entries older than 7 days (--days 0: all)
 ```
 

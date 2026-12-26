@@ -523,3 +523,46 @@ def test_the_cuts_guide_says_what_comes_back_without_retakes():
         and 'only "um"' not in told
         and 'An "um" still goes while `cut.fillers` is `remove`' in told
     )
+
+
+@pytest.mark.parametrize("prefix", ["", "uv run ", "python -m ", "$ ", "env X=1 "])
+@pytest.mark.parametrize("join", ["\n", " && ", "; ", "\n# or\n"])
+def test_one_copy_cannot_upload_twice_or_upload_after_a_preview(prefix, join):
+    for first in ("--dry-run", "--privacy unlisted"):
+        line = f"{prefix}rushes publish take {first}{join}rushes publish take --privacy public --confirm-public"
+        assert "2 block" in found(f"```bash\n{line}\n```")
+
+
+def test_copy_keeps_uploads_and_deletions_separate():
+    for first, second in [
+        ("publish take", "publish take --short 1 --dry-run"),
+        ("project delete take --all --dry-run", "project delete take --all"),
+        ("project delete take --all", "project trash . --empty"),
+        ("worker copies --clear", "worker copies --clear --json"),
+    ]:
+        assert "2 block" in found(f"```\nrushes {first}\nrushes {second}\n```")
+    for lang in ("fish", "cmd", "powershell"):
+        assert "2 block" in found(f"~~~{lang}\nrushes publish take --dry-run\nrushes publish take\n~~~")
+    assert not found("```sh\nrushes publish take --dry-run\n# rushes publish take\n```\n\n```\nrushes publish take\n```")
+
+
+@pytest.mark.parametrize("section", ["how-to", "stages"])
+def test_shorts_pages_warn_about_losing_earlier_clips(section):
+    page = " ".join((ROOT / f"docs/{section}/shorts.md").read_text("utf-8").split())
+    assert re.search(r"deletes? [^.]*higher numbers", page)
+    assert "out/shorts.json" in page
+
+
+def test_links_to_lines_must_fit_the_file(tmp_path):
+    (tmp_path / "code.py").write_text("a\nb\nc")
+    for path in ("code.py", "https://github.com/example/rushes/blob/main/code.py"):
+        for anchor in ("L1", "L3", "L2-L3", "L1-3", "L3-3", "L1%2D2"):
+            assert not list(dc.check_links(dc.parse("page.md", f"[code]({path}#{anchor})"), tmp_path))
+        for anchor in ("L4", "L1-4", "L1-L4", "L0", "L0-L1", "L4-2", "L3-L2", "L1%2D4", "L2-0", "L99-100"):
+            [bad] = dc.check_links(dc.parse("page.md", f"[code]({path}#{anchor})"), tmp_path)
+            assert bad.kind == "link" and anchor in bad.text
+
+
+def test_the_index_says_which_links_ci_checks():
+    page = " ".join((ROOT / "docs/README.md").read_text("utf-8").split())
+    assert "outside" in page and "--urls" in page

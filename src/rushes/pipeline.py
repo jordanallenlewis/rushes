@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
@@ -575,6 +575,10 @@ class Ctx:
         c.stage = name
         return c
 
+    @property
+    def shorts_enabled(self) -> bool:
+        return self.p("shorts.enabled", True) is not False and self.p("shorts.count", 1) > 0
+
     def edits(self) -> dict:
         """Human/agent overrides in the take folder (edits.json, ``rushes.edits/2``: cut, keep, chapters, redact, overlays,
         thumbnail, shorts). v1 files are migrated; unknown fields and bad values are usage errors."""
@@ -633,9 +637,8 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
-    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
-    are Shorts that somebody chose."""
-    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
+    """Shorts can also be switched off by setting their count to zero."""
+    return ctx.shorts_enabled if st.name == "shorts" else ctx.p(f"{st.name}.enabled", True) is not False
 
 
 def _will_run(ctx: Ctx, st: Stage) -> bool:
@@ -1181,7 +1184,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     off (``<stage>.enabled = false``) still runs and is cached as before, but reports ``skip`` with the profile key as
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
-        cache, note = "skip", f"profile: {st.name}.enabled = false"
+        key = "shorts.count = 0" if st.name == "shorts" and ctx.p("shorts.count") == 0 else f"{st.name}.enabled = false"
+        cache, note = "skip", f"profile: {key}"
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 

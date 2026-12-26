@@ -110,15 +110,65 @@ def test_a_short_that_is_not_there_is_refused(number, why, tmp_path, monkeypatch
     from rushes.cli import main
     from rushes.publish import gate
 
-    shorts = [{"file": f"short_{n}.mp4", "title": f"Part {n}", "text": "Words"} for n in (1, 2)]
+    shorts = [
+        {"file": f"short_{n}.mp4", "title": f"Part {n}", "text": f"Part {n}.", "t0": n, "t1": n + 1, "text_source": "words_out"}
+        for n in (1, 2)
+    ]
     out = tmp_path / "run" / "out"
     out.mkdir(parents=True)
     (out / "meta.json").write_text(json.dumps(META))
     monkeypatch.setattr(gate, "check_publishable", lambda _: None)
-    monkeypatch.setattr(artifacts, "read_artifact", lambda *_: shorts)
+    artifacts.write_artifact(out / "shorts.json", "shorts", shorts)
     code = main(["publish", str(tmp_path), "--out", str(tmp_path / "run"), "--short", number, "--dry-run", "--json"])
     said = json.loads(capsys.readouterr().out)
     if why:
         assert code == 2 and why in said["error"]["message"] and "1 to 2" in said["error"]["fix"]
     else:
         assert code == 0 and said["data"]["body"]["snippet"]["title"] == "Part 2"
+
+
+@pytest.mark.parametrize("number", [-1, 0, 1, 2, 99])
+@pytest.mark.parametrize("contents", [None, "{", "{}", "[]"])
+def test_a_missing_or_broken_shorts_list_stops_before_upload(number, contents, tmp_path, monkeypatch, capsys):
+    import json
+
+    from rushes.cli import main
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "meta.json").write_text(json.dumps(META))
+    if contents is not None:
+        (out / "shorts.json").write_text(contents)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
+    args = ["publish", str(tmp_path), "--out", str(tmp_path), "--short", str(number), "--json"]
+    for flags in (["--dry-run"], []):
+        code = main([*args, *flags])
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert code == 2 and error["kind"] == "usage" and "short" in error["message"].lower()
+
+
+@pytest.mark.parametrize(
+    "title, text",
+    [("", ""), ("", "Words"), ("Old", ""), ("Old words", "Old words."), ("Old", "Words."), ("Unverified", "Unverified.")],
+)
+def test_no_master_title_or_old_words_when_a_short_cannot_be_verified(title, text, tmp_path, monkeypatch, capsys):
+    import json
+
+    from rushes.artifacts import write_artifact
+    from rushes.cli import main
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "meta.json").write_text(json.dumps(META))
+    row = {"file": "short_1.mp4", "t0": 1, "t1": 2, "title": title, "text": text}
+    write_artifact(out / "shorts.json", "shorts", [row])
+    if title != "Unverified":
+        write_artifact(tmp_path / "work/words_out.json", "words_out", [[1, 2, "Words."]])
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
+    args = ["publish", str(tmp_path), "--out", str(tmp_path), "--short", "1", "--json", "--set", "publish.synthetic_media=false"]
+    for flags in (["--dry-run"], []):
+        code = main([*args, *flags])
+        result = json.loads(capsys.readouterr().out)
+        assert code == 2 and "Short" in result["error"]["message"]

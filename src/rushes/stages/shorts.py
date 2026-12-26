@@ -1,7 +1,7 @@
 """shorts: find self-contained vertical clips in the passed master and render them for 9:16 platforms (DESIGN 10.17).
 
-What a person chose (``edits.json`` ``shorts``, `rushes.shorts_choice`) is made as it is, in that order, whatever the
-score, ``shorts.count`` and the length settings say; a choice that cannot be made is left out with a message
+When Shorts are on, saved choices (``edits.json`` ``shorts``, `rushes.shorts_choice`) set the order and number of clips,
+regardless of score and length settings; a choice that cannot be made is left out with a message
 (``not_made`` in shorts.json, a warning event). Without a choice the window finder picks.
 
 Window finder (deterministic): runs of whole kept sentences between min_s and max_s of output time that start on a
@@ -30,6 +30,8 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 (``crop:<h>``), so the review pack lists them and feedback can name one.
 
 Invariants:
+- The picker and the upload see only the edited words. Test: tests/test_shorts_choice.py::test_only_kept_words_reach_the_picker_and_the_upload
+- Turning Shorts off keeps the choices but makes no clips. Test: tests/test_shorts_choice.py::test_off_makes_no_shorts_and_keeps_the_choices
 - On a screen + camera take a reframed Short crops the speaker's camera, not the screen. Test: tests/test_shorts.py::test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen
 - Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
@@ -330,28 +332,23 @@ def _inputs(ctx: Ctx) -> list[Path]:
 def shorts(ctx: Ctx) -> None:
     """Find stand-alone 9:16 clips (whole sentences, strong opener) and render them from the master's picture."""
     S = ctx.profile.section("shorts")
-    n = int(S["count"]) if S.get("enabled", True) is not False else 0
-    choices = ctx.edits().get("shorts") or []
-    if n <= 0 and not choices:
+    if not ctx.shorts_enabled:
         _drop_after(ctx, 0)
         write_artifact(ctx.o("shorts.json"), "shorts", [])
         return
     edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
-    spans = []
-    for s in sents:
-        if s["id"] not in edl["kept_sentences"]:
-            continue
-        a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
-        if a is not None and b is not None:
-            spans.append({"id": s["id"], "t0": round(a, 3), "t1": round(b, 3), "text": s["text"]})
+    try:
+        words = shorts_choice.edited_words(ctx.w("words_out.json"))
+    except (OSError, ValueError, TypeError, RushesError) as e:
+        raise StageFailed("Rushes could not read the edited words, so it left the Shorts alone.") from e
+    choices = ctx.edits().get("shorts") or []
     lost: list[dict] = []
     if choices:
-        where = shorts_choice.places(edl, sents)
+        where = shorts_choice.places(edl, sents, words)
         got = shorts_choice.windows(choices, where, sents)
         wins, lost = [w for w in got if "message" not in w], [w for w in got if "message" in w]
         spans = [p for p in where if not p["opening"] or any(w["t0"] <= p["t0"] and p["t1"] <= w["t1"] for w in wins)]
-        words = read_artifact(ctx.w("words_out.json"), "words_out")
         for w in lost:
             log(f"WARNING: shorts: {w['message']} (fix: {w['fix']})")
             ctx.events.notice("warning", w["message"], fix=w["fix"])
@@ -359,7 +356,22 @@ def shorts(ctx: Ctx) -> None:
             if "note" in w:
                 log(f"shorts: {w['from']}-{w['to']}: {w['note']}")
     else:
-        wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), n, ctx.profile.section("llm"))
+        if not words and edl["kept_sentences"]:
+            raise StageFailed("Rushes could not find the edited words, so it left the Shorts alone.")
+        spans = []
+        for s in sents:
+            if s["id"] not in edl["kept_sentences"]:
+                continue
+            a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
+            if a is not None and b is not None:
+                a, b = round(a, 3), round(b, 3)
+                spans.append({"id": s["id"], "t0": a, "t1": b, "text": shorts_choice.text_in(words, a, b)})
+        wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), int(S["count"]), ctx.profile.section("llm"))
+    for win in wins:
+        win["text"] = shorts_choice.text_in(words, win["t0"], win["t1"])
+        win["title"] = shorts_choice.title_of(win["text"])
+        if not win["title"]:
+            raise StageFailed("Rushes could not find the words for a Short, so it left the Shorts alone.")
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
@@ -377,7 +389,7 @@ def shorts(ctx: Ctx) -> None:
             info = render_reframe(ctx, k, win, S0, S1, spans, aud)
         else:
             info = render_fit(ctx, k, T0, T1, aud)
-        item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
+        item = dict(win, **info, audio=loud, fit=S["fit"], text_source="words_out")
         item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
         ids.add(item["id"])
         item["generated"] = _generated(ctx, edl, item, S0, S1).record(Path(item["file"]))

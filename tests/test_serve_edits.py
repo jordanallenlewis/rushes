@@ -371,3 +371,25 @@ def test_the_last_line_says_what_is_made(client, take, capsys):
     assert last() == "Choose with FROM-TO."
     last("2-0")
     assert last("--set", 'stages.skip=["shorts"]') == "This style leaves Shorts out (stages.skip), so none is made."
+
+
+def test_shorts_preview_follows_the_words_left_in_the_edit(client, take):
+    from rushes.artifacts import write_artifact
+
+    _cut(take)
+    body = {"shorts": [{"from": 2, "to": 0}, {"from": 0, "to": 0}]}
+    assert client.post(SHORTS, json=body).status_code == 200
+    work = take / "_rushes/talking-head/work"
+    write_artifact(work / "words_out.json", "words_out", [[0, 1, "Two!"], [4, 5, "Zero."]])
+    got = client.get(SHORTS).json()["data"]
+    assert [s["text"] for s in got["sentences"]] == ["Two!", "Zero."]
+    assert [s["text"] for s in got["chosen"]] == ["Two! Zero.", "Zero."]
+
+
+@pytest.mark.parametrize("off", ["shorts.enabled=false", "shorts.count=0"])
+def test_short_choice_says_when_the_style_is_off(take, capsys, off):
+    from rushes.cli import main
+
+    _cut(take)
+    assert main(["edits", "shorts", str(take), "2-0", "--set", off]) == 0
+    assert "Shorts are off" in capsys.readouterr().out

@@ -13,17 +13,54 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
+from .artifacts import read_artifact
 from .cache import read_text_shared
+from .contract import RushesError
 
 FRAGMENT_S = 0.15  # less of a sentence than this in a piece is the breath around its neighbour, not the sentence
 SAID = 60  # characters of a sentence a message quotes
 NAMED = 4  # sentences a note names by number
 
 
-def places(edl: dict, sentences: list[dict]) -> list[dict]:
+def edited_words(path: Path) -> list[list]:
+    words = read_artifact(path, "words_out")
+    if not isinstance(words, list) or any(
+        not (isinstance(w, str) and math.isfinite(a) and math.isfinite(b) and a <= b) for a, b, w in words
+    ):
+        raise ValueError("Invalid edited words")
+    return words
+
+
+def text_in(words: list[list], t0: float, t1: float) -> str:
+    """Edited words in playback order, using the midpoint as in room() so padding never adds a neighbour."""
+    return " ".join(w for a, b, w in words if t0 <= (a + b) / 2 < t1).strip()
+
+
+def title_of(text: str) -> str:
+    return text.partition(".")[0][:90].strip()
+
+
+def verified(item: dict, path: Path) -> bool:
+    """Older Shorts used the uncut sentences. Check against the edit whenever its working files are still there."""
+    try:
+        text = item["text"]
+        if not isinstance(text, str) or not item["title"] or item["title"] != title_of(text):
+            return False
+        if not isinstance(item["file"], str) or not item["file"].strip():
+            return False
+        words = edited_words(path)
+        return text == text_in(words, item["t0"], item["t1"])
+    except FileNotFoundError:
+        return item.get("text_source") == "words_out"
+    except (OSError, ValueError, KeyError, TypeError, RushesError):
+        return False
+
+
+def places(edl: dict, sentences: list[dict], words: list[list] | None = None) -> list[dict]:
     """Every kept sentence where it plays in the finished video, in that order: ``{"id", "t0", "t1", "text",
     "opening"}``. The copy of a line in front of the edit is a place of its own (``opening``)."""
     kept = {int(i) for i in edl["kept_sentences"]}
@@ -46,7 +83,9 @@ def places(edl: dict, sentences: list[dict]) -> list[dict]:
             parts = [x for x in parts if x[1] - x[0] >= FRAGMENT_S] or parts
             if parts:
                 t0, t1 = min(a for a, _ in parts), max(b for _, b in parts)
-                out.append({"id": sid, "t0": round(t0, 3), "t1": round(t1, 3), "text": str(s["text"]), "opening": opening})
+                t0, t1 = round(t0, 3), round(t1, 3)
+                text = text_in(words, t0, t1) if words is not None else str(s["text"])
+                out.append({"id": sid, "t0": t0, "t1": t1, "text": text, "opening": opening})
     return sorted(out, key=lambda x: (x["t0"], x["t1"]))
 
 

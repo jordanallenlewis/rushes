@@ -121,7 +121,15 @@ class Run:
         short.write_bytes(b"a short")
         laid = [o for o in self.overlays if self.short_shows is None or o["id"] in self.short_shows]
         facts = S._generated(self.ctx, {"pieces": self.pieces}, {"overlays": laid}, 0, 210)
-        row = {"file": str(short), "t0": 0.0, "t1": 5.0, "title": "Short", "text": "s", "generated": facts.record(short)}
+        row = {
+            "file": str(short),
+            "t0": 0.0,
+            "t1": 5.0,
+            "title": "Short",
+            "text": "Short.",
+            "text_source": "words_out",
+            "generated": facts.record(short),
+        }
         write_artifact(self.ctx.o("shorts.json"), "shorts", [row])
 
     def thumbnails(self) -> None:
@@ -763,8 +771,9 @@ def test_an_older_project_is_asked_about_unless_the_person_had_set_it(tmp_path, 
     del meta["generated"]
     write_artifact(run.ctx.o("meta.json"), "meta", meta)
     write_artifact(run.ctx.o("master.json"), "master", {"file": "master.mp4", "runtime": 5.0})
+    write_artifact(run.ctx.w("words_out.json"), "words_out", [[0, 1, "x"]])
     run.ctx.o("shorts.json").write_text(
-        json.dumps({"schema": "rushes.shorts/2", "items": [{"file": "short_1.mp4", "t0": 0, "t1": 5, "title": "t", "text": "x"}]})
+        json.dumps({"schema": "rushes.shorts/2", "items": [{"file": "short_1.mp4", "t0": 0, "t1": 5, "title": "x", "text": "x"}]})
     )
     assert sent(run, "publish") == sent(run, "short") == said
     M.finish(run.ctx)

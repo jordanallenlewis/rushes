@@ -40,8 +40,9 @@ rushes run my-take --profile talking-head
 ```
 
 A shorter run, such as `--to qa` or `--only` with the steps of the video, makes a new video but leaves the title, the
-description with its chapters, the thumbnails and the Shorts as they were. `rushes publish` does not notice: a sentence
-you took out can still be uploaded in one of these. So look at the dry run and at `out/thumbnail_1.jpg` as well.
+description with its chapters, the thumbnails and the Shorts as they were. For the long video, `rushes publish` does not notice
+that the text is old. A sentence you took out can still go out in the description. Check the preview and
+`out/thumbnail_1.jpg` as well.
 
 ```bash
 rushes publish my-take --profile talking-head
@@ -60,8 +61,13 @@ YouTube Studio.
 
 ## Make it unlisted or public
 
+Choose one command. Each uploads a new copy.
+
 ```bash
 rushes publish my-take --profile talking-head --privacy unlisted
+```
+
+```bash
 rushes publish my-take --profile talking-head --privacy public --confirm-public
 ```
 
@@ -99,13 +105,20 @@ A time works only with a private upload.
 
 ```bash
 rushes publish my-take --profile talking-head --short 1 --dry-run
+```
+
+Check the title and description above before you upload the Short.
+
+```bash
 rushes publish my-take --profile talking-head --short 1
 ```
 
-Its title is the first sentence of the clip and its description the words of the clip. The tags and the playlist are
-those of the long video. No thumbnail or caption file is sent. The number must be one of the clips in `out/shorts.json`.
+The description uses up to 4,900 characters of the edited words in the Short. The title takes up to 90 characters
+from the start of that text and stops before the first full stop. The tags and playlist come from the long video.
+No thumbnail or caption file is sent. The number must be one of the clips in `out/shorts.json`.
 
-After a change to the edit, the Shorts must be made again as well: [let a run go to its end](#upload-it-as-private) first.
+If the saved words of a Short differ from the edited word list, Rushes stops before uploading.
+After a change, [let a run go to its end](#upload-it-as-private) and watch the new Short first.
 
 ## What is refused
 
@@ -119,8 +132,8 @@ After a change to the edit, the Shorts must be made again as well: [let a run go
 | `<` or `>` in the title or description, or no title | change the text |
 | no client file, or the extra is missing | the setup above |
 
-Nothing is uploaded in any of these cases. Texts, thumbnails and Shorts that are older than the video are **not**
-refused, also when their step failed: [make them again](#upload-it-as-private) after every change. A step in
+Nothing is uploaded in any of these cases. An old title, thumbnail or Short can still pass these checks, even if its step
+failed. Always [make them again](#upload-it-as-private) after every change. A step in
 `stages.skip` is never made again, so take it out of that list first.
 
 ## Where next

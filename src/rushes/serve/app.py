@@ -1493,7 +1493,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request) if request.method == "POST" else None
         prof = profile_of(request.query_params.get("profile") or (body or {}).get("profile"))
         t, run = run_dir(request.path_params["take"], prof)
-        for name in ("work/edl.json", "work/sentences.json", "out/shorts.json"):
+        for name in ("work/edl.json", "work/sentences.json", "work/words_out.json", "out/shorts.json"):
             in_run(run, name)
         return _ok("edits shorts", await anyio.to_thread.run_sync(history_mod.shorts, t, run, prof, profile_dirs(), body))
 

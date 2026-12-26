@@ -13,7 +13,7 @@ from . import edit_log
 from .artifacts import read_artifact
 from .contract import RushesError
 from .pipeline import Ctx
-from .shorts_choice import places, windows
+from .shorts_choice import edited_words, places, windows
 
 
 def _read(path: Path, name: str, kind: type, **how: bool) -> Any:
@@ -34,13 +34,20 @@ def overview(ctx: Ctx) -> dict:
     known = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
     choices = list(edit_log.document(edit_log.snapshot(take)).get("shorts") or []) if known else []
     out: dict[str, Any] = {"sentences": [], "chosen": [dict(c) for c in choices], "changed": False}
-    out["off"] = "shorts" in (ctx.p("stages.skip") or [])
+    out["off"] = not ctx.shorts_enabled or "shorts" in (ctx.p("stages.skip") or [])
     made = ctx.o("shorts.json")
     done = _read(made, "shorts", dict, unwrap=False)
     out["changed"] = (done.get("chosen") or []) != choices or (made.is_file() and not done)
     edl, sents = _read(ctx.w("edl.json"), "edl", dict), _read(ctx.w("sentences.json"), "sentences", list)
     if edl and sents:
-        out["sentences"] = places(edl, sents)
+        path = ctx.w("words_out.json")
+        try:
+            words = edited_words(path)
+        except FileNotFoundError:
+            words = [] if edl.get("trimmed_words") else None
+        except (OSError, ValueError, TypeError, RushesError):
+            words = []
+        out["sentences"] = places(edl, sents, words)
         out["chosen"] = windows(choices, out["sentences"], sents)
         if choices and not out["changed"]:
             out["changed"] = _passages(done.get("items") or []) != _passages(c for c in out["chosen"] if "t0" in c)

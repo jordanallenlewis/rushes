@@ -206,16 +206,17 @@ def check_links(page: Page, root: Path) -> Iterator[Finding]:
         else:
             path, _, anchor = target.partition("#")
             path, base = path.partition("?")[0], (root / page.name).parent
-        path = urllib.parse.unquote(path)
+        path, anchor = urllib.parse.unquote(path), urllib.parse.unquote(anchor)
         where = (base / path).resolve() if path else (root / page.name).resolve()
         if not where.exists() or not where.is_relative_to(root):
             yield Finding(page.name, no, "link", f"{target} does not exist")
         elif anchor and anchor != "top" and where.suffix == ".md":
-            if urllib.parse.unquote(anchor) not in anchors(_page(root, where.relative_to(root).as_posix())):
+            if anchor not in anchors(_page(root, where.relative_to(root).as_posix())):
                 yield Finding(page.name, no, "link", f"{target}: no such heading")
-        elif anchor and where.is_file() and re.fullmatch(r"L\d+(-L\d+)?", anchor):
-            if int(re.findall(r"\d+", anchor)[-1]) > len(where.read_text("utf-8").splitlines()):
-                yield Finding(page.name, no, "link", f"{target}: the file is shorter")
+        elif anchor and where.is_file() and (lines := re.fullmatch(r"L(\d+)(?:-L?(\d+))?", anchor)):
+            first, last = int(lines[1]), int(lines[2] or lines[1])
+            if not 1 <= first <= last <= len(where.read_bytes().splitlines()):
+                yield Finding(page.name, no, "link", f"{target} points outside the file or runs backwards")
 
 
 def check_urls(pages: list[Page]) -> Iterator[Finding]:
@@ -639,6 +640,29 @@ def check_program(argv: list[str]) -> str | None:
 @functools.lru_cache(maxsize=1)
 def _command_names() -> set[str]:
     return set(next(a for a in _parser(False)._actions if isinstance(a, argparse._SubParsersAction)).choices)
+
+
+def check_copies(page: Page, root: Path) -> Iterator[Finding]:
+    """The site's Copy button copies a whole block."""
+    for block in page.blocks:
+        if "rushes" not in block.text:
+            continue
+        previews = actions = 0
+        for _, line in commands(block.text):
+            for args in map(_bare, words(line)):
+                if args[:1] != ["rushes"] or "--help" in args or "-h" in args:
+                    continue
+                if "--dry-run" in args:
+                    previews += 1
+                elif (
+                    args[1:2] == ["publish"]
+                    or args[1:3] in (["profile", "publish"], ["project", "delete"], ["cache", "gc"])
+                    or (args[1:3] == ["project", "trash"] and "--empty" in args)
+                    or (args[1:2] == ["worker"] and ("--clear" in args or "--remove" in args))
+                ):
+                    actions += 1
+        if actions and actions + previews > 1:
+            yield Finding(page.name, block.line, "block", "Put each preview, upload or deletion in its own code block.")
 
 
 def check_commands(page: Page, root: Path) -> Iterator[Finding]:
@@ -1426,6 +1450,7 @@ WHOLE_KINDS = ("index", "stage", "diagram", "gate", "stale")
 PAGE_CHECKS: dict[str, Callable[[Page, Path], Iterable[Finding]]] = {
     "links": check_links,
     "commands": check_commands,
+    "copies": check_copies,
     "flags": check_flags,
     "settings": check_settings,
     "defaults": check_defaults,

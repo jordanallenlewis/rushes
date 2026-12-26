@@ -175,7 +175,7 @@ def test_the_run_says_which_sentence_a_short_goes_on_without(tmp_path):
 
 
 @pytest.mark.parametrize("off", ["shorts.count=0", "shorts.enabled=false"])
-def test_a_choice_wins_over_a_style_without_shorts(tmp_path, off):
+def test_a_choice_does_not_turn_shorts_back_on(tmp_path, off):
     from rushes.mezzanine import shorts_need_mezzanine
     from rushes.pipeline import Ctx, load_stages, stage_enabled
     from rushes.profiles import load
@@ -184,8 +184,8 @@ def test_a_choice_wins_over_a_style_without_shorts(tmp_path, off):
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", overrides=[off]))
     assert "shorts" in work_report(ctx, ["shorts"])["unneeded"] and not shorts_need_mezzanine(ctx)
     _choose(ctx, (0, 1))
-    assert "shorts" not in work_report(ctx, ["shorts"])["unneeded"] and shorts_need_mezzanine(ctx)
-    assert stage_enabled(ctx, load_stages()["shorts"])
+    assert "shorts" in work_report(ctx, ["shorts"])["unneeded"] and not shorts_need_mezzanine(ctx)
+    assert not stage_enabled(ctx, load_stages()["shorts"])
 
 
 def test_choosing_is_one_change_that_can_be_undone(tmp_path):
@@ -200,3 +200,102 @@ def test_choosing_is_one_change_that_can_be_undone(tmp_path):
     assert read_artifact(edits, "edits")["shorts"] == two
     assert edit_history.choose_shorts(tmp_path, [], "person")
     assert not read_artifact(edits, "edits").get("shorts") and read_artifact(edits, "edits")["cut"] == [7]
+
+
+@pytest.mark.parametrize(
+    "settings", [{"shorts.count": 0}, {"shorts.enabled": False}, {"shorts.count": 0, "shorts.enabled": False}]
+)
+def test_off_makes_no_shorts_and_keeps_the_choices(ctx_factory, settings):
+    from rushes.shorts_view import overview
+
+    ctx = ctx_factory(**{"shorts.count": 1, **settings})
+    _choose(ctx, (0, 1))
+    ctx.o("short_1.mp4").write_bytes(b"earlier")
+    assert _run_shorts(ctx) == []
+    assert not ctx.o("short_1.mp4").exists()
+    assert overview(ctx)["off"] and overview(ctx)["chosen"] == [{"from": 0, "to": 1}]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("chosen", [False, True])
+def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, capsys, chosen):
+    from rushes.cli import main
+    from rushes.stages import shorts
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    ctx.profile.values["shorts.min_s"] = 10
+    if chosen:
+        _choose(ctx, (0, 3))
+    words = read_artifact(ctx.w("words_out.json"), "words_out")
+    offered, sent = [], []
+
+    def pick(cfg, rows):
+        offered.extend(row["text"] for row in rows)
+        return rows
+
+    def upload(meta, *args):
+        sent.append(meta["snippet"])
+        return {"video_id": "v", "read_back": "private", "requested": "private"}
+
+    clip = ctx.o("short_1.mp4")
+    clip.write_bytes(b"clip")
+    monkeypatch.setattr(shorts.roles, "pick", pick)
+    monkeypatch.setattr(shorts, "short_audio", lambda *_: {"target": -14, "gain_db": 0, "lufs": -14, "true_peak": -1})
+    monkeypatch.setattr(shorts, "render_fit", lambda *_: {"file": str(clip)})
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.youtube.upload", upload)
+    ctx.o("meta.json").write_text(json.dumps({"snippet": {"title": "Long video"}, "status": {}}))
+    args = [
+        "publish",
+        str(ctx.take),
+        "--out",
+        str(ctx.outdir),
+        "--short",
+        "1",
+        "--set",
+        "publish.synthetic_media=false",
+        "--json",
+    ]
+    for i in range(len(words)):
+        kept = words[:i] + words[i + 1 :]
+        if words[i][2].endswith("."):
+            kept[i - 1] = [*kept[i - 1][:2], kept[i - 1][2] + "."]
+        write_artifact(ctx.w("words_out.json"), "words_out", kept)
+        expected = " ".join(w[2] for w in kept)
+        offered.clear()
+        [item] = _run_shorts(ctx)
+        assert item["text"] == expected and item["title"] == expected.partition(".")[0]
+        assert not offered if chosen else offered == [expected]
+        capsys.readouterr()
+        assert main([*args, "--dry-run"]) == 0
+        preview = json.loads(capsys.readouterr().out)["data"]["body"]["snippet"]
+        assert main(args) == 0
+        assert preview == sent.pop() == {"title": item["title"], "description": expected}
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_no_words_in_a_choice_leaves_existing_clips_alone(tmp_path):
+    from rushes.pipeline import StageFailed
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0), (1, 1))
+    write_artifact(ctx.w("words_out.json"), "words_out", [[0.1, 1.0, "First."], [6, 7, "Third."]])
+    clip = ctx.o("short_1.mp4")
+    clip.write_bytes(b"earlier")
+    with pytest.raises(StageFailed, match="words"):
+        _run_shorts(ctx)
+    assert clip.read_bytes() == b"earlier" and not ctx.o("short_2.mp4").exists()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("bad", [[], [[0, 1]], [[0, 1, None]], [[2, 1, "Backwards."]]])
+def test_unreadable_words_leave_earlier_clips_alone(tmp_path, bad):
+    from rushes.pipeline import StageFailed
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    write_artifact(ctx.w("words_out.json"), "words_out", bad)
+    clip = ctx.o("short_1.mp4")
+    clip.write_bytes(b"earlier")
+    with pytest.raises(StageFailed, match="words"):
+        _run_shorts(ctx)
+    assert clip.read_bytes() == b"earlier"

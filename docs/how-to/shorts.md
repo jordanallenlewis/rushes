@@ -30,8 +30,8 @@ min_s = 20.0     # shortest clip, in seconds
 max_s = 45.0     # longest clip, in seconds
 ```
 
-You can get fewer than `count`. Clips never overlap, and each must fit whole sentences between `min_s` and `max_s`. When
-nothing fits, the run goes on and the log says:
+When Rushes picks the clips, you can get fewer than `count`. The clips never overlap, and each must fit whole sentences
+between `min_s` and `max_s`. When nothing fits, the run goes on and the log says:
 
 ```text
 shorts: no window of whole sentences between 20.0 and 45.0 s
@@ -44,8 +44,8 @@ two with these values:
 rushes run my-take --profile talking-head --set shorts.count=3 --set shorts.min_s=8 --set shorts.max_s=20 --only shorts
 ```
 
-When you ask for fewer clips than before, the older `short_2.mp4` stays in `out/`. The clips of the last run are the
-ones named in `out/shorts.json`.
+When a run makes fewer Shorts, Rushes deletes the clips with higher numbers from `out/`. For example, going from two
+to one deletes `short_2.mp4`. Copy any clips you want to keep elsewhere first. The new list is in `out/shorts.json`.
 
 ## Steer which moment is picked
 
@@ -57,7 +57,8 @@ Rushes picks the moments by rule. A clip:
 
 To choose the moment yourself, open **Outputs**, **Choose the Shorts** in the studio, or run `rushes edits shorts my-take`
 to see the sentences with their numbers and `rushes edits shorts my-take 3-10` to choose
-([details](../stages/shorts.md#choose-them-yourself)). To steer the automatic choice:
+([details](../stages/shorts.md#choose-them-yourself)). While Shorts are on, each choice makes one clip, even if you
+choose more than `count`. Run `rushes edits shorts my-take auto` to let Rushes pick again. To steer the automatic choice:
 
 - Change `min_s` and `max_s`: other lengths give other moments.
 - Ask for more clips with `count` and use the one you like.
@@ -112,7 +113,9 @@ finished and checked long video first. Upload the file yourself, or do the full 
 enabled = false
 ```
 
-`count = 0` does the same. For one run: `--set shorts.enabled=false`.
+For one run use `--set shorts.enabled=false`. Setting `count = 0` also turns Shorts off. Either setting keeps your
+choices in `edits.json` for later. When the Shorts step runs with either setting, it deletes the numbered clips
+in `out/` and writes an empty list. To leave earlier clips alone, skip the step with `stages.skip = ["shorts"]`.
 
 ## Where next
 
