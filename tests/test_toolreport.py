@@ -335,7 +335,79 @@ def test_gate_repair_names_the_job_in_the_structured_check():
 
     info = {"first_choice": {"jobs": "voice clean-up (DeepFilterNet)", "fix": "check deep-filter and re-run audio"}}
     check = failed_checks(["first_choice"], info)[0]
+    # the check says which job: the studio then leaves out the notice about the same one (ui/src/lib/noticeLines.ts)
+    assert check["sentence"] == "The first choice for voice clean-up (DeepFilterNet) did not deliver its result."
+    assert failed_checks(["first_choice"], {})[0]["sentence"] == "An available first-choice tool did not deliver its result."
     assert "deep-filter" in check["fix"] and "voice clean-up" in check["fix"]
+
+
+EXAMPLES = json.loads((Path(__file__).parent / "data" / "notices.json").read_text(encoding="utf-8"))["writers"]
+
+
+def _said(where: str) -> dict:
+    return {x["message"]: x["say"] for x in EXAMPLES[where]}
+
+
+def test_what_is_said_before_a_step_starts_is_what_the_studio_keeps_quiet_about():
+    """The messages as they are really made: only the final check knows whether there was work for the tool."""
+    values = {
+        "skin.enabled": True, "graphics.enabled": True, "sound.sfx": "subtle", "bokeh.enabled": True, "matte.enabled": True,
+        "audio.chain": "simple", "broll.inserts": {"a": {"generate": "a hill"}}, "transcribe.engine": "faster-whisper",
+        "transcribe.align": "ctc", "scan.ocr": True, "audio.music_generate": "calm", "scenes.enabled": True, "scenes.style": "paper",
+    }  # fmt: skip
+    ready = NONE | {"ffmpeg-normalize": (False, "get ffmpeg-normalize")}
+    cfg = lambda key, default=None: values.get(key, default)  # noqa: E731
+    made = toolreport.preflight(cfg, ready, [stage for stage, _, _ in toolreport.requests(cfg)])
+    said = _said("toolreport.py::missing_line")
+    late = {m for m in said if m.split(": ")[0] in toolreport.ASKED_LATE}  # these are asked for in the step itself
+    assert len(made) == 16 and set(made) == set(said) - late
+    assert [m for m in made if said[m]] == [m for m in made if m.startswith("thumbnails: ")]
+
+
+def test_a_job_the_best_tool_did_in_part_is_told_as_that(tmp_path):
+    failed = {"asset": "whoosh", "reason": "x", "generation_failure": "earshot returned silent or invalid audio"}
+    good, other = {"generated": {"provider": "earshot"}}, {"generated": {"provider": "local:other"}}
+    pieces = {"0": {"face_frames": 9}, "1": {"skipped": "skin unavailable: the model does not open"}}
+    _put(tmp_path, "work/skin.json", {"pieces": pieces})
+    said = _said("stages/qa.py::tools_family")
+    for sfx in ({"events": [good], "skipped": [failed]}, {"events": [good, other]}):
+        _put(tmp_path, "work/sfx.json", sfx)
+        rows = _rows(tmp_path, ALL, skin__enabled=True, sound__sfx="subtle")
+        assert "only part" in said["MediaPipe: " + toolreport.line(rows["skin retouch"])]
+        assert "didn’t make all" in said["earshot: " + toolreport.line(rows["sound effects"])]
+
+
+@pytest.mark.parametrize(
+    "graphics, delivered, at, says",
+    [
+        # every card by the best tool, one of them is not in the video
+        ([{"id": "card-1", "out0": 2.0}, {"id": "card-2", "out0": 12.5}], ["card-1"], 12.5, "Some graphics are missing"),
+        (
+            [{"id": "card-1", "out0": 2.0}, {"reason": "chapter: QA removed a blank cue", "t": 7.0}],
+            ["card-1"],
+            7.0,
+            "Some graphics",
+        ),
+        ([{"id": "card-1", "engine": "graphics/hyperframes", "out0": 2.0}], ["card-1"], None, "I couldn’t use the best tool"),
+        ([{"id": "card-1", "out0": 3.0}], [], 3.0, "The graphics are missing"),
+    ],
+)
+def test_a_missing_card_is_told_as_missing_and_where(ctx_factory, monkeypatch, graphics, delivered, at, says):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"graphics.enabled": True})
+    ctx._shared["tool_ready"] = ALL
+    cues = [{"engine": "graphics/cinetic", "version": "1.0", **g} for g in graphics if "id" in g]
+    _put(ctx.outdir, "work/graphics.json", {"cues": cues, "skipped": [g for g in graphics if "id" not in g]})
+    _put(ctx.outdir, "out/master.json", {"overlay_ids": delivered})
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append((message, kw.get("video_t"))))
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    ((message, where),) = [x for x in told if "motion graphics" in x[0]]
+    # these very messages are held against their sentences in the studio (ui/tests/unit/notice-lines.test.ts)
+    assert {x["message"]: x["say"] for x in EXAMPLES["stages/qa.py::tools_family"]}[message].startswith(says)
+    assert where == at
 
 
 @pytest.mark.e2e

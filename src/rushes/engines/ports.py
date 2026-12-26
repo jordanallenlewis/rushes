@@ -21,6 +21,7 @@ import hashlib
 import importlib
 import inspect
 import json
+import os
 import shutil
 import tempfile
 import traceback
@@ -635,7 +636,7 @@ class BoundEngine:
                 if hit is not None:
                     return hit, b, None
             params = self.params(ctx, b)  # resolved for this backend: a fallback to CPU gets the CPU choice
-            scratch = Path(tempfile.mkdtemp(prefix=m.id.replace("/", "-") + "-", dir=root))
+            scratch = Path(tempfile.mkdtemp(prefix=f"{m.id.replace('/', '-')}-pid{os.getpid()}-", dir=root))
             ran: dict[str, Any] = {}
             ectx = EngineCtx(
                 backend=b,

@@ -223,6 +223,27 @@ def test_a_drawn_scene_uses_an_older_picture(take, monkeypatch, gone):  # noqa: 
         generate.unregister(s.id)
 
 
+@pytest.mark.parametrize(
+    "scene, status, passes",
+    [
+        ({"style": "paper", "pictures": []}, "idle", True),  # a map alone
+        ({"style": "paper", "pictures": [{"provider": "rushes", "generated": False, "file": ""}]}, "idle", True),  # a ship
+        ({"style": "icons", "style_why": "the way over the sea would cross land", "refused": True}, "fallback", True),
+        ({"style": "icons", "style_why": "HTTP 500", "only_drawn": False}, "fallback", False),
+    ],
+    ids=["map", "drawn", "no room", "broke"],
+)
+def test_a_scene_that_rushes_draws_itself_asks_no_service(ctx_factory, scene, status, passes):
+    ctx = ctx_factory(**{"scenes.enabled": True, "scenes.style": "paper", "generate.enabled": True})
+    _put(ctx, "work/scenes.json", {"scenes": [{"id": "scene-00"} | scene]})
+    r = _check(ctx)
+    row = A._row(r, "pictures in drawn scenes")
+    assert row["status"] == status and r.gates["first_choice"] is passes, row
+    made = {"provider": "local:x", "version": "2", "file": "x.png", "generated": True}
+    _put(ctx, "work/scenes.json", {"scenes": [{"id": "a", "pictures": [made, {"provider": "rushes", "generated": False}]}]})
+    assert A._row(_check(ctx), "pictures in drawn scenes")["used"] == "local:x"
+
+
 @A.needs_ffmpeg
 def test_music_that_was_made_once_is_counted_once(ctx_factory, maker, monkeypatch):  # noqa: F811
     """The service makes one with a hole in it and breaks: the one before is no second try."""

@@ -16,22 +16,34 @@ T = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(T)
 
 PLAIN = frozenset()
-files = st.dictionaries(st.text("abc", min_size=1, max_size=4), st.integers(1, 50), max_size=30)
+files = st.dictionaries(st.text("abc", min_size=1, max_size=4), st.floats(0, 900), max_size=30)
 
 
-@given(files, st.integers(1, 8), st.dictionaries(st.text("abc", min_size=1, max_size=4), st.floats(0, 900), max_size=30))
-def test_every_file_is_in_exactly_one_shard(tests, count, known):
-    owner = sharding.split(tests, count, known)
-    assert owner.keys() == tests.keys() and all(0 <= k < count for k in owner.values())
-    assert owner == sharding.split(dict(reversed(tests.items())), count, known), "every job computes the same split"
+@given(files, st.integers(1, 8))
+def test_every_file_is_in_exactly_one_shard(cost, count):
+    owner = sharding.split(cost, count)
+    assert owner.keys() == cost.keys() and all(0 <= k < count for k in owner.values())
+    assert owner == sharding.split(dict(reversed(cost.items())), count), "every job computes the same split"
 
 
 def test_the_slices_are_even_in_time_and_the_first_leaves_room_for_the_budgets():
     known = {f"f{i}": float(s) for i, s in enumerate([600, 500, 400, 300, 200, 100, *[10] * 90])}
-    tests = dict.fromkeys(known, 3)
-    owner = sharding.split(tests, 3, known, first_extra_s=100)
+    owner = sharding.split(known, 3, first_extra_s=100)
     load = [sum(s for f, s in known.items() if owner[f] == k) for k in range(3)]
     assert max(load[0] + 400, *load[1:]) - min(load[0] + 400, *load[1:]) <= 20, load
+
+
+def test_a_file_costs_what_its_chosen_tests_take():
+    """The fast tier's slices were sized by the edits it leaves out: one took 9 minutes, another 18."""
+    known = {"files": {"a.py": 100.0, "b.py": 6.0}, "slow": {"a.py::edit": 90.0, "gone.py::x": 50.0}}
+    every = ["a.py::edit", "a.py::q1", "a.py::q2", "b.py::q[1]", "b.py::q[2]", "new.py::q"]
+    assert sharding.costs(every, every, known) == {"a.py": 100, "b.py": 6, "new.py": sharding.GUESS_S}
+    fast = [t for t in every if t not in ("a.py::edit", "b.py::q[2]")]
+    assert sharding.costs(every, fast, known) == {"a.py": 10, "b.py": 3, "new.py": sharding.GUESS_S}
+    # a test that got faster than its file's old total never makes a cost negative
+    assert sharding.costs(["a.py::edit", "a.py::q"], ["a.py::q"], {"files": {"a.py": 80.0}, "slow": {"a.py::edit": 90.0}}) == {
+        "a.py": 0
+    }
 
 
 some = st.lists(

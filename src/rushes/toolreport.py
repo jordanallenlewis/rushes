@@ -154,8 +154,8 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     used = sorted(ENGINE_NAMES.get(e, e) for e in engines)
     if not cfg("graphics.enabled", False):
         return _row(job, best, None, "off", "graphics.enabled = false", "set graphics.enabled = true")
-    failed = [
-        s["reason"]
+    lost = [
+        s
         for s in doc.get("skipped", [])
         if s.get("cinetic_status") in ("blank", "failed", "unavailable")
         or (
@@ -163,6 +163,8 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
             and ("QA removed a blank cue" in s["reason"] or "QA found no non-blank frames" in s["reason"])
         )
     ]
+    # the studio reads "left out" and "did not reach the master": a card that is missing is no card drawn by another tool
+    failed, gone = [f"left out: {s['reason']}" for s in lost], [s.get("t") for s in lost]
     accepted = []
     for c in cues:
         label = c.get("id") or c.get("kind") or "card"
@@ -170,6 +172,7 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
             accepted.append(f"{label}: {c['engine_reason']}")
         elif ids is not None and c.get("id") not in ids:
             failed.append(f"{label} did not reach the master")
+            gone.append(c.get("out0"))
         elif (c.get("engine") or doc.get("engine")) != "graphics/cinetic":
             reason = c.get("engine_reason")
             failed.append(f"{label}: {reason or 'no Cinetic result'}")
@@ -188,7 +191,7 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         "fallback" if failed else "best" if best in used else "idle",
         "; ".join(failed + accepted),
         fix,
-    ) | {"version": version}
+    ) | {"version": version, **({"at": min(at)} if (at := [t for t in gone if t is not None]) else {})}
 
 
 EARSHOT = "earshot"
@@ -651,16 +654,18 @@ def _pictures(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     scenes = [s for s in _load(outdir, "work/scenes.json").get("scenes") or [] if shown is None or s.get("id") in shown]
     if not scenes:
         return _row(job, best, None, "idle", "no scene is in the video")
-    if missed := [s for s in scenes if not (s.get("pictures") or s.get("only_drawn"))]:
+    if missed := [s for s in scenes if "pictures" not in s and not s.get("only_drawn")]:
         if off := _generation_off(cfg):
             return _row(job, best, None, "off", off, GENERATION_ON)
         failed = [s for s in missed if not s.get("refused")]
         why = str((failed or missed)[0].get("style_why") or "no picture was made")
         return _row(job, best, "drawn icons", "fallback", why) | ({} if failed else NOT_ALLOWED)
-    if not any(s.get("pictures") for s in scenes):
-        return _row(job, best, None, "idle", str(scenes[0].get("style_why")))
-    who = {(str(p.get("provider") or best), str(p.get("version") or "")) for s in scenes for p in s.get("pictures") or []}
-    if row := _stand_in(job, best, ", ".join(sorted({w for w, _ in who})), (p for s in scenes for p in s.get("pictures") or [])):
+    asked = [p for s in scenes for p in s.get("pictures") or [] if p.get("generated", True)]  # Rushes draws a map and a vehicle
+    if not asked:
+        why = next((str(s["style_why"]) for s in scenes if s.get("style_why")), "Rushes draws everything in them itself")
+        return _row(job, best, None, "idle", why)
+    who = {(str(p.get("provider") or best), str(p.get("version") or "")) for p in asked}
+    if row := _stand_in(job, best, ", ".join(sorted({w for w, _ in who})), asked):
         return row
     return _row(job, best, ", ".join(sorted({w for w, _ in who})), "best") | {
         "version": ", ".join(sorted({v for _, v in who if v})) or None

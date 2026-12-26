@@ -259,6 +259,8 @@ def failed_checks(
         facts = {}
         if gate == "first_choice":
             facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+            if facts["tool_jobs"]:
+                sentence = f"The first choice for {facts['tool_jobs']} did not deliver its result."
         elif gate == "final_dialogue":  # without music there is no music to lower
             if _get(info, "final_dialogue_music"):
                 key, facts = "sound.music_under_db", {"closing_fix": LOWER_MUSIC}

@@ -2,14 +2,18 @@
 
 Invariants:
 - Measured exclusions always leave a job with skills. Test: tests/test_skills_kept.py::test_exclusions_cannot_empty_a_job
+- A model server named in the settings and started a moment ago is asked for its size, though nobody answered there before. Test: tests/test_model_wake.py::test_a_model_started_after_a_look_in_vain_is_asked_for_its_size
 - The house rules (skills/rushes/HOUSE.md) come after the last skill of every job and override it. Test: tests/test_skill_guides.py::test_house_rules_override_every_skill
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import urllib.request
+from collections.abc import Iterator
+from contextvars import ContextVar
 from hashlib import sha256
 from pathlib import Path
 
@@ -196,20 +200,55 @@ def reminder(jobs: tuple[str, ...]) -> str:
     return "\n\n".join([head, *(short_form(name)[0] for name in names), house()])
 
 
+_LOOKED: ContextVar[set[str] | None] = ContextVar("rushes_looked", default=None)
+
+
+@contextlib.contextmanager
+def one_look() -> Iterator[None]:
+    """Within it the stage keys look once at a server that is not there: one step, or one plan of many, works out several.
+    What is sent to the model is measured by a look of its own (``select``)."""
+    token = _LOOKED.set(set()) if _LOOKED.get() is None else None
+    try:
+        yield
+    finally:
+        if token:
+            _LOOKED.reset(token)
+
+
+def look_anew(base: str) -> None:
+    """Forget that nobody listened at ``base``: outside ``one_look`` always, within it the first time."""
+    from . import llm  # noqa: PLC0415
+
+    looked, base = _LOOKED.get(), base.rstrip("/")
+    if looked is not None:
+        if base in looked:
+            return
+        looked.add(base)
+    llm.forget_down(base)
+
+
 def context(cfg: dict) -> int | None:
-    """None for hosted providers, zero for a local server of unknown capacity."""
+    """None for hosted providers, zero for a local server of unknown capacity.
+
+    That nobody listens is taken from the last look, for Windows takes 2 s to say so. Whoever asks first for a request
+    drops that answer before (``llm.forget_down``): the server may have been started since."""
     from . import llm, reply_cache  # noqa: PLC0415
 
     base = cfg.get("base_url") or ""
     if cfg.get("provider") != "openai-compatible" or not llm.is_loopback(base):
         return None
-    props = reply_cache._props(base, llm.detect_timeout(cfg)) or {}
+    if not llm.probe(base, llm.detect_timeout(cfg), strict=False)[0] and not llm.is_silent(base):
+        return 0  # nobody listens there
+    answer = reply_cache._props(base, llm.detect_timeout(cfg))
+    props = answer or {}
     for data in (props.get("default_generation_settings"), props):
         if isinstance(data, dict):
             for key in ("n_ctx", "context_length", "max_model_len"):
                 size = data.get(key)
                 if type(size) is int and size > 0:
                     return size
+    if answer is not None:  # it was busy at the last look and answers now: its list of models may say the size
+        llm.forget_down(base)
     return llm.model_window(cfg)
 
 
@@ -240,11 +279,13 @@ def _request(system: str, block: str, user: str, schema: dict | None) -> str:
     return "\n\n".join((system, block, user, json.dumps(schema, ensure_ascii=False)))
 
 
-def select(cfg: dict, system: str, user: str, schema: dict | None) -> tuple[str, list[dict]]:
+def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool = True) -> tuple[str, list[dict]]:
     """The job's skills in the longest form that fits beside the request. ``llm.NoRoom`` when not even the short one
-    does: a job never runs without its skills."""
-    from .llm import NoRoom  # noqa: PLC0415
+    does: a job never runs without its skills. ``anew``: look again at a server that was not there."""
+    from .llm import NoRoom, forget_down  # noqa: PLC0415
 
+    if anew:
+        forget_down(cfg.get("base_url") or "")
     size = context(cfg)
     job = cfg["job"]
     if size is None:
@@ -269,7 +310,7 @@ TALK_CHARS_UNKNOWN = 2_000  # and to a local server that does not say how much i
 def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None) -> str:
     """``user`` after the newest lines of ``cfg["talk"]`` (oldest first) that still fit beside it. Only the talk is ever
     shortened: the skills keep the form they have without any talk, and the system message is not touched."""
-    size = context(cfg)
+    size = context(cfg)  # ``select`` has just looked, and both go by the same answer
     talk = [str(line) for line in cfg["talk"]]
     most = TALK_CHARS if size != 0 else TALK_CHARS_UNKNOWN
 
@@ -328,7 +369,7 @@ def passed_on(job: str, error: Exception, service: str) -> None:
         ctx.events.notice("notice", text)
 
 
-def fingerprint(job: str, cfg: dict | None = None) -> str:
+def fingerprint(job: str, cfg: dict | None = None, *, for_key: bool = False) -> str:
     # A stage has no transcript yet. Include the window and both complete alternatives
     # so a changed server capacity or a repair prompt cannot reuse stale guidance.
     from . import llm  # noqa: PLC0415
@@ -338,6 +379,7 @@ def fingerprint(job: str, cfg: dict | None = None) -> str:
         if url := llm.local_endpoint(cfg):
             cfg = llm.local_cfg(cfg, url, None)
     forms = [guidance(job, form) for form in ("short", "full")]
+    (look_anew if for_key else llm.forget_down)(cfg.get("base_url") or "")
     return sha256(json.dumps([context(cfg), forms], sort_keys=True).encode()).hexdigest()
 
 
@@ -370,5 +412,5 @@ def stage_keys(stage: str, values: dict) -> dict:
             continue
         if cfg.get("provider") == "auto" and services in (["auto"], ["local"]) and not llm.local_endpoint(cfg):
             continue
-        result[key] = fingerprint(key, cfg)
+        result[key] = fingerprint(key, cfg, for_key=True)
     return result

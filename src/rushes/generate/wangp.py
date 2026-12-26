@@ -331,6 +331,9 @@ def split_safety(prompt: str) -> str:
     return prompt
 
 
+VOICE_SEED = 1
+
+
 def build_settings(request: Request) -> dict[str, Any]:
     """The WanGP settings object for one request (the ``settings`` argument of ``wangp_generate``)."""
     cap = request.capability
@@ -356,7 +359,8 @@ def build_settings(request: Request) -> dict[str, Any]:
         out["duration_seconds"] = max(1, round(float(request.duration_s or 30.0)))
     else:
         voice = request.options.get("voice") or request.settings.get("voice") or DEFAULT_VOICE
-        out.update(prompt=request.prompt, alt_prompt=str(voice), seed=seed)
+        # the voice is drawn from its description each time: from the same number, so that every line is the same draw
+        out.update(prompt=request.prompt, alt_prompt=str(voice), seed=VOICE_SEED if request.seed is None else seed)
     return out
 
 

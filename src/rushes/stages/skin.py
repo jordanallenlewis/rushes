@@ -59,7 +59,7 @@ from ..engines.ports import device_label
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
-from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
+from ..media import conformed_read, fps_rational, output_colour, probe, video_stream
 from ..mediapipe_runtime import mediapipe_available, mediapipe_problem, model_option
 from ..picture import skin as picture_skin
 from ..picture.skin import (
@@ -435,16 +435,11 @@ def _plane_shapes(ypix: str, size: tuple[int, int]) -> list[tuple[int, int]]:
     return [(h, w), c, c]
 
 
-def _vf(rush_fps: float, f0: int, f1: int, convert: str, *, tail_clone: int = TAIL_CLONE) -> tuple[list[str], str]:
+def _vf(rush: Path, rush_fps: float, f0: int, f1: int, convert: str, *, tail_clone: int = TAIL_CLONE) -> tuple[list[str], str]:
     """Seek arguments and the conform filter for frames ``[f0, f1)`` (render's grid, as `engines.matte.decode_range`),
     ending in ``convert``."""
-    ss = max(0.0, f0 / rush_fps - PREROLL_S)
-    seek = ["-ss", f"{ss:.6f}"] if ss > 0 else []
-    vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
-    vf += (
-        f"{cfr_filter(rush_fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
-        f"trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS,"
-    )
+    seek, vf = conformed_read(rush, f0, rush_fps, PREROLL_S, tail_clone)
+    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS,"
     return seek, vf + convert
 
 
@@ -488,7 +483,7 @@ def _decode(
     """RGB frames ``[f0, f1)`` of the rush conformed to ``fps``, converted with the source's matrix and range and the
     accurate flags (what the mask and the retouch see). ``hwdec``: hardware decoder arguments (`_hw_decode`)."""
     w, h = size
-    seek, vf = _vf(fps, f0, f1, rgb_in_filter(colour.matrix, colour.src_range, pix), tail_clone=tail_clone)
+    seek, vf = _vf(rush, fps, f0, f1, rgb_in_filter(colour.matrix, colour.src_range, pix), tail_clone=tail_clone)
     from ..compute import split  # noqa: PLC0415
 
     # the accurate RGB conversion, not the decode, is the slow part: it gets most of the threads (slice-threaded,
@@ -544,7 +539,7 @@ def _decode_yuv(
         cmd += ["-filter_threads", str(filt), "-fps_mode", "passthrough", "-threads", str(enc)]
         cmd += ["-f", "rawvideo", "-pix_fmt", planar, "-"]
     else:
-        seek, vf = _vf(fps, f0, f1, keep, tail_clone=tail_clone)
+        seek, vf = _vf(src, fps, f0, f1, keep, tail_clone=tail_clone)
         cmd = ["ffmpeg", "-v", "error", "-nostdin", *(hwdec or []), "-threads", str(dec), *seek, "-i", str(src)]
         cmd += ["-map", "0:v:0", "-an", "-filter_threads", str(filt), "-vf", vf, "-fps_mode", "passthrough"]
         cmd += ["-frames:v", str(f1 - f0), "-threads", str(enc), "-f", "rawvideo", "-"]

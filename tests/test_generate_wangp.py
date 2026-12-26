@@ -218,7 +218,7 @@ def test_request_settings_per_capability():
         "template": "gen_speech_from_description/Qwen3 1.7B",
         "prompt": "Welcome back.",
         "alt_prompt": "a warm low voice",
-        "seed": -1,
+        "seed": wangp.VOICE_SEED,  # never a new one: a script is one speaker's, line for line
     }
     assert wangp.build_settings(Request(Capability.VOICE, "Hi.", (0, 0), out))["alt_prompt"] == wangp.DEFAULT_VOICE
     still = wangp.build_settings(Request(Capability.IMAGE, "x", (3840, 2160), out))

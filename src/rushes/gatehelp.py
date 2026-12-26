@@ -557,8 +557,8 @@ GATE_HELP: dict[str, GateHelp] = {
         None,
         "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
         "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
-        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
-        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text, or moves them to "
+        "the top); if no place is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
         rerun_from="captions",
     ),
     "card_broll_text": GateHelp(
@@ -574,9 +574,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "A caption is hard to read against the picture behind it.",
         "captions.scrim",
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
-        "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
+        "the caption band) with too little contrast to read, or its highlighted word lies on a picture of nearly the same "
+        "colour. info.caption_legibility lists the cues and what was measured (word_colour: the highlight).",
         'Set captions.scrim = "auto" (or "always") so a soft dark box goes behind those cues, raise '
-        "captions.scrim_opacity, or lower captions.scrim_busy; then re-run from the captions stage.",
+        "captions.scrim_opacity, or lower captions.scrim_busy; then re-run from the captions stage, which also leaves a "
+        "highlight out where the picture has its colour.",
         rerun_from="captions",
     ),
     "sound_licence": GateHelp(

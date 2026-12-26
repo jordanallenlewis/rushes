@@ -76,7 +76,8 @@
           "fix": {"type": "string", "description": "The command or profile key that gives the job to the first choice."},
           "version": {"type": ["string", "null"]},
           "ready": {"type": "boolean", "description": "The first choice can run on this machine."},
-          "chosen": {"const": true, "description": "The profile asks for this other tool."}
+          "chosen": {"const": true, "description": "The profile asks for this other tool."},
+          "at": {"type": "number", "description": "Where in the video the first missing piece would be, in seconds."}
         },
         "additionalProperties": false
       }

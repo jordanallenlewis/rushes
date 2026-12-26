@@ -328,6 +328,11 @@ def was_made(path: Path) -> bool:
         return False
 
 
+def _identity(path: Path) -> dict[str, Any]:
+    """What knows the file again under another name (``rushes.made_facts``)."""
+    return {"bytes": path.stat().st_size, "sha256": _hash_file(path)}
+
+
 def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
     notices: list[str] = []
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -341,7 +346,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
             pnginfo.add_text("rushes.generate", text)
             with atomic_write(path) as temp:
                 image.save(temp, format="PNG", pnginfo=pnginfo)
-        data = {**data, "sha256": _hash_file(path)}  # of the file as it is kept, with its record inside
+        data = {**data, **_identity(path)}  # of the file as it is kept, with its record inside
     except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
         notices.append(f"could not embed generation metadata in {path.name}: {e}")
     try:
@@ -737,16 +742,40 @@ def _media_ok(path: Path, capability: Capability) -> float:
     return duration
 
 
+MEDIA_MARK = {Capability.VIDEO_CLIP: "clip", Capability.MUSIC: "music", Capability.VOICE: "voice"}
+
+
+C2PA = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")  # the box in an MP4 that holds signed content credentials
+
+
+def _signed(path: Path) -> bool:
+    """Whether an MP4 brings content credentials: writing it anew would lose them."""
+    with path.open("rb") as f:
+        while len(head := f.read(8)) == 8:
+            size, start = int.from_bytes(head[:4], "big"), f.tell() - 8
+            if size == 1:
+                size = int.from_bytes(f.read(8), "big")
+            if head[4:] == b"uuid" and f.read(16) == C2PA:
+                return True
+            if size < 8:
+                return False
+            f.seek(start + size)
+    return False
+
+
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
-    """Video: an .mp4 as delivered (remuxed if it came in another container). Audio: 48 kHz PCM WAV."""
+    """Video: an .mp4 with the pictures and the sound as delivered, not encoded again. Audio: 48 kHz PCM WAV. Both get a
+    mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`). A clip
+    with signed content credentials stays as it is: they say it too, and would be lost."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
-        with atomic_write(output) as temp:
-            shutil.copyfile(source, temp)
+    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4" and _signed(source):
+        with atomic_write(output) as kept:
+            shutil.copyfile(source, kept)
         return
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
         codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec += ["-metadata", f"comment=rushes.generate: {MEDIA_MARK[capability]}"]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
             capture_output=True,
@@ -755,6 +784,10 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
             errors="replace",
         )
         if done.returncode or not temp.is_file():
+            if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":  # it plays: keep it without a mark
+                with atomic_write(output) as kept:
+                    shutil.copyfile(source, kept)
+                return
             raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
         shutil.move(str(temp), output)
 
@@ -924,6 +957,7 @@ def _generate_media(
                 "asked_settings": asked_settings,
                 "asset": _relative_asset(output, root),
                 **({"speaker": speaker} if spoken else {}),
+                **_identity(output),
             }
             metadata_notices: list[str] = []
             try:

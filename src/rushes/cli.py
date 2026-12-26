@@ -19,6 +19,7 @@
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
+  rushes cache info|gc <take> [--dry-run]           a take's working files; gc clears what no project needs any more
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
   rushes telemetry status|show|on|off|reset         anonymous usage reports (not collected yet): see and decide
   rushes tools install|status hyperframes|lumen|deepfilternet|best  pinned outside tools (install is a network use; run never is)
@@ -704,7 +705,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
             answers = _profile_builder_answers(args)
             dest = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
-            p = save_profile(answers, directory=dest)
+            p = save_profile(answers, directory=dest, search=args.profile_path)
             _out(args, {"path": str(p)}, str(p))
             return 0
         if not args.name:
@@ -714,7 +715,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             from .profile_builder import user_profiles_dir  # noqa: PLC0415
 
             dest = user_profiles_dir()
-        p = P.new(args.name, args.extends or "talking-head", dest, args.description or "")
+        p = P.new(args.name, args.extends or "talking-head", dest, args.description or "", args.profile_path)
         _out(args, {"path": str(p)}, str(p))
         return 0
     if not args.name:
@@ -866,6 +867,7 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     """``rushes profile history | restore``."""
     from . import profile_history as H  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
     if a == "history":
         path = P.find(args.name, args.profile_path)
@@ -881,6 +883,8 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+    then = {path: H.version_file(path, n).read_bytes()}
+    keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes profile restore {name}@{n}")
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
@@ -896,8 +900,11 @@ def _style_name(file: Path) -> str:
 
 def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile export``: the shared file and its lock, and what stays on this computer."""
+    from . import profile_history as H  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .cache import atomic_write  # noqa: PLC0415
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
     made = share.export(prof)
     out = Path(args.output or f"{made.slug}{share.SUFFIX}")
@@ -905,6 +912,9 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     if there := [f for f in (out, lock) if f.exists()]:
         if not args.yes:
             raise RushesError("usage", f"{there[0]} exists", fix="pick another -o file, or add --yes to replace it")
+    keep_what_is_asked({out: made.shared.text()}, args.profile_path)  # the file may be a profile, or take the name of one
+    if not P.shared_file(out):
+        H.snapshot(out, f"before rushes profile export {prof.name}")
     for f, text in ((lock, made.lock), (out, made.shared.text())):
         with atomic_write(f) as tmp:
             Path(tmp).write_bytes(text.encode())  # the lock is checked by its hash: the same bytes on every system
@@ -949,6 +959,7 @@ def _profile_import(args: argparse.Namespace) -> int:
     from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .profile_builder import user_profiles_dir  # noqa: PLC0415
+    from .profile_proposal import changes_what_is_asked, keep_what_is_asked  # noqa: PLC0415
 
     src = Path(args.name).expanduser()
     dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
@@ -1011,13 +1022,17 @@ def _profile_import(args: argparse.Namespace) -> int:
             if not (sys.stdin.isatty() and not args.json):
                 d = {"profile": name, "file": str(dest), "written": False, "diff": [list(r) for r in rows], **checked}
                 lines = [f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"]
-                lines = [*said, f"{dest} exists; it would change:", *lines, "nothing written: add --yes to replace it"]
+                why = changes_what_is_asked({dest: text}, args.profile_path)
+                how = f"{why}; do it yourself" if why else "add --yes to replace it"
+                lines = [*said, f"{dest} exists; it would change:", *lines, f"nothing written: {how}"]
                 _out(args, d, "\n".join(lines))
                 return 0
             print("\n".join([*said, *([f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"])]))
             if input(f"replace {dest}? [y/N] ").strip().lower() not in ("y", "yes"):
                 _out(args, {"profile": name, "written": False}, "nothing written")
                 return 0
+    keep_what_is_asked({dest: text}, args.profile_path)
+    if dest.exists():
         H.snapshot(dest, f"before rushes profile import {src.name}")
     dest_dir.mkdir(parents=True, exist_ok=True)
     from .cache import atomic_write  # noqa: PLC0415
@@ -2044,6 +2059,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
+    from . import generated_media  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
@@ -2075,13 +2091,26 @@ def cmd_publish(args: argparse.Namespace) -> int:
             chapters=[],
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
+    choice = generated_media.chosen(meta, generated_media.told(prof))
+    meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
+    generated = meta["generated"]
+    told = [generated["text"]] if generated["text"] else []
+    dry = args.dry_run or prof.get("publish.target") == "none"
+    if generated["answer"] == generated_media.NOT_KNOWN:
+        if not dry:
+            raise RushesError("publish_refused", f"{generated['text']} {generated_media.SAY_IT}", fix=generated_media.SAY_IT)
+        told.append(f"Nothing is uploaded until that is known. {generated_media.SAY_IT}")
     privacy = args.privacy or prof.get("publish.privacy", "private")
     screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
-        if args.dry_run or prof.get("publish.target") == "none":
-            dry = {"dry_run": True, "part": part, "body": body, **({"end_screen": screen} if screen else {})}
-            _out(args, dry, "\n".join([json.dumps({"part": part, "body": body}, indent=1), *checklist(screen)]))
+        if dry:
+            data = {"dry_run": True, "part": part, "body": body, "generated": generated}
+            _out(
+                args,
+                {**data, **({"end_screen": screen} if screen else {})},
+                "\n".join([json.dumps({"part": part, "body": body}, indent=1), *told, *checklist(screen)]),
+            )
             return 0
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
@@ -2090,7 +2119,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
         ) from e
     if screen:
         res = {**res, "end_screen": screen}
-    lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *checklist(screen)]
+    res = {**res, "generated": generated}
+    lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *told, *checklist(screen)]
     _out(args, res, "\n".join(lines))
     return 0
 
@@ -2208,6 +2238,10 @@ def cmd_cache(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"--max-gb must be >= 0, got {args.max_gb}", fix="rushes cache gc --max-gb 20")
     cap = args.max_gb if args.max_gb is not None else float(_load(args).get("cache.range_max_gb", DEFAULT_MAX_GB))
     rc = RangeCache(default_root(), cap)
+    if args.take:
+        return _take_cache(args)
+    if args.dry_run or args.out:
+        raise RushesError("usage", "--dry-run and --out are for one take's working files", fix="rushes cache gc <take> --dry-run")
     if args.action == "gc":
         freed = rc.gc()
         info = rc.info()
@@ -2218,6 +2252,40 @@ def cmd_cache(args: argparse.Namespace) -> int:
     lines = [f"{info['root']}: {info['entries']} entries, {_gb(info['bytes'])} (cap {cap:g} GB)"]
     lines += [f"  {k:<32} {v['entries']:>6} {_gb(v['bytes'])}" for k, v in sorted(info["engines"].items())]
     _out(args, info, "\n".join(lines))
+    return 0
+
+
+def _take_cache(args: argparse.Namespace) -> int:
+    """The working files of one take's projects: how much there is, or clear what no project needs."""
+    from . import workfiles  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    folders = workfiles.run_folders(take, Path(args.out).resolve() if args.out else None)
+    names = {str(d): d.name if d == top else f"{top.name} (draft)" for d, top in folders}
+    lines = [] if folders else [f"{take.name} has no projects with working files"]
+    if args.action == "info":
+        rows: list[dict[str, Any]] = [{"outdir": str(d), **workfiles.usage(d)} for d, _top in folders]
+        for r in rows:
+            for part, what in (("scratch", "being made"), ("ranges", "matte and depth ranges")):
+                u = r[part]
+                lines.append(
+                    f"{names[r['outdir']]}: work/{part} ({what}) {_gb(u['bytes'])} in {u['entries']} file(s); "
+                    f"{u['unused']} not needed any more, {_gb(u['frees'])} would come free"
+                )
+        _out(args, {"take": str(take), "projects": rows}, "\n".join(lines))
+        return 0
+    rows = workfiles.gc(folders, args.max_gb or 0.0, dry_run=args.dry_run)
+    for r in rows:
+        if r.get("locked"):
+            lines.append(f"{names[r['outdir']]}: a run is using it; nothing was removed")
+        elif args.dry_run:
+            lines.append(f"{names[r['outdir']]}: would remove {len(r['would_remove'])}, freeing {_gb(r['would_free_bytes'])}")
+            lines += [f"  {p}" for p in r["would_remove"]]
+        else:
+            lines.append(f"{names[r['outdir']]}: removed {r['removed']}, freed {_gb(r['freed_bytes'])}")
+    _out(args, {"take": str(take), "freed_bytes": sum(r["freed_bytes"] for r in rows), "projects": rows}, "\n".join(lines))
     return 0
 
 
@@ -3548,10 +3616,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_project)
 
-    p = sub.add_parser("cache", help="per-piece range cache of heavy engines: info, or gc (prune least recently used)")
+    p = sub.add_parser("cache", help="the range cache of heavy engines, or one take's working files: info, or gc")
     p.add_argument("action", choices=["info", "gc"])
+    p.add_argument("take", nargs="?", help="a take folder: its projects' work/scratch and work/ranges instead of the range cache")
     common(p)
-    p.add_argument("--max-gb", type=float, help="size cap in GB (default: the profile's cache.range_max_gb)")
+    p.add_argument("--out", help="with a take: this output folder only (default: every project of the take)")
+    p.add_argument("--dry-run", action="store_true", help="gc of a take: only list what would go and the space it frees")
+    p.add_argument(
+        "--max-gb",
+        type=float,
+        help="size cap in GB (default: the profile's cache.range_max_gb; with a take 0, and what is in use always stays)",
+    )
     p.set_defaults(fn=cmd_cache)
 
     p = sub.add_parser(
