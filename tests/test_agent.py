@@ -17,7 +17,7 @@ from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
-from .programs import STUBBORN, fake_program, set_home, without_agent_programs
+from .programs import RUN_WITH_PROGRAM, STUBBORN, fake_program, set_home, without_agent_programs
 from .programs import gone as _gone
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
@@ -381,6 +381,23 @@ def test_stop_group_kills_orphans_when_the_leader_exits_on_term(tmp_path):
     gpid = int(gc.read_text())
     procs.stop_group(p, grace=5.0)
     assert p.returncode is not None and _gone(gpid), "the grandchild survived"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a run and its programs in one step")
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_stop_reaches_the_run_before_its_programs(tmp_path, whole):
+    """Else ffmpeg can end before the run hears of the stop, and the project says that a step failed."""
+    import time
+
+    from rushes.agent import procs
+
+    ready, asked = tmp_path / "ready", tmp_path / "asked"
+    p = procs.popen([sys.executable, "-c", RUN_WITH_PROGRAM, str(ready), str(asked)])
+    end = time.monotonic() + 20
+    while not ready.exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    procs.stop_group(p, whole=whole)
+    assert p.returncode == 143 and asked.exists() is whole  # all of them at once only for a program that is not ours
 
 
 def test_stop_group_signals_the_group_after_the_leader_already_exited(tmp_path):
@@ -863,10 +880,11 @@ def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, a
         exe,
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    limit = 8 if os.name == "nt" else 1.5  # both Pythons must have begun by then: on a busy Windows that takes seconds
     t0 = time.monotonic()
-    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=1.5))
-    assert time.monotonic() - t0 < 15
-    assert not res.ok and "did not finish within 1.5 s" in res.error
+    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=limit))
+    assert time.monotonic() - t0 < limit + 13.5
+    assert not res.ok and f"did not finish within {limit} s" in res.error
     gpid = int((tmp_path / "gc.pid").read_text())
     assert _gone(gpid), "the agent's grandchild survived"
     assert procs.live() == []
