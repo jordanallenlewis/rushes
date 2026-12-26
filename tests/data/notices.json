@@ -1,0 +1,966 @@
+{
+ "writers": {
+  "copilot.py::prepare": [
+   {
+    "message": "co-pilot: Cannot read bundled skill video-use (RULES.md)",
+    "say": "A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit."
+   },
+   {
+    "message": "critic: Stale short form for video-use",
+    "say": "A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit."
+   },
+   {
+    "message": "critic: ffmpeg is not installed",
+    "say": "The AI model didn’t look at the edit, because something it needs is missing."
+   }
+  ],
+  "engines/frames.py::fell_back": [
+   {
+    "message": "skin: the remote worker stopped (connection reset); 3 piece(s) run on cpu here instead, which can be far slower",
+    "say": "The other computer stopped, so this one does the rest. This can take longer."
+   }
+  ],
+  "engines/frames.py::say_before_start": [
+   {
+    "message": "Smoothing the skin will run on the processor, which can take far longer. Studio card cannot smooth skin yet: it needs the graphics filters.",
+    "say": "Smoothing the skin can take much longer, because Studio card doesn’t have the graphics filters yet."
+   },
+   {
+    "message": "Blurring the background will run on the processor, which can take far longer. This device has the graphics card for it, but not the graphics filters.",
+    "say": "Blurring the background can take much longer, because this computer doesn’t have the graphics filters yet."
+   },
+   {
+    "message": "Blurring the background will run on the processor, which can take far longer. This device has the graphics card for it, but not the graphics filters. Studio card cannot blur the background yet: it needs the graphics filters. Den PC cannot blur the background yet: it needs the graphics filters.",
+    "say": "Blurring the background can take much longer, because this computer, Studio card and Den PC don’t have the graphics filters yet."
+   }
+  ],
+  "engines/matte.py::_vram_batch": [
+   {
+    "message": "matte on the remote GPU: batch 1: this model needs about 5200 MiB a frame, 4100 MiB free",
+    "say": "Cutting you out of the background takes longer, because the other computer is short of graphics memory."
+   }
+  ],
+  "engines/matte.py::_slowed": [
+   {
+    "message": "matte on the remote GPU slowed to 9.2 s/frame (likely VRAM pressure: 310 MiB free); batch 4 -> 2",
+    "say": "Cutting you out of the background takes longer, because the other computer is short of graphics memory."
+   }
+  ],
+  "engines/matte_birefnet.py::_GuardedFp16Session._health_fallback": [
+   {
+    "message": "matte: fp16 output was non-finite or all black, using fp32",
+    "say": null,
+    "why": "already put right, so there is nothing to look at"
+   },
+   {
+    "message": "matte: fp16 output had interior dips that fp32 avoided, using fp32",
+    "say": null,
+    "why": "already put right, so there is nothing to look at"
+   }
+  ],
+  "engines/matte_birefnet.py::_session": [
+   {
+    "message": "matte birefnet-general: fp16 conversion invalid, using fp32 (slower, more GPU memory); no form loads",
+    "say": null,
+    "why": "already put right, so there is nothing to look at"
+   }
+  ],
+  "engines/processors.py::Processors.run": [
+   {
+    "message": "the paired computer's processor stopped helping (timed out); this computer does its pieces",
+    "say": "The other computer stopped helping, so this one does its part. This can take longer."
+   }
+  ],
+  "engines/processors.py::Processors.of": [
+   {
+    "message": "Sending the recording to Studio PC takes longer than its processor would save. This step runs without it.",
+    "say": "Sending the recording to Studio PC takes too long, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::Ledger.could": [
+   {
+    "message": "Studio PC does not have the model birefnet-hr, which its graphics card can run. A smaller one is used.",
+    "say": "Studio PC is missing a model, so it uses a smaller one."
+   }
+  ],
+  "engines/remote.py::Ledger.idle": [
+   {
+    "message": "Studio PC does not have the model birefnet-hr. This step runs without it.",
+    "say": "Studio PC is missing a model, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::model_missing": [
+   {
+    "message": "Studio PC does not have the models a, b. This step runs without it.",
+    "say": "Studio PC is missing a model, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::left_out": [
+   {
+    "message": "Studio PC is busy (another job runs). This step runs without it.",
+    "say": "Studio PC was busy, so this step runs without it."
+   },
+   {
+    "message": "Studio PC does not answer (timed out after 10 s). This step runs without it.",
+    "say": "Studio PC didn’t answer, so this step runs without it."
+   },
+   {
+    "message": "Studio PC runs another Rushes version. This step runs without it.",
+    "say": "Studio PC has another version of Rushes, so this step runs without it."
+   },
+   {
+    "message": "Studio PC runs another version of matte/birefnet. This step runs without it.",
+    "say": "Studio PC has another version of Rushes, so this step runs without it."
+   },
+   {
+    "message": "The graphics card of Studio PC is switched off. This step runs without it.",
+    "say": "The graphics card of Studio PC is switched off, so this step runs without it."
+   },
+   {
+    "message": "Studio PC cannot run matte/birefnet on a graphics card. This step runs without it.",
+    "say": "Studio PC can’t do this on its graphics card, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::_needs_filters": [
+   {
+    "message": "Studio PC cannot smooth skin yet: it needs the graphics filters. This step runs without it.",
+    "say": "Studio PC doesn’t have the graphics filters yet, so this step runs without it."
+   },
+   {
+    "message": "Studio PC cannot blur the background yet: it needs the graphics filters. This step runs without it.",
+    "say": "Studio PC doesn’t have the graphics filters yet, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::_pool": [
+   {
+    "message": "Studio PC would make other pictures than Laptop (cuda beside rocm). This step runs without it.",
+    "say": "Pictures from Studio PC would look a little different, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::RemoteEngine._lose": [
+   {
+    "message": "Studio PC stopped answering (connection reset); its pieces go to the other devices",
+    "say": "Studio PC stopped answering, so your other devices do its part."
+   }
+  ],
+  "engines/remote.py::RemoteEngine._full": [
+   {
+    "message": "Studio PC has too little free graphics memory for birefnet-hr; its pieces go to the other devices",
+    "say": "Studio PC is short of graphics memory, so your other devices do its part."
+   }
+  ],
+  "engines/remote.py::RemoteEngine._transfer": [
+   {
+    "message": "the lease ran out; leasing it again (retry 1 of 2)",
+    "say": null,
+    "why": "it goes on by itself"
+   }
+  ],
+  "engines/remote.py::busy_notice": [
+   {
+    "message": "remote worker busy (another job runs); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, 300 frames",
+    "say": "The other computer was busy, so this one does the work. This can take longer."
+   },
+   {
+    "message": "remote worker busy (another job runs); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, about 30 min for 300 frames at the DESIGN 13 budget (real CPU speed can be much slower)",
+    "say": "The other computer was busy, so this one does the work. This can take longer."
+   }
+  ],
+  "engines/remote.py::unused_notice": [
+   {
+    "message": "remote worker not used for matte/birefnet (the worker does not offer matte/birefnet); running it on cpu instead, which can be far slower",
+    "say": "I couldn’t use the other computer, so this one does the work. This can take longer."
+   }
+  ],
+  "engines/select.py::_chosen_gpu_gone": [
+   {
+    "message": "the chosen GPU (hardware.accel = cuda) cannot run matte/birefnet here; running it on the CPU, which can be far slower",
+    "say": "The graphics card you chose can’t do this step, so the processor does it. This can take longer."
+   }
+  ],
+  "engines/select.py::select": [
+   {
+    "message": "matte: the remote worker was chosen for it, but hardware.remote = off keeps every stage on this computer; it runs on cpu instead",
+    "say": "You chose the other computer for this step, but using other computers is switched off."
+   },
+   {
+    "message": "matte: this computer's GPU was chosen for it, but its engine can use no GPU here; it runs on cpu instead",
+    "say": "You chose the graphics card for this step, but it can’t do it here."
+   }
+  ],
+  "hardware.py::where_problem": [
+   {
+    "message": "matte: the remote worker was chosen for it, but hardware.remote = off keeps every stage on this computer; it runs on cpu instead",
+    "say": "You chose the other computer for this step, but using other computers is switched off."
+   },
+   {
+    "message": "matte: this computer's GPU was chosen for it, but its engine can use no GPU here; it runs on cpu instead",
+    "say": "You chose the graphics card for this step, but it can’t do it here."
+   }
+  ],
+  "lease.py::fallback_notice": [
+   {
+    "message": "the GPU is reserved by another Rushes run (take-2); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, 300 frames",
+    "say": "Another video is using the graphics card, so this step runs without it. This can take longer."
+   },
+   {
+    "message": "the GPU is reserved by another Rushes run (take-2); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, about 30 min for 300 frames at the DESIGN 13 budget (real CPU speed can be much slower)",
+    "say": "Another video is using the graphics card, so this step runs without it. This can take longer."
+   }
+  ],
+  "models.py::degraded": [
+   {
+    "message": "analyze: no face engine, face tracks stay empty: core model yunet is not downloaded",
+    "say": "I couldn’t look for faces, because a model is missing. The camera can’t follow you."
+   }
+  ],
+  "stages/analyze.py::analyze": [
+   {
+    "message": "analyze: no face engine, face tracks stay empty: core model yunet is not downloaded",
+    "say": "I couldn’t look for faces, because a model is missing. The camera can’t follow you."
+   }
+  ],
+  "stages/skin.py::skin.open_here": [
+   {
+    "message": "skin passes every piece through unretouched: core model face-landmarker is not downloaded",
+    "say": "I left the skin as it is, because the tool for it wasn’t ready or didn’t work."
+   }
+  ],
+  "stages/thumbnails.py::_cutout_engine": [
+   {
+    "message": "thumbnails: no subject cut-out: model birefnet-portrait is not downloaded",
+    "say": "I couldn’t cut you out for the thumbnails, because a model is missing."
+   }
+  ],
+  "stages/transcribe.py::align_mode": [
+   {
+    "message": "transcribe: no word alignment, so filler, repeat and false-start cuts stay in: core model ctc-en is not downloaded",
+    "say": "I left filler words and repeats in, because I don’t know exactly when each word is said."
+   },
+   {
+    "message": "transcribe: no word alignment, so filler, repeat and false-start cuts stay in (onnxruntime is not installed)",
+    "say": "I left filler words and repeats in, because I don’t know exactly when each word is said."
+   },
+   {
+    "message": "transcribe: word times are only estimated from the lines of the script or subtitles, so captions and pictures can miss their word by a few tenths of a second: core model ctc-en is not downloaded",
+    "say": "Captions and pictures can be a little early or late, because your script or subtitles only give the time of each line."
+   }
+  ],
+  "stages/cut.py::unaligned_notice": [
+   {
+    "message": "cut: filler, repeat and false-start cuts stay in: word times are not aligned, and without alignment the recogniser leaves most fillers out (timing asr; transcribe.align = none)",
+    "say": "I left filler words and repeats in, because I don’t know exactly when each word is said."
+   }
+  ],
+  "toolreport.py::preflight": [
+   {
+    "message": "transcription: faster-whisper is not ready; get faster-whisper",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "word alignment: CTC is not ready; get CTC",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "skin retouch: MediaPipe is not ready; get MediaPipe",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "motion graphics: Cinetic is not ready; get Cinetic",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "sound effects: earshot is not ready; get earshot",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "voice clean-up: DeepFilterNet is not ready; get DeepFilterNet",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "loudness: ffmpeg-normalize is not ready; get ffmpeg-normalize",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "background blur: BiRefNet cut-out is not ready; get BiRefNet cut-out",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "generated B-roll: a video generator is not ready; get a video generator",
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
+   },
+   {
+    "message": "thumbnails: a local scene model is not ready; get a local scene model",
+    "say": "The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video."
+   }
+  ],
+  "stages/qa.py::tools_family": [
+   {
+    "message": "Cinetic: motion graphics: HyperFrames (card-1: no Cinetic result); check the card and re-run graphics and render",
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
+   },
+   {
+    "message": "Cinetic: motion graphics: Cinetic (1.0) (card-2 did not reach the master); check the card and re-run graphics and render",
+    "say": "Some graphics are missing from the video."
+   },
+   {
+    "message": "Cinetic: motion graphics: Cinetic (1.0) (left out: chapter: QA removed a blank cue); check the card and re-run graphics and render",
+    "say": "Some graphics are missing from the video."
+   },
+   {
+    "message": "Cinetic: motion graphics: HyperFrames (1.0) (card-1: no Cinetic result); check the card and re-run graphics and render",
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
+   },
+   {
+    "message": "Cinetic: motion graphics: not done (card-1 did not reach the master); check the card and re-run graphics and render",
+    "say": "The graphics are missing from the video."
+   },
+   {
+    "message": "Cinetic: motion graphics: Cinetic and HyperFrames (card-1: no Cinetic result; left out: chapter: QA removed a blank cue); check the card and re-run graphics and render",
+    "say": "I couldn’t use the best tool for all the graphics, and some are missing from the video."
+   },
+   {
+    "message": "MediaPipe: skin retouch: MediaPipe (skin unavailable: the model does not open); get MediaPipe",
+    "say": "I smoothed the skin in only part of the video, because the tool for it didn’t always work. Check how your face looks."
+   },
+   {
+    "message": "earshot: sound effects: earshot (unknown) (earshot returned silent or invalid audio); get earshot",
+    "say": "The best tool didn’t make all the sound effects. Some may sound simpler or be missing."
+   },
+   {
+    "message": "earshot: sound effects: built-in sounds (earshot is not installed); rushes tools install best",
+    "say": "I couldn’t use the best tool for the sound effects. Check how they sound."
+   },
+   {
+    "message": "MediaPipe: skin retouch: not done (skin unavailable: no model)",
+    "say": "I left the skin as it is, because the tool for it wasn’t ready or didn’t work."
+   },
+   {
+    "message": "some tool: transcription: not done (it gave no result); re-run it",
+    "say": "I couldn’t read the words, because the tool for it wasn’t ready or didn’t work."
+   },
+   {
+    "message": "some tool: word alignment: not done (it gave no result); re-run it",
+    "say": "I couldn’t time each word exactly. Check cuts close to a word."
+   },
+   {
+    "message": "some tool: motion graphics: not done (it gave no result); re-run it",
+    "say": "The graphics are missing from the video."
+   },
+   {
+    "message": "some tool: sound effects: not done (it gave no result); re-run it",
+    "say": "I couldn’t add the sound effects."
+   },
+   {
+    "message": "some tool: voice clean-up: not done (it gave no result); re-run it",
+    "say": "I couldn’t clean up your voice."
+   },
+   {
+    "message": "some tool: loudness: not done (it gave no result); re-run it",
+    "say": "I couldn’t set the volume with the best tool. Check how loud the video is."
+   },
+   {
+    "message": "some tool: background blur: not done (it gave no result); re-run it",
+    "say": "The background blur is missing in some or all of the video."
+   },
+   {
+    "message": "some tool: generated B-roll: not done (it gave no result); re-run it",
+    "say": "I couldn’t make all the supporting clips you asked for."
+   },
+   {
+    "message": "earshot: sound effects: earshot and local:other (unknown, unknown) (earshot did not deliver every sound); get earshot",
+    "say": "The best tool didn’t make all the sound effects. Some may sound simpler or be missing."
+   }
+  ],
+  "stages/thumbnails.py::_check_scene": [
+   {
+    "message": "first_choice: a local scene model: thumbnails: not done (no staged scene was made); rushes tools install best",
+    "say": "I couldn’t make a new scene for the thumbnails."
+   }
+  ],
+  "features.py::message": [
+   {
+    "message": "expected feature 'moves' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for camera moves, but this video has none."
+   },
+   {
+    "message": "expected feature 'moves.push-in' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the camera move “push-in”, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'dissolves' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for soft cuts, but this video has none."
+   },
+   {
+    "message": "expected feature 'broll' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips, but this video has none."
+   },
+   {
+    "message": "expected feature 'broll.inserts' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips, but this video has none."
+   },
+   {
+    "message": "expected feature 'broll.footage' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips with footage, but this video has none."
+   },
+   {
+    "message": "expected feature 'broll.data' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips with data, but this video has none."
+   },
+   {
+    "message": "expected feature 'cards' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for source cards, but this video has none."
+   },
+   {
+    "message": "expected feature 'graphics' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for graphics, but this video has none."
+   },
+   {
+    "message": "expected feature 'graphics.lower-third' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the graphic “lower-third”, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'chapter_strip' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the chapter strip, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'layout' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for changes between you and your screen, but this video has none."
+   },
+   {
+    "message": "expected feature 'layout.screen' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for parts that show your screen, but this video has none."
+   },
+   {
+    "message": "expected feature 'layout.appearances' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for parts that show you full screen, but this video has none."
+   },
+   {
+    "message": "expected feature 'camoverlay' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the camera card, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'music' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for music, but this video has none."
+   },
+   {
+    "message": "expected feature 'music.bed' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for music, but this video has none."
+   },
+   {
+    "message": "expected feature 'music.where' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for music, but this video has none."
+   },
+   {
+    "message": "expected feature 'ambience' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for background sound, but this video has none."
+   },
+   {
+    "message": "expected feature 'sfx' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for sound effects, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.mode' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.cues' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.emphasis' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for highlighted words in the captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.burned' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions in the picture, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for changes to the picture, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.matte' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for a cut-out of you, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'picture.skin' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for skin smoothing, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.bokeh' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for background blur, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.grade' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for colour changes, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.denoise' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for noise removal in the picture, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.pip' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for your camera in a corner, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'intro' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the intro, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'outro' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the outro, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'chapters' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for chapters, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.sparkle' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for “picture.sparkle”, but I don’t know this feature. Check its name in the profile."
+   },
+   {
+    "message": "expected feature 'confetti' is not a known feature (qa.expect_features; known: moves, dissolves, broll, cards, graphics, chapter_strip, layout, camoverlay, music, ambience, sfx, captions, picture, intro, outro, chapters, thumbnails, shorts, titles)",
+    "say": "Your profile asks for “confetti”, but I don’t know this feature. Check its name in the profile."
+   },
+   {
+    "message": "expected feature 'cam overlay' is not a known feature (qa.expect_features; known: moves, dissolves, broll, cards, graphics, chapter_strip, layout, camoverlay, music, ambience, sfx, captions, picture, intro, outro, chapters, thumbnails, shorts, titles)",
+    "say": "Your profile asks for “cam overlay”, but I don’t know this feature. Check its name in the profile."
+   },
+   {
+    "message": "expected feature \"the host's card\" is not a known feature (qa.expect_features; known: moves, dissolves, broll, cards, graphics, chapter_strip, layout, camoverlay, music, ambience, sfx, captions, picture, intro, outro, chapters, thumbnails, shorts, titles)",
+    "say": "Your profile asks for “the host's card”, but I don’t know this feature. Check its name in the profile."
+   }
+  ],
+  "pipeline.py::run": [
+   {
+    "message": "QA repaired audio, overlays automatically and is re-checking once",
+    "say": "The final check found a problem with the sound and graphics. I repair it and check again."
+   },
+   {
+    "message": "QA repaired edges automatically and is re-checking once",
+    "say": "The final check found a problem with the start or the end of the video. I repair it and check again."
+   }
+  ],
+  "skill_guides.py::stopped": [
+   {
+    "message": "Titles and description: not done by a model, because its editing skills do not fit. What the rules decide stands. Load the model with a context of at least 9000 tokens, or allow another service for this job.",
+    "say": "The AI model couldn’t take on this job: titles and description. I followed fixed rules instead."
+   }
+  ],
+  "closed.py::warning": [
+   {
+    "message": "graphics: the system refused a network namespace; only the renderer's own settings keep the page off the network",
+    "say": "I couldn’t fully close off the internet while drawing the graphics."
+   },
+   {
+    "message": "cards: the system refused a network namespace; only the renderer's own settings keep the page off the network",
+    "say": "I couldn’t fully close off the internet while drawing the graphics."
+   }
+  ],
+  "stages/cards.py::cards": [
+   {
+    "message": "cards: https://example.org/report skipped (the page did not load)",
+    "say": "I left out the source card for example.org, because I couldn’t show the page."
+   },
+   {
+    "message": "cards: invalid HTTP(S) URL skipped (supplied local html file was not found)",
+    "say": "I left out a source card, because the file you chose for it isn’t there."
+   },
+   {
+    "message": "cards: Chromium is not installed; 1 browser source card(s) skipped",
+    "say": "I left out 1 source card, because the browser that draws them is missing."
+   },
+   {
+    "message": "cards: graphics engine unavailable; 2 source card(s) skipped",
+    "say": "I left out 2 source cards, because I couldn’t draw them."
+   },
+   {
+    "message": "cards: https://example.org/report skipped (supply at most one local HTML file or screenshot image)",
+    "say": "I left out a source card, because two files are chosen for it. Choose one."
+   }
+  ],
+  "stages/graphics.py::_extra_for": [
+   {
+    "message": "graphics: card-1: brand card colour #ffee00 leaves the text of lower-third/clean too faint; template surface kept",
+    "say": "I didn’t use your brand colour on a card, because its text would be hard to read."
+   },
+   {
+    "message": "graphics: card-1: brand accent #ffee00 is too faint as text on lower-third/clean (1.90); template accent kept",
+    "say": "I didn’t use your brand colour on a card, because its text would be hard to read."
+   }
+  ],
+  "stages/graphics.py::_backdrop": [
+   {
+    "message": "graphics: no LUMEN backdrop (LUMEN is not installed); full-frame cards keep their plain surface",
+    "say": "I couldn’t draw the moving background, so full-screen cards have a plain one."
+   }
+  ],
+  "stages/graphics.py::_credit": [
+   {
+    "message": "graphics: credit not shown: the credit line is 2100 px wide at 40 px, wider than the title-safe width; shorten graphics.credit.text",
+    "say": "I left out the credit line, because it is too long for the screen."
+   }
+  ],
+  "stages/graphics.py::_cards": [
+   {
+    "message": "graphics: no end screen: YouTube allows end screens only on videos of at least 25 s (12.0 s); the video ends on its last shot",
+    "say": "I left out the end screen, because the video is too short for one."
+   },
+   {
+    "message": "graphics: no end screen: under 5 s of picture after the last word (1.20 s); the video ends on its last shot",
+    "say": "I left out the end screen, because the video stops too soon after the last word."
+   },
+   {
+    "message": "graphics: the Cinetic renderer is not ready (the cinetic extra is missing); using the built-in renderer",
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
+   },
+   {
+    "message": "graphics: graphics/cinetic does not draw quote-card cards; using the built-in renderer",
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
+   },
+   {
+    "message": "graphics: off, Node 22 is needed; 3 card(s) not drawn",
+    "say": "I couldn’t draw the cards for this video."
+   }
+  ],
+  "stages/ingest.py::ingest": [
+   {
+    "message": "take.mp4 has no sound track: it is edited as a silent video.",
+    "say": "The recording has no sound, so I edited it as a silent video."
+   }
+  ],
+  "stages/matte.py::matte.warn_fallback": [
+   {
+    "message": "Running the matte locally on cpu. Estimated CPU time for 300 frames at 0.17 frames/s is 30 min.",
+    "say": "This computer cuts you out of the background itself. That takes about 30 minutes."
+   },
+   {
+    "message": "Running the matte locally on cpu. Estimated CPU time for 9000 frames at 0.17 frames/s is 14.7 hours. The worker was not used: it did not answer",
+    "say": "This computer cuts you out of the background itself. That takes about 14.7 hours."
+   },
+   {
+    "message": "Running the matte locally on cuda. Estimated CPU time for 9000 frames at 0.17 frames/s is 14.7 hours. The worker was not used: it did not answer",
+    "say": "This computer cuts you out of the background itself."
+   },
+   {
+    "message": "Running the matte locally on cpu. Estimated CPU time for 0 frames at 0.17 frames/s is 0 min.",
+    "say": null,
+    "why": "no part of the video needs a cut-out, so nothing is done"
+   }
+  ],
+  "stages/matte.py::matte.report_dropouts": [
+   {
+    "message": "matte: piece 0004 had a dropout on frame(s) [12, 13], put back after the scan",
+    "say": null,
+    "why": "already put right, so there is nothing to look at"
+   }
+  ],
+  "stages/picture.py::picture": [
+   {
+    "message": "The light in this recording was measured by an older Rushes, so darker and brighter parts are not evened out.",
+    "say": "I didn’t even out dark and bright parts, because the light was measured by an older version."
+   }
+  ],
+  "storyboard/check.py::match": [
+   {
+    "message": "Storyboard: 3 of 5 parts as approved. Part 2: the music is not as approved. Part 4: this step is switched off in the profile (stages.skip). 1 could not be told in the finished video.",
+    "say": "3 of 5 storyboard parts are as you approved. Look at parts 2 and 4. I couldn’t check 1 thing."
+   },
+   {
+    "message": "Storyboard: 4 of 5 parts as approved. Part 2: the card \"Hello\" is missing.",
+    "say": "4 of 5 storyboard parts are as you approved. Look at part 2."
+   },
+   {
+    "message": "Storyboard: 5 of 5 parts as approved. 2 could not be told in the finished video.",
+    "say": "5 of 5 storyboard parts are as you approved. I couldn’t check 2 things."
+   },
+   {
+    "message": "Storyboard: 2 of 2 parts as approved. Chapters: the video is too short for chapters.",
+    "say": "2 of 2 storyboard parts are as you approved. Not as you approved: the chapters."
+   },
+   {
+    "message": "Storyboard: 1 of 3 parts as approved. Part 1: no still. Part 3: no still. Music: no track fits. Names: one name is spelled as heard. 1 could not be told in the finished video.",
+    "say": "1 of 3 storyboard parts is as you approved. Look at parts 1 and 3. Not as you approved: the music and the spelling of names. I couldn’t check 1 thing."
+   },
+   {
+    "message": "Storyboard: 2 of 2 parts as approved. The room for the end card: there is none. What else is shown: a card was added. Music and the sound of the place: no track fits.",
+    "say": "2 of 2 storyboard parts are as you approved. Not as you approved: the room for the end card, what else is shown and the background sound."
+   }
+  ],
+  "stages/render.py::_remote_delivery": [
+   {
+    "message": "render: the remote worker was chosen for the delivery encode, but it did not answer; it encodes here",
+    "say": "You chose the other computer to make the video file, but it can’t, so this one does it."
+   }
+  ],
+  "stages/retakes.py::pick_takes": [
+   {
+    "message": "retakes: script line(s) 3 never said in the recording",
+    "say": "I couldn’t find line 3 of the script in the recording."
+   },
+   {
+    "message": "retakes: script line(s) 3, 7, 9 never said in the recording",
+    "say": "I couldn’t find lines 3, 7 and 9 of the script in the recording."
+   }
+  ],
+  "stages/scenes.py::scenes": [
+   {
+    "message": "One drawn scene was left out.",
+    "say": "I left out a drawn scene, because I couldn’t draw it."
+   },
+   {
+    "message": "A scene is drawn with icons, not with made pictures: no image service",
+    "say": "I drew a scene with icons, because I couldn’t make pictures for it."
+   }
+  ],
+  "stages/shorts.py::render_reframe": [
+   {
+    "message": "short 2: the cached piece is gone; the Short is built from the source pieces, without the bokeh stage's look",
+    "say": "Short 2 may look different from the video, because I made it from the original recording."
+   },
+   {
+    "message": "short 1: layout checks failed (overlay_overlap)",
+    "say": "Some graphics may be hard to see in short 1."
+   }
+  ],
+  "shorts_choice.py::windows": [
+   {
+    "message": "There is no sentence 14 in this recording.",
+    "say": "I couldn’t make one of the Shorts you chose, because sentence 14 is not in this recording."
+   },
+   {
+    "message": "The Short cannot be made: sentence 3 (“We start at the bridge.”) is not in the finished video.",
+    "say": "I couldn’t make one of the Shorts you chose, because sentence 3 is not in the finished video."
+   },
+   {
+    "message": "The Short cannot be made: in the finished video sentence 5 (“That was it.”) comes after sentence 2 (“We start here.”).",
+    "say": "I couldn’t make one of the Shorts you chose, because sentence 5 comes after sentence 2 in the finished video."
+   }
+  ],
+  "stages/thumbnails.py::_missing": [
+   {
+    "message": "thumbnails: 2 of 3 made: the rest of the edit is nearly the same picture, blurred, or too dark or bright",
+    "say": "I made 2 of 3 thumbnails. The other pictures were too alike, blurred, too dark or too bright."
+   },
+   {
+    "message": "thumbnails: 2 of 3 made: no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture",
+    "say": "I made 2 of 3 thumbnails. I found no other sharp picture of your face with open eyes."
+   },
+   {
+    "message": "thumbnails: 2 of 3 made: the other picture was too weak",
+    "say": "I made 2 of 3 thumbnails. The other pictures were too weak."
+   }
+  ],
+  "stages/transcribe.py::_check_transcript": [
+   {
+    "message": "Check the transcript at 12.30–14.10 seconds: speech has no matching words.",
+    "say": "Some words may be missing from the transcript. Listen to the recording from 0:12 to 0:14."
+   },
+   {
+    "message": "Check the transcript at 75.20–75.90 seconds: speech continues after the last word.",
+    "say": "Some words may be missing from the transcript. Listen to the recording at 1:15."
+   },
+   {
+    "message": "Check the transcript at 12.30–14.10 seconds: one word lasts unusually long.",
+    "say": "Some words in the transcript may be wrong. Listen to the recording from 0:12 to 0:14."
+   }
+  ],
+  "stages/transcribe.py::_sign_names": [
+   {
+    "message": "Could not read camera signs. Keeping the transcript.",
+    "say": "I couldn’t read the signs in the picture, so names are spelled as I heard them."
+   },
+   {
+    "message": "Camera signs supplied 2 spelling corrections. See work/signs.json for frames and times.",
+    "say": "I corrected 2 words in the transcript from signs in the picture."
+   },
+   {
+    "message": "Camera signs supplied 0 spelling corrections. See work/signs.json for frames and times.",
+    "say": null,
+    "why": "nothing was changed"
+   }
+  ],
+  "stages/transcribe.py::transcribe": [
+   {
+    "message": "The recording's sound is silent, so there are no words to read.",
+    "say": "The recording is silent, so there are no words to read."
+   },
+   {
+    "message": "Nobody was heard speaking in the recording, so there are no words to read.",
+    "say": "I heard nobody speaking in the recording, so there are no words to read."
+   },
+   {
+    "message": "Left out because nobody was heard speaking there: \"Thank you for watching.\" at 1:15.",
+    "say": "I left “Thank you for watching.” at 1:15 out of the transcript, because I heard nobody speaking there."
+   }
+  ],
+  "storyboard/offers.py::say": [
+   {
+    "message": "1 picture of your style is not in the approved storyboard: logo.png (part 2)",
+    "say": "1 picture of your style is not in the storyboard you approved. Look at part 2."
+   },
+   {
+    "message": "8 pictures of your style are not in the approved storyboard: a.png (part 10), b.png (part 2), c.png (part 4), d.png (part 5), e.png (part 2), f.png (part 7) and 2 more",
+    "say": "8 pictures of your style are not in the storyboard you approved. Look at parts 2, 4, 5, 7, 10 and the rest."
+   }
+  ],
+  "storyboard/approve.py::Gate._bind": [
+   {
+    "message": "storyboard: part 3 does not fit the recording: it lies after the end of the recording",
+    "say": "Part 3 of the storyboard doesn’t fit the recording."
+   }
+  ],
+  "thumbs/cutout.py::_run_matte": [
+   {
+    "message": "thumbnails: the subject is cut out on this computer's processor, which takes longer: out of memory",
+    "say": "This computer’s processor cuts you out for the thumbnails. This can take longer."
+   }
+  ],
+  "hearing.py::told": [
+   {
+    "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12",
+    "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12."
+   },
+   {
+    "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12, \"twice\" at 0:20, and 2 more",
+    "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12, “twice” at 0:20 and 2 more."
+   }
+  ],
+  "render/compose.py::_say_held": [
+   {
+    "message": "the last picture of screen.mkv comes at 9.23 s; the edit needs it for longer, so it is held from there on",
+    "say": "The picture of screen.mkv ends early, so its last picture stays on screen until the sound ends."
+   }
+  ],
+  "stages/render.py::window_path": [
+   {
+    "message": "take.mp4 was cut without encoding it again, so it is read from its start for every piece, which takes longer. Converted once with a video program it is faster.",
+    "say": "take.mp4 was trimmed in a way that makes this step slower. Export it once from a video program, and it goes faster."
+   }
+  ],
+  "stages/ingest.py::hold_short_pictures": [
+   {
+    "message": "the main picture ends 1.50s before the take's sound; a kept line there shows the last picture held (a freeze frame) until the sound ends",
+    "say": "The picture of your recording ends 1.5 seconds before its sound. If those words stay in, the last picture stands still."
+   },
+   {
+    "message": "the cam picture ends 2.00s before the take's sound; a kept line there shows the last picture held (a freeze frame) until the sound ends",
+    "say": "The camera picture ends 2 seconds before the sound. If those words stay in, the last picture stands still."
+   }
+  ],
+  "workfiles.py::lack_of_space": [
+   {
+    "message": "This run is likely to need about 41.20 GB of working space, and 12.30 GB are free on its disk. It may stop before the video is done.",
+    "say": "Your disk may be too full for this video: it needs about 41 GB and 12 GB are free. Please make some room."
+   }
+  ]
+ },
+ "relays": {
+  "engines/frames.py::worker_lane": [
+   "engines/remote.py::busy_notice"
+  ],
+  "engines/matte.py::_warn": [
+   "engines/matte.py::_vram_batch",
+   "engines/matte.py::_slowed"
+  ],
+  "engines/matte_birefnet.py::_GuardedFp16Session._switch": [
+   "engines/matte_birefnet.py::_GuardedFp16Session._health_fallback"
+  ],
+  "engines/matte_birefnet.py::birefnet": [
+   "engines/matte_birefnet.py::_GuardedFp16Session._health_fallback",
+   "engines/matte_birefnet.py::_session"
+  ],
+  "engines/remote.py::RemoteEngine._transfer.on_warning": [
+   "engines/remote.py::RemoteEngine._transfer"
+  ],
+  "engines/remote.py::RemoteEngine._transfer.on_worker_warning": [
+   "engines/matte.py::_warn",
+   "engines/matte_birefnet.py::birefnet",
+   "thumbs/cutout.py::_run_matte"
+  ],
+  "engines/remote.py::_unused": [
+   "engines/remote.py::unused_notice"
+  ],
+  "engines/select.py::ledger.notice": [
+   "engines/remote.py::Ledger.could",
+   "engines/remote.py::Ledger.idle"
+  ],
+  "pipeline.py::_run_stage": [
+   "toolreport.py::preflight",
+   "workfiles.py::lack_of_space"
+  ],
+  "stages/cards.py::_notice": [
+   "stages/cards.py::cards"
+  ],
+  "stages/graphics.py::_cards.warn": [
+   "stages/graphics.py::_extra_for"
+  ],
+  "stages/qa.py::features_family": [
+   "features.py::message"
+  ],
+  "storyboard/approve.py::Gate._name_left_out": [
+   "storyboard/offers.py::say"
+  ],
+  "stages/qa.py::storyboard_family": [
+   "storyboard/check.py::match"
+  ],
+  "stages/transcribe.py::_unaligned_notice": [
+   "stages/transcribe.py::align_mode"
+  ],
+  "engines/remote.py::Client.run": [
+   "engines/matte.py::_warn",
+   "engines/matte_birefnet.py::birefnet",
+   "thumbs/cutout.py::_run_matte"
+  ],
+  "engines/processors.py::Processors.of": [
+   "engines/processors.py::Processors.run"
+  ],
+  "engines/select.py::select": [
+   "engines/select.py::_chosen_gpu_gone",
+   "hardware.py::where_problem",
+   "engines/remote.py::_unused",
+   "engines/remote.py::RemoteEngine._lose",
+   "engines/remote.py::RemoteEngine._full",
+   "engines/remote.py::RemoteEngine._transfer"
+  ],
+  "stages/cards.py::cards": [
+   "closed.py::warning"
+  ],
+  "stages/graphics.py::_backdrop": [
+   "closed.py::warning"
+  ],
+  "stages/graphics.py::_cards": [
+   "closed.py::warning"
+  ],
+  "stages/qa.py::tools_family": "a tool, a job and what happened (toolreport.line): each job is held by test_every_job_of_the_tool_report_is_on_the_list",
+  "stages/shorts.py::shorts": [
+   "shorts_choice.py::windows"
+  ],
+  "stages/transcribe.py::transcribe": [
+   "hearing.py::told"
+  ],
+  "stages/render.py::window_path": [
+   "render/compose.py::_say_held"
+  ],
+  "stages/shorts.py::render_reframe": [
+   "render/compose.py::_say_held"
+  ],
+  "stages/ingest.py::ingest": [
+   "stages/ingest.py::hold_short_pictures"
+  ]
+ }
+}

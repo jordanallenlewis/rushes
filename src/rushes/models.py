@@ -19,7 +19,6 @@ progress events.
 from __future__ import annotations
 
 import contextlib
-import copy
 import hashlib
 import os
 import urllib.error
@@ -30,8 +29,6 @@ from functools import partial
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-import yaml
 
 from .cache import atomic_write
 from .contract import RushesError
@@ -53,21 +50,11 @@ def models_dir() -> Path:
     return Path(env) if env else user_cache_dir() / "models"
 
 
-_LOAD_CACHE: dict[tuple[str, int, int], list[dict]] = {}
-
-
 def load(path: Path | None = None) -> list[dict]:
-    """The registry's ``models:`` list. The parse (about 100 ms: the file holds every component too) is cached per
-    file version (path, size, mtime); each call returns its own copy."""
-    from .deps import registry_path  # noqa: PLC0415
+    """The registry's ``models:`` list. Each call returns its own copy (the parse is kept: ``deps.load_models``)."""
+    from .deps import load_models  # noqa: PLC0415
 
-    p = path or registry_path()
-    st = p.stat()
-    key = (str(p), st.st_size, st.st_mtime_ns)
-    if key not in _LOAD_CACHE:
-        _LOAD_CACHE.clear()
-        _LOAD_CACHE[key] = list(yaml.safe_load(p.read_text(encoding="utf-8")).get("models") or [])
-    return copy.deepcopy(_LOAD_CACHE[key])
+    return load_models(path)
 
 
 def _entry(id: str, registry: list[dict] | None) -> dict:

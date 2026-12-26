@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -345,6 +346,8 @@ def _hand_out(src: Path, ctx: Ctx, folder: str, name: str) -> Path | None:
         _remove(tmp)
         return None
     _place(tmp, dst)
+    # which of them the current settings use (by name: no part of what an engine makes)
+    importlib.import_module(".workfiles", __package__).range_used(ctx.outdir, ctx.stage, f"{folder}/{name}")
     return dst
 
 

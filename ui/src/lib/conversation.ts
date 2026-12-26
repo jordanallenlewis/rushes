@@ -297,26 +297,13 @@ export function candidateLabel(label: string) {
   return Number(scale[1]) === 1 ? 'No zoom' : `Zoom to ${Math.round(Number(scale[1]) * 100)}%`;
 }
 
-export function noticeLine(text: string) {
-  const face = text.match(/no face track on piece (\d+)/i);
-  if (face) return 'I lost track of your face, so the camera stays still here.';
-  if (/no face track/i.test(text)) return 'I couldn’t follow your face, so I skipped the camera moves that depend on it.';
-  if (/no camera moves/i.test(text)) return 'I kept the framing still.';
-  if (/^retakes: script line/.test(text)) return 'I couldn’t find every line of the script in the recording.';
-  if (/^graphics: off,/.test(text)) return 'I couldn’t draw the cards for this video.';
-  if (/using the built-in renderer/.test(text)) return 'I used the built-in renderer. Check how the graphics look.';
-  if (/no headroom/.test(text)) return 'I kept the picture still to avoid cutting off the top of your head.';
-  if (/^short .*layout checks failed/.test(text)) return 'Some graphics may be hard to see in the short video.';
-  return 'I found something worth checking. Open Details for the original note.';
-}
-
 /** Unsure: the agent says so and asks for a look. */
 export { unsure };
 /** At least this many sure choices of one kind fold into one quiet line. */
 export const ROUTINE = 3;
 export type DecisionRow =
   | { key: string; time: number; kind: 'decision'; decision: Decided }
-  | { key: string; time: number; kind: 'routine'; group: DecisionGroup; items: Decided[] };
+  | { key: string; time: number; kind: 'routine'; group: DecisionGroup; items: Decided[]; same?: string };
 
 /** Every decision as one message, in the order they were made; routine ones of a kind fold into one line. */
 export function decisionRows(decisions: Decided[]): DecisionRow[] {
@@ -329,6 +316,18 @@ export function decisionRows(decisions: Decided[]): DecisionRow[] {
     ];
   }).sort((a, b) => a.time - b.time);
 }
+/** Two decisions in a row that read the same are one line too: it says what they say, and how often. `merge` asks it for each
+ *  row that follows another, so that a message between them keeps them apart. Null: two lines. */
+export function joinRepeats<T extends { kind: string }>(last: T | DecisionRow, row: T | DecisionRow): DecisionRow | null {
+  const items = isDecision(last) ? [last.decision] : isRoutine(last) && last.same ? last.items : [];
+  if (!isDecision(row) || !items.length || reads(items[0]) !== reads(row.decision)) return null;
+  const all = [...items, row.decision];
+  return { key: 'same-' + items[0].id, time: (last as DecisionRow).time, kind: 'routine', group: groupDecisions(all)[0], items: all, same: spoken(items[0]).did };
+}
+const isDecision = (row: { kind: string }): row is Extract<DecisionRow, { kind: 'decision' }> => row.kind === 'decision';
+const isRoutine = (row: { kind: string }): row is Extract<DecisionRow, { kind: 'routine' }> => row.kind === 'routine';
+/** What a decision's message reads as. */
+const reads = (d: Decided) => JSON.stringify([spoken(d), d.video_t == null ? null : fmtTime(d.video_t), d.takes?.id]);
 
 const LINES: Partial<Record<string, (n: number) => string>> = {
   camera: (n) => `Made ${n} camera moves`, softcuts: (n) => `Softened ${n} cuts`, broll: (n) => `Added ${n} supporting clips`,
@@ -340,10 +339,20 @@ export function routineLine(group: Pick<DecisionGroup, 'id' | 'name'>, count: nu
   return LINES[group.id]?.(count) ?? `${group.name}: ${count} choices`;
 }
 
-/** Rows from the panel and the thread's messages, oldest first. */
-export function merge<T extends { key: string; time: number }>(items: T[], messages: ThreadMessage[]): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
-  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message }));
-  return [...items.map((item) => ({ key: item.key, time: item.time, item })), ...turns].sort((a, b) => a.time - b.time);
+/** Rows from the panel and the thread's messages, oldest first. A row that reads the same as the one before it is left out:
+ *  of two that can be undone the newer stays, and once it is undone the older shows again. What the person said always stays. `join` makes one row of two that follow each other, or says null. */
+export function merge<T extends { key: string; time: number; text?: string; undo?: boolean }>(items: T[], messages: ThreadMessage[], join?: (last: T, row: T) => T | null): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
+  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) + (message.status === 'noted' ? ' (not applied)' : '') }));
+  const all = [...items.map((item) => ({ key: item.key, time: item.time, item, undo: !!item.undo, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
+  const out: typeof all = [];
+  for (const row of all) {
+    const last = out.at(-1);
+    const one = last && 'item' in last && 'item' in row ? join?.(last.item, row.item) : null;
+    if (one) out[out.length - 1] = { key: one.key, time: one.time, item: one, undo: !!one.undo, text: one.text };
+    else if (!row.text || row.text !== last?.text) out.push(row);
+    else if (row.undo) out[out.length - 1] = row;
+  }
+  return out.map(({ text: _, undo: __, ...row }) => row);
 }
 
 export function plain(text: string) {

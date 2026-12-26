@@ -509,7 +509,7 @@ def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", **settings):
     folder = tmp_path / "look"
     folder.mkdir()
     y = _noise(loud, duration, [(a, b) for _, a, b in spec])
-    for name in ("voice24.wav", "voice16.wav"):
+    for name in ("voice24.wav", "heard16.wav"):
         sf.write(folder / name, y, RATE)
     words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(spec)]
     talk = row("take.mp4", "talk" if spec else "footage", words, [shot(0.0, duration, 0.0)], duration, dir=str(folder), kind=kind)
