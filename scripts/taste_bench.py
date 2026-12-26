@@ -134,7 +134,7 @@ def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
                 "settled": None, "new": good, "old": copy, "from": pair["id"], "traps": traps}  # fmt: skip
 
     for n in range(max(KNOWN_LEAST, len(ways), len(there)) if there else 0):
-        out.append(spoiled(*there[n % len(there)], n % len(there) + n // len(there)))  # another way for each recording
+        out.append(spoiled(*there[n % len(there)], n))  # another way each time
     open_ = {s: plain.TRAPS - sum(s in p["traps"] for p in out) for s in plain.needed(pairs)}
     more = [(p, k, w) for p, _ in there for k in ("new", "old") if p[k] for w in range(len(ways))]
     for choice in rng.sample(more, min(len(more), 60)) if any(n > 0 for n in open_.values()) else ():
@@ -212,7 +212,8 @@ def report(doc: dict) -> str:
             got = [p.get("outcome") for p in pairs if p["kind"] == kind]
             lines.append(f"| {kind} | {got.count('new')} | {got.count('old')} | {got.count('same')} |")
         lines.append("")
-    lines += ["| Recording | Better | Why | Old: seconds, by | New: seconds, by |", "|---|---|---|---|---|"]
+    header = "Better" if t or not doc["judge"] else "Better (does not count)"
+    lines += [f"| Recording | {header} | Why | Old: seconds, by | New: seconds, by |", "|---|---|---|---|---|"]
     better = {"new": "new", "old": "old", "same": "tie", None: "-"}
     for p in pairs:
         by = [f"{m['seconds']} s, {m['by']}" if m["ok"] else "nothing" for m in (p["made_old"], p["made_new"])]
@@ -243,7 +244,7 @@ def report(doc: dict) -> str:
         ]
         for p in doc["pairs"]:
             if p["known"] and p.get("looks"):
-                got = {p["expect"]: "right", None: "no answer", "same": "missed"}.get(p["outcome"], "wrong")
+                got = {None: "no answer", "same": "missed", p["expect"]: "right"}.get(p["outcome"], "wrong")
                 also = ", ".join(plain.told(s) for s in p.get("traps", ())) or "-"
                 why = _named(p["why"].replace("{new}", "the original").replace("{old}", "the spoiled one"))
                 lines.append(f"| {p['from']} | {p['known']} | {also} | {got} | {_cell(why)} |")
@@ -453,9 +454,13 @@ def _result(doc: dict, judged: bool, stopped: str | None, open_: bool) -> int:
     result = verdict(real, measured)
     doc["summary"] = f"{result.pop('summary')}" + (f" {some(left, 'recording')} could not be measured." if left else "")
     doc["result"] = result | {"not_measured": left}
-    if not {"new", "old"} & set(measured) and (left or any(not p["settled"] for p in real)):
-        doc["summary"] = f"No verdict. {doc['summary']}"
-        return NO_VERDICT
+    if not {"new", "old"} & set(measured):
+        if left or any(not p["settled"] for p in real):
+            doc["summary"] = f"No verdict. {doc['summary']}"
+            return NO_VERDICT
+        doc["summary"] = (
+            f"Both versions made exactly the same for {some(len(real), 'recording')}: there is nothing to choose between."
+        )
     return 0
 
 

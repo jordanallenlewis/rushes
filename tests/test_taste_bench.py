@@ -845,6 +845,7 @@ def test_one_version_twice_is_made_twice(tmp_path, monkeypatch, take):
     ]
     assert bench.main([*cmd, "--only", "r0"]) == 0
     doc = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert "made exactly the same for 1 recording:" in doc["summary"]
     assert doc["result"]["ties"] == 1 and len((tmp_path / "w" / "made" / "started.txt").read_text().split()) == 2
 
 

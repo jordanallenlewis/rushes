@@ -134,6 +134,8 @@ def test_a_judge_that_only_measures_brightness_names_no_winner(run, tmp_path, mo
     code, doc, report = run("thumbnails")
     assert all(p["made_new"]["ok"] and p["made_old"]["ok"] for p in doc["pairs"] if not p["known"])
     assert code == bench.NO_VERDICT and "result" not in doc and "clearly" not in report.split("## How")[0]
+    assert "| Recording | Better (does not count) |" in report
+    assert report.count("| the same thing twice | - | right |") == 2
 
 
 def test_a_plain_thing_no_known_pair_covers_is_named_and_gives_no_verdict():
@@ -158,10 +160,11 @@ def test_what_all_winners_have_in_common_is_told():
     assert bench.plain.of_all_winners(rows) == ["+seconds"] and bench.plain.of_all_winners(rows[:4]) == []
 
 
-def test_every_way_to_spoil_is_used_even_with_one_recording():
+@pytest.mark.parametrize("recordings_", [1, 5, 6])
+def test_every_way_to_spoil_is_used_even_with_few_recordings(recordings_):
     for what in ("storyboards", "thumbnails"):
         rng = random.Random(3)
-        known = bench.known_pairs(what, [pair(a_side(what, rng), a_side(what, rng))], 1)
+        known = bench.known_pairs(what, [pair(a_side(what, rng), a_side(what, rng), f"r{k}") for k in range(recordings_)], 1)
         assert {p["known"] for p in known} == {*views.WORSE[what], "the same thing twice"}
         assert sum(p["expect"] == "same" for p in known) == bench.TWICE
 
