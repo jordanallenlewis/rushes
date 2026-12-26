@@ -686,6 +686,24 @@ test('a clip that runs through years shows its first and last picture, and the s
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('a start the final check would refuse is named, and the clip there still shows the years that fit', async ({ page }) => {
+  const words = structuredClone(data.words), board = structuredClone(data.board);
+  words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
+  board.beats[0].seen = { ...over('low-water.mp4', 1, 6), from: 21.72, otherwise: { kind: 'speaker' } };
+  const s = await open(page, { board, words, fits: { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } }, unclean: { [A]: { no_start: [[said[1][1], 'runs_on']] } } });
+  await part(page, TITLES[0]).click();
+  const row = page.getByTestId('pictures').locator('.row').first(), note = page.getByText('The video cannot start here');
+  await expect(row).toContainText('to 2023');
+  await expect(note).toHaveCount(0);
+  await page.getByRole('button', { name: 'Start one word later' }).first().click();
+  await expect(note).toContainText('The nearest line that can');
+  await page.getByRole('button', { name: 'End one word earlier' }).first().click();
+  await expect(note).toHaveCount(1);
+  await expect(row).toContainText('to 2023');
+  await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['start', 'fit', 'end', 'fit']);
+  await shot(page, 'edge-and-years');
+});
+
 test('a clip still shows the years that fit after its part or the picture beside it changed', async ({ page }) => {
   const words = structuredClone(data.words), board = structuredClone(data.board);
   words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
