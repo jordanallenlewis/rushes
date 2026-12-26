@@ -68,6 +68,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/notes", "profile notes"),
+    ("PUT", "/api/look/video/{name}", "profile suggest"),
+    ("POST", "/api/look/picture", None),
+    ("POST", "/api/look/save", "profile suggest"),
     ("POST", "/api/profiles/{profile}/update", "profile update"),
     ("POST", "/api/profiles/{profile}/back", "profile restore"),
     ("POST", "/api/profiles/{profile}/remove", "profile remove"),
@@ -214,6 +217,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "profile_keys": True,
         "profile_preview": True,
         "hardware_live": True,
+        "look": True,  # PUT /api/look/video/{name}, POST /api/look/picture and /save; style-match?look=1 (#1049)
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,

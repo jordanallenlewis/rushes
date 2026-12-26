@@ -29,6 +29,7 @@ from pathlib import Path
 from .. import join_style as J
 from .. import layout as LAY
 from .. import overlays, redact
+from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..engines.face import display_size
@@ -72,6 +73,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         ctx.w(n)
         for n in ("ingest.json", "edl.json", "words.json", "sentences.json", "analysis.json", "picture.json", "redact.json")
     ]
+    if VL.split(ctx.p):
+        paths.append(ctx.w("voice.wav"))  # where the voice really starts
     if ctx.w("salience.json").exists():
         paths.append(ctx.w("salience.json"))
     paths += broll_input(ctx) + layout_edits(ctx)
@@ -325,7 +328,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     "layout",
     edits=("layout",),
     reads=[
-        *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"),
+        *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", *VL.READS),
         *J.reads("layout"),
     ],
     inputs=_inputs,
@@ -381,7 +384,10 @@ def layout(ctx: Ctx) -> None:
     res = LAY.solve(
         words, sents, pieces, edl.get("chapters") or [], runtime, fps, cfg,
         salience=salience, activity=activity, blocked=blocked, vetoes=vetoes, pins=pins,
-        voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+        voice_lead=VL.overlay_lead(ctx.p, fps),
+        split=VL.split(ctx.p),
+        late=VL.late_voice(ctx.w("voice.wav")) if VL.split(ctx.p) else VL.written,
+        straight=set(ctx.p("cut.straight_joins") or ()),
         fade_out_f=round(J.join_s(ctx.p, "layout") * fps),
     )  # fmt: skip
     for k, c in enumerate(res.considered):  # agent mind: one considering + decided pair per appearance

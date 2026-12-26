@@ -12,6 +12,8 @@ export interface Seen {
   file?: string; from?: number; hold?: number; shows?: string; say?: string; why?: string; shot?: number;
   start?: { word: string; t: number };
   more?: Seen[]; otherwise?: Seen; until_then?: Seen; then?: string[];
+  /** The picture of the part before goes on here, until the next one comes (src/rushes/storyboard/run_on.py). */
+  runs_on?: boolean;
 }
 export interface BeatCard { kind: 'title-card' | 'end-card' | 'callout'; text: string; sub?: string; t?: number }
 export interface Beat {
@@ -373,7 +375,7 @@ function view(s: Seen): string {
   if (s.kind === 'scene') return shows ?? 'What the camera is pointed at';
   if (s.kind === 'sound') return 'No picture: this is a sound recording';
   if (s.kind === 'missing') return s.say?.replace(/\.$/, '') ?? 'A shot that is not filmed yet';
-  return shows ?? `Your clip “${fileName(s.file ?? '')}”`;
+  return (shows ?? `Your clip “${fileName(s.file ?? '')}”`) + (s.runs_on ? ' runs on' : '');
 }
 /** What is seen, line by line. `missing`: the first line is a shot nobody has yet. `title`: the board's title, which the
  *  title card says. */
@@ -496,6 +498,24 @@ export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureF
   return null;
 }
 
+const FLASH_S = 1; // less of the speaker than this between two pictures is a flash (rushes.broll.FLASH_S)
+/** The clips over every part, `at` and `end` in seconds from the part's own start. As the build lays them, the speaker
+ *  never flashes up between two of them: the first runs on as far as its file goes, also into the next part, and the
+ *  next one starts early for the rest (src/rushes/storyboard/run_on.py `close`). */
+function shownParts(kept: Part[], byId: Map<string, Beat>, files: Record<string, FileInfo>): Shown[][] {
+  const all = kept.flatMap((p) => shownOver(byId.get(p.id)!, p).map((x) => ({ seen: x.seen, at: p.from + x.at, end: p.from + x.end })));
+  all.forEach((b, i) => {
+    const a = all[i - 1];
+    const gap = a ? b.at - a.end : 0;
+    if (gap <= EPS || gap >= FLASH_S) return;
+    const f = files[a.seen.file ?? ''];
+    const left = a.seen.kind === 'still' ? gap : Math.min(gap, Math.max(0, (f?.duration ?? 0) - (a.seen.from ?? 0) - (a.end - a.at)));
+    b.at -= gap - left;
+    a.end = b.at;
+  });
+  return kept.map((p) => all.filter((x) => x.end > p.from + EPS && x.at < p.from + p.s - EPS).map((x) => ({ seen: x.seen, at: r3(x.at - p.from), end: r3(x.end - p.from) })));
+}
+
 /** The still that stands for a part on its card. */
 export function posterOf(b: Beat, p: Part): { file: string; at: number } {
   const over = shownOver(b, p)[0];
@@ -530,9 +550,10 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     if (f && f.kind !== 'video') return { kind: 'still' };
     return { kind: 'video', source: file, from: Math.max(0, from), still: f && media.still(f.key, Math.min(from, Math.max(0, f.duration - 0.2))) };
   };
+  const over_ = shownParts(kept, byId, files);
   kept.forEach((p, i) => {
     const b = byId.get(p.id)!;
-    const over = shownOver(b, p);
+    const over = over_[i];
     // the picture changes where a clip begins or ends, and where a pause is taken out
     const cuts = new Set([0, p.s]);
     for (const x of over) cuts.add(r3(x.at)).add(r3(x.end));
@@ -556,7 +577,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
         at: p.from + at, dur: end - at, voice: files[b.at.file]?.voice ? { source: b.at.file, from } : undefined,
         picture: clipNow?.seen.file ? picture(clipNow.seen.file, (clipNow.seen.from ?? 0) + at - clipNow.at) : picture(b.at.file, from),
       };
-      if (shots.length && last === undefined) shot.join = JOINS[kept[i - 1]?.join ?? ''];
+      if (shots.length && last === undefined) shot.join = clipNow && clipNow.at < -EPS ? undefined : JOINS[kept[i - 1]?.join ?? ''];
       else if (last !== undefined && last !== clipNow) shot.join = { style: 'dissolve', s: 0.3 };
       if (style && !clipNow) shot.speaker = true;
       if (push && !clipNow) shot.camera = { from: [1 + 0.08 * (at / p.s), 0, 0], to: [1 + 0.08 * (end / p.s), 0, 0] };

@@ -20,6 +20,7 @@ import copy
 import difflib
 import importlib
 import os
+import re
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -243,6 +244,11 @@ def name_of(p: Path) -> str:
     file name is only the version, so two styles would share a folder)."""
     ref = hub_ref(p)
     return ref.rpartition("@")[0].replace("/", "--") if ref else Path(p).stem
+
+
+def is_bare(name: str) -> bool:
+    """Whether ``name`` can only be the name of a profile, never a path."""
+    return re.fullmatch(r"[^./~\\:\s-][^/\\:\0]*(?<!\.toml)", name) is not None
 
 
 def asked_name(name: str) -> str:
@@ -581,6 +587,9 @@ def load(
             cli_values[table] = {**(whole if isinstance(whole, dict) else {}), k[len(table) + 1 :]: val}
         else:
             cli_values[k] = val
+    if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # an agent that asks for what the style asks for anyway takes no credit
+        same = [k for k in ("review.storyboard", "review.signoff") if k in cli_values and cli_values[k] == flat.get(k)]
+        cli_values = {k: v for k, v in cli_values.items() if k not in same}
     if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
         # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
         raise ProfileError(
@@ -713,6 +722,9 @@ def validate(prof: Profile) -> list[str]:
             bad = [k for k in (e.instance or {}) if k not in (e.schema.get("properties") or {})]
             for k in bad:
                 full = f"{parent}.{k}" if parent else k
+                if parent == "scan" and os.environ.get("RUSHES_AGENT_GUARD") == "1":  # a slip there can be a hidden word
+                    errs.append("scan: a key that is not known; known keys: " + ", ".join(e.schema.get("properties") or {}))
+                    continue
                 known = list((e.schema.get("properties") or {}).keys())
                 hint = difflib.get_close_matches(k, known, n=1)
                 src = prof.source.get(full) or next((s for kk, s in prof.source.items() if kk.startswith(full + ".")), "?")
@@ -722,7 +734,10 @@ def validate(prof: Profile) -> list[str]:
                 )
             continue
         src = prof.source.get(path, "?")
-        errs.append(f"{path}: {e.message} (in {src})")
+        # the words somebody hides are never said, also not in the message about them
+        hidden = path == "scan" or path == "scan.words" or path.startswith("scan.words.")
+        what = 'must be a list of words, like ["word", "two words"]' if path != "scan" else "must be a section"
+        errs.append(f"{path}: {what if hidden else e.message} (in {src})")
     from .engines import PORTS  # noqa: PLC0415
 
     for top in tree:  # a plugin family section passes the schema; one spelled like a core section is a typo

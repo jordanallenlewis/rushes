@@ -65,6 +65,11 @@ def of(take: Path | str) -> dict | None:
         return None
 
 
+def made(take: Path | str) -> dict | None:
+    """The script the recordings were made from, or None before the first time."""
+    return of(take) if (Path(take) / "_rushes" / ".idea" / "made.json").is_file() else None
+
+
 def on_ground(take: Path | str, file: str) -> bool:
     """Whether a recording is a line that Rushes put on its plain ground: nobody is to be seen in it."""
     if (doc := of(take)) is None or (ln := by_file(doc).get(file)) is None or script.filmed(ln):

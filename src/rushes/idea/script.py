@@ -24,7 +24,7 @@ from typing import Any
 from ..artifacts import read_artifact, write_artifact
 from ..cache import read_text_shared
 from ..contract import RushesError
-from ..media import VIDEO_EXT
+from ..media import AUDIO_EXT, VIDEO_EXT
 
 FILE = "script.json"
 FILES = "line-{:04d}.mov"
@@ -95,11 +95,9 @@ def there(take: Path) -> bool:
 
 def in_the_way(take: Path) -> str:
     """Why a folder is no place for a new video from an idea, or "". What Rushes will write there may be somebody's already."""
-    from ..project_desk import sources  # noqa: PLC0415
-
     if there(take):
         return "has a script already"
-    if sources(take):
+    if any(p.suffix.lower() in VIDEO_EXT | AUDIO_EXT and p.is_file() and p.name[0] != "." for p in take.iterdir()):
         return "holds recordings"
     mine = re.compile(r"(line-\d{4}\..+|transcript\.(srt|vtt|json)|words\.json|script\.json)")
     names = sorted(p.name for p in take.iterdir() if mine.fullmatch(p.name))

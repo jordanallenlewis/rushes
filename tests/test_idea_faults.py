@@ -299,3 +299,11 @@ def test_another_voice_program_speaks_every_line_again(take, tmp_path):
     got = speak.make(ctx_of(take, prof), doc)
     assert len(got["made"]) == 2 and "other" in got["voice"]
     assert all((take / f"line-0{k}00.mov").read_bytes() != b for k, b in zip((1, 2), before, strict=True))
+
+
+def test_a_folder_with_pictures_is_a_place_for_an_idea(take):
+    """The person lays their pictures ready first, and then names them in the script."""
+    (take / "barrel.jpg").write_bytes(b"x")
+    assert script.in_the_way(take) == ""
+    (take / "talk.mp4").write_bytes(b"x")
+    assert script.in_the_way(take) == "holds recordings"

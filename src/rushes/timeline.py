@@ -13,6 +13,16 @@ body, wherever words are placed (``runs``).
 A word belongs to the output when at least ``min_share`` (default half) of its duration lies inside kept pieces; its
 output times are clipped to the piece(s) it lands in. A word that spans a cut between two kept pieces maps to one
 contiguous output interval, because the pieces are adjacent on the output.
+
+**Sound beside the picture.** ``src0``/``src1`` and ``f0``/``f1`` are the picture's. At a join the sound may change some
+frames before the picture (a J-cut) or after it (an L-cut, or a word that sounds on): the piece after the join carries
+``split`` with ``s``, the seconds the sound changes later than the picture (negative: earlier). Inside a piece picture and
+sound stay together, and no length changes. ``heard`` gives a piece as it is heard, ``heard_pieces`` the same for the
+EDL's rows; words and take times are placed by them (``words_in_pieces``, ``to_output``).
+
+Invariants:
+- An edit without ``split`` is heard exactly where it is seen. Test: tests/test_word_over_scene.py::test_without_an_offset_nothing_changes
+- The sound of a join moves whole samples, so no length changes. Test: tests/test_word_over_scene.py::test_the_sound_runs_on_under_the_next_picture
 """
 
 from __future__ import annotations
@@ -39,10 +49,56 @@ class Piece:
     hold: tuple[tuple[int, int], ...] = ()  # [k0, k1) frame offsets shown as a still (``rushes.holds``)
     word_ends: tuple[tuple[float, float, float], ...] = ()  # (original start, original end, corrected end) in take time
     copy: bool = False  # a cold open's copy of a line that also plays in the body
+    sound0: float = 0.0  # its sound starts this much later than its picture (s; negative: earlier)
+    sound1: float = 0.0  # and ends this much later
 
     @property
     def frames(self) -> int:
         return self.f1 - self.f0
+
+
+def heard(p: Piece) -> Piece:
+    """The piece as it is heard: the same piece unless a join beside it is split."""
+    if not p.sound0 and not p.sound1:
+        return p
+    a, b = p.sound0, p.sound1
+    return replace(p, src0=p.src0 + a, out0=p.out0 + a, src1=p.src1 + b, out1=p.out1 + b, sound0=0.0, sound1=0.0)
+
+
+def sound_shift(frames: int, fps: float) -> float:
+    """``frames`` of the output as seconds that are a whole number of samples at 48 kHz."""
+    return round(frames * 48000 / fps) / 48000
+
+
+def _shift(p: dict) -> float:
+    return float((p.get("split") or {}).get("s") or 0.0)
+
+
+def heard_pieces(pieces: list[dict]) -> list[dict]:
+    """The EDL's rows as they are heard: their times moved to where the sound changes. The same list without a split."""
+    if not any(p.get("split") for p in pieces):
+        return pieces
+    out = []
+    for p, q in zip(pieces, [*pieces[1:], {}]):
+        a, b = _shift(p), _shift(q)
+        row = {k: v for k, v in p.items() if k != "split"}
+        row |= {"src0": float(p["src0"]) + a, "src1": float(p["src1"]) + b}
+        if "out0" in p:
+            row |= {"out0": float(p["out0"]) + a, "out1": float(p["out1"]) + b}
+        out.append(row)
+    return out
+
+
+def heard_in(pieces: list[Piece], k: int) -> list[tuple[float, float]]:
+    """The take times heard while the picture of piece ``k`` shows, in order: its own, and at a split join the end of the
+    piece before it or the start of the one after it."""
+    p, out = pieces[k], []
+    if p.sound0 > 0 and k:
+        out.append((pieces[k - 1].src1, pieces[k - 1].src1 + p.sound0))
+    out.append((p.src0 + max(0.0, p.sound0), p.src1 + min(0.0, p.sound1)))
+    if p.sound1 < 0 and k + 1 < len(pieces):
+        out.append((pieces[k + 1].src0 + p.sound1, pieces[k + 1].src0))
+    return out
 
 
 def frame_pieces(spans: list[tuple[float, float]], fps: float, rush: str = "main") -> list[Piece]:
@@ -80,7 +136,7 @@ def runs(pieces: list[Piece]) -> list[list[Piece]]:
 def to_output(pieces: list[Piece], t_take: float) -> float | None:
     """Take time -> output time in the body; None when the instant was cut. At a source instant shared by two pieces,
     the first."""
-    for p in pieces:
+    for p in map(heard, pieces):
         if p.copy:
             continue
         if p.src0 - _EPS <= t_take <= p.src1 + _EPS:
@@ -103,6 +159,7 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
     Output times are clipped to the kept part of the word. A zero-length word is kept when its instant is kept. A word
     of a cold open comes twice: in the copy, then in the body (``runs``).
     """
+    pieces = [heard(p) for p in pieces]
     ends = {(a, b): end for p in pieces for a, b, end in p.word_ends}
     out: list[list] = []
     if len(split := runs(pieces)) > 1:
@@ -228,8 +285,10 @@ def from_dicts(pieces: list[dict], fps: float = 30.0) -> list[Piece]:
             tuple((int(a), int(b)) for a, b in p.get("hold") or ()),
             tuple((float(a), float(b), float(end)) for a, b, end in p.get("word_ends") or ()),
             bool(p.get("cold_open")),
+            _shift(p),
+            _shift(q),
         )
-        for p in pieces
+        for p, q in zip(pieces, [*pieces[1:], {}])
     ]
 
 

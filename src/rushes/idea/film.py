@@ -35,11 +35,16 @@ STOPS = {"hands-on": "script", "guided": "storyboard", "hands-off": "film"}
 STILL = "still.png"
 
 
-def fits(prof: Any) -> None:
-    """Only a style that joins the recordings of the lines makes a video of them."""
+def joins(prof: Any) -> bool:
+    """Whether a style joins the recordings of the lines."""
     import fnmatch  # noqa: PLC0415
 
-    if not fnmatch.fnmatch(script.FILES.format(script.STEP), str(prof.get("ingest.clips") or "")):
+    return fnmatch.fnmatch(script.FILES.format(script.STEP), str(prof.get("ingest.clips") or ""))
+
+
+def fits(prof: Any) -> None:
+    """Only a style that joins the recordings of the lines makes a video of them."""
+    if not joins(prof):
         raise RushesError(
             "usage", f"The style {prof.name} is for recordings, not for a video from an idea.",
             fix='use the style idea, or one of your own with extends = "idea"',

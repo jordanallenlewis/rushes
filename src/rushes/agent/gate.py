@@ -10,6 +10,7 @@ anything is returned. The rule, by what the result can hold:
    both: ``disclosure.refusal``, the check every hosted model
    call passes, over each whole transcript, the text of the result itself and the project's restrictions. One finding
    withholds every result of that take, also a state table.
+   ``locked`` without data (another run holds the project) passes when its own text is clean: nothing was read.
 3. **No transcript yet**: the pipeline must be able to start, so ``STATE_TOOLS`` (stage names,
    states, messages) and the error of any tool pass when their own text is clean, the project is not restricted, and
    the transcript file the take brings along (``transcript.json`` ...), if any, is clean too. Withheld: a successful
@@ -20,7 +21,8 @@ anything is returned. The rule, by what the result can hold:
 The state looked at is the one after the command, so the run that writes the transcript is judged by that transcript.
 A withheld result is an error envelope with the reason (sentence ids and rule names, never the text found); the
 command has run, its files are in the run folder and the session goes on. ``scan.words`` entries are themselves words
-the user wants kept private, so they are blanked in every result.
+the user wants kept private, so they are blanked in every result (``hide_words``), and the words hidden in one style of a
+recording count for every style an agent uses it with (``hidden_words``).
 
 Pictures (``pictures_refusal``) need the person's leave (``rushes mcp --pictures``), a transcript that passed, and the
 text in each picture read and found clean, which takes the OCR extra: without it no picture leaves.
@@ -31,10 +33,12 @@ Not covered: files the agent program opens by itself (docs/explanation/agent-ses
 from __future__ import annotations
 
 import contextlib
+import functools
+import json
 import os
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +47,14 @@ from .child import AGENT_ENV
 
 NO_TAKE = frozenset(
     {"rushes_contract", "rushes_stages", "rushes_doctor", "rushes_profile_show", "rushes_profile_validate"}
-    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_devices"}
+    | {
+        "rushes_styles",
+        "rushes_style_new",
+        "rushes_style_change",
+        "rushes_style_get",
+        "rushes_style_from_video",
+        "rushes_devices",
+    }
 )
 NAMES = frozenset({"rushes_projects"})  # of no single take: only names, numbers and states, and those are read
 STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff", "rushes_idea"})
@@ -56,6 +67,17 @@ FIX = (
     "go on without this result and tell the user; they can run the same `rushes` command in a terminal to read it, "
     "or take the finding out of the footage"
 )
+# Two reasons that go away by reading the recording to its end. ``OF_BOARD``: it was the storyboard's reading that stopped.
+HALF_READ = "transcribe did not finish, so the words it left are unchecked"
+UNREAD = "there is no work/sentences.json yet, so the take text in this result is unchecked"
+NO_CHECK = "a file or a name of this project cannot be read: tell the person, who can look into its folder"
+OF_BOARD = " (of the storyboard)"
+READ_FIRST = {
+    HALF_READ: "the recording is not read to its end: a run still reads it, or was stopped. Wait for it or run the video again, then ask again",
+    HALF_READ
+    + OF_BOARD: "the recording is not read to its end: that is still going on, or was stopped. Wait for it or make the storyboard again, then ask again",
+    UNREAD: "the recording has not been read yet: make the storyboard, or run the video, then ask again",
+}
 # Cache keys and digests: 16, 32 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
 _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})")
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
@@ -66,9 +88,9 @@ _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 _DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
 # The fields that hold such ids, or the digests that name an entry of the history. Free text is never in one of them.
 _ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
-_ENTRY_FIELDS = frozenset({"entry", "ops", "history"})
+_ENTRY_FIELDS = frozenset({"entry", "ops", "history", "op", "undo", "redo"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
-_PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
+_PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen|type@[0-9]{1,8}))?")
 _ENV_LOCK = threading.Lock()
 
 
@@ -100,7 +122,20 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                 if _RUN_ID.fullmatch(v):
                     continue
                 if (
-                    field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "edits", "rev", "digest", "sha256"}
+                    field == "inputs"
+                    or k
+                    in {
+                        "key",
+                        "planned_key",
+                        "asked_key",
+                        "qa_inputs",
+                        "edits",
+                        "rev",
+                        "digest",
+                        "sha256",
+                        "settings",
+                        "vertical cuts",
+                    }
                 ) and _DIGEST.fullmatch(v):
                     continue
                 if field == "inputs" or k == "input":
@@ -121,23 +156,121 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
         yield value
 
 
+def _named_ids(value: Any, field: str = "") -> Iterator[str]:
+    """The decision ids in the fields that hold them."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from _named_ids(v, k)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _named_ids(v, field if isinstance(v, str) else "")
+    elif isinstance(value, str) and field in _ID_FIELDS and _DECISION_ID.fullmatch(value):
+        yield value
+
+
 def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
     """Every string of the envelope (numbers are sizes, times and scores), without digests and without ``paths`` (the folders the agent itself named). The
     separator keeps a pattern from matching across two unrelated strings."""
     text = "\n|\n".join(_strings(env))
-    for p in paths:
+    for p in (*paths, *_named_ids(env)):  # a sentence may name a decision that stands beside it under its id
         text = text.replace(p, "")
     return text
 
 
+_ABOUT_A_KEY = frozenset({"key", "label", "about", "from"})  # what a row about a setting says beside its values
+
+
+def _holds_words(key: Any) -> bool:
+    return isinstance(key, str) and (key == "scan.words" or key.startswith("scan.words."))
+
+
 def hide_words(value: Any) -> Any:
-    """``value`` with the entries of ``scan.words`` blanked (flat as in state.json, or nested as in profile show)."""
+    """``value`` with the entries of ``scan.words`` blanked, in every form a setting is written: flat as in state.json,
+    nested as in profile show, and as a row ``{"key": ..., "value": ...}`` as in profile explain."""
     if isinstance(value, dict):
-        out = {k: HIDDEN if k == "scan.words" and v else hide_words(v) for k, v in value.items()}
+        if _holds_words(value.get("key")):
+            return {k: v if k in _ABOUT_A_KEY or not v else HIDDEN for k, v in value.items()}
+        out = {k: HIDDEN if _holds_words(k) and v else hide_words(v) for k, v in value.items()}
         if isinstance(out.get("scan"), dict) and out["scan"].get("words"):
             out["scan"] = out["scan"] | {"words": HIDDEN}
         return out
-    return [hide_words(v) for v in value] if isinstance(value, list) else value
+    if isinstance(value, (list, tuple)):
+        return [hide_words(v) for v in value]
+    return value
+
+
+def hidden_words(takes: list[Path], styles: Iterable[str] = ()) -> list[str]:
+    """The words the person hid in the styles these recordings were used with, and in ``styles``: what is private in one
+    project of a recording is private in the next one. A style that cannot be read raises ``ProfileError``."""
+    from .. import profiles  # noqa: PLC0415
+
+    names = set(styles)
+    for take in takes:
+        for folder in (take / "_rushes", take / "_rushes" / ".trash"):  # a project in the trash hides its words still
+            with contextlib.suppress(OSError):
+                names |= {p.name.partition("~")[0] for p in folder.iterdir() if p.is_dir()}
+    out: list[str] = []
+    with _agent_env():
+        os.environ.pop("RUSHES_AGENT_GUARD", None)  # only read here: a style an agent may not run hides its words too
+        for name in sorted(n for n in names if profiles.is_bare(n)):
+            with contextlib.suppress(profiles.ProfileNotFound):  # no style of that name, or one that is gone
+                words = profiles.load(name, validate_it=False).get("scan.words")
+                out += [words] if isinstance(words, str) else [w for w in words or [] if isinstance(w, str)]
+    return list(dict.fromkeys(w for w in out if w.strip()))
+
+
+@functools.cache
+def _known_names() -> frozenset[str]:
+    """The names of settings and of the parts of an answer about them: no words of the person."""
+    from .. import profiles  # noqa: PLC0415
+
+    keys = profiles.load("talking-head", validate_it=False).values
+    return frozenset({"key", "label", "about", "value", "from", *keys, *(p for k in keys for p in k.split("."))})
+
+
+def hide_text(value: Any, words: list[str]) -> Any:
+    """``value`` with these words blanked in every string and in the name of every entry the person named."""
+    if not words:
+        return value
+    if isinstance(value, dict):
+        return {k if k in _known_names() else hide_text(k, words): hide_text(v, words) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hide_text(v, words) for v in value]
+    if not isinstance(value, str):
+        return value
+    each = "|".join(re.escape(w.strip()) for w in sorted(words, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{each})(?!\w)", HIDDEN, value, flags=re.I)
+
+
+def hide_in_style(env: dict, args: dict) -> dict:
+    """An answer about styles, or an error of one, without the words the styles of the call hide."""
+    from .. import profiles  # noqa: PLC0415
+
+    words: list[str] = []
+    for name in {str(args[k]) for k in ("name", "extends", "profile") if k in args}:
+        with contextlib.suppress(profiles.ProfileError, OSError, ValueError):  # not to be read: its error names no value
+            words += hidden_words([], {name})
+    err = env.get("error")
+    said = {k: hide_text(v, words) if k in ("message", "fix") else v for k, v in err.items()} if isinstance(err, dict) else err
+    return {**env, "data": hide_text(env.get("data"), words), "warnings": hide_text(env.get("warnings"), words), "error": said}
+
+
+def hide_names(env: dict, root: Path) -> dict:
+    """The list of projects without those whose name holds a word the person hid in a style used here."""
+    from ..detect import scan_text  # noqa: PLC0415
+
+    data = env.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("takes"), list):
+        return env
+    words = hidden_words([root, *(root / t["take"] for t in data["takes"])])
+    said = lambda name: scan_text(f"{name}\n{re.sub(r'[^0-9A-Za-z]+|_', ' ', name)}", False, False, words)  # noqa: E731
+    if words and said(str(data.get("folder") or "")):
+        env = {**env, "data": (data := {**data, "folder": HIDDEN})}
+    kept = [t for t in data["takes"] if not words or not said(t["take"])]
+    if len(kept) == len(data["takes"]):
+        return env
+    note = f"{len(data['takes']) - len(kept)} project(s) are left out: their names hold words the person hid. Ask them which to work on."
+    return {**env, "data": {**data, "takes": kept}, "warnings": [*(env.get("warnings") or []), note]}
 
 
 def refusal(tool: str, args: dict, env: dict) -> str | None:
@@ -194,13 +327,17 @@ def _pictures_refusal(args: dict, pictures: list[Path]) -> str | None:
 
 
 def _ctx(args: dict) -> Any:
-    from .. import profiles  # noqa: PLC0415
+    from .. import agent_rights, profiles  # noqa: PLC0415
     from ..pipeline import Ctx  # noqa: PLC0415
 
     with _agent_env():
         prof = profiles.load(args.get("profile", "talking-head"), None, args.get("hardware"), args.get("set"))
     take = Path(args["take"])
     outdir = Path(args["out"]) if "out" in args else take / "_rushes" / prof.name
+    made_in = agent_rights.recorded(outdir, "state.json").get("profile")
+    if more := hidden_words([take], {outdir.name, *([made_in] if isinstance(made_in, str) else [])}):
+        own = prof.get("scan.words")
+        prof.values["scan.words"] = list(dict.fromkeys([*(own if isinstance(own, list) else []), *more]))
     return Ctx(take=take, outdir=outdir, profile=prof, apply_take_profile=False)
 
 
@@ -209,6 +346,22 @@ def _board(ctx: Any) -> Any:
     from ..pipeline import Ctx  # noqa: PLC0415
 
     return Ctx(take=ctx.take, outdir=ctx.outdir / "work" / "storyboard", profile=ctx.profile, apply_take_profile=False)
+
+
+def _sent_ids(args: dict) -> list[str]:
+    """The ids of decisions named in this call or saved in the take's feedback.json or thread.json: an answer that repeats one ("there is
+    no cut:0123456789") tells nothing new, and one with only digits would read as a phone number."""
+    try:
+        saved = json.loads((Path(args["take"]) / "feedback.json").read_text(encoding="utf-8")).get("decisions")
+    except (OSError, ValueError, AttributeError):
+        saved = None
+    try:
+        said = json.loads((Path(args["take"]) / "thread.json").read_text(encoding="utf-8")).get("messages")
+    except (OSError, ValueError, AttributeError):
+        said = None
+    rows = [args, *(d for d in [*(args.get("decisions") or []), *(saved or [])] if isinstance(d, dict))]
+    rows += [{"id": m.get("decision")} for m in said or [] if isinstance(m, dict)]
+    return [r["id"] for r in rows if isinstance(r.get("id"), str) and _DECISION_ID.fullmatch(r["id"])]
 
 
 def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
@@ -222,7 +375,11 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
         if (env.get("error") or {}).get("kind") == "profile_invalid":
             return None  # the command stopped at the same profile, before it opened the take
         raise
-    text = outgoing_text(env, (str(ctx.outdir), str(ctx.take)))
+    text = outgoing_text(env, (str(ctx.outdir), str(ctx.take), *_sent_ids(args)))
+    if (env.get("error") or {}).get("kind") == "locked" and not env.get("data"):
+        rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001
+        if not rules and state != "failed":
+            return None  # the command stopped at the door of a busy project, before it read anything
     transcripts = []
     for c in (ctx, _board(ctx)):
         work = c.outdir / "work"  # not ctx.work, which creates the folder
@@ -232,14 +389,14 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
             # "running" before it starts, so a run folder with no transcribe record was not written by a retry.
             status = load_state(c)["stages"].get("transcribe", {}).get("status")
             if not transcript or status not in (None, "done"):
-                return "transcribe did not finish, so the words it left are unchecked"
+                return HALF_READ if c is ctx else HALF_READ + OF_BOARD
         if transcript:
             transcripts.append(c)
     if transcripts:
         return next((why for c in transcripts if (why := disclosure.refusal(TARGET, c, text=text))), None)
 
     if env.get("ok") and tool not in STATE_TOOLS:
-        return "there is no work/sentences.json yet, so the take text in this result is unchecked"
+        return UNREAD
     if why := _sidecar_refusal(ctx):
         return why
     rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001
@@ -271,6 +428,16 @@ def _sidecar_refusal(ctx: Any) -> str | None:
 
 
 def withheld(env: dict, why: str) -> dict:
-    """The envelope the agent gets instead: whether the command worked, why its result stays here, what to do."""
-    err = RushesError("gate_failed", f"result withheld from the agent: {why}", fix=FIX)
-    return envelope(str(env.get("command")), False, {"withheld": True, "command_ok": bool(env.get("ok"))}, err)
+    """The envelope the agent gets instead: whether the command worked, the step that failed, why its result stays here,
+    what to do."""
+    from ..pipeline import STAGE_NAMES  # noqa: PLC0415
+
+    err = RushesError(
+        "gate_failed",
+        f"result withheld from the agent: {why}",
+        fix=NO_CHECK if "check could not run" in why else READ_FIRST.get(why, FIX),
+    )
+    data: dict[str, Any] = {"withheld": True, "command_ok": bool(env.get("ok"))}
+    if (stage := (env.get("error") or {}).get("stage")) in STAGE_NAMES:
+        data["failed_step"] = stage  # the name of a step says nothing of the recording; its message may
+    return envelope(str(env.get("command")), False, data, err)

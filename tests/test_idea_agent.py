@@ -100,3 +100,44 @@ def test_an_agent_directs_over_the_connection(tmp_path):
                 await _direct(Client(session))
 
     anyio.run(main)
+
+
+def test_every_answer_leads_from_the_sentence_to_the_film(tmp_path, monkeypatch):
+    """An agent that has only the tools finds its way by ``next``."""
+    from rushes import project_desk
+    from rushes.agent import next_step
+    from rushes.contract import envelope
+    from rushes.idea import film, script
+    from rushes.storyboard import approve
+
+    from .idea_help import profile
+
+    prof = profile(tmp_path)
+    monkeypatch.setattr("rushes.profiles.load", lambda name, *a, **k: prof)
+    root = tmp_path / "ses"
+    take, run, rain = root / "rain", root / "rain" / "_rushes" / "idea", {"take": "rain"}
+    root.mkdir()
+    guide = next_step.Guide(root, next_step.Memory(), lambda task: None, list)
+
+    def then(action, data, tool="rushes_idea", **args):
+        s = guide.after(tool, {**rain, **({"action": action} if action else {}), **args}, envelope("idea", True, data))
+        assert not guide.memory.broken
+        return s[0]["tool"], s[0]["args"].get("action"), s[0]["args"].get("profile")
+
+    begin = guide.after("rushes_projects", {}, envelope("project list", True, {"takes": []}))
+    assert ["idea", "script"] in [s.get("fill") for s in begin]
+    take.mkdir()
+    script.save(take, script.new("Rain", lines=[{"say": "Rain falls down here."}, {"say": "It runs into a barrel."}]))
+    seen = lambda: {"script": script.view(script.load(take), take, "en")}  # noqa: E731
+    assert then("new", {"script": {"ready": False}}) == ("rushes_idea", "change", "idea")
+    assert then("new", seen()) == ("rushes_idea", "make", "idea")
+    film.board(take, run, prof)
+    assert then("make", seen()) == ("rushes_storyboard", None, "idea")
+    approve.approve(take, run, "idea", profile=prof)
+    assert then(None, {}, "rushes_storyboard_approve", profile="idea", seen="0123abcd") == ("rushes_idea", "film", "idea")
+    assert then("show", {}, "rushes_project") == ("rushes_idea", "film", "idea")  # also where the style was not named
+    assert then("film", {"film": {"video": "x"}}) == ("rushes_qa_result", None, "idea")
+    script.change(doc := script.load(take), [{"do": "say", "line": 1, "text": "Snow falls down here."}])
+    script.save(take, doc)
+    assert then("change", script.view(doc, take, "en")) == ("rushes_idea", "make", "idea")
+    assert "script" in project_desk.show(take, prof, run)["next"]

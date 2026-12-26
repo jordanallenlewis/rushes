@@ -36,7 +36,7 @@ from ..contract import RushesError
 from ..llm import ask_tiers, halves
 from ..phrases import is_function
 from ..util import log
-from . import board, promise, scripted
+from . import board, promise, run_on, scripted
 from .board import Plan
 
 DESCRIBE_MOST = 12  # stills in one request
@@ -1344,7 +1344,7 @@ class Maker:
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
         return house_style(
-            board.lay_out(look, units, plan, self.prof, **extra),
+            board.lay_out(look, units, plan, self.prof, mend=run_on.mend, **extra),
             self.prof,
             cards_asked(self.prof, maker_words(self.prof, self.ctx.take)),
         )
