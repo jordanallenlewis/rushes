@@ -13,7 +13,7 @@ a hold every per-piece stage (matte, skin, bokeh) would work on that foreign pic
   shot does (`SURE_SAMPLES` at least; a sample so close before the cut that it may show the next shot does not count),
 
 while another stretch of the same piece shows the presenter (a piece with no presenter anywhere, such as a screen recording,
-never holds, nor does more than `SCREEN_S` of one after less than `OWN_S` of the presenter; two camera angles of the
+never holds, nor does one of more than `SCREEN_S` with less than `OWN_S` of the presenter before or after it; two angles of the
 presenter are both "own" shots and never hold).
 
 The cut stage stores each foreign stretch as a hold (``edl.json`` piece ``hold``: ``[k0, k1]`` frame offsets inside the
@@ -84,10 +84,10 @@ def foreign_spans(
         sure = _sure(a, b, scenes, faces)
         if why is None and len(sure) >= SURE_SAMPLES and not any(sure):
             spans.append((a, b, "no presenter"))
-        elif why is None and any(sure):
+        elif why is None and (voted or any(sure)):  # the vote found the presenter there, or a sure sample does
             own += max(0.0, b1 - a0)
     if own < OWN_S:  # nothing of the presenter to hold
-        long = sum(b - a for a, b, _w in voted) > SCREEN_S
+        long = len(bounds) == 3 and sum(b - a for a, b, _w in voted) > SCREEN_S
         return [] if long and own > 0 else _reaching(voted, src0, src1, lo, hi, scenes)
     return sorted([*_reaching(voted, src0, src1, lo, hi, scenes), *spans])
 

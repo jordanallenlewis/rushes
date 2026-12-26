@@ -239,6 +239,20 @@ def test_a_few_frames_of_a_card_after_a_sliver_of_the_speaker_are_held(fps, spea
     assert piece["hold"] == [[speaker, speaker + card]]
 
 
+@pytest.mark.parametrize(
+    ("shots", "src0", "src1", "want"),
+    [([4.0, 6.02, 6.18], 3.96, 7.4, [[1, 103]]), ([5.8, 6.02, 6.29], 5.76, 7.5, [[1, 8], [16, 52]])],
+)
+def test_a_card_stays_held_when_no_sample_surely_lies_in_the_short_shot_of_the_speaker(shots, src0, src1, want):
+    """Speaker, card, speaker for a moment, card. The one sample of the short shot lies just before its end."""
+    seen = [dict(s, box=None) if shots[0] <= s["t"] < shots[1] or s["t"] >= shots[2] else s for s in faces((0.0, 0.0))]
+    seen += [{"t": 10.0 + k / 5, "box": None} for k in range(10)]
+    piece = {"src0": src0, "src1": src1, "f0": 0, "f1": round((src1 - src0) * 30)}
+    holds.mark_holds([piece], 30.0, shots, seen)
+    held = {k for a, b in piece.get("hold") or [] for k in range(a, b)}
+    assert held >= {k for a, b in want for k in range(a + 1, b - 1)}
+
+
 def test_no_more_is_held_than_without_the_second_look_unless_the_whole_shot_has_no_face():
     """Every pair of missed samples near a camera change, for pieces that start, end or lie anywhere around it, and for a
     short shot in the middle of a piece. All shots show the speaker, so whatever is held is a mistake."""
