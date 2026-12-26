@@ -21,14 +21,34 @@ def times() -> dict:
     return json.loads(TIMES.read_text(encoding="utf-8"))
 
 
-def split(tests: dict[str, int], count: int, known: dict[str, float], first_extra_s: float = 0.0) -> dict[str, int]:
-    """The shard (from 0) of each file of ``tests`` (file: how many tests). Whole files go to the lightest shard, the
+def costs(every: list[str], chosen: list[str], known: dict) -> dict[str, float]:
+    """The seconds of each file's ``chosen`` tests. ``every``: all its tests, also those a marker leaves out: the edits of
+    the full tier are most of some files' time, and a slice of the fast tier must not be sized by them."""
+    quick: dict[str, int] = defaultdict(int)  # tests without a time of their own share the rest of their file's
+    rest = dict(known["files"])
+    for test in dict.fromkeys(every):
+        file = test.split("::")[0]
+        if test not in known["slow"]:
+            quick[file] += 1
+        elif file in rest:
+            rest[file] -= known["slow"][test]
+    out: dict[str, float] = defaultdict(float)
+    for test in chosen:
+        file = test.split("::")[0]
+        if test in known["slow"]:
+            out[file] += known["slow"][test]
+        else:
+            out[file] += max(0.0, rest[file]) / quick[file] if file in rest else GUESS_S
+    return dict(out)
+
+
+def split(cost: dict[str, float], count: int, first_extra_s: float = 0.0) -> dict[str, int]:
+    """The shard (from 0) of each file of ``cost`` (file: seconds of its tests). Whole files go to the lightest shard, the
     slowest first, so module fixtures stay together. ``first_extra_s``: what else the first shard's job does."""
-    cost = {name: known.get(name, GUESS_S * n) for name, n in tests.items()}
     load = [0.0] * count
     load[0] = first_extra_s * WORKERS
     owner = {}
-    for name in sorted(tests, key=lambda f: (-cost[f], f)):
+    for name in sorted(cost, key=lambda f: (-cost[f], f)):
         owner[name] = k = load.index(min(load))
         load[k] += cost[name]
     return owner
