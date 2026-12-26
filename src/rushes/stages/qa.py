@@ -546,8 +546,14 @@ def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list)
     return round(float(np.median(gains[-n:]) - np.median(gains[:n])), 2)
 
 
-def accent_offset(master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: int, event: float) -> float | None:
-    """Locate the isolated effect in the delivered AAC by correlation, then measure its peak relative to picture."""
+NEXT_ACCENT_S = 0.3  # s: an effect is looked for this far around its place
+
+
+def accent_offset(
+    master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: int, event: float, span: tuple[float, float] | None = None
+) -> float | None:
+    """Locate the isolated effect in the delivered AAC by correlation, then measure its peak relative to picture.
+    ``span``: where the effect plays; another one beside it is not taken for it, however loud."""
     from scipy.signal import correlate
 
     from ..audio.soundscape import accent_peak
@@ -557,12 +563,20 @@ def accent_offset(master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: i
     if b <= a or len(master) < b:
         return None
     effect = mixed[a:b] - base[a:b]
+    if span is not None:
+        near = np.zeros_like(effect)
+        own = slice(max(0, round((span[0] - 0.02) * sr) - a), max(0, round((span[1] + 0.02) * sr) - a))
+        near[own] = effect[own]
+        effect = near
     peak = accent_peak(effect, sr)
     # A short fingerprint around the peak also works when an opening effect has no pre-roll.
     lo, hi = max(0, peak - sr // 20), min(len(effect), peak + sr // 20)
     ref = effect[lo:hi]
     energy = float(ref @ ref)
     corr = correlate(master[a:b] - base[a:b], ref, mode="valid")
+    if span is not None:  # the next sound may be as near as 0.6 s, and the same one
+        corr[: max(0, lo - round(NEXT_ACCENT_S * sr))] = 0
+        corr[lo + round(NEXT_ACCENT_S * sr) :] = 0
     if energy < 1e-10 or corr.max() < 0.2 * energy:
         return None
     return round(1000 * (a + int(corr.argmax()) + peak - lo - centre) / sr, 3)
@@ -621,7 +635,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
             before = mono(base, start)
             keep = None if stays is None else stays[start : start + len(before)]
             before = sfxfamily.hushed(before, sr, doc.get("hushes") or [], start / sr, keep)
-            offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr))
+            span = (event["span"][0] - start / sr, event["span"][1] - start / sr) if event.get("span") else None
+            offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr, span))
         r.info["accent_offsets_ms"] = offsets
         r.gates["accent_sync"] = all(v is not None and abs(v) <= 80 for v in offsets)
 
