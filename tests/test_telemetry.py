@@ -51,6 +51,13 @@ def _open(monkeypatch):
     monkeypatch.setattr(telemetry, "_processor_name", lambda caps: caps.get("cpu_name"))  # the made-up one, on Windows too
 
 
+def handed_over() -> None:
+    """The run waits `telemetry.WAIT_S` at most for its report; a slow computer may still write it down after that."""
+    for t in threading.enumerate():
+        if t.name == "rushes-telemetry":
+            t.join(60)
+
+
 def senders_end(seconds: float) -> bool:
     """Every process that sends has ended by itself."""
     end = time.monotonic() + seconds
@@ -88,9 +95,10 @@ class Server:
             size = int(re.search(rb"(?i)content-length: (\d+)", head)[1])
             while len(body) < size:
                 body += conn.recv(65536)
-            self.got.append((head, body))
             if self.answer is None:
                 self.held.append(conn)  # kept open, silent
+            self.got.append((head, body))
+            if self.answer is None:
                 return
             if self.drip:  # a byte now and then: no single wait is ever long
                 for b in self.answer * 1000:
@@ -675,10 +683,13 @@ def test_a_bad_server_costs_the_run_nothing_and_the_report_is_dropped(tmp_path, 
     if how == "refuses":
         server.close()
     telemetry.seen()
-    t0 = time.monotonic()
+    here = []
+    monkeypatch.setattr(telemetry, "_SENDERS", [])
+    monkeypatch.setattr(telemetry, "_post", lambda url, body: here.append(url))
     telemetry.after_run(a_run(tmp_path / "run"), CAPS)
-    assert time.monotonic() - t0 <= telemetry.WAIT_S + 1
-    assert senders_end(telemetry.DEADLINE_S + 15), "the sender must end by itself"
+    handed_over()
+    assert here == [] and len(telemetry._SENDERS) == 1  # another process talks to the server, never the run itself
+    assert senders_end(60), "the sender must end by itself"
     assert telemetry.waiting() == []
 
 
@@ -743,12 +754,20 @@ def test_no_failure_of_a_report_reaches_the_run(tmp_path, serve, monkeypatch):
         with monkeypatch.context() as m:
             m.setattr(telemetry, name, lambda *a, **k: 1 / 0)
             telemetry.after_run(a_run(tmp_path / "run"), CAPS, person=True)
+    go, ended = threading.Event(), []
+
+    def stuck(*a, **k):
+        go.wait(60)
+        ended.append(1)
+        raise OSError
+
     with monkeypatch.context() as m:
         m.setattr(telemetry, "WAIT_S", 0.2)
-        m.setattr(telemetry, "build", lambda *a, **k: time.sleep(5))
-        t0 = time.monotonic()
+        m.setattr(telemetry, "build", stuck)
         telemetry.after_run(a_run(tmp_path / "run"), CAPS)
-        assert time.monotonic() - t0 < 2
+        assert not ended  # the run went on while its report was still being made
+        go.set()
+        handed_over()
 
 
 def test_the_sender_starts_without_the_whole_program():
@@ -759,6 +778,17 @@ def test_the_sender_starts_without_the_whole_program():
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "[]"
+
+
+# In the process that sends, nothing ends by the clock: it stays with a silent server for as long as the test needs.
+PATIENT = """
+import sys
+if "rushes.telemetry" in sys.orig_argv:
+    import threading, urllib.request
+    threading.Timer.start = lambda self: None
+    real = urllib.request.OpenerDirector.open
+    urllib.request.OpenerDirector.open = lambda self, request, timeout: real(self, request, timeout=60)
+"""
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -776,15 +806,18 @@ def test_the_command_ends_the_same_with_a_bad_server(tmp_path, serve, how):
         take / "take.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2", "-shortest"
     )
     cmd = [sys.executable, "-m", "rushes", "run", str(take), "--hardware", "cpu", "--to", "ingest", "--json"]
-    times = {}
-    for name, extra in (("off", {"DO_NOT_TRACK": "1"}), ("on", {})):
-        t0 = time.monotonic()
-        r = subprocess.run([*cmd, "--force"], capture_output=True, env={**os.environ, **extra}, timeout=120)
-        times[name] = time.monotonic() - t0
+    (tmp_path / "patient").mkdir()
+    (tmp_path / "patient" / "sitecustomize.py").write_text(PATIENT)
+    env = {**os.environ, "PYTHONPATH": str(tmp_path / "patient")}
+    for extra in ({"DO_NOT_TRACK": "1"}, {}):
+        r = subprocess.run([*cmd, "--force"], capture_output=True, env={**env, **extra}, timeout=120)
         assert r.returncode == 0 and json.loads(r.stdout)["ok"], r.stderr.decode()[-800:]
-    assert times["on"] < times["off"] + telemetry.WAIT_S + 2
     if how != "refuses":
-        assert len(server.wait()) == 1
+        assert len(server.wait(seconds=60)) == 1
+    if how == "hangs":  # the command has ended, and the report is still under way
+        server.held[0].setblocking(False)
+        with pytest.raises(BlockingIOError):
+            server.held[0].recv(1)
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
