@@ -126,12 +126,10 @@ def test_a_short_word_does_not_grow_into_the_line_that_is_out(tmp_path, monkeypa
 
 
 def test_a_word_of_next_to_no_length_right_after_a_hesitation_keeps_its_line(tmp_path, monkeypatch):
-    spec = [_line("We want more music.", 1.0, 0.3, 0.2), [("Uh.", 7.1, 7.48)], _line("Now we go up.", 7.48, 0.4, 0.02)]
-    spec += [_line("Hold the line.", 8.75, 0.4, 0.38), _line("That is all.", 10.93, 0.3, 0.25)]
-    take = _take(spec, 14.0, loud=[(1.0, 13.0)], heard=None, by_words=True)
-    _, after = _with_and_without(tmp_path, monkeypatch, take, [0])
-    assert {2, 3, 4} <= set(after["edl"]["kept_sentences"])
-    assert _heard(after["edl"], 7.1, 7.46) <= 1 / 30 + 1e-6  # and nothing of the hesitation before it
+    """The cut takes the "Uh." before "we use the data." out, and its end lies on the short first word of that line."""
+    _, after = _with_and_without(tmp_path, monkeypatch, compared.take(410) | {"keep": []}, [0])
+    assert after["edl"]["kept_sentences"] == [1, 2, 3, 4, 5] and 4 in after["edl"]["trimmed_words"]
+    assert _heard(after["edl"], 7.1, 7.46) == 0  # and nothing of the hesitation
 
 
 def test_a_lone_hesitation_beside_it_never_stops_the_run(tmp_path, monkeypatch):
