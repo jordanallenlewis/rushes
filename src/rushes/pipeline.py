@@ -1132,10 +1132,10 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
-            if name in REGISTRY:
-                s["edits"] = edits_asked(ctx, REGISTRY[name])
         before = s.get("key")
         s.update(status=status, at=now(), **info)
+        if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
+            s["edits"] = edits_asked(ctx, REGISTRY[name])
         importlib.import_module(".agent_rights", __package__).note_settings(
             st, name, status, s.get("key"), before, ctx.profile.values
         )

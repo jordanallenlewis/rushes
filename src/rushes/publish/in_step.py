@@ -52,6 +52,7 @@ OTHER = "are from a different edit than the finished video"
 AGAIN = "were made again after the finished video"
 UNKNOWN = "were made by an older Rushes, which did not note the edit they belong to"
 UNFINISHED = "are not finished"
+UNREADABLE = "cannot be read"
 WISH = "were made before your last change to them"
 WAITS = "your last changes wait for the next run, so this video does not have them yet"
 SAME_S = 0.25  # the length of the file and the length of the edit differ by less than this
@@ -111,6 +112,8 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             faults[name] = UNFINISHED
     if not (out / FILES["package"]).is_file() and "package" not in faults:
         return None  # nothing is written about the video yet: publish says that itself
+    if "package" not in faults and not _is_record(out / FILES["package"]):
+        faults["package"] = UNREADABLE
     known = [now, *_versions(out)]
     film, film_known = _film(out, known)
     text_s, film_s = _runtime(out / FILES["package"]), _runtime(out / "out/master.json")
@@ -124,8 +127,8 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
         EDL not in video and film is now and _cut_at(now) <= _at(now, "render")
     ):  # made by an older Rushes, of the cut that is there
         video = {rel: fp for rel in EDIT if (fp := _now(out, now, rel))}
-    moved = EDL not in video or any(_now(out, now, rel) != video[rel] for rel in EDIT if rel in video)
-    force = left = False  # `left`: the runner would leave the file of another version where it is
+    moved = EDL not in video or any(not _same(out, now, rel, _now(out, now, rel), video[rel]) for rel in EDIT if rel in video)
+    force, left = UNREADABLE in faults.values(), False  # `left`: the runner would leave the file of another version where it is
     for name, rel in FILES.items():
         if name in faults or not (out / rel).is_file():
             continue
@@ -136,6 +139,8 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             burned = str(video.get(BURNED, "")).rpartition(":")  # "captions.ass:captions:<key>"
             if burned[0] == "captions.ass:captions" and burned[2] != (made or _record(state, name)).get("key"):
                 why = AGAIN if state is now else OTHER
+            elif video.get(BURNED) and burned[0] != "captions.ass:captions" and found and _at(state, name) > _at(film, "render"):
+                why = AGAIN  # the video has captions that were changed by hand, and the step ran after it
         # it came back with a version without records, and another file of that size, or none, was found for it
         if name == "package" and not why and not same_length and pipeline._file_id(out / rel) != _made(state, rel):
             why, state = OTHER, {"stages": {}}
@@ -331,6 +336,24 @@ def _now(run: Path, state: dict, rel: str) -> str | None:
     return pipeline.run_file_fp(run, state.get("files") or {}, p) if p.is_file() else None
 
 
+def _same(run: Path, state: dict, rel: str, a: str | None, b: str | None) -> bool:
+    """Whether two notes of an input say the same. A step notes a file by the step that made it, and by its content where
+    that is not known: in a copied project, whose files have new times. The file that is there has both names."""
+    if a == b or a is None or b is None:
+        return a == b
+    made, there = (state.get("files") or {}).get(rel) or {}, pipeline._file_id(run / rel)
+    if not there or (made.get("id") or [None])[0] != there[0]:
+        return False
+    return {a, b} == {f"{Path(rel).name}:{made.get('stage')}:{made.get('key')}", pipeline.fhash([run / rel])}
+
+
+def _is_record(p: Path) -> bool:
+    try:
+        return isinstance(jload(p), dict)
+    except (OSError, *DAMAGED):
+        return False
+
+
 def _at(state: dict, name: str) -> str:
     return str((state["stages"].get(name) or {}).get("at") or "")
 
@@ -358,7 +381,7 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
     if EDL not in video:
         return UNKNOWN
     of = EDIT[:2] if name == "captions" else EDIT  # captions say the words of the cut, whatever is in the picture
-    if any(made[rel] != video[rel] for rel in of if rel in made and rel in video):
+    if any(not _same(ctx.outdir, now, rel, made[rel], video[rel]) for rel in of if rel in made and rel in video):
         return OTHER
     if name == "captions":
         return ""

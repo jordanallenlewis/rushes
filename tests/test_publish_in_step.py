@@ -888,6 +888,44 @@ def test_a_wish_after_a_version_was_put_back(publish, project, versions, wish):
     assert publish() is None
 
 
+def test_an_earlier_result_that_was_brought_back(project):
+    """It answers the edits as they are now, whatever they were when it was made."""
+    project.edits(captions=[{"t": 0.0, "text": "Other words"}])
+    ctx = project.ctx()
+    pipeline.mark(ctx, "captions", "done", key="k", note="brought back", edits="0" * 64)
+    record = pipeline.load_state(ctx)["stages"]["captions"]
+    assert record["edits"] == pipeline.edits_asked(ctx, pipeline.load_stages()["captions"]) != "0" * 64
+
+
+def test_a_part_that_is_made_again_in_a_copied_project(publish, project, tmp_path):
+    """The files have new times there, so a step notes them by their content and no longer by the step that made them."""
+    other = tmp_path / "copy"
+    shutil.copytree(project.take, other, copy_function=shutil.copyfile)
+    project.take, project.run = other, other / "_rushes" / P
+    project.make("package", "thumbnails", force=True)
+    assert publish() is None
+    project.edits(cut=[3])
+    project.make("cut", "scan", "package", "thumbnails")
+    assert publish()["kind"] == "gate_failed"
+
+
+def test_captions_beside_a_video_of_captions_changed_by_hand(publish, project):
+    (project.run / "work/captions.ass").write_text("changed by hand")
+    project.make("render", "qa", force=True)
+    assert publish() is None
+    project.edits(captions=[{"t": 0.0, "text": "Other words"}])
+    project.make("captions")
+    project.state(lambda d: d["stages"]["captions"].update(at="2099-01-01T00:00:00Z"))
+    refused(publish(), "the captions", "were made again after the finished video")
+
+
+@pytest.mark.parametrize("records", ["[" * 100_000 + "]" * 100_000, "[]", "no json"], ids=lambda r: r[:7])
+def test_a_text_file_that_is_damaged(publish, project, records):
+    (project.run / "out/meta.json").write_text(records)
+    project.command(refused(publish(), "the title, the description and the chapters", "cannot be read")["fix"])
+    assert publish() is None
+
+
 def test_two_versions_with_the_same_video(publish, project, versions):
     """It fits the edits of one of them."""
     project.edits(captions=[{"t": 0.0, "text": "Other words"}])
@@ -970,7 +1008,7 @@ def test_the_status_after_a_killed_run(publish, project, capsys):
 def test_a_damaged_file_is_not_the_records_fault(publish, project, records):
     """The length of the video is one thing it is compared by; the records are fine."""
     (project.run / "out/master.json").write_text(records)
-    assert before_publishing(project.ctx(), "rushes run x") == {}
+    assert publish() is None
 
 
 @pytest.mark.parametrize("name", ["state.json", "out/qa.json"])
