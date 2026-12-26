@@ -15,18 +15,22 @@ computer (`rushes.share`). Loading a profile never opens a connection.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import difflib
 import importlib
 import os
+import sys
 import tomllib
+from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 
-from .cache import read_text_shared
+from .cache import decode_text, read_text_shared
 from .schema import BRAND, SPEC, TOP, json_schema
 from .util import is_loopback, log, user_data_dir
 
@@ -91,8 +95,50 @@ DEPRECATED_THUMBNAIL_KEYS = frozenset(
 _WARNED_DEPRECATED: set[str] = set()  # keys already warned about in this process
 
 
+@dataclass
+class _Look:
+    texts: dict[Path, str | bytes]
+    kinds: set[str]
+    read: dict[Path, dict[str, Any]]
+
+
+_AS_IF: ContextVar[_Look | None] = ContextVar("rushes_profiles_as_if", default=None)
+
+
+@contextlib.contextmanager
+def as_if(
+    texts: dict[Path, str | bytes], kinds: set[str] | None = None, read: dict[Path, dict[str, Any]] | None = None
+) -> Iterator[None]:
+    """Find and read profiles as if each file of ``texts`` held that text already: what a write would do, before it is
+    done. ``kinds``: the folders to look in (``SEARCH_KINDS``) instead of the session's own. ``read`` keeps what was read
+    from the disk, for a caller that looks more than once."""
+    look = _Look({f.resolve(): t for f, t in texts.items()}, kinds or _search_kinds(), {} if read is None else read)
+    token = _AS_IF.set(look)
+    try:
+        yield
+    finally:
+        _AS_IF.reset(token)
+
+
+def _as_if(p: Path) -> str | bytes | None:
+    """The text ``p`` is looked at with, None when it is as it is on the disk."""
+    look = _AS_IF.get()
+    if look is None:
+        return None
+    here = p.resolve()
+    if here not in look.texts and sys.platform in ("win32", "darwin"):  # there Mine.toml and mine.toml are one file
+        here = next((f for f in look.texts if str(f).casefold() == str(here).casefold()), here)
+    return look.texts.get(here)
+
+
+def _exists(p: Path) -> bool:
+    return _as_if(p) is not None or p.exists()
+
+
 def _search_kinds() -> set[str]:
     """RUSHES_PROFILE_SEARCH (comma-separated kinds) narrows the search path; agent tool children set builtin,user."""
+    if look := _AS_IF.get():
+        return look.kinds
     v = os.environ.get("RUSHES_PROFILE_SEARCH", "")
     return {k.strip() for k in v.split(",") if k.strip()} if v else set(SEARCH_KINDS)
 
@@ -109,7 +155,9 @@ def search_path(extra: list[str] | None = None) -> list[Path]:
         dirs.append(Path.home() / ".config" / "rushes" / "profiles")
     if "builtin" in kinds:
         dirs.append(BUILTIN)
-    return [d for d in dirs if d.is_dir()]
+    look = _AS_IF.get()
+    made = {f.parent for f in look.texts} if look else set()  # a folder the write would make
+    return [d for d in dirs if d.is_dir() or (made and d.resolve() in made)]
 
 
 # Keys a profile layer that is not built in may not set during an agent session (RUSHES_AGENT_GUARD=1): the ones that
@@ -227,11 +275,11 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
             return candidate.resolve()
         raise ProfileError(f"no built-in {sub.rstrip('/') or 'style'} named '{builtin_name}'")
     p = Path(name).expanduser()
-    if p.suffix == ".toml" and p.exists():
+    if p.suffix == ".toml" and _exists(p):
         return p.resolve()
     for d in search_path(extra):
         c = (d / sub / f"{name}.toml") if sub else (d / f"{name}.toml")
-        if c.exists():
+        if _exists(c):
             return c.resolve()
     avail = sorted({q.stem for d in search_path(extra) for q in ((d / sub) if sub else d).glob("*.toml")})
     hint = difflib.get_close_matches(name, avail, n=1)
@@ -263,10 +311,18 @@ def _read(p: Path) -> dict[str, Any]:
         return _share().stored(p)  # checked by hash and by the rules for shared files, every time
     if shared_file(p):
         return _share().unpacked(p)
+    look, text = _AS_IF.get(), _as_if(p)
+    if look and text is None and p in look.read:
+        return look.read[p]
     try:
-        return tomllib.loads(read_text_shared(p))
+        data = tomllib.loads(read_text_shared(p) if text is None else decode_text(text) if isinstance(text, bytes) else text)
     except tomllib.TOMLDecodeError as e:
         raise ProfileError(f"{p}: invalid TOML: {e}") from e
+    except UnicodeDecodeError as e:
+        raise ProfileError(f"{p} is not a text file in UTF-8 ({e.reason} at byte {e.start})") from e
+    if look and text is None:
+        look.read[p] = data
+    return data
 
 
 def flatten(d: dict[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -314,6 +370,7 @@ NON_OUTPUT_KEYS = frozenset(
         "hardware.missing",
         "analyze.workers",
         "cache.range_max_gb",
+        "cache.take_ranges_max_gb",
     }
 )
 
@@ -419,20 +476,15 @@ def _merge_values(flat: dict[str, Any], source: dict[str, str], layer: dict[str,
     source.update(dict.fromkeys(layer, label))
 
 
-def load(
-    name: str,
-    extra: list[str] | None = None,
-    hardware: str | None = None,
-    overrides: list[str] | None = None,
-    validate_it: bool = True,
-) -> Profile:
-    path = find(name, extra)
-    chain: list[Path] = []
+def links(path: Path, extra: list[str] | None = None) -> Iterator[Path]:
+    """``path`` and what it builds on, one after the other down to base.toml."""
+    seen: list[Path] = []
     p: Path | None = path
     while p is not None:
-        if p in chain:
-            raise ProfileError("extends loop: " + " -> ".join(str(x) for x in chain + [p]))
-        chain.append(p)
+        if p in seen:
+            raise ProfileError("extends loop: " + " -> ".join(str(x) for x in seen + [p]))
+        seen.append(p)
+        yield p
         ext = _read(p).get("extends")
         if ext and not isinstance(ext, str):
             raise ProfileError(f"{p}: extends must be the name of a style, in quotes")
@@ -447,6 +499,28 @@ def load(
             p = (BUILTIN / "base.toml").resolve()
         else:
             p = None
+
+
+def check_base(path: Path, text: str, extra: list[str] | None = None) -> None:
+    """Refuse the text of a profile that would build on itself, or on one that cannot be read, before it is written. A base
+    that is not on this computer is left to the caller."""
+    with as_if({path: text}):
+        try:
+            for _ in links(path.resolve(), extra):
+                pass
+        except ProfileNotFound:
+            pass
+
+
+def load(
+    name: str,
+    extra: list[str] | None = None,
+    hardware: str | None = None,
+    overrides: list[str] | None = None,
+    validate_it: bool = True,
+) -> Profile:
+    path = find(name, extra)
+    chain = list(links(path, extra))
     _agent_guard(chain)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
@@ -576,7 +650,7 @@ def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
             f"{profile}: extends {ext!r} leaves the style folders ({', '.join(map(str, roots))}); "
             "in an agent session a style may only extend a style inside them"
         )
-    if not target.exists():
+    if not _exists(target):
         raise ProfileError(f"{profile}: extends {ext!r}: no such style ({target})")
     return target
 
@@ -613,7 +687,7 @@ def _from_platform(prof: Profile, extra: list[str] | None) -> None:
 
 def _find_in(name: str, dirs: list[Path]) -> Path:
     for d in dirs:
-        if (d / f"{name}.toml").exists():
+        if _exists(d / f"{name}.toml"):
             return (d / f"{name}.toml").resolve()
     raise ProfileError(f"extends '{name}': no other style with that name on the search path")
 
@@ -742,28 +816,34 @@ def diff(a: Profile, b: Profile) -> list[tuple[str, Any, Any]]:
     ]
 
 
-def new(name: str, extends: str, dest_dir: Path, description: str = "") -> Path:
-    dest_dir.mkdir(parents=True, exist_ok=True)
+def new(name: str, extends: str, dest_dir: Path, description: str = "", extra: list[str] | None = None) -> Path:
+    """A new profile ``name`` in ``dest_dir`` that builds on ``extends``. An agent session makes none that changes what the
+    person is asked (``rushes.profile_proposal``)."""
+    edit = importlib.import_module("rushes.profile_edit")  # kept out of the static stage-code graph
+    proposal = importlib.import_module("rushes.profile_proposal")
+    edit.one_line(name)
     p = dest_dir / f"{name}.toml"
     if p.exists():
         raise ProfileError(f"{p} already exists")
-    find(extends)  # must exist
-    p.write_text(
-        f'''# {name}: your style. Only write what differs from "{extends}"; `rushes style explain {name}` shows every
+    find(extends, extra)  # must exist
+    value, where = edit.toml_value, [str(dest_dir), *(extra or [])]
+    text = f"""# {name}: your style. Only write what differs from {value(extends)}; `rushes style explain {name}` shows every
 # effective value and where it came from. Keys: docs/profile-reference.md.
-description = "{description or f"My {extends} videos"}"
-extends = "{extends}"
+description = {value(description or f"My {extends} videos")}
+extends = {value(extends)}
 # brand = "brand.toml"
-changelog = ["created from {extends}"]
+changelog = [{value(f"created from {extends}")}]
 
 # [cut]
 # max_pause = 0.6
 
 # [captions]
 # max_chars = 28
-''',
-        encoding="utf-8",
-    )
+"""
+    check_base(p, text, where)
+    proposal.keep_what_is_asked({p: text}, where)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
     return p
 
 

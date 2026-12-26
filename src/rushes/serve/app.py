@@ -7,6 +7,7 @@ Every endpoint that mirrors a CLI command builds that command's argv and answers
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import functools
 import ipaddress
 import itertools
@@ -1892,8 +1893,11 @@ def build_app(cfg: Config) -> Starlette:
             home.mkdir_beneath(root, SAMPLE_TAKE)
             with home.Folder(root, SAMPLE_TAKE) as folder:
                 if folder.regular("take.mp4"):
-                    return False  # already there: nothing copied
-                for name in ("take.mp4", "transcript.json", "MANIFEST.md"):
+                    record, own = src / "take.mp4.json", root / SAMPLE_TAKE / "take.mp4"
+                    if record.is_file() and not folder.lexists(record.name) and filecmp.cmp(src / "take.mp4", own, False):
+                        home.copy_new(folder, record, record.name)  # a copy from before the sample had its record
+                    return False  # already there: nothing else copied
+                for name in ("take.mp4", "take.mp4.json", "transcript.json", "MANIFEST.md"):
                     if (src / name).is_file() and not folder.lexists(name):
                         home.copy_new(folder, src / name, name)
                 return True
@@ -2762,9 +2766,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
         Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
     ]
+    from .looks import Looks  # noqa: PLC0415
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going)
+    looks = Looks(runs)
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file)
     from .updates import routes as update_routes  # noqa: PLC0415
 
     routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
@@ -2828,6 +2834,7 @@ def build_app(cfg: Config) -> Starlette:
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
+        looks.shutdown()
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.runs, app.state.makers, app.state.going, app.state.pickup = runs, makers, going, pickup

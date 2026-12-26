@@ -54,12 +54,88 @@ def target(prof: Any) -> Path:
     return path
 
 
-def not_an_agent() -> None:
+def not_an_agent(fix: str = "answer it yourself") -> None:
     """Only a person says what is not asked any more."""
     from . import origin  # noqa: PLC0415
 
     if origin.guarded():
-        raise RushesError("usage", "an agent session cannot decide what you are asked", fix="answer it yourself")
+        raise RushesError("usage", "an agent session cannot decide what you are asked", fix=fix)
+
+
+def _asks(file: Path, extra: list[str]) -> tuple[dict[str, Any], str]:
+    """What a profile asks the person (``[review]``, with what it inherits), and why it does not load, if it does not: then
+    as far as its files say."""
+    from . import profiles as P  # noqa: PLC0415
+
+    layers, why = [], ""
+    try:
+        for f in P.links(file, extra):
+            layers.append({k: v for k, v in P.flatten(P._read(f)).items() if k.partition(".")[0] == "review"})
+    except (P.ProfileError, RushesError, OSError, ValueError, RuntimeError) as e:  # RuntimeError: a ~name nobody has
+        why = str(e)
+        layers.append(P.flatten({"review": P._read(P.BUILTIN / "base.toml")["review"]}))
+    asks: dict[str, Any] = {}
+    for layer in reversed(layers):
+        asks |= layer
+    # one the profile sets itself wins over what the person asked for in a video, also "off" (storyboard.approve.mode_of)
+    asks["storyboard is its own"] = any("review.storyboard" in layer for layer in layers[:-1])
+    return asks, why
+
+
+def _all_ask(texts: dict[Path, Any], kinds: set[str], extra: list[str], read: dict) -> dict[Path | str, tuple[dict, str]]:
+    """`_asks` for each profile file on the search path, and for each name: the file it means."""
+    from . import profiles as P  # noqa: PLC0415
+
+    with P.as_if(texts, kinds, read):
+        there = {q for d in P.search_path(extra) for q in d.glob("*.toml")} | texts.keys()
+        files = {f.resolve() for f in there}
+        rows: dict[Path | str, tuple[dict, str]] = {f: _asks(f, extra) for f in files}
+        for name in {f.stem for f in there}:  # as it stands in the folder: a link has the name, not the file it leads to
+            try:
+                rows[name] = rows[P.find(name, extra)]
+            except (P.ProfileError, KeyError, RuntimeError):  # a file outside the search path has no name
+                continue
+        return rows
+
+
+def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None) -> str:
+    """Why an agent session may not write ``texts`` (file -> what it would hold), "" when it may. No profile may ask the
+    person something else afterwards: not the file itself, not one whose name it takes (a built-in style's too), and not one
+    that builds on either. What asks is ``[review]``: the level, the storyboard and the sign-off."""
+    from . import origin  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    if not origin.guarded():
+        return ""
+    # the folder of the file first: the person's runs may look there first, whatever this session does
+    where = [*dict.fromkeys(str(f.parent) for f in texts), *(extra or [])]
+    own = {f.resolve() for f in texts} | {f.stem for f in texts}
+    read: dict = {}
+    # what the person's commands find with this folder first and what this session finds; then as they are run here (also
+    # without the folders this session names), and in a folder without profiles, where one that does not load is not used
+    everything = set(P.SEARCH_KINDS)
+    looks = ((everything, where, True), (P._search_kinds(), where, True))
+    looks += ((everything, extra or [], False), ({"cwd", "user", "builtin"}, [], False), ({"user", "builtin"}, where, False))
+    for kinds, order, must_load in looks:
+        now, then = _all_ask({}, kinds, order, read), _all_ask(texts, kinds, order, read)
+        for key, (asked, broken) in now.items():
+            if broken and not must_load:
+                continue
+            if key in own and broken:
+                return f"an agent session cannot tell what you are asked: {broken}"
+            if then[key][0] != asked:
+                return "an agent session cannot decide what you are asked"
+            if then[key][1] and not broken:
+                return f"an agent session cannot leave you a style that does not load: {then[key][1]}"
+    return ""
+
+
+def keep_what_is_asked(
+    texts: dict[Path, Any], extra: list[str] | None = None, fix: str = "do it yourself, or choose another name"
+) -> None:
+    """Refuse a write `changes_what_is_asked` names. A person may do it."""
+    if why := changes_what_is_asked(texts, extra):
+        raise RushesError("usage", why, fix=fix)
 
 
 def write(

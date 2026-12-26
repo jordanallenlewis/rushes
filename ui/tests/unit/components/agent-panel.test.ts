@@ -512,3 +512,44 @@ it('says what it understood before it asks to spend minutes on it', async () => 
   expect(await screen.findByTestId('understood')).toHaveTextContent('I could not tell yet what to change.');
   expect(app.client.say).not.toHaveBeenCalled();
 });
+
+it('says each notice in plain words with its time, once, and leaves the rest to the log', async () => {
+  const { s } = open();
+  const note = (stage: string, message: string, t: number, video_t?: number) => ({ stage, kind: 'warning', message, fix: null, t, ...(video_t === undefined ? {} : { video_t }) });
+  const unused = (engine: string) => `remote worker not used for ${engine} (the worker does not offer ${engine}); running it on cpu instead, which can be far slower`;
+  s.run = { ...s.run, notices: [
+    note('matte', unused('matte/birefnet'), 1),
+    note('skin', unused('skin/mediapipe'), 2),
+    note('scenes', 'One drawn scene was left out.', 3, 12),
+    note('scenes', 'One drawn scene was left out.', 4, 75),
+    note('graphics', 'graphics: a wording nobody wrote a sentence for', 5),
+    note('qa', 'Cinetic: motion graphics: HyperFrames (card-1: no Cinetic result)', 6),
+  ] };
+  await waitFor(() => expect(screen.getAllByTestId('agent-notes')).toHaveLength(3));
+  const said = screen.getAllByTestId('agent-notes').map((el) => el.querySelector('p')!.textContent);
+  expect(new Set(said).size).toBe(3);
+  expect(said.join(' ')).not.toMatch(/worth checking|wording nobody/);
+  expect(screen.getByText(/left out a drawn scene/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Watch 0:12' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Watch 1:15' })).toBeVisible();
+  expect(screen.getByText(/Person cut-out, Skin/)).toBeVisible();
+});
+
+it('does not repeat what the final check lists', async () => {
+  const { s, panel } = open();
+  s.run = { ...s.run, notices: [{ stage: 'qa', kind: 'warning', message: 'Cinetic: motion graphics: HyperFrames (card-1: no Cinetic result)', fix: null, t: 1 }] };
+  expect(await screen.findByText(/the best tool for the graphics/)).toBeVisible();
+  await panel.rerender({ s, summary: { kind: 'failed', failure: { gates: [{ name: 'first_choice', plain: 'first choice', kind: 'failed' }], checks: [{ id: 'first_choice', sentence: 'The first choice for motion graphics (Cinetic) did not deliver its result.' }] } } as unknown as RunSummary });
+  await waitFor(() => expect(screen.queryByTestId('agent-notes')).toBeNull());
+});
+
+it('says two decisions that read the same once, with both inside', async () => {
+  const { s } = open();
+  const d = (id: string, t: number, confidence: number) => ({ id, decision: `cut:${id}`, choice: `word trim: ${id}`, why: 'a stumble', rejected: [], confidence, stage: 'cut', t });
+  s.agent = { ...s.agent, decisions: [d('a', 1, 0.9), d('b', 2, 0.9)] };
+  const line = await screen.findByRole('button', { name: /I cut a few words \(2 times\)/ });
+  expect(screen.queryAllByTestId('agent-decision')).toHaveLength(0);
+  await fireEvent.click(line);
+  expect(screen.getAllByTestId('agent-decision')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Reject all' })).toBeNull();
+});

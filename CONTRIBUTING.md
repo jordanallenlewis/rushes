@@ -50,7 +50,8 @@ optional tools reported as missing are normal.
 **Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
 scrub check, the changelog build, the CI-policy tests, action pinning, actionlint and zizmor. These are the gates that
 fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
-runs one slice), balanced by the times in `tests/times.json` (`scripts/ci/test_times.py` writes them from CI's logs).
+runs one slice), balanced by the times in `tests/times.json` (`scripts/ci/test_times.py` writes them from CI's logs). With `-n`
+each worker computes on one processor; a test that measures time belongs under `budget`, which runs alone.
 
 Run the checks CI runs (the same commands, in the order CI runs them):
 
@@ -248,10 +249,11 @@ Security problems are never reported in a public issue or pull request: follow [
 6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
    A pull request runs the **fast tier** (minutes): every check, with the unit tests only. The real video edit (the
    end-to-end edits of the sample take, the smoke tests, the time/CPU budgets) runs in the **full tier**, on `main`
-   after the merge (step 8). To run the full tier on a PR before that, a maintainer adds the label `full-ci`: a PR
-   opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the fast tier it
-   starts a full run at once, with checks named `full-ci / <job>` beside the PR's own. A commit never gets two full runs.
-   Other labels start and cancel nothing.
+   after the merge (step 8). A check leaves out what your change cannot reach and says so in its summary
+   ([below](#what-a-pull-request-leaves-out)). To run the full tier on a PR before that, a maintainer adds the label
+   `full-ci`: a PR opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the
+   fast tier it starts the rest at once (the edits, the smoke tests, the budgets and the coverage limit), with checks named
+   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again. Other labels start and cancel nothing.
 7. **A maintainer reviews it** against [the bar](#the-bar-for-a-contribution) (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **A maintainer merges it** once every required check is green. Each PR lands as its own squash commit with the PR
@@ -278,6 +280,24 @@ run again on `main` (full tier). The job names are the same in both tiers:
 
 `Fresh install` (packaging: on changes to packaging files, and nightly) and `Container image` (on `main` and tags) are
 not required for a PR, but a maintainer looks at them before a release.
+
+### What a pull request leaves out
+
+GitHub runs about 20 jobs at once for all pull requests together, so a job nobody needs makes everyone wait.
+[`scripts/ci/affected.py`](scripts/ci/affected.py) reads the changed files and leaves out:
+
+- the Python tests, except the files listed in [`tests/outside.py`](tests/outside.py), when only documents, the studio's page, the website
+  or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add (a file read only by a library
+  in C is found by its path in the text of the test or of a helper module it imports: write such a path as `ROOT / "docs/a.png"`, because one put together
+  in another way is not found);
+- the studio's own job (`ui`) when none of its inputs changed. The job checks out nothing but those inputs, so a test that
+  starts to need another file fails until you add it to `UI_INPUTS` and to the job;
+- the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
+- in `Fresh install`, which repeats the suite with every dependency's newest release, the unit tests while the dependencies
+  did not change. The real transcriptions, the edits and the budgets always run there.
+
+A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
+nothing is left out; a PR that runs the full tier leaves out none of the tests.
 
 ### What the PR bot checks
 

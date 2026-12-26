@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
-import { faint } from './util';
+import { drawn, faint } from './util';
 
 // The profile editor, against a mock of its own: these tests save profiles, and every profile picker lists them.
 
@@ -262,6 +262,7 @@ test('build from questions: the answers and the sliders are one style, and savin
 
 test('the screen is reachable and usable from the keyboard', async ({ page }) => {
   await page.goto('#/');
+  await drawn(page);
   await page.keyboard.press('Control+k');
   for (const words of ['styles how', 'profiles']) { // the second: what the page was called before
     await page.getByRole('combobox', { name: 'Command' }).fill(words);
@@ -429,4 +430,50 @@ test('what a style asks is seen and changed where the style is edited', async ({
   await expect(box).not.toContainText('Your answers');
   await expect(box.getByLabel('How much it asks at first')).toHaveValue('hands-on');
   expect(sent).toEqual([{ write: true, rows: [{ key: 'review.level', value: 'hands-on', phrase: 'chosen in the studio' }] }, { ask_again: ['sound'] }]);
+});
+
+test('a saved level shows no error on any tab, and the style is still changed and saved after it', async ({ page }) => {
+  await page.route('**/api/contract', async (route) => {
+    const doc = await (await route.fetch()).json();
+    doc.data.serve.capabilities.style = true;
+    await route.fulfill({ json: doc });
+  });
+  const answer = (data: unknown) => ({ json: { rushes_json: 1, command: 'profile', ok: true, warnings: [], error: null, data } });
+  let level = '';
+  await page.route('**/api/profiles/keeps-level/explain', (r) => r.fulfill(answer([{ key: 'review.level', value: level, from: 'defaults' }])));
+  await page.route('**/api/profiles/keeps-level/history', (r) => r.fulfill(answer({ profile: 'keeps-level', versions: [] })));
+  await page.route('**/api/profiles/keeps-level/learn', (r) => r.fulfill(answer({ rows: [], blocked_by_lock: [], rejected: [], takes: [], settled: [] })));
+  await page.route('**/api/profiles/keeps-level/notes', (r) => {
+    level = r.request().postDataJSON().rows[0].value;
+    return r.fulfill(answer({ phrases: [], rows: [], unmapped: [], unchanged: [], conflicts: [], blocked_by_lock: [], warnings: [], saved: { 'review.level': level } }));
+  });
+  await duplicate(page, 'vlog');
+  await saveAs(page, 'keeps-level');
+  await page.getByRole('tab', { name: 'Style' }).click();
+  // the server's own check of the same choices, which the bar at the bottom reports
+  const checked = page.waitForResponse((r) => r.url().includes('/api/profile/draft') && r.request().postDataJSON().set?.['review.level'] === 'hands-on');
+  await page.getByLabel('How much it asks at first').selectOption('Hands-on');
+  expect((await (await checked).json()).data?.errors).toEqual([]);
+  for (const name of ['Style', 'Preview', 'Questions', 'File']) {
+    await page.getByRole('tab', { name, exact: true }).click();
+    await expect(status(page)).toContainText('Saved');
+    await expect(status(page).locator('.bad')).toHaveCount(0);
+  }
+  await expect(page.getByTestId('profile-file')).toContainText('[review]\nlevel = "hands-on"');
+  if (process.env.SHOTS) for (const [width, height] of [[3840, 2160], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await page.getByLabel('How much it asks at first').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOTS}/level-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1600, height: 900 });
+
+  await slider(page, 'Camera motion').focus();
+  await page.keyboard.press('Home');
+  await expect(status(page)).toContainText('Changed, not saved');
+  await expect(status(page).locator('.bad')).toHaveCount(0);
+  const saved = page.waitForRequest((r) => r.url().includes('/api/profile/save'));
+  await saveAs(page, 'keeps-level', 'Replace');
+  expect((await saved).postDataJSON().set).toMatchObject({ 'review.level': 'hands-on', 'moves.style': 'off' });
+  await expect(status(page)).toContainText('Saved');
 });

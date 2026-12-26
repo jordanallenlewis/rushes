@@ -68,3 +68,38 @@ describe('mock serve status', () => {
     expect(statusProfile(root, new Map(), 'take', new URL('http://localhost/status'))).toBe('screen-tutorial');
   });
 });
+
+describe('mock serve feedback', () => {
+  const take = '/api/takes/sample-take';
+  async function mock() {
+    const child = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 't']);
+    children.push(child);
+    const { port } = JSON.parse(await firstLine(child)) as { port: number };
+    return async (method: string, at: string, body?: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${port}${at}`, { method, headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, data: ((await r.json()) as { data: Record<string, unknown> }).data };
+    };
+  }
+  const pack = async (ask: Awaited<ReturnType<typeof mock>>) => (await ask('GET', `${take}/review-pack?profile=talking-head`)).data as { cuts: { id: string; rev: string }[] };
+  const saved = async (ask: Awaited<ReturnType<typeof mock>>) => {
+    const { id, rev } = (await pack(ask)).cuts[1];
+    expect((await ask('POST', `${take}/feedback`, { schema: 'rushes.feedback/1', decisions: [{ id, rev, action: 'reject' }], notes: [] })).status).toBe(200);
+  };
+
+  it('the same reject counts again once the take is forgotten, and not before (#803)', async () => {
+    const ask = await mock();
+    await saved(ask);
+    expect((await ask('POST', `${take}/feedback/apply`, {})).data.edits_changed).toBe(true);
+    expect((await ask('POST', `${take}/feedback/apply`, {})).data.edits_changed).toBe(false); // like serve: applied is applied
+    expect((await ask('POST', '/api/mock/forget/sample-take')).status).toBe(200);
+    await saved(ask);
+    expect((await ask('POST', `${take}/feedback/apply`, {})).data.edits_changed).toBe(true);
+  });
+
+  it('a run of the take refuses Apply: why files that shared one mock could spoil each other (#803)', async () => {
+    const ask = await mock();
+    await saved(ask);
+    expect((await ask('POST', `${take}/run`, { profile: 'talking-head' })).status).toBeLessThan(300);
+    expect((await ask('POST', `${take}/feedback/apply`, {})).status).toBe(409);
+  });
+});

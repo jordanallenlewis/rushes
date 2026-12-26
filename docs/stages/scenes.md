@@ -32,7 +32,7 @@ said cannot appear. A person can add one with a named source, and the source is 
 | `style` | The picture |
 |---|---|
 | `paper` (default) | layered cut paper: a picture of each thing on one long stage that a camera travels along, with hills, shadows and depth |
-| `ink` | the same, in shaded ink and gouache |
+| `ink` | the same, in shaded ink and gouache; a scene with a map is drawn with icons |
 | `icons` | line icons on a plain ground; needs no service |
 
 The pictures come from the image service of [`[generate]`](../generate.md), local or hosted: any that draws what a prompt
@@ -40,14 +40,38 @@ describes. Rushes asks for one plain thing per picture, in the words of the spea
 sends the first picture along as the style of the others where the service takes one. A crowd is made from a sheet with
 four different ones: up to 100 are that many separate pictures, more than that is a heap beside the number.
 
+**Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it,
+its water or ground goes on to the horizon, the hills sink behind that, and the coasts grow out of it. The camera follows its
+way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn very faintly, and
+only when a country was named. Rushes makes ships, planes, trains and road vehicles itself, as small solid models: the same
+vehicle is seen from its side on the stage and from above on the map, and bow and stern both stay on the line, so it turns as
+the way turns. Anything else that travels stands on the map as its picture. A longer leg takes longer, as far as the words
+leave room, and no place is left before its name could be read. The vehicle starts and stops beside a place, not on top of
+it. Names stay sharp while the map moves. A ship sails only over water, on the same coasts that are drawn; canals, straits
+and a few river mouths are opened by hand. Without such a way there is no made map. A name that finds no room beside its
+place is joined to it by a thread. In an upright video the map is turned when the way then fills the picture better.
+
+**Charts, shares and pairs.** A chart says what its values are of ("solar, % of the town's power"), in the words of the
+sentence; without such words there is no chart. Its columns start at zero, share one scale and have the values that were
+said, and the camera goes back when one of them becomes too high for the picture. Of "three of the ten" three come forward
+and the others go aside and turn pale; up to 14 (12 in an upright video) stand in rows, so that they can be counted.
+What the sentence says of them ("were already broken") stands under the number, on its word.
+
+When the same kind of number is said of two things ("a bus costs ..., a car costs ..."), each is lifted by a stack as high as
+its number, both on one scale: thirteen times the price is thirteen times as high. The things themselves are about equally
+large, which says nothing about their size. Cars, buses and lorries are drawn by Rushes here and drive in on turning wheels.
+Things with unlike numbers stand side by side without stacks.
+
+**Upright videos (9:16)** get the same scenes with the words above the picture.
+
 Names that were said are left out of the prompts, and a scene that shows people is drawn with icons.
 
 Each picture is checked: one thing (or four), on an even ground, nothing touching the edge, large enough, and no writing on
 it (needs the `ocr` extra). One that fails is made again once.
 
 **The whole scene is drawn with icons, never a mix,** when there is no image service, when a picture fails twice, when the
-video is not 16:9, or when the scene has a map, a chart, a share or two things side by side. Rushes says so once, and
-`work/scenes.json` has the reason in `style_why`.
+video is neither 16:9 nor 9:16, or when its words find no clear place. Rushes says so once, and `work/scenes.json` has the
+reason in `style_why`.
 
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut
 or another render uses the same ones. Delete the folder to get new ones. `work/scenes.json` names every picture under
@@ -60,7 +84,7 @@ Each scene is drawn from a small plan, and every one of its frames is checked be
 - a change starts within 3 frames of its word, and no word of a label shows before it is said;
 - no text lies over another text, leaves the frame or is smaller than `qa.min_text_px`;
 - the copies beside a number are as many as it says, or a single one;
-- no ship is over land, no route runs through a name, and every name is nearest to its own place;
+- no ship's way crosses land outside its ports and the canals, no route runs through a name, and every name is nearest to its own place;
 - the text's contrast is at least 4.5 : 1;
 - nothing is suddenly there or gone, and whatever moves fast has motion blur.
 
@@ -135,9 +159,10 @@ fonts = "clean"     # or poster
 
 - The rules read English.
 - The pictures are 642 icons and a world map. A thing without a fitting icon gets no picture.
-- Made pictures are for 16:9 videos, and not yet for maps, charts, shares and two things side by side.
+- Made pictures are for 16:9 and 9:16 videos. A made scene does not go on after a chart, and a crowd does not travel.
 - Scenes are not carried into Shorts.
 
 The icons come from [Phosphor](https://phosphoricons.com) (MIT), the map from [Natural Earth](https://www.naturalearthdata.com)
-(public domain). `scripts/scene_data.py` builds both files. The words of made scenes are set in Londrina Solid (paper) and
+(public domain), the heights of made maps from [ETOPO1](https://doi.org/10.7289/V5C8276M) (NOAA). `scripts/scene_data.py`
+builds these files. The words of made scenes are set in Chau Philomene One (paper) and
 Abril Fatface (ink), both OFL-1.1.

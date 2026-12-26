@@ -71,13 +71,7 @@ LEFT_ALONE: list[tuple[str, str]] = [
 ]
 # Left to the work on another branch. The check fails while there is anything here, unless MERGING is set.
 MERGING = "STYLE_WORD_MERGING"
-WAITING: list[tuple[str, str]] = [
-    ("ui/src/components/styles/FirstStyle.svelte", "Make a profile of your own, or open one you have"),
-    ("ui/src/components/styles/FirstStyle.svelte", "Open your profiles"),
-    ("ui/src/components/styles/GetStyle.svelte", "You have a profile called"),
-    ("ui/src/components/styles/GetStyle.svelte", "It becomes a profile of yours, to choose for any project"),
-    ("ui/src/components/styles/GetStyle.svelte", "Name in your profiles"),
-]
+WAITING: list[tuple[str, str]] = []
 # Written by a command (step 3 above): --fix changes where their texts come from, never the files themselves.
 GENERATED = re.compile(r"src/rushes/data/schema/profile\.schema\.json|docs/(profile-reference|reference/cli)\.md|docs/components/.*")
 READ = re.compile(

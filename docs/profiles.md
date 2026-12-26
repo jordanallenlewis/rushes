@@ -88,10 +88,15 @@ rushes style diff my-show@2 my-show            # what changed since version 2
 rushes style restore my-show@2                 # put it back (the current file is kept first)
 ```
 
+An agent session cannot restore a version, or write a style in the place of another, when that would change what you
+are asked (`[review]`: your level, the storyboard, the sign-off), in that style or in one that builds on it. Do that
+yourself. The same holds for a style of yours that no longer loads: an agent cannot tell what it asks, so put an earlier
+version back yourself. An agent may look first: over a style that is there already, `rushes style import` without
+`--yes` shows what would change and writes nothing.
+
 `rushes style export my-show [-o my-show.rushes-style.toml]` writes a style to share: your own layers merged over
 the built-in style they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
-same when a later Rushes changes its built-in styles. Send both. `--yes` replaces files that are there, also one of the
-same name with the old ending `.rushes-profile.toml`: both endings share one lock.
+same when a later Rushes changes its built-in styles. Send both.
 `rushes style import my-show.rushes-style.toml [--dir DIR]` checks them, shows the diff against a style of the
 same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the history).
 

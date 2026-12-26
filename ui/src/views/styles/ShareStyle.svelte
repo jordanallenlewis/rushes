@@ -1,10 +1,11 @@
 <script lang="ts">
-  // Sharing a profile of yours: all of it on one page, in the order people ask. What is it called, what becomes public,
+  // Sharing a style of yours: all of it on one page, in the order people ask. What is it called, what becomes public,
   // what stays here, and then your own hand: the style's name typed.
   import { onMount, untrack } from 'svelte';
   import { app, styleHref } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
-  import { problemsOf, sayCaptionSize, sayLabel, sayValue, trouble, type Trouble } from '../../lib/styleWords';
+  import { saySettings } from '../../lib/styleSettings';
+  import { problemsOf, sayLabel, trouble, type Trouble } from '../../lib/styleWords';
   import type { StylePlan } from '../../lib/types';
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -20,6 +21,8 @@
   const me = $derived(hub.handle); // only a change of the person counts, not every fresh look at the state
   const id = $derived(`${me}/${name}`);
   const matches = $derived(!!plan && typed.trim() === plan.style);
+  /** Every setting that goes out, in words; what has none by its name. */
+  const words = $derived(saySettings(plan?.settings ?? []));
   const said = $derived(({ good_for: good_for.trim(), not_for: not_for.trim(), changes: changes.trim(), name }));
   $effect(() => { document.title = `Share ${profile} · Rushes`; });
   onMount(async () => { await hub.load(); ready = true; });
@@ -58,13 +61,13 @@
   const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old', 'rests', 'you'].includes(wrong.kind));
 </script>
 
-<Toolbar crumbs={[{ label: 'Styles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
+<Toolbar crumbs={[{ label: 'Your styles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
 <main class="page">
   <div class="wrap">
     {#if done}
-      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Styles</a></div></EmptyState>
+      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to your styles</a></div></EmptyState>
     {:else}
-      <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Your style stays yours and does not change.</p></header>
+      <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Yours stays yours and does not change.</p></header>
       {#if ready && hub.state && !hub.state.enabled}<HubTrouble trouble={{ kind: 'off', title: 'Shared styles are switched off', text: 'Switch them on to share a style.' }} onagain={() => void again()} />
       {:else if whole && wrong}<HubTrouble trouble={wrong} onagain={() => void again()} />
       {:else if ready && !hub.handle}<SignIn plain why="Sign in first: your style is shared under your handle, the name others see." />
@@ -85,7 +88,9 @@
                 <div><dt>By</dt><dd>{hub.handle}</dd></div><div><dt>Name</dt><dd>{plan.style.split('/')[1]}</dd></div>
                 {#if plan.description}<div><dt>Description</dt><dd>{plan.description}<br /><small>From your style. Change it there.</small></dd></div>{/if}
                 {#if said.good_for}<div><dt>Good for</dt><dd>{said.good_for}</dd></div>{/if}{#if said.not_for}<div><dt>Not for</dt><dd>{said.not_for}</dd></div>{/if}{#if said.changes}<div><dt>What is new</dt><dd>{said.changes}</dd></div>{/if}
-                {#each plan.settings as s (s.key)}<div><dt>{sayLabel(s.key, s.label)}</dt><dd>{s.key === 'captions.size' ? sayCaptionSize(s.value, plan.settings.some((x) => x.key === 'render.height' && Number(x.value) > 1200)) : sayValue(s.key, s.value)}</dd></div>{/each}</dl>
+              </dl>
+              {#each words.groups as g (g.name)}<h3>{g.name}</h3><dl>{#each g.rows as r (r.key)}<div><dt>{r.what}</dt><dd>{#if r.swatch}<i class="swatch" style:background={r.swatch}></i>{/if}{r.value}</dd></div>{/each}</dl>{/each}
+              {#if words.fine.length}<h3>Finer points</h3><dl>{#each words.fine as r (r.key)}<div><dt>{r.what}</dt><dd>{r.value}</dd></div>{/each}</dl>{/if}
               <p class="quiet">With it go the usual settings it builds on, so that it looks the same everywhere.{#if plan.lock_says_you_set.length}{' '}That list also names {plan.lock_says_you_set.length === 1 ? 'a setting' : 'settings'} you changed, but not the value: {plan.lock_says_you_set.map((k) => sayLabel(k, k)).join(', ')}.{/if}</p>
               <details><summary>Show the exact files</summary><h3>The style</h3><pre class="mono" data-testid="publish-file">{plan.file}</pre>{#if plan.lock}<h3>All settings</h3><pre class="mono" data-testid="publish-lock">{plan.lock}</pre>{/if}</details>
             </section>
@@ -121,6 +126,7 @@
   dl { margin: 0; } dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--s-5); padding: var(--s-4) 0; border-bottom: 1px solid var(--c-line); } dt { color: var(--c-muted); overflow-wrap: anywhere; } dd { margin: 0; overflow-wrap: anywhere; }
   summary { width: fit-content; color: var(--c-muted); cursor: pointer; } pre { margin: var(--s-4) 0 0; padding: var(--s-6); overflow: auto; border-radius: var(--r-md); background: var(--c-raised); font-size: var(--fs-sm); line-height: var(--lh-md); user-select: text; }
   h3 { margin-top: var(--s-5); font-size: var(--fs-md); } pre { max-height: 320px; }
+  .swatch { display: inline-block; width: 12px; height: 12px; margin-right: var(--s-3); border-radius: var(--r-xs); box-shadow: 0 0 0 1px var(--c-line-strong); vertical-align: -1px; }
   .last { padding-top: var(--s-7); border-top: 1px solid var(--c-line); }
   .acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-4); } .acts.mid { justify-content: center; margin-top: var(--s-6); }
   .bad { color: var(--c-danger); } .skeleton { height: 280px; }

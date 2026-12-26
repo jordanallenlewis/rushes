@@ -2,7 +2,7 @@
 
 The page never talks to the hub and never gets the sign-in: this server asks, checks and cleans (``rushes.hub``). A
 preview picture is painted again here; a preview clip is passed on in memory, so that nobody outside learns who looked. What writes comes in two steps: the same request first answers with what would
-happen, and does it with ``"yes": true``. Every POST has to come from the studio's own page (``Origin``), and no GET may come
+happen, and does it with ``"yes": true`` and the version that was shown (``seen``). Every POST has to come from the studio's own page (``Origin``), and no GET may come
 from a page elsewhere. Publishing asks for more: the hash of exactly what was shown (``seen``) and the style's name typed by
 the person (``confirm``). While the hub is not open, only the routes that need none work.
 
@@ -23,12 +23,16 @@ Invariants:
 - Nobody is signed in before they said that the account is theirs. Test: tests/test_serve_hub.py::test_the_person_says_whose_account_it_is_before_anything_is_saved
 - No page elsewhere makes this server ask the hub. Test: tests/test_serve_hub.py::test_a_page_elsewhere_cannot_make_the_studio_ask_the_site
 - Nothing is asked before the hub is open. Test: tests/test_serve_hub.py::test_while_the_site_is_closed_the_studio_asks_nothing
+- Opening the page of a style, by a link too, writes nothing of it here and starts nothing. Test: tests/test_serve_hub.py::test_opening_a_page_stores_and_starts_nothing
+- Nothing of a style is taken but the version the page showed. Test: tests/test_hub_shown.py::test_without_the_version_that_was_shown_nothing_is_done
 - Nothing is published without the hash of what was shown and the name typed. Test: tests/test_serve_hub.py::test_publishing_from_the_page
 """
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
+import json
 import re
 import threading
 import time
@@ -41,18 +45,21 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from .. import hub, hub_cli, hub_styles, share
+from .. import hub, hub_cli, hub_kept, hub_styles, share
+from ..cache import read_text_shared
 from ..contract import RushesError, envelope
 from ..hub import HubError
 from ..profiles import list_profiles
 from .going import Going
-from .guard import passed_on
+from .guard import passed_on, safe_name
+from .looks import Looks
 from .media import _LRU
 
 STATUS = {
     "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "not_here": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
     "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
     "rate_limited": 429, "daily_limit": 429, "account_again": 429, "hub_full": 503, "busy": 503, "resting": 503, "publishing_rests": 503, "read_only": 503, "gone": 409, "removed": 409,
+    "no_look": 404,
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
@@ -62,8 +69,17 @@ HERE = (
     "/api/hub/signin/answer",
     "/api/profiles/{profile}/back",
     "/api/profiles/{profile}/remove",
+    "/api/hub/saved",
+    "/api/hub/looks/{id}",
+    "/api/hub/looks/{id}/stop",
+    "/api/hub/looks/{id}/video.mp4",
 )  # need no hub
 STYLE = "/api/hub/styles/{handle}/{name}"
+NOT_USED = {"videos": 0, "tried": False, "version": 0}
+CARD = (
+    "id", "handle", "name", "version", "description", "extends", "kind", "pace", "rating", "comments", "published_at", "updated_at",
+    "facts", "poster", "clip", "drawn",
+)  # fmt: skip
 
 
 def view(state: str, message: str = "", why: str = "", **more: Any) -> dict[str, Any]:
@@ -163,6 +179,16 @@ class SignIn:
             s.drop()
 
 
+def made_with(run: Path, ref: str) -> int:
+    """The version of the shared style ``ref`` a finished video was made with, 0 when its run does not say."""
+    try:
+        said = json.loads(read_text_shared(run / "state.json", encoding="utf-8"))["shared_styles"]
+        found = [int(x.rpartition("@")[2]) for x in said if isinstance(x, str) and re.fullmatch(rf"{ref}@[1-9][0-9]{{0,5}}", x)]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return 0
+    return max(found, default=0)
+
+
 def _only(body: dict[str, Any], **kinds: type) -> dict[str, Any]:
     """The fields of a request: known names, of their kind."""
     for k, v in body.items():
@@ -191,10 +217,13 @@ def part(data: bytes, asked: str | None) -> Response:
 
 def routes(
     handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any,
-    profile_dirs: Callable, offers_account: bool = True, going: Going | None = None,
+    profile_dirs: Callable, offers_account: bool = True, going: Going | None = None, looks: Looks | None = None,
+    send_file: Callable | None = None,
 ) -> list[Route]:  # fmt: skip
     """``offers_account``: False on a server that is not the person's own computer (``--no-account``). ``going`` hears
-    of a sign-in under way, which would be lost with this engine."""
+    of a sign-in and a look under way, which would be lost with this engine. ``send_file(path, what, fix, request)``
+    answers with a file."""
+    looks = looks or Looks(runs)
 
     def is_here(request: Request) -> bool:
         return offers_account and here(request)
@@ -209,8 +238,9 @@ def routes(
     limiter = anyio.CapacityLimiter(AT_ONCE)
     signing = SignIn()
     if going:
-        going.sources.append(("other", signing.under_way))
+        going.sources += [("other", signing.under_way), ("edit", looks.going)]
     pictures, clips = _LRU(256), _LRU(6)
+    cards = _LRU(512)  # as the pages last had them: what somebody saves, also when the hub is gone a moment later
     media = anyio.CapacityLimiter(MEDIA_AT_ONCE)
 
     def on(path: str, command: str, *methods: str, limiter: anyio.CapacityLimiter = limiter, account: bool = False) -> Callable:
@@ -232,7 +262,7 @@ def routes(
                     more = {k: v for k, v in e.more.items() if k in ("problems", "latest", "retry_after") and v}
                     status = STATUS.get(e.code, 503 if e.kind == "engine_unavailable" else 400)
                     return as_json(envelope(command, False, {"code": e.code, **more}, e), status)
-                return data if isinstance(data, Response) else ok(command, data, 202 if command == "profile try" else 200)
+                return data if isinstance(data, Response) else ok(command, data, 202 if path.endswith(("/try", "/look")) else 200)
 
             return Route(path, ep, methods=list(methods or ("GET",)))
 
@@ -241,10 +271,46 @@ def routes(
     def style(request: Request, version: object = None) -> str:
         ref = f"{request.path_params['handle']}/{request.path_params['name']}"
         hub_styles.split(ref)
-        return f"{ref}@{version}" if version else ref
+        return ref if version is None else f"{ref}@{version}"
+
+    def taken(request: Request, b: dict[str, Any]) -> str:
+        """The version to take: the one the page showed (``seen``), as long as it is still the newest, or one that is named
+        on purpose (``version``). Without either nobody knows what the person agreed to."""
+        hub.person_only("take a style")
+        ref = style(request)
+        if "version" in b:
+            return style(request, b["version"])
+        if "seen" not in b:
+            raise RushesError("usage", "say which version was shown", fix='{"seen": 4}')
+        if not 1 <= b["seen"] <= 999_999:
+            raise RushesError("usage", "that is not a version", fix='{"seen": 4}')
+        return f"{ref}@{hub_styles.newest(ref, b['seen'])}"
+
+    def plan_of(request: Request, b: dict[str, Any]) -> str:
+        """The same for what is only shown at first: the newest then."""
+        return taken(request, b) if b.get("yes") is True or {"seen", "version"} & b.keys() else style(request)
 
     def names() -> set[str]:
         return {n for n, _file, _about in list_profiles(profile_dirs())}
+
+    def seen_cards(d: dict[str, Any]) -> dict[str, Any]:
+        everything = [*d["styles"], *(c for s in d.get("shelves", ()) for c in s["styles"])]
+        hub.draw(everything)
+        for c in everything:
+            cards.put((hub.address(), c["id"]), {k: c[k] for k in CARD})
+        return d
+
+    def used(ref: str, yours: list[str]) -> dict[str, Any]:
+        """What this computer knows of the person's own use of a style: finished videos, and whether they tried it. It is
+        told to nobody. Every project folder is only asked whether a file is there."""
+        places = {ref.replace("/", "--"), *yours}
+        with contextlib.suppress(OSError):
+            takes = [t / "_rushes" for t in runs.cwd.iterdir() if safe_name(t.name, spaces=True)]
+            done = [[t / p for p in places if (t / p / "out" / "master.mp4").is_file()] for t in takes]
+            versions = [made_with(d, ref) for ds in done for d in ds]
+            return {"videos": sum(map(bool, done)), "tried": hub_kept.tried(ref) > 0,
+                    "version": max([hub_styles.used_version(ref), *versions])}  # fmt: skip
+        return NOT_USED
 
     def step(plan: hub_styles.Plan, body: dict[str, Any]) -> dict[str, Any]:
         """What would happen, or with ``yes`` what did."""
@@ -252,7 +318,7 @@ def routes(
 
     def state(r: Request) -> dict[str, Any]:
         seen = signing.view  # first: a sign-in that ends in between is then still waiting, never done without a name
-        said = hub_cli.state() | {"signin": seen, "here": True, "account": offers_account}
+        said = hub_cli.state() | {"signin": seen, "here": True, "account": offers_account, "look": looks.now()}
         if is_here(r):
             return said
         return said | {"signin": None, "here": False, "handle": "", "account_page": "", "shared": {}, "ending": False}
@@ -274,11 +340,18 @@ def routes(
     def _search(r: Request, _b: dict) -> dict:
         q = r.query_params
         kind, pace, sort, page = q.get("kind", ""), q.get("pace", ""), q.get("sort", "best"), q.get("page", "1")
+        screen = q.get("screen", "")
         if (kind and kind not in hub.KINDS) or (pace and pace not in hub.PACES) or sort not in hub.SORTS:
             raise RushesError("usage", "unknown kind, pace or sort", fix="see hub-api.yaml")
+        if screen and screen not in hub.SCREENS:
+            raise RushesError("usage", "unknown screen", fix=f"one of: {', '.join(hub.SCREENS)}")
         if not (page.isascii() and page.isdigit() and len(page) <= 2 and 1 <= int(page) <= 50):
             raise RushesError("usage", "pages go from 1 to 50", fix="?page=2")
-        return hub.search(q.get("q", ""), kind=kind, pace=pace, sort=sort, page=int(page))
+        if q.get("shelves") == "1":  # the first page as somebody finds it, before they look for anything
+            if any(q.get(k) for k in ("q", "kind", "pace", "screen")) or sort != "best" or page != "1":
+                raise RushesError("usage", "shelves are for the first page of everything", fix="?shelves=1 alone")
+            return seen_cards(hub.front())
+        return seen_cards(hub.search(q.get("q", ""), kind=kind, pace=pace, sort=sort, page=int(page), screen=screen))
 
     @on(STYLE, "profile look")
     def _look(r: Request, _b: dict) -> dict:
@@ -289,21 +362,46 @@ def routes(
             said = {"ratings": [], "aspects": []}
         mine = {k: v.rpartition("@") for k, v in hub_styles.mine().items()}
         yours = [k for k, v in mine.items() if v[0] == d["id"]]
-        return d | said | {"yours": yours, "your_versions": {k: int(mine[k][2]) for k in yours}}
+        seen_cards({"styles": [d]})
+        takes = hub.TAKES_NOTHING_NEW if d["copy_of"] else hub.takes()
+        here = {
+            "yours": yours,
+            "your_versions": {k: int(mine[k][2]) for k in yours},
+            "used": used(d["id"], yours) if is_here(r) else NOT_USED,
+        }
+        return d | said | here | {"takes": takes}
 
     @on("/api/hub/people/{handle}", "serve hub person")
     def _person(r: Request, _b: dict) -> dict:
         page = r.query_params.get("page", "1")
         if not (page.isascii() and page.isdigit() and len(page) <= 2 and 1 <= int(page) <= 50):
             raise RushesError("usage", "pages go from 1 to 50", fix="?page=2")
-        return hub.person(r.path_params["handle"], int(page))
+        return seen_cards(hub.person(r.path_params["handle"], int(page)))
 
-    @on(STYLE + "/compare", "profile diff", "POST")  # it stores the style, so it is no GET
+    @on("/api/hub/saved", "serve hub saved", account=True)
+    def _saved(_r: Request, _b: dict) -> dict:
+        return {"styles": hub_kept.saved()}
+
+    @on("/api/hub/saved", "serve hub saved", "POST", account=True)
+    def _save(_r: Request, b: dict) -> dict:
+        """Keep a style in the person's own list, or take it out. Nobody else learns of it."""
+        ref, keep = _only(b, style=str, saved=bool).get("style", ""), b.get("saved")
+        if not hub.good_id(ref) or not isinstance(keep, bool):
+            raise RushesError("usage", "say which style, and whether to keep it", fix='{"style": "handle/name", "saved": true}')
+        hub.person_only("save a style")
+        if keep:
+            card = cards.get((hub.address(), ref))
+            hub_kept.save(card or {k: v for k, v in hub.style(ref).items() if k in CARD})
+        else:
+            hub_kept.unsave(ref)
+        return {"styles": hub_kept.saved()}
+
+    @on(STYLE + "/compare", "profile diff", "POST")  # what somebody asks for on the page, not what a link can
     def _compare(r: Request, b: dict) -> dict:
-        profile = _only(b, **{"with": str}).get("with", "")
+        profile = _only(b, **{"with": str, "version": int}).get("with", "")
         if profile not in names():
             raise RushesError("usage", "that is not the name of a style", fix="GET /api/profiles lists them")
-        return hub_styles.compare(style(r), profile, profile_dirs())
+        return hub_styles.compare(style(r, b.get("version")), profile, profile_dirs())
 
     @on(STYLE + "/comments", "serve hub comments")
     def _comments(r: Request, _b: dict) -> dict:
@@ -319,13 +417,18 @@ def routes(
         _only(b)
         return hub_styles.uncomment(r.path_params["id"])
 
-    def remembered(r: Request, where: _LRU, ask: Callable[[str], bytes]) -> bytes:
+    def remembered(r: Request, where: _LRU, ask: Callable[[str, int], bytes]) -> bytes:
+        """``?version=``: the one the page shows, so that a sample is never the one of another version."""
         hub._on()  # noqa: SLF001 - switched off is also off for what is remembered
-        ref = style(r)
-        kept = where.get((hub.address(), ref))
+        said = r.query_params.get("version")
+        ref, version = style(r), 0
+        if said is not None:
+            version = hub_styles.split(f"{ref}@{said}")[1] or 0
+        key = (hub.address(), ref, version)
+        kept = where.get(key)
         if kept is None or time.monotonic() - kept[0] > 600:
-            kept = (time.monotonic(), ask(ref))
-            where.put((hub.address(), ref), kept)
+            kept = (time.monotonic(), ask(ref, version))
+            where.put(key, kept)
         return kept[1]
 
     @on(STYLE + "/poster.jpg", "serve hub picture", limiter=media)
@@ -338,30 +441,66 @@ def routes(
 
     @on(STYLE + "/get", "profile get", "POST")
     def _get(r: Request, b: dict) -> dict:
-        _only(b, version=int, name=str, yes=bool)
-        return step(hub_styles.get(style(r, b.get("version")), b.get("name")), b)
+        _only(b, version=int, seen=int, name=str, yes=bool)
+        return step(hub_styles.get(plan_of(r, b), b.get("name")), b)
 
     @on(STYLE + "/fork", "profile fork", "POST")
     def _fork(r: Request, b: dict) -> dict:
-        _only(b, version=int, name=str, yes=bool)
-        return step(hub_styles.fork(style(r, b.get("version")), b.get("name", "")), b)
+        _only(b, version=int, seen=int, name=str, yes=bool)
+        return step(hub_styles.fork(plan_of(r, b), b.get("name", "")), b)
 
     @on(STYLE + "/try", "profile try", "POST")
     def _try(r: Request, b: dict) -> dict:
-        _only(b, version=int, take=str)
+        _only(b, version=int, seen=int, take=str)
         hub.person_only("try a style")
         t: Path = take_dir(b.get("take", ""))
-        here = hub_styles.bring(style(r, b.get("version")))
+        here = hub_styles.bring(taken(r, b))
         name = share.split_hub(f"hub:{here.name}")
         prof = f"{name[0]}--{name[1]}"
         argv = ["run", str(t), "--profile", f"hub:{here.name}", "--tier", "draft"]
         run = runs.start(b["take"], prof, t / "_rushes" / prof, argv, False)
         return run.view() | {"profile": prof, "style": here.name, "notes": here.notes}
 
+    @on(STYLE + "/look", "serve style look", "POST")
+    def _start_look(r: Request, b: dict) -> dict:
+        """The start of a project in this style (``rushes.serve.looks``). The project stays as it is."""
+        _only(b, version=int, seen=int, take=str)
+        hub.person_only("try a style")
+        t: Path = take_dir(b.get("take", ""))
+        here = hub_styles.bring(taken(r, b))
+        handle_, name, _n = share.split_hub(f"hub:{here.name}")
+        return looks.start(t, here.name, f"{handle_}--{name}")
+
+    @on("/api/hub/looks/{id}", "serve style look")
+    def _a_look(r: Request, _b: dict) -> dict:
+        look = looks.get(r.path_params["id"])
+        d = look.view()
+        if d["state"] == "done" and not look.noted:
+            look.noted = True
+            ref, _, version = look.style.rpartition("@")
+            with contextlib.suppress(RushesError):  # it is only a note
+                hub_kept.note_tried(ref, int(version))
+        return d
+
+    @on("/api/hub/looks/{id}/stop", "serve style look", "POST")
+    def _stop_look(r: Request, b: dict) -> dict:
+        _only(b)
+        return looks.stop(r.path_params["id"])
+
+    @on("/api/hub/looks/{id}/video.mp4", "serve style look", limiter=media)
+    def _look_video(r: Request, _b: dict) -> Response:
+        if send_file is None:
+            raise HubError("no_look", "there is no file to send", "", "usage")
+        return send_file(looks.get(r.path_params["id"]).video, "the look", "wait until it is made", r)
+
     @on(STYLE + "/rating", "profile rate", "POST", account=True)
     def _rate(r: Request, b: dict) -> dict:
-        _only(b, version=int, stars=int, aspects=dict, good=str, better=str)
-        return hub_styles.rate(style(r, b.get("version")), b.get("stars"), b.get("aspects"), b.get("good"), b.get("better"))
+        _only(b, version=int, stars=int, aspects=dict, good=str, better=str, used_for=str)
+        texts = (b.get("good"), b.get("better"), b.get("used_for"))
+        ref = style(r)
+        yours = [k for k, v in hub_styles.mine().items() if v.rpartition("@")[0] == ref]
+        about = b["version"] if "version" in b else used(ref, yours)["version"] or None
+        return hub_styles.rate(style(r, about), b.get("stars"), b.get("aspects"), *texts)
 
     @on(STYLE + "/report", "profile report", "POST", account=True)
     def _report(r: Request, b: dict) -> dict:
@@ -373,6 +512,11 @@ def routes(
     def _unrate(r: Request, b: dict) -> dict:
         _only(b)
         return hub_styles.unrate(style(r))
+
+    @on(STYLE + "/describe", "serve hub describe", "POST", account=True)
+    def _describe(r: Request, b: dict) -> dict:
+        _only(b, good_for=str, not_for=str, videos=list)
+        return hub_styles.describe(style(r), b.get("good_for"), b.get("not_for"), b.get("videos"))
 
     @on(STYLE + "/withdraw", "profile withdraw", "POST", account=True)
     def _withdraw(r: Request, b: dict) -> dict:
@@ -411,8 +555,10 @@ def routes(
 
     @on("/api/profiles/{profile}/update", "profile update", "POST")
     def _update(r: Request, b: dict) -> dict:
-        _only(b, yes=bool)
-        plan = hub_styles.update(r.path_params["profile"])
+        _only(b, yes=bool, seen=int)
+        if b.get("yes") is True and "seen" not in b:
+            raise RushesError("usage", "say the version whose changes were shown", fix='{"yes": true, "seen": 4}')
+        plan = hub_styles.update(r.path_params["profile"], b.get("seen"))
         return plan if isinstance(plan, dict) else step(plan, b)
 
     @on("/api/profiles/{profile}/back", "profile restore", "POST")

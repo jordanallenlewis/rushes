@@ -339,6 +339,21 @@ def test_example_copies_then_reports_existing(root, sample):
     assert any(t["take"] == "sample-take" for t in c.get("/api/takes", headers=AUTH).json()["data"])
 
 
+def test_an_older_example_gets_the_record_of_its_generated_voice(root, sample):
+    c = make_client(root)
+    dst = root / "sample-take"
+    assert c.post("/api/takes/example", json={}, headers=AUTH).status_code == 201
+    (sample / "take.mp4.json").write_text('{"generated": true}')
+    (dst / "take.mp4").write_bytes(b"edited")
+    c.post("/api/takes/example", json={}, headers=AUTH)
+    assert not (dst / "take.mp4.json").exists()  # it is the person's own video now
+    (dst / "take.mp4").write_bytes(b"\x01" * 32)
+    r = c.post("/api/takes/example", json={}, headers=AUTH)
+    assert r.json()["data"]["created"] is False
+    assert (dst / "take.mp4.json").read_text() == '{"generated": true}'
+    no_temps(root)
+
+
 def test_example_missing_source_501(root, tmp_path, monkeypatch):
     monkeypatch.setattr(spec, "example_source", lambda: tmp_path / "not-installed")
     r = make_client(root).post("/api/takes/example", json={}, headers=AUTH)

@@ -61,6 +61,7 @@ built-in `base` style. `rushes style explain <name>` prints the effective value 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `range_max_gb` | number | 0.. | Size cap, in GB, of the per-piece range cache that heavy engines (matte, depth, ...) share in the user cache folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand. |
+| `take_ranges_max_gb` | number | 0.. | Size cap, in GB, of the matte and depth ranges one project keeps in work/ranges/. At the start of a run the ones its current settings do not use are removed past it, oldest first; those in use always stay. `rushes cache gc <take>` clears them on demand. |
 
 ## [generate]
 
@@ -687,7 +688,7 @@ built-in `base` style. `rushes style explain <name>` prints the effective value 
 | `target` | string | `youtube`, `none` | Where `rushes publish` uploads. |
 | `privacy` | string | `private`, `unlisted`, `public` | Upload privacy. Always sent explicitly and read back. public also needs --confirm-public on the command line. |
 | `made_for_kids` | boolean |  | selfDeclaredMadeForKids. |
-| `synthetic_media` | boolean |  | containsSyntheticMedia (realistic altered or generated content). |
+| `synthetic_media` | boolean or string | `auto`, `true`, `false` | containsSyntheticMedia (realistic altered or generated content). auto = true when the video shows a generated picture or clip or has a generated voice, or its thumbnail shows a generated picture; false when nothing in them was; when Rushes cannot tell, `rushes publish` asks. true or false is sent as it is. |
 | `paid_placement` | boolean |  | Declares paid product placement. |
 | `publish_at` | string |  | ISO 8601 time for a scheduled publish (privacy stays private until then). |
 | `playlist` | string |  | Playlist id to add the upload to (empty = none). |

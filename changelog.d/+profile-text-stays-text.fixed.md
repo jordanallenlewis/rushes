@@ -1,0 +1,1 @@
+A description or folder name with quotes or line breaks no longer becomes a setting in a new style, a style name with a line break or control character is refused, and a style that would build on itself is refused before anything is written.

@@ -104,13 +104,16 @@ paths:
     patch:
       tags: [write]
       operationId: describe
-      summary: Change good_for and not_for without a new version
+      summary: Change good_for, not_for and the author's videos without a new version
+      description: |
+        `videos` replaces the whole list; an empty one takes them all away. A client sends it only when `videos` in
+        `GET /hub/v1` is true.
       security: [{token: []}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, minProperties: 1, properties: {good_for: {type: string, maxLength: 200}, not_for: {type: string, maxLength: 200}}}
+            schema: {type: object, minProperties: 1, properties: {good_for: {type: string, maxLength: 200}, not_for: {type: string, maxLength: 200}, videos: {$ref: "#/components/schemas/Videos"}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Style"}}}}
         default: {$ref: "#/components/responses/Error"}
@@ -248,7 +251,9 @@ paths:
       tags: [write]
       operationId: rate
       summary: Rate it, or replace your rating
-      description: One rating a person and style. Nobody can rate their own (403 `own_style`).
+      description: |
+        One rating a person and style. Nobody can rate their own (403 `own_style`). A client sends `kind` only when
+        `rating_kind` in `GET /hub/v1` is true.
       security: [{token: []}]
       requestBody:
         required: true
@@ -263,6 +268,7 @@ paths:
                 aspects: {$ref: "#/components/schemas/Aspects"}
                 good: {type: string, maxLength: 500}
                 better: {type: string, maxLength: 500}
+                kind: {$ref: "#/components/schemas/Kind", description: The kind of video the person used it for}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MyRating"}}}}
         default: {$ref: "#/components/responses/Error"}
@@ -531,6 +537,8 @@ components:
         licence: {const: CC0-1.0}
         writing: {type: boolean, description: Whether anything can be added now}
         publishing: {type: boolean, description: "False while new versions wait (503, `publishing_rests`), for example because the hub is being prepared for a new Rushes. Comments and ratings follow `writing`. Absent: the same as `writing`"}
+        rating_kind: {type: boolean, description: "Whether a rating may say for which kind of video the style was used (`kind`). Absent: no"}
+        videos: {type: boolean, description: "Whether authors can link videos made with their style. Absent: no"}
         releases: {type: [array, "null"], items: {type: string}, description: "Rushes releases whose styles the hub takes. Null while it takes none"}
         limits: {type: object, additionalProperties: {type: integer}}
     Card:
@@ -560,7 +568,11 @@ components:
     List:
       type: object
       required: [styles, page, more]
-      properties: {styles: {type: array, items: {$ref: "#/components/schemas/Card"}}, page: {type: integer}, more: {type: boolean}}
+      properties:
+        styles: {type: array, description: "Each style once", items: {$ref: "#/components/schemas/Card"}}
+        featured: {type: array, maxItems: 8, description: "Styles the people who run the hub picked for everybody, on the first page without a filter. A client shows them apart. Absent or empty: none are picked", items: {$ref: "#/components/schemas/Card"}}
+        page: {type: integer}
+        more: {type: boolean}
     Version:
       type: object
       required: [version, release, extends, parent, changes, changed_settings, file, lock, file_sha256, values_sha256, published_at]
@@ -589,6 +601,7 @@ components:
             get: {type: string, description: The command that installs it}
             settings: {type: array, description: "[key, value, what it is] of every setting the file changes", items: {type: array, minItems: 3, maxItems: 3}}
             text: {type: string, description: The newest version's file}
+            videos: {$ref: "#/components/schemas/Videos"}
             same_as: {type: [string, "null"], description: "An older style with the same settings. Null as well while reading rests"}
             preview:
               type: object
@@ -613,7 +626,13 @@ components:
         aspects: {$ref: "#/components/schemas/Aspects"}
         good: {type: string}
         better: {type: string}
+        kind: {oneOf: [{$ref: "#/components/schemas/Kind"}, {type: "null"}], description: "The kind of video it was used for. Absent or null when the person did not say"}
         rated_at: {$ref: "#/components/schemas/Time"}
+    Videos:
+      type: array
+      maxItems: 6
+      description: Public videos the author made with the style. A client shows them as links and loads nothing of them before a person opens one
+      items: {type: object, required: [title, url], properties: {title: {type: string, maxLength: 100}, url: {type: string, format: uri, pattern: "^https://", maxLength: 300}}}
     MyRating: {type: object, required: [rating], properties: {rating: {oneOf: [{$ref: "#/components/schemas/Rating"}, {type: "null"}]}}}
     Comment:
       type: object
