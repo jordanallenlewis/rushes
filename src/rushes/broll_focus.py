@@ -30,6 +30,7 @@ import json
 import math
 from pathlib import Path
 
+from . import display_times
 from .cache import read_text_shared
 from .media import cfr_filter
 from .render.camera import IDENTITY, Seg, clamp_centre, ease, sample, zoom_box
@@ -56,7 +57,7 @@ PAD = 2  # transparent px around a plane, so the perspective resampler fills out
 
 def sidecar(clip: str | Path) -> Path | None:
     """The focus sidecar of a clip, when there is one: ``<stem>.focus.json``, else ``<name>.focus.json``."""
-    p = Path(clip)
+    p = Path(display_times.original(clip))
     for f in (p.with_suffix(".focus.json"), p.with_name(p.name + ".focus.json")):
         if f.is_file():
             return f

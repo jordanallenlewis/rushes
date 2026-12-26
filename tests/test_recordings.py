@@ -140,6 +140,22 @@ def test_a_camera_of_another_shape_is_said_where_the_style_shows_it_in_the_whole
     assert R.told(ctx) == []
 
 
+@pytest.mark.parametrize("settings", [{"layout.mode": "screen"}, {"stages.skip": ["layout"]}])
+def test_a_screen_only_layout_never_warns_about_a_full_screen_camera(tmp_path, settings):
+    from rushes.stages.qa import QARun, shape_notice
+
+    take = tmp_path / "take"
+    take.mkdir()
+    main = film(take / "screen.mp4")
+    cam = upright_by_a_flag(take / "cam.mp4")
+    ctx = _ctx(take, "screen-tutorial")
+    ctx.profile.values.update(settings)
+    r = QARun(ctx=ctx, Q={}, master=tmp_path / "master.mp4", probe={})
+    r._arts["work/ingest.json"] = {"main": str(main), "cam": str(cam)}
+    shape_notice(r)
+    assert (R.told(ctx), r.notices, r.info) == ([], [], {})
+
+
 def test_an_agents_linked_file_is_not_opened(tmp_path, monkeypatch):
     take = tmp_path / "take"
     take.mkdir()
@@ -236,3 +252,20 @@ def test_the_final_check_says_what_was_cut_away(tmp_path):
     r = SimpleNamespace(ctx=ctx, info={}, notices=[], art=lambda *_a: {"main": str(f)})
     shape_notice(r)
     assert "68% of the picture is cut away" in r.notices[0] and r.info["cut_away"] == r.notices[0]
+
+
+def test_the_final_check_only_reports_a_camera_crop_for_a_real_appearance(tmp_path):
+    from rushes.stages.qa import QARun, shape_notice
+
+    ctx = _ctx(tmp_path, "screen-tutorial")
+    r = QARun(ctx=ctx, Q={}, master=tmp_path / "master.mp4", probe={})
+    r._arts["work/ingest.json"] = {
+        "main": str(film(tmp_path / "screen.mp4")),
+        "cam": str(film(tmp_path / "cam.mp4", "180x320")),
+    }
+    r._arts["work/layout.json"] = {"appearances": []}
+    shape_notice(r)
+    assert not r.notices
+    r._arts["work/layout.json"]["appearances"].append({"f0": 0, "f1": 25})
+    shape_notice(r)
+    assert "68% of it" in r.info["cut_away"]

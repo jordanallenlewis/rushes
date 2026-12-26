@@ -12,6 +12,7 @@ bytes each, in place.
 
 Invariants:
 - The copy shows the same pictures, in the same order, from the start of the sound. Test: tests/test_avi.py::test_every_picture_gets_its_own_time
+- A cut outside a picture keeps every picture. Test: tests/test_avi.py::test_a_cut_outside_a_picture_keeps_every_picture
 - A file that says its times is left alone. Test: tests/test_avi.py::test_a_file_that_says_its_times_is_left_alone
 """
 
@@ -208,8 +209,10 @@ def _in_order(src: Path, dst: Path, rate: Fraction, end: float | None = None) ->
     """``src`` as ``dst`` with nothing encoded again (see the top of this file), up to ``end`` seconds. ValueError when that
     does not come out."""
     read = ["-i", src, "-map", "0:v:0", "-map", "0:a?"]
-    if end is not None:  # the sound may go on behind the last picture
-        read = ["-t", f"{end:.6f}", "-i", src, "-i", src, "-map", "0:v:0", "-map", "1:a?"]
+    if end is not None or cut_off(src):
+        # Only the video input skips broken packets. The sound may continue past the last whole picture.
+        limit = ["-t", f"{end:.6f}"] if end is not None else []
+        read = ["-fflags", "+discardcorrupt", *limit, "-i", src, "-i", src, "-map", "0:v:0", "-map", "1:a?"]
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *read, "-c", "copy"]
     # no checksums: they would be wrong once the times are written
     run([*cmd, "-bsf:v", "setts=pts=DTS", "-write_crc32", "0", "-f", "matroska", dst], capture_output=True)
@@ -220,10 +223,8 @@ def _in_order(src: Path, dst: Path, rate: Fraction, end: float | None = None) ->
         raise ValueError("its pictures do not come back one by one")
     if len(seen) < MOST_LOST * len(stored):
         raise ValueError(f"only {len(seen)} of {len(stored)} pictures can be read")
-    if end is None and (max(stored) > max(seen) or cut_off(src)):
-        # the last packet of a file that was cut off is half a picture: no decoder shows it, or only with an error
-        whole = max(t for t in stored if t <= max(seen) and (t < max(stored) or len(stored) == 1))
-        return _in_order(src, dst, rate, whole / 1000 + 0.5 / float(rate))
+    if end is None and max(stored) > max(seen):
+        return _in_order(src, dst, rate, max(seen) / 1000 + 0.5 / float(rate))
     shown = dict(zip(seen, sorted(seen)))
     _write_times(dst, {t: shown.get(t, t) for t in stored}, rate)  # a packet that shows nothing keeps its time
     if (after := told(_stamps(dst, "frame=pts_time"))) != sorted(seen):

@@ -174,7 +174,7 @@ phone shows its UI about a fifth of its size: unreadable. An insert can say wher
 - `focus = [x, y, w, h]` on the insert (clip pixels): one box for the whole clip; or
 - a sidecar next to the clip, `<clip stem>.focus.json` (or `<clip file>.focus.json`): a list of `{t, x, y, w, h}`
   (`t` in clip seconds, each box holding until the next; `w = 0` or `h = 0` asks for the whole picture again). The
-  profile's box wins over a sidecar.
+  profile's box wins over a sidecar. If Rushes repairs a clip, it still reads the focus file beside the original.
 
 For each span, the boxes its window shows (following `playback`, `overrun` and `speed`, so a held or looped clip keeps
 the right box) become eased camera moves on the moves stage's renderer (`rushes.render.camera`, the same sub-pixel

@@ -349,7 +349,9 @@ def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> l
         vf += hdr.then(row["path"])
     return [
         *("ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", str(threads)),
-        *("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),
+        # no seek to zero: in an AVI with reordered pictures ffmpeg then starts at the second key picture
+        *(("-ss", f"{start:.3f}") if start > 0 else ()),
+        *("-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),
         *("-vf", vf + ",format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-threads", str(threads)),
         *("-g", str(COPY_GOP), "-keyint_min", str(COPY_GOP), "-sc_threshold", "0", *DROP),
         *("-movflags", "+faststart", "-f", "mp4", str(dst)),

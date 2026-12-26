@@ -74,7 +74,8 @@ stops: end the run if you want the other way.
 - **Its shape.** A style with `picture.fit = "crop"` cuts a recording of another shape down to the video's, around the
   middle. From a fifth of the picture on, the run says how much goes and from which sides, and how much the rest is enlarged.
   To keep all of it set `picture.fit = "blur"`; for an upright video use an upright style such as `short-vertical`. The final
-  check says it once more (`info.cut_away` in `out/qa.json`).
+  check says it once more (`info.cut_away` in `out/qa.json`). For a separate camera, the run only warns if the layout
+  allows full-screen camera shots. The final check only warns if the edit includes one.
 - **HDR** (HLG of phones, PQ of cameras). The video is made in ordinary colours (BT.709), see [render](render.md).
 - **AVI.** The format has no place to say when a picture is shown. With H.264 or MPEG-4 FFmpeg then shows each picture some
   frames late and may read twice the frame rate. Ingest works the times out and reads a copy that says them:

@@ -8,6 +8,7 @@ The run says it on its event stream with its first step (`told`), the storyboard
 Invariants:
 - Said before the first step does its work, once a run. Test: tests/test_recordings.py::test_a_run_says_it_with_its_first_step
 - A recording nothing is done to is not talked about. Test: tests/test_recordings.py::test_an_ordinary_recording_is_not_talked_about
+- A screen-only layout gives no camera crop warning. Test: tests/test_recordings.py::test_a_screen_only_layout_never_warns_about_a_full_screen_camera
 """
 
 from __future__ import annotations
@@ -111,7 +112,7 @@ def shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
 
 def camera_shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
     """The same for the camera beside a screen recording, where the style shows it in the whole picture now and then."""
-    if not get("layout.enabled"):
+    if not get("layout.enabled") or get("layout.mode") == "screen" or "layout" in (get("stages.skip") or []):
         return None
     (w, h), (W, H) = size, (int(get("render.width")), int(get("render.height")))
     if min(w, h, W, H) <= 0 or (share := lost(size, (W, H))) < LOST:

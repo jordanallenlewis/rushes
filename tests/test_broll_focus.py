@@ -50,6 +50,24 @@ def test_profile_box_wins_over_a_sidecar_and_a_sidecar_is_read_sorted(tmp_path: 
     assert F.track(None, tmp_path / "other.mp4") == ([], None)
 
 
+@ffmpeg_only
+@pytest.mark.parametrize("name", ["demo.focus.json", "demo.avi.focus.json"])
+def test_a_repaired_clip_uses_the_original_focus_file_for_moves_and_cache(ctx_factory, name):
+    from rushes.stages import broll, ingest
+
+    from .test_broll_stage import _screen
+
+    ctx = ctx_factory()
+    clip = _screen(ctx.take / "demo.avi", 1)
+    copy = ingest.in_time(ctx, clip)
+    assert copy != clip
+    ctx.w("ingest.json").write_text(json.dumps({"broll": {"demo": {"file": str(copy)}}}))
+    focus = ctx.take / name
+    focus.write_text(json.dumps([{"t": 0, "x": 150, "y": 10, "w": 80, "h": 50}]))
+    assert F.track(None, copy) == F.track(None, clip)
+    assert focus in broll._inputs(ctx)
+
+
 def test_a_malformed_sidecar_names_the_file(tmp_path: Path):
     clip = tmp_path / "demo.mp4"
     (tmp_path / "demo.mp4.focus.json").write_text(json.dumps([{"t": 0, "x": 1, "y": 2, "w": -3, "h": 4}]))

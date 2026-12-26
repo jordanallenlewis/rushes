@@ -1,1 +1,1 @@
-AVI recordings keep their own frame rate, with lips and voice together, and an AVI file that was cut off is used as far as it goes.
+AVI recordings keep their own frame rate, with lips and voice together. Rushes keeps the last whole picture in a cut-off file, reads saved focus boxes beside the original clip and can reuse the repaired copy in another output folder.

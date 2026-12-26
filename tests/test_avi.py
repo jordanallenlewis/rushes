@@ -125,6 +125,19 @@ def test_an_avi_that_was_cut_off_is_told_from_a_whole_one(tmp_path, film):
     assert D.cut_off(broken)
 
 
+@pytest.mark.parametrize("cut", ["index", "sound", "between packets"])
+def test_a_cut_outside_a_picture_keeps_every_picture(tmp_path, film, cut):
+    src, part = tmp_path / "take.avi", tmp_path / "part.avi"
+    _copied(film, src)
+    data = src.read_bytes()
+    at = data.index(b"01wb", len(data) // 2)
+    end = {"index": len(data) - 64, "sound": at + 520, "between packets": at}[cut]
+    part.write_bytes(data[:end])
+    assert D.cut_off(part)
+    dst = D.repaired(part, tmp_path / "copy.mkv")
+    assert pictures(dst) == pictures(part)
+
+
 def test_a_cut_off_motion_jpeg_file_is_read_up_to_its_last_whole_picture(tmp_path, film, ctx_factory):
     """It says its times, but it ends in the middle of a picture: the step that looks at it stops at the first error."""
     src, part = tmp_path / "take.avi", tmp_path / "part.avi"
@@ -162,6 +175,27 @@ def test_two_recordings_of_one_name_get_two_copies(tmp_path, film, ctx_factory):
         _copied(film, f)
     one, two = ing.in_time(ctx, here), ing.in_time(ctx, there)
     assert one != two and one.name == two.name == "a.avi" and [D.original(p) for p in (one, two)] == [str(here), str(there)]
+
+
+def test_reused_recordings_belong_to_the_new_run(tmp_path, film):
+    from rushes.pipeline import Ctx, load_state, run
+    from rushes.profiles import load
+
+    take = tmp_path / "take"
+    take.mkdir()
+    for name in ("main.avi", "cam.avi", "demo.avi"):
+        _copied(film, take / name)
+    profile = load("talking-head", hardware="cpu")
+    profile.values |= {"ingest.cam": "cam*", "broll.inserts": {"demo": {"file": "demo.avi", "phrases": ["sample"]}}}
+    first, second = (Ctx(take=take, outdir=tmp_path / name, profile=profile) for name in ("first", "second"))
+    assert run(first, stop="ingest")
+    first.outdir.rename(tmp_path / "old")
+    assert run(second, stop="analyze")
+    assert load_state(second)["stages"]["ingest"]["note"] == "take store"
+    doc = read_artifact(second.w("ingest.json"), "ingest")
+    for file in (doc["main"], doc["cam"], doc["broll"]["demo"]["file"]):
+        assert Path(file).is_relative_to(second.work) and Path(file).is_file()
+        assert D.original(file) == str(take / Path(file).name)
 
 
 def test_the_storyboard_shows_an_avi_recording_in_step(tmp_path, film):
@@ -411,5 +445,5 @@ def test_a_run_keeps_the_rate_and_the_step_of_an_avi_recording(tmp_path, part):
         for k in range(1, p["f1"] - p["f0"])
         if grey[p["f0"] + lead + k] - grey[p["f0"] + lead + k - 1] > step / 2
     ]
-    assert len(ticks) >= 3
+    assert len(ticks) >= (3 if part == 1 else 2)  # cut off, the edit ends after one sentence: 2.7 s
     assert [t for t in ticks if abs(t - round(t)) > 0.5 / 30 + 1e-3] == []  # within half a picture of the sound's own second

@@ -4708,7 +4708,8 @@ def shape_notice(r: QARun) -> None:
     if not main.is_file():
         return
     notes = [shape(main.name, display_size(main), r.ctx.p)]
-    if (cam := Path(str(ing.get("cam") or ""))).is_file():
+    cam = Path(str(ing.get("cam") or ""))
+    if cam.is_file() and (r.art("work/layout.json", "layout", {}) or {}).get("appearances"):
         notes.append(camera_shape(cam.name, display_size(cam), r.ctx.p))
     if said := [str(n) for n in notes if n]:
         r.info["cut_away"] = " ".join(said)
@@ -5239,6 +5240,9 @@ def _uses_asr(ctx: Ctx) -> bool:
         "audio.chain",
         *("audio.joins", "cut.fade_ms"),  # join_sync: how long the parts fade at a join
         "picture.layout",
+        "picture.fit",
+        "layout.enabled",
+        "layout.mode",
         *("audio.denoise", "sound.sfx", "sound.sfx_source"),
         *("audio.music", "sound.library", "sound.music"),  # cuts_on_beat: the track the cut was laid on
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),

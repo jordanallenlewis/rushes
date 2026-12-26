@@ -116,6 +116,8 @@ def save(
                     files.append({"path": rel, "size": size, "sha256": sha})
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
+                if name == "ingest":
+                    man["outdir"] = str(ctx.outdir)
                 (tmp / MANIFEST).write_text(json.dumps(man), encoding="utf-8")
                 move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
@@ -269,6 +271,23 @@ def _copy_in(store: _Dirs, tmp: _Dirs, plan: list[tuple[str, dict]], name: str, 
     return True
 
 
+def _relocate_ingest(tmp: _Dirs, rels: list[str], old: Path, out: Path) -> None:
+    """Point the staged report at the files about to move with it. Leave the person's own paths alone."""
+    report = "work/ingest.json"
+    paths = {str(old / rel): str(out / rel) for rel in rels}
+    with os.fdopen(_open_read(tmp, report), "rb") as f:
+        doc = dict(json.load(f))
+    for key in ("main", "cam"):
+        if doc.get(key) in paths:
+            doc[key] = paths[doc[key]]
+    for insert in dict(doc.get("broll") or {}).values():
+        if insert["file"] in paths:
+            insert["file"] = paths[insert["file"]]
+    with os.fdopen(_open_write(tmp, ".store-ingest"), "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1, ensure_ascii=False)
+    _move(tmp, ".store-ingest", tmp, report)
+
+
 def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
     """Move every staged file into the run folder; on any failure, undo the moves already made (each file a restore
     replaced comes back from its backup) and raise. Backups live in their own temporary folder (``bak``), apart from
@@ -328,7 +347,14 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 hs.append(dest)
                 if not _copy_in(store, tmp, [(rel, f) for rel, f in plan], name, below):
                     return None
-                _commit(tmp, bak, dest, [rel for rel, _ in plan])
+                rels = [rel for rel, _ in plan]
+                if name == "ingest" and any(rel.startswith(("work/clips/", "work/generate/broll/")) for rel in rels):
+                    if not man.get("outdir"):
+                        log("Rushes could not tell where the saved clips came from, so it will read the recordings again.")
+                        return None
+                    if (old := Path(man["outdir"])) != out:
+                        _relocate_ingest(tmp, rels, old, out)
+                _commit(tmp, bak, dest, rels)
             finally:
                 for h in hs:
                     h.close()

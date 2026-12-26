@@ -146,6 +146,17 @@ def test_a_symlink_in_the_store_is_refused(ctx_factory, tmp_path):
     assert stage_store.restore(ctx, "analyze", "k1") is None
 
 
+def test_a_saved_clip_without_its_run_folder_is_not_guessed(ctx_factory):
+    ctx = ctx_factory()
+    report = ctx.w("ingest.json")
+    report.write_text("current")
+    clip = "work/clips/joined.mkv"
+    files = {"work/ingest.json": json.dumps({"main": str(ctx.take / clip)}).encode(), clip: b"saved"}
+    _plant(ctx, "k1", files, stage="ingest")
+    assert stage_store.restore(ctx, "ingest", "k1") is None
+    assert report.read_text() == "current" and not (ctx.outdir / clip).exists()
+
+
 def test_a_manifest_of_another_stage_is_refused(ctx_factory):
     ctx = ctx_factory()
     _plant(ctx, "k1", {"work/a.bin": b"x"}, stage="transcribe")
