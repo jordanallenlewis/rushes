@@ -29,9 +29,10 @@ fd = int(fd)
 say = lambda **k: os.write(fd, (json.dumps({"schema": "rushes.event/1", "seq": 0, "t": 0, "run": "fake", **k}) + "\n").encode())
 starts = json.loads((here / "starts.json").read_text())
 starts.append(argv)
-(here / "starts.json").write_text(json.dumps(starts))
+whole = lambda name, text: ((here / (name + ".new")).write_text(text), os.replace(here / (name + ".new"), here / name))
+whole("starts.json", json.dumps(starts))  # it can be stopped at any moment
 edits = pathlib.Path(argv[argv.index("run") + 1]) / "edits.json"
-(here / f"edits-{len(starts)}.json").write_text(edits.read_text() if edits.exists() else "{}")  # what this video will have
+whole(f"edits-{len(starts)}.json", edits.read_text() if edits.exists() else "{}")  # what this video will have
 steps = [*json.loads((here / "plan.json").read_text()), *([[]] * 99)][len(starts) - 1]
 say(type="run_start", stage=None)
 for stage in steps:
@@ -94,9 +95,7 @@ class Box:
             (self.dir / f"finish-{s}").write_text("")
 
     def starts(self):
-        while not (text := (self.dir / "starts.json").read_text()):  # empty for a moment while the run rewrites it
-            time.sleep(0.01)
-        return json.loads(text)
+        return json.loads((self.dir / "starts.json").read_text())
 
     def graphic(self):
         return self.c.get("/api/takes/take1/review-pack").json()["data"]["graphics"][0]

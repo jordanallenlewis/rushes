@@ -20,7 +20,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from .. import procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
@@ -195,7 +195,7 @@ class Runs:
         """Newest live run of ``take``, across profiles."""
         return next((r for r in self.list() if r.take == take and r.state in LIVE and not r.exited), None)
 
-    def last_of(self, take: str) -> list[Run]:
+    def last_of(self, take: str) -> Sequence[Run]:
         """The newest run of each profile of ``take``, also one that has ended."""
         with self._lock:
             return list({_key(r.outdir): r for r in self._runs.values() if r.take == take}.values())

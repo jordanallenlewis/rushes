@@ -1901,7 +1901,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=seen, force=force, where=str(path(take)),
             sentences=sentences, base=value, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by, meant=sent.meant if sent else None, known=by.keys() if direction is None and decisions is None else frozenset(),
+            by=by, meant=sent.meant if sent else None, known=set(by) if direction is None and decisions is None else frozenset(),
         )  # fmt: skip
         res["conflicts"] += gone
         if take_choice:
