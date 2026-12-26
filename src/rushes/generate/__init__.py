@@ -902,7 +902,7 @@ def _generate_media(
         if provider is None or not provider.supports(capability):
             continue
         attempt_settings = _provider_settings(settings, provider)
-        named = {"recipe": VOICE_RECIPE} if spoken else {}
+        named: dict[str, Any] = {"recipe": VOICE_RECIPE} if spoken else {}
         if spoken and attempt_settings.get("command"):
             named["command"] = _command_id(attempt_settings)
         blob = {

@@ -85,7 +85,7 @@ def _bare(said: str) -> str:
             name = _NAME.match(said, end)
             own = bool(name) and _there(root + name[0], Path.is_dir)
             out.append("a folder" if own else root)
-            end = name.end() if own and name else end
+            end = name.end() if name and own else end
         else:
             file = _FILE.match(said, end)
             if not (_PROGRAMS.match(path) or file and _kind(file[0]) in KINDS):
