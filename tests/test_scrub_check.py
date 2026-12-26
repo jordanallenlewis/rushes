@@ -49,3 +49,34 @@ def test_a_planted_personal_brand_asset_fails(tmp_path, what):
     r = run_scrub(tmp_path, {"style.css": ".accent { color: #ededef; }\n", "notes.md": PLANTED[what]})
     assert r.returncode == 1, r.stdout + r.stderr
     assert "notes.md:" in r.stdout and "style.css:" not in r.stdout
+
+
+OWNER = "jor" + "danallenlewis"
+OWNER_CELL = (
+    f'<td><a href="https://github.com/{OWNER}"><img src="https://github.com/{OWNER}.png?size=100" width="100px;" alt="{OWNER}"/>'
+    f"<br /><sub><b>Jor" + 'dan Allen Lewis</b></sub></a><br /><a href="https://github.com/' + OWNER + "/rushes/pulls"
+    f'?q=is%3Apr+is%3Amerged+author%3A{OWNER}" title="Code">code</a></td>\n'
+)
+
+
+def test_the_owners_contributor_cell_passes_in_the_readme(tmp_path):
+    r = run_scrub(tmp_path, {"README.md": OWNER_CELL})
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("notes.md", OWNER_CELL),
+        ("README.md", f"{OWNER} wrote this\n"),
+        ("README.md", f'<a href="https://github.com/{OWNER}/private-repo">x</a>\n'),
+        ("README.md", f'<a href="https://github.com/{OWNER}">x</a>\n'),
+        ("README.md", OWNER_CELL.replace("</td>", f" {OWNER}@example.com</td>")),
+        ("README.md", OWNER_CELL.replace("</td>", " /ho" + "me/someone/x</td>")),
+        ("README.md", f"https://example.com/?q=is%3Apr+is%3Amerged+author%3A{OWNER}2\n"),
+    ],
+)
+def test_the_owners_handle_fails_anywhere_else(tmp_path, name, text):
+    r = run_scrub(tmp_path, {name: text})
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"{name}:" in r.stdout

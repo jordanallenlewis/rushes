@@ -323,6 +323,23 @@ def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
     assert "**Private data:**" in joined(extra.must)
 
 
+def test_the_owners_contributor_cell_passes_in_the_readme_only():
+    handle = "jor" + "danallenlewis"
+    cell = (
+        f'<td><a href="https://github.com/{handle}"><img src="https://github.com/{handle}.png?size=100" width="100px;" alt="{handle}"/>'
+        f'</a><a href="https://github.com/{handle}/rushes/pulls?q=is%3Apr+is%3Amerged+author%3A{handle}" title="Code">code</a></td>'
+    )
+    for name, line, private in (
+        ("README.md", cell, False),
+        ("docs/people.md", cell, True),
+        ("README.md", cell + " " + handle, True),
+        ("README.md", f'<a href="https://github.com/{handle}">x</a>', True),
+        ("README.md", f"?q=is%3Apr+is%3Amerged+author%3A{handle}2", True),
+    ):
+        got = run(files=GOOD_FILES + [f(name, patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        assert ("**Private data:**" in joined(got.must)) is private, (name, line)
+
+
 def test_sponsors_url_owner_handle_passes_but_other_use_fails():
     handle = "jor" + "danallenlewis"
     ok = run(

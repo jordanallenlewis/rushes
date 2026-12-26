@@ -91,6 +91,14 @@ class Report:
         return not self.must
 
 
+# The two places in the owner's cell of the README's Contributors table that carry the handle, as scripts/contributors.py
+# writes them. In fragments: this file must not hold the name.
+OWNER = "jor" "danallenlewis"
+OWNER_CELL = re.compile(
+    rf'<a href="https://github\.com/{OWNER}"><img src="https://github\.com/{OWNER}\.png\?size=100" width="100px;" alt="{OWNER}"/>')
+OWNER_WORK = re.compile(rf'\?q=is%3Apr\+is%3Amerged\+author%3A{OWNER}(?=")')
+
+
 def repo_scrub_patterns(text: str | None) -> tuple[re.Pattern | None, re.Pattern | None]:
     """The project's own scrub patterns (the P=( ... ) array in scripts/scrub_check.sh) and its allowed form."""
     if not text:
@@ -301,6 +309,9 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
             text = re.sub(r"https://github\.com/sponsors/[A-Za-z0-9-]+(?![A-Za-z0-9_-])", "https://github.com/sponsors/owner", text)  # the Sponsors URL (same exact form scrub_check allows)
             if n == ".github/FUNDING.yml":  # the Sponsor button names the owner's handle (same exact form scrub_check allows)
                 text = re.sub(r"^(github: \[)[A-Za-z0-9-]+(\])$", r"\1owner\2", text)
+            if n == "README.md":  # the owner's cell in the Contributors table (same exact form scrub_check allows)
+                text = OWNER_CELL.sub("<owner's picture>", text)
+                text = OWNER_WORK.sub("?q=<owner's work>", text)
             if n.rsplit("/", 1)[-1] in LOCK_FILES:
                 text = LOCK_VERSION.sub(r"\1<version>", text)
             if FONT_LICENCE.fullmatch(n) and FONT_COPYRIGHT.match(text):  # the licence requires its author's notice word for word
