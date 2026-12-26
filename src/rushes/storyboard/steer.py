@@ -17,6 +17,7 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,7 +30,7 @@ from .run_on import played
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
-    "large_words",
+    "large_words", "numbers", "no_numbers",
 )  # fmt: skip
 CHANGES = (
     *ABOUT_ONE_PART,
@@ -43,6 +44,14 @@ CHANGES = (
     "decide_rest",
     "use_newest",
 )
+NUMBERS = (
+    "bars",
+    "record",
+    "averages",
+    "lines",
+    "map",
+    "globe",
+)  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 NEAR_S = 0.15  # a change belongs to the large words that start this close to it (``changeBlock`` in ui/src/lib/boardType.ts)
@@ -82,7 +91,9 @@ SCHEMA: dict[str, Any] = {
                 "part's pictures (1 is the first; then `file` can be left out). no_picture with `which` removes that one. "
                 "take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
-                "`to` up|down|auto. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
+                "`to` up|down|auto. numbers (a chart or a map drawn from a table over the part; the only way to add one): `part` and `data`, "
+                "or `file` and `text`. "
+                "no_numbers takes it away. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
                 "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
             },
             "part": {
@@ -94,6 +105,19 @@ SCHEMA: dict[str, Any] = {
             "to": {"type": "string", "maxLength": 40},
             "word": {"type": "string", "minLength": 1, "maxLength": 200},
             "file": {"type": "string", "minLength": 1, "maxLength": 255, "description": "A name from `pictures`."},
+            "until": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "numbers: the last word it is shown on (default: to the end of the part); `word` is the first.",
+            },
+            "data": {
+                "type": "object",
+                "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, decimal, letters, start, marks}. "
+                f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. y: the column (lines: up to four). map, globe: also lat, lon, name, stay, trail; globe: reach. marks: "
+                "[{x, label, word}], a row by its x and the word it is pointed out on. start: {word}, when the numbers begin. groups (averages): two of {from, to, label, word}. decimal: '.' or ',', only when a table's column says `asks` (1,234 can be two numbers); letters: one of the table's `letters`, when a name can be read in two ways: ask the person, never guess. Values come from the file, never from you. "
+                "Full description: docs/stages/data-pictures.md.",
+            },
             "which": {"type": "integer", "minimum": 1, "description": "The number of a picture in its part."},
             "also": {"type": "boolean", "description": "Keep the pictures that are there."},
             "offer": {"type": "string", "minLength": 1, "maxLength": 40},
@@ -144,16 +168,19 @@ def style_changes(doc: dict, ctx: Any) -> list[str]:
 class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
-    def __init__(self, take: Path, run: Path, prof: Any):
+    def __init__(self, take: Path, run: Path, prof: Any, *, read_only: bool = False):
         from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
 
         self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, Boards()
         self.history = {"start": {}, "operations": []}
         if (self.take / edit_log.LOG).exists() or (self.take / "edits.json").exists():
-            self.history = edit_log.load(self.take)
+            if read_only:
+                self.history["start"] = edit_log.snapshot(self.take)
+            else:
+                self.history = edit_log.load(self.take)
         self.start = len(self.history["operations"])
         self.files = self.boards.files(self.take, prof.name)
-        self.read()
+        self.read(read_only=read_only)
         self.blocks: dict[str, list[dict]] | None = {k: v["type"] for k, v in self.said.items() if "type" in v} or None
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
         self.numbers = {str(r["n"]): r["id"] for r in self.rows if r["keep"]}
@@ -162,9 +189,9 @@ class Table:
     def entries(self) -> dict[str, Any]:
         return self.state["entries"]
 
-    def read(self) -> None:
+    def read(self, *, read_only: bool = False) -> None:
         self.state = edit_log.add_up(**self.history)
-        got = self.boards.board(self.run, self.prof.name, self.entries)
+        got = self.boards.board(self.run, self.prof.name, self.entries, read_only=read_only)
         if got is None:
             where = f"{self.take} --profile {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
@@ -174,6 +201,23 @@ class Table:
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
         now = edits.resolve(self.doc, self.said, self.entries)
         self.rows, self.unclean = now["parts"], [edits.edge_text(n, self.said) for n in now.get("edges", [])]
+        self.tabled: dict[str, list[dict]] = {}  # part -> its pictures of numbers, once they were looked at
+
+    def look_at_numbers(self) -> list[dict]:
+        """Draw what the parts show of numbers, to know what is wrong with it; the scenes as the storyboard plays them."""
+        why: dict[str, str] = {}
+        if not any("data" in (v.get("scene") or {}) for k, v in self.entries.items() if k.startswith("scenes/")):
+            return []
+        from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+        from . import numbers  # noqa: PLC0415
+        from .drawn import scenes_of  # noqa: PLC0415
+
+        captions = _captions_on(self.prof.name, [], self.prof)
+        got = scenes_of(
+            self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), captions, take=self.take, why=why
+        )
+        self.tabled = numbers.view(self.doc, self.entries, why, self.take)
+        return [s for s in got if "entry" in s]
 
     def large(self, make: bool = False) -> None:
         """The words shown large, where the style has them: those placed last, or with ``make`` placed now."""
@@ -263,6 +307,8 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
             out["shot_needed"] = seen["say"]
         if cards := [{"kind": c["kind"], "text": c["text"]} for c in b.get("cards") or []]:
             out["cards"] = cards
+        if shown := t.tabled.get(row["id"]):
+            out["numbers"] = [{k: r[k] for k in ("data", "problem")} for r in shown]
         if camera := row.get("camera") or (b.get("camera") or {}).get("kind"):
             out["camera"] = camera
         if large := t.said[row["id"]].get("type"):
@@ -296,6 +342,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     """The storyboard as it stands: its parts in order, what each shows and why, what waits for an answer, where the
     approval is, and what to know before the slow steps start."""
     from ..pipeline import Ctx  # noqa: PLC0415
+    from . import numbers  # noqa: PLC0415
 
     t = Table(take, run, prof)
     t.large(make=True)
@@ -303,6 +350,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     pictures = t.pictures()
     length = {p["file"]: p["seconds"] for p in pictures if p["kind"] == "clip"}
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
+    t.look_at_numbers()
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
@@ -328,6 +376,12 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
     notices += t.unclean
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
+    notices += [
+        f"The numbers on part {p['n']} are not shown: {r['problem']}."
+        for p in parts
+        for r in p.get("numbers", [])
+        if r["problem"]
+    ]
     notices += t.doc["problems"]
     note = str(t.doc["made"].get("note") or "")
     return {
@@ -337,6 +391,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "parts": [p for p in parts if p["n"] is not None],
         "left_out": [p for p in parts if p["n"] is None],
         "pictures": [{**p, "parts": used.get(p["file"], [])} for p in pictures],
+        "tables": numbers.tables(t.take),
         "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered],
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [
@@ -345,6 +400,28 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "approval": {k: state[k] for k in ("state", "seen", "at", "by", "changes")},
         "notices": notices,
     }  # fmt: skip
+
+
+def _tables_in_words(tables: list[dict]) -> list[str]:
+    """What was read in each table, to look at before anything is drawn from it."""
+    out: list[str] = []
+    for t in tables:
+        if t.get("problem"):
+            out.append(f"  #  {t['problem']}")
+            continue
+        out.append(f"  #  {t['file']}, {t['rows']} rows")
+        for c in t["columns"]:
+            unit = f" {c['unit']}" if c.get("unit") else ""
+            out.append(f"       {c['name']}: " + (f"{c['least']:.12g} to {c['most']:.12g}{unit}" if "least" in c else c["kind"]))
+            if a := c.get("asks"):
+                out.append(
+                    f'       ? line {a["line"]} says "{a["text"]}": is {a["cell"]} {a["point"]} (decimal ".") or {a["comma"]} (decimal ",")'
+                )
+            if c.get("problem"):
+                out.append(f"       ! {c['problem']}")
+        if t.get("letters"):
+            out.append("       ? a name can read " + " or ".join(f'{w} (letters "{k}")' for k, w in t["letters"].items()))
+    return [""] + out if out else []
 
 
 def text_of(d: dict) -> str:
@@ -358,7 +435,9 @@ def text_of(d: dict) -> str:
             f"       {s['file']} at {clock_text(s['at'])} for {s['seconds']:.1f} s" + (f" ({s['note']})" if s.get("note") else "")
             for s in p["pictures"]
         ]
+        lines += [f"       {r['data']['kind']} from {r['data']['file']}: {r['data']['title']}" for r in p.get("numbers", [])]
     lines += [f"  -  {p['id']}  left out: {strategy.clip(p['text'] or p['title'], 60)}" for p in d["left_out"]]
+    lines += _tables_in_words(d.get("tables") or [])
     lines += [""] + [f"? {q['id']}: {q['ask']}" for q in d["questions"]] + [f"! {n}" for n in d["notices"]]
     return "\n".join([*lines, f"version {d['approval']['seen']}"])
 
@@ -473,6 +552,71 @@ def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
     return _picture(t, {**c, "file": o["file"], "also": True}, row), f"Shows “{name}”"
 
 
+def _numbers(t: Table, c: dict, row: dict) -> list[dict]:
+    """The numbers a part shows, instead of the ones it showed."""
+    got = plan_numbers(t, c, row)
+    return [*({"entry": e, "drop": True} for e in got["drop"]), {"entry": got["entry"], "to": got["row"]}]
+
+
+def plan_numbers(t: Table, c: dict, row: dict) -> dict:
+    """``{entry, row, drop, scene, by, why}``: what showing numbers on a part would write (``drop``: the entries it takes the
+    place of), and the scene as it would play. ``c`` has a finished ``data``, or a request in words (``text``) for a ``file``.
+    Drawn once, so that what cannot be shown is refused here and never written. The page's preview is the same call."""
+    from . import numbers  # noqa: PLC0415 - it loads the drawing
+
+    if ("data" in c) == ("text" in c):
+        raise _no("numbers needs data or text.", "send the document, or say in words what to show")
+    beat = t.beats[row["id"]]
+    words = [w for w in t.said[row["id"]]["words"] if not edits.taken_out(w[1], w[2], beat["heard"]["trims"])]
+    words = [w for w in words if row["t0"] - edits.EPS <= w[1] and w[2] <= row["t1"] + edits.EPS]
+    first = t.phrase(row, c["word"])[0][1] if "word" in c else -math.inf
+    last = t.phrase(row, c["until"])[1][1] if "until" in c else math.inf
+    if (was := t.entries.get(c.get("entry", ""))) and not {"word", "until"} & set(c):  # changed: it keeps its words
+        first, last = was["t"] - edits.EPS, was.get("until", math.inf) + edits.EPS
+    words = [w for w in words if first <= w[1] <= last]
+    file, tries = beat["at"]["file"], []
+    if "data" in c:
+        data = {**c["data"]}
+        for k in ("marks", "groups"):  # a moment is named by its word; its time is looked up here
+            if isinstance(data.get(k), list):
+                data[k] = [_moment(t, row, m) for m in data[k]]
+        if "start" in data:
+            data["start"] = _moment(t, row, data["start"])
+        tries.append((data, {"by": origin.who(), "why": ""}))
+    else:
+        from ..disclosure import bound  # noqa: PLC0415
+        from ..pipeline import Ctx  # noqa: PLC0415
+
+        ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
+        cfg = None if origin.who() == origin.AGENT else {**ctx.profile.section("llm"), "job": "ideas"}
+        told = {k: c[k] for k in ("decimal", "letters") if c.get(k)}
+        with bound(ctx):
+            tries = numbers.asked(t.take, c["text"], c.get("file"), words, cfg, told)
+    for n, (data, who) in enumerate(tries):
+        try:
+            entry, value = numbers.compose(t.take, file, words, data)
+            drop = [e for e, _ in numbers.of_part(t.entries, beat) if e != entry]
+            scene = None
+            if row["keep"]:
+                from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+
+                entries = {k: v for k, v in t.entries.items() if k not in drop} | {entry: value}
+                captions = _captions_on(t.prof.name, [], t.prof)
+                scene = numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files), captions)
+            return {"entry": entry, "row": value, "drop": drop, "scene": scene, **who}
+        except RushesError:
+            if n == len(tries) - 1:  # a model's document that cannot be drawn gives way to the rules' one
+                raise
+    raise AssertionError("there is always one to try")
+
+
+def _moment(t: Table, row: dict, m: Any) -> Any:
+    if not isinstance(m, dict) or "t" in m or not isinstance(m.get("word"), str):
+        return m
+    word = t.phrase(row, m["word"])[0]
+    return {**m, "word": word[0].strip(".,;:!?"), "t": word[1]}
+
+
 def _large(t: Table, c: dict, row: dict) -> list[dict]:
     """A change to the words shown large that hold ``word``, on top of the changes they have (``changeBlock`` of the page).
     Words that are not large yet become it."""
@@ -572,6 +716,12 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
             ), f"The large words in “{name}”: {strategy.clip(c.get('text') or c.get('to') or c.get('word', ''), 40)}"
         if do == "picture":
             return _picture(t, c, row), f"“{name}” shows {strategy.clip(c.get('file') or 'the picture another way', 40)}"
+        if do == "numbers":
+            return _numbers(t, c, row), f"“{name}” shows numbers"
+        if do == "no_numbers":
+            from . import numbers  # noqa: PLC0415
+
+            return [x for e, _ in numbers.of_part(t.entries, t.beats[key]) for x in _set(t, e, None)], f"No numbers on “{name}”"
         if do == "no_picture" and "which" in c:
             there, k = _which(t, c, row)
             gone = there.pop(k)
@@ -635,7 +785,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         rows.append({"op": uuid4().hex, "set": [{"entry": pin, "to": {"rev": rev}}]})
     rows.append({"op": uuid4().hex, "say": strategy.clip("; ".join(said), SAY_MOST - 1), "set": final})
     with origin.acting(by):
-        edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start})
+        edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start}, profile=prof)
     now = Table(take, run, prof)
     plan = strategy.view(now.doc, now.said, now.history, prof)
     return {

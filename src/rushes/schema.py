@@ -469,7 +469,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "accent": (
             S,
-            "The colour of what matters; empty: brand_values.accent_color, else a gold.",
+            "The colour of what matters, also in the charts of paper and ink; empty: brand_values.accent_color, else a gold for icons and "
+            "the red of the material.",
             {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
         ),
         "fonts": (

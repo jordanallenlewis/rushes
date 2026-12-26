@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -59,3 +60,59 @@ def test_the_player_in_the_browser_agrees():
 @pytest.mark.parametrize("name", TEXTS)
 def test_a_score_is_plain_json(name):
     assert json.loads(json.dumps(plain(made(name).score)))["nodes"]
+
+
+def test_signs():
+    """The same rows as in ui/tests/unit/scene-player.test.ts."""
+    fmt = {"decimals": 2, "group": False, "before": "", "after": " °C", "sign": True}
+    got = [play.digits({"format": fmt}, v) for v in (1.28, -0.17, 0.0, -0.001)]
+    assert got == ["+1.28 °C", "\u22120.17 °C", "0.00 °C", "0.00 °C"]
+
+
+# value, decimals, as it is written: the same rows as in ui/tests/unit/scene-player.test.ts
+ROUNDED = [
+    (2.5, 0, "3"), (-2.5, 0, "\u22123"), (0.5, 0, "1"), (1.005, 2, "1.01"), (62.25, 1, "62.3"), (0.125, 2, "0.13"), (1e-7, 2, "0.00"),
+    (2.9e-8, 9, "0.000000029"), (999.95, 1, "1000.0"), (-0.04, 1, "0.0"), (1e21, 0, "1000000000000000000000"), (12.0, 0, "12"),
+    (0.05, 1, "0.1"), (8045311447.0, 0, "8045311447"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("v, decimals, want", ROUNDED)
+def test_a_half_is_rounded_up_as_in_the_browser(v, decimals, want):
+    assert play.digits({"format": {"decimals": decimals, "group": False, "before": "", "after": ""}}, v) == want
+
+
+def test_a_minus_stands_before_the_money():
+    assert play.digits({"format": {"decimals": 2, "group": True, "before": "$", "after": ""}}, -1234.5) == "\u2212$1,234.50"
+
+
+def test_the_globe_in_the_browser_agrees(tmp_path):
+    """The places and reaches of the globe, written for ui/tests/unit/scene-player.test.ts."""
+    from tests.number_scenes import made as numbers
+
+    score = numbers(tmp_path, "globe").score
+    node = next(n for n in score["nodes"] if n["kind"] == "globe")
+    row = {k: v for k, v in plain({"n": node})["n"].items() if k != "land"} | {"land": []}
+    rows = []
+    for f in (0, 60, 150.5, 300, score["frames"] - 1):
+        (op,) = play.moment({**score, "nodes": [node]}, f)
+        rows.append(
+            {"f": f, "lon": round(op["lon"], 4), "lat": round(op["lat"], 4), "spots": op["spots"].round(4).ravel().tolist()}
+        )
+    of = [-74.0, 38.0, 2500.0, -20.0, 10.0]
+    now = {"node": row, "moments": rows, "ring": {"of": of, "points": play.reach_ring(*of).round(5).ravel().tolist()}}
+    path = MOMENTS.with_name("globe-moments.json")
+    if os.environ.get("RUSHES_WRITE_MOMENTS"):
+        path.write_text(json.dumps(now, separators=(",", ":")) + "\n", encoding="utf-8")
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    assert kept["ring"] == now["ring"] and len(kept["moments"]) == len(rows), "RUSHES_WRITE_MOMENTS=1 pytest writes it again"
+    for a, b in zip(kept["moments"], rows):
+        assert a["spots"] == pytest.approx(b["spots"], abs=0.01)
+
+
+def test_a_reach_is_a_true_distance_on_the_ball():
+    ring = play.reach_ring(0.0, 0.0, 6371.0088 * np.pi / 6, 0.0, 0.0)
+    assert np.hypot(*ring.T) == pytest.approx(0.5)  # thirty degrees away
+    assert play.reach_ring(180.0, 0.0, 500.0, 0.0, 0.0) is None
+    edge = play.reach_ring(90.0, 0.0, 1000.0, 0.0, 0.0)
+    assert np.hypot(*edge.T).max() <= 1 + 1e-9  # what is behind the edge does not hang out

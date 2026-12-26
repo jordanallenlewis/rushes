@@ -193,7 +193,7 @@ _ALL = [
     StudioTool(
         "rushes_project",
         "One project. show: where it stands, why the last build stopped, and the next step. new, example: make one (example: with "
-        "the sample recording). add: copy recordings from the session folder into it. rename: name the video's project. delete: to "
+        "the sample recording). add: copy recordings, or tables of numbers (.csv), from the session folder into it. rename: name the video's project. delete: to "
         "the trash, where a person can still restore it; trash, restore: what is there, and back. hide, unhide: the card in the list.",
         "project",
         {
@@ -202,7 +202,7 @@ _ALL = [
             ),
             "file": {
                 "type": "array", "minItems": 1, "maxItems": 50, "items": _text("A path inside the session folder.", LONG, pattern="^[^-]"),
-                "description": "add: the recordings to copy.",
+                "description": "add: the recordings, or tables of numbers, to copy.",
             },
             "name": _text("rename: the new name.", 120),
             "id": _text("restore: the id from trash.", pattern="^[^-]"),
@@ -233,8 +233,8 @@ _ALL = [
     ),
     StudioTool(
         "rushes_storyboard_edit",
-        "Change the storyboard: order, opening, what is in, where a part starts and ends, the pictures over it, title, music, and "
-        "the answers to its questions. Send all changes that belong together in one call.",
+        "Change the storyboard: order, opening, what is in, where a part starts and ends, the pictures over it, a chart or a "
+        "map from a table (numbers: the one way to add one), title, music, and the answers to its questions. Send all changes that belong together in one call.",
         "storyboard",
         {"changes": steer.SCHEMA},
         lambda a: ["edit", a["take"], f"--do={json.dumps(a['changes'])}"],
@@ -527,6 +527,7 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/storyboard": "rushes_storyboard",
     "POST /api/takes/{take}/storyboard/make": "rushes_storyboard_make",
     "POST /api/takes/{take}/storyboard/edits": "rushes_storyboard_edit",
+    "POST /api/takes/{take}/storyboard/numbers": "rushes_storyboard_edit",
     "POST /api/takes/{take}/storyboard/approve": "rushes_storyboard_approve",
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",
@@ -666,6 +667,10 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/storyboard/make": {"stop": "rushes_job:do"},
     "POST /api/takes/{take}/storyboard/approve": {"seen": "rushes_storyboard_approve:seen", "withdraw": "rushes_storyboard_approve:action"},
+    "POST /api/takes/{take}/storyboard/numbers": {
+        **dict.fromkeys(("part", "data", "file", "text", "word", "until", "decimal", "letters"), "rushes_storyboard_edit:changes"),
+        "table": "rushes_project:file", "entry": "a change to a part that shows numbers takes the place of them",
+    },
     "POST /api/takes/{take}/thread": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "undo": "rushes_edits:what",
         "words": "rushes_feedback:decisions", "mode": "the agent answers questions about the edit itself, from the review pack",
@@ -685,7 +690,7 @@ BOARD: dict[str, tuple[str, ...]] = {
     "keep": ("leave_out", "bring_back"), "start": ("start_at", "whole"), "end": ("end_at", "whole"), "camera": ("camera",),
     "seen": ("picture", "no_picture", "proposed_picture"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
     "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest"), "sound": ("music", "place"),
-    "offers": ("take_offer", "leave_offer"),
+    "scenes": ("numbers", "no_numbers"), "offers": ("take_offer", "leave_offer"),
 }  # fmt: skip
 
 

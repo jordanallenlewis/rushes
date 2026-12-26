@@ -178,7 +178,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `llm` | boolean |  | Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is checked; without one, or with a wrong one, the scene made by rule stays. |
 | `paper` | string |  | The ground a scene with icons is drawn on. |
 | `ink` | string |  | Lines and words. |
-| `accent` | string |  | The colour of what matters; empty: brand_values.accent_color, else a gold. |
+| `accent` | string |  | The colour of what matters, also in the charts of paper and ink; empty: brand_values.accent_color, else a gold for icons and the red of the material. |
 | `fonts` | string | `clean`, `poster` | The fonts of the words and the figures: clean (sans) or poster (sans words, narrow heavy figures). |
 
 ## [cut]

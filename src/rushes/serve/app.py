@@ -1470,8 +1470,23 @@ def build_app(cfg: Config) -> Starlette:
     async def storyboard_edits_ep(request: Request) -> Response:
         take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
         t, run = run_dir(take, prof)
-        body = await _small_body(request)
-        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+        if request.query_params.get("table") == "1":
+            body = _parse(await _bounded_body(request, TABLE_BODY, "the table", 413))
+            if len(json.dumps({k: v for k, v in body.items() if k != "table"}).encode()) > SMALL_BODY:
+                raise _Answer(413, "usage", "This edit is too large.", "Send fewer changes at a time.")
+        else:
+            body = await _small_body(request)
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body, profile_dirs()))
+
+    @handle("storyboard numbers")
+    async def storyboard_numbers_ep(request: Request) -> Response:
+        """A table for the project, and how its numbers would look on a part. It writes no edit."""
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        t, run = run_dir(take, prof)
+        body = _parse(await _bounded_body(request, TABLE_BODY, "the table", 413))
+        async with heavy:
+            got = await anyio.to_thread.run_sync(story_mod.try_numbers, t, run, prof, body, profile_dirs())
+        return _ok("storyboard numbers", got)
 
     @handle("edits list")
     async def edits_ep(request: Request) -> Response:
@@ -2835,6 +2850,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/numbers", storyboard_numbers_ep, methods=["POST"]),
         Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
@@ -3401,6 +3417,7 @@ async def _body(request: Request) -> dict:
 FIREWALL_AGAIN_S = 30.0  # while no other computer gets in, the firewall is read again this often
 FIREWALL_LATER_S = 300.0  # ... and this often once one did: the network may be another one, or public, by now
 SMALL_BODY = 64 << 10  # a JSON body of the new-project endpoints: names and flags only
+TABLE_BODY = 5 << 20  # a table of 2 MB as JSON text, for a picture of numbers
 
 
 async def _small_body(request: Request) -> dict:

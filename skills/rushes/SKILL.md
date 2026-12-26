@@ -89,6 +89,9 @@ PNG per cut, `gates.md`, `transcript.md` with flags). For any other range:
 - Chapter titles: `{"chapters": [{"id": 0, "title": "Intro"}, {"id": 9, "title": "Setup"}]}`.
 - Transcript wrong (names, terms): add them to `[lint] proper` in the profile, or fix `transcript.json`.
 - Pacing for the whole format: profile `[cut] max_pause`, `pre_roll`, `post_roll`.
+- A chart or a map from the person's own numbers: `rushes project add ./take --file numbers.csv`, then `rushes storyboard
+  edit ./take --do '[{"do": "numbers", ...}]'` (docs/stages/data-pictures.md). It is the only way to add one: never draw it with
+  another program, never type a value in, and ask the person when Rushes asks how a table is read.
 - Caption look: `[captions]`. Sound: `[audio]`. Picture: `[picture]`. Packaging: `[package]`.
 - A one-off experiment: `--set cut.max_pause=0.5` (not saved).
 

@@ -868,13 +868,26 @@ class Director:
         lines = [(head[:1].upper() + head[1:], 118.0 if self.tall else 104.0, about["subject"]["word"])]
         if "of" in about:
             lines.append((" ".join(["%", *about["of"]["words"]]), 66.0 if self.tall else 56.0, about["of"]["word"]))
+        if self.doc.get("sources"):  # there as long as the chart is, for the values nobody said
+            said, room, high = ["Source:", *", ".join(self.doc["sources"]).split()], 900.0 if self.tall else 820.0, 32.0
+            named = [said[0]]
+            for w in said[1:]:
+                if self.measure(f"{named[-1]} {w}", high, "label")[2] <= room:
+                    named[-1] += f" {w}"
+                else:
+                    named.append(w)
+            if len(named) > 3 or max(self.measure(r, high, "label")[2] for r in named) > room:
+                from .pictures import NoPictures  # noqa: PLC0415 - that module reads this one
+
+                raise NoPictures("the name of the source is too long for the picture")
+            lines += [(r, high, about["subject"]["word"]) for r in named]
         most, y, words = 900.0 if self.tall else 820.0, win.y + (0.06 * win.h if self.tall else 62.0), []
         for text, high, word in lines:
             while (box := self.measure(text, high, "label"))[2] - box[0] > most and high > 40:
                 high *= 0.95
             y += high
             words.append(Words(text, high, 0.0, y, float(self.on[word]), "label", box=box, par=0.0))
-            y += 0.5 * high
+            y += (0.5 if high > 40 else 0.9) * high
         foot, long = y - 6.0, max(w.box[2] - w.box[0] for w in words)
         # the columns, as high as the room over the lowest of them allows
         ground, low = 792.0, 896.0  # the years stand under it

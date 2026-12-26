@@ -13,6 +13,7 @@ A row sets entries, undoes one or several earlier rows (``undo`` as a list is on
 name (a named version: a place in the log, never a copy). ``lists`` keeps the order of a section whose order counts.
 
 Invariants:
+- A preview creates neither a lock nor a history. Test: tests/test_numbers_storyboard.py::test_a_preview_leaves_existing_edits_alone
 - Each complete JSON record survives. Only an incomplete tail may be removed.
 - Operation ids are unique. Undo points backwards, including to another undo.
 - Keys are section/id (singletons use the section alone). Values replace whole
@@ -301,6 +302,18 @@ _ANCHORS = {
 }
 
 
+def key_of(section: str, item: object) -> str:
+    """What an item of a list is called in the log. A scene that names its recording is called by both, for two recordings
+    can have a word at the same second."""
+    anchor = item
+    if isinstance(item, dict):
+        fields = ("file", "t") if section == "scenes" and "file" in item else _ANCHORS[section]
+        anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
+    if isinstance(anchor, float) and anchor.is_integer():
+        anchor = int(anchor)
+    return anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
+
+
 def _entries(doc: dict) -> dict:
     entries = {}
     for section, value in doc.items():
@@ -313,14 +326,7 @@ def _entries(doc: dict) -> dict:
                 if section in ("cut", "keep"):
                     entries[f"{section}/{int(item)}"] = int(item)
                     continue
-                anchor = item
-                if isinstance(item, dict):
-                    fields = _ANCHORS[section]
-                    anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
-                if isinstance(anchor, float) and anchor.is_integer():
-                    anchor = int(anchor)
-                label = anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
-                base = key = f"{section}/{label}"
+                base = key = f"{section}/{key_of(section, item)}"
                 n = 1
                 while key in entries:
                     n += 1
@@ -444,7 +450,7 @@ def _update(
     lock = take / ".edit-log.lock"
     if lock.is_symlink():
         raise _error("The edit log lock cannot be a link.")
-    with file_lock(lock):
+    with nullcontext() if read_only and not lock.exists() else file_lock(lock):
         if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
             raise _error("The edit log must be a regular file with no links.")
         raw = path.read_bytes() if path.exists() else b""

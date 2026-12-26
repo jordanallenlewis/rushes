@@ -134,3 +134,41 @@ def test_one_by_hand_with_the_rules_off(take, monkeypatch):
     stage.scenes(ctx)
     (scene,) = result(ctx)["scenes"]
     assert scene["writer"]["by"] == "hand" and overlays.live(ctx, "scenes")
+
+
+def test_numbers_are_drawn_from_their_table(ctx_factory, take, monkeypatch):
+    from tests import number_scenes as N
+
+    monkeypatch.setitem(TEXTS, "bars", N.CASES["bars"]["text"])
+    ctx = take("bars", **{"scenes.enabled": False})
+    N.folder(ctx.take)
+    words, data = N.case("bars")
+    clock = {"audio_file": "mic.wav", "main": "talk.mp4", "cam": None, "offsets": {"main": 0.0}, "duration": 60.0}
+    monkeypatch.setattr(stage, "read_artifact", lambda p, n: clock if n == "ingest" else read_artifact(p, n))
+    rows = [N.row(words, data, file="talk.mp4"), N.row(words, data, file="other.mp4")]
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": rows}))
+    assert ctx.take / "data" / "temperature.csv" in stage._inputs(ctx)
+    monkeypatch.setattr(stage, "output_fps", lambda *a: 30.0)
+    stage.scenes(ctx)
+    got = result(ctx)
+    (scene,) = got["scenes"]
+    assert scene["style"] == "numbers" and scene["table"]["file"] == "data/temperature.csv" and scene["scene"] == {"data": data}
+    assert [c["word"] for c in scene["changes"]] == ["Every", "2024,"]
+    assert "other.mp4" in got["skipped"][0]["why"]
+    assert count_frames(ctx.outdir / scene["clip"]) == scene["f1"] - scene["f0"] and overlays.live(ctx, "scenes")
+
+
+DATA = {"kind": "bars", "file": "a.csv", "title": "A", "source": "nobody"}
+
+
+def test_a_step_that_draws_by_hand_is_not_called_off(take):
+    """The plan of a run, its memory and what the studio says of the step ask `stage_enabled`."""
+    from rushes.pipeline import load_stages, placement, stage_enabled
+
+    ctx, step = take(**{"scenes.enabled": False}), load_stages()["scenes"]
+    assert not stage_enabled(ctx, step)
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": [{"t": 1.0, "hide": True}]}))
+    assert not stage_enabled(take(**{"scenes.enabled": False}), step)
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": [{"t": 1.0, "words": 3, "scene": {"data": DATA}}]}))
+    ctx = take(**{"scenes.enabled": False})
+    assert stage_enabled(ctx, step) and not placement(ctx, step).free

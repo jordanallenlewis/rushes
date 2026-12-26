@@ -161,7 +161,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `retakes` | Sentence batches | Take labels |
 | `package` | Transcript and chapters | Titles, description and tags |
 | `shorts` | Candidate transcript excerpts | First pick among valid windows |
-| `ideas` | Kept sentences | Card and B-roll suggestions in `work/plan.json` |
+| `ideas` | Kept sentences. For [data pictures](stages/data-pictures.md), the request, spoken words, first draft, column names and kinds, and sample values from the columns used | Card and B-roll suggestions in `work/plan.json` and wording for charts and maps |
 | `concept` | Title, transcript and on-screen text | Thumbnail concepts and creative direction |
 | `judge` | Headlines, scores and two frames | Pairwise thumbnail choice |
 | `copilot` | Transcript excerpts, scene times, scanned screen text, draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |

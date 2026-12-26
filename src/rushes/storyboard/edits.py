@@ -8,7 +8,7 @@ Entries, each one small thing so that every change can be undone on its own, in 
 ``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
 ``beats/<id>/seen`` {seen: the picture over the part, with the ones after it as ``more``, or ``{kind: filmed}`` for none}, ``beats/<id>/type@<ms>``
 {type: a change to the large words from that word on}, ``order/<id>`` {rank}, ``title`` text,
-``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), ``offers/<id>`` {left: true} (a picture that was offered and not taken, ``rushes.storyboard.offers``), and
+``brief`` text, ``scenes/<recording and time>`` {file, t, until, scene}: numbers shown on a part (`numbers`), ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), ``offers/<id>`` {left: true} (a picture that was offered and not taken, ``rushes.storyboard.offers``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
 
@@ -44,7 +44,7 @@ PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
 LARGE = "type@"  # beats/<id>/type@<ms>: a change to the words shown large
 PART_KINDS = (*PART_FIELDS, LARGE)  # everything that can be changed about one part
-SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "offers")
+SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "scenes", "offers")
 
 
 def r3(x: float) -> float:
@@ -222,6 +222,12 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
         if section == "brief" and value is not None and len(value) > BRIEF_MOST:
             raise _no(f"This is longer than {BRIEF_MOST} characters.")
         if section in ("storyboard", "brief", "strategy", "sound", "offers"):
+            continue
+        if section == "scenes":
+            from . import numbers  # noqa: PLC0415
+
+            if value is not None and not numbers.row_ok(value, list(parts.values())):
+                raise _no("This picture of numbers does not fit the storyboard.", "Reload the page and make it again.")
             continue
         key, _, what = rest.partition("/")
         if key not in parts:

@@ -634,8 +634,12 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
     """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
-    are Shorts that somebody chose."""
-    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
+    are Shorts that somebody chose and scenes that somebody wrote by hand."""
+    if ctx.p(f"{st.name}.enabled", True) is not False:
+        return True
+    if st.name == "scenes":
+        return any("scene" in r for r in ctx.edits().get("scenes") or [])
+    return st.name == "shorts" and bool(chosen_shorts(ctx.take))
 
 
 def _will_run(ctx: Ctx, st: Stage) -> bool:
