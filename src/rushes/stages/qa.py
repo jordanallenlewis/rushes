@@ -2917,7 +2917,12 @@ def master_speech_family(r: QARun) -> None:
         "repairs": fixes,
         "sheets": _join_sheets(r, [x["t"] for x in wrong], offset),
     }
-    info["lines"] = [x["line"] for x in [*info["slipped"], *wrong, *shown]]
+    ends = {x["piece"]: x for x in wrong if x["kind"] == "cut_off" and x["side"] == "end"}
+    for x in wrong:
+        if x["kind"] == "cut_off" and x["side"] == "start" and (end := ends.get(x["piece"] - 1)):
+            end["line"] = listen.line(end | {"next_word": x["words"]}, offset)
+            x["line"] = ""
+    info["lines"] = [x["line"] for x in [*info["slipped"], *wrong, *shown] if x["line"]]
     for text in info["lines"]:
         log(f"qa: heard again: {text}")
     if wrong and fixes:

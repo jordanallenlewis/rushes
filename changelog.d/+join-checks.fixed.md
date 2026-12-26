@@ -1,0 +1,1 @@
+Rushes checks cuts through short words, reports both clipped ends of a join in one line, and checks whether a missing word played early or late. It also checks similar-sounding prices in captions. A caption blocked at the top no longer keeps its neighbours over text in a clip.

@@ -4,7 +4,7 @@ A pull request that changes nothing else runs only these files (RUSHES_TEST_ONLY
 Nobody has to remember it: tests/conftest.py watches every test on Linux and macOS, and one that opens, lists or looks up
 a file in OUTSIDE fails while its file is not in READERS. A program whose reads nobody can see from here (git, node, a
 shell, another Python) counts as reading everything when it is started in the repository or handed a path there. Not so
-ffmpeg and ffmpeg-normalize, which read the files in their arguments (they are looked at), a program that is only asked for its version, git
+ffmpeg, ffmpeg-normalize and whisper-cli, which read the files in their arguments (they are looked at), a program that is only asked for its version, git
 asked which commit this is or where the repository is (Rushes and a library ask once per process, so it would count for
 whichever test came first), the
 few that say something about the computer, one that reads its standard input (gitleaks), and Rushes itself: it also runs from an installed wheel, where there is no
@@ -120,7 +120,7 @@ TOP = frozenset(place.rstrip("/") for place in affected.OUTSIDE)  # each is a fo
 UNTRACKED = ("ui/dist", "ui/node_modules")  # built or installed here, never part of a change
 ON_THE_WAY = frozenset(place.rsplit("/", 1)[0] for place in UNTRACKED)
 SEEN_THROUGH = frozenset(
-    {"ffmpeg", "ffprobe", "ffmpeg-normalize", "rushes", "nvidia-smi", "fc-match", "fc-list", "ps", "true", "false", "sleep"}
+    {"ffmpeg", "ffprobe", "ffmpeg-normalize", "rushes", "nvidia-smi", "fc-match", "fc-list", "ps", "true", "false", "sleep", "whisper-cli"}
     | {"uname", "ldconfig", "gcc", "cc", "ld"}  # ctypes.util.find_library asks these where a library is
     | {"sysctl", "vm_stat", "ioreg", "rocm-smi", "rocminfo", "vulkaninfo"}  # which processor and graphics card this is
 )

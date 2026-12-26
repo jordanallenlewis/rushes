@@ -42,7 +42,7 @@ FAINT_DB = 28.0  # ... and at most this far under the speech's own level (its 90
 LOUD_DB = 20.0
 EDGE_S = 0.08  # a word's inner silence (the closed mouth of a "t"): the voice may pause this long at a cut
 UNNAMED_S = 0.05  # this much voice past a cut that is of no other word is the rest of the word before it
-LONG_WORD = 4  # letters: a recogniser drops shorter ones ("and", "the") as it likes, so they prove nothing at a cut
+LONG_WORD = 4  # letters: a recogniser drops shorter ones ("and", "the") as it likes, so their times must cross the cut
 EXTRA_S = 0.12  # a voice without a word must sound this long; shorter is a click or a breath
 COVER_S = 0.12  # a word may sound this much outside its own times
 LOST_S = 0.08  # a word's sound must be gone this long ...
@@ -231,7 +231,8 @@ def screen(
 
     ``cut``: a cut through a sounding voice (``piece``, ``side``: end or start, ``src``: where in the recording, ``ks``:
     the planned word at it, ``open``: its times are known well enough to read it alone). A word that is whole by
-    its own times is not marked when the voice past the cut is of a word that was taken out, nor is a short one.
+    its own times is not marked when the voice past the cut is of a word that was taken out. A short word needs a
+    cut inside its written times.
     ``lost``: the sound of planned words ``ks`` is gone. ``extra``: a voice without a planned word (``src`` span, or None when the recording has none there). ``caption``: a caption (``text``) with other words
     than the plan. ``quiet``: stretches that carry sounds of their own (effects, a sting), never judged by level."""
     ps, found = sound.pieces, []
@@ -259,7 +260,7 @@ def screen(
                 k = mine[0] if side == "start" else mine[-1]
                 w = planned[k]
                 inside = w["src0"] < here - 0.01 if side == "start" else w["src1"] > here + 0.01
-                if len("".join(tokens(w["w"]))) < LONG_WORD:
+                if not inside and len("".join(tokens(w["w"]))) < LONG_WORD:
                     continue
                 sure = bool(w.get("aligned"))
                 if sure and not inside and sound.unnamed(here, side, near) < UNNAMED_S:
@@ -327,6 +328,9 @@ def _src(pieces: Sequence[dict], a: float, b: float) -> Span | None:
     return None if p is None else (a - p["out0"] + p["src0"], b - p["out0"] + p["src0"])
 
 
+_NUMBERS = {spell_number(str(n)) for n in (*range(20), *range(20, 100, 10))} | {"hundred", "thousand", "million", "billion"}
+
+
 def _captions(cues: list[dict], planned: list[dict]) -> list[dict]:
     """The captions with other words than the plan. Left-out words (a filler, a repeat) are the caption's own business."""
     out = []
@@ -343,7 +347,7 @@ def _captions(cues: list[dict], planned: list[dict]) -> list[dict]:
                 spoken = spoken[-len(text) :]
             elif op == "replace" and i2 == len(shown):
                 spoken = spoken[: len(text)]
-            if op not in ("replace", "delete") or _alike(text, spoken):
+            if op not in ("replace", "delete") or (_NUMBERS.isdisjoint(text + spoken) and _alike(text, spoken)):
                 continue
             out.append({"kind": "caption", "t0": t0, "t1": t1, "text": " ".join(text), "plan": " ".join(spoken)})
     return out
@@ -368,6 +372,41 @@ def slipped(sound: Sound, limit_s: float) -> list[dict]:
             out.append({"kind": "late", "t": t0, "t1": t1, "words": "", "ms": round(lag * 1000)})
             last = lag
     return out
+
+
+def word_slips(
+    found: list[dict], sound: Sound, planned: list[dict], video: list[Heard], limit_s: float
+) -> tuple[list[dict], list[dict]]:
+    """Recheck apparent silences before reading them alone. A moved word must match in sound and in the reading."""
+    moved = {}
+    remaining = []
+    for f in found:
+        if f["kind"] != "lost":
+            remaining.append(f)
+            continue
+        for k in f["ks"]:
+            w = planned[k]
+            a, b = _i(w["t0"]), _i(w["t1"])
+            if k in moved or (b - a) * HOP < LOST_S:
+                continue
+            lag = sound._shift(a, b, _i(MAX_LAG_S), FAR_FIT)
+            if lag is None and not sound.full[max(0, a - 3) : a].any() and not sound.full[b : b + 3].any():
+                # A steady sound can be matched only by its edges.
+                lag = sound._shift(max(0, a - 3), min(b + 3, len(sound.want)), _i(MAX_LAG_S), FAR_FIT)
+            if not lag or any(x < w["t1"] + lag and w["t0"] + lag < y for x, y in sound.quiet):
+                continue
+            near = [
+                h for _, heard in video for h in heard if abs(h[0] - w["t0"] - lag) <= DRIFT_S and tokens(h[2]) == tokens(w["w"])
+            ]
+            if len(near) == 1:
+                moved[k] = lag
+        if missing := [k for k in f["ks"] if k not in moved]:
+            remaining.append(f | {"ks": missing})
+    return remaining, [
+        {"kind": "late", "t": planned[k]["t0"], "t1": planned[k]["t1"], "words": planned[k]["w"], "ms": round(lag * 1000)}
+        for k, lag in moved.items()
+        if abs(lag) > limit_s + 1e-6
+    ]
 
 
 def windows(found: list[dict], sound: Sound) -> list[Span]:
@@ -716,6 +755,7 @@ def line(row: dict, offset: float = 0.0, done: bool = False) -> str:
     words = " ".join(said_words[:8]) + (" ..." if len(said_words) > 8 else "")
     be, can = ("was", "could") if done else ("is", "can")
     ms = row.get("ms", 0)
+    subject = f'"{words}"' if words else "the sound"
     said = {
         "cut_off": f'the {"start" if row.get("side") == "start" else "end"} of "{words}" {be} cut off',
         "lost": f'"{words}" cannot be heard',
@@ -724,8 +764,10 @@ def line(row: dict, offset: float = 0.0, done: bool = False) -> str:
         "unwritten": f'the voice says "{words}", '
         + (f'the transcript says "{row["shown"]}"' if row.get("shown") else "but the transcript leaves it out"),
         "caption": f'the caption says "{words}", the voice ' + (f'says "{row["voice"]}"' if row.get("voice") else "does not"),
-        "late": f"the sound is {abs(ms)} ms {'late' if ms > 0 else 'early'}",
+        "late": f"{subject} is {abs(ms)} ms {'late' if ms > 0 else 'early'}",
     }[row["kind"]]
+    if "next_word" in row:
+        said = f'the end of "{words}" and the start of "{row["next_word"]}" are cut off'
     said = re.sub(f"(?<={_SIGN}) (?={_SIGN})", "", said)
     if done:
         said += ". Rushes heard it and " + ("moved the cut" if "move" in row else "took it out")

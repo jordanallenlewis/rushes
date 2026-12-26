@@ -7,7 +7,7 @@ still covers the clip's text.
 
 So the captions stage reads the text in the lower part of each B-roll clip (OCR of a few frames, ``span_text``) and,
 for every B-roll span whose text meets the captions' columns, raises the baseline of every cue over that span just
-enough to clear it (``lift_for_text``). One baseline per span, so the captions do not jump while the clip plays; never
+enough to clear it (``lift_for_text``). One baseline per span where possible, so the captions do not jump while the clip plays; never
 higher than ``MAX_LIFT`` above the default and never into an overlay or large spoken words. When something else of the
 clip is under the cues there (a headline, a drawing, a face), they go to the first place, higher up or at the top of the frame
 (``TOP_BASELINE``, #433), where the clip surely shows nothing (``rushes.broll_room``); with no such place they stay on
@@ -190,8 +190,7 @@ def lift_for_text(
     cues go together to the first place that is surely clear: ``lifted`` (at most ``MAX_LIFT`` up), else ``top``
     (``whole(k)``: all the text of the clip, read only now). Surely clear means that the clip shows nothing at all there
     and that nobody's face can be there (``clips.closed``). Only cues that lie within the clips move there: over the
-    speaker a face may be up there. When only the other clip of a cue over two is in the way, that cue looks for a place of
-    its own and the rest of the span goes on without it.
+    speaker a face may be up there. When no place works for the group, try each cue on its own.
 
     With no such place, or any doubt, the cues take the usual place, so a choice never covers text that the usual place
     keeps clear; what lies under them is in ``warning`` (not for a mere drawing under a cue that stays: that is the
@@ -318,14 +317,14 @@ def lift_for_text(
         return not why
 
     for group in groups:
-        if settle(group):
+        if settle(group) or len(group) < 2:
             continue
         alone = [i for i in group if len(shown[i]) == 1]
-        if len(group) > 1 and len(alone) < len(group):  # the other clip of some may be in the way: the rest without them
-            settle(alone)
-            for i in group:
-                if i not in alone and i not in moves:
-                    settle([i])
+        if len(alone) < len(group) and settle(alone):
+            group = [i for i in group if i not in alone]
+        for i in group:
+            if i not in moves:
+                settle([i])
     moved = 0
     for i, (p, ks) in enumerate(zip(placed, shown)):
         if not ks:

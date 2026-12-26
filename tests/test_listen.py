@@ -13,6 +13,7 @@ import pytest
 from rushes import listen as L
 from rushes import moved_cuts
 from rushes import speech_check as SC
+from rushes.align import spell_number
 from rushes.stages import qa
 
 LOUD, QUIET = -20.0, -62.0
@@ -162,6 +163,19 @@ def test_the_rest_of_a_trimmed_filler_is_not_the_next_word():
     assert [f["open"] for f in c.screen()] == [True]
     c.removed[0] |= {"gap_t0": 4.4, "gap_t1": 5.1}
     assert c.screen() == []
+
+
+@pytest.mark.parametrize("word", "a I be go it we us no on is you raw the and pay can now ten six red".split())
+@pytest.mark.parametrize("side", ["start", "end"])
+def test_a_cut_inside_a_short_word_needs_both_witnesses(word, side):
+    rows = [(word, 1.0, 1.2)]
+    ps = pieces((0.2, 1.12), (2, 3)) if side == "end" else pieces((0.1, 0.5), (1.08, 2))
+    c = Case(ps, rows, src=level([(1, 1.2)]))
+    found = c.screen()
+    assert c.judge(found, c.said()) == []
+    assert c.judge(found, [], take=[((0, 3), [])]) == []
+    (row,) = c.judge(found, [], take=[((0, 3), [[1, 1.2, word]])])
+    assert (row["kind"], row["side"], row["words"]) == ("cut_off", side, word)
 
 
 def test_a_short_word_proves_nothing_at_a_cut():
@@ -365,6 +379,18 @@ def test_a_caption_with_other_words_is_found_and_a_spelling_is_not():
     assert c.judge(wrong, c.said(put={3: "yellow banana"}, drop=("whole", "sentence"))) == []  # the voice does say it
     for fine in ("We keep the whole sentence.", "keep the sentence", "We keep the hole sentence"):
         assert c.screen(cue(fine)) == [], fine
+
+
+@pytest.mark.parametrize(("amount", "shown"), [(n, n + 7) for n in range(20, 40)] + [(50, 15), (60, 16), (90, 19)])
+def test_changed_amount_needs_the_voice_to_confirm_it(amount, shown):
+    price, other = spell_number(str(amount)), spell_number(str(shown))
+    c = Case(pieces((0.8, 1.88)), [("pay", 1, 1.2), (price, 1.3, 1.6), ("dollars", 1.7, 1.8)])
+    cue = {"t0": 0.2, "t1": 1.0, "text": f"pay {other} dollars"}
+    found = c.screen([cue])
+    (row,) = c.judge(found, c.said())
+    assert row["kind"] == "caption"
+    assert not c.judge(found, c.said(drop=[price], put={1: other}))
+    assert not c.screen([cue | {"text": f"pay {amount} dollars"}])
 
 
 def _voice(seconds, seed=3):
@@ -636,6 +662,20 @@ def test_a_fault_fails_the_check_in_plain_words_and_asks_for_the_repair(ctx_fact
     assert check["sentence"] in explain("master_speech", qa.speech_facts(r.info))[0]
 
 
+@pytest.mark.parametrize("start", [0.61 + i / 100 for i in range(20)])
+def test_both_edges_of_a_join_share_one_line(ctx_factory, monkeypatch, start):
+    c = Case(pieces((start, 2.65), (5.08, 7)))
+    rows = c.judge(c.screen(), c.said(drop=("sentence", "after")))
+    fixes = L.repairs(rows, c.sound, c.planned, c.removed)
+    r = _qa(ctx_factory, monkeypatch, findings=rows, repairs=fixes, edl={"pieces": c.ps})
+    report = r.info["master_speech"]
+    assert len(report["found"]) == len(report["repairs"]) == 2
+    assert len(report["sheets"]) == 1
+    (line,) = report["lines"]
+    assert "sentence" in line and "after" in line and line.count("At ") == 1
+    assert qa.speech_facts(r.info)["speech_problem"] == line
+
+
 def test_a_repaired_word_does_not_leave_a_pause_that_is_none(ctx_factory):
     """The transcript ended the word too early. After the repair its voice runs on to the cut."""
     spoken = [[0.2, 0.4, "it"], [0.5, 0.6, "stays"], [2.0, 2.3, "here"]]
@@ -828,6 +868,40 @@ SAMPLE_WORDS = [
     ("recording", 6.62, 7.2), ("becomes", 7.34, 7.68), ("a", 7.78, 7.8), ("finished", 7.94, 8.3),
     ("video.", 8.38, 8.74),
 ]  # fmt: skip
+
+
+@pytest.mark.parametrize("frames", [*range(3, 16), *range(-15, -2)])
+def test_one_word_out_of_time_is_not_missing(ctx_factory, monkeypatch, frames):
+    import soundfile as sf
+
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    src = np.repeat(10 ** (_voice(8) / 20), 480)
+    src[48000 : 3 * 48000] = 0
+    src[96000:110400] = 0.2 if abs(frames) == 15 else np.repeat(np.linspace(0.02, 0.3, 30), 480)
+    sf.write(ctx.w("voice.wav"), src, 48000)
+    heard = src.copy()
+    heard[96000:110400] = 0
+    shift = frames * 1600
+    heard[96000 + shift : 110400 + shift] = src[96000:110400]
+    master = ctx.w("heard.wav")
+    sf.write(master, heard, 48000)
+    rows = [("take", 2, 2.3)]
+    monkeypatch.setattr(SC, "reader", lambda *a, **kw: ("test", ""))
+
+    def read(ctx, eng, wav, spans):
+        t = 2 if wav == ctx.w("voice.wav") else 2 + frames / 30
+        return [(span, [[t, t + 0.3, "take"]] if span[0] <= t + 0.15 <= span[1] else []) for span in spans]
+
+    monkeypatch.setattr(SC, "_read", read)
+    got = SC.listen_again(ctx, master, {"pieces": pieces((0, 8))}, words(rows), [], offset=0, limit_s=3 / 30)
+    assert not got["findings"] and not got["repairs"]
+    if abs(frames) == 3:
+        assert not got["slipped"]
+    else:
+        (row,) = got["slipped"]
+        assert row["ms"] == pytest.approx(frames * 1000 / 30, abs=10)
+        assert row["words"] == "take"
 
 
 @pytest.mark.e2e

@@ -362,6 +362,8 @@ def listen_again(
             spans = [(0.0, sound.end)] if everything else listen.windows(found, sound)
             try:
                 video = _read(ctx, eng, wav, spans)
+                found, shifts = listen.word_slips(found, sound, planned, video, limit_s)
+                out["slipped"].extend(shifts)
                 again = listen.doubts(found, sound, planned, video)
                 # one reading each: heard together, a recogniser fills a gap in one with the words of the other
                 second = [_read(ctx, eng, path, part) for path, part in zip((voice, wav, voice), again, strict=True)]

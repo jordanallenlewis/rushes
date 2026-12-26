@@ -239,6 +239,17 @@ def test_no_caption_is_raised_onto_the_large_spoken_words(text, large, slot):
     assert after["slot"] != "bottom"
 
 
+@pytest.mark.parametrize("blocked", [0, 1])
+@pytest.mark.parametrize("width", [0.5 + i / 20 for i in range(10)])
+def test_a_blocked_cue_does_not_block_its_neighbour(blocked, width):
+    cues = [placed(10, 11), placed(11.1, 12)]
+    cues[blocked]["large"] = [((1 - width) / 2, 0.09, width, 0.46)]
+    assert choose(cues, LOW + MIDDLE)[0] == 1
+    stuck, clear = cues[blocked], cues[1 - blocked]
+    assert stuck["slot"] == "bottom" and "large spoken words" in stuck["warning"]
+    assert clear["slot"] == "top" and not clear["text_overlap"] and "warning" not in clear
+
+
 def test_the_first_clear_slot_wins_and_the_rest_of_the_frame_is_not_read():
     def never(k):
         raise AssertionError("the whole clip was read although a lower slot is clear")
