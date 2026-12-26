@@ -1227,7 +1227,7 @@ def test_a_page_that_is_behind_makes_no_choice_by_hand(dated, late):
 def compared(dated, first):
     from rushes.serve.history import compare
 
-    return [d["entry"] for d in compare(dated.take, first, None)["differences"]]
+    return [d["entry"] for d in compare(dated.take, first, None, [])["differences"]]
 
 
 def last_op(dated):
@@ -1253,7 +1253,9 @@ def test_a_note_of_who_placed_a_clip_is_no_difference(dated):
     old = {"schema": edit_log.SCHEMA, "op": "old", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "Added"}
     edit_log.append(dated.take, {**old, "set": [{"entry": f"beats/{A}/seen", "to": seen}]})
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": False})
-    assert compared(dated, "old") == [f"beats/{A}/seen"], "the speaker is hidden"
+    assert compared(dated, "old") == [], "the style hides the speaker already"
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    assert compared(dated, "old") == [f"beats/{A}/seen"]
     on_page(dated, "back", {"entry": f"beats/{A}/seen", "to": seen})
     assert edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]["placed"] and compared(dated, "old") == []
 
@@ -1292,11 +1294,8 @@ def test_what_was_changed_and_changed_back_is_no_difference(dated, way):
                            {"do": "no_picture", "part": 1, "which": 1}],
         "speaker twice": [{"do": "picture", "part": 1, "which": 1, "speaker": x} for x in (True, False)],
         "end put back": [{"do": "end_at", "part": 1, "word": w} for w in (said[-2], said[-1])],
-        "order": [{"do": "move", "part": A, "after": SECOND}, {"do": "move", "part": A, "before": SECOND}],
+        "order": [{"do": "move", "part": A, "after": SECOND}, {"do": "move", "part": SECOND, "after": A}],
     }[way]  # fmt: skip
-    if way == "speaker twice":  # the first of them writes down what the style says
-        dated.do(there[1])
-        first, shown = last_op(dated), dated.view()["parts"]
     dated.do(there[0])
     assert compared(dated, first) != []
     dated.do(there[1])
@@ -1322,20 +1321,37 @@ def test_a_storyboard_that_cannot_be_opened_hides_no_difference(dated):
     assert compared(dated, "two") == ["beats/beat:ffffffffff/keep"]
 
 
-def test_changes_that_only_together_show_something_else_are_named(dated):
-    """No entry is left out when the two versions do not show the same."""
+class Board:
+    """A storyboard that shows what ``of`` makes of the numbers of its ``order`` entries."""
 
-    class Both:
-        def state(self, entries):
-            return {"x": len([k for k in entries if k.startswith("order/")]) in (2, 3)}
+    def __init__(self, of):
+        self.of = of
 
-        def own_note(self, entry):
-            return False
+    def state(self, entries):
+        return {"x": self.of({int(k[6:]) for k in entries if k.startswith("order/")})}
 
+    def own_note(self, entry):
+        return False
+
+
+@pytest.mark.parametrize(("of", "named_"), [
+    (lambda there: len(there) > 2, [1, 2, 3]),  # each alone changes nothing in either version, all three together do
+    (lambda there: ({1, 2} <= there, 3 in there), [1, 2, 3]),  # the second version would show less without 1 or 2
+    (lambda there: 3 in there, [3]),
+    (lambda there: 0, []),
+])  # fmt: skip
+def test_no_change_is_left_out_that_shows_something_else(of, named_):
     row_ = {"schema": edit_log.SCHEMA, "by": "person", "at": "2026-01-01T00:00:00Z", "say": "x"}
     rows = [{**row_, "op": f"o{k}", "set": [{"entry": f"order/{k}", "to": {"rank": k}}]} for k in range(4)]
-    history = {"start": {}, "operations": rows}
-    assert [d["entry"] for d in edit_history.compare(history, "o0", "o2", Both())] == ["order/1", "order/2"]
+    found = edit_history.compare({"start": {}, "operations": rows}, "o0", "o3", Board(of))
+    assert [d["entry"] for d in found] == [f"order/{k}" for k in named_]
+
+
+def test_a_picture_on_a_part_that_is_left_out_is_a_difference(dated):
+    dated.do({"do": "camera", "part": 1, "to": "still"})
+    first, (out,) = last_op(dated), dated.view()["left_out"]
+    on_page(dated, "out", {"entry": f"beats/{out['id']}/seen", "to": offers.laid([{**BOAT_PIC, "start": None}])})
+    assert compared(dated, first) == [f"beats/{out['id']}/seen"]
 
 
 def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):

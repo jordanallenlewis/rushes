@@ -1436,7 +1436,9 @@ def build_app(cfg: Config) -> Starlette:
     @handle("edits compare")
     async def edits_compare_ep(request: Request) -> Response:
         t, q = take_dir(request.path_params["take"]), request.query_params
-        return _ok("edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b")))
+        return _ok(
+            "edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b"), profile_dirs())
+        )
 
     @handle("storyboard make")
     async def storyboard_make_ep(request: Request) -> Response:

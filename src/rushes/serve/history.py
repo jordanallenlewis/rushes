@@ -100,10 +100,10 @@ def _sentence(v: Any) -> bool:
     return type(v) is int and 0 <= v < 10**6
 
 
-def compare(take: Path, a: Any, b: Any) -> dict:
+def compare(take: Path, a: Any, b: Any, dirs: list[str]) -> dict:
     first = _op(a)
     if first is None:
         raise RushesError("usage", "Compare needs a version.", fix="?a=<id>, and b=<id> for a second one")
     known = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
     history = edit_log.load(take) if known else {"start": {}, "operations": []}
-    return {"differences": edit_history.compare(history, first, _op(b), storyboard.Showing(take, history))}
+    return {"differences": edit_history.compare(history, first, _op(b), storyboard.Showing(take, history, dirs))}

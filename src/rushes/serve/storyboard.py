@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import edit_log, hearing, origin, procs
+from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -440,11 +441,16 @@ def _styles(entries: dict) -> list[str]:
     return [k.partition("/")[2] for k in sorted(entries) if k.startswith("storyboard/")]
 
 
-def _seen_now(beat: dict) -> Any:
-    """The pictures over a part, without who placed them and why; else what it shows instead, as a shot that is needed."""
-    seen = beat.get("seen") or {"kind": "speaker"}
-    rows = [{k: v for k, v in s.items() if k not in ("placed", "why", "shows")} for s in offers.pictures(beat)]
-    return rows or {k: seen.get(k) for k in ("kind", "say", "shot", "start")}
+def _seen_now(beat: dict, prof: Any) -> Any:
+    """The pictures over a part, without who placed them and why, and with what the style says about the speaker where nobody
+    decided it; else what the part shows instead, as a shot that is needed."""
+    seen, rows = beat.get("seen") or {"kind": "speaker"}, offers.pictures(beat)
+    for s in rows if prof is not None else []:
+        fit = in_time.facts(s["file"], prof, None, (s.get("start") or {}).get("word", ""), s.get("insert", ""))
+        s["layout"] = s.get("layout") or fit.get("layout") or INSERT_DEFAULTS["layout"]
+    return [{k: v for k, v in s.items() if k not in ("placed", "why", "shows")} for s in rows] or {
+        k: seen.get(k) for k in ("kind", "say", "shot", "start")
+    }
 
 
 class _Once(Boards):
@@ -463,8 +469,9 @@ class _Once(Boards):
 class Showing:
     """What the storyboards of a take show with other edits, for ``edit_history.compare``."""
 
-    def __init__(self, take: Path, history: dict):
-        self.take, self.history, self.boards = take, history, _Once()
+    def __init__(self, take: Path, history: dict, dirs: list[str]):
+        self.take, self.history, self.dirs, self.boards = take, history, dirs, _Once()
+        self._profiles: dict[str, Any] = {}
         self._notes: set[str] | None = None
 
     def _docs(self, entries: dict) -> Iterator[tuple[str, dict, str]]:
@@ -474,16 +481,22 @@ class Showing:
                 yield prof, got[0], got[1]
 
     def state(self, entries: dict) -> dict | None:
-        """Style -> its title and its parts in order, each with what plays of it, its camera and what it shows. None where
-        one of the storyboards the edits were made on cannot be opened: then nothing can be said."""
+        """Style -> its title, its parts in order, each with what plays of it, its camera and what it shows, and the same of
+        the parts that are left out. None where one of the storyboards the edits were made on cannot be opened: then nothing
+        can be said."""
         out = {}
         for prof, doc, rev in self._docs(entries):
             said = self.boards.said(self.take, doc, rev, self.boards.files(self.take, prof))
             beats, now_ = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}, edits.resolve(doc, said, entries)
-            out[prof] = [now_["title"]] + [
-                [r["id"], r["t0"], r["t1"], r.get("camera") or (beats[r["id"]].get("camera") or {}).get("kind"), _seen_now(beats[r["id"]])]
-                for r in now_["parts"] if r["keep"]
+            if prof not in self._profiles:
+                self._profiles[prof] = _profile(prof, self.dirs)
+            rows = [
+                [r["id"], r["t0"], r["t1"], r.get("camera") or (beats[r["id"]].get("camera") or {}).get("kind"),
+                 _seen_now(beats[r["id"]], self._profiles[prof])]
+                for r in now_["parts"]
             ]  # fmt: skip
+            keep = {r["id"] for r in now_["parts"] if r["keep"]}
+            out[prof] = [now_["title"], [r for r in rows if r[0] in keep], sorted(r for r in rows if r[0] not in keep)]
         return out if out and len(out) == len(_styles(entries)) else None
 
     def own_note(self, entry: str) -> bool:

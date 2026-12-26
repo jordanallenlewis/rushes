@@ -2941,7 +2941,7 @@ def cmd_edits(args: argparse.Namespace) -> int:
             raise RushesError("usage", "compare needs one or two versions", fix="rushes edits compare <take> <id> [<id>]")
         ids = [full(x) for x in args.what]
         log = edit_log.load(take)
-        rows = edit_history.compare(log, ids[0], ids[1] if len(ids) == 2 else None, Showing(take, log))
+        rows = edit_history.compare(log, ids[0], ids[1] if len(ids) == 2 else None, Showing(take, log, args.profile_path))
         _out(args, {"differences": rows}, "\n".join(r["say"] for r in rows) or "the same edits")
         return 0
     what = " ".join(args.what)
