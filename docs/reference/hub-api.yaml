@@ -568,7 +568,11 @@ components:
     List:
       type: object
       required: [styles, page, more]
-      properties: {styles: {type: array, items: {$ref: "#/components/schemas/Card"}}, page: {type: integer}, more: {type: boolean}}
+      properties:
+        styles: {type: array, description: "Each style once", items: {$ref: "#/components/schemas/Card"}}
+        featured: {type: array, maxItems: 8, description: "Styles the people who run the hub picked for everybody, on the first page without a filter. A client shows them apart. Absent or empty: none are picked", items: {$ref: "#/components/schemas/Card"}}
+        page: {type: integer}
+        more: {type: boolean}
     Version:
       type: object
       required: [version, release, extends, parent, changes, changed_settings, file, lock, file_sha256, values_sha256, published_at]

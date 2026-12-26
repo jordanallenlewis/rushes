@@ -87,12 +87,12 @@ def test_look_get_update_remove(api, fake_hub):
     assert d["versions"][0]["version"] == 1 and d["ratings"][0]["handle"] == "sam" and d["yours"] == []
     plan = _post(api, f"{ONE}/get", {"name": "mine"})
     assert plan["done"] is False and plan["changes"] and plan["question"] and not hub_styles.mine()
-    assert _post(api, f"{ONE}/get", {"name": "mine", "yes": True})["done"] and _get(api, ONE)["yours"] == ["mine"]
+    assert _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})["done"] and _get(api, ONE)["yours"] == ["mine"]
     fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
     assert _get(api, "/api/hub/updates")["profiles"][0]["newest"] == 2
     assert _post(api, "/api/profiles/mine/update")["to"] == 2 and hub_styles.mine() == {"mine": f"{REF}@1"}
-    assert _post(api, "/api/profiles/mine/update", {"yes": True})["done"] and hub_styles.mine() == {"mine": f"{REF}@2"}
-    assert _post(api, f"{ONE}/fork", {"name": "own", "yes": True})["done"]
+    assert _post(api, "/api/profiles/mine/update", {"yes": True, "seen": 2})["done"] and hub_styles.mine() == {"mine": f"{REF}@2"}
+    assert _post(api, f"{ONE}/fork", {"name": "own", "seen": 2, "yes": True})["done"]
     assert _post(api, "/api/profiles/mine/remove", {"yes": True})["done"] and not hub_styles.mine()
     _post(api, "/api/profiles/talking-head/remove", {"yes": True}, 400)
 
@@ -156,8 +156,32 @@ ACCOUNT = [
     ("POST", "/api/hub/comments/c1/remove"),
     ("POST", f"{ONE}/report"),
     ("POST", f"{ONE}/withdraw"),
+    ("POST", f"{ONE}/describe"),
+    ("GET", "/api/hub/saved"),
+    ("POST", "/api/hub/saved"),
     ("POST", "/api/profiles/mine/publish"),
 ]
+# what another device may do as well: look around, try and get styles, on this computer
+FOR_ALL = [
+    ("GET", "/api/hub"),
+    ("GET", "/api/hub/styles"),
+    ("GET", ONE),
+    ("GET", f"{ONE}/poster.jpg"),
+    ("GET", f"{ONE}/clip.mp4"),
+    ("GET", f"{ONE}/comments"),
+    ("GET", "/api/hub/people/example"),
+    ("GET", "/api/hub/updates"),
+    ("GET", "/api/hub/looks/c1"),
+    ("GET", "/api/hub/looks/c1/video.mp4"),
+    ("POST", "/api/hub/looks/c1/stop"),
+    *(("POST", f"{ONE}/{x}") for x in ("compare", "get", "fork", "try", "look")),
+    *(("POST", f"/api/profiles/mine/{x}") for x in ("update", "back", "remove")),
+]
+
+
+def test_every_route_is_for_this_computer_only_or_for_all():
+    """A new route has to be put into one of the two lists, and the test below asks each one of the first."""
+    assert sorted({*ACCOUNT, *FOR_ALL}) == sorted(_hub_routes()) and len(ACCOUNT) + len(FOR_ALL) == len(_hub_routes())
 
 
 def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
@@ -481,11 +505,11 @@ def test_compare_with_a_profile_of_yours(api, fake_hub):
 
 
 def test_back_after_an_update_keeps_your_own_changes(api, fake_hub):
-    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})
     assert _get(api, "/api/hub")["back"] == {}
     _post(api, "/api/profiles/mine/back", {}, 400)
     fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
-    _post(api, "/api/profiles/mine/update", {"yes": True})
+    _post(api, "/api/profiles/mine/update", {"yes": True, "seen": 2})
     f = user_profiles_dir() / "mine.toml"
     f.write_text(f.read_text() + "\n[captions]\nsize = 0.07\n")
     assert _get(api, "/api/hub")["back"] == {"mine": 1}
@@ -498,10 +522,10 @@ def test_back_after_an_update_keeps_your_own_changes(api, fake_hub):
 
 def test_no_way_back_to_a_blocked_version(api, fake_hub):
     sha = fake_hub.add(f"{REF}@1")
-    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})
     fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
     fake_hub.blocked[sha] = "harmful"
-    _post(api, "/api/profiles/mine/update", {"yes": True})
+    _post(api, "/api/profiles/mine/update", {"yes": True, "seen": 2})
     assert _get(api, "/api/hub")["back"] == {}
     _post(api, "/api/profiles/mine/back", {}, 400)
 
@@ -557,7 +581,7 @@ def test_try_starts_a_draft_with_the_style(fake_hub, tmp_path, monkeypatch):
         runs, "start", lambda take, prof, out, argv, events: seen.append((take, prof, out, argv, events)) or View()
     )
     api = make_client(root, runs=runs)
-    d = _post(api, f"{ONE}/try", {"take": "take1"}, 202)
+    d = _post(api, f"{ONE}/try", {"take": "take1", "seen": 1}, 202)
     assert d["run_id"] == "r" and d["profile"] == "example--quick-cuts" and not list(user_profiles_dir().iterdir())
     take, prof, out, argv, events = seen[0]
     assert (
@@ -751,7 +775,7 @@ def test_opening_a_page_stores_and_starts_nothing(fake_hub, tmp_path, monkeypatc
     api = make_client(root, runs=runs)
     data = share.hub_file(f"hub:{REF}@1").parents[2]
     before = _files(root, user_profiles_dir(), data)
-    assert _get(api, ONE)["used"] == {"videos": 0, "tried": False}
+    assert _get(api, ONE)["used"] == {"videos": 0, "tried": False, "version": 0}
     d = _post(api, f"{ONE}/compare", {"with": "talking-head"})
     assert d["changes"] and {r["key"] for r in d["settings"]} >= {"cut.max_pause", "captions.size"}
     _get(api, f"{ONE}/comments"), _get(api, "/api/hub/saved"), _get(api, "/api/hub")
@@ -807,7 +831,7 @@ def test_how_often_somebody_used_a_style(fake_hub, tmp_path):
     (root / "two" / "_rushes" / "example--quick-cuts" / "out").mkdir(parents=True)
     api = make_client(root)
     assert _get(api, ONE)["used"]["videos"] == 1
-    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})
     assert _get(api, ONE)["used"]["videos"] == 2
 
 
@@ -868,5 +892,5 @@ def test_what_somebody_saved_and_used_is_for_their_own_computer(fake_hub, tmp_pa
     _post(own, "/api/hub/saved", {"style": REF, "saved": True})
     assert _get(other, "/api/hub/saved", 403)["code"] == "not_here"
     assert _post(other, "/api/hub/saved", {"style": REF, "saved": False}, 403)["code"] == "not_here"
-    assert _get(own, ONE)["used"]["videos"] == 1 and _get(other, ONE)["used"] == {"videos": 0, "tried": False}
+    assert _get(own, ONE)["used"]["videos"] == 1 and _get(other, ONE)["used"] == {"videos": 0, "tried": False, "version": 0}
     assert len(_get(own, "/api/hub/saved")["styles"]) == 1

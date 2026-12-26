@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import rushes
-from rushes import hub, hub_cli, hub_styles, settings
+from rushes import hub, hub_cli, hub_styles, settings, share
 from rushes.cli import call, main
 from rushes.contract import RushesError
 from rushes.profile_builder import user_profiles_dir
@@ -701,3 +701,78 @@ def test_the_note_of_a_report_holds_nothing_private(fake_hub):
         assert "the note" in e.value.message
     assert _sent(fake_hub) == []
     assert hub_styles.report("example/quick-cuts", "spam", "It copies mine")["done"]
+
+
+# ---- the address of a video holds nothing private
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com?mail=bob@example.com",
+        "https://example.com/?mail=bob@example.com",
+        "https://example.com/w?u=bob%40example.com",
+        "https://example.com/w?u=bob%2540example.com",  # packed twice
+        "https://example.com/w?u=%2562ob%252540example.com",
+        "https://example.com/w#bob@example.com",
+        "https://example.com/w?next=https://example.org/%3Fmail=bob@example.com",  # behind another address
+        "https://example.com/w?e=www.bob@example.com",
+        "https://example.com/mailto:bob@example.com",
+        "https://bob@example.com/w",
+        "https://@example.com/w",
+        "https://example.com/w?user=bob",
+        "https://example.com/w?a=1&Login=bob",
+        "https://example.com/w?access_token=abc123",
+        "https://example.com/w?key=ghp_" + "a" * 36,
+        "https://nas.local/x",
+        "https://NAS.Local/x",
+        "https://nas.lan/x",
+        "https://nas.home/x",
+        "https://nas.home.arpa/x",
+        "https://nas.internal/x",
+        "https://nas.localdomain/x",
+        "https://fritz.box/x",
+        "https://nas.fritz.box/x",
+        "https://nas.tail1a2b.ts.net/x",
+        "https://192.168.1.5.nip.io/x",
+        "https://192-168-1-5.example.com/x",
+        "https://example.com/w?u=https%3A%2F%2Fnas.local%2Fx",
+        "https://example.com/w?ip=192.168.1.5",
+        "https://example.com/w?ip=192%252e168.1.5",
+        "https://example.com/w?p=http://localhost/x",
+        "https://mias-pc.example.com/x",
+        "https://example.com/w/MIAS-PC/x",
+        "https://example.com/w?by=somebody_mias-pc",
+        "https://example.com/w?by=mias%252Dpc",
+    ],
+)
+def test_a_video_address_that_tells_something_private_is_refused(url, monkeypatch):
+    monkeypatch.setattr(share, "local_names", lambda: ("mias-pc",))
+    with pytest.raises(RushesError) as e:
+        hub_styles._my_video({"title": "One", "url": url})
+    assert "bob" not in e.value.message and "nas" not in e.value.message and "mias" not in e.value.message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.example.com/watch?v=dQw4w9WgXcQ&t=120s&list=PL0123_-x",
+        "https://example.com/@some-channel/video/7301234567890123456",
+        "https://video.example.org/watch/five-tools",
+        "https://player.example.org/video/76979871?h=8272103f6e#t=30",
+        "https://example.org/homes/films/my%20week",
+        "https://example.org/w/%E2%98%95-caf%C3%A9",
+        "https://homes.example/local/lan",
+        "https://xn--bcher-kva.example/x",
+    ],
+)
+def test_the_plain_address_of_a_video_page_goes_through(url, monkeypatch):
+    monkeypatch.setattr(share, "local_names", lambda: ("mias-pc",))
+    assert hub_styles._my_video({"title": "One", "url": url}) == {"title": "One", "url": url}
+
+
+def test_a_link_into_a_home_network_is_shown_to_nobody(fake_hub):
+    """Opening it would ask a machine in the visitor's own home."""
+    urls = [
+        f"https://{h}/x"
+        for h in ("nas.local", "router.lan", "fritz.box", "a.home.arpa", "192-168-1-1.example.org", "video.example.org")
+    ]
+    assert [v["site"] for v in hub._videos([{"title": "", "url": u} for u in urls])] == ["video.example.org"]

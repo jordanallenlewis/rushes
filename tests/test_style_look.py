@@ -116,7 +116,7 @@ def test_a_look_leaves_the_project_as_it_is(fake_hub, tmp_path, cache):
     _edited(_project(root))
     api = make_client(root)
     before = _all(root)
-    look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    look = _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     assert look["state"] == "running" and look["take"] == "holiday" and look["style"] == f"{REF}@1"
     d = _until(api, look["id"], "done", "failed")
     assert d["state"] == "done", d
@@ -129,7 +129,7 @@ def test_a_look_leaves_the_project_as_it_is(fake_hub, tmp_path, cache):
     words = json.loads(next(cache.rglob("transcript.json")).read_text())["words"]
     assert words and max(w["t1"] for w in words) <= looks.SECONDS
     assert _all(root) == before
-    assert _get(api, ONE)["used"] == {"videos": 1, "tried": True} and hub_kept.tried(REF) == 1
+    assert _get(api, ONE)["used"] == {"videos": 1, "tried": True, "version": 1} and hub_kept.tried(REF) == 1
     assert {m for m, *_ in fake_hub.asked} == {"GET"}
     _post(api, f"/api/hub/looks/{look['id']}/stop")
     assert _gone(cache) and _get(api, f"/api/hub/looks/{look['id']}", 404)["code"] == "no_look"
@@ -145,7 +145,7 @@ def test_a_look_is_made_in_the_cache_folder_and_nowhere_else(fake_hub, tmp_path,
     monkeypatch.setattr(looks.Runs, "start", lambda _self, *a: seen.append(a) or looks.Run("r", *a[:4]))
     api = make_client(root)
     before = _all(root)
-    _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     end = time.monotonic() + 20
     while not seen and time.monotonic() < end:
         time.sleep(0.02)
@@ -161,11 +161,11 @@ def test_one_look_at_a_time_and_in_no_list(fake_hub, tmp_path, cache):
     root = tmp_path / "root"
     _project(root), _project(root, "second")
     api = make_client(root, runs=_slow_runs(root, tmp_path))
-    one = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    one = _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     first = _ran(cache)
     assert _get(api, "/api/runs") == [] and _get(api, "/api/hub")["look"]["id"] == one["id"]
     assert [w["kind"] for w in _get(api, "/api/going")["work"]] == ["edit"]  # an update of the app waits for it
-    two = _post(api, f"{ONE}/look", {"take": "second"}, 202)
+    two = _post(api, f"{ONE}/look", {"take": "second", "seen": 1}, 202)
     second = _ran(cache, tuple(first))
     assert _get(api, f"/api/hub/looks/{one['id']}", 404)["code"] == "no_look"
     assert _get(api, f"/api/hub/looks/{two['id']}")["state"] == "running"
@@ -193,11 +193,11 @@ def test_the_next_style_of_the_same_project_copies_nothing_again(fake_hub, tmp_p
     root = tmp_path / "root"
     _project(root)
     api = make_client(root, runs=_slow_runs(root, tmp_path))
-    _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     _ran(cache)
     copy = next(cache.glob("*/take/take.mp4"))
     made = copy.stat().st_mtime_ns
-    look = _post(api, "/api/hub/styles/example/other/look", {"take": "holiday"}, 202)
+    look = _post(api, "/api/hub/styles/example/other/look", {"take": "holiday", "seen": 1}, 202)
     end = time.monotonic() + 20
     while time.monotonic() < end and not list(cache.glob("*/take/_rushes/example--other")):
         time.sleep(0.02)
@@ -214,7 +214,7 @@ def test_a_stopped_look_leaves_nothing(fake_hub, tmp_path, cache, wait):
     _project(root)
     runs = _slow_runs(root, tmp_path)
     api = make_client(root, runs=runs)
-    look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    look = _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     time.sleep(wait)
     assert _post(api, f"/api/hub/looks/{look['id']}/stop")["state"] == "stopped"
     assert _gone(cache) and _get(api, "/api/hub")["look"] is None
@@ -227,9 +227,9 @@ def test_stopped_and_tried_again_at_once(fake_hub, tmp_path, cache):
     _project(root)
     api = make_client(root, runs=_slow_runs(root, tmp_path))
     for _ in range(4):
-        look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+        look = _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
         _post(api, f"/api/hub/looks/{look['id']}/stop")
-    look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    look = _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     _ran(cache)
     time.sleep(0.5)
     assert _get(api, f"/api/hub/looks/{look['id']}")["state"] == "running" and list(cache.glob("*/take/take.mp4"))
@@ -330,7 +330,7 @@ def test_a_project_that_cannot_be_read_says_so(fake_hub, tmp_path, cache):
     (root / "broken" / "take.mp4").write_bytes(b"\0" * 99)
     api = make_client(root)
     for take in ("empty", "broken"):
-        look = _post(api, f"{ONE}/look", {"take": take}, 202)
+        look = _post(api, f"{ONE}/look", {"take": take, "seen": 1}, 202)
         d = _until(api, look["id"], "failed", seconds=20)
         assert d["error"]["message"] and tmp_path.name not in json.dumps(d), d
     _post(api, f"{ONE}/look", {"take": "../root"}, 404)
@@ -456,8 +456,22 @@ def test_the_length_is_the_recordings_not_the_cameras(fake_hub, tmp_path, cache,
         atomic_ffmpeg(d / name, "-f", "lavfi", "-i", f"testsrc2=s=64x64:r=10:d={s}", "-c:v", "libx264", "-preset", "ultrafast")
     monkeypatch.setattr(looks, "_recordings", lambda *_a: [(d / "screen.mp4", 30.0), (d / "cam.mp4", 30.0)])
     api = make_client(root, runs=_slow_runs(root, tmp_path))
-    look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    look = _post(api, f"{ONE}/look", {"take": "holiday", "seen": 1}, 202)
     _ran(cache)
     assert _get(api, f"/api/hub/looks/{look['id']}")["seconds"] == pytest.approx(6, abs=0.3)
     _post(api, f"/api/hub/looks/{look['id']}/stop")
     assert _gone(cache)
+
+
+def test_subtitles_that_begin_with_a_brace_stay_subtitles(tmp_path):
+    """A place on the picture ({\\an8}) in front of the first words, as many programs write it."""
+    from rushes.stages.transcribe import read_sidecar
+
+    take, dst = tmp_path / "take", tmp_path / "dst"
+    take.mkdir(), dst.mkdir()
+    text = "{\\an8}\n1\n00:00:01,000 --> 00:00:04,000\n{\\an8}Hello there\n\n2\n00:00:06,000 --> 00:00:08,000\nfriends\n"
+    (take / "transcript.srt").write_text(text)
+    looks._words(take, dst)
+    assert [p.name for p in dst.iterdir()] == ["transcript.srt"]
+    whole = [w for w in read_sidecar(take / "transcript.srt") if w["t1"] <= looks.SECONDS]
+    assert read_sidecar(dst / "transcript.srt") == whole != []

@@ -11,10 +11,13 @@ nothing until a profile names it.
   win over the style. The style itself stays as its author made it (``rushes.share``).
 - **Update** changes the number in that line, after showing what is different. Never by itself.
 - **Fork** copies every value into a profile of yours that no longer follows anyone.
+- **What was shown** is what is taken: ``newest(ref, seen)`` refuses with ``changed`` when another version is there since.
 - **Publish** sends what ``rushes profile export`` would write. ``seen`` is the hash of exactly what the person was shown:
   if anything of it changed since, nothing is sent.
 
 Invariants:
+- A version that moved since it was shown is not taken: nothing is done. Test: tests/test_hub_shown.py::test_a_version_that_moved_is_not_taken
+- The settings shown are the difference the installed style really makes. Test: tests/test_hub_shown.py::test_the_settings_shown_are_the_ones_really_installed
 - A file is written only from a style that is in the signed list, is not blocked and passes every rule here. Test: tests/test_hub_styles.py::test_only_the_listed_file_is_installed
 - An update keeps the person's own changes, and the old file is in its history. Test: tests/test_hub_styles.py::test_an_update_keeps_your_own_changes
 - Nothing is published without the hash of what was shown, nor by an agent session. Test: tests/test_hub_account.py::test_publishing_needs_what_was_shown
@@ -87,7 +90,7 @@ def _origin(ref: str) -> tuple[str, str]:
         d = json.loads(read_text_shared(_receipt(ref), encoding="utf-8"))
         if isinstance(d["hub"], str) and isinstance(d["file_sha256"], str):
             return d["hub"], d["file_sha256"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
     try:
         return "", share.hub_file(P.HUB + ref).with_suffix(".sha256").read_text(encoding="utf-8").strip()
@@ -115,11 +118,24 @@ def blocked(ref: str, why: str) -> HubError:
     )  # fmt: skip
 
 
-def _newest(ref: str) -> int:
-    """The newest version the hub offers. A style that is gone because it was blocked is said to be blocked."""
+def newest(ref: str, seen: int | None = None) -> int:
+    """The newest version the hub offers. A style that is gone because it was blocked is said to be blocked.
+
+    ``seen``: the version a person was shown. It is the answer, or ``changed`` when the hub offers another one now. While the
+    hub cannot be asked it stays the answer: whoever takes it gets that version or none, never an older one from the copy."""
     try:
-        return hub.style(ref)["version"]
+        d = hub.style(ref)
+        if seen is None or (d["copy_of"] is None and d["version"] == seen):
+            return d["version"]
+        if d["copy_of"] is None:
+            raise HubError(
+                "changed", f"{ref} has version {d['version']} now, not {seen}: nothing was done", "look at it again", "usage",
+                latest=d["version"],
+            )  # fmt: skip
+        return seen
     except HubError as e:
+        if seen is not None and e.code in hub.DOWN:
+            return seen
         if e.code != "not_found":
             raise
         try:
@@ -136,7 +152,7 @@ def _wanted(text: str) -> tuple[str, list[str], hub.Index | None]:
     """The version ``text`` names, once the signed list allows it: its full name, what to say about it, and the list to
     take it from. No list: the one on this computer is the one to use."""
     ref, version = split(text)
-    full = f"{ref}@{_newest(ref) if version is None else version}"
+    full = f"{ref}@{newest(ref) if version is None else version}"
     there = share.hub_file(P.HUB + full).is_file()
     try:
         listed = hub.index()
@@ -220,23 +236,32 @@ def say(v: Any) -> str:
     return '""' if v == "" else share.clean(str(v))[:80]
 
 
-def in_words(shared: share.Shared) -> list[dict[str, Any]]:
-    """What the style sets differently from the built-in profile it builds on, in words."""
+NAMES = ("description", "brand")  # of a profile, not what it does
+
+
+def as_installed(shared: share.Shared, lock: share.Lock) -> P.Profile:
+    """The style as this computer would run it: what its file and its lock say together, read by the program that loads
+    every profile. Nothing is written."""
+    return share.load_text(shared.installed(lock))
+
+
+def in_words(shared: share.Shared, lock: share.Lock) -> list[dict[str, Any]]:
+    """All that the style does differently from the built-in profile it builds on, in words: also what only its lock says,
+    and the checks that follow from it. A setting without a word of its own goes by its name."""
     from .style_notes import about, label  # noqa: PLC0415
 
-    base = str(shared.values["extends"]).removeprefix("builtin:")
-    usual = share._builtin_flat(P.BUILTIN, base)  # noqa: SLF001
+    usual = P.load(str(shared.values["extends"]))
     return [
-        {"key": k, "label": label(k), "about": about(k), "value": v, "usual": usual.get(k)}
-        for k, v in sorted(shared.values.items())
-        if k not in ("extends", "description") and v != usual.get(k)
+        {"key": k, "label": label(k), "about": about(k), "value": b, "usual": a if k in usual.values else None}
+        for k, a, b in P.diff(usual, as_installed(shared, lock))
+        if k not in NAMES
     ]
 
 
 def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
     """What a person should know before they use a style, as data and as lines."""
     ref, _, version = here.name.rpartition("@")
-    table, rows = here.shared.share, in_words(here.shared)
+    table, rows = here.shared.share, in_words(here.shared, here.lock)
     check = share.check_lock(share.load_text(here.shared.installed()), here.lock)
     author = ref.partition("/")[0]
     text = hub.words(here.shared.values.get("description"), share.MAX_DESCRIPTION)
@@ -282,17 +307,22 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
 
 def compare(text: str, profile: str, paths: list[str] | None = None) -> dict[str, Any]:
     """What the style does differently from a profile of this computer: only settings a style can carry, in words. And
-    ``settings``, all it sets differently from the built-in one it builds on. Nothing is written here."""
+    ``settings``, all it does differently from the built-in one it builds on, ``facts``, the settings of a card as they
+    really are, and ``gone``, what this Rushes no longer has. Nothing is written here."""
     from .style_notes import about, label  # noqa: PLC0415
 
     old = P.load(profile, paths)
     here = peek(text)
     data, _ = _facts(here)
-    new = share.load_text(here.shared.installed(here.lock))
-    rows = [(k, a, b) for k, a, b in P.diff(old, new) if k in here.lock.shared]
+    new = as_installed(here.shared, here.lock)
+    can = {k for k, classes in share._flat_rules().items() if "shared" in classes} - {*NAMES, "extends"}  # noqa: SLF001
+    can |= {c.check for c in share.COUPLED}  # they follow from the style's own settings
+    rows = [(k, a, b) for k, a, b in P.diff(old, new) if k in can]
     keep = ("style", "version", "works_best_with", "not_carried", "gone", "notes")
     return {k: data[k] for k in keep} | {
         "settings": data["changes"],
+        "facts": hub._facts(new.values),  # noqa: SLF001
+        "drawn": hub._facts(new.values, hub.DRAWN),  # noqa: SLF001
         "with": profile,
         "changes": [{"key": k, "label": label(k), "about": about(k), "from": a, "to": b} for k, a, b in rows],
     }
@@ -407,35 +437,36 @@ def fork(text: str, name: str) -> Plan:
     )
 
 
-def update(name: str) -> Plan | dict[str, Any]:
-    """The newest version for a profile of yours, or ``{"current": True}`` when there is none newer."""
+def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
+    """The newest version for a profile of yours, or ``{"current": True}`` when there is none newer. ``seen``: the version
+    whose changes the person was shown: that one, or nothing."""
     from .style_notes import label  # noqa: PLC0415
 
     hub.person_only("update a style")
     f, old = _my_file(name)
     ref, _, had = old.rpartition("@")
     try:
-        newest = hub.style(ref)["version"]
+        to = hub.style(ref)["version"] if seen is None else newest(ref, seen)
     except HubError as e:
-        if e.code != "not_found":
+        if e.code != "not_found" or seen is not None:
             raise
-        newest = 0
+        to = 0
     old_list = hub.refresh()
     why = _why_blocked(old)
     base = {"profile": name, "style": ref, "from": int(had), "blocked": why}
-    if newest <= int(had):
-        note = "it is no longer on the hub; yours keeps working" if newest == 0 else "you have the newest version"
+    if to <= int(had):
+        note = "it is no longer on the hub; yours keeps working" if to == 0 else "you have the newest version"
         if why is not None:
             note = f"version {had} was blocked by the people who run the hub: {why}. Yours keeps working until you remove it"
         return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": old_list}
-    here = bring(f"{ref}@{newest}")
+    here = bring(f"{ref}@{to}")
     data, _ = _facts(here)
     own = _own_settings(f)
     rows = P.diff(P.load(P.HUB + old, validate_it=False), P.load(P.HUB + here.name))
     rows = [(k, a, b) for k, a, b in rows if k not in ("description", "brand")]
     wins = [k for k, _a, _b in rows if k in own]
     lines = [
-        f"{name}: {ref} version {had} -> {newest}" + (f" (the version you have was blocked: {why})" if why is not None else ""),
+        f"{name}: {ref} version {had} -> {to}" + (f" (the version you have was blocked: {why})" if why is not None else ""),
         *([f"  {data['description']}"] if data["description"] else []),
         f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
         *(f"  {label(k)}: {say(a)} -> {say(b)}" + (f"  (yours stays: {say(own[k])})" if k in own else "") for k, a, b in rows),
@@ -445,7 +476,7 @@ def update(name: str) -> Plan | dict[str, Any]:
     return Plan(
         base
         | {
-            "to": newest,
+            "to": to,
             "current": False,
             "changes": [
                 {"key": k, "label": label(k), "from": a, "to": b, "yours": own.get(k), "yours_wins": k in own} for k, a, b in rows
@@ -457,7 +488,7 @@ def update(name: str) -> Plan | dict[str, Any]:
             "done": False,
         },
         lines,
-        f"update {name} to version {newest}?",
+        f"update {name} to version {to}?",
         lambda: _repoint(f, old, here.name),
     )
 
@@ -677,7 +708,7 @@ def publish(
         "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
         "changed_settings": diff,
         "description": hub.words(new.get("description"), share.MAX_DESCRIPTION),
-        "settings": in_words(made.shared),
+        "settings": in_words(made.shared, lock),
         "seen": seen,
         "done": False,
     }
@@ -801,7 +832,7 @@ def describe(text: str, good_for: str | None = None, not_for: str | None = None,
     if videos is not None:
         if not (hub.takes()["videos"] or hub.takes(again=True)["videos"]):
             raise RushesError("usage", "this hub keeps no links to videos", fix="leave them out")
-        body["videos"] = [_my_video(x) for x in videos]
+        body["videos"] = hub._once((_my_video(x) for x in videos), "url")  # noqa: SLF001
         if len(videos) > hub.VIDEOS:
             raise RushesError("usage", f"there can be {hub.VIDEOS} videos at most", fix="choose the best ones")
     if not body:
@@ -815,10 +846,17 @@ def _my_video(v: Any) -> dict[str, str]:
     url = str(v.get("url", "")).strip() if isinstance(v, dict) else ""
     if not hub._videos([{"title": "", "url": url}]):  # noqa: SLF001
         raise RushesError("usage", "that is not the public address of a video", fix="it starts with https:// and has no spaces")
-    bad = share.text_problem(url.partition("://")[2].partition("/")[2].replace("/", " "), share.local_names())
-    if bad and bad[0] in ("secret", "email", "name"):
+    if bad := share.address_problem(url, share.local_names()):
         raise RushesError("usage", f"the address {bad[1]}", fix="copy the plain address of the video's page")
     return {"title": _my_words("the title of a video", str(v.get("title", "")), 100), "url": url}
+
+
+def used_version(ref: str) -> int:
+    """The newest version of a style that this person has among their profiles or tried here, 0 for none: what a rating of
+    theirs is about."""
+    from . import hub_kept  # noqa: PLC0415
+
+    return max([hub_kept.tried(ref), *(int(v.rpartition("@")[2]) for v in mine().values() if v.rpartition("@")[0] == ref)])
 
 
 def rate(*a: Any, **kw: Any) -> dict:
@@ -850,8 +888,7 @@ def rating(
     if used_for and not (hub.takes()["rating_kind"] or hub.takes(again=True)["rating_kind"]):
         raise RushesError("usage", "this hub does not keep what kind of video a style was used for", fix="leave it out")
     if version is None:
-        used = [int(v.rpartition("@")[2]) for v in mine().values() if v.rpartition("@")[0] == ref]
-        version = max(used) if used else hub.style(ref)["version"]
+        version = used_version(ref) or hub.style(ref)["version"]
     body = {
         "stars": stars,
         "version": version,

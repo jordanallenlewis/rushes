@@ -65,9 +65,9 @@ def _write(what: str, ref: str, row: dict[str, Any] | None) -> None:
 
 
 def saved() -> list[dict[str, Any]]:
-    """The cards, the last one saved first. Cleaned again, since anybody can write a file."""
-    rows = _part(_read(), "saved").values()
-    return [c for v in reversed(list(rows)) if (c := hub.kept_card(v.get("card")))]
+    """The cards, the last one saved first. Cleaned again, since anybody can write a file: a card stands under its name."""
+    rows = _part(_read(), "saved").items()
+    return [c for ref, v in reversed(list(rows)) if (c := hub.kept_card(v.get("card"))) and c["id"] == ref]
 
 
 def save(card: dict[str, Any]) -> None:
