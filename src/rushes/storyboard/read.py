@@ -36,7 +36,9 @@ from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
+    Unreadable,
     audio_streams,
+    check_whole,
     format_duration,
     fps_of,
     fps_rational,
@@ -127,6 +129,7 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
         if (old := _load(own / "file.json")) is not None:
             return {**old, "name": path.name, "path": str(path), "dir": str(own)}
         pr = probe(path)
+        check_whole(path, pr)
         vs = video_stream(pr)
         if path.suffix.lower() in STILL_EXT:
             if vs is None:
@@ -148,9 +151,9 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
                 row["hdr"] = vs.get("color_transfer") in ("smpte2084", "arib-std-b67")
         return _store(own / "file.json", row)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, RushesError) as e:
-        why = "it is empty" if path.is_file() and not path.stat().st_size else "it is damaged or not a media file"
+        why = e.message if isinstance(e, Unreadable) else f"{path.name} does not open: it is damaged or not a media file"
         log(f"storyboard: {path.name} does not open ({type(e).__name__}); the other files go on")
-        return {**row, "kind": "unreadable", "problem": f"{path.name} does not open: {why}. It is left out."}
+        return {**row, "kind": "unreadable", "problem": f"{why}. It is left out."}
 
 
 # ------------------------------------------------------------------------------------------------------------- sound

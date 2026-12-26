@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from numbers import Real
 from pathlib import Path
@@ -33,6 +34,8 @@ from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
     audio_streams,
+    check_moves,
+    check_whole,
     detect_vfr,
     edit_fps,
     format_duration,
@@ -671,6 +674,16 @@ def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
     return spans
 
 
+def _check_files(files: list[Path]) -> None:
+    """Every file the edit is made of has a name that can be used, opens, and is there to its end."""
+    for f in files:
+        if bad_name := name_error(f):
+            raise bad_name
+    with ThreadPoolExecutor(4) as pool:
+        for _ in pool.map(lambda f: check_whole(f, probe(f)), files):
+            pass
+
+
 def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[str, Path | None]]:
     """``(main, cam, brolls)`` of the take's media ``files``: the main rush, the camera rush (or None) and the B-roll
     inserts' files. Raises ``StageFailed`` when the take has no usable main rush. The render size (``rushes.canvas``)
@@ -759,6 +772,10 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
         with TemporaryFile() as told:
             try:
                 run([*cmd, dst], stderr=told)
+            except subprocess.CalledProcessError as e:
+                told.seek(0)
+                e.stderr = told.read()
+                raise
             finally:
                 told.seek(0)
                 said = told.read().decode("utf-8", "replace").strip()
@@ -922,7 +939,10 @@ def silence_bursts(wav: Path, again: Callable[[float, float], Iterable[np.ndarra
         return len(got) >= min(round(PROBE_S * rate), total - at) // 2 and not _bursts(got, 0, len(got), 1)
 
     try:
-        x = np.memmap(raw, np.float32, "w+", shape=(total,))
+        with open(raw, "wb") as f:  # really written: a full disk is an error here, and would kill the program in a mapping
+            for a in range(0, 4 * total, 4 << 20):
+                f.write(bytes(min(4 << 20, 4 * total - a)))
+        x = np.memmap(raw, np.float32, "r+", shape=(total,))
         with sf.SoundFile(wav) as f:
             at = 0
             for block in f.blocks(blocksize=1 << 20, dtype="float32"):
@@ -991,9 +1011,9 @@ def ingest(ctx: Ctx) -> None:
     main, cam, brolls = choose_rushes(ctx, files)
     inserts = {f for f in brolls.values() if f is not None}
     clips = clip_files(ctx, [f for f in files if f.suffix.lower() in VIDEO_EXT and f not in inserts])
-    for f in dict.fromkeys([main, cam, *inserts, *clips]):
-        if f is not None and (bad_name := name_error(f)):
-            raise bad_name
+    aud_pat = ctx.p("ingest.audio")
+    ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
+    _check_files([f for f in dict.fromkeys([main, cam, ext_audio, *sorted(inserts), *clips]) if f is not None])
     spans: list[dict] = []
     if clips and (ctx.p("ingest.cam") or ctx.p("ingest.audio")):
         raise StageFailed(
@@ -1004,14 +1024,13 @@ def ingest(ctx: Ctx) -> None:
         )
     if len(clips) > 1:
         main, spans = join_clips(ctx, clips)
-    aud_pat = ctx.p("ingest.audio")
-    ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
-    if ext_audio is not None and (bad_name := name_error(ext_audio)):
-        raise bad_name
     pr = probe(main)
     vs = video_stream(pr)
     if vs is None:
         raise StageFailed(f"{main.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
+    for f in (main, cam):
+        if f is not None:
+            check_moves(f, probe(f))
     aud = audio_streams(pr)
     info = {
         "main": str(main),

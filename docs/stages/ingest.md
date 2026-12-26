@@ -68,6 +68,10 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 ## Inputs and outputs
 
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
+- Every file of the edit must open and be there to its end. One that is empty, damaged or no recording, or whose last
+  pictures and sound come more than a second before the length it gives itself (a copy that stopped), stops the run with
+  its name, and so does a picture shorter than half a second. A recorder's own file that was never finished gives no
+  length: what is there is used.
 - `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
 - A recording with fewer than 14.5 pictures a second is edited at the first whole multiple of its rate that reaches 24, so
   each of its pictures is shown several frames long (`fps` in `work/ingest.json`, with a warning). Not when `render.fps`

@@ -515,7 +515,12 @@ def _proxy(
         tried.append(dec)
         return out
     assert failure is not None
-    raise failure
+    raise StageFailed(
+        f"the picture of {rush.name} cannot be read to its end ({failure.message})",
+        kind="bad_input",
+        fix="copy the file again from the camera, the card or the computer it came from, then run again",
+        detail="Check that the main recording plays and shows a picture.",
+    ) from failure
 
 
 class _Progress:

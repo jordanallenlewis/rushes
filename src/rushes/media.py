@@ -6,13 +6,14 @@ import functools
 import json
 import math
 import re
+import subprocess
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .contract import RushesError
+from .contract import RushesError, readable_name
 from .util import out, stderr_of
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mts", ".mxf"}
@@ -25,8 +26,94 @@ AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus"}
 MEDIA_INPUT = ("-format_whitelist", "mov,matroska,avi,mpegts,mxf,mpeg,dv,asf,flv,wav,flac,mp3,aac,ogg")
 
 
+class Unreadable(RushesError, ValueError):
+    """A file that is no recording, or no longer a whole one. A ``ValueError`` too: whoever looks through many files goes
+    on with the next one."""
+
+
+def _unreadable(p: str | Path) -> Unreadable:
+    """What a person is told of a file ffprobe cannot open."""
+    path, name = Path(p), readable_name(Path(p).name)
+    fix = "copy the file again from the camera, the card or the computer it came from, then run again"
+    try:
+        empty = path.stat().st_size == 0
+        with open(path, "rb"):
+            pass
+    except FileNotFoundError:
+        why, fix = f"{name} is not there any more", "put it back, then run again"
+    except OSError as e:
+        why, fix = f"{name} cannot be read ({e.strerror})", "check the disk and the permissions of the file, then run again"
+    else:
+        if "_rushes" in path.parts:  # one of our own files, left behind by a run that was stopped or a full disk
+            fix = "run again with --force"
+        if empty:
+            why = f"{name} is empty"
+        else:
+            why = f"{name} cannot be opened: it is damaged, cut off or not a recording"
+    return Unreadable("bad_input", why, file=str(p), fix=fix)
+
+
 def probe(p: str | Path, *options: str) -> dict:
-    return json.loads(out(["ffprobe", "-v", "error", *options, "-show_streams", "-show_format", "-of", "json", p]))
+    """What ffprobe says of a file; `Unreadable` when it is damaged, empty or no recording at all."""
+    try:
+        pr = json.loads(out(["ffprobe", "-v", "error", *options, "-show_streams", "-show_format", "-of", "json", p]))
+    except subprocess.CalledProcessError as e:
+        raise _unreadable(p) from e
+    except ValueError as e:
+        raise _unreadable(p) from e
+    if not pr.get("streams"):
+        raise _unreadable(p)
+    return pr
+
+
+CUT_OFF_S = 1.0  # less than this missing at the end is a container's rounding
+
+
+def _last_moment(p: str | Path, since: float | None = None) -> float | None:
+    """When the last picture or sound that is really in a file ends, on the file's clock; ``since``: look only from there
+    on, which is quick where the file has an index."""
+    part = ["-read_intervals", f"{since:.3f}%"] if since is not None else []
+    show = ["-show_entries", "packet=codec_type,pts_time,dts_time,duration_time", "-of", "compact=p=0"]
+    last = None
+    with subprocess.Popen(
+        ["ffprobe", "-v", "error", *part, *show, str(p)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+    ) as proc:  # fmt: skip
+        for line in proc.stdout or ():
+            k = dict(x.split("=", 1) for x in line.strip().split("|") if "=" in x)
+            at, lasts = (k.get(x, "N/A") for x in ("pts_time", "duration_time"))
+            at = k.get("dts_time", "N/A") if at == "N/A" else at
+            if k.get("codec_type") in ("video", "audio") and at != "N/A":
+                last = max(last or 0.0, float(at) + (0.0 if lasts == "N/A" else float(lasts)))
+    return last
+
+
+def check_whole(p: str | Path, pr: dict) -> None:
+    """`Unreadable` when the end of a file is missing. A copy that stopped keeps the length of the whole recording in its
+    first bytes, and every step would wait for pictures that are not there. Reads the last second; all of the file only
+    when that does not find an end."""
+    streams = [s for s in (video_stream(pr), *audio_streams(pr)) if s]
+    known = [float(s["duration"]) + float(s.get("start_time") or 0.0) for s in streams if s.get("duration") not in (None, "N/A")]
+    zero = float((pr.get("format") or {}).get("start_time") or 0.0)
+    try:  # a file that names only its own length counts it from its first moment, or from zero: the shorter reading
+        says = max(known) if known else float(pr["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        return  # a recorder that was switched off writes no length: what is there is all there is
+    if says - (zero if known else 0.0) < 2 * CUT_OFF_S:
+        return
+    end = _last_moment(p, max(zero, says - CUT_OFF_S))
+    if end is None or end < says - CUT_OFF_S:
+        end = _last_moment(p)
+    if end is not None and end >= says - CUT_OFF_S:
+        return
+    name, there = readable_name(Path(p).name), max(0.0, (end or zero) - zero)
+    raise Unreadable(
+        "bad_input",
+        f"{name} is cut off: only {there:.0f} of its {says - (zero if known else 0.0):.0f} s are there",
+        file=str(p),
+        fix="copy the file again from the camera, the card or the computer it came from, then run again; if there is no whole "
+        "copy, save what is there as a new file: ffmpeg -i old.mp4 -c copy new.mp4",
+    )
 
 
 def probe_media(p: str | Path) -> dict:
@@ -71,6 +158,39 @@ def picture_end(pr: dict) -> float | None:
     return round(max(0.0, start) + dur, 6)
 
 
+LEAST_S = 0.5  # shorter than this nothing can be cut, and no loudness can be measured
+
+
+def picture_seconds(pr: dict) -> float:
+    """How long the picture of a file runs."""
+    vs = video_stream(pr) or {}
+    tagged = str((vs.get("tags") or {}).get("DURATION") or "").split(":")  # Matroska: when it ends
+    try:
+        if vs.get("duration") not in (None, "N/A"):
+            return float(vs["duration"])
+        if len(tagged) == 3:
+            return int(tagged[0]) * 3600 + int(tagged[1]) * 60 + float(tagged[2]) - float(vs.get("start_time") or 0.0)
+        return float(pr["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        return math.inf  # it does not say
+
+
+def check_moves(p: str | Path, pr: dict) -> None:
+    """A ``bad_input`` error when a file holds one picture, or so few that there is no video to edit."""
+    if (seconds := picture_seconds(pr)) >= LEAST_S:
+        return
+    n, name = count_frames(p), readable_name(Path(p).name)
+    raise RushesError(
+        "bad_input",
+        f"{name} holds only one picture, so there is no video to edit"
+        if n == 1
+        else f"{name} lasts only {seconds:.2f} s, which is too short to edit",
+        file=str(p),
+        fix="choose the recording itself; for a sound recording with one picture, first save it as a video that shows the "
+        "picture all the time",
+    )
+
+
 def audio_streams(pr: dict) -> list[dict]:
     return [s for s in pr["streams"] if s.get("codec_type") == "audio"]
 
@@ -113,8 +233,6 @@ def one_side(p: str | Path, track: int = 0) -> int | None:
 
 @functools.lru_cache(maxsize=256)
 def _one_side(p: str, track: int, _size: int, _mtime: int) -> int | None:
-    import subprocess  # noqa: PLC0415
-
     import numpy as np  # noqa: PLC0415
 
     look = ["ffprobe", "-v", "error", "-select_streams", f"a:{track}", "-show_entries", "stream=channels", "-of", "csv=p=0"]
