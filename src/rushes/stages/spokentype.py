@@ -37,6 +37,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image, ImageFilter
 
 from .. import overlays
 from ..artifacts import read_artifact, write_artifact
@@ -646,7 +647,7 @@ def not_in_the_dark(seen: np.ndarray, s: Shot, size: tuple[int, int]) -> np.ndar
         return seen
     w, h = size
     face = s.view.box(s.face)  # type: ignore[arg-type]
-    n, parts, size_of, _ = cv2.connectedComponentsWithStats((seen > 76).astype(np.uint8))
+    n, parts, size_of, _ = cv2.connectedComponentsWithStats((seen > 76).astype(np.uint8), connectivity=8)
     own = set(np.unique(parts[outline(face, w, h, False) > 0])) - {0}
     wide, high = size_of[:, cv2.CC_STAT_WIDTH], size_of[:, cv2.CC_STAT_HEIGHT]
     own |= {k for k in range(1, n) if high[k] < 1.2 * wide[k] or high[k] < face[3] * h}
@@ -702,7 +703,8 @@ def for_the_cutter(rgb: np.ndarray) -> np.ndarray:
     """A picture as the cutter sees people best: lifted when it is dark, small and smoothed so that snow, rain and grain are
     gone, and whole in a square, because the model squashes any other shape."""
     y, x, h, w = _inside_the_square((rgb.shape[1], rgb.shape[0]))
-    small = cv2.medianBlur(cv2.resize(lifted(rgb), (w, h), interpolation=cv2.INTER_AREA), 5)
+    small = cv2.resize(lifted(rgb), (w, h), interpolation=cv2.INTER_AREA)
+    small = np.asarray(Image.fromarray(small).filter(ImageFilter.MedianFilter(5)))
     out = np.full((LOOK_W, LOOK_W, 3), np.uint8(small.mean()), np.uint8)
     out[y : y + h, x : x + w] = small
     return out
