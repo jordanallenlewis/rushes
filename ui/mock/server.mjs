@@ -41,6 +41,8 @@ const SCHED = !argv.includes('--no-sched');
 // reviewed key (rushes.setkeys.SAFE_SET_KEYS; it comes with the v03-cam branch). `--cam-corner` acts as a serve that
 // has it, so the studio's corner pinning can be tested before it merges.
 CAPS.outputs = !NO_OUTPUTS;
+CAPS.shorts = !NO_OUTPUTS; // choose the Shorts by sentence (#1074); in memory only
+const HELD = { waits_for: 'signoff', group: 'look', message: 'the final render needs cut, look and package signed: look (not signed)', fix: 'sign off the look' };
 CAPS.cam_corner = argv.includes('--cam-corner');
 // `signoff: true` on run / rerun (hands-on) arrives with a newer serve (capabilities.signoff); off unless --signoff.
 // `--scenario failed|hold` replaces the end of each simulated run with a deterministic check failure or sign-off hold.
@@ -307,8 +309,8 @@ function startRun(take, profile, argvList, filter) {
       } else {
         evs = [...kept,
           { type: 'start', stage: 'render', layer: 'derived', index: Math.max(0, (evs[0]?.stages ?? []).indexOf('render')), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
-          { type: 'error', stage: 'render', kind: 'gate_failed', message: 'sign-off missing: look is not signed (the render is held until you sign off cut, look and package)', fix: 'sign off the look', t: base + .2 },
-          { type: 'run_end', stage: null, ok: false, failed: 'render', t: base + .3 },
+          { type: 'held', stage: 'render', ...HELD, secs: 0, t: base + .2 },
+          { type: 'run_end', stage: null, ok: false, failed: null, secs: 1, ...HELD, t: base + .3 },
         ];
       }
     }
@@ -1301,6 +1303,31 @@ function pastStep(take, b) {
 }
 route('GET', '/api/takes/{take}/edits', (req, res, { take }, url) => {
   if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take)));
+});
+// The Shorts a person chooses, by the rule of src/rushes/shorts_choice.py. Sentence 4 opens the video as well.
+const shortsOf = new Map();
+const SAID = ['Welcome to this short sample.', 'It shows how a take becomes a video.', 'First we cut the pauses.', 'Then the picture gets its look.', 'Here is the part that surprises people.', 'The captions follow the words as they are said.', 'And that is the whole idea.'];
+function shortsView(take) {
+  const chosen = shortsOf.get(take) ?? [];
+  let t = 0;
+  const sentences = [4, 0, 1, 2, 3, 4, 5, 6].map((id, i) => ({ id, t0: t, t1: (t += 4 + SAID[id].length / 12), text: SAID[id], opening: i === 0 }));
+  const rows = chosen.map((c) => {
+    if (c.to > 6 || c.from > 6) return { ...c, message: `There is no sentence ${Math.max(c.from, c.to)} in this recording.`, fix: 'choose again' };
+    const pairs = sentences.flatMap((a) => sentences.filter((b) => a.id === c.from && b.id === c.to && a.t0 <= b.t0 && (a.id !== b.id || a === b)).map((b) => [a, b]));
+    const [a, b] = pairs.sort((x, y) => x[1].t1 - x[0].t0 - (y[1].t1 - y[0].t0))[0];
+    return { ...c, t0: a.t0, t1: b.t1, dur: b.t1 - a.t0, text: sentences.filter((x) => x.t0 >= a.t0 && x.t1 <= b.t1).map((x) => x.text).join(' '), chosen: true };
+  });
+  return { sentences, chosen: rows, changed: !!chosen.length, off: false, written: true };
+}
+route('GET', '/api/takes/{take}/shorts', (req, res, { take }, url) => {
+  if (takeOk(res, take, prof(url))) send(res, 200, env('edits shorts', shortsView(take)));
+});
+route('POST', '/api/takes/{take}/shorts', async (req, res, { take }, url) => {
+  if (!takeOk(res, take, prof(url))) return;
+  const b = (await body(req)) ?? {};
+  if (!Array.isArray(b.shorts)) return fail(res, 400, 'edits shorts', 'usage', 'shorts is a list of passages', '"shorts": [{"from": 3, "to": 10}]');
+  shortsOf.set(take, b.shorts);
+  send(res, 200, env('edits shorts', shortsView(take)));
 });
 route('GET', '/api/takes/{take}/edits/compare', (req, res, { take }, url) => {
   if (!takeOk(res, take)) return;
