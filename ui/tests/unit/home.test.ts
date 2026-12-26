@@ -30,7 +30,8 @@ describe('the project list display', () => {
 const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'none', master: false, draft: false, running: null, ...o });
 describe('home project state', () => {
   it('chooses the next useful action', () => {
-    expect(projectState(0, undefined).action.id).toBe('add');
+    expect(projectState(0, undefined)).toMatchObject({ kind: 'empty', label: 'No footage yet', action: { id: 'add', label: 'Add footage' } });
+    expect(projectState(0, undefined, null, 1).label).toBe('No video yet'); // only sound
     expect(projectState(2, undefined).action.id).toBe('start');
     expect(projectState(1, row({ running: 'r', status: 'partial' }), { progress: .5, left: 60, text: 'about 1 min left' })).toMatchObject({ kind: 'running', label: 'Running 50%', progress: .5, action: { id: 'watch' } });
     expect(projectState(1, row({ running: 'r', status: 'partial' }))).toMatchObject({ kind: 'running', label: 'Running', progress: null });

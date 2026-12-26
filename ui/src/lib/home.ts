@@ -1,42 +1,52 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
 import type { Pace } from './pace';
 import { runStatusText, type RunRow } from './runs';
+import { BOARD_WAITS, checkName } from './runState';
+import { toCheck, WORDS, type StandingId } from './standing';
 
 export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'waiting' | 'checks' | 'done' | 'stopped';
 export interface ProjectState {
   kind: ProjectKind;
   label: string;
   progress: number | null;
+  /** The state in the words of every page; it picks the mark beside the label. */
+  standing: StandingId;
+  /** What a finished video still has to be looked at for. */
+  remark?: string;
   action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard' | 'checks'; label: string };
 }
 
-/** How a project stands. `pace` (lib/pace.ts) says how far a run is; without it the label has no number. */
-export function projectState(files: number, run: RunRow | undefined, pace?: Pace | null): ProjectState {
+/** The states of the list in the words every page uses (standing.ts). `pace` (lib/pace.ts) says how far a run is, `paused`
+ * that it rests. `sounds`: its audio files. Sound alone is footage to add to, not yet something to edit. */
+export function projectState(files: number, run: RunRow | undefined, pace?: Pace | null, sounds = 0, paused = false): ProjectState {
+  const say = (kind: ProjectKind, standing: StandingId, label: string, id: ProjectState['action']['id'], action: string, more: Partial<ProjectState> = {}): ProjectState => ({ kind, standing, label, progress: null, action: { id, label: action }, ...more });
   if (run?.running) {
     const p = pace?.progress ?? null;
-    return { kind: 'running', label: p === null ? 'Running' : `Running ${Math.round(p * 100)}%`, progress: p, action: { id: 'watch', label: 'Watch progress' } };
+    const word = paused ? WORDS.paused : WORDS.building;
+    return say('running', paused ? 'paused' : 'building', p === null ? word : `${word} ${Math.round(p * 100)}%`, 'watch', 'Watch progress', { progress: p });
   }
   if (!run || run.status === 'none') {
-    if (!files) return { kind: 'empty', label: 'No footage', progress: null, action: { id: 'add', label: 'Add footage' } };
-    if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
-    return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
+    if (!files) return say('empty', 'new', sounds ? 'No video yet' : 'No footage yet', 'add', 'Add footage');
+    if (run?.storyboard) return say('waiting', 'waiting', BOARD_WAITS, 'storyboard', 'Open storyboard');
+    return say('new', 'new', WORDS.new, 'start', 'Start');
   }
-  if (run.status === 'waiting') return { kind: 'waiting', label: runStatusText(run), progress: null, action: run.waits_for === 'signoff' ? { id: 'review', label: 'Review' } : { id: 'storyboard', label: run.storyboard === false ? 'Make storyboard' : 'Open storyboard' } };
-  if (run.ready) return { kind: 'waiting', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Make the video' } };
-  if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
+  const label = runStatusText(run);
+  if (run.status === 'waiting') return run.waits_for === 'signoff' ? say('waiting', 'waiting', label, 'review', 'Review') : say('waiting', 'waiting', label, 'storyboard', run.storyboard === false ? 'Make storyboard' : 'Open storyboard');
+  if (run.ready) return say('waiting', 'waiting', label, 'resume', 'Make the video');
+  if (run.status === 'done' && run.master) return say('done', 'ready', WORDS.ready, 'open', 'Open', { remark: toCheck((run.warned ?? []).map(checkName)) || undefined });
   // the video is there: running it again is not what comes next, seeing what the check found is
-  if (run.status === 'failed' && run.checks_failed && run.master) return { kind: 'checks', label: runStatusText(run), progress: null, action: { id: 'checks', label: 'See the checks' } };
-  if (run.status === 'failed') return { kind: 'stopped', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Resume' } };
-  if (run.draft) return { kind: 'review', label: 'Needs review', progress: null, action: { id: 'review', label: 'Review' } };
-  return { kind: 'stopped', label: 'Part done', progress: null, action: { id: 'resume', label: 'Resume' } };
+  if (run.status === 'failed' && run.checks_failed && run.master) return say('checks', 'checks', label, 'checks', 'See the checks');
+  if (run.status === 'failed') return say('stopped', label === WORDS.failed ? 'failed' : 'stopped', label, 'resume', 'Resume');
+  if (run.draft) return say('review', 'waiting', WORDS.waiting, 'review', 'Review');
+  return say('stopped', 'stopped', WORDS.stopped, 'resume', 'Resume');
 }
 
 /** The project list's filters: every project, or the ones in one state. */
 export const HOME_FILTERS = [
   { id: 'all', label: 'All' },
-  { id: 'running', label: 'Running' },
-  { id: 'review', label: 'Needs review' },
-  { id: 'done', label: 'Done' },
+  { id: 'running', label: WORDS.building },
+  { id: 'review', label: WORDS.waiting },
+  { id: 'done', label: WORDS.ready },
 ] as const;
 export type HomeFilter = (typeof HOME_FILTERS)[number]['id'];
 export const inFilter = (filter: HomeFilter, kind: ProjectKind): boolean => filter === 'all' || filter === kind || (filter === 'review' && (kind === 'waiting' || kind === 'checks'));
@@ -47,15 +57,6 @@ export type HomeLayout = 'grid' | 'list';
 export function homeLayout(saved: string | null | undefined, count: number): HomeLayout {
   if (saved === 'grid' || saved === 'list') return saved;
   return count >= LIST_FROM ? 'list' : 'grid';
-}
-
-/** The dot beside a project's state: a colour only where the state asks for attention. */
-export function stateTone(kind: ProjectKind): 'run' | 'ok' | 'warn' | 'ask' | 'idle' {
-  if (kind === 'running') return 'run';
-  if (kind === 'done') return 'ok';
-  if (kind === 'stopped' || kind === 'checks') return 'warn';
-  if (kind === 'review' || kind === 'waiting') return 'ask';
-  return 'idle';
 }
 
 export function takeNameProblem(name: string): string {

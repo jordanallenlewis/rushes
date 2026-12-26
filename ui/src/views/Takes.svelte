@@ -10,7 +10,7 @@
   import type { Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
-  import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
+  import { deletedText, expiresText, projectName, removedText, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
   import { openBoard } from '../lib/openBoard';
   import { projectFromFiles } from '../lib/dropped';
@@ -19,6 +19,8 @@
   import { shell } from '../lib/shell.svelte';
   import { takeSources } from '../lib/sources';
   import { tasks } from '../lib/tasks.svelte';
+  import { sentOf, uploads } from '../lib/uploads.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import { whileVisible } from '../lib/whileVisible';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -98,13 +100,13 @@
   let chosenLayout = $state<string | null>(recall('rushes.home.layout'));
   const rows = $derived<Row[]>(visibleTakes([...(takes ?? [])], showHidden).map((t) => {
     const run = leadRun(t.runs, times[t.take]);
-    return { t, run, state: projectState(t.videos.length, run), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || 0 };
+    return { t, run, state: projectState(t.videos.length, run, null, t.sources?.length), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || t.started_at || 0 };
   }));
   /** The runs that are going, with how far they are now: only these are worked out again as time goes on. */
   const live = $derived(Object.fromEntries(rows.filter((r) => r.run?.running).map((r) => {
     const record = shell.running.find((x) => x.run_id === r.run!.running);
     const pace = record && tasks.pace(record);
-    return [r.t.take, { state: projectState(r.t.videos.length, r.run, pace, record?.state === 'paused'), time: pace?.text ?? '' }];
+    return [r.t.take, { state: projectState(r.t.videos.length, r.run, pace, 0, record?.state === 'paused'), time: pace?.text ?? '' }];
   })));
   // How far each run is comes from its own events, followed only while this list shows a run that is going.
   const going = $derived(rows.some((r) => r.run?.running));
@@ -135,7 +137,9 @@
   function metaText(r: Row): string {
     const { t, run } = r;
     const length = takeSources(t).find((s) => s.duration)?.duration;
-    return [`${t.videos.length} file${t.videos.length === 1 ? '' : 's'}`, t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && !run.running && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    const n = t.videos.length || t.sources?.length || 0; const up = uploads.progress(t.take);
+    if (up && !n) return sentOf(up.sent, up.size);
+    return [n ? `${n} file${n === 1 ? '' : 's'}` : '', up ? `${up.paused ? 'paused at' : 'sending'} ${sentOf(up.sent, up.size)}` : '', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && !run.running && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;
@@ -143,7 +147,29 @@
       ...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
       t.hidden ? { label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) } : { label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) },
       ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : []),
+      // it never ran, so there is no run to put in the trash; an older server cannot take it off the list for good
+      ...(!run && !t.hidden && t.started !== undefined ? [{ label: 'Delete', icon: 'trash', danger: true, run: () => (discarding = t) }] : []),
     ];
+  }
+  // Delete for a project that never ran. Its footage is never deleted: only an empty one goes for good, and Undo makes it again.
+  let discarding = $state<Take | null>(null);
+  const discardSays = $derived.by(() => {
+    if (!discarding) return '';
+    const stops = uploads.progress(discarding.take) ? 'The file on its way is not sent any further. ' : '';
+    return stops + (discarding.sources?.length || discarding.videos.length ? 'Its footage stays in the project folder. The project leaves this list, and you find it again under Hidden.' : 'There is no footage in it yet.');
+  });
+  async function discard(t: Take) {
+    discarding = null;
+    const sending = uploads.of(t.take).length > 0;
+    uploads.cancelAll(t.take);
+    if (sending) await Promise.race([uploads.cleared(t.take), new Promise((done) => setTimeout(done, 5000))]);
+    const again = () => { refresh(); void shell.refresh(); };
+    try {
+      const gone = await app.client.discard(t.take);
+      const back = () => (gone.hidden ? app.client.hideTake(t.take, false) : app.client.newTake(t.take, true)).then(again, (e) => app.error(e, `Could not bring ${t.take} back`));
+      app.toast('ok', gone.hidden ? removedText(t.take) : deletedText([t.take]), undefined, { label: 'Undo', run: () => void back() });
+    } catch (e) { app.error(e, `Could not delete ${t.take}`); }
+    again();
   }
   const canSelect = $derived(!!app.caps.projects && !!takes?.some((t) => t.runs.length));
   const listMenu = $derived([
@@ -173,8 +199,9 @@
   {#if takes?.length && listMenu.length}<ProjectMenu label="List options" items={listMenu} down />{/if}
   {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
 {/snippet}
-{#snippet status(state: ProjectState)}
-  <span class="state {state.standing}"><Mark standing={state.standing} /><span data-testid="project-status">{state.label}</span></span>
+{#snippet status(state: ProjectState, take: string)}
+  {@const up = state.kind === 'empty' ? uploads.progress(take) : null}
+  <span class="state {state.standing}"><Mark standing={up ? (up.paused ? 'paused' : 'planning') : state.standing} /><span data-testid="project-status">{up ? (up.paused ? 'Paused' : 'Sending footage') : state.label}</span></span>
 {/snippet}
 {#snippet title(r: Row, i: number)}
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
@@ -252,7 +279,7 @@
             {@render pick(r)}
             <SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} />
             <div class="body">
-              <div class="head">{@render title(r, i)}{@render status(live[r.t.take]?.state ?? r.state)}</div>
+              <div class="head">{@render title(r, i)}{@render status(live[r.t.take]?.state ?? r.state, r.t.take)}</div>
               {@render meta(r)}
               {@render progress(r)}
               {#if r.t.videos.length > 1 || r.t.sources?.length}<div class="sources"><SourceList sources={takeSources(r.t)} compact /></div>{/if}
@@ -269,7 +296,7 @@
             <div class="small"><SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} /></div>
             <div class="body"><div class="head">{@render title(r, i)}</div>{@render meta(r)}{@render progress(r)}</div>
             <div class="actions">{@render actions(r)}</div>
-            {@render status(live[r.t.take]?.state ?? r.state)}
+            {@render status(live[r.t.take]?.state ?? r.state, r.t.take)}
           </article>
         {/each}
       </div>
@@ -292,6 +319,7 @@
   </div>
 {/if}
 {#if renaming}{@const n = projectName(renaming.take, renaming.run)}<RenameDialog current={n.name} title={renaming.run.title ?? null} manual={n.source === 'manual'} onsave={saveName} oncancel={() => (renaming = null)} />{/if}
+{#if discarding}<ConfirmDialog title="Delete {discarding.take}?" message={discardSays} confirmLabel="Delete project" cancelLabel="Keep it" destructive onconfirm={() => void discard(discarding!)} oncancel={() => (discarding = null)} />{/if}
 {#if deleting}<DeleteDialog items={deleting} onconfirm={confirmDelete} oncancel={() => (deleting = null)} />{/if}
 
 <style>
