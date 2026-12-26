@@ -657,9 +657,9 @@ def _tone(y: np.ndarray, sr: int, role: str) -> float:
     return FAMILIES[best[0]][role] * 2 ** (float(fine) / 12)
 
 
-def _match(y: np.ndarray, sr: int, e: dict, family: str) -> tuple[bool, float, int]:
+def _match(y: np.ndarray, sr: int, e: dict, family: str) -> tuple[bool, float, int, int]:
     """``(whether y holds the sound of this family for this kind of moment more than any other family's or kind's, how loud
-    that sound is in it on both sides, the sample it is heard from)``. Matched against the sound itself: the last limiter moves a loud voice a little,
+    that sound is in it on both sides, the samples it is heard from and peaks at)``. Matched against the sound itself: the last limiter moves a loud voice a little,
     and that trace is no part of a quiet sound."""
     size = 1 << math.ceil(math.log2(2 * len(y) + 1))
     heard = np.fft.rfft(y, size)
@@ -678,7 +678,7 @@ def _match(y: np.ndarray, sr: int, e: dict, family: str) -> tuple[bool, float, i
     first = at + int(np.flatnonzero(env > env.max() * 0.03)[0])
     alone = float(momentary(np.pad(one, (0, max(0, round(0.4 * sr) - len(one)))), sr).max())
     gain = much / float(np.sqrt(np.sum(one**2)))
-    return max(got, key=lambda c: got[c][0]) == (family, e["role"]), alone + float(db(gain)) + 3.01, first
+    return max(got, key=lambda c: got[c][0]) == (family, e["role"]), alone + float(db(gain)) + 3.01, first, at + int(env.argmax())
 
 
 def _over_bed(fx: np.ndarray, bed: np.ndarray, sr: int, top: int) -> float:
@@ -688,6 +688,18 @@ def _over_bed(fx: np.ndarray, bed: np.ndarray, sr: int, top: int) -> float:
     p, q = (np.abs(np.fft.rfft(x[a : a + w] * np.hanning(len(x[a : a + w])))) ** 2 for x in (fx, bed))
     own = p > p.max() / 10
     return float(10 * np.log10(max(1e-20, p[own].sum()) / max(1e-20, q[own].sum())))
+
+
+def _less_limiter(fx: np.ndarray, under: np.ndarray, sr: int) -> np.ndarray:
+    """What was added without the trace of the last limiter: it only turns down what plays, so the part of ``fx`` that is
+    ``under`` turned over, a little at a time and on both sides alike, is its work."""
+    w = max(1, round(0.004 * sr))
+    k = len(fx) // w
+    if k < 2:
+        return fx
+    a, b = (np.asarray(x[: k * w], np.float64).reshape(k, -1) for x in (fx, under))
+    down = np.clip((a * b).sum(1) / np.maximum((b * b).sum(1), 1e-12), -0.7, 0.0)
+    return fx - under * np.interp(np.arange(len(fx)), (np.arange(k) + 0.5) * w, down)[:, None]
 
 
 def check(
@@ -702,7 +714,7 @@ def check(
     def pieces(a: int, b: int) -> tuple[np.ndarray, np.ndarray]:
         """What was added on ``[a, b)``, and what it was added to."""
         under = hushed(np.asarray(base[a:b]), sr, hushes, a / sr, None if voice is None else voice[a:b])
-        return np.asarray(done[a:b]).astype(np.float64) - under, under
+        return _less_limiter(np.asarray(done[a:b]).astype(np.float64) - under, under, sr), under
 
     def loudness(y: np.ndarray) -> float:
         return float(db(np.sqrt(np.mean(np.asarray(y, np.float64) ** 2))))
@@ -725,11 +737,11 @@ def check(
         peak, start = (a + top) / sr, (a + int(heard[0])) / sr if heard.size else a / sr
         loud = added = float(momentary(np.pad(fx, ((0, max(0, round(0.4 * sr) - len(fx))), (0, 0))), sr).max())
         if doc.get("family"):
-            same, loud, first = _match(y, sr, e, str(doc["family"]))
+            same, loud, first, most = _match(y, sr, e, str(doc["family"]))
             other |= not same
             if e["role"] not in HITS:  # the trace of the last limiter just before it is not its beginning
                 rough |= not LEAD[0] - 1.5 <= (peak - start) * fps <= LEAD[1] + 1.5
-                start = (a + first) / sr
+                start, peak = (a + first) / sr, (a + most) / sr
         sides = [float(np.sqrt(np.mean(fx[:, c] ** 2))) for c in range(fx.shape[1])]
         both = float(np.sqrt(np.mean(y**2)))
         row = {
