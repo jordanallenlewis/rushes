@@ -670,6 +670,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "retry_model": "rushes_run_stage with force makes a step again",
         "no_signoff": "nothing an agent does goes round a sign-off",
     },
+    "POST /api/takes/{take}/footage/find": {"words": "rushes_footage:words", "kind": "rushes_footage:kind"},
+    "POST /api/takes/{take}/footage/get": {
+        "id": "rushes_footage:id", "part": "rushes_footage:part", "words": "rushes_footage:words",
+        "stop": "the tool waits for the file, so there is nothing to stop",
+    },
     "POST /api/takes/{take}/rerun": {
         "stage": "rushes_run:from", "set": "rushes_run:set", "signoff": "rushes_run:hands_on", "storyboard": "rushes_run:hands_on",
         "no_signoff": "nothing an agent does goes round a sign-off",

@@ -224,6 +224,10 @@ def test_going_back_to_what_lies_there_changes_no_step(take, capsys):
     was = _steps(run)
     history.revert(run, take, 1)
     assert _steps(run) == was
+    doc = json.loads((run / "state.json").read_text())
+    (run / "state.json").write_text(json.dumps({**doc, "schema": 2, "stages": {"shorts": {"status": "failed", "key": None}}}))
+    history.revert(run, take, 1)  # as the first builds wrote it: read like any other
+    assert _steps(run)["shorts"]["status"] == "done"
     (run / "state.json").write_text(json.dumps({"stages": {"render": {"status": "done", "key": "old"}}}))
     history.revert(run, take, 1)  # the state of an older Rushes is left alone: all of it is made again
     assert _steps(run) == {"render": {"status": "done", "key": "old"}}
