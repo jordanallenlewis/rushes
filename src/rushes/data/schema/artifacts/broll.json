@@ -198,6 +198,7 @@
             "minimum": 1,
             "description": "the window's end (exclusive clip frame): past it the clip holds, slows or loops"
           },
+          "made": {"enum": ["picture", "clip", "none", "unknown"], "description": "Whether the file the person put in was itself generated (rushes.made_facts)."},
           "generated": {
             "type": "object",
             "description": "only when the span shows generated media (an insert with a generate prompt, rushes#259): provider, model, prompt, asset; such a span keeps the speaker on screen (layout screen+cam)"
@@ -215,6 +216,7 @@
             "type": "boolean",
             "description": "only on a montage shot: with broll.min_gap_s 0, a span whose floor would run into the next insert's phrase cuts straight to that picture (it ends where the next starts), with no floor"
           },
+          "voice_out": {"$comment": "as voice, where the span ends (cut.split_edits): the next words lead the way back to the speaker by lead frames, then its fade out starts", "type": "object", "required": ["f", "lead", "onset", "prev_end"]},
           "voice": {
             "type": "object",
             "required": [
@@ -224,6 +226,9 @@
               "prev_end"
             ],
             "properties": {
+              "id": {"type": "string", "pattern": "^split:[0-9a-f]{10,}(-[0-9]+)?$", "description": "only with cut.split_edits: cut.straight_joins takes it back"},
+              "key": {"type": "array"},
+              "reason": {"type": "string"},
               "f": {
                 "type": "integer",
                 "minimum": 0

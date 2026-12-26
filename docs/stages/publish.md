@@ -17,6 +17,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - `public` needs `--confirm-public` on the command line, even if the profile says `public`.
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
+- It never says "no generated media" when it is not sure (what it [cannot see](package.md#generated-media) is listed there): it stops and tells you how to answer (`--set publish.synthetic_media=true` or `false`). `--dry-run` shows the same sentence.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
@@ -39,7 +40,7 @@ Alternatives:
 | `publish.target` | `"youtube"` | `youtube`, or `none` to only print the request (same as `--dry-run`). |
 | `publish.privacy` | `"private"` | `private`, `unlisted` or `public`. `--privacy` on the command line overrides it. |
 | `publish.made_for_kids` | `false` | `selfDeclaredMadeForKids`. |
-| `publish.synthetic_media` | `false` | `containsSyntheticMedia` (realistic altered or generated content). |
+| `publish.synthetic_media` | `"auto"` | `containsSyntheticMedia` (realistic altered or generated content). `auto` answers from what is in the video ([generated media](package.md#generated-media)); when Rushes cannot tell, nothing is uploaded and it asks you for `true` or `false`, which are sent as they are. |
 | `publish.paid_placement` | `false` | Declares paid product placement. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id to add the upload to. |
@@ -48,7 +49,7 @@ Alternatives:
 
 - Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
-- Exit codes: 0 on success, 1 (`gate_failed`) when `out/qa.json` says the master failed its gates, 2 when there is no finished run or no shorts, 4 (`publish_refused`) when the upload is refused or the privacy read-back differs.
+- Exit codes: 0 on success, 1 (`gate_failed`) when `out/qa.json` says the master failed its gates, 2 when there is no finished run or no shorts, 4 (`publish_refused`) when the upload is refused, when it is not known whether the video has generated media, or when the privacy read-back differs.
 
 ## Setup
 

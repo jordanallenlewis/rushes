@@ -106,6 +106,10 @@
           ],
           "description": "Optional eye-openness signal from the face engine; true or values at least 0.45 are open."
         },
+        "mouth_open": {
+          "$ref": "#/$defs/unit",
+          "description": "Optional: how far the mouth is open, 0 closed to 1 (cut.split_edits)."
+        },
         "eye_open": {
           "oneOf": [
             {"type": "boolean"},
