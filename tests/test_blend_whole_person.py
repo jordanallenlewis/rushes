@@ -429,6 +429,35 @@ def test_an_approved_blend_of_one_person_is_judged_also_in_a_part_that_mostly_sh
         assert len(p.dissolves) == 1 and plan_ok and bad == []
 
 
+def test_a_short_shot_between_face_samples_still_checks_the_speaker():
+    pieces = make_pieces([0.3, 3.0], gaps=[0.1, 0.6])
+    faces = seen([(0, 4)])[::2]
+    ask = cfg(style="off", house_cut=("dissolve", 0.4), join_motion={1: 0.2})
+    assert not M.plan(pieces, words_for(pieces), faces, FPS, ask).dissolves
+
+
+@needs_ffmpeg
+def test_a_speaker_entering_late_between_sparse_face_samples_is_checked(tmp_path):
+    first = person()
+    second = np.roll(first, 96, axis=1)
+    film(tmp_path / "take.mp4", lambda i: SCENERY if i < 60 else first if i < 90 else second, seconds=7)
+    ing = {"main": str(tmp_path / "take.mp4"), "fps": FPS}
+    pieces = make_pieces([3.0, 3.0], gaps=[0, 1])
+    faces = seen([(2, 7)])[::2]
+    for sample in faces:
+        if sample["t"] >= 4 and sample["box"]:
+            sample["box"] = [FACE[0] + 96 / W, *FACE[1:]]
+    hands = {}
+    body = join_motion(ing, pieces, FPS, (W, H), set(), None, hands, 6, faces)
+    assert body[1] > M.POSE_MATCH
+    ask = cfg(style="off", house_cut=("dissolve", 0.4), asked_dissolve={"beat:1/join": 1}, join_motion=body, join_hands=hands)
+    p = M.plan(pieces, words_for(pieces), faces, FPS, ask)
+    assert not p.dissolves and "speaker" in p.odd["beat:1/join"][1]
+    blend = {"piece": 1, "f": 90, "frames": 12, "approved": True}
+    (bad,) = blend_check(ing, pieces, FPS, (W, H), [blend], faces)
+    assert bad["pose"] > M.POSE_MATCH
+
+
 @needs_ffmpeg
 def test_turning_moves_off_still_checks_the_speakers_hands(tmp_path):
     opts = dict(style="off", house_cut=("dissolve", 0.4), side=6)

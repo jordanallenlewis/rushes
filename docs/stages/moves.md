@@ -258,7 +258,9 @@ camera moves off. An automatic blend needs up to four frames on each side. A req
 limited by the two shots. Rushes checks in colour for the hand-sized square (96 px of 1920) that differs most
 (`hand_distance`, recorded as `cuts[].hands`). Lips that move are no hand, so a change that lies in the mouth is left out; one that reaches out of it is a hand. A few fingers right in front of the lips can be missed. A change of light over the whole picture is left out too. From 0.4
 (`HAND_MATCH`, a hand about 30 px away) no dissolve is made. A join whose frames cannot be read gets none either.
-Only two views of the speaker are judged this way: both parts show a face for most of their time, or both do right at the cut. A blend you approved on the
+Rushes checks each side separately. A shot counts as a view of the speaker if a face appears for most of the shot
+or beside the cut. Even when samples are far apart, a face in the nearest sample within one second of the cut counts.
+Both shots must count for the body and hand checks to apply. A blend you approved on the
 storyboard between the speaker and a landscape or a screen, or between two of those, is made as asked: everything changes there. (A part that mostly shows the speaker
 counts as the speaker also where it ends on something else: the blend then stays a cut.)
 Where the face alone would have been blended, the cut is hidden another way: the piece is shown a clear step closer

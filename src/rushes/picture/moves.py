@@ -58,6 +58,8 @@ Invariants:
 - A dissolve between two views of the speaker needs the whole person in the same place in every frame it mixes; without
   that measure there is none. Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
 - The same check applies with moves off. Test: tests/test_blend_whole_person.py::test_turning_moves_off_still_checks_the_speakers_hands
+- A speaker seen only at the edge of a shot still counts at low sample rates.
+  Test: tests/test_blend_whole_person.py::test_a_speaker_entering_late_between_sparse_face_samples_is_checked
 - An approved dissolve to another picture or a screen is not judged by hands and body. Test: tests/test_blend_whole_person.py::test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check
 - A short still before a push holds the previous framing across a visible face cut below moves.min_cut_step.
   Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
@@ -1504,8 +1506,8 @@ def _body(info: list[dict], k: int) -> float | None:
 
 
 def person_on_both_sides(pieces: list[dict], faces: list[dict] | None, k: int, screens: Collection[int] = ()) -> bool:
-    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both pieces show a face, or
-    both do right at the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
+    """Whether each side of the cut into piece ``k`` shows the speaker for most of the shot or beside the cut.
+    Only there can a dissolve show one person twice, so only there are the hands and the body
     judged, by the planner and by qa alike. Between a speaker and a landscape or a screen everything changes, and that is
     what such a dissolve is for. A piece that mostly shows a face counts also where none is found beside the cut: the
     detector loses a face that turns away, and one person seen twice is worse than a cut."""
@@ -1513,9 +1515,17 @@ def person_on_both_sides(pieces: list[dict], faces: list[dict] | None, k: int, s
     if not faces or {k - 1, k} & set(screens) or any(str(p.get("rush", "main")) != "main" for p in pair):
         return False
     spans = [(float(p["src0"]), float(p["src1"])) for p in pair]
-    if all(_face(faces, a, b)[0] for a, b in spans):
-        return True
-    return all(_near_box(faces, a, b, at) for (a, b), at in zip(spans, (spans[0][1], spans[1][0])))
+    for (a, b), at in zip(spans, (spans[0][1], spans[1][0])):
+        if _face(faces, a, b)[0]:
+            continue
+        # A sparse track can identify the speaker without being close enough to measure the face for a soft cut.
+        edge = [s for s in faces if a <= float(s["t"]) < b and abs(float(s["t"]) - at) <= EDGE_S]
+        if _near_box(edge, a, b, at):
+            continue
+        nearest = min(edge, key=lambda s: abs(float(s["t"]) - at), default=None)
+        if not nearest or not nearest.get("box"):
+            return False
+    return True
 
 
 def _moved(info: list[dict], k: int) -> str | None:

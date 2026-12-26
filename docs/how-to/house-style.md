@@ -43,9 +43,10 @@ the rows you saw, without asking the model again. A wish no setting fits stays l
 the row is listed as `blocked_by_lock`.
 
 “No fades into B-roll” changes only how extra clips start. “Hard cuts everywhere, except a quick whip into B-roll”
-keeps the whip. You can name more than one exception, as in “Hard cuts everywhere except a soft cut into B-roll
-and a whip out of B-roll.” If Rushes cannot tell which join you meant, it leaves the whole wish unset.
-“I hate zooms and hard cuts” leaves both settings alone.
+keeps the whip. You can name more than one exception, as in “Hard cuts everywhere except a whip into B-roll,
+a whip out of B-roll, and soft cuts between chapters.” If Rushes cannot tell which join you meant, it leaves the whole wish unset.
+“Avoid quick dissolves into B-roll” leaves the entrance alone. “I hate zooms and also hard cuts” leaves both settings
+alone. “I hate zooms and I’d like big captions” proposes only larger captions.
 
 ### Learn from your corrections
 

@@ -36,9 +36,21 @@ def test_a_dislike_never_asks_for_what_it_names(wish) -> None:
 
 
 @pytest.mark.parametrize(
+    "effect", ["cross-dissolves", "quick dissolves", "a short soft cut", "effects like slow dissolves", "0.25 second dissolves"]
+)
+@pytest.mark.parametrize("where", ["into B-roll", "out of B-roll", "between chapters", "at the bumpers"])
+def test_avoid_still_applies_to_a_transition_with_a_description(effect, where):
+    guess = _Model({"rows": []})
+    d = sn.propose(P.load("talking-head"), f"Avoid {effect} {where}.", guess)
+    assert not d["rows"] and not d["unchanged"] and not guess.calls
+    assert len(d["unmapped"]) == 1 and "No settings changed" in sn.text_report(d)
+
+
+@pytest.mark.parametrize(
     ("wish", "key"),
     [("I hate dissolves: hard cuts only", "transitions.cut"), ("instead of dissolves use hard cuts", "transitions.cut"),
      ("I hate jump cuts so use soft cuts", "transitions.cut"), ("less talking more b-roll", "broll.max_per_min"),
+     ("avoid fades: hard cuts only", "transitions.cut"), ("avoid fades I prefer hard cuts", "transitions.cut"),
      ("fewer dissolves more hard cuts", "transitions.cut"), ("skip the pauses with tight cuts", "cut.max_pause"),
      ("less background music", "sound.music_under_db"), ("less music under the voice", "sound.music_under_db")],
 )  # fmt: skip
@@ -61,6 +73,9 @@ def test_a_wish_after_a_dislike_still_counts() -> None:
     "wish",
     [
         "I hate zooms and hard cuts",
+        "I hate zooms and also hard cuts",
+        "Avoid zooms, and also soft cuts between chapters",
+        "I dislike zooms and hard cuts and also big captions",
         "I dislike zooms, and hard cuts",
         "Avoid zooms and hard cuts",
         "I don't want zooms and hard cuts and big captions",
@@ -81,6 +96,15 @@ def test_a_list_of_dislikes_stays_unset(wish):
 def test_a_new_request_after_a_dislike_still_counts(next_wish):
     d = sn.propose(P.load("talking-head"), f"I hate zooms {next_wish}.")
     assert [r["key"] for r in d["rows"]] == ["transitions.cut"]
+
+
+@pytest.mark.parametrize(
+    "request_words", ["I'd like", "I’d like", "we'd like", "we’d also like", "also I’d like", "I'd really like", "I would like"]
+)
+def test_a_contracted_request_ends_the_dislike(request_words):
+    d = sn.propose(P.load("talking-head"), f"I hate zooms and {request_words} big captions.")
+    assert d["unmapped"] == ["i hate zooms"]
+    assert {r["key"]: r["proposed"] for r in d["rows"]} == {"captions.size": pytest.approx(0.0936)}
 
 
 def _mine(tmp_path, body: str = MINE):
@@ -413,10 +437,32 @@ def test_two_exceptions_override_their_own_joins(sep):
     assert not d["conflicts"]
 
 
-def test_an_independent_wish_after_an_exception_still_counts():
-    d = sn.propose(P.load("talking-head"), "Hard cuts everywhere except a whip into B-roll and no music.")
+@pytest.mark.parametrize("sep", [", and ", " and ", ", ", " and also "])
+def test_three_exceptions_override_their_own_joins(sep):
+    text = f"Hard cuts everywhere except a whip into B-roll, a whip out of B-roll{sep}soft cuts between chapters."
+    d = sn.propose(P.load("talking-head"), text)
+    assert {r["key"]: r["proposed"]["style"] for r in d["rows"]} == {
+        "transitions.cut": "none",
+        "transitions.broll_in": "whip",
+        "transitions.broll_out": "whip",
+        "transitions.layout": "none",
+        "transitions.bumper": "none",
+        "transitions.chapter": "dissolve",
+    }
+    assert not d["conflicts"]
+
+
+@pytest.mark.parametrize("sep", [" and ", ", but ", ", also ", ", plus ", ",\n"])
+def test_an_independent_wish_after_an_exception_still_counts(sep):
+    d = sn.propose(P.load("talking-head"), f"Hard cuts everywhere except a whip into B-roll{sep}no music.")
     got = {r["key"]: r["proposed"] for r in d["rows"]}
     assert got["sound.music"] == "none" and got["transitions.broll_in"]["style"] == "whip"
+
+
+def test_a_separate_dislike_does_not_cancel_the_exceptions():
+    d = sn.propose(P.load("talking-head"), "Hard cuts everywhere except a whip into B-roll, I hate big captions.")
+    assert d["unmapped"] == ["i hate big captions"]
+    assert {r["key"]: r["proposed"]["style"] for r in d["rows"]}["transitions.broll_in"] == "whip"
 
 
 @pytest.mark.parametrize(
@@ -425,6 +471,8 @@ def test_an_independent_wish_after_an_exception_still_counts():
         "soft cuts during the story",
         "a whip into B-roll and something else",
         "a whip into B-roll and a soft cut into B-roll",
+        "a whip into B-roll, a soft cut into B-roll, and soft cuts between chapters",
+        "a whip into B-roll, something else, and soft cuts between chapters",
         "soft cuts",
     ],
 )

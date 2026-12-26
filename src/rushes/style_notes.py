@@ -21,7 +21,8 @@ Invariants:
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
 - A value equal to the current one is listed under ``unchanged``, not as a row.
-- Transition exceptions and dislikes keep their lists across "and". An unclear exception leaves the whole rule unset.
+- Dislikes keep their lists across "and" and "and also" until a new request starts. Transition exceptions also
+  stay together across commas. An unclear exception leaves the whole rule unset.
 - A match right after a negation ("don't", "never", "avoid", "I hate") that the pattern does not hold itself is no match: such a
   phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
 - Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
@@ -50,9 +51,11 @@ MODEL_TOKENS = 800
 MODEL_SECONDS = 60.0  # for the whole question, every tier included
 ABOUT_CHARS = 160
 _WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
-_SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:but|plus|also)\s+")
+_SPLIT = re.compile(r"[;!?\n]+|(?<!\d)\.|\.(?!\d)|\s+(?:but|plus|also)\s+")
 _EXCEPT = re.compile(r"(?:\s*[,;:—–-]\s*|\s+)except(?: for)?\s+")
-_NEW_WISH = re.compile(r"(?:(?:(?:i|we) )?(?:want|prefer|like|love|would like)|(?:please )?(?:use|add|keep|make|give me))\b")
+_NEW_WISH = re.compile(
+    r"\b(?:(?:^|(?:i|we)(?:'d)? )(?:would )?(?:really )?(?:want|prefer|like|love)|(?:please )?(?:use|add|keep|make|give me))\b"
+)
 _ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
 _NEGATION = re.compile(r"\b(?:no|not|don'?t|didn'?t|doesn'?t|shouldn'?t|wouldn'?t|never|without|zero)\b")
 # These are about the very next words: "I hate dissolves: hard cuts only" still asks for hard cuts.
@@ -102,13 +105,15 @@ def phrasebook() -> tuple[dict, ...]:
 
 def _wishes(clause: str) -> Iterable[str]:
     """Keep a list with the words that govern it until a new request starts."""
-    first, *rest = clause.split(" and ")
-    for item in rest:
+    parts = iter(re.split(r"( and |,\s*)", clause.strip(" ,")))
+    first = next(parts)
+    for separator in parts:
+        item = next(parts)
         if " except " in first:
             hits = _entries(item)
-            together = not hits or any(e["key"].startswith("transitions.") for e in hits)
+            together = any(e["key"].startswith("transitions.") for e in hits) if hits else not _DISLIKE.search(item)
         else:
-            together = not _NEW_WISH.match(item) and _unwanted(first)
+            together = separator == " and " and not _NEW_WISH.match(item) and _unwanted(first)
         if together:
             first += " and " + item
         else:
@@ -136,9 +141,14 @@ def phrases(text: str) -> list[str]:
         else:
             lines.append(line)
         wrapped = len(line) >= _WRAPPED and line[-1] not in ".;,!?:"
-    normalized = (re.sub(r",\s*and ", " and ", _EXCEPT.sub(" except ", normal(ln))) for ln in lines)
-    clauses = (p.strip(" -*\t\"'()") for ln in normalized for p in _SPLIT.split(ln))
-    parts = (wish for clause in clauses for wish in _wishes(clause))
+
+    def clauses_of(line: str) -> list[str]:
+        line = re.sub(r",\s*and ", " and ", _EXCEPT.sub(" except ", normal(line)))
+        line = re.sub(r"\b(and|would|i|we|i'd|we'd) also ", r"\1 ", line)
+        return _SPLIT.split(line)
+
+    clauses = (p for ln in lines for p in clauses_of(ln))
+    parts = (wish.strip(" -*\t\"'()") for clause in clauses for wish in _wishes(clause))
     return list(dict.fromkeys(p for p in parts if p))
 
 
@@ -224,12 +234,16 @@ def _entries(phrase: str) -> list[dict]:
     for e in phrasebook():
         if e["op"] == "none" or e["key"] in seen or not (m := e["re"].search(phrase)):
             continue
-        if _ALMOST.search(phrase[: m.start()]):  # "almost no music" is some music
+        before = phrase[: m.start()]
+        if _ALMOST.search(before):  # "almost no music" is some music
             continue
         if any(m.start() - NEGATION_REACH <= b <= m.start() for _a, b in negs):  # "not" just before the match
             continue
-        if _DISLIKE.search(phrase[: m.start()]) or (_FEWER.search(phrase[: m.start()]) and not _BACKGROUND.search(m[0])):
+        if _DISLIKE.search(before) or (_FEWER.search(before) and not _BACKGROUND.search(m[0])):
             continue
+        if e["key"].startswith("transitions.") and (avoid := re.search(_AVOID, before)):
+            if ":" not in before[avoid.end() :].lstrip(" :") and not _NEW_WISH.search(before, avoid.end()):
+                continue
         seen[e["key"]] = e
     return list(seen.values())
 
