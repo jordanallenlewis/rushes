@@ -774,7 +774,7 @@ def test_an_agents_hands_on_run_leaves_the_persons_storyboard_setting(tmp_path, 
     take, out = _cli_run_folder(tmp_path, monkeypatch)
     run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
     _as_agent(monkeypatch)
-    assert main([*run, "--set=review.storyboard=ask", "--set=review.signoff=true"]) == 1
+    assert main([*run, "--set=review.storyboard=ask", "--set=review.signoff=true"]) == 6  # it waits for the storyboard first
     _as_agent(monkeypatch, False)
     assert approve.asked_by_person(take, "talking-head") is None
     capsys.readouterr()
