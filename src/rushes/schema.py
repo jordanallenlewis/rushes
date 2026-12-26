@@ -455,8 +455,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (
             S,
             "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing "
-            "from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts and most vehicles "
-            "are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole "
+            "from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts, and most vehicles "
+            "that travel over a map or are compared by a number, are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole "
             "scene is drawn with icons and work/scenes.json says why.",
             {"enum": ["paper", "ink", "icons"]},
         ),
@@ -638,7 +638,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             'False starts (an abandoned phrase restarted: "if you are, if you have", or a word broken off: "New- uh, '
             'Washington"): keep or remove. A list of three or more items with the same opening stays. With an approved '
-            "storyboard, a broken-off start it did not show goes even with keep.",
+            "storyboard, a broken-off start it did not show goes even with keep; a broken-off 'not' stays.",
             {"enum": ["keep", "remove"]},
         ),
         "filler_words": (
@@ -2032,7 +2032,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions do not; qa "
             "gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy "
             "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved. With band and auto, cues over a B-roll clip move "
-            "clear of its text, its drawing or a face.",
+            "clear of its text and of the drawing of a chart or map.",
             {"enum": ["band", "auto", "off"]},
         ),
         "over_faces": (

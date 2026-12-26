@@ -73,11 +73,11 @@ Each picture is checked: one thing (or four), on an even ground, nothing touchin
 it (needs the `ocr` extra). One that fails is made again once.
 
 **The whole scene is drawn with icons, never a mix,** when it needs a picture and there is no image service (a chart,
-a map and the vehicles Rushes makes itself need none), when a picture fails twice, when nobody can tell which way a thing
+a map, and a vehicle Rushes makes itself for a map or a comparison need none), when a picture fails twice, when nobody can tell which way a thing
 that travels points, when the
 video is neither 16:9 nor 9:16, when its words or its map find no clear place, or when the scene has a sign, people, a
-number with a named source, more than six pictures, a share of more than 100, a crowd that would travel, or a step after
-its map or chart. Rushes says so once, and `work/scenes.json` has the reason in `style_why`.
+number with a named source, more than six pictures, a share of more than 100, a crowd that would travel, or goes on with another
+thing after its map or chart. Rushes says so once, and `work/scenes.json` has the reason in `style_why`.
 
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut
 or another render uses the same ones. Delete the folder to get new ones. `work/scenes.json` names every picture under

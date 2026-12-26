@@ -60,8 +60,8 @@ For one word at a time, set `captions.show = "word"`.
 rushes run my-take --profile talking-head --set captions.position=0.2
 ```
 
-Captions stay on that line, and cards keep out of it. Only over extra footage with text, a drawing or a face under them
-do they move up, or to the top, while it shows. That needs `rushes[ocr]` and the Tesseract program. When they cover a face too long, the check
+Captions stay on that line, and cards keep out of it. Only over extra footage with text, or the drawing of a chart or map,
+under them do they move up, or to the top, while it shows. That needs `rushes[ocr]` and the Tesseract program. When they cover a face too long, the check
 `captions_clear_of_faces` warns or fails. In the [studio](gui.md) you can drag the line instead.
 
 ## Change the colour of the spoken word

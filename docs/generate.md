@@ -105,7 +105,8 @@ With a pipeline context, assets live below `work/generate`; callers can pass `ca
 not invoke the provider.
 
 [Drawn scenes](stages/scenes.md#made-pictures-or-icons) with `scenes.style = "paper"` or `"ink"` make a picture of each
-thing that Rushes does not draw itself (it draws maps, charts and most vehicles) and keep it beside the recording in
+thing that Rushes does not draw itself (it draws maps, charts, and most vehicles that travel over a map or are compared by a
+number) and keep it beside the recording in
 `_rushes/.scene-pictures`.
 
 Every PNG contains a `rushes.generate` text chunk and has a neighboring `.png.json` sidecar. Both identify the provider,

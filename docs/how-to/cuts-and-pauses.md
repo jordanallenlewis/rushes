@@ -58,8 +58,8 @@ repeats = "keep"
 false_starts = "keep"
 ```
 
-With an approved storyboard, a broken-off start that it did not show ("a fi- It's the fifth") is cut all the same.
-`keep_trims` in `edits.json` keeps it.
+With an approved storyboard, a broken-off start that it did not show ("a fi- It's the fifth") is cut all the same; a
+broken-off "not" stays. To keep such a start, name it under `keep_trims` in `edits.json`.
 
 If you lean on a word, add it: `filler_words = ["basically"]`. Removing fillers needs the exact place of every word,
 which works in English with [the speech tools installed](words-and-names.md#install-speech-recognition). Without them

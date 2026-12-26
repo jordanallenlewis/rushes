@@ -36,7 +36,7 @@ browser never touches camera or screen footage (ADR 0008).
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
    another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
-   the captions keep one position for the whole video): an anchor whose box would reach into it is slid beside the
+   the strip reserved for the captions): an anchor whose box would reach into it is slid beside the
    band or lifted to sit just above it, and the move is a `decided` event. A card with no clear box is skipped with
    the reason.
 3. **Render**: the `graphics` port renders the template at the box's pixel size: ProRes 4444 with alpha holding exactly

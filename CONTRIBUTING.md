@@ -296,7 +296,7 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
 A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
 nothing is left out. A PR that has the label `full-ci` when its CI starts leaves out nothing in `ci.yml`; `Fresh install`,
 the desktop app's checks and the studio's tests on Windows still leave out what the change cannot reach. When the label
-comes later, a studio job (`ui`) that the fast tier left out stays left out.
+comes later and only the rest runs (step 6), a studio job (`ui`) that the fast tier left out stays left out.
 
 ### What the PR bot checks
 

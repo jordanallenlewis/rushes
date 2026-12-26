@@ -26,8 +26,8 @@ one that was left out.
 
 ## Choose icons or made pictures
 
-`paper` (the default) and `ink` use pictures from an image service, one for each thing. Rushes draws maps,
-charts and most vehicles itself. Set a service up as [generate.md](../generate.md) says. Without one, a scene that needs
+`paper` (the default) and `ink` use pictures from an image service, one for each thing. Rushes draws maps
+and charts itself, and most vehicles that travel over a map or are compared by a number. Set a service up as [generate.md](../generate.md) says. Without one, a scene that needs
 such a picture is drawn with line icons instead and the log says why:
 
 ```text
@@ -66,7 +66,7 @@ one covers "The flowers give the bee a drop of nectar", which starts at 31.0 s:
 ]}
 ```
 
-The flower comes on "flowers", with an arrow to the drop on "drop". A label is never typed: it points at words you
+The flower comes on "flowers", the drop on "drop"; with icons an arrow joins them. A label is never typed: it points at words you
 said. Rushes refuses a step your words do not support. The drawing is then left out, the video is still made, and the
 reason is under `skipped` in `work/scenes.json`. A scene in `edits.json` is drawn even while `scenes.enabled` is off.
 The list of steps is on [the scenes page](../stages/scenes.md#change-one-by-hand).
