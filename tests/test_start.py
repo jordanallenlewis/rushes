@@ -3,11 +3,14 @@
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,10 +20,12 @@ pytest.importorskip("httpx")
 
 from rushes import edit_log, profiles, projects, speech_model  # noqa: E402
 from rushes.contract import RushesError  # noqa: E402
+from rushes.media import probe  # noqa: E402
 from rushes.pipeline import Ctx  # noqa: E402
 from rushes.serve import start  # noqa: E402
 from rushes.storyboard import propose  # noqa: E402
 
+from .conftest import has_ffmpeg  # noqa: E402
 from .test_serve_api import AUTH, make_client, root  # noqa: E402,F401
 
 
@@ -426,3 +431,31 @@ def test_styles_come_with_what_their_cards_are_drawn_from(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     tall = {r["name"]: (r["facts"].get("render.height") or 0) > (r["facts"].get("render.width") or 0) for r in rows}
     assert tall["short-vertical"] and not tall["talking-head"]
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_what_was_chosen_is_what_the_finished_video_is(tmp_path):
+    """Upright and about 15 seconds on the start page: the storyboard and the finished file are that, without any model."""
+    take = tmp_path / "take"
+    shutil.copytree(Path(__file__).parents[1] / "examples" / "sample-take", take, ignore=shutil.ignore_patterns("_rushes"))
+    start.save(take, {"shape": "upright", "length": 15, "about": "How long silences are tightened"})
+    start.apply(take, prof())
+
+    def rushes(*args):
+        return subprocess.run(
+            [sys.executable, "-m", "rushes", *args, "--profile", "talking-head"], capture_output=True, text=True
+        )
+
+    assert rushes("storyboard", "make", str(take), "--sketch").returncode == 0
+    board = json.loads((take / "_rushes/talking-head/work/storyboard/proposal.json").read_text())
+    seconds = sum(b["plays"]["s"] for b in board["beats"])
+    assert 12.5 <= seconds <= 17.5
+    assert "silences" in " ".join(b["heard"]["text"] for b in board["beats"]).lower()  # what the words were about
+    assert rushes("storyboard", "approve", str(take)).returncode == 0
+    rushes("run", str(take))  # the picture of the sample is a flat colour in this crop, which the final check refuses
+    seen = probe(take / "_rushes/talking-head/out/master.mp4")
+    size = next(s for s in seen["streams"] if s["codec_type"] == "video")
+    assert int(size["height"]) > 1.7 * int(size["width"])
+    # the pauses at the joins make it longer than the storyboard says (issue 1147): never by half
+    assert seconds * 0.9 <= float(seen["format"]["duration"]) <= seconds * 1.5

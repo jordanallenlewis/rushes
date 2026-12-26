@@ -45,7 +45,7 @@ it('starts with the likely choice, follows the words, and keeps what a person pi
   const about = screen.getByLabelText(/What should this video be/);
   await fireEvent.input(about, { target: { value: 'A wide video of 30 seconds' } });
   expect(screen.getByRole('radio', { name: /Wide/ })).toBeChecked();
-  expect(screen.getByRole('radio', { name: /About 30 seconds/ })).toBeChecked();
+  expect(screen.getByRole('radio', { name: /^30 sec/ })).toBeChecked();
   await fireEvent.click(screen.getByRole('radio', { name: /Upright/ }));
   await fireEvent.input(about, { target: { value: 'A wide video, 45 seconds long' } });
   expect(screen.getByRole('radio', { name: /Upright/ })).toBeChecked();

@@ -31,7 +31,7 @@ describe('what a recording looks like', () => {
   it('offers only lengths the recording can fill, and the one asked for', () => {
     expect(lengthChoices(50, null).map((l) => l.id)).toEqual([0, 30]);
     expect(lengthChoices(3600, null).map((l) => l.id)).toEqual([0, 30, 60, 180]);
-    expect(lengthChoices(20, 45).map((l) => [l.id, l.says])).toEqual([[0, 'Rushes decides'], [45, 'Longer than your recording']]);
+    expect(lengthChoices(20, 45).map((l) => [l.id, l.says])).toEqual([[0, 'Rushes decides'], [45, 'All there is']]);
     expect(lengthChoices(null, null)).toHaveLength(4);
     expect(lengthChoices(3600, 100).map((l) => l.id)).toEqual([0, 30, 100, 180]); // in the place of the nearest: nothing on the page moves
   });

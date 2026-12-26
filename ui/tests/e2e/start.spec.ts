@@ -102,12 +102,18 @@ test('the likely choice follows the recording and the words, and a choice of the
   const about = page.getByLabel('What should this video be?');
   await about.fill('A wide video of 30 seconds for the TV');
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
-  await expect(page.getByRole('radio', { name: /About 30 seconds/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^30 sec/ })).toBeChecked();
   await expect(page.getByText('from your words')).toHaveCount(2);
   await page.getByRole('radio', { name: /Upright/ }).check();
   await about.fill('A wide video of 20 seconds for the TV');
   await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
-  await expect(page.getByRole('radio', { name: /About 20 seconds/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^20 sec/ })).toBeChecked();
+  // and that is what the storyboard is made from
+  const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && !!r.postDataJSON().likely);
+  await make(page).click();
+  expect((await saved).postDataJSON()).toMatchObject({ likely: ['style', 'length'], style: 'talking-head', length: 20 });
+  await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+  expect(await page.locator('.screen').evaluate((e) => e.clientHeight > e.clientWidth)).toBe(true);
 });
 
 test('choices are there after a reload, and the storyboard gets them', async ({ page }) => {
@@ -169,6 +175,41 @@ test('a project is named after its file, renamed where it stands, and a second o
   await expect(page.getByRole('heading', { name: 'Summer' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'take 2' })).toBeVisible();
   await expect(page.getByText('Untitled')).toHaveCount(0);
+});
+
+test('a name that another project has leads to that one', async ({ page }) => {
+  await page.goto('');
+  for (const again of [false, true]) {
+    if (again) await page.goto('#/new');
+    await page.getByRole('button', { name: 'Start without a file' }).click();
+    await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
+    await expect(page.getByTestId('saved')).toHaveText('Saved');
+    const first = page.url();
+    if (!again) { await expect(page.getByText('You already have a project called Shoot.')).toHaveCount(0); continue; }
+    await expect(page.getByText('You already have a project called Shoot.')).toBeVisible({ timeout: 8000 });
+    await page.getByRole('button', { name: 'Continue it' }).click();
+    expect(page.url()).not.toBe(first);
+  }
+});
+
+test('Make the video on a project that was never made leads to its storyboard', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
+  await page.goto('#/take/take/talking-head/run');
+  await page.getByRole('button', { name: 'Make the video' }).first().click();
+  await expect(page).toHaveURL(/\/storyboard$/);
+});
+
+test('a card says how long the finished video is', async ({ page }) => {
+  await page.route('**/api/takes', async (r) => {
+    const got = await (await r.fetch()).json();
+    got.data = [{ take: 'boat', path: '', videos: ['boat.mp4'], sources: [{ file: 'boat.mp4', role: 'main', duration: 51 }], profiles: ['vlog'], hidden: false, runs: [{ profile: 'vlog', outdir: '', status: 'done', master: true, draft: false, running: null, name: 'Our boat', name_source: 'manual', updated: 1, length: 27.2 }] }];
+    await r.fulfill({ json: got });
+  });
+  await page.goto('');
+  await expect(page.locator('[data-take="boat"] p.meta')).toContainText('0:27');
+  await expect(page.locator('[data-take="boat"] p.meta')).not.toContainText('0:51');
 });
 
 test('Finish later keeps the project, also without footage, and it can be deleted', async ({ page }) => {
@@ -258,7 +299,7 @@ test.describe('without a network', () => {
     await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
     await about.fill('A wide video of 40 seconds');
     await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
-    await expect(page.getByRole('radio', { name: /About 40 seconds/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /^40 sec/ })).toBeChecked();
   });
 });
 
@@ -272,7 +313,8 @@ test.describe('a recording that takes long', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const tasks = page.getByRole('button', { name: 'Tasks: 1 running' });
     await tasks.click();
-    await expect(page.getByTestId('tasks-uploads')).toContainText(/big day\.mp4.*of 38 MB/);
+    await expect(page.getByTestId('tasks-uploads')).toContainText(/big day\.mp4.*of 38 MB, under 1 min left/);
+    await expect(page.getByTestId('tasks-uploads').getByRole('button', { name: 'Cancel sending big day.mp4' })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.getByRole('link', { name: 'Projects', exact: true }).click();
     await expect(page.locator('[data-take="big day"]').getByTestId('project-status')).toHaveText(/^\d+% here$/);
@@ -311,6 +353,16 @@ test.describe('a recording that takes long', () => {
     await expect(page.locator('.up')).toContainText('It was not finished when the page closed. Choose it again and it goes on from there.');
     await choose(page, join(dir, 'big day.mp4'));
     await expect(page.getByRole('progressbar', { name: 'big day.mp4 on its way' })).toBeVisible();
+  });
+  test('a lost connection says Paused, and it goes on by itself', async ({ page }) => {
+    await page.goto('');
+    await page.route('**/upload/**', (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
+    await choose(page, join(dir, 'long day.mp4'));
+    await expect(page.locator('.up')).toContainText('Paused at 0 B of 2.9 MB. It goes on by itself when Rushes can be reached.');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.unroute('**/upload/**');
+    await expect(page.locator('.up')).toHaveCount(0, { timeout: 25_000 });
+    await expect(page.locator('.facts')).toContainText('long day.mp4');
   });
   test('it can be cancelled', async ({ page }) => {
     await page.goto('');
@@ -370,13 +422,16 @@ test('the bar covers nothing at 1280 x 800, and nothing moves when an answer com
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.route('**/api/profiles?**', async (r) => { await new Promise((go) => setTimeout(go, 1200)); await r.continue(); });
   await page.route('**/api/ai', async (r) => { await new Promise((go) => setTimeout(go, 1200)); await r.continue(); });
+  await page.addInitScript(() => { const see = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!; Object.defineProperty(HTMLMediaElement.prototype, 'src', { ...see, set(v) { setTimeout(() => see.set!.call(this, v), 1500); } }); }); // the recording's length is known late
   await page.goto('');
   await choose(page, TAKE);
-  await expect(page.getByTestId('recording').locator('img')).toBeVisible();
+  await expect(page.locator('.facts')).toContainText('KB');
   const where = () => page.evaluate(() => ['.nav', '.name', '#about', '.grid'].map((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().top)));
   const early = await where();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeVisible();
-  await page.waitForTimeout(1300);
+  await expect(page.locator('.facts')).toContainText('0:51');
+  await expect(page.getByTestId('recording').locator('img')).toBeVisible();
+  await page.waitForTimeout(400);
   expect(await where()).toEqual(early);
   await page.getByText('More', { exact: true }).click();
   await page.locator('.rows > div').first().scrollIntoViewIfNeeded();

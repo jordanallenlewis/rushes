@@ -14,7 +14,7 @@
       {/each}
     </div>
   </fieldset>
-  <fieldset><legend>Length{#if told.length}<small>from your words</small>{/if}</legend>
+  <fieldset><legend>Length<small>about</small>{#if told.length}<small>from your words</small>{/if}</legend>
     <div class="options lengths">
       {#each lengths as l (l.id)}
         <label class="option"><input type="radio" name="length" value={l.id} class:mine={mine.length} checked={length === l.id} onchange={() => onlength(l.id)} />
@@ -25,12 +25,12 @@
 </div>
 
 <style>
-  .two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--s-7); }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s-6); }
   fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   legend { display: flex; align-items: baseline; gap: var(--s-4); margin-bottom: var(--s-4); padding: 0; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: 600; }
   legend small { color: var(--c-muted); font-size: var(--fs-sm); font-weight: 450; }
   .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); }
-  .lengths { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  .lengths { grid-template-columns: repeat(4, minmax(0, 1fr)); } /* room for all four, so that nothing moves when the recording's length is known */
   .option { position: relative; display: block; min-width: 0; cursor: pointer; }
   input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
   .face { display: flex; flex-direction: column; gap: var(--s-4); height: 100%; padding: var(--s-4); border-radius: var(--r-md); background: var(--c-raised); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow var(--m-fast) var(--ease), background-color var(--m-fast) var(--ease); }
@@ -40,13 +40,12 @@
   input:focus-visible + .face { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   .pic { display: grid; place-items: center; height: 64px; border-radius: var(--r-sm); background: var(--c-bg); }
   .pic i { display: block; overflow: hidden; border-radius: var(--r-xs); background: var(--c-line-strong); }
-  .wide { width: 92px; height: 52px; } .upright { width: 32px; height: 56px; }
+  .wide { width: min(92px, 100%); aspect-ratio: 16 / 9; } .upright { width: 32px; height: 56px; }
   img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .bar { place-items: center start; padding: 0 var(--s-5); }
-  .bar { background: linear-gradient(var(--c-line), var(--c-line)) center / calc(100% - 24px) 8px no-repeat, var(--c-bg); }
+  .bar { place-items: center start; padding: 0 var(--s-4); }
+  .bar { background: linear-gradient(var(--c-line), var(--c-line)) center / calc(100% - 16px) 8px no-repeat, var(--c-bg); }
   .bar i { height: 8px; min-width: 4px; background: var(--c-text); }
-  .words { display: flex; flex-direction: column; min-width: 0; }
+  .words { display: flex; flex-direction: column; min-width: 0; min-height: calc(var(--lh-md) + 2 * var(--lh-sm)); }
   b { font-weight: 550; } .words small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   @media (max-width: 1099px) { .two { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); } }
-  @media (max-width: 600px) { .options, .lengths { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

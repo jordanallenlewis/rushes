@@ -9,6 +9,7 @@
   import { describeAutonomy, startsLower } from '../lib/autonomy-text';
   import { compareProfiles, fmtBytes } from '../lib/home';
   import { hub } from '../lib/hub.svelte';
+  import { takeName } from '../lib/projects';
   import { copying, type HereFile } from '../lib/imports';
   import { serviceInUse } from '../lib/aiServices';
   import { shell } from '../lib/shell.svelte';
@@ -119,6 +120,9 @@
   $effect(() => { if (s && !nameOn) nameText = s.name; });
   function saveName() { nameOn = false; const t = nameText.replace(/\s+/g, ' ').trim(); if (s && t && t !== s.name) s.choose({ name: t }); nameText = s?.name ?? ''; }
 
+  /** Another project, not begun yet, that is called the same: most likely the one that was meant. */
+  const clash = $derived(s?.named === 'person' ? (shell.takes.find((t) => t.take !== take && !t.hidden && !t.runs.length && takeName(t).toLowerCase() === s.name.toLowerCase())?.take ?? null) : null);
+
   // recordings that are with the server already and wait for a project
   let arrived = $state<HereFile[]>([]);
   $effect(() => { if (!take && app.caps.imports) app.client.imports().then((i) => { arrived = i.here ?? []; }, () => undefined); });
@@ -172,6 +176,7 @@
         </div>
         <h1 class="sr-only">{s.name}</h1>
         <div class="named"><input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />{#if app.caps.start}<span aria-hidden="true"><Icon name="pencil" size={14} /></span>{/if}</div>
+        {#if clash}<p class="clash" role="status"><span>You already have a project called {s.name}.</span><button class="btn sm" onclick={() => clash && app.go({ view: 'new', take: clash })}>Continue it</button></p>{/if}
         <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
         {@render recordings()}
         {#if !forBoard && app.caps.start}<SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />{/if}
@@ -226,6 +231,7 @@
   .named { position: relative; margin: var(--s-5) calc(-1 * var(--s-4)) 0; } .named span { position: absolute; right: var(--s-4); top: 0; bottom: 0; display: grid; place-items: center; color: var(--c-faint); pointer-events: none; }
   .name { width: 100%; height: auto; padding: var(--s-1) var(--s-9) var(--s-1) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); text-overflow: ellipsis; }
   .name:hover:not([readonly]), .name:focus { background: var(--c-raised); }
+  .clash { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: var(--s-2) 0; }
   .facts { min-height: var(--lh-md); margin: 0; color: var(--c-muted); overflow-wrap: anywhere; }
   .files { margin-top: var(--s-4); }
   .file { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); margin: 0; }

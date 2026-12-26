@@ -55,7 +55,7 @@ export function lengthInWords(text: string): number | null {
 }
 
 export interface LengthChoice { id: number; label: string; says: string; share: number }
-const clock = (s: number) => (s < 60 ? `${s} seconds` : s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : s === 60 ? '1 minute' : `${s / 60} minutes`);
+const clock = (s: number) => (s < 60 ? `${s} sec` : s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : `${s / 60} min`);
 /** The lengths worth offering for this much recording. 0: as long as it needs. A length asked for in words is one of them. */
 export function lengthChoices(footage: number | null, wanted: number | null): LengthChoice[] {
   const sensible = [30, 60, 180, 600].filter((s) => !footage || s <= footage * 0.8).slice(0, 3);
@@ -63,7 +63,7 @@ export function lengthChoices(footage: number | null, wanted: number | null): Le
   const near = wanted && !sensible.includes(wanted) ? [...sensible].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0] : null;
   const all = [...sensible.filter((s) => s !== near), ...(wanted && !sensible.includes(wanted) ? [wanted] : [])].sort((a, b) => a - b);
   return [{ id: 0, label: 'As needed', says: 'Rushes decides', share: 1 },
-    ...all.map((s) => ({ id: s, label: `About ${clock(s)}`, says: footage && s >= footage ? 'Longer than your recording' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
+    ...all.map((s) => ({ id: s, label: clock(s), says: footage && s >= footage ? 'All there is' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
 }
 
 /** The shape of what was filmed; null while nothing is known about its picture. */
