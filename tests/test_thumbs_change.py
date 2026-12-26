@@ -10,7 +10,7 @@ import pytest
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.contract import RushesError
 from rushes.stages import thumbnails as stage
-from rushes.thumbs import pick
+from rushes.thumbs import context, offer, pick
 
 from .test_thumbs import _stage_ctx, _three_scenes, ffmpeg_only
 
@@ -38,6 +38,8 @@ def _no_reading(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(stage, "frame_fault", fail)
     monkeypatch.setattr(stage, "write_creative", fail)
     monkeypatch.setattr(stage, "judge_promises", fail)
+    monkeypatch.setattr(context, "frame_stats", fail)
+    monkeypatch.setattr(offer, "measure", fail)
 
 
 def _made(ctx_factory, tmp_path, style: str, face: bool, **more):  # noqa: ANN001, ANN003, ANN202
@@ -68,6 +70,39 @@ def test_new_words_on_the_second_leave_the_others_and_measure_nothing(ctx_factor
     _edit(ctx, None)
     stage.thumbnails(ctx)
     assert _pictures(ctx) == before, "taking the change back brings the first picture back"
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["poster", "face"])
+def test_new_words_with_video_broll_reuse_the_picture(ctx_factory, tmp_path, monkeypatch, style):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=style == "face", **{"thumbnails.style": style})
+    _three_scenes(ctx.take / "take.mp4")
+    clip = ctx.take / "insert.mp4"
+    clip.write_bytes((ctx.take / "take.mp4").read_bytes())
+    span = {"insert": "view", "clip_f0": 0, "clip_f1": 30, "out0": 1.0, "out1": 4.0}
+    ctx.w("broll.json").write_text(json.dumps({"fps": 10, "inserts": {"view": {"file": str(clip)}}, "spans": [span]}))
+    stage.thumbnails(ctx)
+    before = _pictures(ctx)
+    _no_reading(monkeypatch)
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "SNOW FELL"}]})
+    stage.thumbnails(ctx)
+    assert _doc(ctx)["items"][1]["text"] == "SNOW FELL" and _pictures(ctx)[::2] == before[::2]
+
+
+@ffmpeg_only
+def test_new_words_on_an_unlisted_frame_reuse_its_measurements(ctx_factory, tmp_path, monkeypatch):
+    ctx = _made(ctx_factory, tmp_path, "poster", False)
+    chosen = {"candidate": 2, "frame": 1.333}
+    assert all(abs(row["t"] - chosen["frame"]) > 0.02 for row in _doc(ctx)["frames"])
+    _edit(ctx, {"candidates": [chosen]})
+    stage.thumbnails(ctx)
+    before = _doc(ctx)["items"][1]
+    assert before["take_t"] == chosen["frame"]
+    _no_reading(monkeypatch)
+    _edit(ctx, {"candidates": [{**chosen, "text": "SNOW FELL"}]})
+    stage.thumbnails(ctx)
+    after = _doc(ctx)["items"][1]
+    assert after["text"] == "SNOW FELL" and after["frame_scores"] == before["frame_scores"]
 
 
 @ffmpeg_only
@@ -158,6 +193,21 @@ def test_a_private_moment_is_not_taken_and_the_card_says_why(ctx_factory, tmp_pa
     stage.thumbnails(ctx)
     card = _doc(ctx)["items"][0]
     assert card["source_t"] != 5.5 and any("private" in why for why in card["needs_a_look_reasons"])
+
+
+@ffmpeg_only
+def test_a_seek_cannot_show_a_private_picture(ctx_factory, tmp_path):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "poster", "thumbnails.count": 1})
+    ctx.w("scan.json").write_text(json.dumps({"enabled": True, "hits": [], "review": [], "prohibited": [[11.0, 11.9, "scan"]]}))
+    stage.thumbnails(ctx)
+    before = _pictures(ctx)
+    for at in (12.0, 11.97, 10.99):
+        assert "private" in (stage.moment_fault(ctx, at) or "")
+        for edit in ({"frame": at}, {"candidates": [{"candidate": 1, "frame": at}]}):
+            _edit(ctx, edit)
+            stage.thumbnails(ctx)
+            assert _pictures(ctx) == before
+            assert any("private" in why for why in _doc(ctx)["items"][0]["needs_a_look_reasons"])
 
 
 def test_a_wrong_entry_is_refused(ctx_factory):

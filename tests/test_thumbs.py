@@ -14,6 +14,8 @@ from PIL import Image
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines.matte import MATTE
 from rushes.engines.matte import fake_engine as fake_matte
+from rushes.thumbs import pick
+from rushes.thumbs.pick import default_measure
 
 from .conftest import has_ffmpeg
 
@@ -101,6 +103,12 @@ def _three_scenes(path: Path) -> None:
 
 def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(960, 540), **values):  # noqa: ANN001, ANN202
     from rushes.stages.cut import timeline
+
+    if face and pick.default_measure is default_measure:
+        # The test pattern has no real face to focus on or change of expression to refine.
+        ctx_factory.monkeypatch.setattr(pick, "default_measure", lambda: lambda t, rgb: {"ear": 0.3, "mar": 0.02})
+        ctx_factory.monkeypatch.setattr(pick, "REFINE", 0)
+        values.setdefault("thumbnails.min_face_sharpness", 0.0)
 
     defaults = {
         "thumbnails.count": 3,

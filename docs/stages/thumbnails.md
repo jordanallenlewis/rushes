@@ -27,12 +27,10 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 1. `pick_frame_scores` searches the moments the edit keeps, never a redaction or a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
-   picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
-   passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
-   fails it. Eyes are never judged more loosely when a take has few good frames, and half-closed lids (the blink measure)
-   are refused whatever the take's own level is. When eyes could be measured and no frame has open eyes and a clear
-   expression, the thumbnail goes without the speaker: another picture of the edit. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
-   need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
+   portraits that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp). The eye check stays the
+   same even when few frames pass. If Rushes cannot confirm open eyes and a clear expression, it leaves the speaker
+   out and says why. Your own frame choice still takes precedence. Frames without a clear difference in expression
+   also need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
    when the take has fewer distinct usable frames than requested, the stage writes fewer thumbnails and every card's
    `notices` says so. Only a generated scene may place the same cut-out again. Among frames with open eyes, a squint ranks lower. A smile ranks above every neutral face. Lips parted
    past a narrow gap (teeth showing) count as a grin only with a strong lip-corner lift and the jaw up (`real_smile`), so
@@ -96,8 +94,8 @@ without one falls back to its title card or title.
 video nor its title (`rushes.thumbs.promise.says_nothing`): a question (`WHY ICE MELTS`), a claim in which something happens
 (`MISSION WORKS`), an order (`CUT YOUR BILLS`), or a number with its meaning (`ONLY 10 DEGREES`). Words cut out of a sentence
 (`OTHER DIRECTION`, `HIGHER BASELINE`, `TWO DIFFERENT DIRECTIONS`) are refused with the reason; the writer tries again, and without a good line there are no words. The
-rules know common English verbs and refuse in doubt. The video's title, the edit's own cards and words a person wrote are
-not judged by this rule.
+rules know common English verbs and refuse in doubt. When Rushes shortens a title or a card, the shorter line must
+pass the same check. Rushes skips this check for a whole title, a whole card or words you type.
 
 **No title.** When nobody speaks and `package.title` is empty, the package stage calls the video `Untitled video`. That
 name never goes on a cover: without a title, a card or words of your own the cover is a whole frame without words, in
@@ -122,7 +120,8 @@ or optional OCR support also degrades without aborting the stage; the item expla
   good frame stay inside too. When the rest of the recording has a much better frame (for a portrait about a real smile
   over a neutral face, for a picture a score 1.3 times as high), it is not used: `outside` in
   `thumbnails.json` has its moment `t`, a small `picture` and `why`, and the studio offers it.
-- **Clean** (`rushes.thumbs.clean`). Each frame is held against the 1.2 seconds before and after it and refused when it is
+- **Clean** (`rushes.thumbs.clean`). Rushes checks the exact frame it will use against samples from the 1.2 seconds
+  before and after it. It refuses a frame when it is
   two pictures at once (a cross-fade, a wipe, blocks that froze), the middle of an effect between two steady scenes, has
   black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame that gives reason for
   doubt is held against the 4 seconds on each side too: a broken picture can stand still for a second, and a cross-fade
@@ -166,8 +165,10 @@ history, and only the thumbnails are made again. In `edits.json`:
 - **What cannot be done is refused before it is saved**, with the reason: more than 80 letters, a letter that no font here
   has, words that look private (`scan`), a moment that is not in the recording or shows something private, a thumbnail that
   does not exist, another frame for a made scene that shows no picture of the recording. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
-  why.
-- **Nothing is measured again.** Which frames were found, their measurements and which are clean are kept in
+  why. Rushes checks both the time you chose and the picture the recording returns, including the last picture
+  when the sound runs longer.
+- **New words reuse frame measurements.** Rushes keeps the frame scores and checks, including the scores of
+  B-roll and frames you chose yourself, in
   `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. Words that a person
   gives never change which frames are good.
 - A thumbnail that was changed has `own` (`text`, `frame`).
@@ -230,8 +231,9 @@ passes, the stage uses the headline-band style: the picture fills the thumbnail,
 
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
   footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
-  least a tenth of the picture tall, never from a span the scan or a redaction excludes. Portraits from outside the edit
-  (more than 30 s away only when their colours match the edit's own pictures) are only compared, for `outside`.
+  least a tenth of the picture tall, never from a span the scan or a redaction excludes. Rushes also samples footage
+  the edit left out, even without a face track. Those pictures are only compared for `outside`. More than 30 seconds
+  from the edit, their colours must also match the pictures in it.
 - **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
   of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
   head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
@@ -416,8 +418,10 @@ outrank the stage's own outputs on the same takes, concept families as a generat
 When all candidates are drawn, one model call sees the title, and for each candidate its words and what its picture
 shows, and says whether the three are one promise (`rushes.thumb-promise/1`, in `judge.promise`). It uses the settings of the
 pairwise judge below: `provider = "none"` skips it, and pictures are sent only with `send_frames`. A candidate that is refused
-fails the gate `one_promise`, needs a look with the reason, and never beats one that passed. Without a model nothing is
-refused here: the words passed the rules when they were written.
+fails the gate `one_promise`, needs a look with the reason and cannot win, even if the other candidate failed a
+different check. If every candidate fails this check, there is no best one. Without a valid reply, or after you
+change a candidate, `judge.promise` records `one_promise` as `null`. A notice says the match is unchecked and this
+check leaves the ranking alone.
 
 ### Pairwise judge
 

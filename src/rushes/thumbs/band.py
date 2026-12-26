@@ -34,6 +34,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from ..phrases import FUNCTION_WORDS, half_phrase, shorten
 from .own import ANTON, balanced, capitals, font_for, plain_letters, whole
+from .promise import says_nothing
 
 FONT = ANTON
 BAND_OPACITY = 0.85
@@ -227,12 +228,15 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = 
     seen: set[str] = set()
     for position, text in enumerate(texts):
         words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")]
+        original = len(words)
         words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
         while len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
         if words:
             words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
+        if len(words) < original and says_nothing(key):
+            continue
         if position < len(texts) - 1 and not _usable_headline(words):  # the title is the last resort
             continue
         if words and key not in seen:

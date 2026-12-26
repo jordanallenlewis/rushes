@@ -251,7 +251,7 @@ def fake_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def ctx_factory(tmp_path: Path):
+def ctx_factory(tmp_path: Path, monkeypatch):
     """A Ctx on a bare profile holding only the given flat keys (plus hardware.accel and plugins.allow)."""
     from rushes.pipeline import Ctx
     from rushes.profiles import Profile
@@ -262,6 +262,7 @@ def ctx_factory(tmp_path: Path):
         take.mkdir(exist_ok=True)
         return Ctx(take=take, outdir=take / "_rushes" / "t", profile=prof)
 
+    make.monkeypatch = monkeypatch
     return make
 
 

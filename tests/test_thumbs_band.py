@@ -218,11 +218,27 @@ def test_a_long_title_gives_a_whole_phrase_or_no_words():
     title = "Used to have the oldest bridge in the valley, now it is gone"
     assert fallback_headlines([], title)[0][0] == ["THE", "OLDEST", "BRIDGE", "IN", "THE", "VALLEY"]
     assert fallback_headlines([], title, 3)[0][0] == ["THE", "OLDEST", "BRIDGE"]
+    assert fallback_headlines([], "At the south pole", 3)[0][0] == ["THE", "SOUTH", "POLE"]
     assert headline_words([], fallback="Pumps leak quickly nearly everywhere", max_words=3) == ([], set())
     # the user's own series text is kept whole when no part of it stands alone
     assert headline_words([], "PUMPS LEAK *QUICKLY* NEARLY EVERYWHERE", max_words=3)[0][-1] == "EVERYWHERE"
     r = render_band(_frame(), (1280, 720), [], set(), ocr=False)
     assert r.brief["text"]["words"] == [] and all(r.gates.values())
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Other direction and the future",
+        "Higher baseline and global warming",
+        "Natural variability and climate change",
+        "Warmed a fifth of a degree",
+    ],
+)
+def test_shortening_a_title_or_card_never_leaves_a_scrap(title):
+    assert fallback_headlines([], title, 3) == [([], set())]
+    cue = {"kind": "title-card", "params": {"title": title}}
+    assert fallback_headlines([cue], "Only 10 degrees", 3)[0][0] == ["ONLY", "10", "DEGREES"]
 
 
 def test_fallback_headlines_skip_filler_repeats_and_split_contractions():

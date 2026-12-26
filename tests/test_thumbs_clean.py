@@ -8,13 +8,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import thumbnails as stage
 from rushes.thumbs import pick
 
-from .test_thumbs import _stage_ctx, ffmpeg_only
+from .test_thumbs import _picked, _stage_ctx, ffmpeg_only
 from .thumb_scenes import H, W, boat, machine, mountains, person
 
 FPS = 25
@@ -41,9 +41,10 @@ def _moving(image: Image.Image, n: int) -> list[np.ndarray]:
     ]
 
 
-def _film(path: Path, frames: list[np.ndarray]) -> Path:
+def _film(path: Path, frames: list[np.ndarray], fps: int = FPS) -> Path:
+    h, w = frames[0].shape[:2]
     raw = b"".join(frame.tobytes() for frame in frames)
-    command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
     subprocess.run([*command, "-crf", "14", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], input=raw, check=True)
     return path
 
@@ -63,6 +64,20 @@ def test_a_made_glitch_is_refused_all_the_way_through(film):
 
     for k in range(10):
         assert frame_fault(film, 2.0 + k / FPS), f"glitch frame {k}"
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("fps", [30, 60])
+def test_one_broken_frame_is_checked_at_the_exact_seek(tmp_path, fps):
+    still = np.asarray(person().resize((320, 180)))
+    broken = still.copy()
+    broken[:, :120] = broken[:, 145:] = 0
+    frames = [still] * (4 * fps)
+    frames[2 * fps] = broken
+    path = _film(tmp_path / "one.mp4", frames, fps)
+    assert stage.frame_fault(path, 2.0)
+    assert stage.frame_fault(path, 2.0 - 0.005)
+    assert stage.frame_fault(path, 2.0 + 0.005) is None
 
 
 @ffmpeg_only
@@ -464,6 +479,13 @@ def test_a_cut_out_needs_the_whole_head_with_a_clean_edge():
     assert head_fault(alpha[:, 600:], [x - 600, y, w, h]), "the canvas cuts through the face"
 
 
+def test_a_straight_cut_above_the_face_loses_the_crown():
+    for height in range(135, 155):
+        alpha, box = _head()
+        alpha[:height] = 0
+        assert stage.head_fault(alpha, box), height
+
+
 def _parts(ctx, film: Path, pieces: list[tuple[float, float]], runtime: float) -> None:  # noqa: ANN001
     """The edit is these parts of the made film."""
     (ctx.take / "take.mp4").write_bytes(film.read_bytes())
@@ -490,7 +512,7 @@ def test_the_stage_never_uses_a_broken_frame_or_one_outside_the_edit(ctx_factory
 
     def favourites(analysis, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
         good = pick_scores(analysis, *args, **kwargs)
-        return [{"t": t, "total": 99.0} for t in (2.2, 4.9, 8.4)] + good
+        return [_picked(t, total=99.0) for t in (2.2, 4.9, 8.4)] + good
 
     monkeypatch.setattr(stage, "pick_frame_scores", favourites)
     stage.thumbnails(ctx)
@@ -509,7 +531,7 @@ def test_the_stage_makes_none_from_an_effect_between_two_shots_of_a_speaker(ctx_
 
     def favourites(analysis, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
         good = pick_scores(analysis, *args, **kwargs)
-        return [{"t": t, "total": 99.0} for t in (2.55, 2.74, end - 0.1)] + good
+        return [_picked(t, total=99.0) for t in (2.55, 2.74, end - 0.1)] + good
 
     monkeypatch.setattr(stage, "pick_frame_scores", favourites)
     stage.thumbnails(ctx)
@@ -604,13 +626,48 @@ def test_no_speaker_rather_than_one_with_half_closed_eyes(ctx_factory, tmp_path,
 
 
 @ffmpeg_only
+def test_no_speaker_when_the_eyes_cannot_be_checked(ctx_factory, tmp_path, monkeypatch):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=2.5, **{"thumbnails.style": "poster"})
+    image = person()
+    draw = ImageDraw.Draw(image)
+    for x in (287, 353):
+        draw.rectangle((x - 16, 194, x + 16, 213), fill=(228, 175, 145))
+        draw.line((x - 15, 204, x + 15, 204), fill=(60, 38, 28), width=3)
+    _film(ctx.take / "take.mp4", [np.asarray(image)] * 25, 10)
+    monkeypatch.setattr(pick, "default_measure", lambda: None)
+    stage.thumbnails(ctx)
+    doc = _doc(ctx)
+    assert doc["items"][0]["source_t"] is None and not doc["frames"]
+    assert any("eyes" in text for text in doc["items"][0]["notices"])
+
+
+@ffmpeg_only
+def test_a_sharper_picture_without_a_face_outside_the_edit_is_only_offered(tmp_path):
+    import cv2
+
+    sharp = np.asarray(boat().resize((320, 180)))
+    soft = cv2.GaussianBlur(sharp, (0, 0), 1.2)
+    path = _film(tmp_path / "boat.mp4", [soft] * 50 + [sharp] * 50, 10)
+    for excluded in ([], [(5, 10)]):
+        outside = []
+        rows = pick.pick_frame_scores(
+            {}, path, 3, pictures_only=True, windows=[(0, 5)], excluded=excluded, outside=outside, max_candidates=8
+        )
+        assert rows and all(0 < row["t"] < 5 for row in rows)
+        if excluded:
+            assert not outside
+        else:
+            assert len(outside) == 1 and 5 < outside[0]["t"] < 10 and not outside[0]["in_edit"]
+
+
+@ffmpeg_only
 def test_a_much_better_frame_outside_the_edit_is_only_offered(ctx_factory, tmp_path, film, monkeypatch):
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=9.0)
     _parts(ctx, film, [(0.0, 2.0), (2.6, 4.2)], 9.4)
 
     def scores(*_a, outside, **_k):  # noqa: ANN002, ANN003, ANN202
-        outside.append({"t": 8.5, "total": 9.0})
-        return [{"t": 1.0, "total": 1.0}, {"t": 3.5, "total": 1.0}]
+        outside.append(_picked(8.5, total=9.0))
+        return [_picked(t, total=1.0) for t in (1.0, 3.5)]
 
     monkeypatch.setattr(stage, "pick_frame_scores", scores)
     stage.thumbnails(ctx)
@@ -628,7 +685,8 @@ def test_a_card_whose_head_is_cut_takes_the_next_best_frame(ctx_factory, tmp_pat
 
     engine = fake_engine("disc", id="matte/fake-clean")
     MATTE.register(engine)
-    monkeypatch.setattr(stage, "pick_frame_scores", lambda *_a, **_k: [{"t": t, "total": 9 - t} for t in (1.0, 5.0, 9.0)])
+    picks = [_picked(t, total=9 - t) for t in (1.0, 5.0, 9.0)]
+    monkeypatch.setattr(stage, "pick_frame_scores", lambda *_a, **_k: picks)
     real = stage.cached_cutouts
 
     def half_a_head(frames, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202

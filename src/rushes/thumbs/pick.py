@@ -43,6 +43,9 @@ With a face track (the ``analyze`` stage):
 extra); without it, a YuNet fallback (eye openness as the luma contrast of a patch at each eye point, mouth not
 measured), relative to the median in the same way; with neither, the expression terms are left out. Without any face
 sample the picker falls back to distinct pictures sampled across the edit.
+
+Invariants:
+- Better pictures outside the edit are only offered, even without faces. Test: tests/test_thumbs_clean.py::test_a_sharper_picture_without_a_face_outside_the_edit_is_only_offered
 """
 
 from __future__ import annotations
@@ -61,6 +64,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .. import media
+from ..contract import RushesError
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..util import fitting_command, log
 from . import burned, pictures
@@ -1265,7 +1270,23 @@ def pick_frames(
 EDGE_S = 0.2  # a frame this close to the edge of a piece, or of an excluded stretch, is left alone
 MUCH_BETTER = 1.5  # of `portrait_rank_score`: about a real smile over a neutral face
 MUCH_STRONGER = 1.3  # times the best picture of the edit: grain or light change a picture's score by a tenth
-OUTSIDE_LOOKS = 12  # faces read outside the edit, to tell of a much better one
+OUTSIDE_LOOKS = 12  # frames read outside the edit, to tell of a much better one
+
+
+def _discarded(rush: Path, windows: list[tuple[float, float]], offset: float) -> list[tuple[float, float]]:
+    """Gaps before, between and after the kept pieces, in take time."""
+    try:
+        info = media.probe(rush)
+        end = (media.picture_end(info) or media.format_duration(info, rush)) - offset
+    except (OSError, ValueError, RushesError, subprocess.SubprocessError):
+        return []
+    cursor = max(0.0, -offset)
+    gaps = []
+    for a, b in [*sorted(windows), (end, end)]:
+        if min(a, end) - cursor >= 2 * EDGE_S:
+            gaps.append((cursor, min(a, end)))
+        cursor = max(cursor, b)
+    return gaps
 
 
 def inside_edit(t: float, windows: list[tuple[float, float]] | None, excluded: list[tuple[float, float]] | None = None) -> bool:
@@ -1420,6 +1441,13 @@ def pick_frame_scores(
     clear = [s for s in boxed if not any(a - 0.2 <= float(s["t"]) <= b + 0.2 for a, b in excluded or [])]
     beside = pictures.portraits(clear, windows, scenes, off) if pictures_only else {}
     inside = set(plan)
+    if outside is not None and windows and pictures_only:
+        gaps = _discarded(rush, windows, off)
+        budget = min(max_candidates, OUTSIDE_LOOKS)
+        gaps = sorted(gaps, key=lambda gap: gap[1] - gap[0], reverse=True)[:budget]
+        for t, (shot, weight) in pictures.samples(gaps, [], excluded or [], budget, off).items():
+            if pictures.outside_edit(t - off, windows) >= EDGE_S:
+                plan[t] = (-1 - shot, weight)
     for t, shot in beside.items():
         plan.setdefault(t, (shot, 0.0))
     rows = []
@@ -1533,9 +1561,10 @@ def pick_frame_scores(
         part = part.crop([round(at * side) for at, side in zip((x, y, x + w, y + h), part.size * 2, strict=True)])
         return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
 
-    beyond = sorted((row for row in rows if not row["in_edit"]), key=lambda row: -row["total"])
+    beyond = [row for row in rows if not row["in_edit"]]
     rows = [row for row in rows if row["in_edit"]]
     picked = pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable, whole)
+    beyond = pictures.distinct(beyond, previews, 1, minimum) if beyond else []
     best_kept = max((float(row["strength"]) for row in picked), default=0.0)
     if outside is not None and beyond and beyond[0]["total"] >= best_kept * MUCH_STRONGER:
         outside.append({key: value for key, value in beyond[0].items() if key != "instead"})

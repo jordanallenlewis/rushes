@@ -4,6 +4,7 @@ Invariants:
 - The rules decide with no model; a model verdict is advice that code validates. Test: tests/test_thumbs_judge.py::test_rules_pick_the_best_with_no_model
 - A model reply has a strict schema, and a verdict for a candidate that fails its gates over one that passes is refused. Test: tests/test_thumbs_judge.py::test_a_model_cannot_pick_a_failing_candidate
 - Words, picture and title of all candidates are judged together in one call, and one that promises something else never wins. Test: tests/test_thumbs_promise.py::test_words_picture_and_title_are_judged_together_once
+- No answer leaves the match unknown. Test: tests/test_thumbs_promise.py::test_an_unchecked_promise_is_never_reported_as_a_match
 - No picture goes to any model unless ``thumbnails.judge.send_frames`` is true; then the disclosure check still applies. Test: tests/test_thumbs_judge.py::test_frames_stay_local_unless_sent_on_purpose
 
 The bar has four criteria, the ones the hand-made references are judged on: ``expression`` (a real smile, eyes open),
@@ -140,14 +141,21 @@ def promise_errors(data: Any, count: int) -> list[str]:
     return errors
 
 
+def unchecked(candidate: int) -> dict:
+    return {
+        "candidate": candidate,
+        "one_promise": None,
+        "why": "Rushes could not check whether the words, picture and title fit together.",
+    }
+
+
 def judge_promises(
     cards: list[Mapping[str, Any]], title: str, cfg: Mapping[str, Any], *, ask: Callable[..., Any] | None = None
 ) -> dict[str, Any]:
     """Whether words, picture and title of each card are one promise: all cards in one model call. ``candidates`` has a
-    verdict for each. Without a model the rules answer: the words passed them when they were written."""
+    verdict for each. Without a valid answer the match stays unknown."""
     settings = _settings(cfg)
-    rows = [{"candidate": index, "one_promise": True, "why": "the words make sense alone"} for index in range(1, len(cards) + 1)]
-    record: dict[str, Any] = {"method": "rules", "candidates": rows}
+    record: dict[str, Any] = {"method": "unchecked", "candidates": [unchecked(i) for i in range(1, len(cards) + 1)]}
     if not cards or str(settings.get("provider", "auto")) != "auto":
         return record
     timeout_s = max(1.0, float(settings.get("timeout_s", 120.0)))
@@ -244,6 +252,10 @@ def _total(card: Mapping[str, Any]) -> float:
     return float((card.get("score") or {}).get("total") or 0.0)
 
 
+def _mismatch(card: Mapping[str, Any]) -> bool:
+    return (card.get("gates") or {}).get("one_promise") is False
+
+
 def compare(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
     """The rules' verdict on one pair: per criterion ``A``/``B``/``tie``, the winner and whether it was close."""
     ma, mb = measure(a), measure(b)
@@ -261,9 +273,8 @@ def compare(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
         winner = "A" if _total(a) >= _total(b) else "B"
     else:
         winner = "A" if wins_a > wins_b else "B"
-    kept = [(card.get("gates") or {}).get("one_promise", True) for card in (a, b)]
-    if kept[0] != kept[1]:  # a strong picture whose words speak of something else still misleads
-        winner, close = ("A" if kept[0] else "B"), False
+    if _mismatch(a) != _mismatch(b):
+        winner, close = ("B" if _mismatch(a) else "A"), False
     rounded = {key: {"A": _round(ma[key]), "B": _round(mb[key])} for key in CRITERIA}
     return {"winner": winner, "criteria": criteria, "close": close, "measured": rounded}
 
@@ -283,6 +294,8 @@ def judge_errors(data: Any, a: Mapping[str, Any], b: Mapping[str, Any]) -> list[
     if data["winner"] == "tie":
         return []
     chosen, other = (a, b) if data["winner"] == "A" else (b, a)
+    if _mismatch(chosen):
+        errors.append("The words, picture and title do not fit together.")
     if not chosen.get("pass", True) and other.get("pass", True):
         errors.append(f"candidate {data['winner']} fails its gates while the other passes; it cannot win")
     return errors
@@ -403,6 +416,10 @@ def judge(
         best = pair["winner"]
     if tiers_used:
         record["method"] = "+".join(dict.fromkeys(tiers_used))
+    if _mismatch(cards[best]):
+        record["best"] = None
+        record["flags"].append("No thumbnail matches the video.")
+        return record
     record["best"] = best
     if not cards[best].get("pass", True):
         record["flags"].append(f"the judged best, candidate {best + 1}, fails its gates")

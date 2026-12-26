@@ -25,6 +25,7 @@ nothing around the frame is steady.
 `head_fault` checks a cut-out, before and after it is put into the thumbnail: the whole head, in one part, not cut straight.
 
 Invariants:
+- The first picture checked is the one the thumbnail uses. Test: tests/test_thumbs_clean.py::test_one_broken_frame_is_checked_at_the_exact_seek
 - A made glitch with black blocks and a cross-fade are refused from the first frame to the last. Test: tests/test_thumbs_clean.py::test_a_made_glitch_is_refused_all_the_way_through
 - A cut, a moving camera and a dark scene pass. Test: tests/test_thumbs_clean.py::test_clean_frames_pass_also_right_beside_a_cut
 - A broken picture that stands still for a while is no scene, also at the start and the end. Test: tests/test_thumbs_clean.py::test_a_broken_picture_that_stands_still_is_refused
@@ -36,6 +37,7 @@ Invariants:
 - A camera that moves a little and light that changes are clean. Test: tests/test_thumbs_clean.py::test_a_small_move_of_the_camera_and_changing_light_are_clean
 - A cut to another picture and back is clean, with all its straight lines. Test: tests/test_thumbs_clean.py::test_a_cut_away_and_back_is_clean
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
+- A straight cut across the crown matters even above the face box. Test: tests/test_thumbs_clean.py::test_a_straight_cut_above_the_face_loses_the_crown
 """
 
 from __future__ import annotations
@@ -108,9 +110,12 @@ def _read(src: Path | str, start: float, seconds: float, step: float = STEP_S, t
     """Grey pictures (N, ``times`` * HEIGHT, ``times`` * WIDTH), one every ``step`` from ``start`` on: the first is the frame
     at ``start``."""
     width, height = times * WIDTH, times * HEIGHT
-    picture = f"fps={1 / step:g},scale={width}:{height}:flags=area:in_range=auto:out_range=full,format=gray"
+    sample = f"select='gte(t-start_t,selected_n*{step:g}-0.000001)'"
+    picture = f"{sample},scale={width}:{height}:flags=area:in_range=auto:out_range=full,format=gray"
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, start):.3f}", "-t", f"{seconds:.3f}", "-i", str(src)]
-    raw = subprocess.run([*cmd, "-an", "-vf", picture, "-f", "rawvideo", "-"], capture_output=True).stdout
+    raw = subprocess.run(
+        [*cmd, "-an", "-vf", picture, "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True
+    ).stdout
     return np.frombuffer(raw[: len(raw) // (width * height) * width * height], np.uint8).reshape(-1, height, width)
 
 
@@ -627,6 +632,9 @@ def head_fault(alpha: np.ndarray, face: list[float] | tuple[float, ...]) -> str 
     # an outline that stays in one column, where the picture itself does not end (wide hair may reach past its edge)
     ends = [max(0.0, -x0 * scale), min(float(head.shape[1]), (alpha.shape[1] - x0) * scale) - 1]
     part = parts == main
+    top = part[:, round(middle - 0.3 * wide) : round(middle + 0.3 * wide)].argmax(axis=0)
+    if top.size and top.min() > 0 and np.ptp(top) <= 1:
+        return HEAD_STRAIGHT
     side = [np.where(part.any(axis=1), part.argmax(axis=1), -1)]
     side.append(np.where(part.any(axis=1), part.shape[1] - 1 - part[:, ::-1].argmax(axis=1), -1))
     run = round(STRAIGHT * 120)

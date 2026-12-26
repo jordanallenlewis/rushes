@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -47,6 +48,11 @@ from .test_thumbs import _stage_ctx, ffmpeg_only
         "if it melts",
         "the last 10",
         "work week",
+        "tree rings",
+        "bus stops",
+        "stock prices",
+        "rain drops",
+        "tax cuts",
         "",
     ],
 )
@@ -86,6 +92,9 @@ def test_scraps_of_a_sentence_are_refused(scrap):
         "Sleep better",
         "3 ways to save",
         "PRICES WENT HIGHER",
+        "The oldest bridge",
+        "Water falls",
+        "The bell rings twice",
     ],
 )
 def test_words_that_say_something_alone_pass(line):
@@ -134,6 +143,12 @@ def test_a_line_from_the_talk_says_something_or_there_is_none():
     assert line is None or says_nothing(" ".join(part["text"] for part in line["lines"])) is None
 
 
+def test_a_plural_noun_from_the_talk_is_no_claim():
+    request = replace(INTERVIEW, transcript_excerpt="We counted the tree rings to find its age.")
+    line = transcript_headline(request, taken=lambda _text: False)
+    assert not line or " ".join(part["text"] for part in line["lines"]) != "TREE RINGS"
+
+
 def _card(n: int, text: str, **more) -> dict:  # noqa: ANN003
     plate = {"id": "a", "kind": "broll", "description": f"picture {n}"}
     return {"file": f"thumbnail_{n}.jpg", "text": text, "plates": [plate], "gates": {}, "pass": True, **more}
@@ -158,11 +173,24 @@ def test_words_picture_and_title_are_judged_together_once():
     assert verdict["method"] == "local" and [row["one_promise"] for row in verdict["candidates"]] == [True, False, True]
 
 
+@pytest.mark.parametrize("provider", ["none", "auto"])
+def test_an_unchecked_promise_is_never_reported_as_a_match(provider):
+    def missing(*_args, **_kwargs):
+        assert provider == "auto"
+        return TierAnswer(None, None, "no reply", [])
+
+    cards = [_card(1, "WHY BUSES STOP"), _card(2, "WHY ICE MELTS")]
+    result = judge_promises(cards, "Why ice melts", {"thumbnails.judge.provider": provider}, ask=missing)
+    for row in result["candidates"]:
+        assert row["one_promise"] is None and "check" in row["why"].lower()
+
+
 def test_a_card_that_promises_something_else_never_wins():
     good = _card(1, "WHY ICE MELTS", score={"total": 0.4}, gates={"one_promise": True})
     other = _card(2, "ONLY 10 DEGREES", score={"total": 0.9}, gates={"one_promise": False})
     off = {"thumbnails": {"judge": {"provider": "none"}}}
     assert judge([good, other], off)["best"] == 0 and judge([other, good], off)["best"] == 1
+    assert judge([other], off)["best"] is None
 
 
 @ffmpeg_only

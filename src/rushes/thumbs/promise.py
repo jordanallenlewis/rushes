@@ -15,6 +15,7 @@ reason and tries again, and without a good line the picture stands alone. Words 
 Invariants:
 - The phrases of #1046 and #1073 are refused, "only 10 degrees" passes. Test: tests/test_thumbs_promise.py::test_scraps_of_a_sentence_are_refused
 - A question, a number with its meaning and a claim pass. Test: tests/test_thumbs_promise.py::test_words_that_say_something_alone_pass
+- A plural noun alone is no evidence of a verb. Test: tests/test_thumbs_promise.py::test_a_plural_noun_from_the_talk_is_no_claim
 """
 
 from __future__ import annotations
@@ -97,6 +98,15 @@ def _forms(verb: str) -> set[str]:
 
 _BARE = frozenset(_REGULAR)
 _MANY = frozenset("people men women children".split())
+_PLURALS = frozenset(
+    "attacks blocks calls changes charges checks claims costs cracks crashes cuts drinks drops flies hits lights "
+    "plans rings rolls rules shifts shows sounds starts stops strikes talks turns visits walks warnings".split()
+)
+_DIRECTIONS = frozenset("north northeast east southeast south southwest west northwest".split())
+_SUPERLATIVES = frozenset(
+    "highest lowest biggest smallest largest greatest warmest coldest coolest hottest fastest slowest longest shortest "
+    "best worst strongest weakest oldest newest earliest latest cheapest safest deepest widest tallest".split()
+)
 _VERBS = frozenset(_REGULAR) | frozenset(_IRREGULAR) | frozenset(form for verb in _REGULAR for form in _forms(verb))
 
 
@@ -110,6 +120,8 @@ def _about(low: list[str], i: int) -> bool:
     form needs more than one of them: "rivers move", but "climate change" is a thing."""
     before = [word for word in low[:i] if not word.endswith("ly")]
     subject = before[-1] if before else ""
+    if i == len(low) - 1 and low[i] in _PLURALS and subject not in ("he", "she", "it", "everyone", "nobody"):
+        return False
     if low[i] in _BARE:
         return subject in ("i", "we", "you", "they", *_MANY) or (
             subject.endswith("s") and not subject.endswith(("ss", "us", "is"))
@@ -143,6 +155,8 @@ def says_nothing(line: str) -> str | None:
     low = [w.replace("’", "'") for w in re.findall(r"[^\W_]+(?:['’.,-][^\W_]+)*", line.lower())]
     if not low:
         return "no words"
+    if len(low) >= 3 and low[0] == "the" and low[1] in _SUPERLATIVES | _DIRECTIONS and _names(low[2]):
+        return None
     if low[-1] in _PART and "of" not in low:
         return f"'{low[-1]}' is a part of something nobody names"
     if (low[0] in _QUESTION or line.rstrip().endswith("?")) and len(low) >= 3:

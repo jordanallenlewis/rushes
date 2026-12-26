@@ -126,6 +126,15 @@ def test_the_model_verdict_is_used_when_valid(strong, weak):
     assert record["pairs"][0]["rules"]["winner"] == "A"  # the rules' view is still recorded
 
 
+def test_a_model_cannot_choose_a_mismatch_over_a_card_that_failed_another_check(strong, weak):
+    strong.update({"pass": False, "gates": {"one_promise": False}})
+    weak.update({"pass": False, "gates": {"one_promise": True, "text_contrast": False}})
+    for cards, winner in (([strong, weak], "A"), ([weak, strong], "B")):
+        reply = _reply(winner)
+        record = judge(cards, {}, ask=lambda *_a, reply=reply, **_kw: TierAnswer(reply, "local", "ok", []))
+        assert record["best"] == cards.index(weak) and record["method"] == "rules"
+
+
 def test_a_model_cannot_pick_a_failing_candidate(strong, weak):
     weak["pass"] = False
     assert judge_errors(_reply("B"), strong, weak)

@@ -3,6 +3,7 @@
 Invariants:
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
+- A chosen moment and the picture it decodes must both be clear. Test: tests/test_thumbs_change.py::test_a_seek_cannot_show_a_private_picture
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
@@ -14,12 +15,12 @@ Invariants:
 - A finished thumbnail whose head is cut, or has a halo, gives way to the next best frame. Test: tests/test_thumbs_clean.py::test_a_card_whose_head_is_cut_takes_the_next_best_frame
 - A speaker needs open eyes and a clear expression, else a picture without the speaker. Test: tests/test_thumbs_clean.py::test_no_speaker_rather_than_one_with_half_closed_eyes
 - A change to one thumbnail makes only that one again and measures no frame. Test: tests/test_thumbs_change.py::test_new_words_on_the_second_leave_the_others_and_measure_nothing
+- A frame chosen outside the list keeps its measurements too. Test: tests/test_thumbs_change.py::test_new_words_on_an_unlisted_frame_reuse_its_measurements
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
 """
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import hashlib
 import itertools
@@ -78,7 +79,7 @@ from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutouts, cutout_lane, detect_faces, picture_map, picture_workers
 from ..thumbs.judge import judge as judge_candidates
-from ..thumbs.judge import judge_promises
+from ..thumbs.judge import judge_promises, unchecked
 from ..thumbs.keep import (
     SET,
     Measured,
@@ -117,7 +118,7 @@ from ..thumbs.score import Layout, expression_value, layout_from_render, rank, s
 from ..thumbs.score import score as score_candidate
 from ..thumbs.screen_part import screen_part
 from ..timeline import from_dicts, screen_indices, video_offset_s
-from ..util import log, run
+from ..util import log, out, run
 
 DIR = "thumbs"
 PICK_SHARE = 0.35
@@ -418,13 +419,19 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
 LAST_PICTURE_S = 1.0  # a recording's last picture may stand this long before its end
 
 
-def _last_shown(src: Path, at: float, work: Path) -> float:
-    """``at``, or the last moment before it that has a picture: sound often runs on a little longer."""
+def _last_shown(src: Path, at: float) -> tuple[float, float] | None:
+    """The seek and the timestamp of the picture it returns, both in recording time."""
     for back in (0.0, 0.04, 0.1, 0.2, 0.5, LAST_PICTURE_S):
-        with contextlib.suppress(RushesError):
-            _grab(str(src), at - back, work / "last.png", work_height=90)
-            return round(at - back, 3)
-    return at
+        seek = max(0.0, round(at - back, 3))
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seek:.3f}", "-copyts", "-start_at_zero", "-i", src]
+        cmd += ["-frames:v", "1", "-an", "-vf", "scale=2:2", "-fps_mode", "passthrough", "-enc_time_base", "1/1000000"]
+        for line in out([*cmd, "-f", "framecrc", "-"]).splitlines():
+            fields = line.split(",")
+            if len(fields) >= 3 and fields[0] == "0":
+                return seek, int(fields[2]) / 1_000_000
+        if not seek:
+            break
+    return None
 
 
 MAX_EDGE_HALO = 3.0  # mean luma lift (0-255) of a ring just outside the cut-out over the plate; thumbnails.max_edge_halo
@@ -455,11 +462,7 @@ def flattering_first(rows: list[dict]) -> list[dict]:
 
 
 def speaker_rows(rows: list[dict]) -> list[dict]:
-    """The rows a thumbnail may show the speaker on. Where the eyes were measured, only frames with open eyes and a clear
-    expression (`frame_flattering`), even when that leaves none: the thumbnail then goes without the speaker. Where
-    nothing could be measured on any frame, all of them stay, and the stage flags each card."""
-    if not any(row.get("eye_open") is not None for row in rows):
-        return list(rows)
+    """Pictures of the edit, manual choices and portraits with a confirmed clear expression."""
     return [row for row in rows if "shot" in row or frame_flattering(row)[0]]
 
 
@@ -930,13 +933,10 @@ def _band_frames(
     ranked frames of the edit's other shots. ``prepare(item)`` measures a frame (``item["worth"]``): one far weaker than the
     best gives its place to the next, and is returned in the second list. ``fault(row)`` says why a frame is no clean picture."""
     spare = count + SPARE_FRAMES if count > 1 else count
-    flattering = [row for row in rows if frame_flattering(row)[0]]
-    if any("shot" in row for row in rows):  # pictures have no measured expression: beside the person's own frame they stay
-        flattering = [row for row in rows if row.get("manual") or "shot" in row]
 
     def presenter() -> Iterator[dict]:
         shown: list[float] = []
-        for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
+        for row in speaker_rows(rows):
             at = float(row["t"])
             if ("shot" in row or all(abs(at - old) >= MIN_GAP_S for old in shown)) and not fault(row):
                 shown.append(at)
@@ -1005,9 +1005,10 @@ NO_MODEL = "no creative model answered: the headline comes from the edit's own c
 NO_LINE = "no words: no line is clear to someone who has not seen the video, or another thumbnail has it"
 NOT_IN_EDIT = "you chose this frame from the recording: it is not in the finished edit"
 OWN_FAULT = "the frame you chose is no clean picture"
-PRIVATE_MOMENT = "something private is said or shown at the moment you chose: another frame is used"
+PRIVATE_MOMENT = "that moment would show a private picture"
+UNCERTAIN_MOMENT = "Rushes could not check the picture at that moment"
 OUTSIDE = "a much better picture of the recording is not in the video: choose it if you want it"
-WITHOUT_SPEAKER = "no speaker: no other frame shows open eyes and a clear expression"
+WITHOUT_SPEAKER = "There is no speaker because Rushes could not confirm open eyes and a clear expression."
 FEW_PICTURES = "the rest of the edit is nearly the same picture, blurred, or too dark or bright"
 FEW_PORTRAITS = "no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture"
 
@@ -1236,7 +1237,11 @@ def _band_thumbnails(
                 item["parts"] = parts[1:]
         if "strength" not in row:
             shown = _cover_view(rgb, canvas, closeup, faces)
-            row = {**offer.measure(rgb, shown, position, faces, quality, height_share=words_share), "manual": row.get("manual")}
+            key = key_of(hashlib.sha256(rgb).hexdigest(), rgb.shape, shown, position, faces, words_share)
+            worth = Measured(work).ask(
+                f"worth{number}", key, lambda: offer.measure(rgb, shown, position, faces, quality, height_share=words_share)
+            )
+            row = {**worth, "manual": row.get("manual")}
         item["worth"] = row
 
     # a screen is judged on the part that shows, which takes reading it: not here
@@ -1943,13 +1948,16 @@ def _record_scores(ctx: Ctx, cards: list[dict], verdict: dict) -> None:
 def _promised(cards: list[dict], title: str, cfg: dict) -> dict:
     """Words, picture and title of every card, judged together once (#1046): gate ``one_promise``."""
     verdict = judge_promises(cards, title, cfg)
+    if cards and verdict["method"] == "unchecked":
+        log(verdict["candidates"][0]["why"])
     for card, row in zip(cards, verdict["candidates"], strict=True):
+        if row["one_promise"] is None:
+            continue
         card["gates"]["one_promise"] = row["one_promise"]
         if not row["one_promise"]:
             card["pass"] = False
             card["needs_a_look"] = True
-            said = f"words, picture and title do not promise the same: {row['why']}"
-            card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], said]))
+            card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], row["why"]]))
     return verdict
 
 
@@ -2005,7 +2013,7 @@ READS = [
     "hardware.remote_families",
     "models.auto_fetch_core",
 ]
-VERSION = 21
+VERSION = 22
 
 
 @stage(
@@ -2184,22 +2192,33 @@ def words_fault(ctx: Ctx, text: str) -> str | None:
 
 def moment_fault(ctx: Ctx, at: float) -> str | None:
     """Why the moment ``at`` (seconds of the take) has no picture for a thumbnail of this video."""
+    return _moment(ctx, at)[1]
+
+
+def _moment(ctx: Ctx, at: float) -> tuple[float, str | None]:
+    """Resolve a choice once, before it is saved or used, including a last picture that stands until the end."""
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
     role = presenter_role(ctx, ingest, analysis)
     offset = float(candidate_analysis(ctx, {"pieces": []}, ingest, [], role)["rushes"][role].get("offset") or 0.0)
+    pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"] if ctx.w("edl.json").exists() else []
+    private = redaction_windows(ctx, pieces)
+    if any(a <= at <= b for a, b in private):
+        return at, PRIVATE_MOMENT
     try:
         found = media.probe(ingest[role])
         length = media.picture_end(found) or media.format_duration(found, ingest[role])
-    except (OSError, ValueError, RushesError, subprocess.SubprocessError):  # it cannot be read here: the step says so
-        return None
-    if why := typed.moment_fault(at, max(0.0, -offset), length - offset):
-        return why
-    if ctx.w("edl.json").exists():
-        private = redaction_windows(ctx, read_artifact(ctx.w("edl.json"), "edl")["pieces"])
-        if any(a <= at <= b for a, b in private):
-            return PRIVATE_MOMENT
-    return None
+        if why := typed.moment_fault(at, max(0.0, -offset), length - offset):
+            return at, why
+        shown = _last_shown(Path(ingest[role]), at + offset)
+    except (OSError, ValueError, RushesError, subprocess.SubprocessError):
+        shown = None
+    if shown is None:
+        return at, UNCERTAIN_MOMENT
+    seek, picture = (round(t - offset, 6) for t in shown)
+    if any(a <= seek <= b or a <= picture <= b for a, b in private):
+        return at, PRIVATE_MOMENT
+    return seek, None
 
 
 NO_PICTURE = "this thumbnail is a made scene and shows no picture of the recording: change its words, or choose another one"
@@ -2216,7 +2235,8 @@ def _possible(ctx: Ctx, change: dict, card: dict | None = None) -> tuple[dict, l
     text, at = typed.clean(change.get("text")), change.get("frame")
     faults = [words_fault(ctx, text) if str(change.get("text") or "").strip() else None, None]
     if at is not None:
-        faults[1] = moment_fault(ctx, float(at)) or (NO_PICTURE if shows_no_frame(card) else None)
+        at, why = _moment(ctx, float(at))
+        faults[1] = why or (NO_PICTURE if shows_no_frame(card) else None)
     use = {} if not text or faults[0] else {"text": text}
     use |= {} if at is None or faults[1] else {"frame": float(at)}
     return use, [why for why in faults if why]
@@ -2351,7 +2371,12 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
             _say(card, said)
             continue
         made["own"] = [name for name in ("text", "frame") if name in use]
-        made["gates"]["one_promise"] = True  # a person chose it
+        made["gates"].pop("one_promise", None)
+        row = unchecked(number)
+        made["notices"].append(row["why"])
+        promises = doc["judge"].get("promise", {}).get("candidates", [])
+        if number <= len(promises):
+            promises[number - 1] = row
         _say(made, said)
         cards[number - 1] = made
         redone = True
@@ -2448,7 +2473,17 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         return faults[at]
 
     headline_words = _headline_words(ctx, words, windows, redacted)
-    broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
+
+    def inserts() -> list[dict]:
+        if only or not ctx.w("broll.json").exists():
+            return []
+        doc = read_artifact(ctx.w("broll.json"), "broll")
+        metadata = ingest.get("broll") or {}
+        files = [
+            file_id(row["file"]) for source in (doc.get("inserts") or {}, metadata) for row in source.values() if row.get("file")
+        ]
+        return measured.ask("broll", key_of(doc, metadata, files), lambda: broll_frames(doc, ingest))
+
     limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
     threads = ctx.compute_threads()
     work_height = max(0, int(settings.get("work_height", 0) or 0))
@@ -2576,7 +2611,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     )
     rows = [row for row in rows if inside_edit(float(row["t"]) - offset, windows, redacted)]
     speaker_shown = speaker_rows(rows)
-    no_speaker = len(speaker_shown) < len(rows)
+    no_speaker = not pictures_only and not faceless and (not rows or len(speaker_shown) < len(rows))
     rows = speaker_shown
     manual = edit.get("frame")
     if asked:
@@ -2588,19 +2623,19 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
         elif any(start <= float(idea) <= end for start, end in redacted):
             why_not = "something private is said or shown at that moment"
-        elif gone := moment_fault(ctx, float(idea)):
-            why_not = gone
+        elif (resolved := _moment(ctx, float(idea)))[1]:
+            why_not = resolved[1]
         elif still_candidates:
             why_not = "the profile gives its own picture (thumbnails.subject_still)"
-        elif dirty := fault({"t": float(idea) + offset}):
+        elif dirty := fault({"t": resolved[0] + offset}):
             why_not = f"that moment is no clean picture: {dirty}"
         else:
-            why_not, manual = "", float(idea)
-        follow(why_not, **({} if why_not else {"source_t": round(float(idea) + offset, 3)}))
+            why_not, manual = "", resolved[0]
+        follow(why_not, **({} if why_not else {"source_t": round(manual + offset, 3)}))
     if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
         kept = any(start <= float(manual) <= end for start, end in windows)
         at = float(manual) + offset
-        rows.insert(0, {"t": _last_shown(rush, at, work), "manual": True, "limits": limits, "in_edit": kept})
+        rows.insert(0, {"t": round(at, 3), "manual": True, "limits": limits, "in_edit": kept})
         fault(rows[0])
     better = _outside(ctx, next((row for row in outside if not fault(row)), None), rush, offset, exposure)
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
@@ -2629,6 +2664,14 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         recipes = [card.pop(RECIPE, {}) for card in _noted(ctx, ingest, document["items"])]
         for card in document["items"]:
             at = card.get("source_t")
+            if (
+                no_speaker
+                and not only
+                and manual is None
+                and (at is None or "shot" in (card.get("frame_scores") or {}))
+                and not card.get("cutout")
+            ):
+                card["notices"].append(WITHOUT_SPEAKER)
             card["take_t"] = None if at is None else round(float(at) - offset, 3)
         return document, {"recipes": recipes, "rows": offered}
 
@@ -2637,7 +2680,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         chosen = dict(only.recipe.get("item") or only.recipe["candidate"])
         source = only.recipe.get("source_t") if only.at is None else float(only.at) + offset
         if source is not None:
-            at = _last_shown(rush, round(float(source), 3), work)
+            at = round(float(source), 3)
             known = next((row for row in only.rows if abs(float(row["t"]) - at) < 0.02), {})
             in_edit = any(start <= at - offset <= end for start, end in windows)
             row = {"limits": limits, "in_edit": in_edit, **known, "t": at, "manual": True}
@@ -2659,7 +2702,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             offset=offset,
             words=headline_words,
             graphics=graphics,
-            broll=broll_frames(broll_doc, ingest),
+            broll=inserts(),
             title=title,
             canvas=(width, height),
             work=work,
@@ -2725,7 +2768,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     for path, choice in panel_choices.items():
         if choice.crop is None:
             log(f"INFO: thumbnails: skipped screen panel {path.name}: {choice.reason}")
-    broll = broll_frames(broll_doc, ingest) if bool(ctx.p("thumbnails.broll_plates", True)) else []
+    broll = inserts() if bool(ctx.p("thumbnails.broll_plates", True)) else []
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     matte, matte_reason = (
         _cutout_engine(ctx)
@@ -3232,7 +3275,6 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
                     [
                         *([candidate["instead"]] if candidate.get("instead") else []),
                         *([] if candidate["score"].get("in_edit", True) else [NOT_IN_EDIT]),
-                        *([WITHOUT_SPEAKER] if no_speaker and "shot" in candidate["score"] else []),
                         *([neutral_note] if neutral_note else []),
                         *([few_note] if few_note else []),
                         *asset_notes,
