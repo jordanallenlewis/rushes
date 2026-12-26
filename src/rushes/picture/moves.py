@@ -30,7 +30,9 @@ within ``HARD_MAX`` of wide and that step below it; one that cannot have clear s
 A jump cut no move changes the framing across gets a **cut cover** (the quiet category, ``COVER_KINDS``, id prefix
 ``cover:``; never animated, no SFX, outside ``max_per_min`` and ``min_gap_s``). A visible face jump gets a static
 reframe or a clean cut. Only closely matching face boxes may dissolve on the same rush, and only where the body did
-not move (``cfg["join_motion"]``, ``pose_distance`` over ``POSE_MATCH``: a straight cut); a big pose jump
+not move (``cfg["join_motion"]``, ``pose_distance`` over ``POSE_MATCH``, and ``cfg["join_hands"]``, ``hand_distance``
+from ``HAND_MATCH`` on, #1000): there the piece is shown a clear step closer when nothing else moves the camera and the
+source has the pixels, else it is a straight cut. A big pose jump
 (``POSE_JUMP``) gets the static reframe like a big face jump (#695). Cuts between two moments of
 one screen never move the picture: a small, scattered change gets a short dissolve, anything else a plain cut
 (``screen_distance``).
@@ -49,6 +51,9 @@ scale to ``headroom x max_upscale``; ``"warn"`` keeps it (qa then fails above ``
 decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids``).
 
 Invariants:
+- A dissolve between two views of the speaker needs the whole person in the same place in every frame it mixes; without
+  that measure there is none. Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
+- An approved dissolve to another picture or a screen is not judged by hands and body. Test: tests/test_blend_whole_person.py::test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check
 - A short still before a push holds the previous framing across a visible face cut below moves.min_cut_step.
   Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
 - A close-up's steps are at least moves.min_cut_step, every other step at most MAX_CUT_STEP, also after a review veto.
@@ -63,7 +68,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Set
+from collections.abc import Collection, Set
 from dataclasses import dataclass, field
 
 from ..join_style import CUT_S, apart, chapter_cuts, edited_cut, edited_s
@@ -103,6 +108,11 @@ MORPH_FRAMES = 8  # a morph cut: the frames around a visible jump nothing else c
 POSE_STEP = 24  # a pixel whose luma (0..255, small gray frames) changes by more than this has moved
 POSE_MATCH = 0.03  # over this share of the picture moved, no dissolve: a straight cut is cleaner
 SCREEN_SAME = 0.002  # a screen that changes less than this across a cut looks the same: nothing to cover
+HAND_STEP = 14  # a hand is often close in brightness to the shirt behind it: any colour channel that changes by more counts
+HAND_AREA = 20  # hands are looked for in squares this many times narrower than the picture: 96 px of 1920
+MOUTH = (0.28, 0.66, 0.72, 0.94)  # left, top, right, bottom of the mouth in a face box: lips that move are no hand
+MOUTH_SPILL = 0.25  # a change with more than this share of it outside the mouth is no lips: a hand that passes over it
+HAND_MATCH = 0.4  # from this share of one such square on, a hand, an arm or a shoulder is in another place: no dissolve
 POSE_JUMP = 0.08  # from this share on the pose visibly jumps: a deliberate punch-in (static reframe) when there is room
 MIN_GLIDE_S = 1.5  # a framing change that is not deliberate is a slow move over at least this long, never a step
 DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
@@ -371,6 +381,7 @@ def plan(
     # Older callers supplied only face tracks. The stage always supplies an explicit set, even when empty.
     screens = set(cfg["screen_pieces"]) if "screen_pieces" in cfg else None
     motion = {int(k): v for k, v in (cfg.get("join_motion") or {}).items() if v is not None}  # #695, by piece index
+    hands = {int(k): float(v) for k, v in (cfg.get("join_hands") or {}).items() if v is not None}  # #1000, likewise
     info = []
     for k, p in enumerate(pieces):
         a, b = float(p["src0"]), float(p["src1"])
@@ -391,7 +402,8 @@ def plan(
         o0, o1 = float(p["out0"]), float(p["out1"])
         chapter = k > 0 and any(o0 - 1e-6 <= t < o1 for t in chap_t)
         info.append({"k": k, "box": box, "frontal": frontal, "kind": kind, "after": after, "chapter": chapter, "words": pw,
-                     "a": a, "b": b, "o0": o0, "o1": o1, "edge0": edge0, "edge1": edge1, "body": motion.get(k)})  # fmt: skip
+                     "a": a, "b": b, "o0": o0, "o1": o1, "edge0": edge0, "edge1": edge1, "body": motion.get(k), "hands": hands.get(k),
+                     "blind": "join_motion" in cfg and motion.get(k) is None})  # fmt: skip
 
     # what is said (salience) and how (prosody): every scored sentence is a moment; the salient ones drive the moves
     moments = _moments(S_of, sal, pro)
@@ -708,17 +720,22 @@ def plan(
     total = max([frames, *(g.f1 for g in segments(moves))])
     sc, cx, cy = sample(segments(moves), total)
     clean = set()
+    shown_as_screen = {i["k"] for i in info if i["kind"] == "screen"}
+    twice = {k for k in range(1, len(pieces)) if person_on_both_sides(pieces, faces, k, shown_as_screen)}
     for k in range(1, len(pieces)):
         f = int(pieces[k]["f0"])
         a, b = info[k - 1]["edge1"], info[k]["edge0"]
+        if k not in twice:
+            continue
         if info[k - 1]["kind"] != "face" or info[k]["kind"] != "face":
+            if _moved(info, k):  # the speaker shows only near the cut, on both sides of it
+                clean.add(f)
             continue
         if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
             continue
         left = zoom_box(a, sc[f - 1], cx[f - 1], cy[f - 1])
         right = zoom_box(b, sc[f], cx[f], cy[f])
-        body = _body(info, k)
-        if not (_boxes_match(a, b) and _boxes_match(left, right)) or (body is not None and body > POSE_MATCH):
+        if not (_boxes_match(a, b) and _boxes_match(left, right)) or _moved(info, k):
             clean.add(f)  # displaced faces, or a moved body (#695): no dissolve of any kind mixes the two
     face_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "face"}
     clean |= close_cuts & face_cuts  # a close-up lands as a cut, however small the face is
@@ -745,8 +762,9 @@ def plan(
             seen[d["piece"]] = "clean cut to avoid mixing displaced faces"
         else:
             kept_d.append(d)
-    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts)
-    drawn, refused = _house_dissolves(out, pieces, house, dissolves, clean, opaque, vetoed, fps, close_cuts & face_cuts)
+    unread = {int(pieces[k]["f0"]) for k in twice if info[k]["blind"]}
+    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread)
+    drawn, refused = _house_dissolves(out, pieces, house, dissolves, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread)
     dissolves += drawn
     if min_step > 0:
         dissolves += _morph_cuts(
@@ -813,12 +831,15 @@ def plan(
         elif i["kind"] != "face" or prev["kind"] != "face":
             why = "no face"
         elif step < MIN_STEP - 1e-9:
-            why = seen.get(k, NO_COVER)
+            moved = _moved(info, k)
+            why = seen.get(k) or (f"clean cut: {moved}; no room for a clearly closer picture" if moved else NO_COVER)
         cut = {"f": f, "out": _round(pieces[k]["out0"]), "exempt": why, **({"screen": True} if screen_cut else {})}
         if i["kind"] == "face" and prev["kind"] == "face":
             cut["jump_px"] = round(_face_jump(prev["edge1"], i["edge0"]), 1)
             if _body(info, k) is not None:
                 cut["pose"] = round(float(_body(info, k)), 4)  # the measured body move that picked the treatment
+            if info[k]["hands"] is not None:
+                cut["hands"] = round(info[k]["hands"], 4)
         if f in dis_at and why is None:
             cut["cover"] = "dissolve"
             cut["coverage"] = "crossfade" if screen_cut else "dissolve"
@@ -872,6 +893,11 @@ def plan(
         for key in ("_ord",):
             d.pop(key, None)
         out.considered.append(_dissolve_record(d))
+    for d in dissolves:  # what the last check holds the picture against, where one person could be seen twice
+        if d["piece"] in twice and _body(info, d["piece"]) is not None:
+            d["pose"] = round(float(_body(info, d["piece"])), 4)
+            if info[d["piece"]]["hands"] is not None:
+                d["hands"] = round(info[d["piece"]]["hands"], 4)
     out.moves = moves
     out.dissolves = dissolves
     _judge_pushes(out, pieces, cfg)
@@ -1401,6 +1427,43 @@ def pose_distance(a, b) -> float | None:  # noqa: ANN001 - two (h, w) gray uint8
     return round(float((np.abs(x - y) > POSE_STEP).mean()), 4)
 
 
+def hand_distance(before: list, after: list, faces: list | None = None) -> float | None:
+    """How much the busiest hand-sized square of the picture differs across a join (#1000), at worst over every frame a
+    dissolve there can mix. ``before``, ``after``: small RGB frames of a fixed camera, the last ones before the cut and
+    the first ones after it. ``pose_distance`` is a share of the whole picture, which a hand in a wide shot hardly
+    moves, and it sees no hand as bright as the shirt behind it. A change of light over the whole picture is no movement,
+    and neither are lips that move: a change that lies in the mouth is left out (``faces``: boxes in shares of the picture),
+    one that reaches out of it is a hand in front of it. None when no two frames can be compared."""
+    import numpy as np  # noqa: PLC0415
+    import scipy.ndimage as ndi  # noqa: PLC0415
+
+    worst = None
+    for a in before:
+        for b in after:
+            x, y = np.asarray(a, dtype=np.int16), np.asarray(b, dtype=np.int16)
+            if x.shape != y.shape or x.ndim != 3 or not x.size:
+                continue
+            d = x - y
+            d = d - np.median(d.reshape(-1, d.shape[2]), axis=0)
+            moved = (np.abs(d) > HAND_STEP).any(axis=2)
+            h, w = moved.shape
+            if faces and moved.any():
+                patch, count = ndi.label(moved, np.ones((3, 3)))  # lips change inside the mouth, a hand reaches out of it
+                size = np.bincount(patch.ravel(), minlength=count + 1)
+                for u, v, r, s in faces:
+                    rows = slice(max(0, int((v + MOUTH[1] * s) * h)), max(0, math.ceil((v + MOUTH[3] * s) * h)))
+                    cols = slice(max(0, int((u + MOUTH[0] * r) * w)), max(0, math.ceil((u + MOUTH[2] * r) * w)))
+                    inside = np.bincount(patch[rows, cols].ravel(), minlength=count + 1)
+                    lips = inside >= (1 - MOUTH_SPILL) * np.maximum(size, 1)
+                    lips[0] = False
+                    moved &= ~lips[patch]
+            side = max(3, x.shape[1] // HAND_AREA)
+            part = (min(side, moved.shape[0]), min(side, moved.shape[1]))
+            share = float(ndi.uniform_filter(moved.astype(np.float64), part, mode="constant").max())
+            worst = share if worst is None else max(worst, share)
+    return None if worst is None else round(worst, 4)
+
+
 def screen_distance(a, b) -> float | None:  # noqa: ANN001 - two (h, w) gray uint8 frames
     """How much a screen changes across a join: ``pose_distance`` of the whole, or of its busiest part (a quarter as wide
     and high) when that part alone changes too much to dissolve. A presenter's picture in the corner is a small share of
@@ -1423,8 +1486,32 @@ def _body(info: list[dict], k: int) -> float | None:
     return None if v is None else float(v)
 
 
-def _body_why(body: float) -> str:
-    return f"the body moves at the cut ({body:.0%} of the picture changes), so a dissolve would ghost two poses"
+def person_on_both_sides(pieces: list[dict], faces: list[dict] | None, k: int, screens: Collection[int] = ()) -> bool:
+    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both pieces show a face, or
+    both do right at the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
+    judged, by the planner and by qa alike. Between a speaker and a landscape or a screen everything changes, and that is
+    what such a dissolve is for. A piece that mostly shows a face counts also where none is found beside the cut: the
+    detector loses a face that turns away, and one person seen twice is worse than a cut."""
+    pair = pieces[k - 1 : k + 1]
+    if not faces or {k - 1, k} & set(screens) or any(str(p.get("rush", "main")) != "main" for p in pair):
+        return False
+    spans = [(float(p["src0"]), float(p["src1"])) for p in pair]
+    if all(_face(faces, a, b)[0] for a, b in spans):
+        return True
+    return all(_near_box(faces, a, b, at) for (a, b), at in zip(spans, (spans[0][1], spans[1][0])))
+
+
+def _moved(info: list[dict], k: int) -> str | None:
+    """Why no dissolve may mix the two sides of the cut into piece ``k``: the body or a hand is in another place, or nobody
+    could look. None when the whole person is where it was (or the caller measured no pose at all)."""
+    body, hands = _body(info, k), info[k].get("hands")
+    if body is not None and body > POSE_MATCH:
+        return f"the body moves at the cut ({body:.0%} of the picture changes), so a dissolve would ghost two poses"
+    if hands is not None and hands >= HAND_MATCH:
+        return "a hand or an arm is in another place after the cut, so a dissolve would show it twice"
+    if info[k].get("blind"):
+        return "the frames beside the cut could not be compared, so nobody knows whether the hands moved"
+    return None
 
 
 def _box_gap(a: list[float], b: list[float]) -> float:
@@ -1620,9 +1707,8 @@ def _morph_cuts(
         if delta < SEE_PX and not i["after"]:
             continue
         gap = _join_gap(pieces, tracks, k)  # the largest move of any face-box edge, as the soft cuts measure it
-        body = _body(info, k)
-        if body is not None and body > POSE_MATCH:
-            out.considered.append(_skip(pieces[k], "dissolve", f"no morph cut: {_body_why(body)}; the cut stays clean"))
+        if why := _moved(info, k):
+            out.considered.append(_skip(pieces[k], "dissolve", f"no morph cut: {why}; the cut stays clean"))
             continue
         if gap is None or gap > MORPH_MAX_PX:
             why = (
@@ -1664,7 +1750,7 @@ def _morph_cuts(
     return kept
 
 
-def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
+def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset(), unread=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
     """The dissolves the approved storyboard has between two parts, where the picture allows one."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
 
@@ -1677,7 +1763,7 @@ def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=fr
                 continue  # another length: _house_dissolves draws it
         f = int(p["f0"]) if p else 0
         side, why = (
-            _no_dissolve(pieces, k, int(cfg.get("asked_frames") or DISSOLVE_FRAMES), clean, opaque, close_cuts)
+            _no_dissolve(pieces, k, int(cfg.get("asked_frames") or DISSOLVE_FRAMES), clean, opaque, close_cuts, unread)
             if p
             else (0, "the two parts run straight on, there is no cut to dissolve")
         )
@@ -1758,7 +1844,9 @@ def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) 
     return out
 
 
-def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: Set[int], opaque: list, close_cuts: Set[int]) -> tuple[int, str]:
+def _no_dissolve(  # noqa: PLR0913
+    pieces: list[dict], k: int, frames: int, clean: Set[int], opaque: list, close_cuts: Set[int], unread: Set[int] = frozenset()
+) -> tuple[int, str]:
     """``(mixed frames on each side, "")`` for a dissolve asked for at the cut into piece ``k``, or why there is none."""
     if apart(pieces, k):
         return 0, BEHIND_INTRO
@@ -1767,7 +1855,9 @@ def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: Set[int], opaqu
     why = (
         "the picture cuts to or from a closer view there, so it stays a cut"
         if f in close_cuts
-        else "the speaker is in another place after it, so a dissolve would show two of them; it stays a cut"
+        else "the speaker could not be compared on its two sides, and a dissolve might show two of them; it stays a cut"
+        if f in clean & unread
+        else "the speaker or a hand is in another place after it, so a dissolve would show two of them; it stays a cut"
         if f in clean
         else "another picture is shown there"
         if hidden_cut(opaque, f)
@@ -1779,7 +1869,7 @@ def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: Set[int], opaqu
 
 
 def _house_dissolves(
-    out, pieces, house, there, clean, opaque, vetoed, fps, close_cuts=frozenset()
+    out, pieces, house, there, clean, opaque, vetoed, fps, close_cuts=frozenset(), unread=frozenset()
 ) -> tuple[list[dict], dict[int, str]]:  # noqa: ANN001, PLR0913
     """The dissolves ``_house_joins`` asks for, where the picture allows one, and why not elsewhere (piece -> reason). One
     that a review entry changed takes the place of the storyboard's in ``there``."""
@@ -1791,7 +1881,7 @@ def _house_dissolves(
         there[:] = [d for d in there if int(d["f"]) != f]
         if h["style"] == "none":
             continue
-        side, why = _no_dissolve(pieces, k, h["frames"], clean, opaque, close_cuts)
+        side, why = _no_dissolve(pieces, k, h["frames"], clean, opaque, close_cuts, unread)
         if not why and h["by"] == "style" and vetoed("dissolve", float(p["src0"])):
             why = "vetoed in review"
         if why:
@@ -1927,8 +2017,9 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0
             continue  # the framing already changes across this cut
         delta = _face_jump(prev["edge1"], i["edge0"])
         forced = i["after"]  # a retake / filler / false start was cut here: covered whatever the jump
-        body = _body(info, k)
-        big = body is not None and body >= POSE_JUMP  # the pose jumps (gesture, posture) however still the face is
+        body, moved = _body(info, k), _moved(info, k)
+        hand = moved is not None and not info[k].get("blind") and not (body is not None and body > POSE_MATCH)
+        big = hand or (body is not None and body >= POSE_JUMP)  # the pose jumps (gesture, posture) however still the face is
         if delta < SEE_PX and not forced and not big:
             seen[k] = f"no visible jump (the face moves {delta:.0f} px at 1080p)"
             continue
@@ -1936,12 +2027,31 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0
         nxt_clash = k + 1 < n and k + 1 in fixed and abs(start[k + 1] - cov) < MIN_STEP - 1e-9
         nxt_clash = nxt_clash or (k + 1 in tight and cov > beside + 1e-9)
         room = static_ok and k not in fixed and not nxt_clash and abs(cov - end[k - 1]) >= MIN_STEP - 1e-9
-        score = min(1.0, max(delta / (2 * STATIC_PX), (body or 0.0) / (2 * POSE_JUMP)))
+        score = min(1.0, max(delta / (2 * STATIC_PX), (body or 0.0) / (2 * POSE_JUMP), 0.5 if hand else 0.0))
+        least = float(out.cfg.get("min_cut_step") or 0.0)
+        if moved and least > HARD_MAX + 1e-9 and _boxes_match(prev["edge1"], i["edge0"]) and k not in fixed:
+            # the face alone would have been blended, and a small reframe is left out later (``_no_small_steps``)
+            near = _round(1.0 + least)
+            beside_it = [end[k - 1], *([start[k + 1]] if k + 1 < n else [])]
+            if near <= cap + 1e-9 and all(near - s >= least - 1e-6 for s in beside_it) and not i.get("blind"):
+                c = _centre(i["box"], near)
+                why = f"shown {near:.2f}x closer from this cut on: {moved}"
+                m = _move("cut-cover", k, p, int(p["f0"]), int(p["f1"]), near, near, c, c, "hold", why, score, head)
+                m |= {"cover": "closer", "closer": True, "jump_px": round(delta, 1)}
+                covers.append(m)
+                fixed.add(k)
+                start[k] = end[k] = near
+                continue
         if (delta >= STATIC_PX or big) and room:
             c = _centre(i["box"], cov)
             what = f"the face jumps {delta:.0f} px at the cut (1080p)" if delta >= STATIC_PX else ""
             if big:
-                what += ("; " if what else "") + f"the body moves at the cut ({body:.0%} of the picture changes)"
+                what += "; " if what else ""
+                what += (
+                    "a hand or an arm moves at the cut"
+                    if hand
+                    else f"the body moves at the cut ({body:.0%} of the picture changes)"
+                )
             why = f"static reframe {cov:.2f}x: {what}" + (f"; a {forced} was cut here" if forced else "")
             m = _move("cut-cover", k, p, int(p["f0"]), int(p["f1"]), cov, cov, c, c, "hold", why, score, head)
             m["cover"], m["jump_px"] = "static", round(delta, 1)
@@ -1951,8 +2061,8 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0
             fixed.add(k)
             start[k] = end[k] = cov
             continue
-        if body is not None and body > POSE_MATCH:  # a dissolve here would show two poses: a straight cut
-            seen[k] = f"clean cut: {_body_why(body)}" + ("" if room else "; no room for a reframe")
+        if moved:  # a dissolve here would show two poses: a straight cut
+            seen[k] = f"clean cut: {moved}" + ("" if room else "; no room for a reframe")
             continue
         f = int(p["f0"])
         if int(p["f1"]) - f < 3 or int(pieces[k - 1]["f1"]) - int(pieces[k - 1]["f0"]) < 3:  # a run too short to mix
@@ -2236,7 +2346,8 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     ``moves_cut_step`` (the instant scale step at every cut at most ``MAX_CUT_STEP``: a bigger one reads as a jolt,
     except into and out of a close-up the plan marks (``close``) when it is at least the plan's ``min_cut_step``;
     screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured) and ``moves_soft_pose`` (#426: no
-    dissolve, soft or morph, whose two sides' face boxes differ by more than ``MATCH_PX``: two faces)."""
+    dissolve, soft or morph, whose two sides' face boxes differ by more than ``MATCH_PX``: two faces; #1000: nor one whose
+    hands or body moved)."""
     moves = doc.get("moves") or []
     head = float(doc.get("headroom") or 1.0)
     max_up = float(doc.get("max_upscale") or 1.0)
@@ -2280,7 +2391,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         and not str(c.get("exempt") or "").startswith("hidden under")
         and not {int(c["f"]) - 1, int(c["f"])} & screen_f
     ]
-    ups = [m for m in moves if m.get("close") and m.get("kind") == "punch-in"]
+    ups = [m for m in moves if (m.get("close") and m.get("kind") == "punch-in") or m.get("closer")]
     at = {int(f) for m in ups for f in (m["f0"], m["f1"])}
     least = max(float(doc.get("min_cut_step") or DELIBERATE_STEP), MAX_CUT_STEP)
     meant = [(f, st) for f, st in steps if f in at and st >= least - 1e-6]  # the cuts to and from a planned close-up
@@ -2296,6 +2407,10 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             unmeasured.append(int(d["f"]))  # absent or not a number: no proof, it must not pass silently
         elif px > MATCH_PX + 1e-9:
             mixed.append(int(d["f"]))
+    for d in doc.get("dissolves") or []:  # hands and body, on record only between two views of the speaker
+        if not d.get("screen") and (d.get("hands", 0.0) >= HAND_MATCH or d.get("pose", 0.0) > POSE_MATCH):
+            mixed.append(int(d["f"]))
+    mixed = sorted(set(mixed))
     mixed, unmeasured = sorted(mixed), sorted(unmeasured)
     sparse = [  # #484: a long screen hold on a view that is mostly empty canvas reads as a mistake (a notice)
         {"out": _round(m.get("out0", 0.0)), "s": round((int(m["f1"]) - int(m["f0"])) / fps_of(m), 2), "fill": float(m["fill"])}

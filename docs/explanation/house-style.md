@@ -42,9 +42,8 @@ A house style is a profile like any other (`extends = "talking-head"`), so every
 Settings already cover most of what a house style needs: pacing (`cut.*`), zooms and punch-ins (`moves.*`), captions
 (`captions.*`), graphics and lower thirds (`graphics.*`), SFX and music (`sound.*`), ducking (`audio.duck_*`,
 `audio.music_duck_db`), B-roll density (`broll.*`), intro and outro (`intro.place`, `render.intro`, `render.outro`),
-colour look (`picture.lut`) and thumbnails (`thumbnails.*`). Two are covered in part. The voice can lead or trail a
-picture change to B-roll, a card or another layout (`cut.voice_lead_frames`), but J and L cuts between two pieces of
-speech are not built ([#159](https://github.com/jordanallenlewis/rushes/issues/159)). How joins look is stated in one
+colour look (`picture.lut`) and thumbnails (`thumbnails.*`). The sound can lead or trail the picture at a cut (`cut.split_edits`), and the
+voice a picture change to B-roll, a card or another layout (`cut.voice_lead_frames`). How joins look is stated in one
 place, `[transitions]`: at cuts, at the start of a chapter, into and out of B-roll, between you and your screen, and at the
 edges of the intro and outro ([#394](https://github.com/jordanallenlewis/rushes/issues/394)). A dip, whip, zoom or slide is
 drawn at B-roll only.

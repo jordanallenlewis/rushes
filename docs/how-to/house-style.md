@@ -187,6 +187,8 @@ tolerance. It prints a `[style.targets]` block to
 paste into your profile and writes nothing. Use only videos you made or have the rights to: it reads the local files
 you name, never downloads anything, and keeps only the numbers, never a frame or the audio.
 
+This is rhythm only. For letters, colours, places and sound as well, see [use the look of a video](copy-a-look.md).
+
 Not sure of your numbers? Run `rushes style-match` (step 4) on an edit you already like: the JSON output's `measured`
 holds every metric, so you can copy the values in as targets.
 

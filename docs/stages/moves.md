@@ -250,7 +250,19 @@ dissolve): the cut stays straight, with `clean cut: the body moves at the cut (5
 reason. From 0.08 (`POSE_JUMP`) the pose visibly jumps however still the face is: the cut gets the static reframe
 (a deliberate 1.06x punch-in, which a 4K source still allows on a 4K master within `moves.max_upscale`) when the
 piece and its neighbours leave room, the cover records `pose`, and the flow counts it as a big jump; without room
-it stays a straight cut. A join that cannot be read is unmeasured and keeps the face rules alone.
+it stays a straight cut.
+
+**The hands across the cut** (#1000). A hand in a wider shot is far less than 3 % of the picture, it can be as bright as
+the shirt behind it, and it can move while the dissolve runs. So the stage also takes every frame a dissolve there can mix
+(4 on each side), in colour, and looks for the hand-sized square (96 px of 1920) that differs most
+(`hand_distance`, recorded as `cuts[].hands`). Lips that move are no hand, so a change that lies in the mouth is left out; one that reaches out of it is a hand. A few fingers right in front of the lips can be missed. A change of light over the whole picture is left out too. From 0.4
+(`HAND_MATCH`, a hand about 30 px away) no dissolve is made. A join whose frames cannot be read gets none either.
+Only two views of the speaker are judged this way: both parts show a face for most of their time, or both do right at the cut. A blend you approved on the
+storyboard between the speaker and a landscape or a screen, or between two of those, is made as asked: everything changes there. (A part that mostly shows the speaker
+counts as the speaker also where it ends on something else: the blend then stays a cut.)
+Where the face alone would have been blended, the cut is hidden another way: the piece is shown a clear step closer
+(`moves.min_cut_step`, 12 %; `cover: "closer"`) when no other move is on it, both neighbours leave a full step, and the
+source has the pixels. Without that room it is a straight cut, and `cuts[].exempt` says why.
 
 Chapter starts and cuts hidden under the opaque part of a B-roll span get no
 cover (a cover under a span's opaque part is dropped; a hidden cut is exempt as before). Covers are
@@ -380,7 +392,9 @@ why.
   show two faces for a few frames. Every planned soft or morph dissolve records that measure as `pose_px`; the
   planner makes no dissolve where it cannot measure it: each side of the join is looked up in the face track of its own
   rush, and a side whose rush has no track (today only the main rush has one) or no face sample within 0.25 s of the join (`JOIN_REACH_S`, the same window: a matching box from further away is no measurement of the frames a dissolve mixes, #440; the `analyze.fps` default of 5 samples per second puts one there on each side, a lower rate leaves some joins unmeasured) is unmeasured: the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
-  (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`).
+  (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`). It also reads the frames
+  of every dissolve between two views of the speaker from the recording again and fails one whose hands or body are in two places
+  (`info.moves.blended_hands`), whatever the plan says.
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot. The planner leaves out a held punch-in or static cut cover that would make one (its decision

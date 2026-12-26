@@ -82,12 +82,12 @@ def test_the_place_of_the_intro_is_no_cut() -> None:
 
 
 def test_an_answer_for_the_place_of_the_intro_is_refused() -> None:
-    old = rp.pack(_edl(), joins=RJ.listed(_edl(), FPS, None, None, None, None))
+    old = rp.pack(_edl(), transitions=RJ.listed(_edl(), FPS, None, None, None, None))
     ident = next(t["id"] for t in old["transitions"] if t["out"] == 6.0)
     edl = _edl()
     for p in edl["pieces"][2:]:
         p |= {"f0": p["f0"] + 30, "f1": p["f1"] + 30, "out0": p["out0"] + 1, "out1": p["out1"] + 1}
-    now = rp.pack(edl, joins=RJ.listed(edl, FPS, None, None, None, None))
+    now = rp.pack(edl, transitions=RJ.listed(edl, FPS, None, None, None, None))
     with pytest.raises(RushesError, match="unknown decision id"):
         _apply(now, {"id": ident, "action": "change", "style": "dissolve"})
 
@@ -116,7 +116,7 @@ def test_a_cut_is_into_a_chapter_only_where_the_chapter_starts() -> None:
 
 
 def _pack(**over) -> dict:
-    return rp.pack(_edl(), joins=_listed(**over))
+    return rp.pack(_edl(), transitions=_listed(**over))
 
 
 def _of(pack: dict, join: str) -> dict:
@@ -278,7 +278,7 @@ def test_a_cut_in_the_cold_open_is_not_the_same_cut_later() -> None:
     from rushes.edit_log import _entries
 
     edl = _cold()
-    pack = rp.pack(edl, joins=RJ.listed(edl, FPS, None, None, None, None))
+    pack = rp.pack(edl, transitions=RJ.listed(edl, FPS, None, None, None, None))
     head, later = (next(t for t in pack["transitions"] if t["out"] == at) for at in (3.0, 15.0))
     assert head["src"] == later["src"] and head["id"] != later["id"]
     got = _apply(pack, {"id": head["id"], "action": "change", "style": "dissolve"})["edits"]

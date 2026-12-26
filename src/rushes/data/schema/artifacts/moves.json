@@ -184,9 +184,10 @@
           "cover": {
             "enum": [
               "static",
-              "screen-zoom"
+              "screen-zoom",
+              "closer"
             ],
-            "description": "A cut cover (kind cut-cover): a static reframe after a visible jump or a subtle screen zoom; never animated, outside max_per_min and min_gap_s."
+            "description": "A cut cover (kind cut-cover): a static reframe after a visible jump, a subtle screen zoom, or (closer) a clearly closer picture where the hands moved at the cut; never animated, outside max_per_min and min_gap_s."
           },
           "jump_px": {
             "type": "number",
@@ -195,6 +196,10 @@
           "pose": {
             "type": "number",
             "description": "A cut cover: the share of the picture that moved across the cut (the body's pose distance, #695)."
+          },
+          "closer": {
+            "type": "boolean",
+            "description": "A cut cover shown a deliberate step (at least moves.min_cut_step) closer because the hands or the body moved at the cut, so no dissolve may hide it (#1000)."
           },
           "close": {
             "type": "boolean",
@@ -278,6 +283,10 @@
           "jump_px": {
             "type": "number",
             "description": "How far the face jumps across this cut, px at 1080p (cuts with a face on both sides); qa fails a cut that says 'no visible jump' with 6 px or more."
+          },
+          "hands": {
+            "type": "number",
+            "description": "How much of the busiest hand-sized square differs across the cut, at worst over the frames a dissolve would mix (#1000)."
           },
           "pose": {
             "type": "number",
@@ -418,6 +427,14 @@
           "pose_px": {
             "type": "number",
             "description": "A soft cut or morph cut: the largest move of any face-box edge across the cut (px at 1080p, within 0.25 s of the join); at most 8, or the cut stays clean; a dissolve without it fails qa moves_soft_pose."
+          },
+          "pose": {
+            "type": "number",
+            "description": "The share of the picture that changes from the last frame before the cut to the first after it."
+          },
+          "hands": {
+            "type": "number",
+            "description": "How much of the busiest hand-sized square differs, at worst over all frames the dissolve can mix (#1000); under 0.4, or the cut is not dissolved."
           }
         },
         "additionalProperties": true

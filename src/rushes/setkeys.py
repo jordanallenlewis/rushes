@@ -110,6 +110,8 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "sound.sfx_density",
         "sound.sfx_max_per_min",
         "sound.sfx_mute",
+        "cut.split_edits",
+        "cut.straight_joins",
         "sound.sfx_character",
         # the device a heavy stage runs on (#93): auto, cpu, gpu or remote. remote never overrides the user's own
         # hardware.remote = off (rushes.hardware.where_value), so no caller can send media where the user said no

@@ -27,6 +27,8 @@ FACE = BASE | {"id": "layout:dddddddddd", "key": [1316], "kind": "face", "src": 
 MUSIC = BASE | {"id": "music:eeeeeeeeee", "key": ["body"], "kind": "music", "choice": "bed"}
 SOUND = BASE | {"id": "sfx:ffffffffff", "key": ["chapter", 1316], "kind": "sfx", "choice": "whoosh"}
 
+SPLIT = BASE | {"id": "split:9999999999", "key": ["main", 1208], "kind": "J", "frames": 4}
+
 
 def _entries(pack: dict) -> dict[str, dict]:
     """One answer of every kind, with whole numbers where a page writes them differently (1.0 and 1)."""
@@ -52,6 +54,7 @@ def _entries(pack: dict) -> dict[str, dict]:
         "overlay": (pack["overlays"][0], {"params": {"size": 0.3}}),
         "music": (MUSIC, None),
         "sound": (SOUND, None),
+        "sound first": (SPLIT, None),
         "transition": (pack["transitions"][0], {"style": "dissolve", "duration_s": 1.0}),
         "straight cut": (pack["transitions"][0], None),
     }
@@ -64,7 +67,7 @@ def _entries(pack: dict) -> dict[str, dict]:
 VALUE = "value of the video"  # a setting for this video: it stands under ``profile`` in the feedback file
 KINDS = ["caption", "caption hidden", "chapter title", "chapter", "clip length", "clip start", "clip", "dragged edge", "word",
          "piece", "removed sentence", "picture", "picture taken out", "source card", "camera", "full frame", "overlay",
-         "music", "sound", "transition", "straight cut", VALUE]  # fmt: skip
+         "music", "sound", "sound first", "transition", "straight cut", VALUE]  # fmt: skip
 
 
 class Project:
@@ -73,7 +76,14 @@ class Project:
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("RUSHES_SETTINGS", str(tmp / "settings.toml"))
         self.take, self.made, self.pack = _synthetic_run(tmp)
-        self.pack |= {"broll": [CLIP], "cards": [CARD], "moves": [MOVE], "layout": [FACE], "sound": [MUSIC, SOUND]}
+        self.pack |= {
+            "broll": [CLIP],
+            "cards": [CARD],
+            "moves": [MOVE],
+            "layout": [FACE],
+            "sound": [MUSIC, SOUND],
+            "joins": [SPLIT],
+        }
         self.profile = load("talking-head")
         self.entries = _entries(self.pack)
         self.other = {"id": self.pack["captions"][-1]["id"], "action": "reject"}

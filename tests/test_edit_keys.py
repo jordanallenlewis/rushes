@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 import pytest
 
@@ -61,6 +62,18 @@ VALUES = {
     "shorts": [{"from": 0, "to": 1}],
     "redact": [{"t0": 0.0, "t1": 1.0, "x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1}],
 }
+
+
+@pytest.fixture(autouse=True)
+def one_day(monkeypatch):
+    """A source card carries the day's date, so its step runs again the next day: keep these tests on one side of midnight."""
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 1, 2)
+
+    monkeypatch.setattr("rushes.stages.cards.date", Today)
 
 
 def _ctx(ctx_factory):

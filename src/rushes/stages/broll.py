@@ -31,7 +31,9 @@ from pathlib import Path
 from .. import broll as B
 from .. import broll_focus as F
 from .. import join_style as J
+from .. import made_facts as G
 from .. import overlays
+from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -105,6 +107,8 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json")]
+    if VL.split(ctx.p):
+        paths.append(ctx.w("voice.wav"))  # where the voice really starts
     try:
         ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
@@ -130,6 +134,11 @@ def board_files(ctx: Ctx) -> dict[str, Path | None]:
     return {n: own if (own := ctx.take / n).is_file() else shared.get(n) for n in sorted(names)}
 
 
+def _made(path: Path | str, ctx: Ctx) -> str:
+    """Whether an insert's file was generated, for work/broll.json (`rushes.made_facts`)."""
+    return G.word(G.safely(lambda: G.look(path, ctx.take)))
+
+
 def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     """``insert_files`` for the approved storyboard's files; a still becomes a clip of a second that holds."""
     out = {}
@@ -137,6 +146,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
+        made = _made(path, ctx)  # of the picture itself: the clip of a still has no record
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
@@ -151,7 +161,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path)} | (
+        out[name] = {"file": str(path), "duration": format_duration(pr, path), "made": made} | (
             {} if name in stills else {"fps": fps_of(video_stream(pr) or {})}
         )
     return out
@@ -557,7 +567,7 @@ def matched_seams(
     pins=["broll"],
     edits=("broll", "transitions"),
     version=5,
-    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
+    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *VL.READS, *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -649,8 +659,11 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             x_in,
             details=dense,
             clip_ids={k: str(Path(found[k]["file"]).resolve()) for k in usable},  # two inserts of one file are one clip
-            voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+            voice_lead=VL.overlay_lead(ctx.p, fps),
             xfade_out=x_out,
+            split=VL.split(ctx.p),
+            late=VL.late_voice(ctx.w("voice.wav")) if VL.split(ctx.p) else VL.written,
+            straight=set(ctx.p("cut.straight_joins") or ()),
         )
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
@@ -694,10 +707,14 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
     fills: dict[tuple, dict] = {}
+    placed = {sp["insert"] for sp in p.spans}  # a file the person put in may be a generated one too
+    made = {k: v.get("made") or _made(v["file"], ctx) for k, v in found.items() if k in placed and not v.get("generated")}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
             sp["generated"] = found[sp["insert"]]["generated"]
+        else:
+            sp["made"] = made[sp["insert"]]
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)

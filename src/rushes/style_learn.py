@@ -44,7 +44,9 @@ from .style_say import MOVES_PRESET as FEWER_MOVES_PRESET
 MIN_TAKES = 3
 MIN_SHARE = 0.6
 MOVE_KIND_KEY = {"flow": ("moves.flow", False), "cut-cover": ("moves.cover_screen_cuts", False)}
-SKIP_PROFILE_KEYS = frozenset({"sound.sfx_mute"})  # ids of one take's sounds: never a house-style value
+SKIP_PROFILE_KEYS = frozenset(
+    {"sound.sfx_mute", "cut.straight_joins"}
+)  # ids of one take's sounds and joins: never a house-style value
 
 
 def _read(p: Path) -> dict:

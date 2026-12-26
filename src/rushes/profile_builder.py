@@ -146,7 +146,10 @@ def profile_slug(name: object) -> str:
     clean = name.strip()
     if len(clean) > 80 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]*", clean):
         raise ProfileBuilderError("Profile name may use letters, numbers, spaces, underscores and hyphens only")
-    return re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
+    slug = re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
+    if why := profiles.name_problem(slug):
+        raise ProfileBuilderError(f"{clean} cannot be the name of a profile: {why}")
+    return slug
 
 
 def _choice(answer: dict[str, Any], key: str) -> str:
@@ -274,7 +277,9 @@ def _reviewed(keys: object) -> dict[str, Any]:
     """Keys set beside the answers (serve's ``set``, the studio's profile editor): only the reviewed keys of
     ``rushes.setkeys`` and what style notes can write into a profile (``rushes.style_notes``: without them, saving a
     profile again from the studio would quietly undo approved notes), each a plain value. The profile validator then
-    checks each against the schema."""
+    checks each against the schema. ``review.level`` is the person's own, as in ``style_notes.approved``: the studio may
+    keep it in their profile, an agent session may not, and a shared style never holds it (``rushes.share``)."""
+    from .profile_proposal import not_an_agent  # noqa: PLC0415
     from .setkeys import is_safe_set_key  # noqa: PLC0415
     from .style_notes import proposable  # noqa: PLC0415
 
@@ -283,7 +288,9 @@ def _reviewed(keys: object) -> dict[str, Any]:
     if not isinstance(keys, dict):
         raise ProfileBuilderError("set must be an object of profile keys")
     for key, value in keys.items():
-        if not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
+        if key == "review.level":
+            not_an_agent()
+        elif not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
         if not isinstance(value, (str, int, float)):  # bool is an int
             raise ProfileBuilderError(f"{key} must be text, a number, or true or false")
@@ -568,27 +575,50 @@ def save_profile(
     directory: Path | None = None,
     keys: dict[str, Any] | None = None,
     cleared: list[str] | None = None,
+    search: list[str] | None = None,
 ) -> Path:
-    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. ``cleared``:
+    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
+    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles). ``cleared``:
     this is a profile edited further, not another one under its name; what its file holds besides the draft stays
     (``_carried``), without the keys the person took back in the draft."""
-    text = build_profile(given, keys)
-    slug = profile_slug(given.get("name"))
+    text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    own = None
+    if cleared is not None:
+        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
+    return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search, own=own)
+
+
+def publish_text(
+    text: str,
+    slug: str,
+    *,
+    overwrite: bool = False,
+    directory: Path | None = None,
+    search: list[str] | None = None,
+    own: set[str] | None = None,
+) -> Path:
+    """Atomically write the text of a checked profile as ``<slug>.toml`` in the profiles directory, with the same guard.
+    ``own``: the file is edited further; what it holds besides these keys stays."""
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
+
     root = (directory or user_profiles_dir()).expanduser()
+    filename = f"{slug}.toml"
+    if own is None:
+        keep_what_is_asked({root / filename: text}, search)
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
-    candidate = root / f"{slug}.toml"
+    candidate = root / filename
     if not (overwrite and candidate.is_file() and not candidate.is_symlink()):
         return _publish(text, root, slug, overwrite)
     from .profile_edit import alone  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
 
-    if cleared is None:  # another profile under this name: nothing of the old one stays, so nobody has to wait
+    if own is None:  # another profile under this name: nothing of the old one stays, so nobody has to wait
         snapshot(candidate, "the profile builder replaced it")
         return _publish(text, root, slug, overwrite)
     with alone(candidate):  # a rule changed at the same moment is carried over, or finds the new file
-        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
         text = _carried(candidate, text, own)
+        keep_what_is_asked({candidate: text}, search)  # as it will be, with what is carried over
         snapshot(candidate, "the profile builder replaced it")
         return _publish(text, root, slug, overwrite)
 

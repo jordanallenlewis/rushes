@@ -4,10 +4,10 @@
 -->
 <script lang="ts">
   import { fromShown, inUnit } from '../lib/styleModel';
-  import type { StyleSetting } from '../lib/types';
+  import type { RuleSetting } from '../lib/types';
   import Select from './Select.svelte';
 
-  let { setting, label, disabled = false, onset }: { setting: StyleSetting; label: string; disabled?: boolean; onset: (value: unknown) => void } = $props();
+  let { setting, label, disabled = false, onset }: { setting: RuleSetting; label: string; disabled?: boolean; onset: (value: unknown) => void } = $props();
   const edit = $derived(setting.edit);
   const join = $derived((setting.value ?? {}) as { style?: string; duration_s?: number });
 
