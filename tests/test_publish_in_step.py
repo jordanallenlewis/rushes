@@ -618,21 +618,8 @@ def test_the_studio_and_the_agent_tools_say_it_before(project, capsys):
     assert status() is None  # there is nothing to publish yet
 
 
-def test_what_was_asked_of_the_thumbnails_since(project, monkeypatch):
-    """The record of what edits.json asked of a finished step comes with #1118: where it is there, it is used."""
-    asked = []
-
-    def still_asks(ctx, st, record, coming=None):
-        asked.append(st.name)
-        return st.name == "thumbnails"
-
-    monkeypatch.setattr(pipeline, "still_asks", still_asks, raising=False)
-    said = before_publishing(project.ctx(), "rushes run x")
-    assert said["why"] == "the thumbnails were made before your last change to them" and asked == ["package", "thumbnails"]
-
-
-@pytest.mark.skipif(not hasattr(pipeline, "still_asks"), reason="comes with #1118")
 def test_another_thumbnail_was_asked_for(publish, project):
+    """No part of the video: `state.json` has what edits.json asked of each finished step."""
     project.edits(thumbnail={"text": "Other words"})
     project.make(to="qa")
     refused(publish(), "the thumbnails", "were made before your last change to them")

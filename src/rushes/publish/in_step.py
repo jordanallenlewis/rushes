@@ -212,8 +212,7 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
         return OTHER
     if not moved and made.get(pins) != _now(ctx.outdir, now, pins):
         return OTHER
-    still_asks = getattr(pipeline, "still_asks", None)  # comes with #1118: what edits.json asked of a finished step
-    if still_asks and still_asks(ctx, pipeline.load_stages()[name], record):
+    if pipeline.still_asks(ctx, pipeline.load_stages()[name], record):  # what edits.json asked of it, against what it asks
         return "were made before your last change to them"
     return ""
 
