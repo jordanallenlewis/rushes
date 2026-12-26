@@ -1008,6 +1008,21 @@ def test_an_agents_run_leaves_no_server_asleep_either(server, tmp_path, do):
         procs.stop_group(p, 0.2)
 
 
+def test_a_run_paused_while_it_frees_the_model_leaves_no_server_asleep(server, monkeypatch):
+    """It keeps the lock while it stands still. What it did is on file."""
+    fake = server("vllm")
+    _due(fake, {"how": "vllm", "group": 7, "base": fake.url, "key": None}, {"mine": MODEL, "stamp": "x"})
+    fake.loaded = False
+    llm_release.wake_left(8)
+    assert not fake.loaded, "another run's"
+    with llm_release._gate(fake.url) as gate:
+        llm_release.wake_left(7)
+        assert fake.loaded and len(llm_release._rows(gate)) == 2
+    llm_release.wake_left(7)
+    with llm_release._gate(fake.url) as gate:
+        assert [r.get("mine") for r in llm_release._rows(gate)] == [MODEL]
+
+
 def test_a_stop_wakes_the_server_before_the_steps_have_ended(server, quiet_runs):
     fake = server("vllm")
     ctx = _run_of(**ALWAYS).ctx
@@ -1039,7 +1054,8 @@ def test_a_server_that_hangs_holds_up_no_other_step(server, monkeypatch, quiet_r
         assert time.monotonic() - t < 0.5
     freeing.join(20)
     hang.set()
-    assert done[0] - t0 < 2.0 + 1.0 and not quiet_runs.records[-1]["released"]
+    assert done[0] - t0 < 2.0 + 1.0 and quiet_runs.records[-1]["models"][0]["why"] == llm_release.LATE
+    assert any(llm_release.LATE in line for line in quiet_runs.logs)
     run.close()
 
 

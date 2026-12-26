@@ -87,6 +87,7 @@ ABSENT = "it was not in memory"
 ASLEEP = "it was asleep already"
 BUSY = "another Rushes run uses it"
 GONE = "the server does not answer"
+LATE = "the server did not answer in time"
 FAR = "the model is on another computer"
 TUNNEL = "its address leads through a tunnel to another computer"
 FOREIGN = "it was there before Rushes asked, or another program used it since"
@@ -395,8 +396,10 @@ def free(
             why = "this server has no request for it"
     except urllib.error.HTTPError as e:
         why = f"the server did not do it (HTTP {e.code})"
-    except urllib.error.URLError:
-        why = GONE
+    except TimeoutError:
+        why = LATE
+    except urllib.error.URLError as e:
+        why = LATE if isinstance(e.reason, TimeoutError) else GONE
     except Exception as e:  # noqa: BLE001 - freeing memory never costs a run; the text could hold the command
         why = f"it did not work ({type(e).__name__})"
     return row | {"released": not why, "why": why}
@@ -749,8 +752,10 @@ def in_a_row() -> Generator[Row]:
     """Runs that follow each other: the model is freed once, after the last one (``Row.more``), however it ends."""
     row = Row(_ROW.get())
     token = _ROW.set(row)
+    whole = False
     try:
         yield row
+        whole = True
     finally:
         _ROW.reset(token)
         row.wanted = False
@@ -758,7 +763,8 @@ def in_a_row() -> Generator[Row]:
             if row.outer is not None and row.outer.more:
                 row.outer.last = row.last
             else:
-                row.last.end()
+                if whole:
+                    row.last.end()
                 if row.last.ctx._shared.get("llm_release") is not row.last:  # its own end left everything to this one
                     row.last.close()
 
@@ -963,11 +969,12 @@ class Run:
         with _harmless():
             with self._lock:
                 due = dict(self._undo)
-                self._undo.clear()
-            for base, cfg in due.items():
+            for base, cfg in due.items():  # twice at once when the run was stopped: the second one waits, and finds it done
                 with _gate(base) as gate:
                     if gate is not None:
                         _awake(gate, base, _key(cfg), UNDO_S, lambda r: r.get("by") == self.id)
+                with self._lock:
+                    self._undo.pop(base, None)
 
 
 def _group() -> int:
