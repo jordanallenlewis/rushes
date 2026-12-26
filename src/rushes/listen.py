@@ -32,6 +32,7 @@ import numpy as np
 
 from .align import spell_number
 from .edges import VOICED_DB, local_floor, onset_back, speech_relative_floor, voice_end
+from .moved_cuts import spoken
 from .trims import sound_span
 from .util import mmss
 
@@ -235,6 +236,7 @@ def screen(
     than the plan. ``quiet``: stretches that carry sounds of their own (effects, a sting), never judged by level."""
     ps, found = sound.pieces, []
     over = lambda a, b: any(a < y and x < b for x, y in quiet)  # noqa: E731
+    worded = {k for k, w in enumerate(planned) if tokens(w["w"])}  # a sign alone ("%") sounds, but has no letters to ask for
     middle = [(w["t0"] + w["t1"]) / 2 for w in planned]
     order = sorted(range(len(planned)), key=middle.__getitem__)
     middle.sort()
@@ -250,6 +252,9 @@ def screen(
                 continue
             t = float(p["out0"] if side == "start" else p["out1"])
             mine = sorted(order[bisect_left(middle, p["out0"] - 1e-6) : bisect_right(middle, p["out1"] + 1e-6)])
+            near = removed[bisect_left(ends, here - 5) : bisect_right(starts, here + 5)]
+            near += [planned[k] | {"t0": planned[k]["src0"], "t1": planned[k]["src1"]} for k in mine if k not in worded]
+            mine = [k for k in mine if k in worded]
             if mine:
                 k = mine[0] if side == "start" else mine[-1]
                 w = planned[k]
@@ -257,7 +262,6 @@ def screen(
                 if len("".join(tokens(w["w"]))) < LONG_WORD:
                     continue
                 sure = bool(w.get("aligned"))
-                near = removed[bisect_left(ends, here - 5) : bisect_right(starts, here + 5)]
                 if sure and not inside and sound.unnamed(here, side, near) < UNNAMED_S:
                     continue  # the word is whole: the voice past the cut is of a word that was taken out
                 row = {"kind": "cut", "t0": t, "t1": t, "piece": i, "side": side, "src": here, "ks": [k]}
@@ -551,7 +555,8 @@ def judge(
                 out.append(row)
     for k in sorted(lost):  # words one after the other are one silence
         t0, t1 = lost[k]
-        if k - 1 in lost:
+        before = next((j for j in range(k - 1, -1, -1) if tokens(planned[j]["w"])), -1)  # over a sign between them
+        if before in lost:
             out[-1] |= {"t1": max(t1, out[-1]["t1"]), "words": f"{out[-1]['words']} {planned[k]['w']}"}
         else:
             out.append({"kind": "lost", "t": t0, "t1": t1, "words": planned[k]["w"]})
@@ -687,7 +692,7 @@ def _beside(sound: Sound, before: float | None, after: float | None, removed: li
     ended and that of the other has not begun. It may sound on past its written time, up to the words that were taken out in
     between at the most. Without such a word nothing says whose voice runs on, and the written times count."""
     lo, hi = 0.0 if before is None else before, np.inf if after is None else after
-    gone = [(t0, t1) for t0, t1 in map(sound_span, (r for r in removed if tokens(r["w"]))) if lo <= (t0 + t1) / 2 <= hi]
+    gone = [(t0, t1) for t0, t1 in map(sound_span, (r for r in removed if spoken(r["w"]))) if lo <= (t0 + t1) / 2 <= hi]
     if gone and before is not None:
         end, first = sound.voice_ends(before, "end", MAX_MOVE_S), max(before, min(t0 for t0, _ in gone))
         lo = first if end is None else min(end, first)

@@ -114,10 +114,10 @@ def end_screen_captions(captions: list[dict], areas: list[dict], window: tuple[f
 
 
 def unheard(planned: list[dict], heard: list[list]) -> set[int]:
-    """Positions of the planned words that are not among the heard ones, in order."""
+    """Positions of the planned words that are not among the heard ones, in order. A sign alone ("%") has no letters to tell."""
     want, got = [token(p["w"]) for p in planned], [token(h[2]) for h in heard if token(h[2])]
     blocks = difflib.SequenceMatcher(None, want, got, autojunk=False).get_matching_blocks()
-    return set(range(len(want))) - {b.a + k for b in blocks for k in range(b.size)}
+    return {k for k, w in enumerate(want) if w} - {b.a + k for b in blocks for k in range(b.size)}
 
 
 def covering(word: dict, sounds: list[dict]) -> str | None:

@@ -25,6 +25,9 @@ REACH_S = 0.6  # a word may sound this much past its written times ...
 PAUSE_S = 0.08  # ... with a silence this long in it (the closed mouth of a "t")
 
 
+_SAID = "%‰٪&@#§°+=×÷±−√∞≈"  # signs that are read out
+
+
 def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.ndarray | None, floor: float) -> list[dict]:
     """``fixes`` without the ones whose stretch belongs to a word that plays again. What was heard there was judged without
     that word, so it says nothing any more: the check listens to the finished video again and asks anew if it has to.
@@ -34,7 +37,7 @@ def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.nd
     ``between``: the end and the start of the words that played on either side of the stretch when it was heard; what plays
     inside that room came back since. A fix without it (an older file) stands unless it takes some of the voice
     running on from a playing word (``env``: levels per 10 ms, ``floor``)."""
-    words = [w for w in words if not w.get("unheard") and any(map(_spoken, str(w["w"])))]
+    words = [w for w in words if not w.get("unheard") and spoken(w["w"])]
     playing = {k for k, w in enumerate(words) if w["i"] in playing}
     out = []
     for fix in fixes:
@@ -54,9 +57,12 @@ def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.nd
     return out
 
 
-def _spoken(c: str) -> bool:
-    """A letter, a digit or a sign that is said ("%", "€", "+"); not a dash or a dot."""
-    return c.isalnum() or c in "%&@#" or unicodedata.category(c).startswith("S")
+def spoken(entry: str) -> bool:
+    """Whether an entry of the transcript has a sound of its own: a letter, a digit or a sign that is said ("%", "€", "&",
+    "+", also in their wide forms and "℃"); not a dash, a dot, a music note or a mark of who speaks (">>"). The one rule for
+    it, also for what the last check listens for."""
+    text = unicodedata.normalize("NFKC", str(entry))
+    return any(c.isalnum() or c in _SAID or unicodedata.category(c) == "Sc" for c in text)
 
 
 def _room(words: list[dict], k: int) -> Span:

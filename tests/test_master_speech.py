@@ -53,6 +53,20 @@ def test_the_plan_is_the_kept_words_in_output_time():
     assert [w["w"] for w in S.removed_words(WORDS, plan())] == ["we", "we", "today"]
 
 
+def test_a_sign_alone_is_a_word_of_the_plan_and_never_a_missing_one():
+    """The recogniser writes "50%" where the transcript has "50 %": there are no letters to miss at the cut."""
+    words = [dict(w) for w in WORDS]
+    words[7]["w"] = "%"
+    planned = S.planned_words(words, PIECES, set())
+    assert [p["w"] for p in planned].count("%") == 1 and "%" not in [w["w"] for w in S.removed_words(words, planned)]
+    heard = [[p["t0"], p["t1"], p["w"]] for p in planned if p["w"] != "%"]
+    res = S.compare(heard, planned, S.removed_words(words, planned), S.joins(PIECES), [], fps=FPS, max_shift_frames=6)
+    assert not res["joins"] and not res["kept_removed"]
+    from rushes.practice import unheard
+
+    assert unheard(planned, heard) == set()
+
+
 def test_a_clean_master_passes():
     res = check(heard_as_planned())
     assert not res["joins"] and not res["kept_removed"] and not res["shifted"] and res["lines"] == []
@@ -197,7 +211,8 @@ def test_real_master_speech_budget(sample_run):
     start = time.perf_counter()
     qa.master_speech_family(r)
     elapsed = time.perf_counter() - start
-    assert r.info["master_speech"]["heard"] > 0 and r.gates["master_speech"], r.info["master_speech"]
+    info = r.info["master_speech"]
+    assert info["state"] == "read" and info["read_s"] > 0 and r.gates["master_speech"], info
     assert elapsed < 0.10 * sample_run.seconds, (elapsed, sample_run.seconds)
 
 

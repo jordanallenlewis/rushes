@@ -112,6 +112,32 @@ def test_the_start_of_a_word_is_repaired_too():
     assert row["side"] == "start" and fix["move"][1] == pytest.approx(4.96, abs=0.03)
 
 
+@pytest.mark.parametrize("sign", ["$", "€", "&", "%", "℃"])
+def test_a_sign_beside_a_cut_never_hides_the_word_that_is_cut_off(sign):
+    """A sign has a sound but no letters: the word next to it is the one to ask for."""
+    rows = [r for w, a, b in TAKE for r in ([(sign, 5.1, 5.12), ("fifty", 5.12, 5.3)] if w == "after" else [(w, a, b)])]
+    c = Case(pieces((0.8, 3.1), (5.1, 7.0)), rows)
+    take = [((0.0, 8.0), [[a, b, w] for w, a, b in rows if w != sign])]
+    (row,) = c.judge(c.screen(), c.said(drop=("fifty", sign)), take)
+    assert row["kind"] == "cut_off" and row["words"] == "fifty"
+    assert L.repairs([row], c.sound, c.planned, c.removed)[0]["move"][1] == pytest.approx(4.96, abs=0.03)
+    rows = [r for w, a, b in TAKE for r in ([(w, a, 2.46), (sign, 2.46, 2.5)] if w == "sentence" else [(w, a, b)])]
+    c = Case(pieces((0.8, 2.5), (4.8, 7.0)), rows)
+    take = [((0.0, 8.0), [[a, b, w] for w, a, b in rows if w != sign])]
+    (row,) = c.judge(c.screen(), c.said(drop=("sentence", sign)), take)
+    assert row["kind"] == "cut_off" and row["words"] == "sentence"
+
+
+def test_one_silence_over_a_sign_is_one_finding():
+    rows = [("$" if w == "then" else w, a, b) for w, a, b in TAKE]
+    heard = cut_of(level([(a, b) for _, a, b in TAKE]), CLEAN).copy()
+    heard[250:372] = -120
+    c = Case(CLEAN, rows, heard=heard)
+    take = [((0.0, 8.0), [[a, b, w] for w, a, b in rows if w != "$"])]
+    (row,) = c.judge(c.screen(), c.said(drop=("after", "$", "we", "go")), take)
+    assert row["kind"] == "lost" and row["words"] == "after we go"
+
+
 def test_a_cut_through_the_voice_that_is_still_understood_is_no_finding():
     c = clipped()
     assert c.screen() and c.judge(c.screen(), c.said()) == []
@@ -500,6 +526,13 @@ def test_a_repair_leaves_the_words_beside_it_their_whole_voice(pause, length):
         assert fix["between"] == [2.5, 5.15]
 
 
+def test_a_sign_that_was_taken_out_leaves_the_words_beside_it_their_voice():
+    """ "%" is a word that was taken out, a dash is none: only the word says whose voice runs on past its written time."""
+    c = Case(CLEAN)
+    room = lambda w: L._beside(c.sound, 2.5, 5.0, [{"w": w, "t0": 3.6, "t1": 3.9, "i": 5}])  # noqa: E731
+    assert room("%")[0] == room("um")[0] == pytest.approx(2.9, abs=0.02) and room("–")[0] == 2.5
+
+
 def test_a_repair_of_a_word_on_both_sides_of_a_cut_trims_both_pieces():
     ps = pieces((0.8, 3.7), (3.8, 7.0))
     fix = {"kind": "removed", "t": 2.8, "words": "um", "out": [3.6, 3.9]}
@@ -526,6 +559,41 @@ def test_only_the_marked_places_are_read():
     (span,) = L.windows([{"t0": 40.0, "t1": 40.0}], sound)
     assert 3.0 < span[1] - span[0] < 6.0
     assert L.windows([{"t0": t, "t1": t} for t in range(0, 80, 4)], sound) == [(0.0, 80.0)]
+
+
+def test_the_check_asks_for_one_guess_on_every_thread_and_the_transcript_never_does(ctx_factory, monkeypatch, tmp_path):
+    """The check has to be over in seconds; the storyboard and the edit keep the full search, the same for both."""
+    import sys
+    import types
+
+    import soundfile as sf
+
+    from rushes.stages import transcribe as T
+
+    seen = []
+
+    class Model:
+        def __init__(self, *a, **k):
+            seen.append(k)
+
+        def transcribe(self, audio, **k):
+            seen.append(k)
+            return iter([]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=lambda n: None))
+    ctx = ctx_factory()
+    ctx.profile.values |= {"hardware.accel": "cpu", "hardware.remote": "off"}
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(48000, "float32"), 16000)
+    assert SC._read(ctx, "faster-whisper", wav, [(0.0, 2.0)]) == [((0.0, 2.0), [])]
+    load, ask = seen
+    assert (ask["beam_size"], ask["best_of"]) == (1, 1) and load["cpu_threads"] >= 1
+    seen.clear()
+    for storyboard in (True, False):
+        T.faster_whisper(ctx, wav, local=storyboard)
+    assert seen[1] == seen[3] and not {"beam_size", "best_of"} & set(seen[1])
 
 
 def test_stretches_read_together_keep_their_own_times():

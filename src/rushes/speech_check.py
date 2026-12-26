@@ -32,6 +32,7 @@ from typing import Any
 import numpy as np
 
 from . import listen
+from .moved_cuts import spoken
 from .timeline import from_dicts, words_in_pieces
 from .util import log
 
@@ -44,12 +45,12 @@ def token(w: str) -> str:
 
 def planned_words(words: list[dict], pieces: list[dict], trimmed: set[int]) -> list[dict]:
     """Every word the plan keeps, ``{w, t0, t1, i}`` in output time (a cold-open word twice), in output order; the
-    words a trim removed and possible recogniser insertions (``unheard``) are not kept."""
+    words a trim removed, possible recogniser insertions (``unheard``) and entries without a sound (`spoken`) are not kept."""
     ps = from_dicts(pieces)
     out = []
     for k, w in enumerate(words):
         i = int(w.get("i", k))
-        if w.get("unheard") or i in trimmed or not token(w["w"]):
+        if w.get("unheard") or i in trimmed or not spoken(w["w"]):
             continue
         out += [{"w": str(w["w"]), "t0": float(a), "t1": float(b), "i": i} for a, b, _ in words_in_pieces([w], ps)]
     return sorted(out, key=lambda p: p["t0"])
@@ -90,6 +91,7 @@ def compare(
     twice (``doubled``); ``kept_removed``: heard words the plan removed between two kept ones; ``shifted``: words heard
     more than ``max_shift_frames`` from their planned start; ``caption_mismatch``: caption words not heard."""
     heard = [h for h in heard if token(h[2])]
+    planned = [p for p in planned if token(p["w"])]  # a "%" alone has no letters to compare
     P, H = [token(p["w"]) for p in planned], [token(h[2]) for h in heard]
     ops = difflib.SequenceMatcher(None, P, H, autojunk=False).get_opcodes()
     at_join: dict[int, float] = {}  # planned position -> the join it sits at (the last word before, the first after)

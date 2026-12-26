@@ -423,3 +423,17 @@ def test_words_the_recogniser_gave_one_time_are_listed_and_cut_as_one():
     assert wc.resolve(["word:main:1000-1000"], words)[0] == {"word:main:1000-1000": [0, 1]}
     rows = wc.listed(pieces, lambda i: 1, words, {0}, [], [])[0]
     assert "out" not in rows[0]  # a part of it plays, so it can be taken out
+
+
+@pytest.mark.parametrize("entry", ["%", "％", "٪", "€", "&", "+", "50", "word", "°", "℃", "№", "–", "...", "♪", ">>", "|", "'"])
+def test_the_listening_check_and_the_repair_agree_on_what_has_a_sound(entry):
+    """One rule: a sign that played all along bounds the repair beside it, and never counts as a word that came back."""
+    from rushes import speech_check as SC
+
+    words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate([("fifty", 1.0, 1.4), (entry, 1.5, 1.7)])]
+    pieces = [{"rush": "main", "src0": 0.5, "src1": 2.5, "out0": 0.0, "out1": 2.0}]
+    planned = SC.planned_words(words, pieces, set())
+    assert (len(planned) == 2) == moved_cuts.spoken(entry) == (entry not in ("–", "...", "♪", ">>", "|", "'"))
+    end = max(words[p["i"]]["t1"] for p in planned)
+    fix = {"kind": "twice", "t": 1.2, "words": "x", "out": [1.72, 2.19], "between": [end, None]}  # as listen.repairs has it
+    assert moved_cuts.standing([fix], words, {0, 1}, None, -60.0) == [fix]
