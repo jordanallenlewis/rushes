@@ -87,7 +87,7 @@
         <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
-          <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
+          <button class="body" title={d.says ? `${d.text}\n${d.says}` : d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
             <span class="top">
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
@@ -97,6 +97,7 @@
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
             </span>
             <span class="text">{d.text}</span>
+            {#if d.says}<span class="says">{d.says}</span>{/if}
           </button>
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
@@ -141,7 +142,9 @@
   .tag.stale { background: var(--c-warning-tint); color: var(--c-warning); }
   .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: nowrap; }
   /* large text: what is decided wraps instead of being cut */
-  @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text { overflow-wrap: anywhere; white-space: normal; } }
+  @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text, .says { overflow-wrap: anywhere; white-space: normal; } }
+  /* why it was cut: a second quiet line, whole on a narrow pane */
+  .says { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .dec[data-state='rejected'] .text { color: var(--c-faint); text-decoration: line-through; }
   /* keep and reject: on the row you point at, the row you are on, and a row that has an answer */
   .acts { position: absolute; top: 0; right: var(--s-4); bottom: 0; display: flex; align-items: center; gap: var(--s-2); padding-left: var(--s-6); opacity: 0; background: linear-gradient(to right, transparent, var(--c-raised) var(--s-6)); transition: opacity var(--m-fast) var(--ease); }

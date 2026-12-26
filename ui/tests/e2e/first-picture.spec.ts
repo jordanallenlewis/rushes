@@ -103,22 +103,22 @@ test('a left-out part in source time says why it is out and can be brought back'
   await page.getByRole('button', { name: 'Source time' }).click();
   const over = page.getByTestId('overview');
   await expect(over).toHaveAttribute('data-view', 'source');
-  const press = async (reason: string, n = 0) => {
-    const part = over.locator(`.blk.gone[data-reason="${reason}"]`).nth(n);
+  const press = async (says: string, n = 0) => {
+    const part = over.locator(`.blk.gone[data-says="${says}"]`).nth(n);
     await expect.poll(async () => (await part.boundingBox())!.width).toBeGreaterThan(4);
     await page.waitForTimeout(400); // the blocks have slid to their places
     const b = (await part.boundingBox())!;
     await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   };
   const note = page.getByRole('dialog', { name: 'Left out of the video' });
-  await press('retake');
-  await expect(note).toContainText('Left out because you said it again in another take.');
+  await press('Cut: says it again later');
+  await expect(note).toContainText('Cut: says it again later.');
   await expect(note).toContainText('“The first thing you need to kn');
   await expect(page.getByTestId('source-picture')).toContainText('not in the video');
   await page.keyboard.press('Escape');
   await expect(note).toHaveCount(0);
   await expect(page.getByTestId('source-picture')).toHaveCount(0);
-  await press('retake');
+  await press('Cut: says it again later');
   await note.getByRole('button', { name: 'Bring it back' }).click();
   await expect(note).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece \d ends \d+\.\d\d s later: brings back/);

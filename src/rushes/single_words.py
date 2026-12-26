@@ -25,6 +25,7 @@ from collections.abc import Collection
 import numpy as np
 
 from . import edges as edgelib
+from . import why_cut
 from .trims import HEAD, TAIL, norm
 
 _END = re.compile(r"[.?!…。！？][\"'”’»)]*$")
@@ -55,7 +56,7 @@ def _joined(a: dict | None, b: dict | None, cut: Collection[int], limit: float) 
 
 
 def _why(w: dict, prev: dict | None, nxt: dict | None, words: list[dict], lang: str) -> str | None:
-    """Why the lone word ``w`` is a leftover of the removed sentences beside it (``prev``, ``nxt``), or None."""
+    """The kind (``why_cut``) of the lone word ``w`` that is a leftover of the removed sentences beside it (``prev``, ``nxt``), or None."""
     said = norm(w["w"])
     if not said or said in ANSWERS or _CALLS.search(w["w"]):
         return None
@@ -65,13 +66,13 @@ def _why(w: dict, prev: dict | None, nxt: dict | None, words: list[dict], lang: 
             return None
         runs_on = w["w"].lstrip("\"'“‘«(")[:1].islower() or w["t0"] - last["t1"] < edgelib.SENTENCE_GAP
         if not _END.search(last["w"]) and runs_on:
-            return "it is the end of that sentence"
+            return "leftover_end"
         if prev["w1"] > prev["w0"] and norm(last["w"]) == said:
-            return "it repeats the end of that sentence"
+            return "leftover_echo"
     if nxt is not None and nxt["w1"] > nxt["w0"] and norm(words[nxt["w0"]]["w"]) == said:
-        return "it is a first try of that sentence"
+        return "leftover_try"
     if said in LEAN.get(lang.split("-")[0].lower(), "").split():
-        return "it says nothing without it"
+        return "leftover_lean"
     return None
 
 
@@ -88,7 +89,7 @@ def leftovers(words: list[dict], sents: list[dict], cut: Collection[int], E: dic
             continue
         beside = [x if x is not None and x["id"] in cut else None for x in (prev, nxt)]
         if any(beside) and (why := _why(words[s["w0"]], *beside, words, lang)):
-            out[s["id"]] = f"left over from a removed sentence: {why}, and alone between two cuts it sounds like a stutter"
+            out[s["id"]] = why_cut.CUT[why]
     return out if any(s["id"] not in cut and s["id"] not in out for s in sents) else {}
 
 

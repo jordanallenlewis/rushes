@@ -657,15 +657,25 @@ export interface RemovedEntry extends EntryBase {
   src0: number;
   src1: number;
   text: string;
+  /** The kinds, for the code. What a person reads is `says`. */
   reasons: string[];
+  says?: string;
+  stays?: Stays;
 }
+/** For a repeat, a false start or another take: the words that stayed, and when they are said (`out0`, output time). */
+export interface Stays { text: string; src0: number; src1: number; out0: number }
+/** A stretch of the recording that is not in the video, with why; `of`: the decisions that lie in it. */
+export interface Gap { rush: string; src0: number; src1: number; out0: number; says: string; stays?: Stays; of: string[] }
 /** trim: a word-level trim inside a kept sentence (W1): filler, repeat or false start, cut or kept. Take time. */
 export interface TrimEntry extends EntryBase {
   rush?: string;
   reason: string;
   text: string;
   action: string;
+  /** Its kind, for the code. What a person reads is `says`. */
   why?: string | null;
+  says?: string;
+  stays?: Stays;
   src0: number;
   src1: number;
   cut0?: number | null;
@@ -748,6 +758,7 @@ export interface ReviewPack {
   graphics: GraphicEntry[];
   overlays: OverlayEntry[];
   trims?: TrimEntry[];
+  gaps?: Gap[];
   moves?: MoveEntry[];
   broll?: SpanEntry[];
   cards?: SpanEntry[];
@@ -850,7 +861,7 @@ export interface ThreadSaid {
 export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
 export interface EditChange {
   op: string; say: string; by: 'person' | 'agent' | 'model' | 'profile' | 'file'; at: string;
-  state: 'on' | 'undone' | 'waiting'; why: string[]; sections: string[];
+  state: 'on' | 'undone' | 'waiting'; why: string[]; /** Why, when it cut something. */ cut?: string; sections: string[];
 }
 /** A named state of the edit; `after`: how many changes came before it. */
 export interface EditVersion { op: string; name: string; at: string; by: EditChange['by']; after: number }

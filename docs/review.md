@@ -10,10 +10,10 @@ For the list of decisions with stable ids that feedback refers to (cuts, chapter
 | File | What |
 |---|---|
 | `review.md` | One page: the master, an EDL summary (pieces, runtime, kept and cut sentences, warnings), the cut table, the gate table and the engines used |
-| `review.json` | The same as an index: `cuts` (`n`, `t`, `frame`, `window`, `before_piece`, `after_piece`, `file`), `edl`, `pass`, `engines`, `plugins` |
+| `review.json` | The same as an index: `cuts` (`n`, `t`, `frame`, `window`, `before_piece`, `after_piece`, `why`, `file`), `edl`, `pass`, `engines`, `plugins` |
 | `cut_NNN.png` | A filmstrip and waveform of the master from 1.5 s before to 1.5 s after cut `NNN` (`--frames` frames, default 8), with word labels and pauses of 400 ms or more shaded |
 | `gates.md`, `gates.json` | Every qa gate: `name`, `status` (`pass`, `fail`, `warn`), `warn_only`, and the measurement behind it; `notes` lists checks that were not run here (for example VMAF without libvmaf) |
-| `transcript.md` | Every sentence in source time, kept or cut, with its retake flags |
+| `transcript.md` | Every sentence in source time, kept or cut, and why it was cut |
 | `contact.jpg` | The qa contact sheet: one frame every few seconds of the whole master |
 
 A cut is the start of each kept piece after the first, frame-exact in master time (an intro shifts every cut by its
@@ -31,7 +31,7 @@ close look at any range: `python skills/video-use/helpers/timeline_view.py out/m
    key or `edits.json`, never code.
 3. Look at the strips of cuts near anything suspicious: a word cut in half shows as a label at the strip centre with
    no gap in the waveform; a jump in picture shows as two very different frames either side of the centre.
-4. `transcript.md` shows which sentences were cut and why (retake flags), to decide what to keep or cut in
+4. `transcript.md` shows which sentences were cut and why, with the words that stayed for a repeat or a false start, to decide what to keep or cut in
    `edits.json`.
 
 Exit codes: 0 written; 2 (`usage`) when the run folder has no `out/master.mp4` or `work/edl.json`.

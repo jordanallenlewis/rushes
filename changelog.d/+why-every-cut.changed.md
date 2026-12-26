@@ -1,0 +1,1 @@
+Every cut says why in one plain sentence, the same in Review, the agent panel, History, `rushes review`, `rushes review-pack` and the answers to agents: "Cut: starts the sentence again", "Cut: filler word", "Cut: says it twice", and one for every other kind, also for a wait. Projects made earlier get it too.

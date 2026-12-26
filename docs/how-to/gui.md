@@ -156,6 +156,12 @@ earliest one the change touches (for example `captions` for the band, `moves` fo
 Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
 approvals, or every change was refused or had changed since you reviewed it), nothing re-runs and the studio says so. The same feedback can be written by hand: see [Give feedback on a draft](feedback.md).
 
+## Why something was cut
+
+Every cut in the list says why in one sentence, for example *Cut: starts the sentence again*. Select it: for a repeat, a false
+start or another take, **What stays** names the words that are still in the video, and a click goes there. **Source time** shows
+the whole recording; press a part that is not in the video to see why.
+
 ## Lengthen or shorten a piece of the cut
 
 In the review view, **Edit cuts** shows a grip at the start and end of every kept piece on the timeline. Drag one

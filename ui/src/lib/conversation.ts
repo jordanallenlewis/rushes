@@ -151,6 +151,7 @@ export const sentence = (text: string) => {
   return t ? t[0].toUpperCase() + t.slice(1) + (/[?!]$/.test(t) ? '' : '.') : '';
 };
 type Choice = Pick<Decided, 'choice' | 'why' | 'rejected'> & Partial<Decided>;
+const isCut = (d: Choice) => /^(?:removed|trim):/.test(d.decision ?? '') && /^cut\b/.test(d.choice);
 
 function moment(d: Choice) {
   const clock = d.choice.match(/\bat (\d+:\d\d)\b/)?.[1];
@@ -249,6 +250,8 @@ const reasons: [RegExp, string][] = [
 ];
 
 export function spoken(d: Choice): { did: string; why: string } {
+  // something that was cut: its reason is a whole sentence already, the one every place shows (src/rushes/why_cut.py)
+  if (isCut(d)) return { did: `I took out “${d.choice.replace(/^cut(?: at [\d.]+ s)?: /, '').replace(/[\s,.;:]+$/, '')}”${moment(d)}.`, why: `${d.why}.` };
   const did = action(d);
   const reason = reasons.find(([pattern]) => pattern.test(d.why.trim()))?.[1];
   if (/keeps breaths/i.test(d.why)) return { did: sentence(did), why: 'I left room for natural breaths.' };
@@ -326,7 +329,7 @@ const isRoutine = (row: { kind: string }): row is Extract<DecisionRow, { kind: '
 const reads = (d: Decided) => JSON.stringify([spoken(d), d.video_t == null ? null : fmtTime(d.video_t), d.takes?.id]);
 
 const LINES: Partial<Record<string, (n: number) => string>> = {
-  camera: (n) => `Made ${n} camera moves`, softcuts: (n) => `Softened ${n} cuts`, broll: (n) => `Added ${n} supporting clips`,
+  cuts: (n) => `Made ${n} cuts`, camera: (n) => `Made ${n} camera moves`, softcuts: (n) => `Softened ${n} cuts`, broll: (n) => `Added ${n} supporting clips`,
   sound: (n) => `Made ${n} sound choices`, layout: (n) => `Placed ${n} cards and graphics`, titles: (n) => `Wrote ${n} titles and texts`,
   skipped: (n) => `Passed over ${n} options`,
 };

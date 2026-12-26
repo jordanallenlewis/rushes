@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import broll, edit_log, job_report, loud_moments
+from .. import broll, edit_log, job_report, loud_moments, why_cut
 from ..cache import read_text_shared
 from ..contract import RushesError
 from ..llm import ask_tiers, halves
@@ -113,7 +113,7 @@ def cards_asked(prof: Any, about: str = "") -> set[str]:
 def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "") -> Plan:
     """What rules alone can decide: order, cuts, the profile's inserts and cards. It claims no more than that."""
     plan = Plan(order=[u["n"] for u in units])
-    plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], "not usable") for u in units if u["flag"]}
+    plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], why_cut.CUT["unusable"]) for u in units if u["flag"]}
     if units and not board.speaks(units):
         _pick_looks(units, plan, prof)
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none

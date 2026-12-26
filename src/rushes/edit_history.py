@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import cut_spans, edit_log
+from . import cut_spans, edit_log, origin, why_cut
 from .contract import RushesError
 from .edit_log import undoes
 from .util import now
@@ -291,7 +291,8 @@ def choose_shorts(take: Path, shorts: list[dict], by: str) -> bool:
 
 # ----------------------------------------------------------------------------------------------------------- the list
 def view(history: dict, names: dict[str, str] | None = None) -> dict:
-    """The history for a page: the changes in log order with who made them, whether each is in force and why not, the
+    """The history for a page: the changes in log order with who made them, whether each is in force and why not, for a cut
+    why (``cut``), the
     named versions, and what Undo and Redo act on."""
     start, operations = history["start"], history["operations"]
     state = edit_log.add_up(start, operations)
@@ -308,8 +309,18 @@ def view(history: dict, names: dict[str, str] | None = None) -> dict:
             how = "undone" if r["op"] in off else "waiting" if r["op"] in state["waiting"] else "on"
             why = edit_log.reasons(state, r["op"], names, say) if how != "undone" else []
             sections = sorted({k.partition("/")[0] for k in _keys(r)} | set(r.get("lists", {})))
-            changes.append({"op": r["op"], "say": say[r["op"]], "by": r["by"], "at": r["at"], "state": how, "why": why,
-                            "sections": sections})  # fmt: skip
+            row_ = {
+                "op": r["op"],
+                "say": say[r["op"]],
+                "by": r["by"],
+                "at": r["at"],
+                "state": how,
+                "why": why,
+                "sections": sections,
+            }
+            if any("to" in c and c["entry"].partition("/")[0] in ("cut", "cut_words", "cut_spans") for c in r["set"]):
+                row_["cut"] = why_cut.cut(["agent" if r["by"] in (origin.AGENT, origin.MODEL) else "edits.json"])
+            changes.append(row_)
     undo, redo = latest(operations)
     return {"changes": changes, "versions": versions, "undo": undo, "redo": redo, "total": len(operations)}
 

@@ -1,7 +1,7 @@
 import { STEPS, stepName } from './stepNames';
 import type { Decided } from './agentModel';
 
-export type DecisionGroupId = `other:${string}` | 'camera' | 'softcuts' | 'broll' | 'sound' | 'layout' | 'titles' | 'skipped' | 'other';
+export type DecisionGroupId = `other:${string}` | 'cuts' | 'camera' | 'softcuts' | 'broll' | 'sound' | 'layout' | 'titles' | 'skipped' | 'other';
 
 export interface DecisionGroup {
   id: DecisionGroupId;
@@ -13,6 +13,7 @@ export interface DecisionGroup {
 }
 
 const DEFINITIONS: { id: DecisionGroupId; name: string; summary: string }[] = [
+  { id: 'cuts', name: 'Cuts', summary: 'What is not in the video, and why' },
   { id: 'camera', name: 'Camera moves', summary: 'Pushes, pulls and punch-ins' },
   { id: 'softcuts', name: 'Soft cuts', summary: 'Transitions that soften a cut' },
   { id: 'broll', name: 'B-roll', summary: 'Supporting footage placed over the edit' },
@@ -27,6 +28,7 @@ function kind(d: Decided): DecisionGroupId {
   const id = d.decision?.toLowerCase() ?? '';
   const stage = d.stage?.toLowerCase() ?? '';
   const text = `${d.raw ?? d.choice} ${d.choice}`.toLowerCase();
+  if (/^(removed|trim):/.test(id) && /^cut\b/.test(text)) return 'cuts';
   if (/\b(none of them|skipped)\b/.test(text) || /^none\b/.test(text.trim())) return 'skipped';
   if (id.startsWith('cover:') || /\b(dissolve|soft cut|crossfade)\b/.test(text)) return 'softcuts';
   if (id.startsWith('broll:') || stage === 'broll') return 'broll';

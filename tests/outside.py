@@ -113,6 +113,7 @@ READERS = frozenset(
         "tests/test_style_look.py",
         "tests/test_wait_for_hub.py",
         "tests/test_wheel_ui.py",
+        "tests/test_why_cut.py",
         "tests/test_workfiles.py",
     }
 )

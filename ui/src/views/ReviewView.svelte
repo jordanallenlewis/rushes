@@ -37,7 +37,7 @@
   } from '../lib/arrange';
   import type { CutEntry, MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge, pieceRoom, proposedEdges } from '../lib/cutEdges';
-  import { sourceLayout, whyOut, type SourceBlock } from '../lib/sourceTime';
+  import { sourceLayout, type SourceBlock } from '../lib/sourceTime';
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import FirstPicture from '../components/FirstPicture.svelte';
@@ -156,7 +156,7 @@
   );
   // #459: the take in source time, for the overview's toggle (null when it cannot be drawn on one line)
   let srcView = $state(false);
-  const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
+  const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.gaps ?? [], pack.source_duration) : null);
   // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
   const activeBoxes = $derived(boxes.filter((b) => {
     if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
@@ -582,8 +582,7 @@
   // A left-out part in source time: why it is out, its picture, and the edge that brings it back.
   const partOf = (b: SourceBlock) => {
     const inside = (pack?.removed ?? []).filter((r) => (r.src0 + r.src1) / 2 >= b.src0 && (r.src0 + r.src1) / 2 <= b.src1);
-    const told = inside.flatMap((r) => r.reasons).find((r) => r.includes(' ')); // a part without words says it in words
-    return { why: told ? `Left out: ${told}.` : whyOut(b.reason), said: inside.map((r) => r.text.trim()).filter(Boolean).join(' ') };
+    return { why: b.says ? `${b.says}.` : 'Not in the video.', stays: b.stays, said: inside.map((r) => r.text.trim()).filter(Boolean).join(' ') };
   };
   function ongone(b: SourceBlock | null) {
     if (!b) return void (moment = moment?.id ? moment : null);

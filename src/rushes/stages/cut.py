@@ -48,10 +48,12 @@ from .. import (
     loud_moments,
     pauses,
     privacy,
+    review_pack,
     selector,
     single_words,
     split_edits,
     sync_probe,
+    why_cut,
     word_over_scene,
 )
 from .. import cut_spans as spanlib
@@ -1625,7 +1627,10 @@ def write_trims(
         "cut1",
         "moved",
     )
-    items = [{k: t[k] for k in keys if k in t} for t in found]
+    items = []
+    for t in found:
+        t = {**t, "why": why_cut.trim_kind(t)} if t["action"] == "cut" and not t.get("why") else t
+        items.append({**{k: t[k] for k in keys if k in t}, "says": why_cut.trim(t)})
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {
         "timing": timing,
@@ -2812,16 +2817,13 @@ def build_edl(
     for t in found:  # what the cut left in and a person took out is out
         got = next((d for d in taken if "cut0" in d and set(range(t["w0"], t["w1"] + 1)) <= set(d["out"])), None)
         if got and t["action"] == "keep":
-            t |= {"action": "cut", "why": None, "cut0": got["cut0"], "cut1": got["cut1"]}
+            t |= {"action": "cut", "why": "hand", "cut0": got["cut0"], "cut1": got["cut1"]}
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans)
     share = aligned_share(words)
     playing = [i for i, sid in sent_of.items() if sid in kept and i not in removed]
     tight = wordlib.run_together(env, edgelib.HOP, words, playing) if env is not None else []
     hand = hand_rows(by_word, taken, words)
     write_trims(ctx, found, timing, joins, unmatched, share, hand=hand, no_word=no_word, tight=tight)
-    for t in found:
-        if t["action"] == "cut" and "explanation" in t:
-            ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
     log(
         f"cut ({eng}): {len(pieces)} pieces, {ing['duration']:.1f}s -> {total:.1f}s, {len(cut)} sentences cut, "
         f"{len(chs)} chapters"
@@ -2862,6 +2864,19 @@ def build_edl(
         if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
             write_cmx_edl(pieces, out_fps, Path(ing["main"]).name, ctx.o("timeline.edl"), intro, intro_file, off)
     return edl
+
+
+def say_cuts(ctx: Ctx, only: set[int] | None = None) -> None:
+    """Tell the agent panel what was cut and why, each in the sentence every other place shows (``rushes.why_cut``).
+    ``only``: these sentences and nothing else."""
+    said = review_pack.build(ctx.outdir, take=ctx.take, cuts_only=True)
+    rows = [*said["removed"], *(t for t in said["trims"] if t["action"] == "cut")] if only is None else said["removed"]
+    joins = {i: g["out0"] for g in said["gaps"] for i in g["of"]}
+    for e in sorted(rows, key=lambda e: e["src0"]):
+        if only is not None and e.get("sid") not in only:
+            continue
+        at = f" at {joins[e['id']]:.2f} s" if e["id"] in joins else ""
+        ctx.events.decided(f"cut{at}", e["says"], chosen=e["text"] or "a part without words", decision_id=e["id"])
 
 
 def _beat_wanted(ctx: Ctx) -> bool:
@@ -2988,3 +3003,4 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""
     build_edl(ctx)
+    say_cuts(ctx)

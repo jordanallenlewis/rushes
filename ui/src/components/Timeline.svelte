@@ -28,7 +28,7 @@
   // crosses both. A dragged cut edge opens both at its cut: positions inside a strip are edit time, and the strip is
   // drawn in the segments between the openings (lib/openCuts.ts), so a drag only moves whole segments.
   import { untrack } from 'svelte';
-  import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
+  import type { Peaks, Stays, WordsOut, EdlPiece } from '../lib/types';
   import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
   import { defaultSpan, windowAt, type Flags } from '../lib/timelineFlags';
@@ -98,7 +98,7 @@
     /** A press on a left-out part in source time; null when its note closes. */
     ongone?: (part: SourceBlock | null) => void;
     /** Why a left-out part is out, and what was said in it. */
-    partOf?: (part: SourceBlock) => { why: string; said: string };
+    partOf?: (part: SourceBlock) => { why: string; said: string; stays?: Stays };
     /** Brings a left-out part back; without it the note only explains. */
     onback?: (part: SourceBlock) => void;
     onmarker?: (id: string) => void;
@@ -463,6 +463,7 @@
   <div class="why" bind:clientWidth={noteW} role="dialog" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
     <p>{say.why} <span class="num">{(asked.part.src1 - asked.part.src0).toFixed(1)} s</span></p>
     {#if say.said}<p class="said">“{say.said}”</p>{/if}
+    {#if say.stays}{@const stays = say.stays}<button class="btn sm stays" onclick={() => { closeNote(); time = stays.out0; }}>What stays: “{stays.text}” <span class="num">{fmtTime(stays.out0)}</span></button>{/if}
     {#if onback}<button class="btn sm" onclick={back}>Bring it back</button>{/if}
   </div>
 {/if}
@@ -484,7 +485,7 @@
         <!-- the same blocks in both views: in edit time a removed span has no width, so toggling animates it open or shut -->
         <div class="blocks" aria-hidden={!inSrc}>
           {#each source.blocks as b, i (i)}
-            <i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.reason}</span>{/if}</i>
+            <i class="blk {b.kind}" data-says={b.says} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.says}</span>{/if}</i>
           {/each}
           <i class="srchead" style="left:{srcPct(editToSource(source, time))}"></i>
         </div>
@@ -663,6 +664,7 @@
   .why { position: fixed; z-index: 60; display: grid; gap: var(--s-3); justify-items: start; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: var(--s-4) var(--s-5); transform: translateX(-50%); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-surface); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why p { margin: 0; }
   .why .num, .why .said { color: var(--c-muted); }
+  .why .stays { max-width: 100%; height: auto; min-height: var(--h-xs); padding-block: var(--s-2); text-align: left; white-space: normal; }
   .why .said { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .srchead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); opacity: 0; }
   .src .srchead { opacity: 1; }

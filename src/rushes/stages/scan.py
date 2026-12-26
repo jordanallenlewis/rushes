@@ -412,10 +412,12 @@ def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
     """Rewrite the EDL when the scan's drops differ from the ones the cut applied (``edl.json`` scan_dropped)."""
     if drop == set(edl.get("scan_dropped") or []):
         return False
-    from .cut import build_edl  # noqa: PLC0415
+    from .cut import build_edl, say_cuts  # noqa: PLC0415
 
     log(f"scan: cutting sentences {sorted(drop)} (policy cut)" if drop else "scan: no sentence to cut any more")
     build_edl(ctx, prohibit=drop)
+    if new := drop - set(edl.get("scan_dropped") or []):
+        say_cuts(ctx, new)
     return True
 
 

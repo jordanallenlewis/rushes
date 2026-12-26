@@ -106,7 +106,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, cut_spans, damage, privacy, word_over_scene
+from .. import cold_open, cut_spans, damage, privacy, why_cut, word_over_scene
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -2799,7 +2799,7 @@ def disfluency_family(r: QARun) -> None:
             same = [k for k in kept if k["why"] == why]
             said = ", ".join(f'"{k["words"]}" at {k["t"]:.1f}s' for k in same[:5])
             more = f" and {len(same) - 5} more" if len(same) > 5 else ""
-            r.notices.append(f"cut: left in on purpose: {said}{more}: {trimlib.WHY_KEPT[why]}")
+            r.notices.append(f"cut: left in on purpose: {said}{more}: {why_cut.KEPT[why]}")
 
 
 def align_family(r: QARun) -> None:

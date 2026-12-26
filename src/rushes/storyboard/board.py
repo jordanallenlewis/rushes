@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import broll, loud_moments, trims
+from .. import broll, loud_moments, trims, why_cut
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..edges import SOURCE_ENDS
@@ -754,15 +754,9 @@ def _rising(xs: list[float]) -> set[int]:
     return set(max(best, key=len, default=[]))
 
 
-FLAG_WHY = {
-    "retake": "said again, better, right after",
-    "editor": "talk about the recording itself",
-    "filler": "no words in it",
-    "fragment": "breaks off",
-    "cut_off": "the recording stops in the middle of it",
-    "empty": "a black or empty picture",
-    "short": "over before anyone can see what it is",
-    "unclear": "somebody speaks here, but the words were not understood",
+FLAG_WHY = {  # a unit's flag -> why it is left out, in the words of every cut
+    **{k: why_cut.CUT[k] for k in ("retake", "editor", "fragment", "cut_off", "empty", "short", "unclear")},
+    "filler": why_cut.MANY["filler"],
     "around": loud_moments.AROUND_OUT,
     "more": loud_moments.MORE,
     "black": loud_moments.BLACK,

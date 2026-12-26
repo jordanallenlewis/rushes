@@ -62,7 +62,7 @@ rushes review examples/sample-take --profile talking-head
 `transcript.txt` lists every sentence with its id and source times; `work/edl.json` says which were cut
 (`cut_sentences`: here 2, the false start; 4, the "um"; 5, the first try at the pacing sentence; 6, "let me say that
 again"). `rushes review` writes `out/review/review.md`: a filmstrip and waveform at every cut, the gate table and the
-transcript marked kept or cut with the retake flags, so you can check the edit without scrubbing through the video.
+transcript with what was cut and why, so you can check the edit without scrubbing through the video.
 
 ## 5. Change one decision and re-run
 

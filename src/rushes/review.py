@@ -7,7 +7,7 @@
   centre of its strip except within ``WINDOW_S`` of either end of the master and is drawn as a thin red line across the
   frames and the waveform (``review.json`` has the exact window);
 - ``gates.md`` / ``gates.json``: every qa gate with its status (pass, fail, warn) and the measurement behind it;
-- ``transcript.md``: each sentence with kept/cut and its retake flags;
+- ``transcript.md``: each sentence with kept/cut and why it was cut;
 - ``contact.jpg``: the qa contact sheet (one frame every few seconds of the whole master).
 
 Reads only what the run already wrote; it never re-runs a stage.
@@ -21,6 +21,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import review_pack, why_cut
 from .artifacts import read_artifact
 from .contract import RushesError
 from .media import probe
@@ -127,18 +128,24 @@ def gates_markdown(t: dict) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _transcript_md(outdir: Path, edl: dict) -> str:
+def _transcript_md(outdir: Path, edl: dict, said: dict, offset: float = 0.0) -> str:
     w = outdir / "work"
     sents = read_artifact(w / "sentences.json", "sentences") if (w / "sentences.json").exists() else []
-    flags = read_artifact(w / "flags.json", "flags") if (w / "flags.json").exists() else {}
+    why = {e["sid"]: why_cut.line(e, offset) for e in said["removed"] if "sid" in e}
+    would = {x["sid"]: why_cut.cut(x["reasons"]) for c in said["cuts"] for x in c.get("sentences") or [] if x.get("reasons")}
+    inside: dict[int, list[str]] = {}
+    for t in said["trims"]:
+        sid = next((s["id"] for s in sents if s["t0"] - 1e-6 <= t["src0"] < s["t1"]), None) if t["action"] == "cut" else None
+        if sid is not None:
+            inside.setdefault(sid, []).append(f"  - {t['src0']:.1f} “{t['text']}” {why_cut.line(t, offset)}")
     cut = {int(i) for i in edl.get("cut_sentences") or []}
     lines = ["# Transcript (source time)", ""]
     for s in sents:
-        fl = flags.get(str(s["id"])) or []
         tag = "cut " if s["id"] in cut else "kept"
-        lines.append(
-            f"- [{s['id']}] {tag} {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" + (f"  (flag: {'; '.join(fl)})" if fl else "")
+        more = (
+            f"  {why[s['id']]}" if s["id"] in why else f"  (kept by you; otherwise {would[s['id']]})" if s["id"] in would else ""
         )
+        lines += [f"- [{s['id']}] {tag} {s['t0']:.1f}-{s['t1']:.1f} {s['text']}{more}", *inside.get(s["id"], [])]
     return "\n".join(lines) + "\n"
 
 
@@ -190,8 +197,9 @@ def strip(
     return None if cut_t is None else mark_cut(dst, (cut_t - t0) / max(t1 - t0, 1e-6))
 
 
-def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP_FRAMES) -> dict:
-    """Write ``out/review/`` for the run folder ``outdir`` and return its index (``review.json``)."""
+def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP_FRAMES, *, take: Path | None = None) -> dict:
+    """Write ``out/review/`` for the run folder ``outdir`` and return its index (``review.json``). ``take``: its recordings
+    folder, whose edits say what a person cut."""
     master = outdir / "out" / "master.mp4"
     edl_p = outdir / "work" / "edl.json"
     if not master.exists() or not edl_p.exists():
@@ -215,10 +223,12 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
     words_out = read_artifact(wo_p, "words_out") if wo_p.exists() else []
     words = _words_file(words_out, intro_frames / fps, dest / ".words.json") if words_out else None
     cuts = cut_times(edl, intro_frames)
+    said, offset = review_pack.build(outdir, take=take, cuts_only=True), master_offset_s(edl, mj)
     for i, c in enumerate(cuts, 1):
         # the last frame starts one frame before the end: a seek past it decodes nothing
         t0, t1 = max(0.0, c["t"] - WINDOW_S), min(dur - 1.0 / fps, c["t"] + WINDOW_S)
-        c |= {"n": i, "window": [round(t0, 3), round(t1, 3)], "file": f"cut_{i:03d}.png"}
+        why = review_pack.between(said, edl["pieces"][c["before_piece"]], edl["pieces"][c["after_piece"]], offset)
+        c |= {"n": i, "why": why, "window": [round(t0, 3), round(t1, 3)], "file": f"cut_{i:03d}.png"}
         strip(master, t0, t1, dest / c["file"], words, n_frames, cut_t=c["t"])
     if words:
         words.unlink()
@@ -229,10 +239,10 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
         from .stages.qa import contact_sheet  # noqa: PLC0415
 
         contact_sheet(str(master), str(dest / "contact.jpg"), dur)
-    table = gate_table(qa, set(warn_only or ()), offset=master_offset_s(edl, mj))
+    table = gate_table(qa, set(warn_only or ()), offset=offset)
     (dest / "gates.json").write_text(json.dumps(table, indent=1, default=str) + "\n", encoding="utf-8")
     (dest / "gates.md").write_text(gates_markdown(table), encoding="utf-8")
-    (dest / "transcript.md").write_text(_transcript_md(outdir, edl), encoding="utf-8")
+    (dest / "transcript.md").write_text(_transcript_md(outdir, edl, said, offset), encoding="utf-8")
     summary = {
         "pieces": sum(1 for p in from_dicts(edl["pieces"], fps) if p.frames > 0),
         "runtime": edl.get("runtime"),
@@ -271,7 +281,7 @@ def _review_md(ix: dict, table: dict) -> str:
         f"{e['kept_sentences']} sentences kept, {e['cut_sentences']} cut.",
         *(f"- EDL warning: {w}" for w in e["warnings"]),
         "",
-        "Files: `contact.jpg` (whole master), `transcript.md` (kept/cut with retake flags), `gates.md`, one strip per cut.",
+        "Files: `contact.jpg` (whole master), `transcript.md` (what was kept and cut, and why), `gates.md`, one strip per cut.",
         "",
         f"## Cuts ({len(ix['cuts'])})",
         "",
@@ -279,11 +289,11 @@ def _review_md(ix: dict, table: dict) -> str:
         "below, pauses of 400 ms or more shaded. The red line is the cut (at the centre unless the window is clipped "
         "at an end).",
         "",
-        "| cut | time (s) | window (s) | pieces | strip |",
-        "|---|---|---|---|---|",
+        "| cut | time (s) | window (s) | pieces | why | strip |",
+        "|---|---|---|---|---|---|",
         *(
             f"| {c['n']} | {c['t']:.3f} | {c['window'][0]:.2f}-{c['window'][1]:.2f} | {c['before_piece']} -> "
-            f"{c['after_piece']} | `{c['file']}` |"
+            f"{c['after_piece']} | {_short(c['why'], 300)} | `{c['file']}` |"
             for c in ix["cuts"]
         ),
         "",

@@ -49,8 +49,8 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 | Key | Entry | Fields |
 |---|---|---|
 | `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it), `words` (each word of its sentences: `ref`, `text`, `src0`, `src1`; one that does not play has `out`: `hand` a person took it out, `trim` the cut did, `left` the approved storyboard or the cut left it out; `rest` says that a piece ends right beside it, so a part of its sound can still be heard and `out` cuts it closer. `tight` on one that plays: it runs into the word beside it, so taking it out may be heard. Feedback `words` takes the `ref`); a piece without words has no `text` or `sentences` but a `reason`: why it is in the edit, in plain words |
-| `removed` | a sentence outside the edit, or a stretch without words a person left out | `sid`, `src0`, `src1`, `text`, `reasons` |
-| `trims` | a word-level trim inside a kept sentence (`work/trims.json`: filler, repeat, false start), cut or kept | `rush`, `reason`, `text` (its words), `action` (`cut`/`keep`), `why`, `src0`, `src1` (the words), `cut0`, `cut1` (the span removed, cut only), `ref` (the `trim:<rush>:<ms0>-<ms1>` anchor) |
+| `removed` | a sentence outside the edit, or a stretch without words a person left out | `sid`, `src0`, `src1`, `text`, `reasons`, `says`, `stays` (below) |
+| `trims` | a word-level trim inside a kept sentence (`work/trims.json`: filler, repeat, false start), cut or kept | `rush`, `reason`, `text` (its words), `action` (`cut`/`keep`), `why`, `src0`, `src1` (the words), `cut0`, `cut1` (the span removed, cut only), `says`, `stays` (below), `ref` (the `trim:<rush>:<ms0>-<ms1>` anchor) |
 | `chapters` | a chapter | `t`, `title`, `plan_sid` (the planned sentence, its anchor), `sid` (the kept sentence it opens on), `src` |
 | `captions` | a caption cue | `t0`, `t1`, `text` (one line per row), `src`, `placement` (`baseline`, `style`, `box`) when placed |
 | `graphics` | a graphics card | `kind`, `template`, `params`, `reason`, `out0`, `out1`, `f0`, `f1`, `src`, `box`, `clip`, `ref` (the stage's own `gfx-NNN-kind` id) |
@@ -89,8 +89,24 @@ Where the entries come from:
   `no_voice`, `no_clean_cut` or `fragment` (the cut's own notes in `edl.json` `warnings`), `not_chosen` (the highlights
   engine took other moments), `quiet` (the silence and auto-editor engines heard no sound) and `partly` (they kept only a
   part of it). With an approved storyboard `storyboard` says that it is on
-  no part of it. `unknown` says that no record has a reason. The studio and `review.md` say each in plain words. A flagged
+  no part of it. `unknown` says that no record has a reason. A flagged
   sentence the silence and auto-editor engines still keep is not listed.
+
+## Why something is cut
+
+`says` on every entry of `removed`, `trims` and `gaps` is why, in one plain sentence: "Cut: starts the sentence again",
+"Cut: filler word", "Cut: says it twice". All sentences come from one table, `src/rushes/why_cut.py`. The studio, `review.md`,
+`rushes review`, `rushes review-pack` and the MCP tools show this text and have no words of their own. `reasons`, `reason` and
+`why` stay the codes for programs. A run made before the reason was stored gets it from the kind.
+
+`stays` is there for a repeat, a false start or another take when the words that stayed are clear: `text`, their place in the
+recording (`src0`, `src1`) and when they are said in the edit (`out0`). Without a clear match there is none.
+
+`gaps` lists every stretch of the recording between two parts of the edit, before the first and after the last: `rush`, `src0`,
+`src1`, `out0` (where the edit jumps over it), `says`, `stays` and `of`, the `removed:` and `trim:` ids that lie in it. A wait has
+an empty `of`. A gap is no decision and has no id.
+
+To add a kind of cut, write its sentence into the table first: `tests/test_why_cut.py` fails for a kind without one.
 
 ## Decision ids
 

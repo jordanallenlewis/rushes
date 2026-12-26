@@ -288,10 +288,13 @@ test('the overview in source time shows the removed spans with their reason, and
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(over).toHaveAttribute('data-view', 'source');
   const gone = over.locator('.blk.gone');
+  const WAIT = 'Cut: nobody speaks here';
   // the sample take: two retakes (the second with a filler and an aside to the editor in the same gap) and pauses
-  expect(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-reason')))).toEqual(['pause', 'pause', 'retake', 'retake', 'pause', 'pause', 'pause', 'pause', 'pause']);
-  const retake = gone.filter({ hasText: 'retake' }).first();
-  await expect(retake).toHaveAttribute('title', /^retake, \d+\.\d s: “The first thing you need to kn/);
+  expect(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-says')))).toEqual([
+    WAIT, WAIT, 'Cut: says it again later', 'Cut: says it again later; talks about the recording, not to the viewer; filler word', WAIT, WAIT, WAIT, WAIT, WAIT,
+  ]);
+  const retake = gone.filter({ hasText: 'says it again later' }).first();
+  await expect(retake).toHaveAttribute('title', /^Cut: says it again later, \d+\.\d s\. What stays: “The first thing you need to kn/);
   expect((await retake.boundingBox())!.width).toBeGreaterThan(10);
   // a click in a removed span seeks to the join it closes into (piece 3 starts at 7.6 s of the edit)
   const b = (await retake.boundingBox())!;

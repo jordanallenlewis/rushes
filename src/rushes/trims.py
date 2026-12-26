@@ -662,14 +662,6 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
 # Why an active trim stayed in the edit although the profile removes its kind: no room, too short, no aligned times.
 NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
 
-# The same, for a reader (the QA notice).
-WHY_KEPT = {
-    "tight": "there is no room for a clean cut: it runs into the words around it, and a cut would clip one that stays",
-    "unaligned": "its exact place in the sound is not known, so a cut could land inside a word that stays",
-    "min_trim": "the cut would be shorter than cut.min_trim",
-    "min_piece": "the cut would leave a piece shorter than cut.min_piece",
-}
-
 
 def caption_only(
     found: list[dict],

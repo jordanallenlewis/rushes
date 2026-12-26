@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from . import why_cut
 from .cut_spans import minus
 
 OVER_DB = 8.0  # measured on 11 takes with speech: at most +4 dB between their words; engines lighting: +29 dB
@@ -35,9 +36,7 @@ RISE_S = 1.5  # the longest rise (and fall) looked for
 HOP = 0.05
 
 WHY = "something much louder than the voice happens here"
-AROUND_OUT = "something much louder than the voice happens here, but the words around it are left out"
-MORE = "the rest of the loud moment"
-BLACK = "the picture is black while the loud moment goes on"
+AROUND_OUT, MORE, BLACK = (why_cut.CUT[k] for k in ("loud_around", "loud_rest", "loud_black"))
 
 Span = tuple[float, float]
 

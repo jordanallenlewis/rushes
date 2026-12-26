@@ -1592,6 +1592,27 @@ def _effect(ctx: Any, edits: dict, new: dict) -> dict | None:
     return edit_effects.effect(ctx, before, new, was=was, asks=asks, waits=waits)
 
 
+def _back_again(entry: dict, pack: dict) -> str | None:
+    """What History calls it when something that was cut comes back: with why it was cut, which no later run knows."""
+    sec, e = _index(pack).get(str(entry.get("id")), ("", {}))
+    what = [str(e.get("text") or "")]
+    if sec == "removed" and entry.get("action") == "reject":
+        says = [e["says"]]
+    elif sec == "cuts" and set(entry.get("words") or {}) == {"back"} and not entry.get("edges"):
+        words = {w["ref"]: w for w in e.get("words") or []}
+        back = [words[r] for r in entry["words"]["back"] if r in words]
+        what, says = [" ".join(w["text"] for w in back)], []
+        for t in pack.get("trims") or []:
+            if any(w.get("trim") == t.get("ref") for w in back):
+                says.append(t["says"])
+    else:
+        return None
+    if not says or not what[0]:
+        return None
+    text = what[0] if len(what[0]) <= 80 else what[0][:79].rstrip() + "…"
+    return f"Put back “{text}” ({'; '.join(dict.fromkeys(says))})"
+
+
 def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]) -> list[dict]:
     """The rows of the edit history for one apply: each decision that changed something, in the reviewer's words."""
     from . import directions, edit_history, origin  # noqa: PLC0415
@@ -1600,7 +1621,8 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
     decided = []
     for r in res["applied"]:
         entry = entries.get(r["entry"]) or {"id": r["id"], "action": r["action"]}
-        decided.append((r["changes"], directions.describe(entry, pack).rstrip("."), r.get("by") or origin.who()))
+        decided.append((r["changes"], _back_again(entry, pack) or directions.describe(entry, pack).rstrip("."),
+                        r.get("by") or origin.who()))  # fmt: skip
     for n in res["notes"]:
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
