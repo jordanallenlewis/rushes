@@ -313,7 +313,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "made": {"by": t.doc["made"]["by"], **({"note": note} if note else {})},
         "parts": [p for p in parts if p["n"] is not None],
         "left_out": [p for p in parts if p["n"] is None],
-        "pictures": [{**{k: v for k, v in p.items() if k not in ("fit", "fits")}, "parts": used.get(p["file"], [])} for p in pictures],
+        "pictures": [{**{k: v for k, v in p.items() if k not in ("fit", "fits", "looked")}, "parts": used.get(p["file"], [])} for p in pictures],
         "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered],
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [

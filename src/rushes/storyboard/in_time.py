@@ -11,7 +11,7 @@ Invariants:
 - After a part or a picture beside it changed, a clip still shows the years that fit; one placed by hand stays. Test: tests/test_clips_in_time.py::test_a_shortened_part_still_shows_the_years_that_fit
 - A clip that wants more time takes none from the least time of the picture before it. Test: tests/test_clips_in_time.py::test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own
 - A clip with a running date shows the years that are said, and its end over words about now. Test: tests/test_clips_in_time.py::test_the_storyboard_shows_the_year_that_is_said
-- Years that were read in the picture hold also while they cannot be found. Test: tests/test_clips_in_time.py::test_years_read_in_the_picture_hold_while_they_cannot_be_found
+- Years that were read in the picture and noted with an edit hold also while they cannot be found. Test: tests/test_clips_in_time.py::test_years_read_in_the_picture_hold_while_they_cannot_be_found
 - Years that were taken out of the style count no more from the next change of a part on. Test: tests/test_clips_in_time.py::test_years_removed_from_a_style_no_longer_count
 - Where nothing says which part, a clip stays where it was. Test: tests/test_clips_in_time.py::test_other_clips_stay_where_they_were
 """
@@ -35,6 +35,7 @@ COUNTER = "years.json"  # in a file's look folder
 LONGEST_S = 900.0  # nobody lays a longer clip over a sentence; its counter is not looked for
 FRAME_W = 1280
 SAME_S = 0.06  # a clip that starts this close to the second that fits was put there by the rule, not by hand
+ROUNDED_S = 0.1  # the length of a file nobody looked at yet is only known to a tenth
 REACH_S = 0.5  # how much of its own word a picture that comes in earlier still shows
 
 
@@ -163,13 +164,13 @@ def known(entries: dict[str, Any], key: str) -> dict[str, dict]:
     return {n: {"kind": "clip", **c} for n, c in _written(entries, key).items()}
 
 
-def _now(new: dict | None, old: dict, seconds: float) -> dict:
+def _now(new: dict | None, old: dict, row: dict) -> dict:
     """What decides which part of a clip shows, after an edit that knew ``old``. What the style said before and says no more
-    does not count; the row stays, so that it is known that Rushes placed the clip. Years that were read in the picture still
-    hold while they cannot be found (the file was copied, what was kept of it is gone), as long as the clip is as long.
-    ``seconds``: its length now."""
-    new = new or {"seconds": seconds or old["seconds"], "fit": {}}
-    if new["seconds"] != old["seconds"]:
+    does not count; its entry stays, so that it is known that Rushes placed the clip. Years that were read in the picture
+    still hold while they cannot be found (the file was copied, what was kept of it is gone), but not when the picture was
+    looked at since (``looked`` in its ``row``) or the clip has another length."""
+    new = new or {"seconds": row["seconds"] or old["seconds"], "fit": {}}
+    if row.get("looked") or abs(new["seconds"] - old["seconds"]) > ROUNDED_S:
         return new
 
     def still(fit: dict, was: dict) -> dict:
@@ -315,7 +316,7 @@ def follow(
         there = clips()
         facts = {n: c for n, row in sorted(there.items()) if (c := _deciding(row))}
         written = _written(was, key)
-        facts |= {n: _now(facts.get(n), c, there[n]["seconds"]) if n in there else c for n, c in written.items()}
+        facts |= {n: _now(facts.get(n), c, there[n]) if n in there else c for n, c in written.items()}
         if not facts:
             continue
         rows = {n: {"kind": "clip", **c} for n, c in facts.items()}

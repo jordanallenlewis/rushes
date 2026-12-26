@@ -164,10 +164,9 @@ clip's start where they choose none.
 
 Rushes reads the counter in a clip once: when it makes the storyboard, or when the storyboard page shows or offers the clip.
 Until then a clip you add starts at its beginning. **It does not follow the words by itself when its years become known**, so
-nothing you approved changes without you. The storyboard then names the years it shows. If a time is said while it shows, it
-stays at its beginning also after later changes: remove the clip and add it again, or choose **Later part**. If the words over
-it name no time, it follows them from the next change of the part on. When you work with commands only, no page reads the
-counter: set `years` in the insert, or give the start (`from`) with the change.
+nothing you approved changes without you, and it can stay at its beginning after later changes too. The storyboard then
+names the years it shows. If they do not fit, remove the clip and add it again, or choose **Later part**. When you work with
+commands only, no page reads the counter: set `years` in the insert, or give the start (`from`) with the change.
 
 When you take `years` (or `at_s`, `window`, `cumulative`) out of an insert, they no longer count from the next change of a
 part on: the clip then starts where the last change of its pictures, or else the storyboard, had laid it. Years from its

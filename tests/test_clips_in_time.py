@@ -1320,12 +1320,12 @@ def test_a_start_that_meets_the_edges_of_the_final_check_leaves_the_years_that_f
     assert years(pic, in_time.over(row_, [pic], 0, 20.0)[2])[1] == 1959
 
 
-def late_years(dated, word="harbour"):
+def late_years(dated):
     """The map is added while nobody read the years in its picture; then they are read."""
     without = {"file": "map.mp4", "phrases": ["the harbour"], "max_s": 2.0}
     dated.style(map=without)
     said = [w[0].strip(".") for w in dated.page()["words"][A]["words"]]
-    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": word, "seconds": 1.0})
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 1.0})
     assert dated.first()["from"] == 0.0 and "years" not in dated.first()
     dated.style(map={**without, "years": [1880, 2023]})
     return said
@@ -1340,15 +1340,6 @@ def test_a_clip_added_before_its_years_are_known_stays_as_the_docs_say(dated):
     assert dated.first()["from"] == 0.0
     dated.do({"do": "no_picture", "part": 1})
     dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 0.6})
-    assert ends_at(dated) == 2023
-
-
-def test_a_clip_added_over_words_that_name_no_time_follows_from_the_next_change_on(dated, monkeypatch):
-    """The other half of what the docs say."""
-    monkeypatch.setattr(in_time.CT, "SENTENCE_S", 0.0)
-    late_years(dated, "The boat")
-    assert dated.first()["from"] == 0.0
-    dated.do({"do": "picture", "part": 1, "which": 1, "word": "harbour"})
     assert ends_at(dated) == 2023
 
 
@@ -1405,9 +1396,38 @@ def test_years_read_in_the_picture_hold_while_they_cannot_be_found(dated, monkey
     there[0] = False
     dated.do({"do": "end_at", "part": 1, "word": said[-3]})
     assert dated.first()["to"] == 9.0
-    monkeypatch.setattr(Boards, "_seconds", lambda self, p: 7.0)
+    monkeypatch.setattr(Boards, "_seconds", lambda self, p: 9.04)  # another way to measure the same clip
     dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert dated.first()["to"] == pytest.approx(9.04, abs=0.011)
+    monkeypatch.setattr(Boards, "_seconds", lambda self, p: 7.0)
+    dated.do({"do": "end_at", "part": 1, "word": said[-3]})
     assert edit_log.snapshot(dated.take)[f"beats/{A}/fit"]["fit"]["map.mp4"]["fit"] == {}, "another clip by this name"
+
+
+def test_a_picture_that_was_looked_at_and_has_no_years_ends_the_old_ones(dated):
+    run, row_ = [[0.0, 1880], [1.0, 2023]], {"file": "map.mp4", "kind": "clip", "seconds": 9.0, "of": "this take"}
+    old = {"seconds": 9.0, "fit": {"run": run, "read": True}}
+    assert in_time._now(None, old, row_) == old
+    assert in_time._now(None, old, {**row_, "looked": True}) == {"seconds": 9.0, "fit": {}}
+
+
+def test_the_years_of_a_clip_that_has_its_light_copy_are_looked_for_too(tmp_path, monkeypatch):
+    """Footage of the take has one from the start: a map that is added by hand would never get its years."""
+    from rushes.storyboard import read
+
+    asked, copied = [], []
+    (tmp_path / "map.mp4").write_bytes(b"x")
+    video = {"kind": "video", "picture_s": 9.0, "duration": 9.0, "dir": str(tmp_path)}
+    monkeypatch.setattr(read, "look_at_file", lambda p, *a: video)
+    monkeypatch.setattr(read, "light_copy", lambda r, piece, n: copied.append(piece))
+    monkeypatch.setattr(in_time, "counter", lambda path, *a: asked.append(path.name) or [])
+    monkeypatch.setattr("threading.Thread.start", lambda self: self.run())
+    boards, files = Boards(), {"map.mp4": {"kind": "video", "light": [True]}}
+    for _ in range(3):
+        boards.prepare(tmp_path, tmp_path, None, {"map.mp4"}, files)
+    assert (asked, copied) == (["map.mp4"], []), "once, and nothing is copied again"
+    Boards().prepare(tmp_path, tmp_path, None, {"map.mp4"}, {"map.mp4": {**files["map.mp4"], "looked": True}})
+    assert asked == ["map.mp4"]
 
 
 def test_a_start_put_by_hand_where_the_words_had_it_is_a_difference_once_it_shows_another_part(dated):

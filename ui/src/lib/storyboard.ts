@@ -66,7 +66,7 @@ export interface BoardAnswer {
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
-export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string; /** What decides which part of it shows. */ fit?: ClipFit; /** The same for each insert of the style, where several show this file. */ fits?: InsertFit[] }
+export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string; /** What decides which part of it shows. */ fit?: ClipFit; /** The same for each insert of the style, where several show this file. */ fits?: InsertFit[]; /** Its picture was looked at for years. */ looked?: boolean }
 export interface Offer {
   id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
   /** null: a new file that has no place yet; it is shown on the part the person chooses. */
@@ -565,11 +565,12 @@ function deciding(f: PictureFile): Clips[string] | null {
   if (![one, ...rows.map((x) => x.fit)].some((x) => Object.keys(x).length)) return null;
   return { seconds: f.seconds, fit: one, ...(rows.length && { fits: rows }) };
 }
+const ROUNDED_S = 0.1; // the length of a file nobody looked at yet is only known to a tenth
 /** What decides which part of a clip shows, after an edit that knew `old` (`_now` in in_time.py): what the style says no more
- *  does not count, but years that were read in the picture still hold while they cannot be found. `seconds`: its length now. */
-function afterwards(now: Clips[string] | null, old: Clips[string], seconds: number): Clips[string] {
-  const c = now ?? { seconds: seconds || old.seconds, fit: {} };
-  if (c.seconds !== old.seconds) return c;
+ *  does not count, but years that were read in the picture still hold while they cannot be found, not once it was looked at since. */
+function afterwards(now: Clips[string] | null, old: Clips[string], f: PictureFile): Clips[string] {
+  const c = now ?? { seconds: f.seconds || old.seconds, fit: {} };
+  if (f.looked || Math.abs(c.seconds - old.seconds) > ROUNDED_S) return c;
   const still = (fit: ClipFit = {}, was: ClipFit = {}): ClipFit => (was.read && !fit.run ? { ...fit, run: was.run, read: true } : fit);
   return { ...c, fit: still(c.fit, old.fit), ...(c.fits && { fits: c.fits.map((x) => ({ ...x, fit: still(x.fit, (old.fits?.find((o) => o.insert === x.insert) ?? old).fit) })) }) };
 }
@@ -631,7 +632,7 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
     const old = before.get(id), next = after.get(id), own = first.get(id), entry = `beats/${id}/seen`, said = words[id];
     if (!old || !next || !own) continue;
     const clips: Clips = { ...knownClips(was, id) };
-    for (const f of files) { const c = deciding(f), old = clips[f.file]; if (c || old) clips[f.file] = old ? afterwards(c, old, f.seconds) : c!; }
+    for (const f of files) { const c = deciding(f), old = clips[f.file]; if (c || old) clips[f.file] = old ? afterwards(c, old, f) : c!; }
     const rows = asFiles(clips);
     if (!rows.length) continue;
     // who placed a clip before is judged by what was known then

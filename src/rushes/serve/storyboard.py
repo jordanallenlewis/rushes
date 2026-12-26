@@ -36,6 +36,7 @@ KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
 PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g|webp)")
 REV = re.compile(r"[0-9a-f]{8}")
 STILL_WIDTH = 480
+YEARS = -1  # no piece of a clip is missing, only a look for a year counter in it
 KEEP_BOARDS = 40
 LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
@@ -142,8 +143,8 @@ class Boards:
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
-            if run := in_time.kept_counter(folder):
-                out[name]["run"] = run
+            if (run := in_time.kept_counter(folder)) is not None:
+                out[name] |= {"looked": True, **({"run": run} if run else {})}
         return out
 
     def recall(self, take: Path, run: Path, prof: Any) -> None:
@@ -223,7 +224,8 @@ class Boards:
             if seconds is not None:
                 out.append({"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose})
         for row in out:
-            row |= in_time.ways(row["file"], prof, (files.get(row["file"]) or {}).get("run"))
+            known = files.get(row["file"]) or {}
+            row |= in_time.ways(row["file"], prof, known.get("run")) | ({"looked": True} if known.get("looked") else {})
         return out
 
     def _seconds(self, path: Path) -> float | None:
@@ -241,7 +243,8 @@ class Boards:
     def prepare(
         self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict], plays: dict[str, set[int]] | None = None
     ) -> None:
-        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background.
+        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background, and the
+        years in them read (``in_time.counter``).
         ``plays``: file -> the half minutes of it that are shown; without it the first."""
         missing: dict[str, set[int]] = {}
         for n in wanted:
@@ -250,6 +253,8 @@ class Boards:
                 missing[n] = need
             elif light and (lacks := {k for k in need if k < len(light) and not light[k]}):
                 missing[n] = lacks
+            elif files[n].get("kind") == "video" and not files[n].get("looked"):
+                missing[n] = {YEARS}
         there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
@@ -268,7 +273,7 @@ class Boards:
                 row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
                     pieces = read.pieces_of(row)
-                    for k in sorted(k for k in wanted if k < len(pieces)):
+                    for k in sorted(k for k in wanted if 0 <= k < len(pieces)):
                         read.light_copy(row, pieces[k], 2)
                     if p.parent != take:
                         self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name

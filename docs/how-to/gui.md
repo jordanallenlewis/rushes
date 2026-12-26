@@ -184,8 +184,8 @@ A clip shows its first and its last picture, and the years when it runs through 
 words: the 1950s where you say "in the 1950s", the end where you speak about today. **Earlier part** and **Later part**
 change that. Another part you choose there stays; a clip still at the part Rushes picked is fitted again when you change
 the part of the video. A clip you add before Rushes has read the years in its picture starts at its beginning and does not
-follow the words by itself later: remove it and add it again, or choose **Later part**. When your style keeps the speaker over clips, **In front** and **Hidden** say whether they stay
-over this one.
+move by itself when they are known. If the years it shows do not fit, remove it and add it again, or choose **Later part**.
+When your style keeps the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
 
 When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
 in it yet. It takes you to the part where each belongs: **Show it** or **Leave it out**. A new file in the footage folder
