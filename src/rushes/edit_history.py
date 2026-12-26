@@ -17,9 +17,10 @@ Invariants:
 from __future__ import annotations
 
 import bisect
+import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from . import cut_spans, edit_log
@@ -31,7 +32,16 @@ START = "start"  # ``back`` to before the first change
 ACTIONS = ("undo", "redo", "back", "name", "forget")
 MOST_NAME = 80
 SAY_MOST = 160
-Shows = Callable[[dict], dict[str, dict[str, list[dict]]]]  # entries -> part -> style -> the pictures that show there
+
+
+class Shows(Protocol):
+    """What a storyboard shows (``serve.storyboard.Showing``), for ``compare``."""
+
+    def state(self, entries: dict) -> dict:
+        """What one sees and hears with these edits: style -> its parts in order, with their pictures; {}: no storyboard."""
+
+    def own_note(self, entry: str) -> bool:
+        """Whether an ``offers/<id>`` is the note of a picture somebody took off a part, which Rushes writes with that change."""
 
 
 def _usage(message: str, fix: str) -> RushesError:
@@ -345,21 +355,21 @@ def _pictures(value: dict, *without: str) -> list[dict]:
     return [{k: v for k, v in s.items() if k not in ("more", *without)} for s in (first, *first.get("more", []))]
 
 
-def _same_pictures(key: str, was: dict, now_: dict, shows: Shows | None) -> bool:
-    """Whether two versions have the same pictures on a part, whatever the edits note about who placed a clip. A clip the
-    words placed starts where they say now, one placed by hand where it was put: the storyboard is asked (``shows``) whether
-    either version would show anything else with the pictures of the other one."""
-    if _pictures(was[key], "placed", "from") != _pictures(now_[key], "placed", "from"):
+_SEEN_ON_THE_BOARD = re.compile(r"beats/[^/]+/(?:start|end|seen|camera|keep)|order/.+")
+
+
+def _with(entries: dict, key: str, other: dict) -> dict:
+    """``entries`` with this one as ``other`` has it, or without it."""
+    return {k: v for k, v in entries.items() if k != key} | ({key: other[key]} if key in other else {})
+
+
+def _same_to_see(key: str, was: dict, now_: dict, shows: Shows | None, states: tuple[dict, dict]) -> bool:
+    """Whether an entry that is not the same makes no difference anybody sees: neither version would show anything else with
+    the entry of the other one (``states``: what they show). A clip the words placed starts where they say now, whatever start is written down."""
+    if shows is not None and all(states):
+        return shows.state(_with(was, key, now_)) == states[0] and shows.state(_with(now_, key, was)) == states[1]
+    if not (key.endswith("/seen") and key in was and key in now_):
         return False
-    part, ask = key.split("/")[1], shows
-    boards = {k: v for e in (now_, was) for k, v in e.items() if k.startswith("storyboard/")}  # which one each was made on
-
-    def stays(version: dict, other: dict) -> bool | None:
-        own, new = (ask(e).get(part) if ask else None for e in (boards | version, boards | version | {key: other[key]}))
-        return None if own is None else own == new
-
-    if None not in (told := (stays(was, now_), stays(now_, was))):
-        return all(told)
     # no storyboard to ask: only a note that is missing in one of the two says nothing
     who = [(a.get("placed"), b.get("placed")) for a, b in zip(_pictures(was[key]), _pictures(now_[key]))]
     known = all(a == b or None in (a, b) for a, b in who)
@@ -376,18 +386,27 @@ def _chosen_boards(history: dict, op: str | None) -> set[str]:
 
 def compare(history: dict, a: str | None, b: str | None, shows: Shows | None = None) -> list[dict]:
     """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``. What Rushes notes
-    with a change, by itself, is no difference. ``shows``: what a version shows (``serve.storyboard.showing``)."""
+    with a change, by itself, is no difference, and neither is an edit of the storyboard that shows nothing else (``shows``)."""
     was, now_ = entries_at(history, a), entries_at(history, b)
     chosen = _chosen_boards(history, a) | _chosen_boards(history, b)
-    out = []
+    boards = {k: v for e in (now_, was) for k, v in e.items() if k.startswith("storyboard/")}  # which one each was made on
+    was_, new = boards | was, boards | now_
+    states = (shows.state(was_), shows.state(new)) if shows is not None else ({}, {})
+    told, unseen = [], []
     for key in [*was, *(k for k in now_ if k not in was)]:
         both = key in was and key in now_
         if edit_log.AUTOMATIC.fullmatch(key) or (both and was[key] == now_[key]):
             continue
         if not both and key.startswith("storyboard/") and key not in chosen:
             continue  # which storyboard the first edit was made on: nobody chose another one
-        if both and key.startswith("beats/") and key.endswith("/seen") and _same_pictures(key, was, now_, shows):
+        if key.startswith("offers/") and shows is not None and shows.own_note(key):
             continue
+        same = _SEEN_ON_THE_BOARD.fullmatch(key) and _same_to_see(key, was_, new, shows, states)
+        (unseen if same else told).append(key)
+    if unseen and states[0] != states[1] and not any(_SEEN_ON_THE_BOARD.fullmatch(k) for k in told):
+        told += unseen  # each of them alone changes nothing, all of them together do
+    out = []
+    for key in told:
         what = edit_log.plain(key)
         how = "only in the first" if key not in now_ else "only in the second" if key not in was else "different"
         out.append({"entry": key, "say": f"{what[0].upper()}{what[1:]}: {how}", "was": was.get(key), "now": now_.get(key)})

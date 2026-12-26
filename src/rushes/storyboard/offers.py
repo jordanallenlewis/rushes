@@ -65,7 +65,7 @@ def _named(file: str) -> str:
     return " ".join(words[long[0] : long[-1] + 1]) if long else ""
 
 
-def _off(file: str, part: str) -> str:
+def off_entry(file: str, part: str) -> str:
     """The entry that remembers that somebody took this file off this part."""
     return f"offers/{rev_of(['taken off', file, part])}"
 
@@ -80,7 +80,7 @@ def taken_off(doc: dict, was: dict[str, Any], entries: dict[str, Any]) -> list[s
     before, after = files(was), files(entries)
     moved = {f for key, there in after.items() for f in there - before[key]}
     gone = [(f, key) for key, there in before.items() if f"beats/{key}/seen" in entries for f in there - after[key] - moved]
-    return sorted(e for f, key in gone if (e := _off(f, key)) not in entries)
+    return sorted(e for f, key in gone if (e := off_entry(f, key)) not in entries)
 
 
 class _Finder:
@@ -119,7 +119,7 @@ class _Finder:
         chosen = [self.beats[k] for k in parts if f"beats/{k}/seen" in self.entries]
         has = lambda b: file in {s["file"] for s in pictures(b)}  # noqa: E731
         gone = any(has({"seen": b.get("proposed")}) and not has(b) for b in chosen)
-        return gone or any(_off(file, key) in self.entries for key in parts)
+        return gone or any(off_entry(file, key) in self.entries for key in parts)
 
     def spots(self, phrases: list[str]) -> list[tuple[dict, str, float]]:
         """Every place in the video where one of these is said: ``(part, the words, their time)``."""

@@ -1279,6 +1279,45 @@ def test_a_clip_that_shows_the_same_years_again_is_no_difference(dated):
     assert rows["say"] == "A part of the video: different", "also without a storyboard to ask"
 
 
+@pytest.mark.parametrize("way", ["proposal back", "added and gone", "speaker twice", "end put back", "order"])
+def test_what_was_changed_and_changed_back_is_no_difference(dated, way):
+    said, words = proposed(dated)
+    dated.do({"do": "camera", "part": 2, "to": "still"})
+    first, shown = last_op(dated), dated.view()["parts"]
+    there = {
+        "proposal back": [{"do": "no_picture", "part": 1}, {"do": "proposed_picture", "part": 1}],
+        "added and gone": [{"do": "picture", "part": 1, "file": "boat.mp4", "word": "The boat", "seconds": 0.6, "also": True},
+                           {"do": "no_picture", "part": 1, "which": 1}],
+        "speaker twice": [{"do": "picture", "part": 1, "which": 1, "speaker": x} for x in (True, False)],
+        "end put back": [{"do": "end_at", "part": 1, "word": w} for w in (said[-2], said[-1])],
+        "order": [{"do": "move", "part": A, "after": SECOND}, {"do": "move", "part": A, "before": SECOND}],
+    }[way]  # fmt: skip
+    if way == "speaker twice":  # the first of them writes down what the style says
+        dated.do(there[1])
+        first, shown = last_op(dated), dated.view()["parts"]
+    dated.do(there[0])
+    assert compared(dated, first) != []
+    dated.do(there[1])
+    same = [{k: v for k, v in p.items() if k != "shortened"} for p in dated.view()["parts"]]
+    assert same == [{k: v for k, v in p.items() if k != "shortened"} for p in shown] and compared(dated, first) == []
+
+
+def test_changes_that_only_together_show_something_else_are_named(dated):
+    """No entry is left out when the two versions do not show the same."""
+
+    class Both:
+        def state(self, entries):
+            return {"x": len([k for k in entries if k.startswith("order/")]) in (2, 3)}
+
+        def own_note(self, entry):
+            return False
+
+    row_ = {"schema": edit_log.SCHEMA, "by": "person", "at": "2026-01-01T00:00:00Z", "say": "x"}
+    rows = [{**row_, "op": f"o{k}", "set": [{"entry": f"order/{k}", "to": {"rank": k}}]} for k in range(4)]
+    history = {"start": {}, "operations": rows}
+    assert [d["entry"] for d in edit_history.compare(history, "o0", "o2", Both())] == ["order/1", "order/2"]
+
+
 def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):
     """The first edit notes it by itself. To go on with another one is a change somebody makes."""
     dated.do({"do": "camera", "part": 1, "to": "still"})

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -435,22 +436,45 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
-def showing(take: Path) -> Any:
-    """For ``edit_history.compare``: the entries of a version -> part -> style -> the pictures that show there, each clip from
-    the second that fits, without the note of who placed it."""
-    boards = Boards()
+class Showing:
+    """What the storyboards of a take show with other edits, for ``edit_history.compare``."""
 
-    def of(entries: dict) -> dict[str, dict[str, list[dict]]]:
-        out: dict[str, dict[str, list[dict]]] = {}
-        for prof in (k.partition("/")[2] for k in entries if k.startswith("storyboard/")):
-            run = take / "_rushes" / prof
-            if guard.safe_name(prof) and (got := boards.board(run, prof, entries, read_only=True, take=take)):
-                for b in [*got[0]["beats"], *got[0]["left_out"]]:
-                    rows = [{k: v for k, v in s.items() if k != "placed"} for s in offers.pictures(b)]
-                    out.setdefault(b["id"], {})[prof] = rows
+    def __init__(self, take: Path, history: dict):
+        self.take, self.history, self.boards = take, history, Boards()
+        self._notes: set[str] | None = None
+
+    def _docs(self, entries: dict) -> Iterator[tuple[str, Path, dict, str]]:
+        for prof in (k.partition("/")[2] for k in sorted(entries) if k.startswith("storyboard/")):
+            run = self.take / "_rushes" / prof
+            if guard.safe_name(prof) and (got := self.boards.board(run, prof, entries, read_only=True, take=self.take)):
+                yield prof, run, got[0], got[1]
+
+    def state(self, entries: dict) -> dict:
+        """Style -> its parts in order, each with what plays of it, its camera and its pictures as they show."""
+        out = {}
+        for prof, _, doc, rev in self._docs(entries):
+            said = self.boards.said(self.take, doc, rev, self.boards.files(self.take, prof))
+            beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
+            out[prof] = [
+                [r["id"], r["t0"], r["t1"], r.get("camera") or (beats[r["id"]].get("camera") or {}).get("kind"),
+                 [{k: v for k, v in s.items() if k not in ("placed", "why", "shows")} for s in offers.pictures(beats[r["id"]])]]
+                for r in edits.resolve(doc, said, entries)["parts"] if r["keep"]
+            ]  # fmt: skip
         return out
 
-    return of
+    def own_note(self, entry: str) -> bool:
+        """Whether this is what Rushes writes when somebody takes a picture off a part (``offers.taken_off``)."""
+        if self._notes is None:
+            rows = [c for r in self.history["operations"] for c in r.get("set", [])]
+            laid = [c["to"]["seen"] for c in rows if c["entry"].endswith("/seen") and c.get("to")]
+            parts, files = set(), {s["file"] for x in laid for s in offers.pictures({"seen": x})}
+            for change in [c for c in rows if c["entry"].startswith("storyboard/") and c.get("to")]:
+                for _, _, doc, _ in self._docs({change["entry"]: change["to"]}):
+                    both = [*doc["beats"], *doc["left_out"]]
+                    parts |= {b["id"] for b in both}
+                    files |= {s["file"] for b in both for s in offers.pictures(b)}
+            self._notes = {offers.off_entry(f, part) for f in files for part in parts}
+        return entry in self._notes
 
 
 def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: dict[str, dict] | None) -> list[dict]:
