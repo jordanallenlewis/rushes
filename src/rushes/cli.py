@@ -905,8 +905,7 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
 
     # files with the other ending belong to the same lock: with a new lock they would hold old settings nobody can import
     twins = [f for f in (out.with_name(name + ending) for ending in P.SHARED_SUFFIXES) if f != out and not f.is_dir()]
-    there = [out] if out.exists() else []
-    there += [f for f in (lock, *twins) if differs(f, texts.get(f, texts[out]))]
+    there = [*(f for f in (out, lock) if f.exists()), *(f for f in twins if differs(f, texts[out]))]
     if there and not args.yes:
         said = " and ".join(str(f) for f in there)
         raise RushesError(

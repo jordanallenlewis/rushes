@@ -769,8 +769,12 @@ def test_each_command_exports_the_ending_its_scripts_look_for(mine, capsys, word
 
 
 def test_the_files_of_both_commands_lie_beside_each_other(mine, capsys):
-    """They share one lock: a second export of the same settings replaces nothing, so it needs no --yes."""
-    assert call(capsys, "style", "export", "my-show")[0] == call(capsys, "profile", "export", "my-show")[0] == 0
+    """They share one lock, which is never replaced unasked."""
+    assert call(capsys, "style", "export", "my-show")[0] == 0
+    code, env = call(capsys, "profile", "export", "my-show")
+    assert code == 2 and "my-show@1.lock.json exists" in env["error"]["message"], env
+    code, env = call(capsys, "profile", "export", "my-show", "--yes")
+    assert code == 0 and env["data"]["also_replaced"] == [], env  # the same settings: nothing to renew
     a, b = ((mine / f"my-show.rushes-{x}.toml").read_bytes() for x in ("style", "profile"))
     assert a == b
     assert call(capsys, "profile", "export", "my-show")[0] == 2  # but its own file is never replaced unasked
@@ -826,7 +830,7 @@ def test_the_export_says_what_an_older_rushes_can_open(mine, capsys):
     assert main(["style", "export", "my-show"]) == 0
     text = capsys.readouterr().out
     assert "0.4.0b2" in text and "rushes profile export" in text
-    assert main(["profile", "export", "my-show"]) == 0
+    assert main(["profile", "export", "my-show", "--yes"]) == 0
     assert "do not know" not in capsys.readouterr().out
     for word in ("style", "profile"):
         with pytest.raises(SystemExit):
