@@ -131,12 +131,31 @@ def runner(command: str | None) -> list[str] | None:
     if command is None:
         return None
     try:
-        words = shlex.split(command)
+        lex = shlex.shlex(command, posix=True, punctuation_chars=False)
+        lex.whitespace_split, lex.commenters = True, ""
+        if os.name == "nt":
+            lex.escape = ""  # a backslash there is a part of the path
+        words = list(lex)
     except ValueError as e:
         raise RushesError("usage", f"--runner {command!r}: {e}", fix="quote it as on a command line") from None
     if not words or shutil.which(words[0]) is None:
         raise RushesError("usage", f"--runner: there is no program {words[0] if words else ''!r}", fix="give its full path")
     return words
+
+
+def listen(host: str, port: int) -> socket.socket:
+    """The studio's own port (0: a free one), refused in words where another program has it."""
+    fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+    # named TCP: asyncio sends small answers at once (TCP_NODELAY) only then, else each one waits about 40 ms
+    sock = socket.socket(fam, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+    # Windows: SO_REUSEADDR would let two studios take one port, and a page would reach either of them
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError as e:
+        raise RushesError("usage", f"cannot bind {host}:{port} ({e.strerror})", fix="pick another --port, or 0") from None
+    sock.listen(64)
+    return sock
 
 
 def serve(args) -> int:  # noqa: ANN001
@@ -156,15 +175,7 @@ def serve(args) -> int:  # noqa: ANN001
         raise RushesError("usage", f"--root {root} is not a folder", fix="pass the folder that holds your take folders")
     if not 0 <= args.port <= 65535:
         raise RushesError("usage", f"--port {args.port}", fix="0 (a free port) or 1-65535")
-    fam = socket.AF_INET6 if ":" in host else socket.AF_INET
-    # named TCP: asyncio sends small answers at once (TCP_NODELAY) only then, else each one waits about 40 ms
-    sock = socket.socket(fam, socket.SOCK_STREAM, socket.IPPROTO_TCP)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.bind((host, args.port))
-    except OSError as e:
-        raise RushesError("usage", f"cannot bind {host}:{args.port} ({e.strerror})", fix="pick another --port, or 0") from None
-    sock.listen(64)
+    sock = listen(host, args.port)
     port = sock.getsockname()[1]
     # Supervised: a token for this launch only. It is never written down, and the root's saved token is left alone, so a
     # browser that is open on the same root keeps working.

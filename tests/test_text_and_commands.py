@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pysubs2
 import pytest
 
-from rushes import cache, util
+from rushes import cache, procs, util
 from rushes.contract import RushesError
 
 SRC = Path(util.__file__).parent
@@ -596,3 +596,13 @@ def test_mediapipe_gets_a_model_it_can_open(tmp_path, monkeypatch):
     assert runtime.model_option(model) == {"model_asset_path": str(model)}
     users = [p for p in SRC.rglob("*.py") if "model_asset_path=" in p.read_text(encoding="utf-8")]
     assert users == []  # every task goes through model_option
+
+
+def test_the_output_of_a_tool_is_read_as_utf8_whatever_the_computers_code_page(monkeypatch):
+    code = r"import sys; sys.stdout.buffer.write('\u201dgr\u00fcn'.encode() + b'\x9d')"
+    asked = []
+    real = procs.subprocess.Popen
+    monkeypatch.setattr(procs.subprocess, "Popen", lambda *a, **k: asked.append(k) or real(*a, **k))
+    done = procs.run_group([sys.executable, "-c", code], timeout=60)
+    assert done.stdout == "\u201dgr\u00fcn\ufffd" and asked[0]["encoding"] == "utf-8"
+    assert procs.run_group([sys.executable, "-c", code], timeout=60, text=False).stdout.endswith(b"\x9d")

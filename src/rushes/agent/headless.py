@@ -92,6 +92,12 @@ class HeadlessCLI:
     def _run(self, session: AgentSession, exe: str, workdir: Path, on_event: Callable[[AgentEvent], None] | None) -> AgentResult:
         events: list[AgentEvent] = []
         argv = self.build_argv(session, exe)
+        if procs.jobs.batch_misreads(argv):
+            raise RushesError(
+                "usage",
+                f"Windows would misread a folder name on the way to {self.label}: one of the signs & | < > ^ % is in it",
+                fix="rename the folder of your projects without these signs, or install the program's own .exe",
+            )
         p = procs.popen(
             argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace"
         )
@@ -133,11 +139,11 @@ def _send(stdin: Any, text: str) -> None:
     exit code say why). close() after a failed flush still closes the pipe."""
     try:
         stdin.write(text)
-    except BrokenPipeError:
+    except OSError:  # Windows does not always call it a broken pipe
         pass
     try:
         stdin.close()
-    except BrokenPipeError:
+    except OSError:  # Windows does not always call it a broken pipe
         pass
 
 

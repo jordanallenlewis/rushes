@@ -45,7 +45,7 @@ from ..review_pack import stale_against_edl
 from ..source_tags import DROP
 from ..storyboard import read
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
-from ..util import log
+from ..util import link_into_place, log
 
 EARLY = "early"  # work/early/<cut>: the captions step run before the slow picture steps, for the player only
 DONE = "done"
@@ -340,12 +340,13 @@ def early(ctx: Ctx, folder: Path) -> None:
     older = sorted((p for p in folder.parent.glob("*") if p != folder), key=lambda p: p.stat().st_mtime_ns)
     for p in [folder, *older[:-1]]:  # the last one may be on its way to a page
         shutil.rmtree(p, ignore_errors=True)
-    (folder / "work").mkdir(parents=True)
+    (folder / "work").mkdir(parents=True, exist_ok=True)
     for name in (*(p.name for p in (ctx.outdir / "work").glob("*.json")), "voice.wav"):
         src = ctx.outdir / "work" / name
         if name.startswith(("captions", "words_out", "graphics", "edits_captions")) or not src.is_file():
             continue
-        shutil.copyfile(src, folder / "work" / name) if name.endswith(".json") else os.symlink(src, folder / "work" / name)
+        # no symbolic link: Windows allows those to administrators only
+        shutil.copyfile(src, folder / "work" / name) if name.endswith(".json") else link_into_place(src, folder / "work" / name)
     if (ctx.outdir / "work/pins").is_dir():
         shutil.copytree(ctx.outdir / "work/pins", folder / "work/pins")
     ectx = EarlyCtx(take=ctx.take, outdir=folder, profile=ctx.profile)

@@ -316,6 +316,7 @@ def _refuse(msg: str, fix: str) -> RushesError:
 
 SHORT = 100
 ARG_MOST = 30_000 if os.name == "nt" else 120_000  # bytes of one argument of a command line
+LINE_MOST = 32_000  # characters of a whole command line on Windows, which takes 32,767
 
 
 def short(value: object) -> str:
@@ -569,6 +570,8 @@ def _check_line(argv: list[str]) -> None:
             raise _refuse("an argument has a character that is no text", fix="write it with letters, digits and signs")
         if size > ARG_MOST:
             raise _refuse(f"an argument is {size} bytes long, {ARG_MOST} is the most", fix="send less in one call")
+    if os.name == "nt" and len(subprocess.list2cmdline(argv)) > LINE_MOST:  # every quote in a list counts twice there
+        raise _refuse("the call is too long for this computer", fix="send less in one call")
 
 
 def _run_child(

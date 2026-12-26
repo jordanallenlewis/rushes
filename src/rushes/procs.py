@@ -13,6 +13,7 @@ bound: every other caller (``rushes serve``, tests, an embedding application) se
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -276,6 +277,15 @@ def _api() -> _Win:
 _DRAIN_S = 5.0  # after a timeout kill: how long to wait for the pipes to close before giving up on the output
 
 
+_SHELL_SIGNS = re.compile(r"[&|<>^%\r\n]")
+
+
+def batch_misreads(argv: list[str]) -> bool:
+    """Whether ``argv`` starts a batch file (``.cmd``, ``.bat``: what npm installs) with a sign in an argument that Windows'
+    command interpreter would read as its own: ``&`` in a folder's name starts another program."""
+    return WINDOWS and argv[0].lower().endswith((".cmd", ".bat")) and any(_SHELL_SIGNS.search(a) for a in argv[1:])
+
+
 def program_for_text(name: str) -> str | None:
     """The full path of the program ``name`` when it can safely be handed a text as an argument, else None (also when
     there is none). Windows runs a batch file (``.cmd``, ``.bat``) through its command interpreter, which reads ``&``
@@ -296,6 +306,9 @@ def run_group(command: list[str], *, timeout: float, input_text: str | None = No
     """
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("text", True)
+    if kwargs["text"]:  # Windows would read it in the computer's old code page, and lose all of it at a letter that has none
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "replace")
     if WINDOWS:
         kwargs["creationflags"] = kwargs.get("creationflags", 0) | start_flags()
     proc = subprocess.Popen(

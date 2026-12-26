@@ -3185,7 +3185,10 @@ def _loopback(request: Request) -> bool:
 
 def launch_folder(path: Path) -> None:
     """Open ``path`` in the OS file manager on this machine: an argument list, never a shell."""
-    cmd = {"darwin": ["open"], "win32": ["explorer"]}.get(sys.platform, ["xdg-open"])
+    if sys.platform == "win32":  # its file manager reads a comma in a folder's name as the end of the name
+        os.startfile(path, "explore")
+        return
+    cmd = {"darwin": ["open"]}.get(sys.platform, ["xdg-open"])
     subprocess.Popen(
         [*cmd, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
     )  # noqa: S603
