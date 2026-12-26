@@ -162,6 +162,11 @@ insert (`years`), from a year counter in the picture (this needs the `ocr` extra
 remove a picture beside the clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
 clip's start where they choose none.
 
+Rushes reads the counter in a clip once, after the clip is first shown or offered. **A clip you add before that does not
+follow the words later:** it starts at its beginning and stays there when its years become known, so nothing you approved
+changes by itself. The storyboard then names the years it shows. If they do not fit, remove the clip and add it again, or
+choose **Later part**.
+
 When you take `years` (or `at_s`, `window`, `cumulative`) out of an insert, they no longer count from the next change of a
 part on: the clip then starts where it was first laid. Until you change the part, it stays as it is.
 

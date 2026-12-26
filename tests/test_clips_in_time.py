@@ -1287,6 +1287,56 @@ def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):
     assert compared(dated, edit_history.START) == ["storyboard/talking-head"]
 
 
+def test_a_start_that_meets_the_edges_of_the_final_check_leaves_the_years_that_fit(tmp_path):
+    """The voice runs into the first sentence and out of the last: the parts move, and each map still fits what is heard."""
+    st, plan = told(tmp_path, "Look at the map , because in the 1950s all of this was still a very cold place .", MAP)
+    talk = st.look["files"][0]
+    runs = {"starts": {"0": "runs_on"}, "ends": {str(len(talk["words"]) - 1): "runs_on"}}
+    talk["edges"] = runs
+    units = board.units_of(st.look, st.prof)
+    new = propose.Story(st.ctx, st.look, units, lambda *a, **k: None)
+    sure = new.apply_house(new.settle(propose.rules_plan(st.look, units, st.prof)))
+    doc = board.lay_out(st.look, units, sure, st.prof)
+    s, secs, part_ = pic_of(new, sure)
+    assert [b["heard"]["text"].split()[0] for b in doc["beats"]][0] == "Look" and years(s, secs)[1] == 1959
+    # the page is told where the video could not start, and shortening there leaves the years as well
+    said = edits.words_of(doc, {talk["name"]: talk["words"]}, {talk["name"]: runs})
+    key, at = doc["beats"][0]["id"], doc["beats"][0]["at"]
+    said[key]["no_start"] = [[at["t0"], "runs_on"]]
+    was, now_ = {}, {f"beats/{key}/end": {"t1": said[key]["words"][-3][2]}}
+    clips = {"map.mp4": {"file": "map.mp4", "kind": "clip", "seconds": 20.0, **in_time.ways("map.mp4", st.prof)}}
+    now_ |= {x["entry"]: x["to"] for x in in_time.follow(doc, was, now_, said, lambda: clips)}
+    shown = in_time.fitted(edits.pictured(doc, now_), now_, said)
+    got = edits.resolve(shown, said, now_)
+    (pic,) = bind._shown(shown["beats"][0])
+    row_ = next(r for r in got["parts"] if r["id"] == key)
+    assert got["edges"][0]["side"] == "start" and got["lost"] == []
+    assert years(pic, in_time.over(row_, [pic], 0, 20.0)[2])[1] == 1959
+
+
+def late_years(dated):
+    """The map is added while nobody read the years in its picture; then they are read."""
+    without = {"file": "map.mp4", "phrases": ["the harbour"], "max_s": 2.0}
+    dated.style(map=without)
+    said = [w[0].strip(".") for w in dated.page()["words"][A]["words"]]
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 1.0})
+    assert dated.first()["from"] == 0.0 and "years" not in dated.first()
+    dated.style(map={**without, "years": [1880, 2023]})
+    return said
+
+
+def test_a_clip_added_before_its_years_are_known_stays_as_the_docs_say(dated):
+    """docs/stages/broll.md, "With an approved storyboard": it stays at its beginning; added again, it fits."""
+    said = late_years(dated)
+    assert dated.first()["from"] == 0.0 and dated.first()["years"][0] == 1880, "the page names the years it shows"
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    dated.do({"do": "picture", "part": 1, "which": 1, "seconds": 0.6})
+    assert dated.first()["from"] == 0.0
+    dated.do({"do": "no_picture", "part": 1})
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 0.6})
+    assert ends_at(dated) == 2023
+
+
 @pytest.mark.parametrize("by", ["command", "page"])
 def test_years_removed_from_a_style_no_longer_count(dated, by):
     said, words = proposed(dated)
