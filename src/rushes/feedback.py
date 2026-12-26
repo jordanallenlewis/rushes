@@ -264,6 +264,8 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
                 errs.append(f"decision {i}: {f} must be at most {LONGEST_S:g} seconds")
         if sec in ("captions", "moves") and entry.get("hold") == 0:
             errs.append(f"decision {i}: hold must be more than 0 seconds (reject it to leave it out)")
+    if "on" in entry and "time" not in entry:
+        errs.append(f"decision {i}: on only goes with time")
     if sec == "cold_open" and act == "change" and "sid" in entry:
         if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
             errs.append(f"decision {i}: sid must be a sentence id (work/transcript.txt)")
@@ -441,7 +443,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             if "time" in entry:
                 if e.get("word_t0") is None:
                     return [], "this caption is a phrase of its own: its words set its time"
-                new["shift"] = round(float(entry["time"]) - float(e["word_t0"]), 3)
+                new["shift"] = round(float(entry["time"]) - float((entry.get("on") or {}).get("word", e["word_t0"])), 3)
                 if e.get("long") is not None:  # one that another keeps short, or long: it stays as long as it is seen
                     new["hold"] = round(float(e["t1"]) - float(e["t0"]), 3)
             if "hold" in entry:
@@ -486,7 +488,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             if ("time" in entry or "hold" in entry) and e.get("least") is None:
                 return [], "this camera move belongs to its cut and cannot be moved in time"
             if "time" in entry:
-                at = _to_take(pack, float(entry["time"]))
+                at = _take_of(pack, entry)
                 if at is None:
                     return [], f"time {float(entry['time']):g} s is not inside the kept edit"
                 new["time"] = round(at, 3)
@@ -528,7 +530,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             if "hold" in entry:
                 vals["hold"] = float(entry["hold"])
             if "time" in entry:
-                at = _to_take(pack, float(entry["time"]))
+                at = _take_of(pack, entry)
                 if at is None:
                     return [], f"time {float(entry['time']):g} s is not inside the kept edit"
                 vals["time"] = at
@@ -779,6 +781,28 @@ def _to_take(pack: dict, t: float) -> float | None:
     return None
 
 
+def _take_of(pack: dict, entry: dict) -> float | None:
+    """The take time a start was put on: ``on`` says it, whatever the cut is now; None when that is not in the edit."""
+    at = (entry.get("on") or {}).get("take")
+    if at is None:
+        return _to_take(pack, float(entry["time"]))
+    here = any(float(c["src0"]) - 1e-3 <= at < float(c["src1"]) + 1e-3 for c in pack.get("cuts") or [])
+    return float(at) if here else None
+
+
+def placed(entry: dict, index: dict[str, tuple[str, dict]], pack: dict) -> dict:
+    """The entry with what its start lies on (``on``) in the edit it was chosen in: the run can change the cut before it is
+    applied. The same entry when it says so, or names no start that goes by the words."""
+    sec, e = index.get(str(entry.get("id")), ("", {}))
+    if "time" not in entry or "on" in entry or entry.get("action") != "change":
+        return entry
+    if sec == "captions" and e.get("word_t0") is not None:
+        return {**entry, "on": {"word": float(e["word_t0"])}}
+    if sec in ("moves", "broll") and (at := _to_take(pack, float(entry["time"]))) is not None:
+        return {**entry, "on": {"take": round(at, 6)}}
+    return entry
+
+
 def _near(pack: dict, t: float) -> list[str]:
     """Ids of the decisions on screen at output time ``t`` (for a note)."""
     out = []
@@ -870,6 +894,8 @@ def without(old: dict, new: dict) -> dict | None:
             out[f] = left
         else:
             out.pop(f)
+            if f == "time":
+                out.pop("on", None)
     left_over = [f for f in ALL_CHANGE_FIELDS if f in out]
     if " · " in str(old.get("note") or "") and len(left_over) < sum(f in old for f in ALL_CHANGE_FIELDS):
         timing = set(left_over) <= {"time", "hold"}  # the studio's line has a part of its own for the time (changes.ts)
@@ -884,6 +910,8 @@ def added(old: dict, new: dict) -> dict:
     if old["action"] != "change" or new["action"] != "change" or old.get("rev") != new.get("rev"):
         return new
     out = {**old, **new}
+    if "time" in new and "on" not in new:
+        out.pop("on", None)
     for f in ("edges", "params"):
         if f in old and f in new:
             out[f] = {**old[f], **new[f]}
@@ -1349,7 +1377,7 @@ def proposal_schema() -> dict:
     from .artifacts import _schema  # noqa: PLC0415
 
     item = copy.deepcopy(_schema("feedback")["properties"]["decisions"]["items"])
-    del item["properties"]["words"]
+    del item["properties"]["words"], item["properties"]["on"]  # code says what a start lies on
     item["properties"]["why"] = {"type": "string"}
     return {
         "type": "object",
@@ -1555,7 +1583,7 @@ def as_sent(take: Path, run: Path) -> Sent:
 
 def _parts(entry: dict) -> list[dict]:
     """An entry in the smallest pieces that say something on their own; a yes or a no is one."""
-    head = {k: v for k, v in entry.items() if k not in ALL_CHANGE_FIELDS}
+    head = {k: v for k, v in entry.items() if k not in ALL_CHANGE_FIELDS and k != "on"}
     out = []
     for f in ALL_CHANGE_FIELDS:
         if f in ("edges", "params") and isinstance(entry.get(f), dict):
@@ -1563,7 +1591,7 @@ def _parts(entry: dict) -> list[dict]:
         elif f == "words" and isinstance(entry.get(f), dict):
             out += [{**head, f: {k: [r]}} for k, refs in entry[f].items() for r in refs or []]
         elif f in entry:
-            out.append({**head, f: entry[f]})
+            out.append({**head, f: entry[f], **({"on": entry["on"]} if f == "time" and "on" in entry else {})})
     return out if entry["action"] == "change" and out else [entry]
 
 
@@ -2162,8 +2190,14 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
         done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
         done |= {entry_fp(d) for doc_ in (kept or {}, read_doc(take)) for d in doc_.get("decisions") or []}
+        was = {d["id"]: d for d in read_doc(take).get("decisions") or []}
+        doc["decisions"] = list(doc["decisions"])
         for n, entry in enumerate(doc["decisions"]):
             if entry_fp(entry) in done:
+                continue
+            old = was.get(entry["id"], {})
+            if "on" in old and "on" not in entry and {**entry, "on": old["on"]} == old:  # it is the one that is there
+                doc["decisions"][n] = old
                 continue
             errs = check_entry(entry, index)
             if errs:
@@ -2172,6 +2206,7 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
                     fix="use the ids and fields of the current review pack (GET review-pack, or rushes review-pack <take>)",
                     where=where,
                 )
+            doc["decisions"][n] = placed(entry, index, pack or {})
     if doc.get("profile"):
         bad = profile_errors(doc["profile"])
         if bad:

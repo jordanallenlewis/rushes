@@ -367,3 +367,72 @@ def test_a_text_said_between_two_changes_by_hand_stays_and_is_told_as_it_is(root
     save(box, *[{**d, "hold": 2.5} for d in there])
     assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
     assert row() == ("B", 2.5)
+
+
+def timed_captions(box):
+    """Captions that say when their first word is said, so that they can be moved in time."""
+    work = box.take / "_rushes/talking-head/work"
+    doc = json.loads((work / "captions.json").read_text())
+    said = {round(w["i"]): w for w in json.loads((work / "words.json").read_text())["words"]}
+    pieces = json.loads((work / "edl.json").read_text())["pieces"]
+    for c in doc["cues"]:
+        t = said[c["w0"]]["t0"]
+        p = next(p for p in pieces if p["src0"] <= t < p["src1"])
+        c["word_t0"] = round(t - p["src0"] + p["out0"], 6)
+    (work / "captions.json").write_text(json.dumps(doc | {"lay": {"runtime": 2.0, "cues": [], "left": []}}))
+
+
+@pytest.mark.parametrize("says_so", [True, False])
+def test_a_caption_keeps_its_place_on_the_words_when_the_run_changes_the_cut(root, says_so):  # noqa: F811
+    """0.1 s earlier than now, asked for while the run takes the sentence before it out: 0.1 s earlier it is."""
+    box = Box(root, [["transcribe"]])
+    timed_captions(box)
+    c = pack_of(box)["captions"][1]
+    box.start()
+    ask = hand(c, time=round(c["word_t0"] - 0.1, 3), **({"on": {"word": c["word_t0"]}} if says_so else {}))
+    during(box, ask)
+    recut(box, 1, 2)
+    timed_captions(box)
+    finished(box)
+    quiet(box)
+    assert box.edits()["captions"][0]["shift"] == pytest.approx(-0.1, abs=0.0011)
+    assert [x["id"] for x in box.waiting()[0]["result"]["applied"]] == [c["id"]]
+    save(box, {k: v for k, v in ask.items() if k != "on"})  # a page that does not say it: it is still the same change
+    assert not box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+
+
+def test_a_start_goes_with_what_it_lies_on():
+    from rushes import feedback as fb
+
+    cuts = [{"id": "cut:aaaaaaaaaa", "src0": 10.0, "src1": 20.0, "out0": 0.0, "out1": 10.0}]
+    move = {"id": "move:aaaaaaaaaa", "rev": "0" * 8, "key": ["push-in", "main", 11000], "least": 0.5, "out0": 1.0, "out1": 2.0}
+    insert = {
+        "id": "broll:aaaaaaaaaa",
+        "rev": "0" * 8,
+        "key": ["map", 12000],
+        "insert": "map",
+        "src": 12.0,
+        "out0": 2.0,
+        "out1": 4.0,
+    }
+    pack = {"cuts": cuts, "moves": [move], "broll": [insert]}
+    index = fb._index(pack)
+    asks = [{"id": e["id"], "action": "change", "time": 3.5} for e in (move, insert)]
+    asks = [fb.placed(a, index, pack) for a in asks]
+    assert [a["on"] for a in asks] == [{"take": 13.5}] * 2 and fb.placed(asks[0], index, {}) == asks[0]
+    pack["cuts"] = [{**cuts[0], "src0": 12.0, "out1": 8.0}]  # two seconds less before it
+    got = fb.apply(pack, {"decisions": asks}, {})["edits"]
+    assert got["moves"][0]["time"] == got["broll"][0]["time"] == 13.5
+    pack["cuts"] = [{**cuts[0], "src1": 13.0}]
+    left = fb.apply(pack, {"decisions": asks}, {})
+    assert not left["applied"] and all("not inside the kept edit" in u["reason"] for u in left["for_agent"]["unmapped"])
+    # it goes with the start, and with nothing else
+    both = {**asks[0], "hold": 2.0}
+    assert fb._parts(both) == [{**{k: v for k, v in both.items() if k not in ("time", "on")}}, asks[0]]
+    assert fb.without(both, {"id": move["id"], "action": "change", "time": 1.0}) == {
+        "id": move["id"],
+        "action": "change",
+        "hold": 2.0,
+    }
+    assert "on" not in fb.added(both, {"id": move["id"], "action": "change", "time": 1.0})
+    assert fb.check_entry({"id": move["id"], "action": "change", "hold": 1.0, "on": {"take": 1.0}}, index)

@@ -41,7 +41,7 @@ export function askWith(old: CueAsk | undefined, c: CaptionEntry, change: Change
   const now: CueAsk = { ...(text === undefined ? {} : { text }), ...(shift === undefined ? {} : { shift }), ...(hold === undefined ? {} : { hold }) };
   if (fb.text !== undefined) now.text = fb.text;
   if (fb.time !== undefined && c.word_t0 !== undefined) {
-    now.shift = ms3(ms3(fb.time) - c.word_t0);
+    now.shift = ms3(ms3(fb.time) - (fb.on?.word ?? c.word_t0));
     if (c.long !== undefined) now.hold = ms3(c.t1 - c.t0); // it stays as long as it is seen
   }
   if (fb.hold !== undefined) now.hold = ms3(fb.hold);

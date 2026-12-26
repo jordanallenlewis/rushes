@@ -3,7 +3,7 @@
 // captions and camera moves take a time and a length, a cut its edges, everything a "no").
 import type { Change } from './changes';
 import type { Decision } from './reviewModel';
-import type { ReviewPack, WordsOut } from './types';
+import type { ChangeFields, ReviewPack, WordsOut } from './types';
 
 export const TRACKS = ['Cuts', 'Camera', 'Type', 'Scenes', 'Pictures', 'Sound'] as const;
 export type Track = (typeof TRACKS)[number];
@@ -22,11 +22,23 @@ export function timed(id: string, pack?: ReviewPack | null): boolean {
   return id.startsWith('move:') ? !!pack.moves?.find((m) => m.id === id)?.least : pack.captions.find((c) => c.id === id)?.word_t0 !== undefined;
 }
 
+/** Where a chosen start plays in the edit as the review has it now: on the words it was put on. */
+export function startNow(pack: ReviewPack | null | undefined, id: string, fb: ChangeFields): number | undefined {
+  const { time, on } = fb;
+  if (time === undefined || !on || !pack) return time;
+  if (on.word !== undefined) {
+    const now = pack.captions.find((c) => c.id === id)?.word_t0;
+    return now === undefined ? time : time - on.word + now;
+  }
+  const cut = pack.cuts.find((c) => c.src0 <= on.take! && on.take! < c.src1);
+  return cut ? cut.out0 + on.take! - cut.src0 : time;
+}
+
 /** Where a decision is with the changes that wait on it. */
-export function placeNow(d: Pick<Decision, 'id' | 't0' | 't1'>, changes: Change[]): { t0: number; t1: number } {
+export function placeNow(d: Pick<Decision, 'id' | 't0' | 't1'>, changes: Change[], pack?: ReviewPack | null): { t0: number; t1: number } {
   const fb = timed(d.id) ? changes.find((c) => c.id === d.id)?.fb : undefined;
   if (!fb) return { t0: d.t0, t1: d.t1 };
-  const t0 = fb.time ?? d.t0;
+  const t0 = startNow(pack, d.id, fb) ?? d.t0;
   return { t0, t1: t0 + (fb.hold ?? d.t1 - d.t0) };
 }
 

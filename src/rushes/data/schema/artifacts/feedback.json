@@ -81,6 +81,25 @@
             "minimum": 0,
             "description": "change: its start in output seconds"
           },
+          "on": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "properties": {
+              "word": {
+                "type": "number",
+                "minimum": 0,
+                "description": "a caption: the output second its first word had then (the review pack's word_t0)"
+              },
+              "take": {
+                "type": "number",
+                "minimum": 0,
+                "description": "a camera move or a B-roll span: the second of the recording that played at time"
+              }
+            },
+            "additionalProperties": false,
+            "description": "change: beside time, where that was in the edit it was chosen in, so that it stays on its words when the cut changes before it is applied; the save adds it when it is missing"
+          },
           "move": {
             "type": "object",
             "required": [

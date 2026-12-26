@@ -2,6 +2,7 @@
 // out or puts it back. The review pack lists them per cut (`words`); a change goes into the cut's `change` decision as
 // `words: {out, back}`, beside a dragged edge (`edges`) when there is one. Pure.
 import { withPart, type Change } from './changes';
+import { askedElse } from './live.svelte';
 import type { ChangeFields, CutEntry, PackWord, ReviewPack } from './types';
 
 export interface ShownWord {
@@ -164,7 +165,7 @@ export function onlyCaptions(pack: ReviewPack, changes: Change[], x: ShownWord):
 
 export const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ');
 /** The changes with a caption's new words; what it says now is no change. */
-export function withText(changes: Change[], c: Cue & { rev: string }, text: string): Change[] {
-  const same = oneLine(text) === oneLine(c.text);
+export function withText(changes: Change[], c: Cue & { rev: string }, text: string, held: Change[] = []): Change[] {
+  const same = oneLine(text) === oneLine(c.text) && !askedElse(held, c.id, ['text']);
   return withPart(changes, { id: c.id, rev: c.rev, t: c.t0, stage: 'captions' }, 'rest', same ? null : { text: oneLine(text) }, `Caption “${oneLine(text)}”`);
 }

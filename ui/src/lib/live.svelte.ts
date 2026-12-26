@@ -26,6 +26,7 @@ const read = (changes?: DirectionAnswer['changes']) => (changes?.length ? fromDi
  * and come back one by one, an edge and a framing keep the parts that were not asked for again. */
 function added(old: ChangeFields, now: ChangeFields): ChangeFields {
   const out: ChangeFields = { ...old, ...now };
+  if (now.time !== undefined && !now.on) delete out.on;
   if (old.edges && now.edges) out.edges = { ...old.edges, ...now.edges };
   if (old.params && now.params) out.params = { ...old.params, ...now.params };
   if (old.words && now.words) {
@@ -35,15 +36,41 @@ function added(old: ChangeFields, now: ChangeFields): ChangeFields {
   }
   return out;
 }
+/** The camera picture has one corner and one size, dragged (a decision about it) or asked for in the chat (a value for the
+ * whole video): what `c` sets leaves the ones before it, as `one_name` of src/rushes/feedback.py does. */
+export function withoutCamera(list: Change[], c: Change): Change[] {
+  const dragged = c.id.startsWith('overlay:camera:');
+  const set = Object.keys(dragged ? (c.fb?.params ?? {}) : (c.profile ?? {})).map((k) => (dragged ? `camoverlay.${k}` : k)).filter((k) => k.startsWith('camoverlay.'));
+  if (!set.length) return list;
+  return list.flatMap((x): Change[] => {
+    if (dragged ? !x.profile : !x.id.startsWith('overlay:camera:') || !x.fb?.params) return [x];
+    const left = (o: Record<string, unknown>, name: (k: string) => string) => Object.fromEntries(Object.entries(o).filter(([k]) => !set.includes(name(k))));
+    if (dragged) {
+      const profile = left(x.profile!, (k) => k);
+      return Object.keys(profile).length === Object.keys(x.profile!).length ? [x] : Object.keys(profile).length ? [{ ...x, profile }] : [];
+    }
+    const params = left(x.fb!.params!, (k) => `camoverlay.${k}`);
+    if (Object.keys(params).length === Object.keys(x.fb!.params!).length) return [x];
+    const { params: _p, ...rest } = x.fb!;
+    const fb = { ...rest, ...(Object.keys(params).length ? { params } : {}) };
+    return Object.keys(fb).length ? [{ ...x, fb }] : [];
+  });
+}
 /** Changes over changes: a later one of the same thing adds to it, or takes its place when one of them is a "no". */
 export function layered(under: Change[], over: Change[]): Change[] {
-  const out = new Map(under.map((c) => [c.id, c]));
+  let out = new Map(under.map((c) => [c.id, c]));
   for (const c of over) {
+    out = new Map(withoutCamera([...out.values()], c).map((x) => [x.id, x]));
     const old = out.get(c.id);
     out.delete(c.id);
     out.set(c.id, old?.fb && c.fb && !old.action && !c.action ? { ...c, fb: added(old.fb, c.fb) } : c);
   }
   return [...out.values()];
+}
+/** Whether something else was asked for this part, and the review does not show it yet: a change back to what the review
+ * shows is a choice too then, not "no change". `fields` of a decision or its `params`, or values for the whole video. */
+export function askedElse(held: Change[], id: string, fields: string[]): boolean {
+  return held.some((c) => (c.id === id && (c.action === 'reject' || fields.some((f) => f in (c.fb ?? {}) || f in (c.fb?.params ?? {})))) || fields.some((f) => f in (c.profile ?? {})));
 }
 /** All that is on the picture, in the order it was asked for: what the run or the edit has, what waits in the list, and the
  * "no" of the list of decisions. */

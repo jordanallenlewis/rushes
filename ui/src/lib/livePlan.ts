@@ -16,7 +16,8 @@ import { ease, layMoves, moveAt, sameMove, scaleAt, segmentsOf, type CameraLay, 
 import { captionAt, layLetters, type NewCut } from './liveCaptions';
 import { mountLetters, retext, type Letter, type Letters } from './letters';
 import { captionWithout, stretches } from './words';
-import type { Box, CaptionEntry, CutEntry, DirectionAnswer, MoveEntry, ReviewPack } from './types';
+import { startNow } from './tracks';
+import type { Box, CaptionEntry, CutEntry, ChangeFields, DirectionAnswer, MoveEntry, ReviewPack } from './types';
 
 export { fitSpan, moveAt, type LiveMove } from './cameraRules';
 export interface Colour { curves?: number[][]; colour?: number }
@@ -160,9 +161,9 @@ function askedMoves(lay: CameraLay, pack: ReviewPack, changes: Change[]): MoveAs
     if (centre) now.centre = centre;
     if (scale !== undefined) now.scale = scale;
     if (m.least !== undefined) {
-      const cut = fb.time === undefined ? undefined : pack.cuts.find((c) => c.out0 <= fb.time! && fb.time! < c.out1);
-      if (cut) {
-        now.time = even((cut.src0 + fb.time! - cut.out0) * 1000) / 1000;
+      const at = takeOf(pack, fb);
+      if (at !== undefined) {
+        now.time = even(at * 1000) / 1000;
         if (m.long !== undefined) now.hold = m.out1 - m.out0; // it lasts as long as it is seen
       }
       if (fb.hold !== undefined) now.hold = fb.hold;
@@ -170,6 +171,23 @@ function askedMoves(lay: CameraLay, pack: ReviewPack, changes: Change[]): MoveAs
     out = [...out.filter((a) => !sameMove(a, at)), now];
   }
   return [...out].sort((a, b) => a.t - b.t);
+}
+/** The second of the recording a start was put on: `_take_of` of src/rushes/feedback.py. */
+function takeOf(pack: ReviewPack, fb: ChangeFields): number | undefined {
+  if (fb.time === undefined) return undefined;
+  const take = fb.on?.take;
+  if (take !== undefined) return pack.cuts.some((c) => c.src0 - 1e-3 <= take && take < c.src1 + 1e-3) ? take : undefined;
+  const cut = pack.cuts.find((c) => c.out0 <= fb.time! && fb.time! < c.out1);
+  return cut && cut.src0 + fb.time - cut.out0;
+}
+/** What a start lies on in the edit it is chosen in (`placed` of src/rushes/feedback.py). */
+export function liesOn(pack: ReviewPack, id: string, time: number): Pick<ChangeFields, 'on'> {
+  if (id.startsWith('caption:')) {
+    const word = pack.captions.find((c) => c.id === id)?.word_t0;
+    return word === undefined ? {} : { on: { word } };
+  }
+  const take = /^(move|broll):/.test(id) ? takeOf(pack, { time }) : undefined;
+  return take === undefined ? {} : { on: { take: us6(take) } };
 }
 const isMove = (id: string) => id.startsWith('move:');
 
@@ -183,7 +201,7 @@ export function lands(pack: ReviewPack, plan: LivePlan | null, id: string, to: {
   const old = changes.find((c) => c.id === id);
   const others = changes.filter((c) => c.id !== id);
   const spot = (t0: number, t1: number): [number, number] | null => {
-    const mine: Change = { id, label: '', fb: { ...old?.fb, time: t0, hold: t1 - t0 } };
+    const mine: Change = { id, label: '', fb: { ...old?.fb, time: t0, on: undefined, hold: t1 - t0 } };
     if (!isMove(id)) return plan.captions?.lay ? captionAt(plan.captions, pack, [...others, mine], id) : null;
     if (!plan.camera) return null;
     const m = layMoves(plan.camera, askedMoves(plan.camera, pack, [...others, mine]), plan.pieces, plan.frames, rate(plan)).find((x) => x.id && (x.id === (now as MoveEntry).ref || x.id === id));
@@ -206,9 +224,11 @@ interface Listed { id: string; out0: number; out1: number }
 /** The sounds a value for the whole video turns off, by how their ids start: the player leaves them out like a "no" to each. */
 const OFF: Record<string, [string, unknown]> = { 'sound.music': ['music:', 'none'], 'sound.ambience': ['ambience:', 'none'], 'sound.sfx': ['sfx:', 'off'] };
 const turnedOff = (changes: Change[], id: string) => changes.some((c) => Object.entries(c.profile ?? {}).some(([k, v]) => !!OFF[k] && id.startsWith(OFF[k][0]) && v === OFF[k][1]));
+/** What a value for the whole video sets of the camera picture: drawn like a drag of it. */
+const CAMERA_KEYS = ['camoverlay.corner', 'camoverlay.size'];
 /** A change nothing on the picture stands for: the player cannot draw it, only the update shows it. */
-function undrawn(c: Change, sound: { id: string }[], captions: boolean): boolean {
-  if (Object.entries(c.profile ?? {}).some(([k, v]) => !(k === 'captions.position' && captions) && !(OFF[k]?.[1] === v && sound.some((x) => x.id.startsWith(OFF[k][0]))))) return true;
+function undrawn(c: Change, sound: { id: string }[], captions: boolean, camera: boolean): boolean {
+  if (Object.entries(c.profile ?? {}).some(([k, v]) => !(k === 'captions.position' && captions) && !(CAMERA_KEYS.includes(k) && v !== 'auto' && camera) && !(OFF[k]?.[1] === v && sound.some((x) => x.id.startsWith(OFF[k][0]))))) return true;
   if (c.id.startsWith(UNPLACED)) return true;
   if (!c.fb && !c.action) return false; // a note
   if (/^(chapter|cold_open|intro):/.test(c.id) || (c.id.startsWith('layout:') && !c.action)) return true;
@@ -326,14 +346,18 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   };
   const boxOf = (l: LiveLayer): Box => ({ x: l.box[0], y: l.box[1], w: l.box[2], h: l.box[3] });
   const timed: [Listed[] | undefined, string][] = [[pack.graphics, 'graphics'], [pack.broll, 'broll'], [pack.cards, 'cards'], [pack.layout, 'layout'], [pack.overlays, '']];
+  const said = changes.flatMap((c) => Object.entries(c.profile ?? {}).filter(([k, v]) => CAMERA_KEYS.includes(k) && v !== 'auto').map(([k, v]) => [k.split('.')[1], v]));
+  const cameraSaid = said.length ? (Object.fromEntries(said) as Record<string, unknown>) : null;
   for (const [list, owner] of timed) {
     for (const e of list ?? []) {
       const l = layerOf(e, owner || undefined);
       if (gone(e.id)) put(l, null);
-      const fb = of(e.id);
+      const said = (e as { owner?: string }).owner === 'camoverlay' ? cameraSaid : null;
+      const own = of(e.id);
+      const fb = said ? { ...own, params: { ...said, ...own?.params } } : own;
       const cur = l && now.get(l.id);
       if (!fb || !cur) continue;
-      const out0 = fb.time ?? cur.out0;
+      const out0 = startNow(pack, e.id, fb) ?? cur.out0;
       put(l, { out0, out1: out0 + (fb.hold ?? cur.out1 - cur.out0) });
       const ar = arrangeable(e.id, owner || (e as { owner?: string }).owner);
       const { corner, size } = (fb.params ?? {}) as { corner?: string; size?: number };
@@ -533,7 +557,7 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
   // the voice alone plays then, and the effects that stay are not in it
   const alone = plan.sound.mix === 'mix_sfx.wav' && beds.length > 0 && beds.every(silent) && effects.some((x) => !silent(x));
   if (alone || some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) out.push('You hear this change after the update.');
-  if (changes.some((c) => undrawn(c, sound, !!plan.captions))) out.push('This change shows after the update.');
+  if (changes.some((c) => undrawn(c, sound, !!plan.captions, pack.overlays.some((o) => o.owner === 'camoverlay' && !!o.box)))) out.push('This change shows after the update.');
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) out.push('The new words of the card are drawn with the update.');
   const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
   // the cut looks for quiet around the words, and leaves them room: a few frames more or less than here

@@ -42,9 +42,9 @@
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import FirstPicture from '../components/FirstPicture.svelte';
   import LivePlayer, { type Playable } from '../components/LivePlayer.svelte';
-  import { changed, lands, notShown } from '../lib/livePlan';
+  import { changed, lands, liesOn, notShown } from '../lib/livePlan';
   import { clearVideoPlays, STILLS_SAY, withStills } from '../lib/clearVideo';
-  import { inOrder, notApplied } from '../lib/live.svelte';
+  import { askedElse, inOrder, notApplied, withoutCamera } from '../lib/live.svelte';
   import { holds, placeNow, timed, trackOf, TRACKS } from '../lib/tracks';
   import { whileVisible } from '../lib/whileVisible';
   import SourcePicture from '../components/SourcePicture.svelte';
@@ -140,7 +140,7 @@
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
   const markers = $derived<Marker[]>(shownList.map((d) => ({
-    id: d.id, ...placeNow(d, laid), track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
+    id: d.id, ...placeNow(d, laid, pack), track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
@@ -167,7 +167,7 @@
   // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
   const activeBoxes = $derived(boxes.filter((b) => {
     if (source === 'live' && laid.some((c) => c.id === b.id && c.action === 'reject')) return false;
-    const at = placeNow(b, laid);
+    const at = placeNow(b, laid, pack);
     return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
   }));
 
@@ -240,18 +240,18 @@
     const own = d.kind === 'caption' || d.kind === 'move';
     if (own) to = lands(pack, plan, id, to, mode === 'move', s.changes);
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
-    const near = (a: number, b: number) => Math.abs(a - b) < 0.5 / fps;
+    const near = (a: number, b: number, field: string) => Math.abs(a - b) < 0.5 / fps && !askedElse(s.live.held, id, [field]);
     s.edit((fb, changes) => {
       if (own) {
-        const fields: ChangeFields = { ...(near(to.t0, d.t0) ? {} : { time: r3(to.t0) }), ...(near(to.t1 - to.t0, d.t1 - d.t0) ? {} : { hold: r3(to.t1 - to.t0) }) };
+        const fields: ChangeFields = { ...(near(to.t0, d.t0, 'time') ? {} : { time: r3(to.t0), ...liesOn(pack!, id, r3(to.t0)) }), ...(near(to.t1 - to.t0, d.t1 - d.t0, 'hold') ? {} : { hold: r3(to.t1 - to.t0) }) };
         const says = [fields.time !== undefined ? `starts at ${fmtTime(to.t0, true)}` : '', fields.hold !== undefined ? `lasts ${(to.t1 - to.t0).toFixed(1)} s` : ''].filter(Boolean).join(', ');
         const what = { id, rev: d.rev, t: d.t0, stage: d.kind === 'caption' ? 'captions' : 'moves' };
         return { fb, changes: withPart(changes, what, 'time', says ? fields : null, `${d.label} ${says}`) };
       }
       const old = changes.find((c) => c.id === id);
-      const { time: _t, hold: _h, ...rest } = old?.fb ?? {};
-      const [time, hold] = [near(to.t0, d.t0) ? undefined : r3(to.t0), near(to.t1 - to.t0, d.t1 - d.t0) ? undefined : r3(to.t1 - to.t0)];
-      const fields: ChangeFields = { ...rest, ...(time !== undefined ? { time } : {}), ...(hold !== undefined ? { hold } : {}) };
+      const { time: _t, on: _o, hold: _h, ...rest } = old?.fb ?? {};
+      const [time, hold] = [near(to.t0, d.t0, 'time') ? undefined : r3(to.t0), near(to.t1 - to.t0, d.t1 - d.t0, 'hold') ? undefined : r3(to.t1 - to.t0)];
+      const fields: ChangeFields = { ...rest, ...(time !== undefined ? { time, ...liesOn(pack!, id, time) } : {}), ...(hold !== undefined ? { hold } : {}) };
       const others = changes.filter((c) => c.id !== id);
       if (!Object.keys(fields).length) return { fb, changes: others };
       const label = [`${d.label}`, time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
@@ -739,7 +739,11 @@
     const orig = placeBox(b.box, nearest(b.box, b.ar.places, marginFor(b.ar)), marginFor(b.ar));
     const origPlace = nearest(b.box, b.ar.places, marginFor(b.ar));
     const sized = b.ar.kind === 'camera' && !same(snapped.w, b.box.w);
-    if (place === origPlace && !sized) {
+    const else_ = (...keys: string[]) => askedElse(s.live.held, b.id, keys);
+    const camera = b.ar.kind === 'camera';
+    const moved = place !== origPlace || (camera ? else_('corner', 'camoverlay.corner') : else_('place'));
+    const resized = sized || (camera && else_('size', 'camoverlay.size'));
+    if (!moved && !resized) {
       // back where the edit had it: no change left to propose
       s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== b.id) }));
       live = { ...live, [b.id]: orig };
@@ -748,12 +752,12 @@
     const fbf: ChangeFields =
       b.ar.kind === 'graphic'
         ? { place: place as Place }
-        : { params: { ...(place !== origPlace ? { corner: place } : {}), ...(sized ? { size: r2(snapped.w) } : {}) } };
-    const what = [place !== origPlace ? `to ${placeLabel(place)}` : '', sized ? `size ${Math.round(r2(snapped.w) * 100)}%` : ''].filter(Boolean).join(', ');
+        : { params: { ...(moved ? { corner: place } : {}), ...(resized ? { size: r2(snapped.w) } : {}) } };
+    const what = [moved ? `to ${placeLabel(place)}` : '', resized ? `size ${Math.round(r2(snapped.w) * 100)}%` : ''].filter(Boolean).join(', ');
     s.edit((fb, changes) => ({
       fb,
       changes: [
-        ...changes.filter((c) => c.id !== b.id),
+        ...withoutCamera(changes.filter((c) => c.id !== b.id), { id: b.id, label: '', fb: fbf }), // one corner, also when the chat set it
         { id: b.id, rev: b.rev, fb: fbf, t: b.t0, stage: b.ar!.kind === 'graphic' ? 'graphics' : 'camoverlay', label: `${b.label} ${what}` },
       ],
     }));
@@ -789,7 +793,7 @@
   function setBaseline(v: number) {
     s.edit((fb, changes) => {
       const rest = changes.filter((c) => c.id !== BAND_ID);
-      if (Math.abs(v - capBase) < 0.0005) return { fb, changes: rest };
+      if (Math.abs(v - capBase) < 0.0005 && !askedElse(s.live.held, BAND_ID, ['captions.position'])) return { fb, changes: rest };
       return { fb, changes: [...rest, { id: BAND_ID, profile: { 'captions.position': v }, stage: 'captions', label: `captions baseline to ${Math.round(v * 1000) / 10}%` }] };
     });
   }
@@ -821,7 +825,7 @@
 
   // ---- a camera move's framing (#20): the move under the playhead shows its crop; drag it to move the centre,
   // pinch (or the wheel, or + / -) to change its scale; arrow keys nudge. A `move:` change with params centre / scale.
-  const curMove = $derived(arrange ? (pack?.moves ?? []).find((m) => { const at = placeNow({ id: m.id, t0: m.out0, t1: m.out1 }, s.changes); return t >= at.t0 && t < at.t1; }) ?? null : null);
+  const curMove = $derived(arrange ? (pack?.moves ?? []).find((m) => { const at = placeNow({ id: m.id, t0: m.out0, t1: m.out1 }, s.changes, pack); return t >= at.t0 && t < at.t1; }) ?? null : null);
   let cropLive = $state<Record<string, Framing>>({});
   let crop = $state<{ id: string; x0: number; y0: number; f0: Framing; el: DOMRect; d0: number } | null>(null);
   const cropFingers = new Map<number, { x: number; y: number }>();
@@ -834,7 +838,7 @@
   function commitFraming(m: MoveEntry, f: Framing) {
     const o = framingOf(m);
     s.edit((fb, changes) => {
-      const same = Math.abs(f.cx - o.cx) < 1e-3 && Math.abs(f.cy - o.cy) < 1e-3 && Math.abs(f.scale - o.scale) < 1e-3;
+      const same = Math.abs(f.cx - o.cx) < 1e-3 && Math.abs(f.cy - o.cy) < 1e-3 && Math.abs(f.scale - o.scale) < 1e-3 && !askedElse(s.live.held, m.id, ['centre', 'scale']);
       const label = `${m.kind} at ${fmtTime(m.out0)} framed ${f.scale.toFixed(2)}x at ${Math.round(f.cx * 100)}%, ${Math.round(f.cy * 100)}%`;
       return { fb, changes: withPart(changes, { id: m.id, rev: m.rev, t: m.out0, stage: 'moves' }, 'rest', same ? null : { params: { centre: [f.cx, f.cy], scale: f.scale } }, label) };
     });

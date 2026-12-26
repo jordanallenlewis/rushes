@@ -18,7 +18,7 @@
     if (!text) return void (empty = true);
     typed = null;
     empty = false;
-    if (text !== now) s.edit((fb, changes) => ({ fb, changes: withText(changes, caption, text) }));
+    if (text !== now) s.edit((fb, changes) => ({ fb, changes: withText(changes, caption, text, s.live.held) }));
   }
   function drop() {
     typed = null;

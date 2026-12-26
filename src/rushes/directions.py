@@ -829,7 +829,7 @@ def parse_to_run(
         e = _index(pack).get(entry["id"], ("", {}))[1]
         say = describe(entry, pack) + f" (proposed by the language model{': ' + p['why'] if p.get('why') else ''})"
         span = _span(sec, e)
-        changes.append(_change(entry, sec, say, span[0] if span else None, e))
+        changes.append(_change(fb.placed(entry, _index(pack), pack), sec, say, span[0] if span else None, e))
     for k, v in prof.items():
         changes.append(
             {

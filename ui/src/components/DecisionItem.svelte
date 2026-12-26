@@ -36,7 +36,7 @@
   function nudge(c: Decision, frames: number) {
     const dt = frames / (fps || 30);
     if (movable) {
-      const at = placeNow(c, s.changes);
+      const at = placeNow(c, s.changes, pack);
       return onplace!(c.id, { t0: at.t0 + dt, t1: at.t1 + dt });
     }
     s.edit((fb, changes) => {

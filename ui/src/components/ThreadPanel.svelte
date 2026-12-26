@@ -270,7 +270,7 @@
         }
       }
       turn.sent = messages.length;
-      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
+      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && turn.mode !== 'ask' ? { during } : {}) });
       if (said.waiting) {
         turn.held = said.waiting.id;
         s?.live.heard(said.waiting); // the player shows it before the run has it

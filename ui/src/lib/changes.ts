@@ -49,8 +49,8 @@ const isTime = (part: string) => / (starts at|lasts) \d/.test(part);
 /** The changes with one part of a layer's change set anew, or taken off (`fields` null); the other part stays. */
 export function withPart(changes: Change[], d: { id: string; rev?: string; t: number; stage: string }, part: Part, fields: ChangeFields | null, says: string): Change[] {
   const [old, others] = [changes.find((c) => c.id === d.id && !c.action), changes.filter((c) => c.id !== d.id)];
-  const { time, hold, ...rest } = old?.fb ?? {};
-  const timing = { ...(time !== undefined ? { time } : {}), ...(hold !== undefined ? { hold } : {}) };
+  const { time, on, hold, ...rest } = old?.fb ?? {};
+  const timing = { ...(time !== undefined ? { time, ...(on ? { on } : {}) } : {}), ...(hold !== undefined ? { hold } : {}) };
   const fb: ChangeFields = part === 'time' ? { ...rest, ...fields } : { ...timing, ...fields };
   if (!Object.keys(fb).length) return others;
   const said = (old?.label ?? '').split(PART);
@@ -64,15 +64,16 @@ export function draftCorrection(f: DraftFinding): Change | null {
   return { id: d.id, rev: d.rev, fb: { text: d.text }, stage: 'captions', label: f.reason, t: f.time };
 }
 
+const FIELDS = ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time', 'on'] as const;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
-  caption: ['text', 'time', 'hold'],
+  caption: ['text', 'time', 'on', 'hold'],
   chapter: ['title'],
   graphic: ['params', 'hold', 'place', 'time'],
   overlay: ['params'],
-  move: ['params', 'time', 'hold'],
+  move: ['params', 'time', 'on', 'hold'],
   cut: ['edges', 'words'],
-  broll: ['hold', 'time'],
+  broll: ['hold', 'time', 'on'],
 };
 /** The stage a change of a decision re-runs from, for one read back from the file (which does not say it). An overlay's
  * is its owner, which its id does not name. */
@@ -152,7 +153,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     if (d.action === 'reject' && d.note?.startsWith(PROPOSED)) out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), action: 'reject', label: d.note.slice(PROPOSED.length) });
     if (d.action !== 'change') continue;
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of FIELDS) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
@@ -189,7 +190,7 @@ export function fromDirection(a: DirectionAnswer): Change[] {
     const rev = d.rev ? { rev: d.rev } : {};
     if (d.action === 'reject') return { id: d.id, ...rev, action: 'reject' as const, ...base };
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of FIELDS) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     return { id: d.id, ...rev, fb, ...base };
   });
 }

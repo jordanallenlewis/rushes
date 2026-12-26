@@ -808,6 +808,9 @@ export interface ChangeFields {
   words?: { out?: string[]; back?: string[] };
   /** The start of a graphic, a B-roll span, a caption or a camera move, output seconds. */
   time?: number;
+  /** Beside `time`, what it lies on in the edit it was chosen in, so that it stays there when a run changes the cut: when
+   * the first word of a caption was said, or the second of the recording under a camera move or extra footage. */
+  on?: { word?: number; take?: number };
 }
 export interface FeedbackDecision extends ChangeFields {
   id: string;

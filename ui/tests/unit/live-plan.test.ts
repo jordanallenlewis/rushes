@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liesOn, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameAt, frameMs, measure, mountLetters, onFrame, type Letter, type Letters } from '../../src/lib/letters';
 import { litSteps, putCues, wordSteps, type CaptionLay } from '../../src/lib/captionRules';
+import { askWith } from '../../src/lib/liveCaptions';
+import { withText } from '../../src/lib/words';
 import { withStills } from '../../src/lib/clearVideo';
-import { inOrder, layered, LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
-import { dragged, holds, placeNow, snapTo, timed, trackOf } from '../../src/lib/tracks';
+import { askedElse, inOrder, layered, LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
+import { dragged, holds, placeNow, snapTo, startNow, timed, trackOf } from '../../src/lib/tracks';
 import { changesFrom, fromDirection, withChanges, withPart, type Change } from '../../src/lib/changes';
 import { toFeedback, emptyFeedback } from '../../src/lib/reviewModel';
 import type { ReviewPack } from '../../src/lib/types';
@@ -571,5 +573,58 @@ describe('a change a run has not picked up yet', () => {
     expect(['cut:a', 'caption:1', 'graphic:l3', 'move:1', 'music:bed'].map(stepOf)).toEqual(['cut', 'captions', 'graphics', 'moves', 'audio']);
     expect(notApplied({ conflicts: [{ message: 'It changed.' }], for_agent: { unmapped: [{ reason: 'No such card.' }] } } as never)).toBe('It changed.; No such card.');
     expect(notApplied({ conflicts: [], for_agent: null } as never)).toBeNull();
+  });
+});
+
+describe('a start chosen before a run changed the cut', () => {
+  const words = { ...pack, captions: [{ ...pack.captions[1], word_t0: 4 }], moves: [{ ...pack.moves![0], key: ['push-in', 'main', 10000], least: 0.5 }] } as unknown as ReviewPack;
+  const later = { ...words, cuts: [cut('cut:b', 0, 10), cut('cut:c', 60, 20)], captions: [{ ...pack.captions[1], t0: 2, t1: 3.5, word_t0: 2 }] } as unknown as ReviewPack;
+  it('says what it lies on, and is drawn there again', () => {
+    expect(liesOn(words, 'caption:2', 4.5)).toEqual({ on: { word: 4 } });
+    expect(liesOn(words, 'move:1', 2.5)).toEqual({ on: { take: 10.5 } });
+    expect([liesOn(words, 'graphic:l3', 2.5), liesOn(words, 'move:1', 99), liesOn(pack, 'caption:2', 4.5)]).toEqual([{}, {}, {}]);
+    expect(startNow(later, 'caption:2', { time: 4.5, on: { word: 4 } })).toBe(2.5);
+    expect(startNow(later, 'move:1', { time: 2.5, on: { take: 10.5 } })).toBe(0.5);
+    expect([startNow(later, 'move:1', { time: 2.5, on: { take: 1 } }), startNow(null, 'move:1', { time: 2.5, on: { take: 1 } }), startNow(later, 'graphic:l3', { time: 2 })]).toEqual([2.5, 2.5, 2]);
+    expect(placeNow({ id: 'caption:2', t0: 2, t1: 3.5 }, [change('caption:2', { time: 4.5, on: { word: 4 } })], later)).toEqual({ t0: 2.5, t1: 4 });
+    expect(askWith(undefined, later.captions[0], change('caption:2', { time: 4.5, on: { word: 4 } }), false)).toEqual({ shift: 0.5 });
+  });
+  it('goes to the feedback file and comes back from it', () => {
+    const c = { ...change('caption:0123456789', { time: 4.5, on: { word: 4 } }), rev: 'aaaaaaaa' };
+    const file = withChanges({ schema: 'rushes.feedback/1', decisions: [], notes: [] }, [c]);
+    expect(file.decisions).toMatchObject([{ action: 'change', time: 4.5, on: { word: 4 } }]);
+    expect(changesFrom(file)[0].fb).toEqual(c.fb);
+    expect(withPart([c], { id: c.id, t: 1, stage: 'captions' }, 'rest', { text: 'x' }, 'x')[0].fb).toEqual({ time: 4.5, on: { word: 4 }, text: 'x' });
+    expect(withPart([c], { id: c.id, t: 1, stage: 'captions' }, 'time', { hold: 2 }, 'x')[0].fb).toEqual({ hold: 2 });
+    expect(layered([c], [change(c.id, { time: 9 })])[0].fb).toEqual({ time: 9 });
+  });
+});
+
+describe('the camera picture, dragged and asked for in the chat', () => {
+  const box = { x: 0.7, y: 0.7, w: 0.25, h: 0.25 };
+  const cam = { id: 'overlay:camera:0123456789', rev: '1', owner: 'camoverlay', kind: 'camera', out0: 0, out1: 6, box };
+  const withCam = { ...pack, overlays: [cam] } as unknown as ReviewPack;
+  const planned = { ...plan, layers: [{ ...plan.layers[0], id: 'cam', owner: 'camoverlay', out0: 0, out1: 6, box: [0.7, 0.7, 0.25, 0.25] as [number, number, number, number] }] };
+  const drag = change(cam.id, { params: { corner: 'top-left', size: 0.3 } });
+  const chat: Change = { id: 'profile:camoverlay.corner', label: '', profile: { 'camoverlay.corner': 'bottom-left' } };
+  const at = (all: Change[]) => changed(planned, withCam, all, {}).layers[0].box.map((v) => v > 0.4);
+  it('has the corner that was asked for last', () => {
+    expect(layered([drag], [chat])).toEqual([{ ...drag, fb: { params: { size: 0.3 } } }, chat]);
+    expect(layered([chat], [drag])).toEqual([drag]);
+    expect(layered([change(cam.id, { params: { corner: 'top-left' } })], [chat])).toEqual([chat]);
+    expect(at(layered([drag], [chat]))).toEqual([false, true, false, false]);
+    expect(at(layered([chat], [drag]))).toEqual([false, false, false, false]);
+    expect(changed(planned, withCam, layered([drag], [chat]), {}).layers[0].box[2]).toBe(0.3);
+    expect(notShown(withCam, planned, [chat], {})).toBeNull();
+    expect(notShown(pack, plan, [chat], {})).toMatch(/after the update/);
+  });
+  it('can go back to where the video has it after something else was asked', () => {
+    expect(askedElse([chat], cam.id, ['corner', 'camoverlay.corner'])).toBe(true);
+    expect(askedElse([drag], cam.id, ['size'])).toBe(true);
+    expect(askedElse([drag], 'overlay:camera:other', ['size'])).toBe(false);
+    expect(askedElse([], cam.id, ['corner'])).toBe(false);
+    const c = { id: 'caption:1', rev: '1', t0: 0, t1: 2, text: 'one two' } as Parameters<typeof withText>[1];
+    expect(withText([], c, 'one two')).toEqual([]);
+    expect(withText([], c, 'one two', [change('caption:1', { text: 'Said' })])[0].fb).toEqual({ text: 'one two' });
   });
 });
