@@ -4,6 +4,7 @@ import os
 import pickle
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,7 @@ def _run(worker: Worker, jid: str, req: WorkerIsolationReq, lines: list[dict] | 
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,
             "job": jid * 32,
-            "lease_s": 20.0,
+            "lease_s": worker_module.MAX_LEASE_S,  # nobody renews it here, and a child may take long to start
             "engine": ENGINE,
             "version": "1",
             "backend": "cuda",
@@ -77,17 +78,17 @@ def test_cancel_terminates_a_stuck_child(tmp_path, monkeypatch):
 
     def run() -> None:
         try:
-            _run(worker, "c", WorkerIsolationReq("stuck"))
+            _run(worker, "c", WorkerIsolationReq("stuck", 300))
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
     thread = threading.Thread(target=run)
     thread.start()
-    deadline = time.monotonic() + 5
-    while "c" * 32 not in worker.active and time.monotonic() < deadline:
+    deadline = time.monotonic() + 60
+    while not worker._warm_children and thread.is_alive() and time.monotonic() < deadline:  # else no child is there to end
         time.sleep(0.01)
-    assert worker.cancel_job("c" * 32)
-    thread.join(5)
+    assert worker.cancel_job("c" * 32), errors
+    thread.join(60)
     assert errors and isinstance(errors[0], EngineError) and "ended the job" in str(errors[0])
 
 
@@ -97,19 +98,13 @@ def test_crashing_child_is_an_engine_error(tmp_path):
     assert found.value.kind == "failed"
 
 
-def test_cross_process_infer_lock_serializes_split_style_inference(tmp_path):
+def test_cross_process_infer_lock_serializes_split_style_inference(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_WORKER_GPU_CHILDREN", "2")  # both have a child: only the lock keeps them apart
     worker = _worker(tmp_path)
-    got: list[WorkerIsolationRes] = []
-
-    def run(jid: str) -> None:
-        got.append(_run(worker, jid, WorkerIsolationReq("locked", 0.3))[1])
-
-    threads = [threading.Thread(target=run, args=(jid,)) for jid in ("e", "f")]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(10)
-    assert len(got) == 2
+    pool = ThreadPoolExecutor(2)
+    jobs = [pool.submit(_run, worker, jid, WorkerIsolationReq("locked", 0.3)) for jid in ("e", "f")]
+    pool.shutdown(wait=False)
+    got = [job.result(60)[1] for job in jobs]  # raises what went wrong in a job
     got.sort(key=lambda item: item.started)
     assert got[0].ended <= got[1].started
 

@@ -35,7 +35,7 @@ def _run(
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,
             "job": f"{jid:032x}",
-            "lease_s": 20.0,
+            "lease_s": worker_module.MAX_LEASE_S,  # nobody renews it here, and a child may take long to start
             "engine": ENGINE,
             "version": "1",
             "backend": "cuda",
@@ -77,8 +77,8 @@ def test_idle_timeout_ends_a_warm_child(tmp_path, monkeypatch):
     worker = _worker(tmp_path)
     try:
         pid = _run(worker, 1, WorkerIsolationReq())[1].pid
-        assert _gone(pid, 3.0)
-        deadline = time.monotonic() + 3.0  # the reaper clears the key just after the process is gone
+        assert _gone(pid, 60)
+        deadline = time.monotonic() + 60  # the reaper clears the key just after the process is gone
         while worker.sessions.key is not None and time.monotonic() < deadline:
             time.sleep(0.02)
         assert worker.sessions.key is None
@@ -106,24 +106,24 @@ def test_cancelled_child_is_not_reused(tmp_path, monkeypatch):
 
     def stuck() -> None:
         try:
-            _run(worker, 1, WorkerIsolationReq("stuck"))
+            _run(worker, 1, WorkerIsolationReq("stuck", 300))
         except BaseException as error:  # noqa: BLE001
             errors.append(error)
 
     thread = threading.Thread(target=stuck)
     thread.start()
-    deadline = time.monotonic() + 4
+    deadline = time.monotonic() + 60
     child_pid = 0
-    while time.monotonic() < deadline:
+    while thread.is_alive() and time.monotonic() < deadline:
         with worker._warm_lock:
             child_pid = worker._warm_children[0].process.pid if worker._warm_children else 0
         if child_pid:
             break
         time.sleep(0.01)
     worker.cancel_job(f"{1:032x}")
-    thread.join(5)
+    thread.join(60)
     try:
-        assert errors and isinstance(errors[0], EngineError)
+        assert errors and isinstance(errors[0], EngineError) and "ended the job" in str(errors[0]), errors
         assert child_pid and _gone(child_pid)
         assert _run(worker, 2, WorkerIsolationReq())[1].pid != child_pid
     finally:
