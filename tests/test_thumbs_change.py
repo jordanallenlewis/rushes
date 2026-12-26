@@ -10,7 +10,7 @@ import pytest
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.contract import RushesError
 from rushes.stages import thumbnails as stage
-from rushes.thumbs import context, offer, pick
+from rushes.thumbs import context, offer, pick, screen_part
 
 from .test_thumbs import _stage_ctx, _three_scenes, ffmpeg_only
 
@@ -40,6 +40,8 @@ def _no_reading(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(stage, "judge_promises", fail)
     monkeypatch.setattr(context, "frame_stats", fail)
     monkeypatch.setattr(offer, "measure", fail)
+    monkeypatch.setattr(screen_part, "measure", fail)
+    monkeypatch.setattr(stage, "ocr_lines", fail)
 
 
 def _made(ctx_factory, tmp_path, style: str, face: bool, **more):  # noqa: ANN001, ANN003, ANN202
@@ -106,6 +108,42 @@ def test_new_words_on_an_unlisted_frame_reuse_its_measurements(ctx_factory, tmp_
 
 
 @ffmpeg_only
+def test_new_words_on_a_chosen_screen_reuse_its_measurements(ctx_factory, tmp_path, monkeypatch):
+    from PIL import ImageOps
+
+    from .thumb_scenes import desktop, film
+
+    image, lines = desktop()
+    ctx = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        face=False,
+        runtime=4,
+        size=image.size,
+        **{"thumbnails.style": "poster", "thumbnails.count": 2, "thumbnails.max_candidates": 4},
+    )
+    film(ctx.take / "take.mp4", [image, ImageOps.invert(image)], seconds=2)
+    monkeypatch.setattr(stage, "_screen_pieces", lambda _ctx, edl, _ingest: edl["pieces"])
+    read = []
+    monkeypatch.setattr(stage, "ocr_lines", lambda image: read.append(image.getpixel((0, 0))) or lines)
+    stage.thumbnails(ctx)
+    doc = _doc(ctx)
+    assert len(set(read)) == 2
+    other = next(row["t"] for row in doc["frames"] if (row["t"] < 2) != (doc["items"][0]["take_t"] < 2))
+    choice = {"candidate": 1, "frame": other}
+    _edit(ctx, {"candidates": [choice]})
+    stage.thumbnails(ctx)
+    before = _doc(ctx)["items"][0]
+    assert before["frame_scores"]["screen"] and before["take_t"] == other
+    _no_reading(monkeypatch)
+    for text in ("FIX THE TESTS", "HOW TO DRAW"):
+        _edit(ctx, {"candidates": [{**choice, "text": text}]})
+        stage.thumbnails(ctx)
+        after = _doc(ctx)["items"][0]
+        assert after["text"] == text and after["frame_scores"] == before["frame_scores"]
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("style, face", STYLES[1:3])
 def test_another_frame_for_the_third_keeps_its_words_and_the_others(ctx_factory, tmp_path, style, face):
     ctx = _made(ctx_factory, tmp_path, style, face)
@@ -135,6 +173,17 @@ def test_the_single_entry_keeps_working_and_new_words_measure_nothing(ctx_factor
     again = _doc(ctx)["items"]
     assert {card["text"] for card in again} == {"NEW WORDS WIN"}
     assert [card["source_t"] for card in again] == [card["source_t"] for card in cards]
+
+
+@ffmpeg_only
+def test_saved_words_work_without_a_usable_title(ctx_factory, tmp_path):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=4, **{"thumbnails.style": "face", "thumbnails.count": 1})
+    _edit(ctx, {"text": "WHY IT MATTERS"})
+    for title in ("A day in the life of a bus driver", "A walk in the park with my dog", ""):
+        ctx.o("meta.json").write_text(json.dumps({"snippet": {"title": title}}))
+        stage.thumbnails(ctx)
+        card = _doc(ctx)["items"][0]
+        assert card["layout"] not in ("poster", "band") and card["text"] == "WHY IT MATTERS"
 
 
 @ffmpeg_only

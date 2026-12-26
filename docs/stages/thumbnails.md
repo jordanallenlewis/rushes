@@ -87,8 +87,8 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 card (its number and line from `work/graphics.json`), then its title card, then the video title. With the creative
 tier, a grounded option whose words all come from a stat card ranks first among unused options; the stat-card text
 also goes to the tier as on-screen grounding. When no creative model answers, candidate `N` takes entry `N` of that
-order (wrapping; without a person on camera each line once), set in reading order, so a take with a stat card gets its first headline from it and a take
-without one falls back to its title card or title.
+order, wrapping around if needed. Without a person on camera, each line appears once. Your saved headline takes
+priority even when Rushes finds no usable words in the cards or title.
 
 **Words that say something.** Words from a model or from the talk must make sense to somebody who has seen neither the
 video nor its title (`rushes.thumbs.promise.says_nothing`): a question (`WHY ICE MELTS`), a claim in which something happens
@@ -134,7 +134,8 @@ or optional OCR support also degrades without aborting the stage; the item expla
   speaker moves, any cross-fade, wipe, slide or bar when the speaker is small before a plain wall (most of both pictures
   is the same then), a slide of more than a second, a picture that slides off a still
   one, blinds, a blurred zoom or swing, and any effect between two moving cameras. A glitch that stands still and only shifts the colours, has nothing but strips, or leaves a plain area empty, can still pass. A frame beside a cut, a moving camera, somebody who walks past, a cut to another picture and back, and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
-- **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
+- **Looked at again when finished.** Rushes checks for a straight cut across the head even when a few strands of
+  hair stick up above it. The cut-out needs the whole head in one part before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.
 
@@ -165,10 +166,11 @@ history, and only the thumbnails are made again. In `edits.json`:
 - **What cannot be done is refused before it is saved**, with the reason: more than 80 letters, a letter that no font here
   has, words that look private (`scan`), a moment that is not in the recording or shows something private, a thumbnail that
   does not exist, another frame for a made scene that shows no picture of the recording. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
-  why. Rushes checks both the time you chose and the picture the recording returns, including the last picture
-  when the sound runs longer.
+  why. Rushes checks both the time you chose and the time of the picture the recording returns, including the last
+  picture when the sound runs longer. The same check applies to previews and suggested frames. Rushes skips a
+  picture that stays unchanged across the start or end of a private stretch.
 - **New words reuse frame measurements.** Rushes keeps the frame scores and checks, including the scores of
-  B-roll and frames you chose yourself, in
+  B-roll, frames you chose yourself and the parts of a recorded screen, in
   `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. Words that a person
   gives never change which frames are good.
 - A thumbnail that was changed has `own` (`text`, `frame`).

@@ -2,7 +2,9 @@
 
 Invariants:
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
+- A saved headline needs no other usable words. Test: tests/test_thumbs_change.py::test_saved_words_work_without_a_usable_title
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
+- No offered picture may show a private frame or its identical neighbour. Test: tests/test_thumbs_clean.py::test_no_private_picture_is_offered_even_at_an_earlier_time
 - A chosen moment and the picture it decodes must both be clear. Test: tests/test_thumbs_change.py::test_a_seek_cannot_show_a_private_picture
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
@@ -16,12 +18,14 @@ Invariants:
 - A speaker needs open eyes and a clear expression, else a picture without the speaker. Test: tests/test_thumbs_clean.py::test_no_speaker_rather_than_one_with_half_closed_eyes
 - A change to one thumbnail makes only that one again and measures no frame. Test: tests/test_thumbs_change.py::test_new_words_on_the_second_leave_the_others_and_measure_nothing
 - A frame chosen outside the list keeps its measurements too. Test: tests/test_thumbs_change.py::test_new_words_on_an_unlisted_frame_reuse_its_measurements
+- Changing words reuses the measured parts of a chosen screen. Test: tests/test_thumbs_change.py::test_new_words_on_a_chosen_screen_reuse_its_measurements
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
 """
 
 from __future__ import annotations
 
 import contextvars
+import functools
 import hashlib
 import itertools
 import json
@@ -419,19 +423,70 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
 LAST_PICTURE_S = 1.0  # a recording's last picture may stand this long before its end
 
 
-def _last_shown(src: Path, at: float) -> tuple[float, float] | None:
-    """The seek and the timestamp of the picture it returns, both in recording time."""
-    for back in (0.0, 0.04, 0.1, 0.2, 0.5, LAST_PICTURE_S):
-        seek = max(0.0, round(at - back, 3))
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seek:.3f}", "-copyts", "-start_at_zero", "-i", src]
-        cmd += ["-frames:v", "1", "-an", "-vf", "scale=2:2", "-fps_mode", "passthrough", "-enc_time_base", "1/1000000"]
-        for line in out([*cmd, "-f", "framecrc", "-"]).splitlines():
-            fields = line.split(",")
-            if len(fields) >= 3 and fields[0] == "0":
-                return seek, int(fields[2]) / 1_000_000
-        if not seek:
-            break
+def _picture(src: Path, seek: float, until: float | None = None) -> tuple[float, str] | None:
+    """Time and content of the first picture at the seek, or the last through ``until``, on the recording's clock."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{seek:.6f}", "-copyts", "-start_at_zero", "-i", src]
+    cmd += ["-frames:v", "1"] if until is None else ["-to", f"{until + 0.000001:.6f}"]
+    cmd += ["-an", "-fps_mode", "passthrough", "-enc_time_base", "1/1000000", "-f", "framehash", "-"]
+    for line in reversed(out(cmd).splitlines()):
+        if line.startswith("0,"):
+            _, _, pts, _, _, content = line.split(",", 5)
+            return int(pts) / 1_000_000, content.strip()
     return None
+
+
+def _resolve(
+    src: Path,
+    at: float,
+    offset: float,
+    private: list[tuple[float, float]],
+    *,
+    chosen: bool = False,
+    read: Callable[..., tuple[float, str] | None] = _picture,
+) -> tuple[float, str | None]:
+    """Check the requested take time, the actual seek and the picture, including a still held across a private span."""
+    if not private and not chosen:
+        return at, None
+
+    def protected(t: float) -> bool:
+        return any(a <= t <= b for a, b in private)
+
+    if protected(at):
+        return at, PRIVATE_MOMENT
+    try:
+        if chosen:
+            found = media.probe(src)
+            length = media.picture_end(found) or media.format_duration(found, src)
+            if why := typed.moment_fault(at, max(0.0, -offset), length - offset):
+                return at, why
+        for back in (0.0, 0.04, 0.1, 0.2, 0.5, LAST_PICTURE_S) if chosen else (0.0,):
+            seek = max(0.0, round(at + offset - back, 3))
+            shown = read(src, seek)
+            if shown or not seek:
+                break
+        if not shown:
+            return at, UNCERTAIN_MOMENT
+        seek = round(seek - offset, 6)
+        time_at, content = shown
+        picture = round(time_at - offset, 6)
+        if protected(seek) or protected(picture):
+            return at, PRIVATE_MOMENT
+        before = max((b for a, b in private if b < picture), default=None)
+        after = min((a for a, b in private if a > picture), default=None)
+        edges = []
+        if before is not None and before + offset >= 0:
+            edges.append((max(0.0, before + offset - LAST_PICTURE_S), before + offset))
+        if after is not None:
+            edges.append((after + offset, None))
+        for start, end in edges:
+            edge = read(src, start, end)
+            if edge is None:
+                return at, UNCERTAIN_MOMENT
+            if edge[1] == content and protected(round(edge[0] - offset, 6)):
+                return at, PRIVATE_MOMENT
+        return seek, None
+    except (OSError, ValueError, RushesError, subprocess.SubprocessError):
+        return at, UNCERTAIN_MOMENT
 
 
 MAX_EDGE_HALO = 3.0  # mean luma lift (0-255) of a ring just outside the cut-out over the plate; thumbnails.max_edge_halo
@@ -1186,7 +1241,15 @@ def _band_thumbnails(
     minimum = int(settings.get("min_phash_distance", 10))
     places = {"auto": ("bottom", "top"), "wide": PLACES, "side": ("left", "right")}.get(position, (position,))
     closeup = style == "poster" and str(poster.get("crop") or "frame") == "detail"
+    measured = Measured(work)
+    contents: dict[Path, str] = {}
     found_faces: dict[Path, list[list[float]]] = {}
+
+    def picture_key(item: dict, image: Image.Image) -> str:
+        path = item["path"]
+        if path not in contents:
+            contents[path] = key_of(image.size, hashlib.sha256(image.tobytes()).hexdigest())
+        return contents[path]
 
     def faces_of(item: dict, image: Image.Image) -> list[list[float]]:
         """The faces on a frame, in its pixels."""
@@ -1203,16 +1266,12 @@ def _band_thumbnails(
         found_faces[item["path"]] = faces
         return faces
 
-    found_text: dict[Path, list] = {}
-
     def text_of(item: dict, image: Image.Image) -> list:
         """The text burned into a picture of the edit, in its pixels. On a recorded screen text is the subject."""
         row = item.get("row") or {}
         if "shot" not in row or row.get("screen"):
             return []
-        if item["path"] not in found_text:
-            found_text[item["path"]] = burned.text_boxes(np.asarray(image, np.uint8))
-        return found_text[item["path"]]
+        return measured.ask("text", picture_key(item, image), lambda: burned.text_boxes(np.asarray(image, np.uint8)))
 
     def prepare(item: dict) -> None:
         """Measure a frame on the one scale of pictures, and show the best part of a recorded screen."""
@@ -1226,9 +1285,16 @@ def _band_thumbnails(
             if row.get("screen") and subject > 0.5:  # more a person than a screen: judged and framed as a picture of them
                 item["row"] = row = {k: v for k, v in row.items() if k not in ("screen", "strength", "scene")}
         if row.get("screen"):
-            lines = ocr_lines(image)
-            parts = screen_part(rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces)
-            if lines is None:
+
+            def read_screen() -> list[dict] | None:
+                lines = ocr_lines(image)
+                if lines is None:
+                    return None
+                return screen_part(rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces)
+
+            key = digest(picture_key(item, image), canvas, places, faces, words_share)
+            parts = measured.ask("screen", key, read_screen)
+            if parts is None:
                 item["note"] = SCREEN_UNREAD
             elif not parts:
                 item["private"] = SCREEN_PRIVATE
@@ -1237,9 +1303,9 @@ def _band_thumbnails(
                 item["parts"] = parts[1:]
         if "strength" not in row:
             shown = _cover_view(rgb, canvas, closeup, faces)
-            key = key_of(hashlib.sha256(rgb).hexdigest(), rgb.shape, shown, position, faces, words_share)
-            worth = Measured(work).ask(
-                f"worth{number}", key, lambda: offer.measure(rgb, shown, position, faces, quality, height_share=words_share)
+            key = digest(picture_key(item, image), shown, position, faces, words_share)
+            worth = measured.ask(
+                "worth", key, lambda: offer.measure(rgb, shown, position, faces, quality, height_share=words_share)
             )
             row = {**worth, "manual": row.get("manual")}
         item["worth"] = row
@@ -1475,11 +1541,17 @@ def _band_thumbnails(
         else:
             tries = []
             tried_views = offer.other_views(rgb, now, _cover_view(rgb, canvas, False, []), faces, spots, closer=not closeup)
-        for box, place in tried_views:
-            seen = offer.measure(
-                rgb, box, place, faces, quality, height_share=words_share, screen=bool(row.get("screen"))
-            )  # fmt: skip
-            tries.append(seen)
+        if tried_views:
+            screen = bool(row.get("screen"))
+            key = digest(picture_key(base, image), tried_views, faces, words_share, screen)
+            tries += measured.ask(
+                "views",
+                key,
+                lambda: [
+                    offer.measure(rgb, box, place, faces, quality, height_share=words_share, screen=screen)
+                    for box, place in tried_views
+                ],
+            )
         weak = offer.weak_rows(tries, [frame["worth"] for frame in shown])
         strong = sorted((t for t, no in zip(tries, weak, strict=True) if not no), key=lambda t: -t["strength"])[:OTHER_VIEWS]
         drawn = []
@@ -1528,15 +1600,15 @@ def _band_thumbnails(
         headline = " ".join(line_words)
         prior_headlines.append(headline)
         prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
-        digest = hashlib.sha256(output.read_bytes()).hexdigest()
-        if digest in prints:  # a still picture: two times, one image
+        fingerprint = hashlib.sha256(output.read_bytes()).hexdigest()
+        if fingerprint in prints:  # a still picture: two times, one image
             output.unlink()
             notes.append(too_few_frames(len(cards), count))
             for card in cards:
                 card["notices"].append(notes[-1])
             log(f"WARNING: thumbnails: {notes[-1]}")
             break
-        prints.add(digest)
+        prints.add(fingerprint)
         reasons = [
             help_.sentence if (help_ := gatehelp.lookup(name)) else name.replace("_", " ")
             for name, ok in result.gates.items()
@@ -2013,7 +2085,7 @@ READS = [
     "hardware.remote_families",
     "models.auto_fetch_core",
 ]
-VERSION = 22
+VERSION = 23
 
 
 @stage(
@@ -2089,6 +2161,7 @@ def thumbnails(ctx: Ctx) -> None:
 
 
 def _clear(ctx: Ctx, work: Path) -> None:
+    drop(work / "outside.jpg")
     for stale in work.glob("candidate-*"):
         if stale.is_dir():
             drop(stale)
@@ -2202,23 +2275,7 @@ def _moment(ctx: Ctx, at: float) -> tuple[float, str | None]:
     role = presenter_role(ctx, ingest, analysis)
     offset = float(candidate_analysis(ctx, {"pieces": []}, ingest, [], role)["rushes"][role].get("offset") or 0.0)
     pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"] if ctx.w("edl.json").exists() else []
-    private = redaction_windows(ctx, pieces)
-    if any(a <= at <= b for a, b in private):
-        return at, PRIVATE_MOMENT
-    try:
-        found = media.probe(ingest[role])
-        length = media.picture_end(found) or media.format_duration(found, ingest[role])
-        if why := typed.moment_fault(at, max(0.0, -offset), length - offset):
-            return at, why
-        shown = _last_shown(Path(ingest[role]), at + offset)
-    except (OSError, ValueError, RushesError, subprocess.SubprocessError):
-        shown = None
-    if shown is None:
-        return at, UNCERTAIN_MOMENT
-    seek, picture = (round(t - offset, 6) for t in shown)
-    if any(a <= seek <= b or a <= picture <= b for a, b in private):
-        return at, PRIVATE_MOMENT
-    return seek, None
+    return _resolve(Path(ingest[role]), at, offset, redaction_windows(ctx, pieces), chosen=True)
 
 
 NO_PICTURE = "this thumbnail is a made scene and shows no picture of the recording: change its words, or choose another one"
@@ -2436,10 +2493,12 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
     fixed_text = (edit.get("text") or "").strip()
     texts = fallback_headlines(list(graphics.get("cues") or []), title)
-    fallback_texts = [row for row in texts if row[0] and _cleared(ctx, " ".join(row[0]))]
-    if style_setting not in ("band", "poster") and not fallback_texts and not (fixed_text and _cleared(ctx, fixed_text)):
+    fallback_texts = [text for words, _ in texts if (text := " ".join(words)) and _cleared(ctx, text)] or [
+        _safe_title(ctx, fixed_text)
+    ]
+    if style_setting not in ("band", "poster") and not fallback_texts[0]:
         # The face design is built around words. Without any, a whole frame is the better picture.
-        log("INFO: thumbnails: the video has no title and no words on screen: whole frames without words")
+        log("INFO: thumbnails: Rushes found no clear headline, so the picture has no words.")
         style_setting = "band"
     offset = float(presenter.get("offset") or 0.0)
     rush = Path(ingest[role])
@@ -2451,9 +2510,22 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     clean_key = key_of(file_id(rush), offset, face_samples)
     faults: dict[str, str | None] = dict(measured.known("clean", clean_key) or {})
+    read_picture = functools.cache(_picture)
+    offsets = {rush: offset}
+
+    def blocked(src: Path, t: float) -> str | None:
+        if src not in offsets:
+            return None
+        shift = offsets[src]
+        why = _resolve(src, t - shift, shift, redacted, read=read_picture)[1]
+        if why:
+            log(f"INFO: thumbnails: {why} ({t - shift:.3f} s)")
+        return why
 
     def unclean(src: str, t: float) -> str | None:
         """`frame_fault` of a clip or a screen, kept like the ones of the recording."""
+        if why := blocked(Path(src), t):
+            return why
         name = f"{file_id(src)}@{t:.3f}"
         if name not in faults:
             faults[name] = frame_fault(src, t)
@@ -2462,6 +2534,8 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     def fault(row: dict) -> str | None:
         """Why a frame of the recording is no clean picture. The person's own choice is used all the same, and says so."""
         at = f"{float(row['t']):.3f}"
+        if why := blocked(rush, float(at)):
+            return why
         if at not in faults:
             faults[at] = frame_fault(rush, float(at), _face_at(face_samples, float(at) - offset))
             if faults[at]:
@@ -2621,9 +2695,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             why_not = "you chose another moment in Review"
         elif idea is None or asked["file"] not in own:
             why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
-        elif any(start <= float(idea) <= end for start, end in redacted):
-            why_not = "something private is said or shown at that moment"
-        elif (resolved := _moment(ctx, float(idea)))[1]:
+        elif (resolved := _resolve(rush, float(idea), offset, redacted, chosen=True))[1]:
             why_not = resolved[1]
         elif still_candidates:
             why_not = "the profile gives its own picture (thumbnails.subject_still)"
@@ -2632,11 +2704,10 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         else:
             why_not, manual = "", resolved[0]
         follow(why_not, **({} if why_not else {"source_t": round(manual + offset, 3)}))
-    if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
+    if manual is not None and frames_wanted > 0:
         kept = any(start <= float(manual) <= end for start, end in windows)
         at = float(manual) + offset
         rows.insert(0, {"t": round(at, 3), "manual": True, "limits": limits, "in_edit": kept})
-        fault(rows[0])
     better = _outside(ctx, next((row for row in outside if not fault(row)), None), rush, offset, exposure)
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
     style = (
@@ -2684,7 +2755,8 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             known = next((row for row in only.rows if abs(float(row["t"]) - at) < 0.02), {})
             in_edit = any(start <= at - offset <= end for start, end in windows)
             row = {"limits": limits, "in_edit": in_edit, **known, "t": at, "manual": True}
-            fault(row)
+            if why := fault(row):
+                raise RushesError("stage_failed", why)
             path = _grab(str(rush), at, work / f"own-{only.number}-{at:.3f}.png", exposure, 0)
             banded = "item" in only.recipe
             chosen = {"t": at, "path": path, **({"kind": "presenter", "row": row} if banded else {"phash": None, "score": row})}
@@ -2757,9 +2829,10 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     # Screen panels must come from confirmed pieces, even when a mixed take also has a presenter.
     screens = [] if only else _screen_pieces(ctx, edl, ingest)
     context_analysis = candidate_analysis(ctx, {"pieces": screens}, ingest, redacted, "main")
-    main_track = context_analysis["rushes"]["main"]
-    context_times = context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words) if screens else []
-    context_times = [t for t in context_times if usable(t - float(main_track.get("offset") or 0), screens, redacted)]
+    main = Path(ingest["main"])
+    offsets[main] = float(context_analysis["rushes"]["main"].get("offset") or 0)
+    context_times = context_frames(context_analysis, main, max(3, count), words=words) if screens else []
+    context_times = [t for t in context_times if usable(t - offsets[main], screens, redacted)]
     context_times = [t for t in context_times if not unclean(ingest["main"], t)]
     context_paths = [
         _grab(str(ingest["main"]), at, work / f"context-{position}-{at:.3f}.png") for position, at in enumerate(context_times, 1)
@@ -2973,7 +3046,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
                 creative_brief["lines"] = _own_lines(fixed_text)
             headline = " ".join(line["text"] for line in creative_brief["lines"])
             if not _cleared(ctx, headline):
-                headline = title or " ".join(fallback_texts[0][0])
+                headline = title or fallback_texts[0]
                 creative_brief["lines"] = _own_lines(headline)
             return SimpleNamespace(
                 candidate_work=candidate_work,
@@ -3010,8 +3083,8 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         creative = CreativeResult(None, "fallback") if staged_cards else write_creative(cfg, request)
         if creative.brief is None or creative.source == "fallback":
             # the band's order (#303): the edit's stat card, then its title card, then the title
-            words = fallback_texts[(index - 1) % len(fallback_texts)][0]
-            creative_brief = plain_creative(replace(request, title=" ".join(words)))
+            fallback = fallback_texts[(index - 1) % len(fallback_texts)]
+            creative_brief = plain_creative(replace(request, title=fallback))
         else:
             creative_brief = dict(creative.brief)
         if fixed_text:
@@ -3025,7 +3098,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
         if not _cleared(ctx, headline):
             creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
-            headline = title or " ".join(fallback_texts[0][0])
+            headline = title or fallback_texts[0]
             creative_brief = plain_creative(request)
             creative_brief["lines"] = [{"text": headline, "emphasis": True, "color": "white"}]
         if (side := candidate["score"].get("headline_position")) in ("left", "right"):
@@ -3189,7 +3262,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         rendered.image.save(output, quality=94, subsampling=0)
         output_hash = _phash(rendered.image)
         duplicate_distance = None  # decided in slot order, after rendering
-        picked_redacted = candidate["t"] is not None and any(start <= float(candidate["t"]) <= end for start, end in redacted)
+        picked_redacted = candidate["t"] is not None and bool(blocked(rush, float(candidate["t"])))
         gates = _gate_results(
             rendered.metrics,
             candidate["score"],

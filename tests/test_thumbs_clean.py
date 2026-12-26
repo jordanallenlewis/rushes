@@ -486,6 +486,17 @@ def test_a_straight_cut_above_the_face_loses_the_crown():
         assert stage.head_fault(alpha, box), height
 
 
+def test_stray_hairs_do_not_hide_a_straight_cut():
+    from rushes.thumbs.clean import HEAD_STRAIGHT
+
+    for x in (600, 620, 635, 655, 675):
+        for rows in (3, 4, 5, 8):
+            alpha, box = _head()
+            alpha[:150] = 0
+            alpha[150 - rows : 150, x : x + 10] = 1
+            assert stage.head_fault(alpha, box) == HEAD_STRAIGHT, (x, rows)
+
+
 def _parts(ctx, film: Path, pieces: list[tuple[float, float]], runtime: float) -> None:  # noqa: ANN001
     """The edit is these parts of the made film."""
     (ctx.take / "take.mp4").write_bytes(film.read_bytes())
@@ -658,6 +669,32 @@ def test_a_sharper_picture_without_a_face_outside_the_edit_is_only_offered(tmp_p
             assert not outside
         else:
             assert len(outside) == 1 and 5 < outside[0]["t"] < 10 and not outside[0]["in_edit"]
+
+
+@ffmpeg_only
+def test_no_private_picture_is_offered_even_at_an_earlier_time(ctx_factory, tmp_path):
+    import cv2
+
+    sharp = np.asarray(boat().resize((320, 180)))
+    soft = cv2.GaussianBlur(sharp, (0, 0), 1.2)
+    film = _film(tmp_path / "boat.mp4", [soft] * 11 + [sharp] * 9, 2)
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=False, runtime=10, **{"thumbnails.style": "poster", "thumbnails.max_candidates": 8}
+    )
+    _parts(ctx, film, [(0, 5)], 10)
+    scan = {"enabled": True, "hits": [], "review": [], "prohibited": [[5.5, 10, "scan"]]}
+    ctx.w("scan.json").write_text(json.dumps(scan))
+    stage.thumbnails(ctx)
+    doc = _doc(ctx)
+    assert doc["frames"] and "outside" not in doc
+    assert all(stage.moment_fault(ctx, row["t"]) is None for row in doc["frames"])
+    assert "private" in stage.moment_fault(ctx, 5.25)
+    _film(ctx.take / "take.mp4", [soft] * 11 + [np.zeros_like(sharp)] * 9, 2)
+    scan["prohibited"] = [[6.5, 7.5, "scan"]]
+    ctx.w("scan.json").write_text(json.dumps(scan))
+    for at in (6, 8):
+        assert "private" in stage.moment_fault(ctx, at)
+    assert stage.moment_fault(ctx, 5) is None
 
 
 @ffmpeg_only
