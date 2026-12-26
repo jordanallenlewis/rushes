@@ -48,7 +48,9 @@ export class StartSession {
     if (Object.keys(typed).length) { this.show(typed); this.put(typed, 0); }
     this.loaded = true;
   }
-  private show(c: Partial<StartChoices>): void {
+  private show(all: Partial<StartChoices>): void {
+    const c = { ...all };
+    for (const k of all.likely ?? []) c[k] = null; // worked out by the page then, and again now
     if (c.name) this.name = c.name;
     if (c.named) this.named = c.named;
     if ('style' in c) this.style = c.style ?? null;
@@ -95,7 +97,8 @@ export class StartSession {
     if (!app.caps.start) return;
     clearTimeout(this.timer);
     await this.sending?.catch(() => undefined);
-    await app.client.saveStart(this.take, { ...this.unsent, style: this.styleNow, shape: this.shapeNow, length: this.length ?? this.lengthSaid, about: this.about });
+    const likely = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
+    await app.client.saveStart(this.take, { ...this.unsent, likely, style: this.styleNow, shape: this.shapeNow, length: this.length ?? this.lengthSaid, about: this.about });
     this.unsent = {}; local.write(this.take, {}); this.saving = 'Saved';
   }
   close(): void { if (this.timer && Object.keys(this.unsent).length) void this.send(); }

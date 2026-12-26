@@ -1556,6 +1556,7 @@ paths:
                 shape: {enum: [wide, upright, null]}
                 length: {type: [integer, "null"], description: "about this many seconds, 10 to 3600; 0: as long as it needs"}
                 about: {type: [string, "null"], maxLength: 2000, description: what the video should be, in the person's words}
+                likely: {type: array, items: {enum: [style, shape, length]}, description: which of these a page worked out by itself; a field sent without it counts as picked by the person}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1577,7 +1578,7 @@ paths:
   /api/speech:
     get:
       tags: [serve]
-      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, left, message, tools}. tools: what this computer lacks altogether, in words, else empty"
+      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, left, message, tools, transcript}. transcript: a transcript.srt or .vtt of the person's own in the take, which is used instead. tools: what this computer lacks altogether, in words, else empty"
       parameters:
         - {name: profile, in: query, schema: {type: string}}
         - {name: take, in: query, schema: {type: string}, description: a transcript beside the recording makes the model unnecessary}
@@ -2084,7 +2085,7 @@ paths:
           application/json:
             schema:
               type: object
-              properties: {profile: {type: string}, stop: {type: boolean}}
+              properties: {profile: {type: string}, stop: {type: boolean}, silent: {type: boolean, description: nobody speaks in the recordings, so no speech model is fetched first}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}

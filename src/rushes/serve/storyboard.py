@@ -269,7 +269,12 @@ def view(
         there = (run / "work" / "storyboard" / "proposal.json").is_file()
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         brief = str(edit_log.snapshot(take).get("brief") or "") if (take / edit_log.LOG).is_file() else ""
-        return {"state": "none", "stamp": "", "making": making, "problem": problem, **({"brief": brief} if brief else {})}
+        more = (
+            {"recordings": sum(p.suffix.lower() not in read.STILL_EXT for p in read.material(take))}
+            if (making or {}).get("needs")
+            else {}
+        )
+        return {"state": "none", "stamp": "", "making": making, "problem": problem, **({"brief": brief} if brief else {}), **more}
     files = boards.files(take, prof)
     painted = boards.films.done
     measured = boards.edges_ident(take, new[0], files)

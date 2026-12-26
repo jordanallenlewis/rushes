@@ -64,7 +64,7 @@ describe('a new port keeps', () => {
 
 describe('preferences are never kept in localStorage alone', () => {
   // Everything here is data, not a choice of how the studio looks or behaves, and too big for a cookie.
-  const DATA = ['src/lib/prefs.ts', 'src/lib/profiles.svelte.ts', 'src/lib/stageDevices.svelte.ts', 'src/lib/startSession.svelte.ts'];
+  const DATA = ['src/lib/prefs.ts', 'src/lib/profiles.svelte.ts', 'src/lib/stageDevices.svelte.ts', 'src/lib/startSession.svelte.ts', 'src/lib/uploads.svelte.ts'];
   const walk = (dir: string): string[] =>
     readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
   it('only prefs.ts and the stores of drafts touch localStorage', () => {

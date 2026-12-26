@@ -1,1 +1,1 @@
-When the speech model cannot be downloaded, the storyboard and the run say so in one sentence, and that your footage is safe, instead of the network's own error. An .srt or .vtt transcript of your own works instead of the model.
+When the speech model cannot be downloaded, the storyboard and the run say so in one sentence, and that your footage is safe, instead of the network's own error. Without the model there are two ways on: an .srt or .vtt transcript of your own, or saying that nobody speaks in the video.

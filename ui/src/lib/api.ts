@@ -579,7 +579,7 @@ export class Client {
   storyboard(take: string, profile: string, query: { stamp?: string; rev?: string } = {}): Promise<BoardAnswer & { same?: boolean }> { return this.get(`api/takes/${enc(take)}/storyboard`, { profile, ...query }); }
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
   storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
-  storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */

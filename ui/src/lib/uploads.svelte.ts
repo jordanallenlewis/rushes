@@ -4,7 +4,7 @@ import { ApiError } from './api';
 import { app } from './app.svelte';
 import { firstLook, type FirstLook } from './firstLook';
 
-export type UploadState = 'waiting' | 'sending' | 'paused' | 'done' | 'here' | 'failed';
+export type UploadState = 'waiting' | 'sending' | 'paused' | 'done' | 'here' | 'failed' | 'lost';
 export interface Upload {
   id: number;
   take: string;
@@ -53,7 +53,26 @@ export function leftText(seconds: number | null): string {
   return seconds < 60 ? 'under 1 min left' : `about ${Math.round(seconds / 60)} min left`;
 }
 
+/** What was on its way when the page was closed: the next page says so. Data, and gone with the upload. */
+const KEPT = 'rushes.uploads';
+type Kept = Record<string, { name: string; as: string; size: number }[]>;
+const kept = {
+  read(): Kept { try { return JSON.parse(localStorage.getItem(KEPT) ?? '{}') as Kept; } catch { return {}; } },
+  write(list: Upload[]) {
+    const all: Kept = {};
+    for (const u of list) if (ALIVE.includes(u.state) || u.state === 'lost') (all[u.take] ??= []).push({ name: u.name, as: u.as, size: u.size });
+    try { if (Object.keys(all).length) localStorage.setItem(KEPT, JSON.stringify(all)); else localStorage.removeItem(KEPT); } catch { /* private window */ }
+  },
+};
+
 class Uploads {
+  constructor() {
+    let id = 0;
+    for (const [take, rows] of Object.entries(kept.read())) for (const u of rows) this.list.push({ ...u, id: --id, take, sent: 0, state: 'lost', error: '', left: null });
+  }
+  private arrived = new Set<string>();
+  /** This page sent the file itself, so what is there is all of it. */
+  sentHere(take: string, name: string): boolean { return this.arrived.has(`${take}/${name}`); }
   list = $state<Upload[]>([]);
   /** What the page saw of a file by itself, by project and name: there before the file has arrived. */
   looks = $state<Record<string, FirstLook>>({});
@@ -78,16 +97,17 @@ class Uploads {
     for (const file of files) {
       if (!MEDIA.test(file.name)) { no.push(file.name); continue; }
       let as = plainFileName(file.name);
-      const same = this.of(take).find((u) => u.name === file.name && u.size === file.size && u.state !== 'failed');
+      const same = this.of(take).find((u) => u.name === file.name && u.size === file.size && u.state !== 'failed' && u.state !== 'lost');
       if (same) { if (!ALIVE.includes(same.state)) same.state = 'here'; continue; }
       // another file that comes out under the same plain name: two recordings, two names
-      const taken = new Set(this.of(take).filter((u) => u.name !== file.name && u.state !== 'failed').map((u) => u.as.toLowerCase()));
+      const taken = new Set(this.of(take).filter((u) => u.name !== file.name && u.state !== 'failed' && u.state !== 'lost').map((u) => u.as.toLowerCase()));
       const dot = as.lastIndexOf('.');
       for (let n = 2, base = as; taken.has(as.toLowerCase()); n++) as = `${base.slice(0, dot)} ${n}${base.slice(dot)}`;
       const id = ++this.last;
       this.files.set(id, { file: as === file.name ? file : new File([file], as, { type: file.type }), stop: new AbortController() });
       void firstLook(file).then((seen) => { if (seen) this.looks = { ...this.looks, [`${take}/${as}`]: seen }; });
       this.list = [...this.list.filter((u) => !(u.take === take && u.as === as)), { id, take, name: file.name, as, size: file.size, sent: 0, state: 'waiting', error: '', left: null }];
+      kept.write(this.list);
     }
     void this.run();
     return no;
@@ -107,12 +127,12 @@ class Uploads {
   /** Finished rows go once the project's own list shows the file. */
   settle(take: string, there: { name: string }[]): void {
     const names = new Set(there.map((f) => f.name));
-    for (const u of this.of(take)) if (u.state === 'done' && names.has(u.as)) this.drop(u.id);
+    for (const u of this.of(take)) if ((u.state === 'done' || u.state === 'lost') && names.has(u.as)) this.drop(u.id);
   }
   forget(take: string): void { for (const u of this.of(take)) this.cancel(u.id); }
 
   private find(id: number) { return this.list.find((u) => u.id === id); }
-  private drop(id: number) { this.files.delete(id); this.list = this.list.filter((u) => u.id !== id); }
+  private drop(id: number) { this.files.delete(id); this.list = this.list.filter((u) => u.id !== id); kept.write(this.list); }
 
   private async run(): Promise<void> {
     if (this.going) return;
@@ -136,7 +156,7 @@ class Uploads {
           u.sent = Math.min(sent, u.size); u.left = pace.left(u.sent, u.size);
           if (sent) tries = 0;
         }, f.stop.signal);
-        if (this.find(id)) { u.sent = u.size; u.state = 'done'; u.left = null; }
+        if (this.find(id)) { u.sent = u.size; u.state = 'done'; u.left = null; this.arrived.add(`${u.take}/${u.as}`); kept.write(this.list); }
         return;
       } catch (e) {
         if (!this.find(id) || f.stop.signal.aborted) return;

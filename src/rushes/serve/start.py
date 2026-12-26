@@ -33,6 +33,7 @@ from . import home
 FILE = "start.json"
 SCHEMA = "rushes.start/1"
 FIELDS = ("name", "style", "shape", "length", "about")
+PICKED = ("style", "shape", "length")  # what the page works out until the person picks it
 SHAPES = ("wide", "upright")
 TRANSCRIPTS = ("transcript.srt", "transcript.vtt")  # what the transcribe step reads instead of listening
 TRANSCRIPT_MOST = 5 << 20
@@ -129,6 +130,8 @@ def _checked(field: str, value: Any) -> Any:
         return value
     if field == "length" and type(value) is int and (value == 0 or LENGTH_LEAST <= value <= LENGTH_MOST):
         return value
+    if field == "likely" and isinstance(value, list) and all(k in PICKED for k in value):
+        return sorted(set(value))
     if field == "about" and isinstance(value, str):
         text = _CONTROL.sub("", value.replace("\r\n", "\n"))
         if len(text) > BRIEF_MOST:
@@ -143,7 +146,7 @@ def view(take: Path) -> dict:
     about = _told(take) if _handed_on(doc) else doc.get("about") or ""
     return {
         "take": take.name, "name": doc.get("name") or take.name, "named": doc.get("named") or "folder",
-        "style": doc.get("style"), "shape": doc.get("shape"), "length": doc.get("length"), "about": about,
+        "style": doc.get("style"), "shape": doc.get("shape"), "length": doc.get("length"), "about": about, "likely": doc.get("likely") or [],
     }  # fmt: skip
 
 
@@ -153,7 +156,7 @@ def _told(take: Path) -> str:
 
 def save(take: Path, body: dict) -> dict:
     """Take over the fields that were sent; the others stay. Two pages at once: the later one wins, field by field."""
-    if unknown := sorted(set(body) - set(FIELDS)):
+    if unknown := sorted(set(body) - {*FIELDS, "likely"}):
         raise _bad(f"unknown field {unknown[0]!r}", f"send any of {', '.join(FIELDS)}")
     new = {k: _checked(k, v) for k, v in body.items()}
     path = _path(take)
@@ -164,6 +167,8 @@ def save(take: Path, body: dict) -> dict:
             doc["about"] = doc["applied"]["chosen"]["about"] = _told(take) or None
         for key, value in new.items():
             doc.pop(key, None) if value is None else doc.__setitem__(key, value)
+        if "likely" not in new and doc.get("likely"):
+            doc["likely"] = [k for k in doc["likely"] if k not in new]  # picked by the person now
         if "name" in new:
             doc.pop("named", None)
             if new["name"]:

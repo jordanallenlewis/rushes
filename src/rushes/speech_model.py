@@ -42,7 +42,7 @@ from .util import log
 
 REASON = "speech_model"  # ``error.reason`` of the JSON envelope, by which a page knows this failure
 SAFE = "Your footage is safe."
-NO_NETWORK = f"The speech model could not be downloaded. Check the internet connection. {SAFE}"
+NO_NETWORK = f"The speech model could not be downloaded. Check the internet connection of the computer that runs Rushes. {SAFE}"
 OTHER = f"The speech model could not be downloaded. Try again later. {SAFE}"
 ANOTHER = "Another speech model is being downloaded. Try again when it is finished."
 FIX = "connect to the internet and try again, or put a transcript.srt, transcript.vtt or transcript.json in the take folder"

@@ -606,12 +606,12 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
 // What the start page shows of a project, and the speech model: `--speech missing|offline` (default: it is here).
 const starts = new Map(); // of projects that were not begun here
 const startOf = (take) => { const c = created.get(take); if (c) return (c.start ??= { name: take, named: 'folder' }); if (!starts.has(take)) starts.set(take, { name: take, named: 'folder' }); return starts.get(take); };
-const startView = (take) => ({ take, name: take, named: 'folder', style: null, shape: null, length: null, about: '', ...startOf(take) });
+const startView = (take) => ({ take, name: take, named: 'folder', style: null, shape: null, length: null, about: '', likely: [], ...startOf(take) });
 route('GET', '/api/takes/{take}/start', (req, res, p) => { if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (takeOk(res, p.take)) send(res, 200, env('serve start', startView(p.take))); });
 route('POST', '/api/takes/{take}/start', async (req, res, p) => {
   const b = await body(req); if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (!takeOk(res, p.take)) return;
-  const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
-  Object.assign(startOf(p.take), b, b.name ? { named: 'person' } : {}); send(res, 200, env('serve start', startView(p.take)));
+  const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about', 'likely'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
+  Object.assign(startOf(p.take), { likely: (startOf(p.take).likely ?? []).filter((k) => !(k in b)) }, b, b.name ? { named: 'person' } : {}); send(res, 200, env('serve start', startView(p.take)));
 });
 route('POST', '/api/takes/{take}/discard', (req, res, p) => {
   if (!takeOk(res, p.take)) return; if (!created.has(p.take) || created.get(p.take).files.size) return fail(res, 400, 'serve start', 'usage', `${p.take} has files in it, so it stays.`, 'Remove it from the list instead: your files are kept.');
@@ -620,8 +620,8 @@ route('POST', '/api/takes/{take}/discard', (req, res, p) => {
 const speech = { state: { missing: 'missing', offline: 'missing' }[opt('--speech', '')] ?? 'ready', since: 0, offline: opt('--speech', '') === 'offline' };
 const SPEECH = 486_000_000, SPEECH_MS = 4000;
 function speechView() {
-  const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '' };
-  if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'The speech model could not be downloaded. Check the internet connection. Your footage is safe.', reason: 'network' } : base;
+  const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '', transcript: speech.own ?? '' };
+  if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'The speech model could not be downloaded. Check the internet connection of the computer that runs Rushes. Your footage is safe.', reason: 'network' } : base;
   const share = (Date.now() - speech.since) / SPEECH_MS;
   if (speech.offline && share > 0.05) { speech.state = 'failed'; return speechView(); }
   if (share >= 1) { speech.state = 'ready'; return speechView(); }
@@ -640,7 +640,7 @@ const boardData = BOARD ? JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'd
 function boardView(take) {
   const b = boards.get(take); const brief = startOf(take).about ? { brief: startOf(take).about } : {};
   if (!b) return { state: 'none', stamp: '', making: null, ...brief };
-  const making = { state: 'running', step: 'files', started: b.at / 1000, files: filesOf(take).map((f) => ({ name: f.name, kind: f.kind, duration: 51, words: null, pictures: false })), improved: 0, problems: [], error: '' };
+  const making = { state: 'running', step: 'files', started: b.at / 1000, files: b.waits ? [] : filesOf(take).map((f) => ({ name: f.name, kind: f.kind, duration: 51, words: null, pictures: false })), improved: 0, problems: [], error: '' };
   if (b.waits) {
     const v = speechView();
     if (v.state === 'failed' || v.state === 'missing') return { state: 'none', stamp: '', making: { ...making, state: 'failed', step: 'speech-model', error: v.message ?? '', needs: 'speech-model' }, ...brief };
@@ -658,8 +658,8 @@ if (BOARD) {
   route('POST', '/api/takes/{take}/storyboard/make', async (req, res, p) => {
     const b = (await body(req)) ?? {}; if (!takeOk(res, p.take)) return;
     if (b.stop) { boards.delete(p.take); if (speech.state === 'downloading') speech.state = 'missing'; return send(res, 200, env('storyboard make', { making: null })); }
-    if (['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
-    boards.set(p.take, { profile: b.profile, at: Date.now(), waits: speech.state !== 'ready' });
+    if (!b.silent && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
+    boards.set(p.take, { profile: b.profile, at: Date.now(), waits: !b.silent && speech.state !== 'ready' });
     send(res, 202, env('storyboard make', { making: boardView(p.take).making }));
   });
 }
@@ -673,7 +673,7 @@ route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
 });
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
-  if (!takeOk(res, p.take)) return; if (/^transcript\.(srt|vtt)$/.test(p.name)) { for await (const _ of req); speech.state = 'ready'; return send(res, 201, env('serve upload', { take: p.take, file: p.name, size: 1 })); }
+  if (!takeOk(res, p.take)) return; if (/^transcript\.(srt|vtt)$/.test(p.name)) { for await (const _ of req); speech.state = 'ready'; speech.own = p.name; return send(res, 201, env('serve upload', { take: p.take, file: p.name, size: 1 })); }
   if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
   let size = 0; for await (const chunk of req) { size += chunk.length; if (SLOW_MS) await new Promise((go) => setTimeout(go, SLOW_MS)); }
   if (filesOf(p.take).some((f) => f.name === p.name)) return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file');

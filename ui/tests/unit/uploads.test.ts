@@ -46,6 +46,19 @@ it('stops at once when it is cancelled, and the next one goes on', async () => {
   expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['short.mp4', 'done']]);
 });
 
+it('says after a reload what was not finished, and goes on when the file is chosen again', async () => {
+  localStorage.setItem('rushes.uploads', JSON.stringify({ a: [{ name: 'our boat (1).mp4', as: 'our boat 1.mp4', size: 4 }] }));
+  vi.resetModules();
+  const { uploads: next } = await import('../../src/lib/uploads.svelte');
+  const { app: again } = await import('../../src/lib/app.svelte');
+  expect(next.of('a')).toMatchObject([{ name: 'our boat (1).mp4', state: 'lost' }]);
+  expect(next.active).toEqual([]);
+  vi.spyOn(again.client, 'upload').mockResolvedValue({ file: 'x', size: 4 });
+  next.add('a', [file('our boat (1).mp4')]);
+  await vi.waitFor(() => expect(next.of('a')).toMatchObject([{ as: 'our boat 1.mp4', state: 'done' }]));
+  expect(localStorage.getItem('rushes.uploads')).toBeNull();
+});
+
 it('asks before the tab closes only while something is on its way', async () => {
   const off = warnOnClose();
   const closing = () => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; };

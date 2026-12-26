@@ -59,7 +59,7 @@
 
   // Projects (#256, #257): rename, delete one or several (select mode), and the trash of the last 7 days.
   let selecting = $state(false); let selected = $state<string[]>([]);
-  let renaming = $state<{ take: string; run: RunRow } | null>(null); let deleting = $state<DeleteItem[] | null>(null);
+  let renaming = $state<{ take: string; run?: RunRow } | null>(null); let deleting = $state<DeleteItem[] | null>(null);
   let trash = $state<TrashEntry[]>([]);
   async function loadTrash() { if (!app.caps.projects) return; try { trash = (await app.client.trash()).trash.filter((e) => !e.expired); } catch { /* an older serve: no trash */ } }
   const refresh = () => { void load(); void loadTrash(); };
@@ -74,7 +74,7 @@
   $effect(() => { if (showHidden && !hiddenCount) showHidden = false; });
   async function saveName(name: string | null) {
     const r = renaming; renaming = null; if (!r) return;
-    try { await app.client.rename(r.take, r.run.profile, name); refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
+    try { if (r.run) await app.client.rename(r.take, r.run.profile, name); else if (name) await app.client.saveStart(r.take, { name }); refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
   }
   async function restore(e: TrashEntry) { await restoreProjects([{ take: e.take, dry_run: false, permanent: false, bytes: e.bytes, projects: [{ profile: e.profile, name: e.name, bytes: e.bytes, trash_id: e.trash_id }] }], refresh); }
   const asked = new Set<string>();
@@ -128,13 +128,13 @@
     const { t, run } = r;
     const length = run?.length ?? takeSources(t).find((s) => s.duration)?.duration; // the video's own, once there is one
     const n = t.sources?.length ?? t.videos.length;
-    return [n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    return [arriving(t.take) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;
     return [
       ...(!run && app.caps.start && !t.videos.length && !t.sources?.length && t.name ? [{ label: 'Delete', icon: 'trash', danger: true, run: () => void discard(t, named.name) }] : []),
-      ...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
+      ...((run || (app.caps.start && t.name)) && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
       t.hidden ? { label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) } : { label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) },
       ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : []),
     ];
@@ -174,7 +174,7 @@
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if !r.named.untitled && r.named.name !== r.t.take}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
+  <p class="meta">{#if !r.named.untitled && r.named.source !== 'file' && r.run && r.named.name !== r.t.take}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
@@ -285,7 +285,7 @@
     <button class="btn danger" disabled={!picked.length} onclick={() => (deleting = picked.flatMap(itemsOf))}><Icon name="trash" />Delete…</button>
   </div>
 {/if}
-{#if renaming}{@const n = projectName(renaming.take, renaming.run)}<RenameDialog current={n.name} title={renaming.run.title ?? null} manual={n.source === 'manual'} onsave={saveName} oncancel={() => (renaming = null)} />{/if}
+{#if renaming}{@const n = projectName(renaming.take, renaming.run, takes?.find((t) => t.take === renaming?.take))}<RenameDialog current={n.name} title={renaming.run?.title ?? null} manual={n.source === 'manual'} onsave={saveName} oncancel={() => (renaming = null)} />{/if}
 {#if deleting}<DeleteDialog items={deleting} onconfirm={confirmDelete} oncancel={() => (deleting = null)} />{/if}
 
 <style>

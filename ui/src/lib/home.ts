@@ -25,7 +25,7 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
   if (!run || run.status === 'none') {
     if (!files) return { kind: 'empty', label: 'No footage yet', progress: null, action: { id: 'add', label: 'Add footage' } };
     if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
-    return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
+    return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Continue' } };
   }
   if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
   if (run.status === 'failed') return { kind: 'stopped', label: 'Stopped', progress: null, action: { id: 'resume', label: 'Resume' } };

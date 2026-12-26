@@ -174,6 +174,7 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await expect(page.getByLabel('Project name')).toHaveValue('Shoot');
   await page.goBack();
   await card.getByRole('button', { name: 'More for Shoot' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expect(page.getByTestId('drop-zone')).toBeVisible();
 });
@@ -213,18 +214,37 @@ test.describe('without a network', () => {
     await make(page).click();
     await expect(page.getByRole('heading', { name: 'Rushes needs its speech model' })).toBeVisible();
     const said = page.getByRole('alert').filter({ hasText: 'speech model' });
-    await expect(said).toHaveText('The speech model could not be downloaded. Check the internet connection. Your footage is safe.');
+    await expect(said).toHaveText('The speech model could not be downloaded. Check the internet connection of the computer that runs Rushes. Your footage is safe.');
     await expect(page.locator('main, .centre').first()).not.toContainText(/403|Forbidden|http|Error/i);
     await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
     expect(await white(page)).toBe(1);
     await expect(page.getByTestId('asked')).toHaveText('Our boat');
-    // the way without a model
-    await page.getByRole('link', { name: 'Use my own transcript instead' }).click();
-    await expect(page.getByTestId('speech-model')).toContainText('Your footage is safe');
+    await expect(page.locator('footer').getByText('Needs the speech model')).toBeVisible();
+    // the way without a model: one press, and the storyboard is made
     await page.getByLabel('Transcript file').setInputFiles({ name: 'mine.srt', mimeType: 'text/plain', buffer: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nHello\n') });
-    await expect(page.getByTestId('speech-model')).toHaveCount(0);
-    await make(page).click();
     await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+    await page.getByRole('link', { name: 'Change', exact: true }).click();
+    await expect(page.getByTestId('transcript')).toContainText('Rushes uses your transcript');
+    await expect(page.getByLabel('What should this video be?')).toHaveValue('Our boat');
+  });
+  test('a video nobody speaks in needs no model', async ({ page }) => {
+    await page.goto('');
+    await choose(page, TAKE);
+    await make(page).click();
+    await page.getByRole('button', { name: 'Nobody speaks in it' }).click();
+    await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+  });
+  test('what the page worked out follows the words again after a failure; what the person picked stays', async ({ page }) => {
+    await page.goto('');
+    await choose(page, TAKE);
+    const about = page.getByLabel('What should this video be?');
+    await about.fill('An upright video of 20 seconds');
+    await make(page).click();
+    await page.getByRole('link', { name: 'Change', exact: true }).click();
+    await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
+    await about.fill('A wide video of 40 seconds');
+    await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /About 40 seconds/ })).toBeChecked();
   });
 });
 
@@ -255,8 +275,28 @@ test.describe('a recording that takes long', () => {
     await choose(page, join(dir, 'long day.mp4'));
     await expect(page.getByLabel('Project name')).toHaveValue('long day');
     await make(page).click();
-    await expect(page.getByText(/starts by itself when your file is here/)).toBeVisible();
+    await expect(page.getByText(/starts by itself when your file is here.*You can leave this page/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible({ timeout: 20_000 });
+  });
+  test('it starts by itself also when the page was left', async ({ page }) => {
+    await page.goto('');
+    await choose(page, join(dir, 'long day.mp4'));
+    await expect(page.getByLabel('Project name')).toHaveValue('long day');
+    await make(page).click();
+    await page.getByRole('link', { name: 'Finish later' }).click();
+    await expect(page.getByText('Making the storyboard of long day', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/could not be started/)).toHaveCount(0);
+    await expect(page.locator('[data-take="long day"]').getByRole('button', { name: 'Open storyboard', exact: true })).toBeVisible({ timeout: 10_000 });
+  });
+  test('a reload in the middle says so, and choosing the file again goes on', async ({ page }) => {
+    await page.goto('');
+    page.on('dialog', (d) => void d.accept());
+    await choose(page, join(dir, 'big day.mp4'));
+    await expect(page.locator('.up')).toContainText(/ of 38 MB/);
+    await page.reload();
+    await expect(page.locator('.up')).toContainText('It was not finished when the page closed. Choose it again and it goes on from there.');
+    await choose(page, join(dir, 'big day.mp4'));
+    await expect(page.getByRole('progressbar', { name: 'big day.mp4 on its way' })).toBeVisible();
   });
   test('it can be cancelled', async ({ page }) => {
     await page.goto('');
@@ -305,6 +345,10 @@ test.describe('on a phone', () => {
     expect(await fits(page)).toBe(true);
     const small = await page.locator('main button:visible, main a.btn:visible, main summary:visible').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent));
     expect(small).toEqual([]);
+    await page.getByText('More', { exact: true }).click(); // every level of asking is inside the screen
+    await page.getByLabel(/How often to ask:/).click();
+    for (const r of await page.locator('.rows').getByRole('radio').all()) { const b = (await r.boundingBox())!; expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x + b.width).toBeLessThanOrEqual(390); }
+    await expect(page.locator('#folder-path')).toHaveCount(0);
   });
 });
 

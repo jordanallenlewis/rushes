@@ -50,6 +50,8 @@ export interface BoardAnswer {
   frame?: { width: number; height: number };
   /** `none`: what the person said the video should be; later it is in the log. */
   brief?: string;
+  /** `none`: how many recordings the project has. */
+  recordings?: number;
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;

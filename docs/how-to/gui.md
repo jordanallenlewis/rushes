@@ -36,13 +36,15 @@ answer already:
 - **Shape** (wide or upright), **Length** and **Style**. They count for this video only, not for the style.
 - **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
 
-Press **Make storyboard**, also while the file is still on its way: it starts when the file is here. Choices are saved as
+Press **Make storyboard**, also while the file is still on its way: it starts when the file is here, wherever
+you are in the studio by then. Choices are saved as
 you make them, and **Finish later** keeps the project in the list, with or without footage. You can leave the page during
 an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
 
 The first storyboard needs a speech model once, a download of about 460 MB for English. The page offers it beforehand;
 otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
-an `.srt` or `.vtt` file instead.
+an `.srt` or `.vtt` file instead, and **Nobody speaks in it** goes on without words. **Change** beside your words on the
+storyboard leads back to the page.
 
 In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.

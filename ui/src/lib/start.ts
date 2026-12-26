@@ -3,7 +3,7 @@
 import type { StyleFacts, TakeFile } from './types';
 
 export type Shape = 'wide' | 'upright';
-export interface StartChoices { name: string; named: 'person' | 'file' | 'folder'; style: string | null; shape: Shape | null; length: number | null; about: string }
+export interface StartChoices { name: string; named: 'person' | 'file' | 'folder'; style: string | null; shape: Shape | null; length: number | null; about: string; /** Which of these the page worked out, not the person. */ likely?: ('style' | 'shape' | 'length')[] }
 
 export const SHAPES: { id: Shape; label: string; says: string }[] = [
   { id: 'wide', label: 'Wide', says: 'For big screens' },

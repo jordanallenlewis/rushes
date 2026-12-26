@@ -133,12 +133,12 @@ export class BoardSession {
     this.known = got.state === 'ready' ? got.log.operations : [];
   }
 
-  async make(): Promise<void> {
-    this.making = (await this.client.storyboardMake(this.take, this.profile)).making;
+  async make(silent = false): Promise<void> {
+    this.making = (await this.client.storyboardMake(this.take, this.profile, silent ? { silent: true } : {})).making;
     await this.refresh();
   }
   async stop(): Promise<void> {
-    this.making = (await this.client.storyboardMake(this.take, this.profile, true)).making;
+    this.making = (await this.client.storyboardMake(this.take, this.profile, { stop: true })).making;
   }
 
   /** Approve what the page shows: every edit is sent first, and the server is asked what it adds up to there. */

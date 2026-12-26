@@ -1520,12 +1520,17 @@ def build_app(cfg: Config) -> Starlette:
         run_dir(take, prof)
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
-        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof)}, 202)
+        silent = body.get("silent") is True
+        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof, silent)}, 202)
 
-    def make_board(take: str, prof: str) -> dict:
+    def make_board(take: str, prof: str, silent: bool) -> dict:
+        """``silent``: the person says that nobody speaks, so no speech model is fetched. Where somebody does, the
+        storyboard still says that it needs the model."""
         t, loaded = take_dir(take), _load_profile(prof)
         start_mod.apply(t, loaded)
-        first = None if speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
+        first = (
+            None if silent or speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
+        )
         return makers.start(take, prof, profile_flags(), first, speech.stop)
 
     def _load_profile(prof: str) -> Any:
@@ -1585,7 +1590,8 @@ def build_app(cfg: Config) -> Starlette:
                 speech.stop()
             elif request.method == "POST":
                 speech.start(loaded)
-            return speech.view(loaded, t) | {"tools": _tools_missing()}
+            own = next((n for n in start_mod.TRANSCRIPTS if t is not None and (t / n).is_file()), "")
+            return speech.view(loaded, t) | {"tools": _tools_missing(), "transcript": own}
 
         return _ok("serve speech", await anyio.to_thread.run_sync(answer))
 

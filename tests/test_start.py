@@ -90,8 +90,16 @@ def test_choices_are_there_after_a_restart(beach):
         "length": 30,
         "about": "Our day\nat the beach",
     }
-    assert again == {"take": "Beach day", **want}
+    assert again == {"take": "Beach day", "likely": [], **want}
     assert (listed(beach)["name"], listed(beach)["name_source"]) == ("Summer", "manual")
+
+
+def test_what_the_page_worked_out_is_not_the_persons_choice(beach):
+    start.save(beach.take, {"style": "vlog", "shape": "upright", "length": 20, "likely": ["shape", "length"]})
+    assert start.view(beach.take)["likely"] == ["length", "shape"]
+    start.save(beach.take, {"shape": "wide"})
+    assert start.view(beach.take)["likely"] == ["length"]
+    assert post(beach.c, f"{beach.url}/start", likely=["name"]).status_code == 400
 
 
 def test_two_pages_at_once_lose_nothing(beach):
@@ -297,6 +305,13 @@ def test_a_model_that_cannot_be_had_is_told_and_tried_again(waiting):
     assert w.making(lambda m: m["state"] != "running")["state"] == "done"
 
 
+def test_a_video_nobody_speaks_in_needs_no_model(waiting):
+    w = waiting
+    post(w.c, f"{w.url}/make", profile="talking-head", silent=True)
+    assert w.making(lambda m: m["state"] != "running")["state"] == "done"
+    assert w.speech.started == 0
+
+
 def test_waiting_can_be_stopped(waiting):
     w = waiting
     post(w.c, f"{w.url}/make", profile="talking-head")
@@ -317,6 +332,8 @@ def test_a_transcript_of_ones_own_can_be_sent(waiting):
     w = waiting
     url = w.url.replace("storyboard", "upload")
     assert w.c.put(f"{url}/transcript.srt", content=b"1\n00:00:00,000 --> 00:00:01,000\nHello\n", headers=AUTH).status_code == 201
+    said = w.c.get("/api/speech", params={"take": "a"}, headers=AUTH).json()["data"]
+    assert said["transcript"] == "transcript.srt"
     assert w.c.put(f"{url}/other.srt", content=b"x", headers=AUTH).status_code == 400
     assert w.c.put(f"{url}/transcript.vtt", content=b"x" * (start.TRANSCRIPT_MOST + 1), headers=AUTH).status_code == 413
 

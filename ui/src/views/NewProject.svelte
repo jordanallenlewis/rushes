@@ -13,6 +13,7 @@
   import { serviceInUse } from '../lib/aiServices';
   import { shell } from '../lib/shell.svelte';
   import { ABOUT_MOST, lengthChoices, longText } from '../lib/start';
+  import { starting } from '../lib/starting.svelte';
   import { StartSession } from '../lib/startSession.svelte';
   import type { CopilotLevel, ProfileRow, TakeFile } from '../lib/types';
   import { leftText, uploads } from '../lib/uploads.svelte';
@@ -96,39 +97,19 @@
   async function askServices() { if (!app.caps.ai_services) return; try { noService = !serviceInUse(await app.client.aiServices()); } catch { /* nothing to suggest then */ } }
 
   // ---- the button
-  let blocked = $state(''); let copilot = $state<CopilotLevel>('off'); let startedOnce = $state<'board' | 'run' | null>(null);
+  let blocked = $state(''); let copilot = $state<CopilotLevel>('off'); let saving = $state(false);
   let gone = false;
-  const failedUpload = $derived(mine.some((u) => u.state === 'failed'));
+  const waits = $derived(!!take && starting.is(take));
   const waitsFor = $derived(sending ? 'your file' : growing.size || importing ? 'the copy' : '');
   const why = $derived(blocked ? blocked : !all.length ? (importing ? 'Your recording is being copied.' : 'Add a recording first.') : '');
   const left = $derived(leftText(mine.reduce<number | null>((n, u) => (u.left === null ? n : (n ?? 0) + u.left), null)));
-  async function here(): Promise<void> { // everything that is on its way has arrived
-    while (!gone || uploads.busy(take!)) {
-      if (!uploads.busy(take!) && !importing) { await poll(); if (!growing.size) return; }
-      if (gone && !uploads.busy(take!)) return;
-      await new Promise((go) => setTimeout(go, 400));
-      if (mine.some((u) => u.state === 'failed') && !uploads.busy(take!)) throw new Error('A file did not arrive.');
-      if (!startedOnce) return;
-    }
-  }
   async function go(what: 'board' | 'run') {
-    if (!take || !s || why || startedOnce) return;
-    startedOnce = what;
+    if (!take || !s || why || waits || saving) return;
     const profile = s.styleNow;
-    try {
-      if (waitsFor) await here();
-      if (!startedOnce) return; // taken back while it waited
-      if (!serverFiles.length) throw new Error('No recording has arrived yet.');
-      await s.settle();
-      if (what === 'board' && app.caps.storyboard) {
-        await app.client.storyboardMake(take, profile);
-        if (!gone) app.go({ view: 'storyboard', take, profile, section: undefined });
-        else app.toast('info', `Making the storyboard of ${s.name}`);
-      } else {
-        await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval));
-        if (!gone) app.go({ view: 'run', take, profile });
-      }
-    } catch (e) { app.error(e, 'It could not be started'); } finally { startedOnce = null; }
+    saving = true;
+    try { await s.settle(); } catch (e) { app.error(e, 'Your choices could not be saved'); return; } finally { saving = false; }
+    const board = what === 'board' && app.caps.storyboard;
+    void starting.begin({ take, name: s.name, profile, ...(board ? {} : { run: runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval) }) });
   }
   const primary = $derived(app.caps.storyboard ? 'Make storyboard' : 'Make the video');
 
@@ -189,7 +170,7 @@
           {:else}<span class="none" aria-hidden="true"><Icon name={main?.kind === 'audio' ? 'sound' : 'film'} size={20} /></span>{/if}
         </div>
         <h1 class="sr-only">{s.name}</h1>
-        <input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />
+        <div class="named"><input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />{#if app.caps.start}<span aria-hidden="true"><Icon name="pencil" size={14} /></span>{/if}</div>
         <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
         {@render recordings()}
         {#if !forBoard && app.caps.start}<SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />{/if}
@@ -205,10 +186,10 @@
           {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
           <details class="more"><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">
-              <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip /></div>
+              <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>
               {#if app.caps.copilot}<div><div><b>Co-pilot</b><p>Looks at the finished edit and suggests changes.</p></div><CopilotChoice named={false} take={s.take} profile={s.styleNow} bind:level={copilot} /></div>{/if}
-              {#if app.caps.storyboard && autonomy.level === 'hands-off'}<div><div><b>Without a storyboard</b><p>Rushes makes the whole video by itself, and asks nothing.</p></div><button class="btn" disabled={!!why || !!startedOnce} onclick={() => go('run')}>Make the video now</button></div>{/if}
-              {#if folder}<div><div><b>The project’s folder</b><p>Files copied into it show up here by themselves.</p><code id="folder-path" class="mono">{folder}</code></div><button class="btn" onclick={copyPath}>{copied ? 'Copied' : 'Copy the path'}</button></div>{/if}
+              {#if app.caps.storyboard && autonomy.level === 'hands-off'}<div><div><b>Without a storyboard</b><p>Rushes makes the whole video by itself, and asks nothing.</p></div><button class="btn" disabled={!!why || waits} onclick={() => go('run')}>Make the video now</button></div>{/if}
+              {#if folder && !touch}<div><div><b>The project’s folder</b><p>Files copied into it show up here by themselves.</p><code id="folder-path" class="mono">{folder}</code></div><button class="btn" onclick={copyPath}>{copied ? 'Copied' : 'Copy the path'}</button></div>{/if}
             </div>
           </details>
         </section>
@@ -216,14 +197,14 @@
     </div>
     <footer class="nav">
       <p class="quiet" role="status">
-        {#if startedOnce && waitsFor}It starts by itself when {waitsFor} is here{left ? `, ${left}` : ''}. <button class="btn sm ghost" onclick={() => (startedOnce = null)}>Not yet</button>
+        {#if waits && waitsFor}<span>It starts by itself when {waitsFor} is here{left ? `, ${left}` : ''}. You can leave this page.</span> <button class="btn sm ghost" onclick={() => take && starting.takeBack(take)}>Don’t start yet</button>
         {:else if why}{why}
-        {:else if noService && s.about.trim()}Without an AI service, your words decide only which parts stay. <a href="#/ai">Choose a service</a>
+        {:else if noService && s.about.trim()}Without an AI service, your words set the shape, the length and which parts stay. <a href="#/ai">Choose a service</a>
         {:else if noService}An AI service finds a better story. <a href="#/ai">Choose one</a>{/if}
       </p>
       <span class="saved" data-testid="saved">{s.saving}</span>
       {#if forBoard}<button class="btn primary" disabled={sending || !listed} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>
-      {:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" data-command="start.make" aria-disabled={!!why || !!startedOnce} aria-busy={!!startedOnce} onclick={() => go('board')}>{startedOnce ? (waitsFor ? 'Waiting for the file' : 'Starting') : primary}</button>{/if}
+      {:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" data-command="start.make" aria-disabled={!!why || waits || saving} aria-busy={waits || saving} onclick={() => go('board')}>{waits ? (waitsFor ? 'Waiting for the file' : 'Starting') : primary}</button>{/if}
     </footer>
     {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to add this to the project</p></div>{/if}
   </main>
@@ -241,7 +222,8 @@
   .picture img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; background: black; }
   .none { display: flex; align-items: center; justify-content: center; gap: var(--s-4); width: 100%; height: 100%; padding: var(--s-6); border: 0; background: transparent; color: var(--c-muted); }
   button.none:hover { background: var(--c-hover); color: var(--c-text); }
-  .name { width: calc(100% + 2 * var(--s-4)); height: auto; margin: var(--s-5) calc(-1 * var(--s-4)) 0; padding: var(--s-1) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); text-overflow: ellipsis; }
+  .named { position: relative; margin: var(--s-5) calc(-1 * var(--s-4)) 0; } .named span { position: absolute; right: var(--s-4); top: 0; bottom: 0; display: grid; place-items: center; color: var(--c-faint); pointer-events: none; }
+  .name { width: 100%; height: auto; padding: var(--s-1) var(--s-9) var(--s-1) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); text-overflow: ellipsis; }
   .name:hover:not([readonly]), .name:focus { background: var(--c-raised); }
   .facts { min-height: var(--lh-md); margin: 0; color: var(--c-muted); overflow-wrap: anywhere; }
   .files { margin-top: var(--s-4); }
@@ -265,6 +247,7 @@
   code { display: block; margin-top: var(--s-2); overflow-wrap: anywhere; color: var(--c-muted); font-size: var(--fs-sm); }
   .nav { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-height: 56px; padding: var(--s-4) max(var(--s-8), calc((100% - 1140px) / 2)); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .quiet { flex: 1; min-width: 0; margin: 0; color: var(--c-muted); } .quiet a { color: var(--c-text); }
+  @media (pointer: coarse) { .quiet a { display: inline-block; padding-block: calc((var(--h-touch) - 1lh) / 2); } }
   .saved { min-width: 48px; color: var(--c-faint); font-size: var(--fs-sm); text-align: right; }
   .dropping { position: absolute; z-index: 20; inset: var(--s-4); display: grid; place-items: center; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: var(--c-smoke); pointer-events: none; }
   .dropping p { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); }

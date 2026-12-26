@@ -233,6 +233,7 @@ export interface ProfileRow { name: string; description: string; level?: string;
 export interface SpeechModel {
   state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
   name?: string; size?: number | null; done?: number; total?: number | null; left?: number | null; message?: string; reason?: string; tools?: string;
+  /** The person's own words with times, which are used instead: the file's name. */ transcript?: string;
 }
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
