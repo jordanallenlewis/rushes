@@ -797,36 +797,51 @@ def part_numbers(what: str) -> list[int] | None:
     return list(dict.fromkeys(out)) or None
 
 
-_ORDINAL = rf"(?:\d{{1,3}}(?:st|nd|rd|th)|(?:{'|'.join(list(PLACES)[10:])}))"
-_A_NUMBER = re.compile(rf"(?<![\w:.,%])(?:#\s*)?({_ORDINAL}|{_COUNT})(?![\w%:]|[.,]\d|{_GAP}(?:{_MIN}|{_SEC}|{_HOUR})|\s+(?:percent|per cent|times|years?|days?|people)\b)", re.I)  # fmt: skip
-_UP_TO = re.compile(
-    r"\s*(?:-|–|—|\.\.+|…|\b(?:up to|to|thru|through|until|till)\b)\s*(?:and including\s+)?(?:the\s+)?(?:parts?\s+)?", re.I
+_ONE_OF = rf"(?:\d{{1,3}}(?:st|nd|rd|th)|(?:{'|'.join(sorted(PLACES, key=len, reverse=True))})\b|(?:#\s*)?{_COUNT})"
+_AND_SO = r"(?:\s*(?:,\s*and|,\s*or|,|&|\+|/)\s*|\s+(?:and|or)\s+)"
+_UP_TO = r"(?:\s*(?:-|–|—|…)\s*|\s+(?:up to|to|thru|through|until|till)\s+)"
+# numbers with nothing but a list or a run between them: "11, 12 and 14", "the third to the fifth"
+_CHAIN = re.compile(
+    rf"(?<![\w:.,%]){_ONE_OF}(?:(?:{_AND_SO}|{_UP_TO})(?:the\s+)?(?:parts?\s+)?{_ONE_OF})*(?![\w%:]|[.,]\d)", re.I
+)
+_OF_PARTS = re.compile(r"(?:\bparts?|\bnumbers?|\bno\.?|#|\bbetween)\W*$", re.I)
+_DOES_SO = re.compile(
+    r"\s+(?:is|are|was|were|has|have|must|should|needs?|can|cannot|may not|stays?|matters?|means?|ones?|parts?\s+(?:is|are|must|should|needs?|matter))\b",
+    re.I,
 )
 
 
 def numbers_named(text: str, most: int) -> tuple[set[int], bool]:
-    """The numbers of parts a sentence could mean, up to ``most``, wherever they stand, and whether it names a run of them. A
-    small number in words counts only next to "part" or another number: "one thing", "there are two"."""
+    """The numbers of parts a sentence could mean, up to ``most``, and whether it names a run of them. Numbers count after
+    "part", or when something is said of them: "11 and 12 are a must", but not "the meeting is at 12"."""
     out: set[int] = set()
-    runs, last = False, None  # the last number and where it ends
-    text = re.sub(r"\.\.+", "…", text)
-    for m in _A_NUMBER.finditer(text):
-        word = m[1].lower()
-        n = PLACES.get(word) or number(re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", word))
-        if n is None or n != int(n) or not 1 <= n <= most:
+    runs = False
+    text = re.sub(r"\.\.+", "…", text.replace("’", "'"))
+    of = lambda x: PLACES.get(x) or number(re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", x.strip("# ")))  # noqa: E731
+    for m in _CHAIN.finditer(text):
+        head, tail = text[: m.start()], text[m.end() :]
+        near = _OF_PARTS.search(head) or m[0].startswith("#")
+        if not near and (not _DOES_SO.match(tail) or m[0].lower() in ("one", "two")):
             continue
-        near = re.search(r"(?:\bparts?|\bnumbers?|\bno\.?|#)\W*$", text[: m.start(1)], re.I)
-        joined = last and re.fullmatch(
-            r"\s*(?:,|and|or|&|\+|/|,\s*and|,\s*or)?\s*(?:parts?\s+)?", text[last[1] : m.start(1)], re.I
-        )
-        span = last and _UP_TO.fullmatch(text[last[1] : m.start(1)])
-        if word in NUMBERS and n < 11 and not (near or joined or span):
-            continue
-        if span and last and last[0] < n:
-            out |= set(range(last[0], int(n) + 1))
-            runs = True
-        out.add(int(n))
-        last = (int(n), m.end(1))
+        found = [
+            (int(n), x.start(), x.end()) for x in re.finditer(_ONE_OF, m[0], re.I) if (n := of(x[0].lower())) and n == int(n)
+        ]
+        ns = {n for n, _, _ in found}
+        for (a, _, end), (b, begin, _) in zip(found, found[1:]):
+            if a < b and re.fullmatch(rf"{_UP_TO}(?:the\s+)?(?:parts?\s+)?", m[0][end:begin], re.I):
+                ns |= set(range(a, min(b, most) + 1))
+                runs = True
+        if ns and near and not runs:  # "part 11 and up", "until part 4", "between 11 and 14"
+            low, high = min(ns), max(ns)
+            if re.search(r"\bbetween\b[^.]*$", head, re.I):
+                ns, runs = set(range(low, high + 1)), True
+            elif re.match(
+                r"\s*(?:,\s*)?(?:onwards?|and (?:up|later|after|on|beyond|onwards?|everything after))\b", tail, re.I
+            ) or re.search(r"\bfrom\s+(?:the\s+)?parts?\s*$", head, re.I):
+                ns, runs = set(range(low, most + 1)), True
+            elif re.search(r"\b(?:up to|until|till)\s+(?:the\s+)?parts?\s*$", head, re.I):
+                ns, runs = set(range(1, high + 1)), True
+        out |= {n for n in ns if 1 <= n <= most}
     return out, runs
 
 

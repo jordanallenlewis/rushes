@@ -211,7 +211,7 @@ def _slip(a: str, b: str) -> bool:
     )
 
 
-_INFLECTED = re.compile(r"(?:'s|ing|e?s|e?d|e)$")  # "measure", "measures", "measured"; never "warm" and "warmer"
+_INFLECTED = re.compile(r"'?s$")  # one or many: "reading", "readings"; another tense or degree says something else
 
 
 def _like(a: str, b: str, *, slips: bool = True) -> bool:
@@ -253,9 +253,16 @@ _SAYS_NO_PART = set(
     "please thanks thank sure work works right wrong left out else would could should must one ones whole everything nothing back again already instead together away around always never maybe still number numbers half few must".split()
 )
 _POINTS = re.compile(  # at a part that was named before
-    r"\b(?:it|them|they|those|these|he|she|him|her|both|neither|former|latter|(?:that|this)(?:['’]s| is| was)|(?:first|second|last) (?:of (?:these|them|those)|one))\b",
+    r"\b(?:it|its|them|they|their|those|these|he|she|him|her|his|both|neither|former|latter|(?:that|this)(?:['’]s| is| was| one| bit| part| section| scene)"
+    r"|(?:first|second|last) (?:of (?:these|them|those)|one))\b",
     re.I,
 )
+# a remark about the work or a courtesy, unless it says that something is needed: "it" is the video there
+_OF_THE_WORK = re.compile(
+    r"\b(?:done|ready|finished|helps?|hope|thanks?|thank|thx|easy|today|tomorrow|tonight|soon|project|(?:see|watch|look at|do) it|(?:that|this)(?:['’]s| is) (?:all|it))\b",
+    re.I,
+)
+_NEEDED = re.compile(r"\b(?:needs?|needed|keep|kept|stays?|must|should|love|without|matters?|in it)\b", re.I)
 # "leave out the city and make it lively"
 _OF_THE_VIDEO = re.compile(r"(?:make(?: sure(?: that)?)?|tell|give|let|have|get)\s+(?:it|this|that)\b", re.I)
 _STRETCH = re.compile(  # more than what it names: "everything after the city", "the parts between the city and the snow"
@@ -375,7 +382,7 @@ class Finder:
         another ending may differ: "county" for "country" could be a slip or another word. ``start``: from the start of a sentence."""
         want = [x for x, _ in _plain_words((x, None) for x in text.split())]
         kept, hits = {r["id"] for r in self.t.rows if r["keep"]}, []
-        if len(stems(text)) < 2:
+        if len(stems(text)) < 2 and len(want) < 5:
             return None  # "I would like people" names no line yet
         for file, rows in self._stream().items():
             said = _plain_words((r[4], r) for r in _once(rows))
@@ -593,7 +600,11 @@ class Finder:
                     None
                     if b == a + 1 and words[a] in ("end", "start", "beginning")
                     else wish_words.place(" ".join(words[a:b]))
-                    or (wish_words.place(f"{words[a]} {words[a + 1]} parts") if b == a + 2 else None)
+                    or (
+                        wish_words.place(f"{words[a]} {words[a + 1]} parts")
+                        if b == a + 2 and words[a] in ("first", "last", "final") and wish_words.number(words[a + 1])
+                        else None
+                    )
                 )
                 if at:
                     lo, hi = (x + len(order) if x < 0 else x for x in at)
@@ -602,7 +613,7 @@ class Finder:
         for m in re.finditer(r"\b(first|last|second|opening|final) (half|few)\b", " ".join(words)):
             out |= set(order[:half] if m[1] in ("first", "opening") else order[-half:])
         if re.search(
-            r"\b(?:all|every|each|none|any)\b(?: of)?(?: the| my| these)* parts?\b(?! (?:about|on|with|of|that|where|after|before|from|between))",
+            r"\b(?:all|each) of (?:it|them)\b|\b(?:all|every|each)\b(?: of)?(?: the| my| these| \d+)* parts\b(?! (?:about|on|with|of|that|where|after|before|from|between))",
             " ".join(words),
         ):
             out |= set(order)
@@ -618,17 +629,20 @@ class Finder:
             same = {x for x in there.get(w[0], ()) if _like(w, x)} | {x for a, b in _ALIKE for x in (a, b) if w in (a, b)}
             if not same:  # a slip of the pen in a title: "the citty"
                 same = {x for t in titles.values() for x in t if min(len(w), len(x)) >= 3 and w[0] == x[0]
-                        and x not in _SAYS_NO_PART and not is_function(x) and difflib.SequenceMatcher(None, w, x).ratio() >= 0.75}  # fmt: skip
+                        and x not in _SAYS_NO_PART and not is_function(x) and (sorted(w) == sorted(x) or difflib.SequenceMatcher(None, w, x).ratio() > 0.75)}  # fmt: skip
             in_title, said = ([k for k in own if same & told[k]] for told in (titles, heard))
             if in_title or len(said) <= MENTIONS:
                 out |= set(in_title or said)
             elif len(said) <= len(own) / 3:
                 many |= set(said)
         out = out or many
-        of_it = _POINTS.search(text) and not _OF_THE_VIDEO.match(text)
+        work = _OF_THE_VIDEO.match(text) or (
+            _OF_THE_WORK.search(text) and not _NEEDED.search(text) and not denies(phrase_tokens(text))
+        )
+        of_it = _POINTS.search(text) and not work
         if of_it and self.selected in self.t.beats and re.search(r"\bthis\b(?! (?:video|film|story|storyboard)\b)", text, re.I):
             out.add(self.selected)
-        if before and (of_it or (joined and re.search(r"\b(?:this|that)\b", text, re.I) and not _OF_THE_VIDEO.match(text))):
+        if before and (of_it or (joined and re.search(r"\b(?:this|that)\b", text, re.I) and not work)):
             out = set(before) | (set() if joined else out)
         if (
             out and not runs and (m := _STRETCH.search(text) or _ONWARDS.search(text))
@@ -806,6 +820,8 @@ class Carrier:
         self.spare = False  # there are parts to bring back, and each is too long
         self.known = 0.0  # and how long the version before was then
         self.fixed: dict[str, set[str]] = {"order": set(), "camera": set()}  # parts set by hand after a wish for all of them
+        self.wanted: list[dict] = []  # the stretches somebody asked to keep
+        self.cut: dict[str, str] = {}  # what an end took off a part that another version had joined
         self.edits: list[dict] = []
         self.left: list[tuple[str, str]] = []
         self.same: list[str] = []
@@ -988,7 +1004,7 @@ class Carrier:
         """The words of the first and the last line as they are now that every wish is carried out."""
         for w, edit, _ in self.done:
             if edit is not None and edit["op"] not in self.already and w["do"] in ("open", "end"):
-                edit["say"] = self._says(w["do"])
+                edit["say"] = self._says(w["do"]) + self.cut.get("start" if w["do"] == "open" else "end", "")
 
     def _says(self, do: str) -> str:
         return f"The video now opens with “{self._opens()}”" if do == "open" else f"The video now ends with “{self._closes()}”"
@@ -1009,6 +1025,8 @@ class Carrier:
         if w["do"] in ("move", "swap"):
             for k in self.whole.parts_in([*w.get("spans", []), *w.get("by", [])]):
                 self.held.setdefault(k, "you said where it should come")
+        if w["do"] in ("keep", "bring_back"):
+            self.wanted += w.get("spans", [])
         if w["do"] in why:
             line = w.get("line")
             keys = (
@@ -1167,6 +1185,18 @@ class Carrier:
         inner = [x for x in self.whole.words(key) if s["t0"] - 0.05 <= x[1] and x[2] <= s["t1"] + 0.05]
         return {"file": s["file"], "t0": inner[0][1], "t1": inner[-1][2]} if inner else None
 
+    def _to_line(self, key: str, side: str, line: dict) -> None:
+        """Start or end a part at a line; on another version not where that would cut away what somebody wants to keep."""
+        at = self.t.beats[key]["at"]
+        off = {**at, "t1": line["t0"]} if side == "start" else {**at, "t0": line["t1"]}
+        if self.again:
+            if any(s["file"] == at["file"] and min(s["t1"], off["t1"]) - max(s["t0"], off["t0"]) > 1 for s in self.wanted):
+                return
+            gone = " ".join(x[0] for x in self.whole.words(key) if off["t0"] - 0.01 <= x[1] and x[2] <= off["t1"] + 0.01)
+            if len(gone.split()) > 3:
+                self.cut[side] = f". Out with it: {quote(strategy.clip(gone, 70))}"
+        self._edge(key, side, *((line["t0"], line["t1"]) if side == "start" else (line["t1"], line["t0"])))
+
     def _open(self, w: dict) -> str:
         line = w.get("line") or self._inside(w, "t0")
         key = self.whole.part_at(line["file"], line["t0"]) if line else next(iter(self.whole.parts_in(w["spans"])), None)
@@ -1181,7 +1211,7 @@ class Carrier:
         if self.kept[0] != key:
             self._set(*({"entry": e, "to": v} for e, v in strategy._rank_first(self.sheet(), key).items()))
         if line:
-            self._edge(key, "start", line["t0"], line["t1"])
+            self._to_line(key, "start", line)
         return self._says("open")
 
     def _end(self, w: dict) -> str:
@@ -1199,7 +1229,7 @@ class Carrier:
             for k in keys:
                 self._place(k, len(self.kept) - 1)
         if line:
-            self._edge(keys[-1], "end", line["t1"], line["t0"])
+            self._to_line(keys[-1], "end", line)
         return self._says("end")
 
     def _closes(self) -> str:
@@ -2223,7 +2253,9 @@ def _line_of(f: Finder, answer: str) -> dict | None:
     """The line an answer is, and nothing but it: all of its words are said there, from the start of a sentence on, after at
     most a harmless lead-in ("people should remember that ...")."""
     plain = answer.strip()
-    if any(unicodedata.category(x) in ("So", "Sm") for x in plain) or re.search(r"[:;=]['-]?[()/\\|<>\[\]]|\([^\w)]*\)", plain):
+    if any(unicodedata.category(x) in ("So", "Sm") for x in plain) or re.search(
+        r"[:;=]['-]?[()/\\|<>\[\]]|[()\[\]]['-]?[:;=]|\^\^|[(\[][^\w)\]]*[)\]]", plain
+    ):
         return None  # a face, or "≠", says something about it too
     words = plain.split()
     for k in range(min(len(words), LEAD_MOST)):

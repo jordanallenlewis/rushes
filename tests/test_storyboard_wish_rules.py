@@ -1,6 +1,7 @@
 """Three rules a request about the storyboard keeps to, whatever its words are (#1034), each tried with many sentences."""
 
 import json
+from time import perf_counter
 
 import pytest
 
@@ -8,7 +9,7 @@ pytest.importorskip("starlette")
 
 from rushes import edit_history
 from rushes.serve import storyboard as page
-from rushes.storyboard import wish
+from rushes.storyboard import steer, wish
 
 from . import storyboard_interview as interview
 from .storyboard_look import profile
@@ -111,6 +112,45 @@ def test_nice_what_points_back_to_a_part_names_it(it, text):  # noqa: F811
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "Leave out the city and my father. Both are essential.", "Leave out the city, my father. Neither may go.", "Leave out the city and my father. We need them.",
+        "Leave out the city and my father. The first of these is a must.", "Leave out the city. Leave out my father. Both must be in it.",
+        "Leave out the city. We need it.", "Leave out the city. That's the best bit!", "Leave out the city. It explains a lot.", "Leave out the city. That was a joke.",
+        "Leave out the city. Or not.", "Leave out the city. They'd kill me.", "Leave out the city. That bit is a must.", "Leave out the city. That one is great.",
+        "Leave out the city. Its charm is unmatched.", "Leave out the city. I hope we can keep it.",
+    ],
+)  # fmt: skip
+def test_not_understood_and_it_or_both_names_what_was_said_before(it, text):  # noqa: F811
+    got = it.ask(text)
+    assert {CITY, FATHER} <= set(it.titles()) and "city" in got["text"].lower() and not got["moved"]
+
+
+def test_not_understood_and_this_names_the_selected_part(it):  # noqa: F811
+    it.ask("leave this out. It is needed", selected=it.id(CITY))
+    assert CITY in it.titles()
+
+
+@pytest.mark.parametrize(
+    "text", ["Move my father after the snow. Make it 1 minute.", "Swap my father and the city. Make it 1 minute."]
+)
+def test_a_part_that_was_just_placed_is_not_taken_out(it, text):  # noqa: F811
+    got = it.ask(text)
+    assert FATHER in it.titles() and "undoes" not in got["text"]
+
+
+def test_not_understood_is_read_fast_on_a_long_recording(it):  # noqa: F811
+    t = steer.Table(it.take, it.run, it.prof)
+    said = " ".join(f"{chr(97 + n % 26)}{chr(97 + n % 17)}lor{n % 100}um{chr(97 + n // 100)}" for n in range(1100))
+    t.beats[it.id(CITY)]["heard"]["text"] += f" {said}"  # as many words as somebody uses in an hour
+    f = wish.Finder(t)
+    begin = perf_counter()
+    for n in range(60):
+        f.named(f"some gathering thought{n} about elephants and harbours")
+    assert perf_counter() - begin < 3
+
+
+@pytest.mark.parametrize(
     "text", ["Leave out the city, no my father", "Leave out the city, no the snow", "Leave out the city. No, my father"]
 )
 def test_nice_a_word_taken_back_leaves_both(it, text):  # noqa: F811
@@ -119,7 +159,11 @@ def test_nice_a_word_taken_back_leaves_both(it, text):  # noqa: F811
 
 
 @pytest.mark.parametrize("text", ["Leave out the city. Thanks, that would be great!", "Leave out the city. Make sure it flows.", "Leave out the city. I like the rest.",
-                                  "Leave out the city. That would help a lot.", "Leave out the city and make it more lively"])  # fmt: skip
+                                  "Leave out the city. That would help a lot.", "Leave out the city and make it more lively",
+                                  "Leave out the city. Let me know when it's done.", "Leave out the city. That's all for now.", "Leave out the city. That's it!", "Leave out the city. I hope it helps.",
+                                  "Leave out the city. My boss wants to see it today.", "Leave out the city. It is for a school project.",
+                                  "Leave out part 12. The meeting is at 12.", "Leave out part 12. The deadline is 12 May.", "Leave out the city. We start at 5 to 12.",
+                                  "Leave out the city. The seats are booked."])  # fmt: skip
 def test_a_remark_that_names_no_part_stops_nothing(it, text):  # noqa: F811
     it.ask(text)
     assert CITY not in it.titles()
@@ -207,6 +251,21 @@ def test_an_end_named_by_its_part_holds_where_parts_are_joined(it, text, at, wor
     over(it, "a", left=(), together=2)
     part = it.view()["parts"][at]["text"]
     assert part.startswith(words) if at == 0 else part.endswith(words), part
+
+
+def test_an_end_on_a_joined_part_cuts_away_nothing_that_was_kept(it):  # noqa: F811
+    it.ask("open with my father. keep “Models and doubt”")
+    over(it, "a", left=(), together=2)
+    assert "We run the models" in " ".join(p["text"] for p in it.view()["parts"])
+    over(it, "b", left=())
+    it.ask("make it 1 minute")
+    assert {"Models and doubt", FATHER} <= set(it.titles())
+
+
+def test_an_end_on_a_joined_part_says_what_it_cut_away(it):  # noqa: F811
+    it.ask("open with my father")
+    over(it, "a", left=(), together=2)
+    assert any("Out with it: “We run the models" in r.get("say", "") for r in it.ops())
 
 
 def test_already_true_with_longer_parts_on_a_new_version(it):  # noqa: F811
