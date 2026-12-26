@@ -30,7 +30,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 import tomllib
@@ -44,6 +43,7 @@ import jsonschema
 
 from .. import skill_guides
 from ..contract import RushesError, contract, envelope
+from ..profiles import name_problem
 from ..setkeys import SAFE_SET_KEYS
 from . import gate, procs, studio_tools
 
@@ -53,7 +53,6 @@ DEFAULT_TOOL_TIMEOUT_S = 7200.0
 # `rushes serve` (rushes.setkeys, checked against the schema by tests/test_setkeys.py).
 AGENT_SET_KEYS: frozenset[str] = SAFE_SET_KEYS
 
-_BARE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # fullmatch: a profile or preset name (no /, no ., no newline)
 
 # Transport flags, unsafe overrides and arguments for other CLI actions stay off the tool surface.
 BACKGROUND = frozenset({"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make"})  # take `background`
@@ -321,9 +320,9 @@ def _inside(value: str, root: Path, what: str) -> str:
 
 
 def _bare_name(value: str, what: str) -> str:
-    if not _BARE_NAME.fullmatch(value):
+    if why := name_problem(value):
         raise _refuse(
-            f"{what} {value!r} must be a bare profile name (letters, digits, - and _)",
+            f"{what} {value!r} must be a bare profile name: {why}",
             fix="agent tools take built-in or user-config profiles by name; a profile file is the user's to pass on the CLI",
         )
     return value

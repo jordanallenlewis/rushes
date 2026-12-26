@@ -20,6 +20,7 @@ import difflib
 import importlib
 import os
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from typing import Any
 import jsonschema
 
 from .cache import read_text_shared
+from .contract import RushesError
 from .schema import BRAND, SPEC, TOP, json_schema
 from .util import is_loopback, log, user_data_dir
 
@@ -34,6 +36,8 @@ DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
 HUB = "hub:"
 SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
+NAME_BYTES = 200  # a file name has at most 255 bytes, and the trash adds the time to a run folder's
+NAME_FIX = "the names are in `rushes profile list` (GET /api/profiles in the web API)"
 
 
 class ProfileError(Exception):
@@ -240,6 +244,34 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
     )
 
 
+def name_problem(name: object) -> str | None:
+    """Why ``name`` cannot be the name of a profile, or None: the one rule, for the web API, the agent tools, a
+    take's run folders, and `rushes profile validate` and `new` (`rushes run` takes any file it finds). A name is one file name that stays inside its folder on every system, and one word of
+    a command: letters (accents too), digits, dots, dashes and underscores (``promo-0.3-x``). So it is no path, no
+    option, no version (``@2``) and nothing a shell reads."""
+    if not isinstance(name, str) or not name:
+        return "it is empty"
+    if len(name) > 128 or len(name.encode("utf-8", "replace")) > NAME_BYTES:
+        return "it is too long"
+    if not name[0].isalnum():
+        return "a name starts with a letter or a digit"
+    if bad := next((c for c in name if not (c.isalnum() or c in "._-" or unicodedata.category(c) in ("Mn", "Mc"))), None):
+        return f"a name cannot hold {bad!r}"
+    if name.endswith(".") or name.lower().endswith(".toml"):
+        return "a name does not end in a dot or .toml"
+    if unicodedata.normalize("NFKC", name).lower().split(".")[0] in _share()._DEVICES:  # noqa: SLF001
+        return "it is the name of a device on Windows"
+    return None
+
+
+def checked_name(name: object) -> str:
+    """``name`` when it can be the name of a profile, else a ``RushesError`` that says why (`name_problem`)."""
+    if why := name_problem(name):
+        raise RushesError("usage", f"{name!r} is not a profile name: {why}", fix=NAME_FIX)
+    assert isinstance(name, str)
+    return name
+
+
 def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]:
     seen: dict[str, tuple[str, Path, str]] = {}
     for d in search_path(extra):
@@ -252,6 +284,8 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
                 desc = f"(invalid TOML: {e})"
             except ProfileError:
                 desc = "(not a valid shared style)"
+            if why := name_problem(q.stem):
+                desc = f"(rename the file: {why})"
             seen[q.stem] = (q.stem, q, desc)
     return list(seen.values())
 
@@ -741,6 +775,8 @@ def diff(a: Profile, b: Profile) -> list[tuple[str, Any, Any]]:
 
 
 def new(name: str, extends: str, dest_dir: Path, description: str = "") -> Path:
+    if why := name_problem(name):
+        raise ProfileError(f"{name!r} is not a profile name: {why}")
     dest_dir.mkdir(parents=True, exist_ok=True)
     p = dest_dir / f"{name}.toml"
     if p.exists():

@@ -30,6 +30,7 @@ from pathlib import Path
 from .cache import RunLock
 from .contract import RushesError
 from .folders import SHORT_WAIT_S, FolderInUse, move_folder
+from .profiles import checked_name, name_problem
 
 PROJECT_FILE = "project.json"
 PROJECT_SCHEMA = "rushes.project/1"
@@ -37,8 +38,7 @@ TRASH_DIR = ".trash"
 TRASH_FILE = ".trashed.json"
 TRASH_DAYS = 7
 NAME_MAX = 120
-_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # a run folder's name: a profile name (no dots)
-_TRASH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}~\d{8}T\d{6}(-\d+)?")
+_TRASHED = re.compile(r"\d{8}T\d{6}(-\d+)?", re.ASCII)  # what follows the profile and "~" in a trash id
 _GOING = ".deleting-"  # a permanent delete in progress (not a trash id: never listed or restored)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -90,15 +90,15 @@ def check_name(name: object) -> str:
     return clean
 
 
-def _profile_ok(profile: object) -> str:
-    if not isinstance(profile, str) or not _PROFILE.fullmatch(profile):
-        raise RushesError("usage", f"{profile!r} is not a profile name", fix="pass the profile of the run, e.g. -p talking-head")
-    return profile
+def _trash_id(name: object) -> bool:
+    """``<profile>~YYYYmmddTHHMMSS``, with ``-2`` for the second one of a second. No profile name holds a ``~``."""
+    profile, _, when = name.partition("~") if isinstance(name, str) else ("", "", "")
+    return name_problem(profile) is None and _TRASHED.fullmatch(when) is not None
 
 
 def run_folder(take: Path, profile: str) -> Path:
     """``<take>/_rushes/<profile>``: a real folder (a link is refused, so nothing outside the take is ever touched)."""
-    od = Path(take) / "_rushes" / _profile_ok(profile)
+    od = Path(take) / "_rushes" / checked_name(profile)
     try:
         st = os.lstat(od)
     except FileNotFoundError:
@@ -165,7 +165,7 @@ def list_projects(take: Path, sizes: bool = True) -> list[dict]:
     return [
         _project_row(Path(take), p, sizes)
         for p in sorted(rr.iterdir())
-        if _PROFILE.fullmatch(p.name) and not p.is_symlink() and p.is_dir()
+        if name_problem(p.name) is None and not p.is_symlink() and p.is_dir()
     ]
 
 
@@ -321,7 +321,7 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
     t = time.time() if now is None else now
     out = []
     for d in sorted(trash.iterdir()):
-        if not _TRASH_ID.fullmatch(d.name) or d.is_symlink() or not d.is_dir():
+        if not _trash_id(d.name) or d.is_symlink() or not d.is_dir():
             continue
         m = _read_json(d / TRASH_FILE)
         at = m.get("trashed_at")
@@ -349,12 +349,12 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
 def restore(take: Path, trash_id: str) -> dict:
     """Move a trashed project back to ``<take>/_rushes/<profile>``; refused when a run folder of that name exists."""
     take = Path(take)
-    if not isinstance(trash_id, str) or not _TRASH_ID.fullmatch(trash_id):
+    if not _trash_id(trash_id):
         raise RushesError("usage", f"{trash_id!r} is not a trash id", fix="list them with `rushes project trash <take>`")
     entry = next((e for e in trash_list(take) if e["trash_id"] == trash_id), None)
     if entry is None:
         raise RushesError("usage", f"nothing called {trash_id} in the trash of {take.name}", fix="it may have been emptied")
-    profile = _profile_ok(entry["profile"])
+    profile = checked_name(entry["profile"])
     dst = take / "_rushes" / profile
     if os.path.lexists(dst):
         raise RushesError(
