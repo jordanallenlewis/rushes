@@ -14,7 +14,7 @@ export const TOPICS = [
   { id: 'runs', label: 'Edits', about: 'One finished, stopped or needs your answer.' },
   { id: 'updates', label: 'Updates', about: 'A new version of Rushes is ready.' },
   { id: 'models', label: 'Downloads that help', about: 'A missing part would make your edit better.' },
-  { id: 'devices', label: 'Devices', about: 'A paired device came or went.' },
+  { id: 'devices', label: 'Devices', about: 'A paired device came or went, asks for something or gets no answer.' },
   { id: 'storage', label: 'Storage', about: 'Little space is left for the project you opened.' },
   { id: 'styles', label: 'Shared styles', about: 'A style you use has a newer version.' },
 ] as const;

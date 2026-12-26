@@ -24,7 +24,7 @@ A [paired computer](how-to/two-computers.md#check-for-missing-parts) exposes `GE
 `POST /v1/prepare` over the pinned connection. The environment worker and its ordinary bearer token cannot
 install parts. The only request field is `ids`, a list of missing model identifiers. The receiving Rushes checks
 its own registry, reserves free space on the model disk and verifies file sizes and hashes before publishing files.
-A running worker job blocks preparation. A download blocks new worker jobs. Setup never changes the Python
+A running worker job blocks preparation. A download blocks new worker jobs, except while it is paused for disk space. Setup never changes the Python
 environment. Older workers can still answer health checks without supporting preparation.
 
 ## Set up the worker (GPU machine)

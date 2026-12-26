@@ -403,8 +403,7 @@ export class Client {
   }
   /** Pair with the code read from that device's screen, so that each may use the other. `share`: switch on Others may use
    * this device as well. */
-  /** `share` also lets others use this device; `allow` goes on to the system's own question about that. */
-  pair(address: string, code: string, share = false, allow = false): Promise<PairAnswer> {
+  pair(address: string, code: string, share = false, allow?: string): Promise<PairAnswer> {
     return this.post('api/workers', { address, code, ...(share ? { share } : {}), ...(share && allow ? { allow } : {}) });
   }
   /** Offer a device this one uses to use this one too; its owner agrees there. Switches this device's sharing on.
@@ -436,15 +435,15 @@ export class Client {
   changeParts(body: { stop: true } | { remove: string }): Promise<Readiness> {
     return this.post<Readiness>('api/workers/local/readiness', body);
   }
-  decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
+  decide(body: { automatic: boolean } | { key: string; allow: boolean } | { stop: string }): Promise<Sharing> {
     return this.post<Sharing>('api/sharing/preparation', body);
   }
   sharing(): Promise<Sharing> {
     return this.get<Sharing>('api/sharing');
   }
-  /** `ask` goes on to the system's own question: allow with `on`, remove the permission without. */
-  setSharing(on: boolean, ask = false): Promise<Sharing> {
-    return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: true } : { on });
+  /** Continue sends the question id. Removing the permission sends forget: true. */
+  setSharing(on: boolean, ask: string | boolean = false): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: ask } : { on });
   }
   /** Remove the copies of footage paired devices sent here, except those in use. Only for the person at this device. */
   clearCopies(): Promise<SharingCleared> {

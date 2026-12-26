@@ -601,7 +601,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does; when this device's firewall has a question first, nothing is sent or paired and the answer is {worker: null, pair: null, sharing} with sharing.firewall saying it. allow: true goes with share and opens the system's own question, from this device only (403 otherwise). both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
+      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does; when this device's firewall has a question first, nothing is sent or paired and the answer is {worker: null, pair: null, sharing} with sharing.firewall saying it. With share: true, Continue sends the sharing.firewall.id shown in this dialog as allow, from this device only (403 otherwise). A changed question is returned first. A boolean allow is refused (400, reload the page). both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
       requestBody:
         required: true
         content:
@@ -614,11 +614,12 @@ paths:
                 address: {type: string}
                 code: {type: string}
                 share: {type: boolean}
-                allow: {type: boolean}
+                allow: {type: string, minLength: 1}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
   /api/workers/search:
     post:
@@ -631,7 +632,10 @@ paths:
     parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
     get:
       tags: [serve]
-      summary: Check local or a paired computer for missing parts and current download progress
+      summary: >-
+        Check local or a paired computer: whether it is ready and with what (`summary`), its missing parts by what they do
+        (`does`), and the download (`job.state`: waiting, downloading, paused with `need` bytes, done, failed or declined).
+        After a failure, `job.ids` lists the requested parts still missing, in order. Older workers may omit it.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -660,7 +664,7 @@ paths:
   /api/sharing/preparation:
     post:
       tags: [serve]
-      summary: Allow or decline one request, or change permission until sharing stops (loopback only)
+      summary: Allow or decline one request, or (`automatic`) every request of a paired device, also after a restart (loopback only)
       requestBody:
         required: true
         content:
@@ -675,6 +679,10 @@ paths:
                   additionalProperties: false
                   required: [key, allow]
                   properties: {key: {type: string}, allow: {type: boolean}}
+                - type: object
+                  additionalProperties: false
+                  required: [stop]
+                  properties: {stop: {type: string, description: The key of the download to stop}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -773,13 +781,13 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, permission}, copies: {bytes, files, limit, about}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started. permission: Rushes' own Windows rule exists. copies: what the copies of footage from paired devices take on this disk, sharing on or off, and the most they may take now (limit; null: no folder yet)"
+      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {id, state, text, steps, command, scope, reached, kept_out, permission, undo}, copies: {bytes, files, limit, about}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one on the last check (null: not tried). firewall.id identifies the question and is empty before the first check. firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting or a failed firewall check, with steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started, and none is kept out. kept_out: the names of paired devices that tried and got no answer from this one. undo: the command that takes back a permission given in a terminal. permission: Rushes' own Windows rule exists. copies: what the copies of footage from paired devices take on this disk, sharing on or off, and the most they may take now (limit; null: no folder yet)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Switch sharing on (a TLS worker on this device's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app) once it is on. on with allow, and off with forget, add or remove the Windows permission through the system's own administrator question, from this device only (403 otherwise)"
+      summary: "Switch sharing on (a TLS worker on this device's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app) once it is on. With on: true, Continue sends the firewall.id shown on the page as allow. A boolean allow is refused (400, reload the page). If the question changes, Rushes returns it and waits for another answer. Adding the Windows permission or removing it (off with forget) asks for administrator permission on this device only (403 otherwise)"
       requestBody:
         required: true
         content:
@@ -790,7 +798,7 @@ paths:
               required: [on]
               properties:
                 on: {type: boolean}
-                allow: {type: boolean, enum: [true]}
+                allow: {type: string, minLength: 1}
                 forget: {type: boolean, enum: [true]}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

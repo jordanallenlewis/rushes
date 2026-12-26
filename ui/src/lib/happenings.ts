@@ -1,6 +1,6 @@
 // What changed between two looks at the runs and the paired devices, as notices. Pure.
 import type { NoticeInput } from './noticeModel';
-import type { PairedWorker, Run } from './types';
+import type { PairedWorker, Run, Sharing } from './types';
 
 export interface RunNews { run: Run; kind: 'done' | 'failed' | 'answer' }
 
@@ -45,4 +45,20 @@ export function devicesSince(seen: Seen, rows: Pick<PairedWorker, 'id' | 'name' 
     else { next[w.id] = { there: false, missed: 0 }; if (was.there && w.state === 'missing') went.push(w.name); }
   }
   return { seen: next, came, went };
+}
+
+/** What waits for this device's owner, or keeps a paired device out. A question ends after minutes, and the page that asks it
+ * may not be open. The keys name each one, so none is said twice. */
+export function ownerNotices(s: Sharing, openHardware: () => void): (NoticeInput & { key: string })[] {
+  const out: (NoticeInput & { key: string })[] = [];
+  const card = { weight: 'card' as const, topic: 'devices' as const, main: { label: 'Open Hardware', run: openHardware }, later: { label: 'Later', run: () => undefined } };
+  const p = s.preparation;
+  if (p?.state === 'waiting') {
+    const who = s.pairs?.find((x) => x.id === p.pair)?.name || 'A paired device';
+    out.push({ ...card, key: `parts:${p.key}`, title: `${who} asks for missing parts`, text: `${p.parts.map((x) => x.name).join(', ')}, ${(p.total / 1e6).toFixed(0)} MB, to help with its edits. You decide under Hardware.` });
+  }
+  for (const a of s.asks ?? []) out.push({ ...card, key: `ask:${a.id}:${a.number}`, title: `${a.name} asks that you may use each other`, text: 'You decide under Hardware.' });
+  const names = s.on ? s.firewall?.kept_out ?? [] : [];
+  if (names.length) out.push({ ...card, patient: true, key: `out:${names.join()}`, title: `${names.join(' and ')} ${names.length > 1 ? 'get' : 'gets'} no answer from this device`, text: 'Something here keeps it out, perhaps the firewall. Hardware says what to do.' });
+  return out;
 }

@@ -1,17 +1,31 @@
-"""Check sendable work offline. Only locally selected, hash-pinned model ids can reach fetch."""
+"""What a computer of the device mesh is ready for, what it misses, and the download of that (docs/how-to/two-computers.md,
+"Check for missing parts").
+
+Two computers exchange ids, sizes and states only. What a part is called, what it does, its licence, how to get it and why
+a download stopped are this computer's own words, and what is downloaded is chosen by id from Rushes' own pinned list.
+
+Invariants:
+- Only parts of the pinned list are downloaded, and one that does not match its hash is not kept. Test: tests/test_readiness.py::test_disk_and_hash
+- No text of the other computer is shown. Test: tests/test_readiness.py::test_no_text_of_the_other_computer_is_shown
+- A full disk pauses a download, keeps what arrived and goes on by itself. Test: tests/test_readiness.py::test_a_full_disk_pauses_and_goes_on
+- Nothing is downloaded for another computer before the owner of this one allowed it here. Test: tests/test_readiness.py::test_allowed_once_is_enough_to_try_again
+"""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import http.client
 import importlib.util
+import json
 import os
 import secrets
 import sys
 import threading
 import time
 import urllib.error
+from pathlib import Path
 from typing import Any
 
 from . import __version__, deps, filters, hardware, models, workers
@@ -46,7 +60,48 @@ LABELS = {
     "wav2vec2-base-960h-onnx": "Word timing",
 }
 NVIDIA = "nvidia-cuda-libraries"
-ACTIVE = ("waiting", "downloading")
+SEPARATES = "Separates you from the background"
+DOES = {  # what a part is good for, to somebody who never heard its name; every other model is one that separates
+    "onnxruntime": "Runs the models that work on the picture",
+    "mediapipe": "Follows a face through the picture",
+    "pytorch": "Smooths skin and blurs the background on the graphics card",
+    "faster-whisper": "Turns speech into text",
+    "ctranslate2": "Runs the speech model",
+    NVIDIA: "Runs the models on the graphics card instead of the processor",
+    "mediapipe-face-landmarker": "Finds the face, for smoother skin",
+    "mediapipe-selfie-multiclass": "Tells skin from hair and clothes",
+    "video-depth-anything-small-onnx": "Measures how far away things are, for the blur behind you",
+    "ced-base-onnx": "Recognises laughter, applause and music",
+    "wav2vec2-base-960h-onnx": "Finds where every word starts and ends, for cleaner cuts",
+}
+ACTIVE = ("waiting", "downloading", "paused")
+ENDED = ("done", "failed", "declined")
+PAUSE_S = (5.0, 10.0, 30.0)  # a paused download looks at the disk again after each of these, the last one again and again
+QUIET_S = 600.0  # after Not now, this long before the same computer may ask again
+LOOK_S = 2.0  # while files arrive, the free space is looked at this often
+# Every sentence about a request that goes from one computer to the other. The one that receives it shows only these.
+SAY = {
+    "wait": "Too many checks. Try again shortly.",
+    "soon": "Please wait five seconds before trying again.",
+    "choose": "Choose only missing models for this computer.",
+    "unknown": "Unknown or restricted part.",
+    "other": "Another request is in progress. Try again later.",
+    "here": "Add the graphics filters on the computer itself.",
+    "gone": "Sharing stopped or pairing removed.",
+    "busy": "A job is running. Try again when it finishes.",
+    "full": "Not enough disk space. Free some space and try again.",
+    "expired": "Approval expired. Try again.",
+    "no": "The owner chose Not now.",
+    "later": "The owner chose Not now. Ask again in ten minutes, or let them allow it there under Hardware.",
+    "ended": "The owner stopped the download.",
+    "withdrawn": "Request cancelled.",
+    "cancelled": "Download cancelled.",
+    "failed": "Download failed or the file did not pass verification. Try again.",
+    "locked": "Another download is running. Try again later.",
+    "broken": "The download was interrupted. What has arrived is kept, so trying again goes on from there.",
+}
+AFTER = "Paused: this computer works on an edit. The download goes on by itself after it."
+UNSAID = "That computer did not do it. Open Hardware there: it says why."
 UPDATES = {
     "menu": "Choose Check for Updates in the desktop menu.",
     "package": "Install the latest Rushes .deb with the package manager and reopen Rushes.",
@@ -54,6 +109,7 @@ UPDATES = {
     "python": "Run python -m pip install -U 'rushes[serve,lan]' and restart Rushes.",
 }
 _LOCK = threading.Lock()
+_GOING: dict[int, list[str]] = {}  # each download of this process, paused ones too -> its models
 
 
 @functools.lru_cache(maxsize=1)
@@ -108,6 +164,7 @@ def filters_part(vendors: set, local: bool) -> dict:
     return dict(
         id=filters.ID,
         name=PACKAGES[filters.ID][0],
+        does=DOES[filters.ID],
         licence=licence,
         size=None if refused else filters.size(),
         download=local and not refused,
@@ -128,6 +185,7 @@ def manual(pid: str, method: str, graphics_mb: int) -> dict:
     return dict(
         id=pid,
         name=name,
+        does=DOES[pid],
         licence=licences()[pid],
         size=mb * 10**6 if mb else None,
         download=False,
@@ -142,6 +200,7 @@ def model_part(model: dict) -> dict:
     return dict(
         id=mid,
         name=LABELS.get(mid, "Person separation"),
+        does=DOES.get(mid, SEPARATES),
         size=model["size"],
         licence=model["licence"],
         download=downloadable,
@@ -154,6 +213,7 @@ def speech_part() -> dict:
     return dict(
         id="faster-whisper",
         name="English speech model",
+        does="Turns English speech into text",
         licence="MIT",
         size=None,
         download=False,
@@ -262,10 +322,43 @@ def inventory(local: bool) -> dict:
         tasks.append(
             dict(id=ALIGN, name="Find every word's exact place", state="missing" if missing else "ready", missing=missing)
         )
-    out = dict(version=__version__, method=method, graphics_mb=graphics_mb, tasks=tasks, parts=list(parts.values()))
+    out: dict[str, Any] = dict(
+        version=__version__, method=method, graphics_mb=graphics_mb, tasks=tasks, parts=list(parts.values())
+    )
+    if not local:
+        from .worker import worker_engines  # noqa: PLC0415
+
+        out["engines"] = {eid: {"version": e.manifest.version} for eid, e in worker_engines(list(TASKS)).items()}
+    out["summary"] = summary(tasks, out["parts"])
     if local and filters.ready() is not None:
         out["added"] = [dict(id=filters.ID, name=PACKAGES[filters.ID][0], size=filters.size())]
     return out
+
+
+def _list(names: list[str]) -> str:
+    names = [n[:1].lower() + n[1:] for n in names]
+    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else "".join(names)
+
+
+def summary(tasks: list[dict], parts: list[dict]) -> dict:
+    """In one or two sentences whether a computer is ready to help, and with what. ``state``: ``ready``, ``partly`` or
+    ``not`` (parts are missing), or ``none`` (its hardware does none of this work)."""
+    by_id = {p["id"]: p for p in parts}
+    can, lacks = [], []
+    for t in tasks:
+        missing = [by_id[i] for i in t["missing"] if i in by_id]
+        # A part that comes by itself with the first use holds nothing up; one that never runs there is no missing part.
+        if t["state"] == "ready" or (missing and all(p.get("weights") for p in missing)):
+            can.append(t["name"])
+        elif t["state"] == "missing" and all(p["download"] or p["finish"] or p.get("weights") for p in missing):
+            lacks.append(t["name"])
+    if can and not lacks:
+        return dict(state="ready", text=f"Ready to help. It can {_list(can)}.")
+    if can:
+        return dict(state="partly", text=f"Partly ready. It can {_list(can)}. Parts are missing to {_list(lacks)}.")
+    if lacks:
+        return dict(state="not", text=f"Not ready yet. Parts are missing to {_list(lacks)}.")
+    return dict(state="none", text="It cannot help with these steps: its hardware does not run them.")
 
 
 def available() -> int:
@@ -286,7 +379,7 @@ def validate(ids: Any) -> None:
         raise ValueError("Choose one or more different models.")
     allowed = {m["id"] for m in models.load() if m["tier"] == "core" and not m.get("unavailable")} | {filters.ID}
     if not set(ids) <= allowed:
-        raise ValueError("Unknown or restricted part.")
+        raise ValueError(SAY["unknown"])
 
 
 class Refused(ValueError):
@@ -297,8 +390,31 @@ class Stopped(Refused):
     """The person stopped the download: nothing of it stays."""
 
 
+class Busy(Refused):
+    """This computer works on an edit now."""
+
+
+class Full(Refused):
+    """The disk has no room for the rest: ``need`` more bytes."""
+
+    def __init__(self, need: int):
+        super().__init__(SAY["full"])
+        self.need = need
+
+
+def paused(need: int, where: str) -> str:
+    more = f"{need / 1e9:.1f} GB" if need >= 10**9 else f"{max(1, -(-need // 10**6))} MB"
+    return f"Paused: the disk is full. Free {more} more on {where} computer, and it goes on by itself."
+
+
+def disk_full(e: BaseException) -> bool:
+    return getattr(e.__cause__ or e, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+
+
 class Preparation:
-    """One owner decision per request. The sharing permission lasts only for this listener."""
+    """The download of missing parts on this computer, one at a time. Another computer only asks (``pair``): the owner of
+    this one decides each request here (`decide`), or once for all paired computers (`allow_all`, kept in a file beside
+    the pairs). A request that was allowed and did not finish may be asked again without a second question."""
 
     def __init__(self, worker: Any = None):
         self.worker = worker
@@ -309,6 +425,85 @@ class Preparation:
         self.notify = log
         self.audit = log
         self.reads: dict[str, tuple[float, int]] = {}
+        self.allowed: dict[str, set[str]] = {}  # pair -> what the owner allowed it, until that is here
+        self.refused: dict[str, float] = {}  # pair -> when the owner chose Not now
+        self.kept: Path | None = None  # where `allow_all` is kept
+        self.known: set[str] | None = None  # the pairs `allow_all` was said for, and those that joined them
+        self.wake = threading.Event()  # a paused download looks again now
+
+    def keep(self, f: Path) -> None:
+        """Take up what the owner said before (`allow_all`)."""
+        from . import lan  # noqa: PLC0415
+
+        doc = lan._read_json(f)  # noqa: SLF001
+        said = doc if isinstance(doc, dict) else {}
+        pairs = said.get("pairs")
+        with self.lock:
+            self.kept = f
+            self.known = {p for p in pairs if isinstance(p, str)} if isinstance(pairs, list) else set()
+            self.automatic = said.get("allow") is True
+            if not self.standing():
+                with contextlib.suppress(OSError):
+                    f.unlink(missing_ok=True)
+
+    def standing(self) -> bool:
+        """Whether the owner's one answer still holds. It is for the devices that were paired when it was given and those
+        that joined them, and ends with the last of them: one that is paired after that asks first."""
+        with self.lock:
+            if not self.automatic or not self.worker:
+                return self.automatic
+            now = self._paired()
+            before = now if self.known is None else self.known
+            if now is None or before is None or now == before:
+                self.known = before
+            elif before and not now & before:
+                with contextlib.suppress(Refused):
+                    self.allow_all(False)
+            else:
+                self.known = now
+                with contextlib.suppress(Refused):
+                    self._save()
+            return self.automatic
+
+    def _paired(self) -> set[str] | None:
+        """The paired computers now; None when their file cannot be read at this moment, which says nothing."""
+        from . import lan  # noqa: PLC0415
+
+        now = {p["id"] for p in self.worker.pairing.pairs()}
+        if not now and self.kept is not None:
+            try:
+                lan.read_doc(self.kept.with_name("pairs.json"))
+            except OSError:
+                return None
+            now = {p["id"] for p in self.worker.pairing.pairs()}
+        return now
+
+    def _save(self) -> None:
+        from . import lan  # noqa: PLC0415
+
+        if self.kept is None:
+            return
+        try:
+            if self.automatic:
+                doc = {"allow": True, "pairs": sorted(self.known or ())}
+                lan._write_private(self.kept, json.dumps(doc).encode())  # noqa: SLF001
+            else:
+                self.kept.unlink(missing_ok=True)
+        except OSError as e:
+            raise Refused(f"This choice holds until Rushes closes. It could not be saved ({e.strerror or e}).") from e
+
+    def allow_all(self, on: bool) -> None:
+        """The owner's one answer for every paired computer. Off also takes back what was allowed one by one."""
+        with self.lock:
+            self.automatic = on
+            self.known = {p["id"] for p in self.worker.pairing.pairs()} if on and self.worker else None
+            if on:
+                self.refused.clear()
+            else:
+                self.allowed.clear()
+                if self.job.get("state") in ("downloading", "paused"):
+                    self.cancel()
+            self._save()
 
     def poll(self, pair: str) -> dict:
         with self.lock:
@@ -317,7 +512,7 @@ class Preparation:
             if now - start >= 10:
                 start, count = now, 0
             if count >= 24:
-                raise TimeoutError("Too many checks. Try again shortly.")
+                raise TimeoutError(SAY["wait"])
             self.reads[pair] = (start, count + 1)
         return self.report(pair)
 
@@ -326,89 +521,149 @@ class Preparation:
         if pair:
             for part in result["parts"]:
                 part.pop("fix", None)
+                part.pop("does", None)
+            result.pop("summary")  # the other computer says all of it in its own words
         with self.lock:
             job = self.snapshot()
             if job.get("state") and job["pair"] == pair:
-                result["job"] = {k: job[k] for k in ("state", "message", "done", "total")}
+                result["job"] = {k: job[k] for k in ("state", "message", "done", "total", "need")}
+                if job["state"] == "failed":
+                    missing = {p["id"] for p in result["parts"] if p["download"]}
+                    result["job"]["ids"] = [i for i in job["ids"] if i in missing]
         return result
 
     def snapshot(self) -> dict:
         with self.lock:
             if self.job.get("state") == "waiting" and time.monotonic() >= self.expires:
-                self._state("failed", "Approval expired. Try again.")
+                self._state("failed", SAY["expired"])
             return self.job.copy()
 
-    def _state(self, state: str, message: str = "") -> None:
+    def _state(self, state: str, message: str = "", need: int = 0) -> None:
         with self.lock:
-            self.job.update(state=state, message=message)
+            self.job.update(state=state, message=message, need=need)
             self.audit(f"Preparation {state} for {self.job['pair'] or 'local'}: {self.job['ids']} {message}")
 
     def _check(self) -> None:
         if self.worker:
             if self.worker._closed or self.job["pair"] not in {p["id"] for p in self.worker.pairing.pairs()}:
-                raise Refused("Sharing stopped or pairing removed.")
+                raise Refused(SAY["gone"])
             if self.worker.active or self.worker.running or self.worker.busy_check():
-                raise Refused("A job is running. Try again when it finishes.")
-        if filters.ID in self.job["ids"]:
-            need, room = filters.need(), filters.room()
-            if need > room:
-                said = f"{need / 1e9:.1f} GB of free disk space while they are added, and {room / 1e9:.1f} GB are free"
-                raise Refused(f"The graphics filters need {said}. Free some space and try again.")
-        elif self.job["total"] > available():
-            raise Refused("Not enough disk space. Free some space and try again.")
+                raise Busy(SAY["busy"])
+
+    def _left(self) -> int:
+        """Bytes of the models in this request that are not here yet; what arrived before a pause counts as here."""
+        left = 0
+        for part in self.job["parts"]:
+            if part["id"] != filters.ID:
+                try:
+                    left += models.remaining(part["id"])
+                except (OSError, RushesError):  # it cannot be looked at now: all of it
+                    left += part["size"]
+        return left
+
+    def _adds_filters(self) -> bool:
+        return filters.ID in self.job["ids"] and filters.ready() is None
+
+    def _lacking(self) -> int:
+        """How many bytes more must be free for the rest of this request."""
+        added = filters.need() - filters.room() if self._adds_filters() else 0
+        return max(0, added, self._left() - available() if self._left() else 0)
 
     def request(self, ids: list[str], pair: str = "") -> dict:
         with self.lock:
             if pair and time.monotonic() - self.last.get(pair, float("-inf")) < 5:
-                raise TimeoutError("Please wait five seconds before trying again.")
+                raise TimeoutError(SAY["soon"])
             self.last[pair] = time.monotonic()
         validate(ids)
         if pair and filters.ID in ids:
-            raise ValueError("Add the graphics filters on the computer itself.")
+            raise ValueError(SAY["here"])
         # A cold hardware probe must not hold up the worker's job heartbeats.
         parts = [p for p in inventory(self.worker is None)["parts"] if p["download"] and p["id"] in ids]
         with self.lock:
+            if self.job.get("state") == "paused" and self.job["pair"] == pair and set(ids) <= set(self.job["ids"]):
+                self.wake.set()  # Retry: look at the disk now
+                return self.snapshot()
             if self.snapshot().get("state") in ACTIVE:
-                raise ValueError("Another request is in progress. Try again later.")
+                raise ValueError(SAY["other"])
             if len(parts) != len(ids):
-                raise ValueError("Choose only missing models for this computer.")
+                raise ValueError(SAY["choose"])
+            if pair and time.monotonic() - self.refused.get(pair, float("-inf")) < QUIET_S:
+                raise ValueError(SAY["later"])
             self.job = dict(
-                key=secrets.token_hex(8), pair=pair, ids=ids, parts=parts, done=0, total=sum(p["size"] for p in parts)
+                key=secrets.token_hex(8), pair=pair, ids=ids, parts=parts, done=0, total=sum(p["size"] for p in parts), need=0
             )
             try:
                 self._check()
+                if self._lacking():
+                    if filters.ID in ids:
+                        need, room = filters.need(), filters.room()
+                        said = f"{need / 1e9:.1f} GB of free disk space while they are added, and {room / 1e9:.1f} GB are free"
+                        raise Refused(f"The graphics filters need {said}. Free some space and try again.")
+                    raise Refused(SAY["full"])
             except ValueError:
                 self.job = {}
                 raise
             self.expires = time.monotonic() + 300
             self._state("waiting")
-            if not pair or self.automatic:
-                self.decide(self.job["key"], True)
+            if not pair or self.standing() or set(ids) <= self.allowed.get(pair, set()):
+                self._begin()
             else:
                 self.notify(
                     f"Pair {pair} requests {', '.join(p['name'] + ' (' + p['licence'] + ')' for p in parts)} "
-                    f"({self.job['total'] / 1e6:.1f} MB). Type allow {self.job['key']} or no {self.job['key']}."
+                    f"({self.job['total'] / 1e6:.1f} MB). Type allow {self.job['key']} or no {self.job['key']}. "
+                    f"Type always {self.job['key']} to allow it now and later, for every paired device."
                 )
             return self.snapshot()
 
-    def decide(self, key: str, allow: bool) -> None:
+    def decide(self, key: str, allow: bool, *, always: bool = False) -> None:
         with self.lock:
             if self.snapshot().get("state") != "waiting" or self.job["key"] != key:
                 raise ValueError("That request is no longer waiting.")
+            pair = self.job["pair"]
             if not allow:
-                self._state("declined", "The owner chose Not now.")
+                self.allowed.pop(pair, None)
+                self.refused[pair] = time.monotonic()
+                self._state("declined", SAY["no"])
                 return
-            self._check()
-            self._state("downloading")
-            threading.Thread(target=self._run, daemon=True).start()
+            self._begin()
+            self.allowed.setdefault(pair, set()).update(self.job["ids"])
+            if always:
+                self.allow_all(True)
 
-    def cancel(self, pair: str | None = None) -> None:
+    def _begin(self) -> None:
+        """Start the request that waits. Caller holds ``lock``."""
+        self._check()
+        self.wake.clear()
+        self._state("downloading")
+        if pair := self.job["pair"]:
+            self.notify(f"Downloading for {pair}. Type stop {self.job['key']} to stop this download.")
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self, key: str) -> None:
+        """The owner of this computer ends the download another one asked for."""
         with self.lock:
+            if self.job.get("state") not in ("downloading", "paused") or self.job["key"] != key:
+                raise ValueError("That download is no longer going.")
+            pair = self.job["pair"]
+            self.cancel(pair)
+            self.job["ended"] = True
+            self.refused[pair] = time.monotonic()
+
+    def cancel(self, pair: str | None = None, *, keep: bool = False) -> None:
+        """Stop the request of ``pair`` (of anyone when None). ``keep``: Rushes or sharing closes, nobody pressed Stop, so what
+        arrived stays for the next time."""
+        with self.lock:
+            if pair is None:
+                self.allowed.clear()
+            else:
+                self.allowed.pop(pair, None)
             if pair is None or self.job.get("pair") == pair:
                 if self.job.get("state") == "waiting":
-                    self._state("declined", "Request cancelled.")
-                elif self.job.get("state") == "downloading":
+                    self._state("declined", SAY["withdrawn"])
+                elif self.job.get("state") in ("downloading", "paused"):
                     self.job["cancelled"] = True
+                    self.job["keep"] = keep
+                    self.wake.set()
 
     def remove(self) -> None:
         """Take the graphics filters off this computer. The caller has made sure that no edit uses them."""
@@ -419,46 +674,105 @@ class Preparation:
             self.job = {}
             _probe.cache_clear()
 
+    def _stopped(self) -> bool:
+        return bool(self.job.get("cancelled") or (self.worker and self.worker._closed))
+
+    def _go_on(self) -> None:
+        if self._stopped():
+            raise Stopped(SAY["ended"] if self.job.get("ended") else SAY["gone"] if self.job.get("keep") else SAY["cancelled"])
+
     def _run(self) -> None:
         def progress(mid: str, filename: str, done: int, size: int) -> None:
-            if self.job.get("cancelled") or (self.worker and self.worker._closed):
-                raise Stopped("Download cancelled.")
+            nonlocal looked
+            self._go_on()
             counts[mid, filename] = done
-            self.job["done"] = sum(counts.values())
+            self.job["done"] = min(sum(counts.values()), self.job["total"])
+            if mid != filters.ID and time.monotonic() - looked >= LOOK_S:
+                looked = time.monotonic()
+                if need := self._lacking():  # another program filled the disk: stop before its owner has no room left
+                    raise Full(need)
 
         counts: dict = {}
-        mid = ""
+        _GOING[id(counts)] = self.job["ids"]
+        looked = time.monotonic()
+        at = [""]
+        waits = 0
         try:
-            with RunLock(models.models_dir()):
-                self._check()
-                for mid in self.job["ids"]:
-                    progress(mid, "", 0, 0)
-                    if mid == filters.ID:
-                        filters.install(progress)
+            while True:
+                try:
+                    self._fetch_all(progress, at, resumed=waits > 0)
+                    break
+                except Exception as e:  # noqa: BLE001 - what is not a full disk goes on to the end of this function
+                    if isinstance(e, Full):
+                        need = e.need
+                    elif disk_full(e):
+                        need = self._lacking() or self._left()
+                    elif isinstance(e, Busy) and waits:
+                        need = 0
+                    elif isinstance(e, RushesError) and e.kind == "locked" and waits:
+                        need = self.job["need"]  # another program fetches models now: it has its turn first
                     else:
-                        models.fetch(mid, progress=progress)
-                self.job["done"] = self.job["total"]
-                _probe.cache_clear()
-                if self.worker:
-                    with self.worker._probe_lock:
-                        if self.worker._probed:
-                            self.worker._probed = (float("-inf"), self.worker._probed[1])
-            self._state("done")
+                        raise
+                self._pause(need, PAUSE_S[min(waits, len(PAUSE_S) - 1)])
+                waits += 1
+            with self.lock:
+                self.allowed.pop(self.job["pair"], None)
+                self._state("done")
         except Stopped as e:
             if filters.ID in self.job["ids"] and filters.ready() is None:
                 filters.discard()
+            gone = [] if self.job.get("keep") else [i for i in self.job["ids"] if i != filters.ID]
             self._state("failed", str(e))
+            others = [mid for me, ids in list(_GOING.items()) if me != id(counts) for mid in ids]
+            for mid in gone:
+                if mid not in others:  # another download, perhaps a paused one, goes on from it
+                    models.drop_partial(mid)
         except (Refused, filters.Unusable) as e:
             self._state("failed", str(e))
         except Exception as e:  # noqa: BLE001 - keep file paths and upstream errors off the wire
-            reason = "Download failed or the file did not pass verification. Try again."
-            if mid == filters.ID:
-                reason = "The download was interrupted. What has arrived is kept, so trying again goes on from there."
-            if getattr(e.__cause__ or e, "errno", None) == errno.ENOSPC:
-                reason = "Not enough disk space. Free some space and try again."
-            elif isinstance(e, RushesError) and e.kind == "locked":
-                reason = "Another download is running. Try again later."
+            reason = SAY["broken"] if at[0] == filters.ID else SAY["failed"]
+            if isinstance(e, RushesError) and e.kind == "locked":
+                reason = SAY["locked"]
             self._state("failed", reason)
+        finally:
+            _GOING.pop(id(counts), None)
+
+    def _fetch_all(self, progress: Any, at: list[str], *, resumed: bool) -> None:
+        """Fetch what is still missing of this request; ``at`` names the part it is at."""
+        with RunLock(models.models_dir()):
+            with self.lock:  # no job starts between this look and the new state
+                self._go_on()
+                self._check()
+                if need := self._lacking():
+                    raise Full(need)
+                if resumed:
+                    self._state("downloading")
+            for mid in self.job["ids"]:
+                at[0] = mid
+                progress(mid, "", 0, 0)
+                if mid == filters.ID:
+                    if self._adds_filters():  # a pause for another part must not fetch them twice
+                        filters.install(progress)
+                else:
+                    models.fetch(mid, progress=progress)
+            self.job["done"] = self.job["total"]
+            _probe.cache_clear()
+            if self.worker:
+                with self.worker._probe_lock:
+                    if self.worker._probed:
+                        self.worker._probed = (float("-inf"), self.worker._probed[1])
+
+    def _pause(self, need: int, wait: float) -> None:
+        """Hold the download until there is room again and no edit runs here. Nothing is locked meanwhile: jobs of paired
+        computers run, and another program may use the models."""
+        if self.job["state"] != "paused" or need != self.job["need"]:
+            self._state("paused", paused(need, "this") if need else AFTER, need)
+        end = time.monotonic() + wait
+        while not self._stopped() and time.monotonic() < end:
+            if self.wake.wait(max(0.0, end - time.monotonic())):
+                self.wake.clear()
+                break
+        self._go_on()
 
 
 def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
@@ -487,6 +801,10 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
             entry["token"],
             method="POST" if ids is not None else "GET",
         )
+        if result.get("version") == __version__ and result.get("tasks") and "engines" not in result:
+            # Earlier builds listed the engine versions only in health.
+            health = workers._post(url, "/v1/health", {}, entry["pin"], entry["token"], method="GET")
+            result["engines"] = health.get("engines") if health.get("version") == __version__ else None
     except (workers.PairError, http.client.HTTPException) as e:
         cause = e.__cause__
         if isinstance(cause, urllib.error.HTTPError):
@@ -494,8 +812,13 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
                 return {"message": "Update Rushes there.", "step": "Install the latest Rushes release there and reopen Hardware."}
             if cause.code == 401:
                 return {"message": "Pairing removed. Pair again."}
-            raise ValueError(str(e)) from e
-        return {"message": "Computer offline. Reconnect and try again."}
+            raise ValueError(str(e) if str(e) in SAY.values() else UNSAID) from e
+        if entry.get("sharing") is False:
+            return {"message": "Not shared now.", "step": "Switch on Others may use this device there, under Hardware."}
+        return {
+            "message": "Computer offline. Reconnect and try again.",
+            "step": f"If it is on and shared, its firewall may be keeping this one out: {workers.LOOK_THERE}.",
+        }
     if not isinstance(result.get("version"), str) or not 0 < len(result["version"]) <= 64:
         return {"message": "Update Rushes there."}
     if not isinstance(result.get("method", ""), str):
@@ -517,11 +840,16 @@ def remote_filters(size: int | None, nvidia: bool) -> dict:
         fix = "Open Rushes there, then Hardware, and choose Add graphics filters."
     licence = licences()[filters.ID] + (", with NVIDIA libraries under NVIDIA's own licence" if size and nvidia else "")
     name = PACKAGES[filters.ID][0]
-    return dict(id=filters.ID, name=name, licence=licence, size=size, download=False, finish=bool(size), fix=fix)
+    return dict(
+        id=filters.ID, name=name, does=DOES[filters.ID], licence=licence, size=size, download=False, finish=bool(size), fix=fix
+    )
 
 
 def remote_report(result: dict) -> dict:
     """Treat labels, licences, sizes and instructions as local copy, even for a paired peer."""
+    from .engines.remote import engine_matches  # noqa: PLC0415
+    from .worker import worker_engines  # noqa: PLC0415
+
     graphics = result.get("graphics_mb", 0)
     if type(graphics) is not int or not 0 <= graphics <= 100000:
         raise ValueError
@@ -546,62 +874,130 @@ def remote_report(result: dict) -> dict:
         else:
             raise ValueError
     tasks = []
+    engines = worker_engines(list(TASKS))
+    versions = result.get("engines")
     for item in result["tasks"]:
         eid, state, missing = item["id"], item["state"], item["missing"]
         if state not in ("ready", "missing", "unavailable") or not isinstance(missing, list) or not set(missing) <= parts.keys():
             raise ValueError
+        if state == "ready" or any(parts[i]["download"] or parts[i].get("weights") for i in missing):
+            info = versions.get(eid) if isinstance(versions, dict) else None
+            if not isinstance(info, dict) or not isinstance(info.get("version"), str) or not info["version"]:
+                return {"message": "Rushes could not check the versions of the parts on the other computer."}
+            if not engine_matches(engines[eid].manifest, info):
+                state, missing = "missing", [*missing, eid]
+                name = TASKS[eid]
+                fix = f"Update Rushes on both computers so they use the same code to {name.lower()}."
+                parts[eid] = dict(
+                    id=eid, name="Rushes update", does=name, licence="Apache-2.0", size=None, download=False, finish=True, fix=fix
+                )
         tasks.append(dict(id=eid, name=TASKS[eid], state=state, missing=missing))
-    report = dict(version=__version__, tasks=tasks, parts=list(parts.values()))
+    report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
     if job := result.get("job"):
-        if job["state"] not in (*ACTIVE, "done", "failed", "declined") or not isinstance(job["message"], str):
-            raise ValueError
-        if not all(type(job[k]) is int for k in ("done", "total")):
-            raise ValueError
-        report["job"] = {k: job[k] for k in ("state", "message", "done", "total")}
+        report["job"] = remote_job(job)
+        if job["state"] == "failed" and "ids" in job:
+            ids = job["ids"]
+            if ids != []:
+                validate(ids)
+            if not all(i in parts and parts[i]["download"] for i in ids):
+                raise ValueError
+            report["job"]["ids"] = ids
     return report
+
+
+def remote_job(job: dict) -> dict:
+    """How a request goes on another computer: its state and numbers, and why in this computer's own words."""
+    state, said, done, total, need = job["state"], job["message"], job["done"], job["total"], job.get("need", 0)
+    if state not in (*ACTIVE, *ENDED) or not all(type(n) is int and 0 <= n < 10**12 for n in (done, total, need)) or done > total:
+        raise ValueError
+    if state == "paused":
+        text = paused(need, "that") if need else AFTER.replace("this", "that")
+    else:
+        text = said if said in SAY.values() else UNSAID if state in ("failed", "declined") else ""
+    return dict(state=state, message=text, done=done, total=total, need=need)
+
+
+def amount(n: int | None) -> str:
+    return "size varies" if not n else f"{n / 1e9:.1f} GB" if n >= 10**9 else f"{n / 1e6:.1f} MB"
 
 
 def describe(reports: dict) -> str:
     from .engines.remote import printable  # noqa: PLC0415
 
+    named = {w["id"]: w["name"] for w in workers.entries()}
     lines = []
     for wid, r in reports.items():
-        lines.append(printable(wid + " " + r.get("message", "") + " " + r.get("step", "")))
+        head = " ".join(x for x in (wid, "(this computer)" if wid == "local" else named.get(wid, "")) if x)
+        said = " ".join(x for x in (r.get("message", ""), r.get("step", ""), (r.get("summary") or {}).get("text", "")) if x)
+        lines.append(printable(f"{head}: {said}", 600))
         for t in r.get("tasks", []):
-            lines.append(printable(f"  {t['name']} · {t['state']}"))
+            lines.append("  " + printable(f"{t['name']} · {t['state']}"))
         for p in r.get("parts", []):
-            size = f"{p['size'] / 1e6:.1f} MB" if p["size"] else "size varies"
-            lines.append(printable(f"  {p['name']} · {size} · {p['licence']} {p.get('fix', '')}"))
+            lines.append(
+                "  " + printable(f"{p['does']} ({p['name']}) · {amount(p['size'])} · {p['licence']} {p.get('fix', '')}", 600)
+            )
         if job := r.get("job"):
-            lines.append(printable(job["message"] or job["state"]))
+            lines.append(
+                "  " + printable((job["message"] or {"done": "Downloaded and checked."}.get(job["state"], job["state"])), 600)
+            )
     return "\n".join(lines)
 
 
-def terminal(wid: str | None, prepare: bool, json_output: bool) -> dict:
+def _choose(parts: list[dict]) -> list[str]:
+    """What the person at the terminal wants of the parts that can be downloaded: all with one answer, or some."""
     from .engines.remote import printable  # noqa: PLC0415
 
+    def ask(question: str) -> str:
+        print(question, end=" ", file=sys.stderr, flush=True)
+        return sys.stdin.readline().strip().lower()
+
+    if len(parts) > 1:
+        total = sum(p["size"] for p in parts)
+        said = ask(f"Download everything that is missing ({amount(total)})? [y]es, [n]o, [s]ome:")
+        if said in {"y", "yes"}:
+            return [p["id"] for p in parts]
+        if said not in {"s", "some"}:
+            return []
+    return [
+        p["id"]
+        for p in parts
+        if ask(f"Download {printable(p['name'])} ({amount(p['size'])}, {p['licence']})? [y/N]") in {"y", "yes"}
+    ]
+
+
+TRIES = 5  # a paired computer that does not answer while it downloads is asked this often
+
+
+def terminal(wid: str | None, prepare: bool, json_output: bool, everything: bool = False) -> dict:
     local = Preparation()
     targets = [wid] if wid else ["local", *(w["id"] for w in workers.entries())]
     reports = {i: check(i, local) for i in targets}
     if not prepare or not wid or not reports[wid].get("parts"):
         return reports
     print(describe(reports), file=sys.stderr)
-    selected = []
-    for part in reports[wid]["parts"]:
-        if part["download"]:
-            print(f"Download {printable(part['name'])}? [y/N] ", file=sys.stderr, flush=True)
-            if sys.stdin.readline().strip().lower() in {"y", "yes"}:
-                selected.append(part["id"])
-    if selected:
-        reports[wid] = check(wid, local, selected)
-        while (job := reports[wid].get("job", {})).get("state") in ACTIVE:
-            if not json_output:
-                print(
-                    "Waiting for approval on the shared computer."
-                    if job["state"] == "waiting"
-                    else f"Downloaded {job['done'] / 1e6:.1f} of {job['total'] / 1e6:.1f} MB",
-                    file=sys.stderr,
-                )
+    offered = [p for p in reports[wid]["parts"] if p["download"]]
+    selected = [p["id"] for p in offered] if everything else _choose(offered)
+    if not selected:
+        return reports
+    reports[wid] = check(wid, local, selected)
+    last, missed = "", 0
+    try:
+        while (job := reports[wid].get("job", {})).get("state") in ACTIVE or 0 < missed < TRIES:
+            if job:
+                line = {
+                    "waiting": "Waiting for approval on the shared computer.",
+                    "paused": job["message"],
+                }.get(job["state"], f"Downloaded {job['done'] / 1e6:.1f} of {job['total'] / 1e6:.1f} MB")
+                if not json_output and line != last:
+                    print(line, file=sys.stderr, flush=True)
+                last = line
             time.sleep(1)
-            reports[wid] = check(wid, local)
+            now = check(wid, local)
+            missed = missed + 1 if now.get("message") and "job" not in now else 0  # one answer that does not come ends nothing
+            reports[wid] = now
+    except KeyboardInterrupt:
+        if wid == "local":  # what arrived stays: the same command goes on from there
+            print("Stopped. What has arrived is kept: run the same command again to go on.", file=sys.stderr)
+        else:
+            print("The other computer goes on by itself. rushes worker check says how it goes.", file=sys.stderr)
     return reports
