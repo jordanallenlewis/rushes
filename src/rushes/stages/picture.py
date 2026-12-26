@@ -8,6 +8,7 @@ Invariants:
 - Never measure the screen as a camera when a separate camera is configured. Test: tests/test_exposure.py::test_screen_led_main_role_is_never_measured_as_camera
 - Keep the take-wide automatic exposure filter for steady lighting. Test: tests/test_exposure_match.py::test_picture_uses_proxy_and_preserves_steady_filter
 - A whole-take lift cannot override a decision to protect the face or shirt. Test: tests/test_light_match.py::test_a_room_gain_that_would_clip_red_on_the_face_leaves_the_take_alone
+- A cut by time cannot hide detail in a sentence that still plays. Test: tests/test_light_match.py::test_a_print_under_a_sentence_that_stays_keeps_both_shades
 """
 
 from __future__ import annotations
@@ -15,12 +16,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .. import cut_spans
 from ..artifacts import read_artifact, write_artifact
-from ..cut_spans import seconds
 from ..damage import take_spans
 from ..exposure import filter_for, measure
 from ..exposure_match import clock_span, outdated, plan_match, report_static, step_text
-from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
+from ..pipeline import Ctx, StageFailed, stage
 from ..privacy import without_spans
 from ..timeline import video_offset_s
 from ..util import log
@@ -99,10 +100,29 @@ def _say_steps(ctx: Ctx, steps: list[dict], fps: float) -> None:
         ctx.events.notice("warning", message, fix=fix)
 
 
+def _inputs(ctx: Ctx) -> list[Path]:
+    paths = [ctx.w("ingest.json"), ctx.w("analysis.json"), ctx.take / "edits.json"]
+    if ctx.edits().get("cut_spans"):
+        paths.append(ctx.w("edl.json"))
+    return paths
+
+
+def _left_out(ctx: Ctx) -> list[list[float]]:
+    edits = ctx.edits()
+    if not edits.get("cut_spans") or not ctx.w("edl.json").exists():
+        return cut_spans.seconds(edits, "cut_spans")
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    fps = edl["out_fps"]
+    kept = [(round(p["src0"] * fps), round(p["src1"] * fps)) for p in edl["pieces"]]
+    removed = cut_spans.minus(cut_spans.frames(edits, "cut_spans", fps), kept)
+    return [[a / fps, b / fps] for a, b in removed]
+
+
 @stage(
     "picture",
     reads=["picture", "ingest.cam", "render.width", "render.height", "camoverlay.enabled"],
-    inputs=["work/ingest.json", "work/analysis.json", TAKE_EDITS],
+    inputs=_inputs,
+    needs=["work/ingest.json", "work/analysis.json", "work/edl.json"],
     edits=("cut_spans",),
     outputs=["work/picture.json"],
     tool="ffmpeg",
@@ -145,7 +165,7 @@ def picture(ctx: Ctx) -> None:
     exposure: dict[str, dict] = {}
     mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))
     rushes = analysis.get("rushes") or {}
-    fps, left_out = float(ing.get("fps") or 30), seconds(ctx.edits(), "cut_spans")
+    fps, left_out = float(ing.get("fps") or 30), _left_out(ctx)
     whole = [{"src0": 0.0, "src1": float(ing.get("duration") or 0.0)}]
     for role in exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", ""))):
         path, offset = Path(ing[role]), video_offset_s(ing, role)
@@ -159,7 +179,7 @@ def picture(ctx: Ctx) -> None:
         rows, scenes, most = track.get("light") or [], track.get("scenes") or [], float(P.get("match_max_stops", 0.9))
 
         def plan(how: str, rows=rows, scenes=scenes, most=most, offset=offset) -> dict:  # noqa: ANN001
-            return plan_match(rows, how, strength, most, offset, fps, scenes, left_out)
+            return plan_match(rows, how, strength, most, offset, fps, scenes, left_out, analysis.get("fps"))
 
         result = plan(mode)
         record = None

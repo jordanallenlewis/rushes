@@ -43,7 +43,7 @@ flowchart TD
   ingest --> transcribe
   analyze --> cut
   cut --> scan
-  analyze --> picture
+  scan --> picture
   subgraph layers["picture layers"]
     scan --> broll & cards & audio
     broll --> layout

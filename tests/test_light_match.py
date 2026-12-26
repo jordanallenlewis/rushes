@@ -59,14 +59,14 @@ def planned(rgb, mode="auto", limit=0.9, scenes=({"t": 6.0},), box=BOX):
     return plan_match(rows, mode, 1, limit, 0, FPS, list(scenes)), rows
 
 
-def delivered(rgb, rec, pix="yuv420p"):
+def delivered(rgb, rec, pix="yuv420p", fps=FPS):
     """The film through the filters of the render, as RGB. Every second sample row and column of chroma is real."""
     plan = dict(exposure=dict(roles={"main": rec}))
-    chain = filters(timeline(plan, "main", frame_pieces([(0, len(rgb) / FPS)], FPS), FPS), 0, len(rgb))
+    chain = filters(timeline(plan, "main", frame_pieces([(0, len(rgb) / fps)], fps), fps), 0, len(rgb))
     vf = f"scale=out_color_matrix=bt709:out_range=tv,format={pix},setparams=colorspace=bt709:range=tv{chain}"
     vf += ",scale=in_color_matrix=bt709:in_range=tv:flags=neighbor+accurate_rnd+full_chroma_int,format=rgb24"
     h, w = rgb.shape[1:3]
-    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-", "-vf", vf]
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-vf", vf]
     out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=rgb.tobytes(), capture_output=True, check=True).stdout
     return np.frombuffer(out, np.uint8).reshape(rgb.shape)
 
@@ -771,10 +771,9 @@ def test_the_choice_that_is_offered_works(tmp_path, ctx_factory, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.exposure_match import clock_span
     from rushes.leave_out import leave_out
-    from rushes.pipeline import REGISTRY, TAKE_EDITS
+    from rushes.pipeline import REGISTRY
     from rushes.stages.picture import picture
 
-    assert "cut_spans" in REGISTRY["picture"].edits and TAKE_EDITS in REGISTRY["picture"].inputs  # so it runs again
     rgb = film(lambda s: seen(s, 0.55), seen, (110, 70))
     faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)]
     track = dict(faces=faces, light=samples(rgb[::2], faces, 5, 0), scenes=[{"t": 11.0}])
@@ -788,6 +787,9 @@ def test_the_choice_that_is_offered_works(tmp_path, ctx_factory, monkeypatch):
     for part in (None, clock_span(0, 11.0, FPS)):
         if part:
             assert leave_out(ctx.take, [], part, "person")["changed"]
+        paths = REGISTRY["picture"].input_paths(ctx)
+        assert "cut_spans" in REGISTRY["picture"].edits and ctx.take / "edits.json" in paths
+        assert (ctx.w("edl.json") in paths) == bool(part)
         picture(ctx)
         rec = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
         dimmed.append(rec["stretches"][-1]["start"][4] < 1)
@@ -1237,12 +1239,13 @@ def test_a_difference_already_lost_in_video_colour_does_not_stop_the_match():
     assert apart(delivered(rgb, rec))["wall"] <= NEAR
 
 
+@pytest.mark.parametrize("shadow,lit", [((36, 29, 25), (54, 41, 36)), ((86, 62, 50), (120, 90, 74))])
 @pytest.mark.parametrize("dx,dy", [(1, 0), (-1, 0), (0, 1), (2, -1)])
 @pytest.mark.parametrize("width", range(2, 7))
-def test_a_moving_feature_on_the_face_does_not_stop_the_match(dx, dy, width):
+def test_a_moving_feature_on_the_face_does_not_stop_the_match(dx, dy, width, shadow, lit):
     rgb = darker(0.55)
-    rgb[:60, 26:29, 71 : 71 + width] = (36, 29, 25)
-    rgb[60:, 26 + dy : 29 + dy, 71 + dx : 71 + dx + width] = (54, 41, 36)
+    rgb[:60, 26:29, 71 : 71 + width] = shadow
+    rgb[60:, 26 + dy : 29 + dy, 71 + dx : 71 + dx + width] = lit
     rec, _ = planned(rgb)
     after = apart(delivered(rgb, rec))
     assert max(after[k] for k in ("wall", "skin", "shirt")) <= NEAR
@@ -1271,6 +1274,57 @@ def test_a_print_left_out_does_not_stop_the_match(start, size):
     rec = plan_match(rows, "auto", 1, 0.9, 0, FPS, [{"t": 6.0}], left_out=[(start / FPS, start / FPS + 2)])
     assert apart(delivered(rgb, rec), a=40 if start < 40 else 20)["wall"] <= NEAR
     assert not rec["steps"]
+
+
+@pytest.mark.parametrize("seconds,start,discard", [(6, 16, True), (12, 26, False)])
+def test_a_cut_checks_the_source_frame_shown_by_the_proxy(seconds, start, discard):
+    fps = 25
+    n = seconds * fps
+    rgb = film(lambda s: seen(s, 0.55), seen, (n, 2 * n))
+    rgb[start : start + 2 * fps, 60:65, 78:90] = 195
+    rgb[start : start + 2 * fps, 65:70, 78:90] = 215
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+    raw = subprocess.check_output([*cmd, "-vf", "fps=5", "-f", "rawvideo", "-"], input=rgb.tobytes())
+    proxy = np.frombuffer(raw, np.uint8).reshape(-1, H, W, 3)
+    faces = [dict(t=i / 5, box=BOX) for i in range(len(proxy))]
+    rows = samples(proxy, faces, 5, 0)
+    cut = (start / fps, start / fps + 2) if discard else (0, start / fps)
+    rec = plan_match(rows, "auto", 1, 0.9, 0, fps, [{"t": seconds}], [cut])
+    out = delivered(rgb, rec, fps=fps)
+    if discard:
+        assert apart(out, 4 * fps, -1)["wall"] <= NEAR and not rec["steps"]
+    else:
+        assert int(out[2 * fps, 67, 82, 0]) - out[2 * fps, 62, 82, 0] >= 15
+        assert rec["steps"][0]["protected"] == "shirt"
+
+
+def test_a_print_under_a_sentence_that_stays_keeps_both_shades(ctx_factory, monkeypatch):
+    from rushes import cut_spans, leave_out
+    from rushes.artifacts import read_artifact
+    from rushes.stages.picture import picture
+
+    rgb = printed_shirt(60, 0, 5)
+    edits = {}
+    assert leave_out.apply(edits, [dict(id=1, t0=0, t1=5)], 0, 2) == []
+    pieces, _, _ = cut_spans.beside_words([dict(src0=0, src1=5, sids=[1])], [], edits, FPS, [], "")
+    track = dict(faces=[dict(box=BOX)], light=planned(rgb)[1], scenes=[{"t": 6.0}])
+    inputs = dict(
+        ingest=dict(main="x.mp4", duration=18, fps=FPS),
+        analysis=dict(rushes=dict(main=track)),
+        edl=dict(pieces=pieces, out_fps=FPS),
+    )
+    monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name: inputs[name])
+    values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "match"}
+    ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+    monkeypatch.setattr(ctx, "edits", lambda: edits)
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("analysis.json").touch()
+    ctx.w("edl.json").touch()
+    picture(ctx)
+    rec = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
+    out = delivered(rgb, rec)
+    assert int(out[10, 67, 82, 0]) - out[10, 62, 82, 0] >= 15
+    assert rec["steps"][0]["protected"] == "shirt"
 
 
 @pytest.mark.parametrize("size", range(2, 7))
@@ -1353,6 +1407,24 @@ def test_a_reflection_cannot_hide_a_change_in_window_tint(size, colour):
     assert not rec["matched"]
     (step,) = rec["steps"]
     assert "window_tint" in step["differs"]
+
+
+@pytest.mark.parametrize(
+    "window,white,key", [((195, 207, 204), (255, 255, 255), "window"), ((144, 174, 210), (144, 174, 255), "window_tint")]
+)
+@pytest.mark.parametrize("other,bright", [((144, 174, 246), (144, 174, 255)), ((240, 240, 240), (250, 250, 250))])
+def test_a_larger_bright_area_cannot_hide_a_window_change(window, white, key, other, bright):
+    rgb = film(seen, seen)
+    rgb[:60, 6:50, 4:28], rgb[60:, 6:50, 4:28] = window, white
+    rgb[:60, :60, 120:144], rgb[60:, :60, 120:144] = other, bright
+    rec, _ = planned(rgb)
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert (step["src0"], step["src1"]) == (0, 6)
+    if key == "window":
+        assert step["differs"][key] < -40
+    else:
+        assert step["differs"][key][0] < -15
 
 
 def test_the_whole_stretch_gets_the_earlier_curve_if_it_keeps_the_detail(monkeypatch):
