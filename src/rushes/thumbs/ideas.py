@@ -57,9 +57,13 @@ LOOSE = frozenset("on in at by for with during before after every until without"
 SOFT = frozenset("already really just actually simply very quite even still basically literally".split())
 YOU_MAY = re.compile(r"^(?:you|we)\s+(?:(?:only|just|simply|can|should|must|need to|have to|only have to)\s+)+", re.I)
 _OPPOSITES = """
-hot heat burn burns burning flame fire melt melts boiling / cold cold freeze frozen freezing ice icy
+hot burning / cold frozen freezing icy
+fire flame heat / ice snow frost
+burn burns melts boils / freeze freezes
+hot burning burn burns fire flame heat / cold frozen freezing icy ice
 before / after
-dark night / bright light day
+dark / bright light
+night / day
 old ancient / new modern
 cheap free / expensive
 fast quick / slow
@@ -71,7 +75,8 @@ wrong false fake / right true real
 raw / cooked finished
 loud / quiet silent
 rich / poor
-win won / lose lost
+win / lose
+won / lost
 easy / hard difficult
 heavy / light
 alive / dead
@@ -223,6 +228,8 @@ def _around(q: dict, title: str) -> Iterator[tuple[list[str], list[str]]]:
         short = before  # "burns at" speaks of the picture, "ran for" of somebody nobody names
     idle = all(is_function(word) and _bare(word) not in ("only", "over", "under", "almost") for word in before)
     if not idle:
+        if len(before) > 2 and after and _bare(after[0]) in _COMPARED:
+            yield before, after[:1]  # "ice age is only 10° colder": who it is about goes before what it is compared with
         if len(before) > 3 and _bare(before[-1]) in ("at", "to", "by") and _names(_bare(before[-2])):
             yield before[-2:], after  # "hydrogen at"
             yield before[-2:], []
@@ -250,7 +257,7 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
                 parts = [*before, q["figure"], *q["unit"].split(), *after]
                 if len(parts) > 6 or unclear(parts, title):
                     continue
-                if after and before and len(parts) > 5:
+                if len(after) > 1 and before and len(parts) > 5:
                     continue
                 best = before, after, parts
                 break
@@ -348,14 +355,16 @@ def _contrasts(rows: list[dict], title: str) -> Iterator[dict]:
     for sentence in rows:
         for word, at in zip(sentence["words"], sentence["at"], strict=True):
             where.setdefault(_bare(word), (sentence, at, word.strip('.,;:!?…"“”()')))
-    for sides in OPPOSITES:
+    used: set[str] = set()
+    for sides in OPPOSITES:  # words of one kind first: "fire / ice", not "burns / ice"
         found = [next((where[w] for w in where if w in side), None) for side in sides]
         if found[0] is None or found[1] is None or {_bare(f[2]) for f in found if f} == {"before", "after"}:
             continue
         one, other = found
         words = [one[2], other[2]]
-        if repeats(words, title):
+        if repeats(words, title) or {_bare(word) for word in words} & used:
             continue
+        used |= {_bare(word) for word in words}
         yield _idea("contrast", words, one[0], one[1], second=round(other[1], 2), quote2=" ".join(other[0]["words"]))
     counted = [(sentence, q) for sentence in rows for q in quantities(sentence) if q["value"] is not None]
     for a, (first, p) in enumerate(counted):
@@ -608,6 +617,7 @@ def blind(idea: dict, picture: float) -> dict:
         "words": list(idea["words"]),
         "picture": round(float(picture), 3),
         "said": idea.get("quote", ""),
+        "about": float(idea.get("about", 1.0)),
     }
 
 
@@ -656,6 +666,7 @@ def better(a: dict, b: dict) -> int:
         ("stops", _stops, 2, 0.05),
         ("quick", _quick, 1, 0.1),
         ("picture", lambda s: s["picture"], 1, 0.08),
+        ("about", lambda s: s["about"], 2, 0.3),
     ):
         apart = value(a) - value(b)
         lead[name] = apart * weight
@@ -695,7 +706,7 @@ def alike(one: dict, other: dict) -> bool:
     return bool(a and b) and len(a & b) * 2 >= min(len(a), len(b))
 
 
-SAME_LAYOUT, SAME_PICTURE, WORDLESS = 0.9, 0.35, 0.3  # what a set loses when two of its thumbnails share one, or say nothing
+SAME_LAYOUT, SAME_PICTURE, WORDLESS = 0.9, 0.5, 0.45  # what a set loses when two of its thumbnails share one, or say nothing
 TOGETHER = 16  # ideas from which every set of up to four is weighed
 
 
@@ -779,7 +790,30 @@ def write(cfg: dict[str, Any], material: Material, *, ask: Callable[..., Any] | 
         found.append(idea)
     if len(found) < LEAST:
         log(f"INFO: thumbnails: {len(found)} ideas: the recording says and shows little")
-    return [{**idea, "promise": promise(idea)} for idea in found], attempts
+    topic = _topic(material)
+    rated = [{**idea, "about": _about_it(idea, topic), "promise": promise(idea)} for idea in found]
+    # two or three large words carry the picture alone: they have to name what the video is about
+    return [idea for idea in rated if idea["about"] > 0 or idea["format"] not in ("callout", "object")], attempts
+
+
+def _topic(material: Material) -> set[str]:
+    """What the video is about: the words of its title, and those it comes back to."""
+    counted: dict[str, int] = {}
+    for sentence in sentences(material.words):
+        for word in {stem(w) for w in tokens(" ".join(sentence["words"])) if not is_function(w) and len(w) > 2}:
+            counted[word] = counted.get(word, 0) + 1
+    return {stem(w) for w in tokens(material.title) if not is_function(w)} | {
+        word for word, times in counted.items() if times > 1
+    }
+
+
+def _about_it(idea: dict, topic: set[str]) -> float:
+    """1 when the words name something the video is about or say how much, less for a line that could stand on any video."""
+    line = " ".join(idea["words"])
+    if not line or idea["format"] in ("contrast", "before_after", "detail") or any(c.isdigit() for c in line):
+        return 1.0
+    names = {stem(w) for w in tokens(line) if not is_function(w)}
+    return 1.0 if names & topic else 0.6 if len(names) >= 2 else 0.0
 
 
 def numbered(ideas: list[dict]) -> list[dict]:

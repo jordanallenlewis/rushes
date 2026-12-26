@@ -122,7 +122,7 @@ def test_a_layout_that_does_not_fit_leaves_the_thumbnail_and_says_why(film):
     "text",
     [
         "9",
-        "A very long line of words that a person wants to have on the picture at any cost!",
+        "A very long line of words that a person wants to have on the picture anyway",
         "Почему тает лёд?",
         "лёд / вода",
         "-5° / +30°",

@@ -35,7 +35,7 @@ TRIES = 4  # changes tried for one thumbnail in one round
 SMALL = (640, 360)  # the size a round draws at
 BAR = 0.5  # the least a shown thumbnail reaches
 MARGIN = 0.012  # a lead smaller than this is no win
-LEAST_PX = {168: (8.5, 4.6), 120: (6.0, 3.3)}  # the tallest line and the smallest one, in pixels of that width
+LEAST_PX = {168: (8.5, 5.2), 120: (6.0, 3.7)}  # the tallest line and the smallest one, in pixels of that width
 
 # name -> (what a person reads, whether it keeps a thumbnail from being shown)
 FAULTS: dict[str, tuple[str, bool]] = {
@@ -57,7 +57,7 @@ FAULTS: dict[str, tuple[str, bool]] = {
     "looks_the_same": ("it looks like another thumbnail of this video", True),
     "empty": ("a large part of the picture is empty", False),
 }
-COST = {name: 0.34 if hard else 0.1 for name, (_say, hard) in FAULTS.items()}
+COST = {name: 0.34 if hard else 0.1 for name, (_say, hard) in FAULTS.items()} | {"words_on_subject": 0.18}
 
 
 @dataclass
@@ -132,7 +132,7 @@ def look(drawn: Drawn, beside: list[Drawn] | None = None, edge: float | None = N
         marks["calm"] = float(np.clip(1 - ground / 42, 0, 1))
         if ground > 34:
             faults.append("busy_ground")
-        if float(drawn.metrics.get("hides") or 0) > 0.3:
+        if float(drawn.metrics.get("hides") or 0) > 0.24:
             faults.append("words_on_subject")
         if any(x1 > CORNER[0] * width and y1 > CORNER[1] * height for _x0, _y0, x1, y1 in ink):
             faults.append("words_in_corner")
@@ -191,6 +191,8 @@ def look(drawn: Drawn, beside: list[Drawn] | None = None, edge: float | None = N
     ):  # strong light and shade carry a picture without colour
         faults.append("grey")
     even = cv2.blur(np.abs(cv2.Laplacian(gray, cv2.CV_32F)), (15, 15)) < 1.2
+    # how much of the picture the words needed turned down: a strong photo stays a strong photo
+    marks["untouched"] = 1.0 - (float(drawn.metrics.get("ground_amount") or 0) if drawn.metrics.get("ground") == "dark" else 0.0)
     marks["filled"] = float(np.clip(1.35 - float(even.mean()), 0, 1))
     if float(even.mean()) > 0.72 and not drawn.lines:
         faults.append("empty")
@@ -211,6 +213,7 @@ def look(drawn: Drawn, beside: list[Drawn] | None = None, edge: float | None = N
         "light": 0.12,
         "colour": 0.11,
         "filled": 0.07,
+        "untouched": 0.12,
     }
     total = sum(weights[name] * marks[name] for name in weights) / sum(weights.values())
     faults = list(dict.fromkeys(faults))

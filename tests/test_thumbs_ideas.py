@@ -98,7 +98,7 @@ def test_ideas_are_compared_blind():
     random.Random(5).shuffle(mixed)
     renamed = [{**row, "by": "model", "id": "x"} for row in mixed]
     assert [(row["format"], row["words"]) for row in ideas.compare(renamed, pictures, seed=9)] == first
-    assert set(ideas.blind({**rows[0], "by": "model"}, 0.5)) == {"format", "words", "picture", "said"}
+    assert set(ideas.blind({**rows[0], "by": "model"}, 0.5)) == {"format", "words", "picture", "said", "about"}
 
 
 def test_the_chosen_ideas_differ_in_layout_words_and_picture():

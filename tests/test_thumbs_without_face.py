@@ -360,7 +360,7 @@ def test_a_video_without_a_title_gets_a_cover_without_words(ctx_factory, tmp_pat
     from rushes.phrases import NEUTRAL_TITLE
     from rushes.pipeline import load_stages, run_stage
 
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=face, **{"thumbnails.style": style})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=face, **{"thumbnails.style": style, "thumbnails.formats": "off"})
     write_artifact(ctx.w("words.json"), "words", [])
     _say(ctx, {"snippet": {"title": NEUTRAL_TITLE}})
     assert run_stage(ctx, load_stages()["thumbnails"])

@@ -81,3 +81,26 @@ def test_a_person_is_offered_the_layouts_that_fit():
     )
     offered = {row["id"] for row in layouts_for(talk, ideas.written_by_rules(talk))}
     assert {"number", "statement", "callout", "contrast", "cinematic"} <= offered and not {"chart", "episode", "staged"} & offered
+
+
+def test_two_opposing_words_each_stand_on_their_own_picture():
+    """ "Ice" on a fire is worse than no idea: a pair is drawn only when each word provably belongs to its picture."""
+    from rushes.thumbs.design_set import options
+
+    fire = {"t": 2.0, "kind": "thing", "strength": 0.6, "span": (0.0, 5.0), "warm": 40.0, "light": 40.0}
+    frost = {"t": 7.0, "kind": "thing", "strength": 0.5, "span": (5.0, 10.0), "warm": -4.0, "light": 55.0}
+    material = Material(shots=[frost, fire])
+    for words in (["flame", "ice"], ["ice", "flame"]):
+        idea = {"format": "contrast", "words": words, "at": 6.0, "second": 6.2}  # both said in one breath
+        rows = options(material, idea)
+        assert rows and all(row[words.index("flame")] is fire and row[words.index("ice")] is frost for row in rows)
+    dim = {**frost, "light": 20.0}
+    assert options(Material(shots=[fire, dim]), {"format": "contrast", "words": ["dark", "light"], "at": 6.0, "second": 1.0}) == [
+        [dim, fire]
+    ]
+    assert options(material, {"format": "contrast", "words": ["cheap", "expensive"], "at": 6.0, "second": 6.2}) == [], (
+        "nobody can tell"
+    )
+    assert options(material, {"format": "contrast", "words": ["cheap", "expensive"], "at": 1.0, "second": 6.2}) == [[fire, frost]]
+    alike = [{**fire, "warm": 20.0}, {**frost, "warm": 18.0}]
+    assert options(Material(shots=alike), {"format": "contrast", "words": ["hot", "cold"], "at": 1.0, "second": 6.0}) == []

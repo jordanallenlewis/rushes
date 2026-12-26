@@ -35,6 +35,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -2327,14 +2328,13 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
             continue
         made["own"] = [name for name in ("text", "frame", "format", "idea") if name in use]
         made["gates"]["one_promise"] = True  # a person chose it
+        if made.get("score"):  # beside thumbnails without one it has no place among them
+            made["score"].setdefault("rank", 1)
         _say(made, said)
         cards[number - 1] = made
         redone = True
     for number in wanted.keys() - set(range(1, len(cards) + 1)):
         log(f"WARNING: thumbnails: edits.json changes thumbnail {number}, and there are {len(cards)}")
-    if redone and "steps" in doc and doc.get("ideas") is not None:
-        for card in cards:
-            card["score"].setdefault("rank", 1)
     if redone:
         if all(card.get("score") for card in cards):
             for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
@@ -3452,6 +3452,8 @@ def _look_again(shot: dict, work: Path) -> dict | None:
         return {**shot, "kind": "person", "face": [float(v) for v in biggest[:4]], "lines": []}
     focus = subject_box(rgb)
     size = focus[2] * focus[3]
+    lab = cv2.cvtColor(cv2.resize(rgb, (64, 36), interpolation=cv2.INTER_AREA).astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+    shot = {**shot, "warm": round(float(lab[..., 1:].sum(axis=2).mean()), 1), "light": round(float(lab[..., 0].mean()), 1)}
     return {**shot, "kind": "thing", "focus": list(focus), "one_thing": 0.06 <= size <= 0.42 and focus[2] < 0.72, "lines": []}
 
 

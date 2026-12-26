@@ -45,7 +45,7 @@ CORNER = (0.8, 0.83)  # right of and below this the length of the video is shown
 HEAD_ROOM = 0.35  # of the face's height above its box: hair
 SHADOW = 0.45  # how much a person darkens the picture right behind them
 LARGE = 3.4  # contrast of a figure as tall as half the picture
-READS_WELL = 5.6  # contrast the ground is turned to; `READS` is the least
+READS_WELL = 4.9  # contrast the ground is turned to; `READS` is the least
 CLOSEST = {"person": 0.42, "thing": 0.42, "screen": 0.2, "whole": 0.78}  # smallest part of a frame's height that is shown
 Box = tuple[float, float, float, float]
 # Words that have a colour of their own: ice in orange would say the opposite.
@@ -422,13 +422,13 @@ class Canvas:
 
     # -- words ----------------------------------------------------------------------------------------------------------
     def ground(
-        self, box: Box, edge: str, face_free: bool = True, least: float = 0.3, within: np.ndarray | None = None
+        self, box: Box, edge: str, face_free: bool = True, least: float = 0.12, within: np.ndarray | None = None
     ) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
         """Turn the picture down (or up) where the words go, from the ``edge`` they stand at, just as far as they need.
         Returns the colour of the words and what they stand on."""
         x0, y0, x1, y1 = box
         yy, xx = np.mgrid[0 : self.height, 0 : self.width].astype(np.float32)
-        far = 0.3 * self.width
+        far = 0.46 * self.width  # a long, soft fall: no edge of a dark patch shows
         if edge == "left":
             mask = _smooth(1 - (xx - x1 + 0.05 * far) / far)
         elif edge == "right":
@@ -741,9 +741,10 @@ def draw_number(canvas: Canvas, design: dict) -> None:
     side = design.get("side") or "left"
     side = _stage(canvas, design, 0.46 if design["pictures"][0].get("kind") == "person" else 0.72, side)
     parts: list[tuple[list[str], Any, float, bool]] = []
-    small = 0.092
+    small = 0.112
     if design.get("before"):
-        parts.append((design["before"].split(), TEXT, small, False))
+        words = design["before"].split()
+        parts.append((words if design.get("exact") else sentence(words), TEXT, small, False))
     parts.append(([_big(design, design["figure"])], HEAVY, 0.5, True))
     if design.get("unit"):
         parts.append(([_big(design, word) for word in design["unit"].split()], HEAVY, 0.17, False))
@@ -871,7 +872,7 @@ def draw_contrast(canvas: Canvas, design: dict) -> None:
         # each half on its own: the bright one stays bright
         box = x, top, x + block.width, top + height
         half = 1 - right if index == 0 else right
-        colour, accent = canvas.ground_for(box, "top", face_free=False, least=0.8 if screens else 0.2, within=half)
+        colour, accent = canvas.ground_for(box, "top", face_free=False, least=0.95 if screens else 0.12, within=half)
         canvas.write(block, (x, top), [accent if index == strong else colour] * len(block.lines))
     canvas.notes["accent"] = "#{:02x}{:02x}{:02x}".format(*accent)
 
@@ -974,7 +975,7 @@ def draw_object(canvas: Canvas, design: dict) -> None:
         _panel(canvas, first, _opposite(side))
     else:
         middle = 0.5 if not design.get("words") else 0.7 if side == "left" else 0.3
-        canvas.scene(first, 0.86 * float(design.get("share") or 1.0), (middle, 0.5), 0.6)
+        canvas.scene(first, (0.86 if design.get("words") else 0.72) * float(design.get("share") or 1.0), (middle, 0.5), 0.6)
         canvas.spotlight(0.45)
     if design.get("words"):
         words = [_big(design, word) for word in design["words"]]
@@ -996,7 +997,7 @@ def draw_cinematic(canvas: Canvas, design: dict) -> None:
         canvas.subject = canvas.subject
     yy, xx = np.mgrid[0 : canvas.height, 0 : canvas.width].astype(np.float32)
     r = np.hypot((xx / canvas.width - 0.5) / 0.72, (yy / canvas.height - 0.5) / 0.72)
-    canvas.rgb = canvas.rgb * (1 - 0.32 * _smooth((r - 0.45) / 0.6) * (1 - 0.8 * canvas.keep))[..., None]
+    canvas.rgb = canvas.rgb * (1 - 0.14 * _smooth((r - 0.45) / 0.6) * (1 - 0.8 * canvas.keep))[..., None]
 
 
 def draw_detail(canvas: Canvas, design: dict) -> None:
@@ -1022,7 +1023,17 @@ def draw_detail(canvas: Canvas, design: dict) -> None:
     if canvas.subject is None:
         return
     x0, y0, x1, y1 = canvas.subject
-    target = (x0 - 0.02 * canvas.width if side == "left" else x1 + 0.02 * canvas.width), (y0 + y1) / 2
+    if first.get("kind") == "screen":  # the very line, marked as with a pen
+        middle, half, slope = (y0 + y1) / 2, 0.036 * canvas.height, math.tan(math.radians(3.0)) * (-1 if side == "left" else 1)
+        ends = [(x0 - 0.008 * canvas.width, -1), (min(x1, canvas.width) + 0.008 * canvas.width, 1)]
+        shape = [(x, middle + slope * (x - (x0 + x1) / 2) + up * half) for x, _s in ends for up in (-1, 1)]
+        mask = np.zeros((canvas.height, canvas.width), np.uint8)
+        cv2.fillPoly(
+            mask, [np.round(np.array([shape[0], shape[2], shape[3], shape[1]]) * 16).astype(np.int32)], 255, cv2.LINE_AA, 4
+        )
+        pen = mask.astype(np.float32)[..., None] / 255 * 0.34
+        canvas.rgb = canvas.rgb * (1 - pen) + np.asarray(accent, np.float32) / 255 * pen
+    target = (x0 - 0.012 * canvas.width if side == "left" else x1 + 0.012 * canvas.width), (y0 + y1) / 2
     start = (
         at[0] + block.width * (0.45 if side == "left" else 0.5),
         min(at[1] + block.height + 0.09 * canvas.height, 0.8 * canvas.height),

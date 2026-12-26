@@ -152,6 +152,26 @@ def _about(shots: list[dict], at: float | None) -> list[dict]:
     return [shot for shot in shots if _apart(shot, at) < 0.5] or shots
 
 
+HOT = frozenset("hot burning burn burns fire flame heat melts boils".split())
+COLD = frozenset("cold frozen freezing icy ice snow frost freeze freezes".split())
+APART = 6.0  # how much warmer or lighter (CIELAB) one of two pictures must be to stand for its word
+
+
+def _fits_words(words: list[str], one: dict, other: dict, idea: dict) -> bool:
+    """Whether each of two opposing words stands on the picture it is about. Heat and light can be seen; everything else has
+    to be shown while it is said, or be written on the screen. In doubt the pair is not drawn: "ice" on a fire is worse
+    than no idea."""
+    first, second = (word.lower() for word in words[:2])
+    warm, light = ([shot.get(name) for shot in (one, other)] for name in ("warm", "light"))
+    if first in HOT | COLD and second in HOT | COLD and None not in warm:
+        return (warm[0] - warm[1]) * (1 if first in HOT else -1) > APART
+    if "dark" in (first, second) and None not in light:
+        return (light[1] - light[0]) * (1 if first == "dark" else -1) > APART
+    if any(c.isdigit() for c in first + second) and all(line_of(shot, word) for shot, word in ((one, first), (other, second))):
+        return True
+    return _apart(one, idea.get("at")) < 0.5 and _apart(other, idea.get("second")) < 0.5
+
+
 def options(material: Material, idea: dict, turn: int = 0) -> list[list[dict]]:
     """The pictures an idea can be drawn with, best first: each a list of one or two shots. ``turn``: the number of the
     thumbnail, so that two of them do not begin with the same frame of the speaker."""
@@ -162,10 +182,10 @@ def options(material: Material, idea: dict, turn: int = 0) -> list[list[dict]]:
         every = [*shots, *people]
         out = []
         how = {"strong": 0.3, "close": 2.0}  # each word needs the picture it is about, more than a pretty one
-        for one in _about(nearest(every, idea.get("at"), said=idea["words"][0], **how), idea.get("at"))[:2]:
+        for one in nearest(every, idea.get("at"), said=idea["words"][0], **how):
             others = nearest(every, idea.get("second"), leave=one, said=idea["words"][1], **how)
-            out += [[one, other] for other in _about(others, idea.get("second"))[:2]]
-        return out
+            out += [[one, other] for other in others if _fits_words(idea["words"], one, other, idea)]
+        return out[:4]
     if idea.get("shot") is not None:
         return [[shots[idea["shot"]]]]
     if idea.get("person") is not None:
@@ -414,7 +434,8 @@ def _drafts(
         if design is None:
             continue
         seen = look(draw(design, shop.small(DRAFT)))
-        out.append((idea, 0.5 * float(idea.get("wins") or 0) / most + seen.score))
+        stray = 0.4 * (1 - float(idea.get("about", 1.0)))  # a line that could stand on any video
+        out.append((idea, 0.5 * float(idea.get("wins") or 0) / most + seen.score - stray))
     return out
 
 
@@ -446,7 +467,7 @@ def _unused(shop: Workshop, maker: _Maker, idea: dict, cards: list[Card]) -> int
     rows = options(shop.material, idea, maker.turn.get(str(idea.get("id")), 0))[:4]
     single = idea["format"] not in ("contrast", "before_after")
     for number, row in enumerate(rows):
-        fits = not idea["words"] or row[0].get("kind") == "person" or _apart(row[0], idea.get("at")) < 0.5
+        fits = not idea["words"] or row[0].get("kind") == "person" or idea.get("at") is None or _apart(row[0], idea["at"]) < 0.5
         if single and fits and row[0].get("t") not in shown and float(row[0].get("strength") or 0) >= 0.2:
             return number
     return 0
@@ -488,12 +509,11 @@ def _finish(shop: Workshop, card: Card, beside: list[Card]) -> Card:
 def words_for(kind: str, text: str) -> dict:
     """The words a person typed, as they are, in a layout: its own when it can carry them, else a statement."""
     parts = [part.split() for part in re.split(r"\s+/\s+", text.strip())]
-    words = [word for part in parts for word in part]
-    if kind == "contrast" and len(parts) == 2:
+    halves = kind in ("contrast", "before_after")  # one side / the other side
+    words = [word for part in parts for word in part] if halves else text.split()
+    if halves and len(parts) == 2:
         return {"format": kind, "words": [" ".join(part) for part in parts], "exact": True}
-    if kind == "contrast" and len(words) == 2:
-        return {"format": kind, "words": words, "exact": True}
-    if kind == "before_after" and len(words) == 2:
+    if halves and len(words) == 2:
         return {"format": kind, "words": words, "exact": True}
     if kind == "number" and (at := next((i for i, word in enumerate(words) if any(c.isdigit() for c in word)), None)) is not None:
         if len(words) <= 7:
