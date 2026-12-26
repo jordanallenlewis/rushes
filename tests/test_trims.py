@@ -409,6 +409,18 @@ def test_a_trim_cannot_erase_a_sentence_asked_for_in_full(tmp_path):
     assert build_edl(ctx)["trimmed_words"] == [5]
 
 
+def test_a_filler_and_a_restart_cannot_erase_a_kept_sentence_together(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    from .test_why_cut import _sidecar
+
+    text = "Um, I was thinking about lunch. I was thinking about having lunch today."
+    spec = [(w, 1 + i * 0.38, 1.26 + i * 0.38) for i, w in enumerate(text.split())]
+    ctx = _sidecar(tmp_path, spec, {"keep": [0]}, **{"cut.fillers": "remove", "cut.false_starts": "remove"})
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    assert [(t["reason"], t["why"]) for t in items] == [("filler", "veto"), ("false_start", "veto")]
+
+
 def test_keys_off_edl_unchanged(tmp_path, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.stages import cut as cut_mod

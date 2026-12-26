@@ -103,7 +103,8 @@ Where the entries come from:
 `stays` is there for a repeat, a false start or another take when the words that stayed are clear: `text`, their place in the
 recording (`src0`, `src1`) and when they are said in the edit (`out0`). A restart can drop an opening word or add a word
 in the middle. For example, “and we are seeing the impacts” can link to “we’re now seeing impacts”.
-The link shows up to eight words, even when a later word helps identify the restart.
+The link starts on the repeated words, skipping a hesitation before them. A hesitation in the middle still appears
+in the quote. The link shows up to eight words, even when a later word helps identify the restart.
 Without a clear match there is no link.
 
 `gaps` lists every stretch of the recording between two parts of the edit, before the first and after the last: `rush`, `src0`,

@@ -304,6 +304,17 @@ def test_a_restart_after_a_break_can_repeat_only_function_words(tmp_path, openin
     assert join["stays"]["text"] == opening and join["stays"]["out0"] == pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("filler", ["um,", "uh...", "like,"])
+def test_a_kept_filler_before_a_restart_is_not_the_start_of_the_link(tmp_path, filler):
+    words = _w(f"And I was going to, {filler} and I was hoping to see you.", 1.0, 0.6)
+    spec = [(w["w"], w["t0"], w["t1"]) for w in words]
+    profile = {"cut.false_starts": "remove", "cut.fillers": "keep", "cut.filler_words": ["like"]}
+    ctx = _sidecar(tmp_path, spec, **profile)
+    join = next(g for g in rp.build(ctx.outdir, take=ctx.take)["gaps"] if g["of"])
+    assert join["stays"]["text"] == "and I was"
+    assert join["stays"]["src0"] == words[6]["t0"] and join["stays"]["out0"] == pytest.approx(0.7)
+
+
 @pytest.mark.parametrize("retry", ["seeing those", "now seeing", "also seeing", "still seeing"])
 def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path, retry):
     from .test_trims import RAN_ON
@@ -322,16 +333,23 @@ def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path, retry)
     assert next(g for g in pack["gaps"] if trim["id"] in g["of"])["stays"] == stays
 
 
-def test_a_restart_can_be_longer_than_the_words_shown(tmp_path):
+@pytest.mark.parametrize(
+    "retry",
+    [
+        "We're seeing a lot more of these serious impacts in heat waves.",
+        "We're seeing, um, a lot more of these really serious health impacts in heat waves.",
+    ],
+)
+def test_a_restart_can_be_longer_than_the_words_shown(tmp_path, retry):
     from .test_trims import RAN_ON
 
-    retry = "We're seeing a lot more of these serious impacts in heat waves."
     spec = RAN_ON[:8] + [(w, 3.34 + i * 0.38, 3.60 + i * 0.38) for i, w in enumerate(retry.split())]
-    ctx = _sidecar(tmp_path, spec, **{"cut.false_starts": "remove"})
+    ctx = _sidecar(tmp_path, spec, **{"cut.false_starts": "remove", "cut.fillers": "keep"})
     pack = rp.build(ctx.outdir, take=ctx.take)
     trim = next(t for t in pack["trims"] if t["reason"] == "false_start")
     assert trim["action"] == "cut"
-    assert trim["stays"]["src0"] == 3.34 and trim["stays"]["text"].startswith("We're seeing")
+    assert trim["stays"]["src0"] == 3.34 and trim["stays"]["text"] == " ".join(retry.split()[:8])
+    assert trim["stays"]["src1"] == pytest.approx(spec[15][2])
     assert next(g for g in pack["gaps"] if trim["id"] in g["of"])["stays"] == trim["stays"]
 
 
@@ -340,6 +358,9 @@ def test_a_restart_can_be_longer_than_the_words_shown(tmp_path):
     [
         ("And we're now seeing impacts.", "And we're now seeing impacts"),
         ("And we're now planting trees.", None),
+        ("Um, and we're now planting trees.", None),
+        ("We're seeing, um, trees. Those impacts come later.", None),
+        ("We're seeing um. Those impacts come later.", None),
         ("We're packing and leaving.", None),
         ("We're done. Seeing impacts here.", None),
     ],

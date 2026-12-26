@@ -255,10 +255,25 @@ class Stayed:
     """The words that stayed for a repeat, a false start or a take that is cut, and when they are said (#1107). None where
     nothing in the edit clearly says the same: a wrong link is worse than none."""
 
-    def __init__(self, words: list[dict], sentences: dict[int, dict], pieces: list[Piece], gone: set[int], lang: str = "en"):
+    def __init__(
+        self,
+        words: list[dict],
+        sentences: dict[int, dict],
+        pieces: list[Piece],
+        gone: set[int],
+        lang: str = "en",
+        trims: list[dict] | None = None,
+    ):
         self.lang = lang or "en"
         self.words, self.sentences, self.pieces = words, sentences, [p for p in pieces if not p.copy]
         self.gone = gone
+        self.ends = {s["w1"] for s in sentences.values()}
+        self.fillers = {
+            i
+            for t in trims or []
+            if t.get("reason") == "filler" and t.get("action") == "keep" and "w0" in t
+            for i in range(t["w0"], t["w1"] + 1)
+        }
         self.ids = sorted(sentences, key=lambda k: float(sentences[k]["t0"]))
         self.at = {sid: n for n, sid in enumerate(self.ids)}
         self._where: dict[str, list[int]] | None = None  # word -> the sentences that say it
@@ -283,16 +298,23 @@ class Stayed:
         run = run[:STAYS_WORDS]
         if not run or (at := self._out(run[0])) is None:
             return None
+        if run[-1] - run[0] + 1 > len(run):
+            # Quote the words as heard, including any hesitation skipped while matching.
+            run = [i for i in self._playing(run[0], 1, STAYS_WORDS) if i <= run[-1]]
         a, b = self.words[run[0]], self.words[run[-1]]
         text = " ".join(str(self.words[i]["w"]) for i in run).strip(" ,.;:…-")
         return {"text": text, "src0": _r(a["t0"]), "src1": _r(b["t1"]), "out0": _r(at)} if text else None
 
-    def _playing(self, i: int, step: int, most: int) -> list[int]:
+    def _playing(self, i: int, step: int, most: int, *, skip_fillers: bool = False) -> list[int]:
         """The next words that are heard, from ``i`` on."""
         found: list[int] = []
         while 0 <= i < len(self.words) and len(found) < most:
             if self._out(i) is not None:
-                found.append(i)
+                if skip_fillers and (i in self.fillers or trimlib.is_filler(self.words[i]["w"], self.lang)):
+                    if i in self.ends or (not self.ends and edges.SENTENCE_END.search(self.words[i]["w"])):
+                        break
+                else:
+                    found.append(i)
             i += step
         return found
 
@@ -320,7 +342,8 @@ class Stayed:
         said = [x for i in cut for x in trimlib.tokens(self.words[i]["w"], self.lang)]
         if not said:
             return None
-        after = self._playing(b + 1, 1, max(NEAR_WORDS + STAYS_WORDS, 2 * len(said) + 2))
+        limit = max(NEAR_WORDS + STAYS_WORDS, 2 * len(said) + 2)
+        after = self._playing(b + 1, 1, limit, skip_fillers=t["reason"] == "false_start")
         start = 0
         if t["reason"] == "false_start" and self.lang.split("-")[0].lower() == "en":
             # The cut can take stranded openers along with the abandoned phrase.
@@ -589,7 +612,7 @@ def pack(
     # removed: every sentence not in the kept list (the words engine keeps all but the cut ones; the silence and
     # auto-editor engines keep a sentence only when it lies wholly inside a piece), with why it is out
     by = {k for k, who in (made_by or {}).items() if who in ("agent", "model")}
-    stayed = Stayed(words, {k: s for k, s in S.items() if "w0" in s}, pieces, gone, lang) if words else None
+    stayed = Stayed(words, {k: s for k, s in S.items() if "w0" in s}, pieces, gone, lang, trims) if words else None
     kept = {int(x) for x in edl.get("kept_sentences") or []}
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
     removed = []

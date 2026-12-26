@@ -197,6 +197,22 @@ def test_a_timed_word_comes_back_when_accepted(tmp_path, monkeypatch, change):
     assert done["status"] == "applied" and not build_edl(ctx).get("trimmed_words")
 
 
+def test_a_selected_word_taken_out_by_hand_comes_back_by_time(tmp_path, monkeypatch):
+    from rushes.stages.cut import build_edl
+
+    ctx = _spoken(
+        tmp_path, monkeypatch, "I went um to the store and saw my friend.", fillers="keep", change="Put back the um at 0:01"
+    )
+    conversation.turn(ctx, "change", "take out the um at 0:01", None, None, None)
+    assert build_edl(ctx)["trimmed_words"] == [2]
+    trim = rp.build(ctx.outdir, take=ctx.take)["trims"][0]
+    assert trim["why"] == "hand"
+    said = conversation.turn(ctx, "ask", WHY, None, trim["id"], None)["reply"]
+    assert "offer" in said, said["text"]
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "applied" and not build_edl(ctx).get("trimmed_words")
+
+
 @pytest.mark.parametrize("select", [True, False])
 def test_a_timed_word_restores_the_sentence_at_the_join_only(tmp_path, monkeypatch, select):
     from rushes.stages.cut import build_edl
@@ -208,6 +224,24 @@ def test_a_timed_word_restores_the_sentence_at_the_join_only(tmp_path, monkeypat
     assert done["status"] == "applied" and done["decisions"] == [gone["id"]]
     edl = build_edl(ctx)
     assert edl["kept_sentences"] == [0, 1, 2] and edl["trimmed_words"] == [5]
+
+
+def test_a_restart_cannot_take_a_restored_sentence_and_the_one_before_it(tmp_path, monkeypatch):
+    from rushes.stages.cut import build_edl
+
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    model = Model({"answer": "Keep the hesitation.", "change": "Put back the um at 0:02.13"})
+    monkeypatch.setattr(conversation, "Provider", lambda cfg: model)
+    text = "I was thinking about lunch. Um. I was thinking about having lunch today."
+    spec = [(w, 1 + i * 0.38, 1.26 + i * 0.38) for i, w in enumerate(text.split())]
+    ctx = _sidecar(tmp_path, spec, {"cut": [1]}, **{"cut.false_starts": "remove"})
+    gone = rp.build(ctx.outdir, take=ctx.take)["removed"][0]
+    said = conversation.turn(ctx, "ask", WHY, None, gone["id"], None)["reply"]
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "applied" and done["decisions"] == [gone["id"]]
+    edl = build_edl(ctx)
+    assert not edl.get("trimmed_words")
+    assert edl["kept_sentences"] == [0, 1, 2]
 
 
 @pytest.mark.parametrize(("section", "when"), [("removed", "0:02"), ("removed", "0:02.73"), ("trims", "0:02.03")])

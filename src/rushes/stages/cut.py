@@ -1512,9 +1512,13 @@ def word_trims(
             t["action"], t["why"] = "keep", "approved"
         elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back and t["w1"] not in nots:
             t["action"], t["why"] = "cut", None
-    for t in found:
-        if t["action"] == "cut" and (t["w0"], t["w1"]) in keep_sentences:
-            t["action"], t["why"] = "keep", "veto"
+    if keep_sentences:
+        by_word = {i: t for t in found if t["action"] == "cut" for i in range(t["w0"], t["w1"] + 1)}
+        for first, last in keep_sentences:
+            span = range(first, last + 1)
+            if all(i in by_word for i in span):
+                for i in span:
+                    by_word[i].update(action="keep", why="veto")
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)

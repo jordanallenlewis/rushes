@@ -143,6 +143,8 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
         row = {"ref": name(rush, w["t0"], w["t1"]), "text": str(w["w"]), "src0": round(w["t0"], 3), "src1": round(w["t1"], 3)}
         if i in by_hand:
             row |= {"out": "hand", "entry": by_hand[i]["ref"]}
+            if i in by_trim and by_trim[i].get("why") == "hand":
+                row["trim"] = by_trim[i]["anchor"]
             if by_hand[i].get("join") in ("close", "silent"):
                 row["join"] = by_hand[i]["join"]
         elif plays is None or i in trimmed:
