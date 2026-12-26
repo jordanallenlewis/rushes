@@ -14,6 +14,7 @@ Invariants:
 - A shot is made without the network, from what the page sent the first time. Test: tests/test_pages.py::test_a_shot_is_sharp_and_fetches_nothing
 - What a project keeps of a page is only ever its own files: a name that leads elsewhere, or a link, is not followed. Test: tests/test_pages.py::test_no_file_from_outside_is_drawn_into_a_shot
 - The marker changes nothing outside the line. Test: tests/test_pages.py::test_the_marker_stays_on_the_line
+- Only pixels inside the chosen area reach the video. Test: tests/test_pages.py::test_only_the_chosen_pixels_show_throughout_the_move
 - The line ends above the captions and the picture comes to rest. Test: tests/test_pages.py::test_the_move_is_calm_and_ends_clear_of_the_captions
 """
 
@@ -580,6 +581,16 @@ def area_of(doc: dict, size: tuple[int, int], *, line: int | None = None, area: 
     return [round(v, 2) for v in _fitted(cx - w / 2, cy - h / 2, w, h, doc["width"], doc["height"])]
 
 
+def crop_box(area: list[float], width: int, height: int) -> tuple[int, int, int, int]:
+    """Only whole pixels inside the selection, before any resampling."""
+    x, y, w, h = area
+    left, top = max(0, math.ceil(x)), max(0, math.ceil(y))
+    right, bottom = min(width, math.floor(x + w)), min(height, math.floor(y + h))
+    if left >= right or top >= bottom:
+        raise PageError("Choose a larger part inside the page.", "")
+    return left, top, right, bottom
+
+
 def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] | None = None, line: int | None = None) -> dict:
     """The picture for the video, and beside it what it is: ``{file, address, day, title, look, kind, area, line, ...}``.
     ``area`` and ``line`` of the answer are in the pixels of the picture."""
@@ -588,10 +599,12 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
     if line is not None and not 0 <= line < len(doc["lines"]):
         raise RushesError("usage", "the page has no such line", fix="use a line from `rushes storyboard page`")
     part = area_of(doc, size, line=line, area=area)
+    chosen = area if area is not None else part
+    crop_box(chosen, doc["width"], doc["height"])
     fw, fh = frame_of(doc, size)
     box = doc["lines"][line]["box"] if line is not None else None
-    if box and not (box[0] >= part[0] - 1 and box[1] >= part[1] - 1 and box[0] + box[2] <= part[0] + part[2] + 1
-                    and box[1] + box[3] <= part[1] + part[3] + 1):  # fmt: skip
+    if box and not (box[0] >= chosen[0] - 1 and box[1] >= chosen[1] - 1 and box[0] + box[2] <= chosen[0] + chosen[2] + 1
+                    and box[1] + box[3] <= chosen[1] + chosen[3] + 1):  # fmt: skip
         raise RushesError("usage", "the marked line is outside the part you show", fix="show a larger part, or mark no line")
     zoom = fw / part[2]
     room = fh * min(ROOM, max(0.0, (0.5 + ROOM) / zoom - 0.5))  # more of the page above and below: the captions need a place
@@ -606,7 +619,7 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
         clip = {"x": x, "y": y, "width": wide, "height": high}
     else:
         scale, clip = 1.0, {}
-    ident = [doc["id"], doc.get("sent"), doc["day"], [round(v, 1) for v in part], line, list(size)]
+    ident = [doc["id"], doc.get("sent"), doc["day"], chosen, line, list(size)]
     name = f"page-{_slug(doc)}-{rev_of(ident)}.png"
     if (old := shot_of(out / name)) is not None:
         return old
@@ -623,12 +636,13 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
                 im.crop((x, y, x + wide, y + high)).save(tmp, format="PNG")
             got = (wide, high)
         k = got[0] / wide
-        rel = lambda b: [round(v, 2) for v in ((b[0] - x) * k, (b[1] - y) * k, b[2] * k, b[3] * k)]  # noqa: E731
+        rel = lambda b: [(b[0] - x) * k, (b[1] - y) * k, b[2] * k, b[3] * k]  # noqa: E731
+        left, top, right, bottom = crop_box(rel(chosen), *got)
         side = {
             "schema": "rushes.page/1", "file": name, "kind": doc["kind"], "address": doc["address"], "day": doc["day"],
-            "title": doc["title"], "look": doc["look"], "width": got[0], "height": got[1], "area": rel(part),
+            "title": doc["title"], "look": doc["look"], "width": got[0], "height": got[1], "area": [left, top, right - left, bottom - top],
             "line": {"text": doc["lines"][line]["text"], "box": rel(box)} if box else None, "notices": doc["notices"],
-            "sharp": bool(part[2] * k >= size[0] * 0.98), "from": {"id": key, "area": part, "line": line, "sent": doc.get("sent", "")},
+            "sharp": bool(right - left >= size[0] * 0.98), "from": {"id": key, "area": chosen, "line": line, "sent": doc.get("sent", "")},
         }  # fmt: skip
         with atomic_write(out / f"{name}.json") as beside:
             beside.write_text(json.dumps(side, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -739,6 +753,7 @@ def plan(shot: dict, frames: int, fps: float, out: tuple[int, int], band: tuple 
             "speed": SPEED, "source": "page",
         },
         "page": {
+            "crop": crop_box(shot["area"], shot["width"], shot["height"]),
             "view": [round(v, 3) for v in (vx, vy, sw, sh)], "end": [round(v, 3) for v in (x, y, w, h)], "still": still,
             "mark": [min(frames - 1, still + (2 if move else round(0.2 * fps))), mark] if line else None,
             "line": F.shown_box(box, want) if line else None,
@@ -752,16 +767,16 @@ def frames(picture: Path, how: dict, count: int, out: tuple[int, int], *, worker
 
     page, (W, H) = how["page"], out
     states = sample(F.segments(how["focus"]["moves"]), count)
-    with Image.open(picture) as im:
-        full = im.convert("RGB")
     vx, vy, vw, vh = page["view"]
-    above, below = max(0, math.ceil(-vy)), max(0, math.ceil(vy + vh - full.height))
-    if above or below:  # the ground of the page goes on where the page ends
-        row = full.crop((0, full.height - 1, full.width, full.height) if below else (0, 0, full.width, 1))
-        ground = max(row.getcolors(full.width) or [(1, (0, 0, 0))])[1]
-        longer = Image.new("RGB", (full.width, above + full.height + below), ground)
-        longer.paste(full, (0, above))
-        full, vy = longer, vy + above
+    with Image.open(picture) as im:
+        above, below = max(0, math.ceil(-vy)), max(0, math.ceil(vy + vh - im.height))
+        selected = im.crop(page["crop"]).convert("RGB")
+        row = selected.crop((0, 0, selected.width, 1))
+        ground = max(row.getcolors(row.width) or [(1, (0, 0, 0))])[1]
+        full = Image.new("RGB", (im.width, above + im.height + below), ground)
+        full.paste(selected, (page["crop"][0], page["crop"][1] + above))
+        selected.close()
+    vy += above
 
     def at(k: int) -> Image.Image:
         s, cx, cy = (float(v[k]) for v in states)

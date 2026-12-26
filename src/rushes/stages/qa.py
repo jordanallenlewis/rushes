@@ -3781,6 +3781,13 @@ def safe_zone(W: int, H: int, margin: float, platforms: list[dict]) -> Box:
     return x0, y0, x1, y1
 
 
+def overlay_layout(
+    overlays: list[dict], W: int, H: int, margin: float, platforms: list[dict]
+) -> tuple[Box, list[tuple[dict, Box]]]:
+    """Safe edges and the full boxes used for collisions, including any shadow room."""
+    return safe_zone(W, H, margin, platforms), [(o, _box(o["box"])) for o in overlays if o.get("box")]
+
+
 def overlay_gates(
     overlays: list[dict], cues: list[dict], W: int, H: int, margin: float, platforms: list[dict]
 ) -> tuple[Gates, dict]:
@@ -3791,31 +3798,32 @@ def overlay_gates(
     vertical formats, so its bottom keeps no margin or platform-UI inset; its other edges keep the margin. Times are
     output seconds, boxes normalised ``(x, y, w, h)``. A full-frame overlay (a picture replacing the base) is exempt.
     No overlays, no gates."""
-    ovs = [o for o in overlays if o.get("box") and not _full_frame(_box(o["box"]))]
+    zone, boxes = overlay_layout(overlays, W, H, margin, platforms)
+    ovs = [(o, box) for o, box in boxes if not _full_frame(box)]
     if not ovs:
         return {}, {}
-    sx0, sy0, sx1, sy1 = safe_zone(W, H, margin, platforms)
+    sx0, sy0, sx1, sy1 = zone
     unsafe = []
-    for o in ovs:
-        x, y, w, h = _box(o.get("content") or o["box"])
+    for o, box in ovs:
+        x, y, w, h = _box(o["content"]) if o.get("content") else box
         bottom = 1.0 if o.get("kind") == "camera" and o.get("style") == "cutout" else sy1
         if x < sx0 - EPS_EDGE or y < sy0 - EPS_EDGE or x + w > sx1 + EPS_EDGE or y + h > bottom + EPS_EDGE:
             unsafe.append(o["id"])
     overlaps = []
-    for i, a in enumerate(ovs):
-        for b in ovs[i + 1 :]:
+    for i, (a, box_a) in enumerate(ovs):
+        for b, box_b in ovs[i + 1 :]:
             t0, t1 = max(a["out0"], b["out0"]), min(a["out1"], b["out1"])
-            if t1 > t0 and _inter(_box(a["box"]), _box(b["box"])) > EPS_AREA:
+            if t1 > t0 and _inter(box_a, box_b) > EPS_AREA:
                 overlaps.append({"a": a["id"], "b": b["id"], "t0": round(t0, 3), "t1": round(t1, 3)})
     hits = []
     for c in cues:
         if not c.get("box"):
             continue
-        for o in ovs:
+        for o, box in ovs:
             t0, t1 = max(float(c["t0"]), o["out0"]), min(float(c["t1"]), o["out1"])
             cutout = o.get("kind") == "camera" and o.get("style") == "cutout"
-            target = o.get("content") if cutout and o.get("content") else o["box"]
-            if t1 > t0 and _inter(_box(c["box"]), _box(target)) > EPS_AREA:
+            target = _box(o["content"]) if cutout and o.get("content") else box
+            if t1 > t0 and _inter(_box(c["box"]), target) > EPS_AREA:
                 hits.append({"overlay": o["id"], "t0": round(t0, 3), "t1": round(t1, 3)})
     g = {"overlay_captions": not hits, "overlay_overlap": not overlaps, "overlay_safe": not unsafe}
     info = {

@@ -299,6 +299,33 @@ def test_without_a_line_nothing_is_marked(tmp_path):
     assert how["page"]["mark"] is None and last[-1] == last[how["page"]["still"]]
 
 
+@pytest.mark.parametrize("out", [(640, 360), (180, 320), (240, 240)])
+@pytest.mark.parametrize("band", [None, BAND, (0.1, 0.02, 0.8, 0.15)])
+def test_only_the_chosen_pixels_show_throughout_the_move(tmp_path, out, band):
+    for count in (60, 180):
+        w, h = (v * 6 // 5 for v in out)
+        x, y = (1920 - w) // 2, (1080 - h) // 2
+        im = Image.new("RGB", (1920, 1080), "red")
+        im.paste("white", (x, y, x + w, y + h))
+        im.paste("black", (950, 530, 970, 550))
+        im.save(data := io.BytesIO(), "PNG")
+        doc = P.own(tmp_path, data.getvalue())
+        shot = P.take_shot(tmp_path, doc["id"], out, area=[x, y, w, h])
+        how = P.plan(shot, count, 30, out, band)
+        for raw in P.frames(tmp_path / P.FOLDER / shot["file"], how, count, out):
+            red, green, _ = Image.frombytes("RGB", out, raw).split()
+            assert not ImageChops.difference(red, green).getbbox()
+        assert green.getextrema() == (0, 255)
+
+
+def test_a_selection_without_a_whole_pixel_changes_nothing(tmp_path):
+    doc = P.own(tmp_path, _screenshot())
+    for area in ([10.1, 50, 0.8, 400], [2500, 10, 500, 500]):
+        with pytest.raises(RushesError, match="Choose"):
+            P.take_shot(tmp_path, doc["id"], (640, 360), area=area)
+        assert not P.shots(tmp_path)
+
+
 def test_a_line_is_found_by_its_words():
     doc = {"lines": [{"text": t} for t in ("Prices", "Prices from May", "Low water, 4:30")]}
     assert P.find_line(doc, "low water") == 2 and P.find_line(doc, "prices") == 0

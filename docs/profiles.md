@@ -23,8 +23,8 @@ Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callo
 `lint.proper` and `style.targets`. A child that adds `[broll.inserts.extra]` keeps every insert its parent defines;
 an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
 (`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
-file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
-`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
+file of each entry. A layer that sets `graphics.logos`, `graphics.lower_third`, `graphics.title_card`,
+`graphics.end_card` or `graphics.end_screen` replaces that whole table. `--set` always replaces a table
 whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
 
 Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of

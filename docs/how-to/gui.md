@@ -195,7 +195,9 @@ When you name a website, a document or a post, show the real thing. On **Storybo
    **Closer** and **Wider**, to choose the part yourself. With the keyboard, type words of the line to find it.
 3. Choose the words it lands on, then **Show it**.
 
-In the video the page comes up on that word, moves calmly to the part you chose and marks the line, clear of the captions.
+The preview and the video show only what is inside your frame. The video can leave space around it as it moves closer
+and marks the line clear of the captions. **Change the part of the page** keeps the same start and length unless you
+choose a different word.
 **Remove** and Undo work as for every picture. The picture, its address and the day are kept in the project's folder `pages`.
 
 **Pages you name** suggests a page where you say a name whose address your style or the project knows: from

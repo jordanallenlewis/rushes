@@ -285,6 +285,38 @@ describe('a page on a part', () => {
     expect(words.every((w) => p.s - sb.inPart(p, w.t) >= 1)).toBe(true);
     expect(sb.pageAt(b, p, shot, { word: 'x', t: p.t1 - 0.3 })).toBeNull();
   });
+  it('keeps both pictures after moving them later and reframing the last half second', () => {
+    const part: sb.Part = { ...p, t0: 0, t1: 8, s: 8, spans: [[0, 8]] };
+    const said: sb.Said = { before: null, after: null, words: Array.from({ length: 16 }, (_, k) => [String(k), k / 2, k / 2 + 0.3]) };
+    const first: sb.Seen = { kind: 'still', file: 'photo.png', hold: 0.5, start: { word: '13', t: 6.5 } };
+    const page: sb.Seen = { ...first, file: shot.file, start: { word: '14', t: 7 } };
+    const laid = (rows: sb.Seen[]) => sb.pictured(board, sb.lay(id, rows)).beats[0];
+    let beat = { ...laid([first, page]), at: { ...b.at, t0: 0, t1: 8 }, heard: { text: '', trims: [] } } as sb.Beat;
+    for (const i of [1, 0]) beat = { ...beat, seen: laid(sb.startPicture(beat, part, said, i, 1)!).seen };
+    const old = sb.laidOver(beat, part)[1].seen;
+    expect(old.start?.t).toBe(7.5);
+    const choices = sb.wordsToStart(beat, part, said, old);
+    expect(choices).toContainEqual(old.start);
+    const saved = sb.pageAt(beat, part, { ...shot, file: 'new.png' }, old.start!, 1)!;
+    expect(sb.laidOver(laid(saved), part).map((x) => [x.seen.file, x.at, x.end])).toEqual([
+      ['photo.png', 7, 7.5], ['new.png', 7.5, 8],
+    ]);
+  });
+  it('refuses to move a page onto another picture or replace a missing row', () => {
+    const beat: sb.Beat = { ...b, seen: { kind: 'still', file: 'photo.png', start: words[0], more: [{ kind: 'still', file: shot.file, start: words[2] }] } };
+    expect(sb.pageAt(beat, p, shot, words[0], 1)).toBeNull();
+    expect(sb.pageAt(beat, p, shot, words[1], 2)).toBeNull();
+  });
+  it('keeps the exact start and length even without a matching word', () => {
+    for (let k = 0; k < 20; k++) {
+      const start = k ? { word: 'then', t: p.t0 + k / 19 } : undefined;
+      const old: sb.Seen = { kind: 'still', file: shot.file, start, hold: 0.5 + k / 20 };
+      const beat = { ...b, seen: old };
+      const on = sb.wordsToStart(beat, p, undefined, old).find((w) => w.t === (start?.t ?? p.t0))!;
+      const [changed] = sb.pageAt(beat, p, shot, on, 0)!;
+      expect([changed.start, changed.hold]).toEqual([start, old.hold]);
+    }
+  });
   it('moves a part as the server does (tests/test_pages.py has the same numbers)', () => {
     const page = { width: 1280, height: 5000, frame: [1280, 720], zoom: 2.5 } as sb.WebPage;
     expect(sb.fitArea(page, 1205, 4905, 10)).toEqual([768, 4712, 512, 288]);

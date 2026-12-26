@@ -8,6 +8,7 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from typing import Any
 from .. import edit_log, hearing, origin, pages, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
-from ..decision_id import rev_of
+from ..decision_id import digest, rev_of
 from ..storyboard import approve, drawn, edits, films, large_type, offers, read, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
@@ -125,8 +126,8 @@ class Boards:
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
-            for p, digest in zip(found, rush_hashes(found, rushes / "hashes.json")):
-                keys[p.name] = f"{digest[:20]}-r{read.RECIPE}"
+            for p, file_hash in zip(found, rush_hashes(found, rushes / "hashes.json")):
+                keys[p.name] = f"{file_hash[:20]}-r{read.RECIPE}"
         out = {}
         for name, key in {**self._library.get((str(take), prof), {}), **keys}.items():
             folder = rushes / read.LOOK_DIR / key
@@ -228,7 +229,25 @@ class Boards:
         rushes = take / "_rushes"
         for p in todo:
             try:
-                row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+                if p.parent == take / pages.FOLDER:
+                    shot = pages.shot_of(p)
+                    if not shot:
+                        continue
+                    left, top, right, bottom = pages.crop_box(shot["area"], shot["width"], shot["height"])
+                    key = f"{digest([_ident(p), shot['area']])[:20]}-r{read.RECIPE}"
+                    folder = rushes / read.LOOK_DIR / key
+                    row = {
+                        "name": p.name,
+                        "kind": "still",
+                        "duration": 0.0,
+                        "dir": str(folder),
+                        "width": right - left,
+                        "height": bottom - top,
+                        "page": True,
+                    }
+                    read._store(folder / "file.json", row)
+                else:
+                    row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
                     read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
                 if p.parent != take and row["kind"] in ("video", "still"):
@@ -473,8 +492,15 @@ def still(take: Path, key: str, at: float) -> bytes:
     with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
         row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
+    crop = ""
     if row["kind"] == "still":
-        src = next((p for p in read.material(take) if p.name == row["name"]), None) or pages.file_of(take, row["name"])
+        src = None if row.get("page") else next((p for p in read.material(take) if p.name == row["name"]), None)
+        if src is None:
+            src = pages.file_of(take, row["name"])
+            if src is None or not (shot := pages.shot_of(src)):
+                raise guard.Refused(key)
+            x, y, right, bottom = pages.crop_box(shot["area"], shot["width"], shot["height"])
+            crop = f"crop={right - x}:{bottom - y}:{x}:{y}:exact=1,"
         if src is None or src.is_symlink():
             raise guard.Refused(key)
         cmd = ["-i", str(src)]
@@ -484,7 +510,7 @@ def still(take: Path, key: str, at: float) -> bytes:
         cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / rel / "light" / f"{n:03d}.mp4")]
     dst.parent.mkdir(exist_ok=True)
     with atomic_write(dst) as tmp:
-        scale = f"scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"
+        scale = f"{crop}scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"
         full = ["ffmpeg", "-v", "error", "-nostdin", "-y", *cmd, "-frames:v", "1", "-vf", scale, "-f", "mjpeg", str(tmp)]
         done = subprocess.run(full, capture_output=True, check=False, timeout=30)
         if done.returncode or not tmp.stat().st_size:

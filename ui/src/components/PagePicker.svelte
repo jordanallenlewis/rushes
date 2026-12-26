@@ -10,10 +10,10 @@
   let { b, id, offer, row = null, onclose }: { b: BoardSession; id: string; offer?: PageOffer; /** The picture of the part whose page is changed. */ row?: number | null; onclose: () => void } = $props();
   const beat = $derived(b.beats.get(id)!);
   const part = $derived(b.now!.parts.find((p) => p.id === id)!);
-  const words = $derived(wordsToStart(beat, part, b.answer!.words[id]));
   const can = $derived(b.answer!.pages!.can);
   // svelte-ignore state_referenced_locally
   const old = row === null ? null : laidOver(beat, part)[row]?.seen ?? null;
+  const words = $derived(wordsToStart(beat, part, b.answer!.words[id], old));
   // svelte-ignore state_referenced_locally
   const shot = old ? b.answer!.pages!.shots[old.file ?? ''] ?? null : null;
 
@@ -25,7 +25,7 @@
   let area = $state.raw<number[]>([0, 0, 1, 1]);
   let line = $state<number | null>(null);
   // svelte-ignore state_referenced_locally
-  let start = $state(nearest(old?.start?.t ?? offer?.t ?? words[0]?.t ?? 0));
+  let start = $state(old ? old.start?.t ?? part.t0 : nearest(offer?.t ?? words[0]?.t ?? 0));
   let busy = $state<'open' | 'cut' | null>(null);
   let failed = $state<{ say: string; way: string } | null>(null);
   let find = $state('');
@@ -38,12 +38,12 @@
   const rows = $derived(page ? page.lines.map((x, k) => ({ ...x, k })) : []);
   const found = $derived(find.trim() ? rows.filter((x) => x.text.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 30) : []);
   const closer = $derived(page ? page.frame[0] / area[2] : 1);
-  const on = $derived(words[start]);
+  const on = $derived(words.find((w) => w.t === start));
   const fits = $derived(on ? pageAt(beat, part, { file: '', address: '', title: '', day: '', look, kind: 'page', from: { id: '', area: [], line: null }, sharp: true }, on, row) !== null : false);
   const share = (v: number, all: number) => `${(v / all) * 100}%`;
 
   function nearest(t: number): number {
-    return words.reduce((best, w, k) => (Math.abs(w.t - t) < Math.abs(words[best].t - t) ? k : best), 0);
+    return words.reduce((best, w) => (Math.abs(w.t - t) < Math.abs(best - t) ? w.t : best), words[0]?.t ?? 0);
   }
   onMount(() => {
     dialog.showModal();
@@ -158,14 +158,20 @@
   }
 
   async function take() {
-    if (!page || !on || busy) return;
+    if (!page || !on || busy || !fits) return;
+    const chosen = on;
     busy = 'cut';
     failed = null;
     try {
       const cut = await b.client.pageShot(b.take, b.profile, page.id, area, line);
       if (gone) return;
-      const rows = pageAt(beat, part, cut, on, row);
-      if (!rows) throw new ApiError(0, null);
+      const current = row === null ? null : laidOver(beat, part)[row]?.seen;
+      const rows = pageAt(beat, part, cut, chosen, row);
+      if (!rows || current?.file !== old?.file || current?.start?.t !== old?.start?.t) {
+        failed = { say: 'The pictures changed while the page was open, so nothing was replaced.', way: '' };
+        busy = null;
+        return;
+      }
       b.edit(`Shows the page “${upTo(cut.title, 60)}” on “${nameOf(beat)}”`, lay(id, rows));
       onclose();
       void b.again();
@@ -223,9 +229,9 @@
           {:else if line !== null}<p class="marked"><span>{page.lines[line].text}</span><button class="btn sm ghost" onclick={() => (line = null)}>Mark nothing</button></p>{/if}
         {/if}
         <label class="find"><span>Shows when this is said</span>
-          <select class="input" bind:value={start}>{#each words as w, k (w.t)}<option value={k}>{words.slice(k, k + 4).map((x) => x.word).join(' ') || 'From the start'}</option>{/each}</select></label>
+          <select class="input" disabled={!!busy} bind:value={start}>{#each words as w, k (w.t)}<option value={w.t}>{w.word ? words.slice(k, k + 4).map((x) => x.word).join(' ') : 'From the start'}</option>{/each}</select></label>
         {#if page.kind === 'screenshot' && area[2] < page.size[0] * 0.98}<p class="muted">This part has fewer points than the video, so it will look soft. Show more of it, or use a larger screenshot.</p>{/if}
-        {#if !fits}<p class="muted">There is no time to show it there. Choose an earlier word.</p>{/if}
+        {#if !fits}<p class="muted">Choose another word so each picture has time to show.</p>{/if}
       </div>
     </div>
   {:else if !failed && can.ok}

@@ -1,0 +1,1 @@
+Page previews and videos stay inside the chosen frame, and reframing keeps the other pictures in place. Logos now work from a profile at the shortest hold and stay clear of credits and platform controls.

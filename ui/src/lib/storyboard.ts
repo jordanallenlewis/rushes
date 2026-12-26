@@ -504,11 +504,15 @@ export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[]
   const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
   return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
 }
-/** The words a picture of a part can start on with at least a second to be seen. A part without words has its beginning. */
-export function wordsToStart(b: Beat, p: Part, said: Said | undefined): { word: string; t: number }[] {
+/** New pages need a second. A page being changed can always keep its exact start. */
+export function wordsToStart(b: Beat, p: Part, said: Said | undefined, old?: Seen | null): { word: string; t: number }[] {
   const words = (said?.words ?? []).filter((w) => w[1] >= p.t0 - EPS && w[1] < p.t1 - EPS && !b.heard.trims.some(([x, y]) => (w[1] + w[2]) / 2 >= x && (w[1] + w[2]) / 2 <= y));
   const rows = words.map(([w, t]) => ({ word: w.replace(/[.,;:!?]+$/, ''), t }));
-  return (rows.length ? rows : [{ word: '', t: p.t0 }]).filter((x) => p.s - inPart(p, x.t) >= 1);
+  const first = { word: '', t: p.t0 };
+  const choices = (rows.length ? rows : [first]).filter((x) => p.s - inPart(p, x.t) >= 1);
+  const current = old?.start ?? first;
+  if (old && !choices.some((x) => x.t === current.t)) choices.push(current);
+  return choices.sort((a, b) => a.t - b.t);
 }
 /** What a page is called in the storyboard (`shows` in src/rushes/storyboard/pages.py). */
 export function pageShows(s: Pick<PageShot, 'title' | 'address' | 'day'>): string {
@@ -516,13 +520,21 @@ export function pageShows(s: Pick<PageShot, 'title' | 'address' | 'day'>): strin
   try { host = new URL(s.address).hostname.replace(/^www\./, ''); } catch { /* a screenshot without an address */ }
   return `The page “${upTo(s.title, 80)}” (${host}, ${s.day})`;
 }
-/** The pictures with a page on a word: in place of picture `i`, else of the one that starts there; null without a second to see it. */
+/** Reframing changes only the chosen picture. A new page replaces the picture on its word. */
 export function pageAt(b: Beat, p: Part, s: PageShot, on: { word: string; t: number }, i: number | null = null, most = 6): Seen[] | null {
   const at = inPart(p, on.t), all = laidOver(b, p);
-  const rest = all.filter((x, k) => k !== i && Math.abs(x.at - at) > 0.02);
+  if (i !== null) {
+    const old = all[i]?.seen;
+    if (!old) return null;
+    const changed = { ...old, file: s.file, shows: pageShows(s) };
+    if (on.t === (old.start?.t ?? p.t0)) return put(all, i, changed);
+    if (all.some((x, k) => k !== i && Math.abs(x.at - at) < PICTURE_MIN_S) || p.s - at < PICTURE_MIN_S) return null;
+    return put(all, i, { ...changed, start: on });
+  }
+  const rest = all.filter((x) => Math.abs(x.at - at) > 0.02);
   const next = Math.min(p.s, ...rest.filter((x) => x.at > at).map((x) => x.at));
   if (next - at < 1) return null;
-  const hold = r3(Math.min(next - at, i === null ? most : Math.max(1, all[i].seen.hold ?? most)));
+  const hold = r3(Math.min(next - at, most));
   return [...rest.map((x) => x.seen), { kind: 'still', file: s.file, from: 0, hold, start: on, shows: pageShows(s) }];
 }
 /** A part of a page moved and sized the way the server does it (`area_of` in src/rushes/pages.py). */

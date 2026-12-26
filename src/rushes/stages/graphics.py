@@ -1179,6 +1179,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     version=10,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
+        "qa.overlay_margin",
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
         *BAND_KEYS,
     ],
@@ -1200,7 +1201,7 @@ def graphics(ctx: Ctx) -> None:
     if ctx.p("graphics.enabled", False) and (rec := _credit(ctx, doc["cues"])) is not None:
         doc["credit"] = rec
     if ctx.p("graphics.logos") and ctx.p("graphics.enabled", False):
-        doc["logos"] = _logos(ctx, doc["cues"])
+        doc["logos"] = _logos(ctx)
     _record(ctx, doc)
     _follow_board(ctx, doc)
 
@@ -1209,9 +1210,11 @@ def _logo_home(ctx: Ctx) -> Path:
     return LG.folder(str(ctx.p("graphics.logo_dir", "") or ""), ctx.profile.path.parent)
 
 
-def _logos(ctx: Ctx, cards: list[dict]) -> dict:
+def _logos(ctx: Ctx) -> dict:
     """The logos of ``graphics.logos`` (`rushes.logos`), each once at the first mention that has room for it: beside the
     speaker, clear of the face, the captions, the other overlays and the text of the B-roll."""
+    from .qa import overlay_layout  # noqa: PLC0415
+
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
     pieces, runtime = from_dicts(edl["pieces"], fps), float(edl["runtime"])
@@ -1219,10 +1222,17 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
     overrides = (ctx.edits() if (ctx.take / "edits.json").exists() else {}).get("graphics") or []
     logos = LG.registered(ctx.p("graphics.logos"), _logo_home(ctx))
     heard = words_in_pieces(_read(ctx, "words", []), pieces)
-    said = LG.mentions(heard, logos)
+    missed: dict[str, str] = {}
+    said = LG.mentions(heard, logos, missed)
     segs, band = load_segments(ctx), reserved(ctx, "graphics")
     text = _BrollText(ctx) if ctx.p("graphics.avoid_text", True) else None
-    taken = [(c["out0"], c["out1"], tuple(c["box"][k] for k in ("x", "y", "w", "h"))) for c in cards]
+    registered = overlays.floating(overlays.load(ctx, owners={"graphics"}))
+    zone, boxes = overlay_layout(registered, W, H, float(ctx.p("qa.overlay_margin", 0.02)), list(ctx.profile.platforms.values()))
+    taken = [(o["out0"], o["out1"], box) for o, box in boxes if o["kind"] != LG.KIND]
+    left = math.ceil(max(MARGIN_X, zone[0]) * W / 2) * 2 / W
+    top = math.ceil(max(MARGIN_Y, zone[1]) * H / 2) * 2 / H
+    right = math.floor(min(1 - MARGIN_X, zone[2]) * W / 2) * 2 / W
+    bottom = math.floor(min(1 - MARGIN_Y, zone[3]) * H / 2) * 2 / H
     shown: list[dict] = []
     skipped: list[dict] = []
 
@@ -1235,13 +1245,7 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
     for logo in sorted(logos, key=lambda x: said[x["name"]][:1] or [(math.inf, "")]):
         rows = said[logo["name"]]
         if not rows:
-            small = LG.only_small(heard, logo)
-            leave(
-                logo,
-                "its name only stands in small letters, like an ordinary word: write it small in graphics.logos if it is meant"
-                if small
-                else "its name is not said in the edit",
-            )
+            leave(logo, missed.get(logo["name"], "its name is not said in the edit"))
             continue
         if logo["problem"]:
             leave(
@@ -1264,7 +1268,7 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
             if (_override(overrides, LG.KIND, {"t": round(src, 6)} if src is not None else None) or {}).get("hide"):
                 why = "you took it out in Review"
                 break
-            if out1 - out0 < LG.MIN_S:
+            if f1 - f0 < round(LG.MIN_S * fps):
                 why = why or "the video ends right after its name"
                 continue
             faces = [(x - FACE_PAD, y - FACE_PAD, a + 2 * FACE_PAD, b + 2 * FACE_PAD) for x, y, a, b in
@@ -1272,13 +1276,13 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
             others = _overlay_boxes(ctx, out0, out1) + [b for a, z, b in taken if a < out1 and out0 < z]
             others += [b for _, _, b in text.blocks(out0, out1)] if text is not None else []
             box = None
-            for x, y, _, _ in LG.beside(faces, w, h, (MARGIN_X, MARGIN_Y)):
+            for x, y, _, _ in LG.beside(faces, w, h, (left, top, right, bottom)):
                 at = (round(x * W / 2) * 2 / W, round(y * H / 2) * 2 / H, w, h)
-                cleared, how = clear_of(at, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+                cleared, how = clear_of(at, band, top=top, left=left, right=right)
                 if cleared is None:
                     continue
                 at = (math.floor(cleared[0] * W) / W, math.floor(cleared[1] * H) / H, w, h) if how else at
-                if not any(_overlaps(at, b) for b in faces + others):
+                if at[0] >= left and at[1] >= top and not any(_overlaps(at, b) for b in faces + others):
                     box = at
                     break
             if box is None:

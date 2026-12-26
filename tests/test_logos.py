@@ -10,13 +10,13 @@ import pytest
 from PIL import Image, ImageDraw
 
 from rushes import logos as LG
-from rushes import overlays
+from rushes import overlays, profile_history, profiles
 from rushes.artifacts import read_artifact
 from rushes.caption_band import reserved
 from rushes.pipeline import load_stages
 
 from .conftest import has_ffmpeg
-from .test_graphics import CAPTION_KEYS, _ctx
+from .test_graphics import _ctx
 
 FACE = [0.38, 0.12, 0.2, 0.36]
 SAID = "today the tern desk meets harbour paint and the tern desk is quicker than harbour paint".split()
@@ -39,11 +39,16 @@ def show(ctx_factory, tmp_path):
     draw(folder / "tern.png")
     draw(folder / "paint.png", (250, 250, 250, 255), (300, 300))
 
-    def run(logos, said=SAID, faces=(FACE,), step=1.0, runtime=20.0, **keys):
+    def run(logos, said=SAID, faces=(FACE,), step=1.0, runtime=20.0, extends="base", **keys):
         words = [{"i": k, "w": w, "t0": 1 + k * step, "t1": 1.4 + k * step} for k, w in enumerate(said)]
-        cfg = {"graphics.logos": logos, "graphics.logo_dir": str(folder), "graphics.logo_hold": 3.0}
+        cfg = {"extends": extends, "graphics.enabled": True, "graphics.logos": logos, "graphics.logo_dir": "logos"}
+        if extends == "base":
+            cfg.update({"render.width": 1280, "render.height": 720})
+        path = tmp_path / "show.toml"
+        path.write_text(profile_history.dumps(cfg | keys, []), encoding="utf-8")
         face = list(faces[0]) if faces else None
-        ctx = _ctx(ctx_factory, runtime=runtime, words=words, face=face, **{**CAPTION_KEYS, **cfg, **keys})
+        ctx = _ctx(ctx_factory, runtime=runtime, words=words, face=face)
+        ctx.profile = profiles.load(str(path))
         ctx.stage = "graphics"
         load_stages()["graphics"].fn(ctx)
         ctx.stage = None
@@ -60,6 +65,54 @@ def corners(box):
 
 def apart(a, b):
     return a[2] <= b[0] + 1e-6 or b[2] <= a[0] + 1e-6 or a[3] <= b[1] + 1e-6 or b[3] <= a[1] + 1e-6
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_first_mention_can_be_an_alias(show):
+    _, doc = show(NAMES, said="I use the paint app and Tern Desk then Harbour Paint".split(), step=0.4)
+    assert [(r["name"], r["phrase"], r["out0"]) for r in doc["logos"]["shown"]] == [
+        ("Harbour Paint", "the paint app", 1.8),
+        ("Tern Desk", "Tern Desk", 3.4),
+    ]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("step", [0.4, 1.2, 2.1])
+def test_minimum_hold_lasts_36_frames_at_30_fps(show, step):
+    _, doc = show(NAMES, said="Today in Tern Desk".split(), step=step, **{"graphics.logo_hold": 1.2})
+    assert [(r["out0"], r["frames"]) for r in doc["logos"]["shown"]] == [(pytest.approx(1 + 2 * step), 36)]
+
+
+def test_less_than_the_minimum_at_the_end_still_skips_the_logo(show):
+    _, doc = show({"Tern Desk": NAMES["Tern Desk"]}, said=["Tern", "Desk"], step=0.4, runtime=2.16)
+    assert not doc["logos"]["shown"] and "ends" in doc["logos"]["skipped"][0]["reason"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize(
+    ("extends", "faces", "keys"),
+    [
+        ("base", (), {"graphics.credit": {"text": "Images by Ocean Studio", "place": "top", "when": "always"}}),
+        ("short-vertical", ([0.35, 0.15, 0.30, 0.21],), {}),
+        ("base", (), {"qa.overlay_margin": 0.13}),
+    ],
+)
+def test_the_logo_passes_the_overlay_checks(show, extends, faces, keys):
+    from rushes.stages.qa import overlay_gates
+
+    ctx, doc = show(NAMES, said="Today I use Harbour Paint".split(), step=0.4, extends=extends, faces=faces, **keys)
+    assert [r["name"] for r in doc["logos"]["shown"]] == ["Harbour Paint"]
+    if "graphics.credit" in keys:
+        assert doc["credit"]["shown"]
+    gates, info = overlay_gates(
+        overlays.load(ctx),
+        [],
+        ctx.p("render.width"),
+        ctx.p("render.height"),
+        ctx.p("qa.overlay_margin"),
+        list(ctx.profile.platforms.values()),
+    )
+    assert all(gates.values()), info
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -189,6 +242,14 @@ def test_the_longer_name_is_meant():
     words = [[k, k + 0.5, w] for k, w in enumerate("The Tern Desk, and Tern's brush. The brush!".split())]
     got = LG.mentions(words, logos)
     assert got == {"Tern Desk": [(1.0, "Tern Desk")], "Tern": [(4.0, "Tern")], "Paint": [(6.0, "the brush")]}
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_name_inside_another_is_not_reported_as_an_ordinary_word(show):
+    _, doc = show({"Tern": {"file": "paint.png"}, "Tern Desk": NAMES["Tern Desk"]}, said="I use Tern Desk daily".split())
+    assert [r["name"] for r in doc["logos"]["shown"]] == ["Tern Desk"]
+    (skipped,) = doc["logos"]["skipped"]
+    assert skipped["name"] == "Tern" and "Tern Desk" in skipped["reason"] and "small letters" not in skipped["reason"]
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (3840, 2160)])

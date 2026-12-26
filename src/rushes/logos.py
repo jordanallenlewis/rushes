@@ -111,7 +111,7 @@ def _needs_capital(phrase: str) -> bool:
     return len(words) == 1 and words[0].replace("'", "").isalpha() and _big(words[0])
 
 
-def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float, str]]]:
+def mentions(words: list[list], logos: list[dict], missed: dict[str, str] | None = None) -> dict[str, list[tuple[float, str]]]:
     """Name -> every ``(output time, the words)`` it is said at, in order. ``words``: ``[[t0, t1, text]]`` of the edit. Where
     one name begins or holds another ("Tern", "Tern Desk"), the longer one is meant. A name does not run over the end of a
     sentence, unless it has a full stop of its own. A name of one word is meant only with its capital letter; one that begins
@@ -128,31 +128,28 @@ def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float
     tokens, hits = [t for t, _, _ in said], []
     small = {t for t, b in zip(tokens, big) if not b}
 
-    def meant(k: int) -> bool:
-        return big[k] and not (tokens[k] in small and (k == 0 or said[k - 1][2]))
-
     for logo in logos:
         for phrase in logo["phrases"]:
             if want := _tokens(phrase):
-                n, capital = len(want), _needs_capital(phrase)
+                n = len(want)
                 hits += [
                     (k, k + n, logo["name"], phrase)
                     for k in range(len(tokens) - n + 1)
                     if tokens[k : k + n] == want
-                    and (not capital or meant(k))
                     and (re.search(r"[.?!]", phrase) or not any(end for _, _, end in said[k : k + n - 1]))
                 ]
     out: dict[str, list[tuple[float, str]]] = {logo["name"]: [] for logo in logos}
     for a, b, name, phrase in sorted(hits, key=lambda h: (h[0], h[0] - h[1])):
-        if not any(x <= a and b <= y and y - x > b - a and other != name for x, y, other, _ in hits):
+        longer = next((p for x, y, other, p in hits if x <= a and b <= y and y - x > b - a and other != name), None)
+        if longer:
+            if missed is not None:
+                missed[name] = f"its name is part of “{longer}”"
+        elif _needs_capital(phrase) and (not big[a] or (tokens[a] in small and (a == 0 or said[a - 1][2]))):
+            if missed is not None:
+                missed.setdefault(name, "its name could be an ordinary word here")
+        else:
             out[name].append((said[a][1], phrase))
     return out
-
-
-def only_small(words: list[list], logo: dict) -> bool:
-    """Whether a name of one word is said, but never as a name (``mentions``)."""
-    there = {t for w in words for t in _tokens(str(w[2]))}
-    return any(_needs_capital(p) and _tokens(p)[0] in there for p in logo["phrases"])
 
 
 # ------------------------------------------------------------------------------------------------------- the card
@@ -211,21 +208,25 @@ def _round(w: int, h: int, r: int) -> Image.Image:
     return mask.resize((w, h), Image.Resampling.BOX)
 
 
-def beside(faces: list[tuple], w: float, h: float, margin: tuple[float, float]) -> list[tuple[float, float, float, float]]:
+def beside(
+    faces: list[tuple], w: float, h: float, edges: tuple[float, float, float, float]
+) -> list[tuple[float, float, float, float]]:
     """Where a card of this size may go, best first: next to the face at its height, on the side with more room; then the
     edges and corners of the frame. All in shares of the frame, inside its margins."""
-    mx, my = margin
+    mx, my, right_edge, bottom = edges
+    if w > right_edge - mx or h > bottom - my:
+        return []
     out = []
     if faces:
         x0, y0 = min(f[0] for f in faces), min(f[1] for f in faces)
         x1, y1 = max(f[0] + f[2] for f in faces), max(f[1] + f[3] for f in faces)
-        y = min(1 - my - h, max(my, (y0 + y1) / 2 - h / 2))
+        y = min(bottom - h, max(my, (y0 + y1) / 2 - h / 2))
         left = (max(mx, min((x0 - w) / 2, x0 - 3 * GAP - w)), y, w, h)
-        right = (min(1 - mx - w, max((x1 + 1 - w) / 2, x1 + 3 * GAP)), y, w, h)
-        out += [left, right] if x0 > 1 - x1 else [right, left]
+        right = (min(right_edge - w, max((x1 + 1 - w) / 2, x1 + 3 * GAP)), y, w, h)
+        out += [left, right] if x0 - mx > right_edge - x1 else [right, left]
         out += [(x, my, w, h) for x, *_ in out]
-    for y in (my, (1 - h) / 2, 1 - my - h):
-        out += [(1 - mx - w, y, w, h), (mx, y, w, h)]
+    for y in (my, (my + bottom - h) / 2, bottom - h):
+        out += [(right_edge - w, y, w, h), (mx, y, w, h)]
     return out
 
 

@@ -241,6 +241,28 @@ def test_the_page_opens_cuts_and_shows_it(client, take, monkeypatch):  # noqa: F
     assert client.post(f"{URL}/page/shot", json={"page": "../../etc"}).status_code == 400
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_storyboard_preview_shows_only_the_chosen_area(take):  # noqa: F811
+    import io
+
+    from PIL import Image
+
+    from rushes.serve.storyboard import Boards, still
+
+    im = Image.new("RGB", (1200, 700), "red")
+    im.paste("white", (100, 100, 580, 360))
+    im.paste("black", (620, 100, 1100, 360))
+    im.save(data := io.BytesIO(), "PNG")
+    doc = pages.own(take, data.getvalue())
+    board = Boards()
+    for x, colour in [(100, 255), (620, 0)]:
+        shot = pages.take_shot(take, doc["id"], (640, 360), area=[x, 100, 480, 260])
+        board._prepare(take, (str(take), "base"), [take / pages.FOLDER / shot["file"]])
+        key = board.files(take, "base")[shot["file"]]["key"]
+        with Image.open(io.BytesIO(still(take, key, 0))) as preview:
+            assert preview.convert("L").getextrema() == (colour, colour)
+
+
 # ------------------------------------------------------------------------------------------------------- the video
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
