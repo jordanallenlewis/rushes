@@ -1537,6 +1537,7 @@ def _release_when_done(lock: RunLock, ctxs: list[Ctx]) -> None:
         try:
             for c in ctxs:
                 lease.close_run(c)
+                importlib.import_module(".llm_release", __package__).close_run(c)
         finally:
             lock.__exit__(None, None, None)
 
@@ -2137,8 +2138,14 @@ def _run(
     if slow := [n for n in ("skin", "bokeh") if n in now_names and n not in done and _will_run(ctx, stages[n])]:
         importlib.import_module(".engines.frames", __package__).say_before_start(ctx, slow)
     wake = importlib.import_module(".wake", __package__)
+    release = importlib.import_module(".llm_release", __package__)
+    may_ask = {n for n in names if release.asks(ctx, stages, n)}
     asking = {n for n in now_names if wake.asks(ctx, n)}
-    wake.for_run(ctx, asking if force or not asking else asking - _standing(ctx, stages, names, deps, asking.__contains__))
+    if may_ask | asking and not force:  # the finished ones among them ask nobody
+        finished = _standing(ctx, stages, names, deps, (may_ask | asking).__contains__)
+        may_ask, asking = may_ask - finished, asking - finished
+    models = release.open_run(ctx, may_ask)
+    wake.for_run(ctx, asking)
     recorder = None
     if bool(ctx.p("hardware.utilization", True)):
         # Sampling is run diagnostics, not stage output or stage-key material.
@@ -2195,7 +2202,10 @@ def _run(
             with compute.share(pl.threads or ctx.compute_threads()):
                 rerun = (force and (not only or n in only)) or (force_audio and n == "audio")
                 rerun = rerun or (ctx.retry_model and _retried(ctx, load_state(ctx)["stages"].get(n) or {}))
-                return run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
+                done = run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
+            if not cancelled(ctx):
+                models.after(n)  # before anything that waits for this stage starts and sizes itself by the free memory
+            return done
         finally:
             sctx.on_backend = None
             sctx.park = None
@@ -2257,6 +2267,7 @@ def _run(
             job_report.attempts(ctx)
         if ok and "qa" in names:
             write_features(ctx)
+        models.end()
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
         # its lifetime, so no derived output waits for the master (docs/explanation/pipeline-order.md)
         importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states, ok)

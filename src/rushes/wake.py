@@ -25,7 +25,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from . import llm
+from . import llm, llm_release
 from .artifacts import chosen_shorts
 from .job_report import STAGE_JOBS
 from .util import is_loopback, log
@@ -64,6 +64,9 @@ class Model:
     def __init__(self, cfg: dict[str, Any], base: str, tell: Callable[[str, float], None] | None):
         self.cfg, self.base, self.tell = cfg, base, tell
         self.changed = threading.Condition()
+        self.run: llm_release.Run | None = None  # the run that loads it: it holds the model from then on
+        self.unwanted: llm_release.Run | None = None  # the run whose last question came before this model did
+        self.name = ""  # what the server calls the model it was asked to load
         self.busy = 0  # questions being answered now: the model is awake
         self.state = "down"
         self.last_answer = 0.0
@@ -72,12 +75,20 @@ class Model:
         with self.changed:
             if self.state in ("asking", "loading"):
                 return
-            self.state, self.t0 = "asking", time.monotonic()
+            self.state, self.t0, self.unwanted = "asking", time.monotonic(), None
             self.gives_up: dict[str, float] = {}  # which steps -> until when they wait for this load
         threading.Thread(target=self._load, name="rushes-wake", daemon=True).start()
         quiet = threading.Timer(QUIET_S, self._loading, (self.t0,))
         quiet.daemon = True
         quiet.start()
+
+    def still_loading(self, run: llm_release.Run) -> bool:
+        """Whether the model is not there yet; ``run`` then hears of its end (``Run.late``)."""
+        with self.changed:
+            if self.state not in ("asking", "loading"):
+                return False
+            self.unwanted = run
+            return True
 
     def _loading(self, t0: float) -> None:
         with self.changed:
@@ -92,10 +103,13 @@ class Model:
         with self.changed:
             told, secs = self.state == "loading", time.monotonic() - self.t0
             self.state, self.last_answer = state, time.monotonic()
+            unwanted, self.unwanted = self.unwanted, None
             self.changed.notify_all()
         if told:
             log(f"llm: the local model at {self.base} {'is ready' if state == 'ready' else 'did not load'} after {secs:.0f} s")
             self._say(state)
+        if unwanted is not None:
+            unwanted.late(self)
 
     def _say(self, state: str) -> None:
         if self.tell:
@@ -106,6 +120,10 @@ class Model:
         end = self.t0 + LOAD_MAX_S
         state = "down"
         try:
+            if self.run is not None:
+                self.run.hold(self)
+            else:
+                llm_release.rouse(self.cfg, self.base)
             up, model = llm.probe(self.base, llm.detect_timeout(self.cfg), strict=False)
             if not up and llm.is_silent(self.base):  # it takes connections but says nothing until the model is there
                 self._open(urllib.request.Request(f"{self.base}/models"), end)
@@ -122,8 +140,9 @@ class Model:
         self._end(state)
 
     def _one_token(self, model: str | None, end: float) -> None:
+        self.name = self.cfg.get("model") or model or "local"
         body = {
-            "model": self.cfg.get("model") or model or "local",
+            "model": self.name,
             "messages": [{"role": "user", "content": "Hi"}],
             "max_tokens": 1,
             "temperature": 0,
@@ -150,27 +169,31 @@ class Model:
             r.read(1 << 16)
 
 
-def start(cfg: dict[str, Any], tell: Callable[[str, float], None] | None = None) -> None:
+def start(cfg: dict[str, Any], tell: Callable[[str, float], None] | None = None, run: llm_release.Run | None = None) -> None:
     """Ask the local model of ``cfg`` for one token, in the background. Returns at once. With detection the first server
-    that is there is asked, as ``llm.detect_local`` picks it."""
+    that is there is asked, as ``llm.detect_local`` picks it. ``run`` frees the model again, asked by a step or not."""
     if cfg.get("provider") == "openai-compatible" and cfg.get("base_url"):
         if cfg.get("routing") != "local" or is_loopback(cfg["base_url"]):  # "local" asks no other computer
-            _begin(cfg, cfg["base_url"], tell)
+            _begin(cfg, cfg["base_url"], tell, run)
         return
 
     if cfg.get("provider", "auto") != "none":
         url, model, _ = llm.detect_local(cfg, announce=False)
         if url:
-            _begin(llm.local_cfg(cfg, url, model), url, tell)
+            _begin(llm.local_cfg(cfg, url, model), url, tell, run)
 
 
-def _begin(cfg: dict[str, Any], url: str, tell: Callable[[str, float], None] | None) -> None:
+def _begin(cfg: dict[str, Any], url: str, tell: Callable[[str, float], None] | None, run: llm_release.Run | None = None) -> None:
     base = url.rstrip("/")
     with _LOCK:
         model = _MODELS.get(base)
         if model is None:
             model = _MODELS[base] = Model(cfg, base, tell)
-        model.tell = tell or model.tell
+        model.tell, model.run = tell or model.tell, run
+    if run is not None:
+        run.woken = model
+        with model.changed:
+            model.unwanted = None  # wanted again, also when it is loading for the pass before
     model.begin()
 
 
@@ -254,4 +277,4 @@ def for_run(ctx: Ctx, stages: Iterable[str]) -> None:
 
         if not any("local" in order({**cfg, "job": job}) for s in asking_ for job in STAGE_JOBS[s]):
             return
-    start(cfg, ctx.events.model)
+    start(cfg, ctx.events.model, ctx._shared.get("llm_release"))

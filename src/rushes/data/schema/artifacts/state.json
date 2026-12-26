@@ -32,6 +32,33 @@
     "created": {
       "type": "string"
     },
+    "llm_release": {
+      "type": "object",
+      "description": "The last time a run asked a local model server to free its memory: after which step, each model with how it was asked and why not when it stayed, and MemAvailable before and after in MiB (null where the system does not say). Other steps that run meanwhile are in those numbers too.",
+      "required": ["at", "released", "models"],
+      "properties": {
+        "at": { "type": "string" },
+        "after": { "type": ["string", "null"] },
+        "released": { "type": "boolean" },
+        "secs": { "type": "number" },
+        "before_mib": { "type": ["integer", "null"] },
+        "after_mib": { "type": ["integer", "null"] },
+        "freed_mib": { "type": ["integer", "null"] },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["model", "released", "how", "why"],
+            "properties": {
+              "model": { "type": ["string", "null"] },
+              "released": { "type": "boolean" },
+              "how": { "enum": ["ollama", "llama.cpp", "vllm", "url", "cmd", null] },
+              "why": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "stages": {
       "type": "object",
       "additionalProperties": {

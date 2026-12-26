@@ -713,7 +713,7 @@ _never(
     "llm",
     "which AI service is used, and with which key",
     "routing services pins frames provider base_url model detect local_urls local_model thinking detect_timeout "
-    "api_key_env timeout max_tokens seed structured_output",
+    "api_key_env timeout max_tokens seed structured_output release release_url release_cmd",
 )
 
 

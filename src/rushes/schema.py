@@ -2902,6 +2902,24 @@ SPEC: dict[str, dict[str, tuple]] = {
             "validated after. A server that refuses the constraint gets free text, with the reason in the stage record.",
             {"enum": ["auto", "json_schema", "grammar", "tool", "none"]},
         ),
+        "release": (
+            S,
+            "After the last step of a run that asks a local model: auto = ask its server to free the model's memory (Ollama, "
+            "a llama.cpp router, vLLM in sleep mode, else llm.release_url or llm.release_cmd). The steps that come after have it "
+            "(docs/models.md). The server is never stopped and one on another computer is never asked. off = leave the model in memory.",
+            {"enum": ["auto", "off"]},
+        ),
+        "release_url": (
+            S,
+            "For a server that llm.release = auto cannot ask by itself: an address on this computer that frees its model (an "
+            "empty POST), e.g. http://127.0.0.1:8080/unload.",
+            {"x-rushes-connection": True},
+        ),
+        "release_cmd": (
+            L,
+            "The same as a command: a list of the program and its arguments, run without a shell (after llm.release_url).",
+            {"items": {"type": S}, "x-rushes-program": True},
+        ),
     },
 }
 

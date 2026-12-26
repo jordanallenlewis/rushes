@@ -33,7 +33,9 @@ MODES = ("record", "replay", "strict")
 # where the model runs and how long to wait for it: not part of what it answers
 _NOT_REQUEST = frozenset(
     {"provider", "model", "local_model", "base_url", "local_urls", "detect", "detect_timeout", "timeout", "api_key_env"}
+    | {"release", "release_url", "release_cmd"}
 )
+_NOT_TIERS = {"detect_timeout", "release", "release_url", "release_cmd"}  # nor which services there are
 _DATE = re.compile(r"(20\d\d-?[01]\d-?[0-3]\d)")
 
 
@@ -239,7 +241,7 @@ def tiers_fingerprint(cfg: dict[str, Any], store: ReplyStore, prompt: tuple[str,
 
     ts, _ = tiers(cfg)
     live = [[t.name, fingerprint(t.provider.cfg, store) or "none", _constraint(t.provider.cfg)] for t in ts]
-    name = "tiers:" + hashlib.sha256(canonical({k: v for k, v in cfg.items() if k != "detect_timeout"})).hexdigest()
+    name = "tiers:" + hashlib.sha256(canonical({k: v for k, v in cfg.items() if k not in _NOT_TIERS})).hexdigest()
     if cfg.get("job") and prompt:
         # The last known tiers include the exact guidance sent for this request.
         name += ":" + hashlib.sha256(canonical(prompt)).hexdigest()

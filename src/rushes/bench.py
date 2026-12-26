@@ -594,7 +594,23 @@ def llm_first_try(runs: list[Path]) -> dict[str, Any]:
     out = []
     for (tier, mode), r in sorted(rows.items()):
         out.append({"tier": tier, "constraint": mode, **r, "first_try_share": round(r["first_try"] / r["calls"], 3)})
-    return {"stage": "llm", "records": records, "rows": out}
+    return {"stage": "llm", "records": records, "rows": out, "freed": llm_freed(runs)}
+
+
+def llm_freed(runs: list[Path]) -> list[dict[str, Any]]:
+    """What the finished runs under ``runs`` got back when their local model left the memory (``rushes.llm_release``):
+    one row per model, with the available memory before and after."""
+    out = []
+    for run in runs:
+        for path in sorted(Path(run).rglob("state.json")):
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8")).get("llm_release") or {}
+            except (OSError, ValueError, AttributeError) as e:
+                log(f"bench llm: {path} skipped ({type(e).__name__})")
+                continue
+            memory = {k: doc.get(k) for k in ("after", "before_mib", "after_mib", "freed_mib")}
+            out += [{"run": str(path.parent), **row, **memory} for row in doc.get("models") or []]
+    return out
 
 
 def llm_table(res: dict[str, Any]) -> str:
@@ -604,4 +620,10 @@ def llm_table(res: dict[str, Any]) -> str:
             f"{r['tier']:<8} {r['constraint']:<12} {r['calls']:>5}  {r['valid']:>5}  {r['first_try']:>9}  "
             f"{r['first_try_share']:>5.0%}"
         )
+    if res.get("freed"):
+        lines += ["", "memory after the last question  free before  free after  back"]
+    for r in res.get("freed") or []:
+        name = f"{r['model']} ({r['how'] if r['released'] else r['why']})"
+        sizes = ["-" if r[k] is None else f"{r[k] / 1024:.1f} GB" for k in ("before_mib", "after_mib", "freed_mib")]
+        lines.append(f"{name:<30}  {sizes[0]:>11}  {sizes[1]:>10}  {sizes[2]}")
     return "\n".join(lines)

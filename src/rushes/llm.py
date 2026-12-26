@@ -234,6 +234,16 @@ class Provider:
         }
         return {"chosen_by": "model", **a, "prompt": a.get("prompt") or prompt_digest(self.system or system, user, schema)}
 
+    def release(self, note: Callable[[dict], None] = lambda undo: None) -> dict[str, Any]:
+        """Ask the provider to free its model's memory: ``{model, released, how, why}``. Only a server on this computer
+        is asked (`rushes.llm_release`); a hosted service and another computer never are. ``note`` hears what
+        has to be undone later, before the server is asked."""
+        from . import llm_release  # noqa: PLC0415
+
+        if self.cfg.get("provider") != "openai-compatible":
+            return {"model": self.cfg.get("model"), "released": False, "how": None, "why": "it is not a local server"}
+        return llm_release.free(self.cfg, note)
+
     def _content(self, user: str, *, anthropic: bool = False) -> str | list[dict]:
         if not self.cfg.get("images"):
             return user
@@ -297,10 +307,10 @@ class Provider:
             self._whole(doc.get("usage"), system, user)
             return doc["choices"][0]
 
-        from . import wake  # noqa: PLC0415
+        from . import llm_release, wake  # noqa: PLC0415
 
         try:
-            with wake.asking(base):
+            with wake.asking(base), llm_release.using(self.cfg, base, req_body["model"]):
                 choice = post(req_body, schema is not None)
         except NoRoom:
             raise

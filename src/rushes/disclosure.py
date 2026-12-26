@@ -41,6 +41,8 @@ OUTBOUND = {
     "rushes.wake:Model._load": "no take data: GET <url>/models, answered when the model is there",
     "rushes.wake:Model._one_token": "no take data: one fixed word, so that a sleeping model loads",
     "rushes.wake:Model._open": "no take data: sends the two requests above",
+    "rushes.llm_release:_ask": "loopback only, no take data: the name of a model, to free or wake it",
+    "rushes.llm_release:_post": "loopback only, no take data: an empty POST to llm.release_url",
     "rushes.llm:<module>": "no take data: builds the loopback opener",
     "rushes.cards:_fetch_once": "fetches the public page a source card cites (GET; the cited URL is the only take data)",
     "rushes.publish.youtube:_service": "signs in for a publish the user asked for",

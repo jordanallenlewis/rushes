@@ -346,6 +346,9 @@ NON_OUTPUT_KEYS = frozenset(
         "hardware.missing",
         "analyze.workers",
         "cache.range_max_gb",
+        "llm.release",
+        "llm.release_url",
+        "llm.release_cmd",
     }
 )
 

@@ -1,0 +1,1 @@
+After the last question of a run Rushes asks your local model server (Ollama, a llama.cpp router, vLLM in sleep mode, or your own command) to free the model's memory for the steps that follow. `llm.release = "off"` keeps the model loaded.

@@ -4384,6 +4384,27 @@
       "tool",
       "none"
      ]
+    },
+    "release": {
+     "type": "string",
+     "description": "After the last step of a run that asks a local model: auto = ask its server to free the model's memory (Ollama, a llama.cpp router, vLLM in sleep mode, else llm.release_url or llm.release_cmd). The steps that come after have it (docs/models.md). The server is never stopped and one on another computer is never asked. off = leave the model in memory.",
+     "enum": [
+      "auto",
+      "off"
+     ]
+    },
+    "release_url": {
+     "type": "string",
+     "description": "For a server that llm.release = auto cannot ask by itself: an address on this computer that frees its model (an empty POST), e.g. http://127.0.0.1:8080/unload.",
+     "x-rushes-connection": true
+    },
+    "release_cmd": {
+     "type": "array",
+     "description": "The same as a command: a list of the program and its arguments, run without a shell (after llm.release_url).",
+     "items": {
+      "type": "string"
+     },
+     "x-rushes-program": true
     }
    }
   },

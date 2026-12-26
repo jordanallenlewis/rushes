@@ -735,6 +735,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
 | `seed` | integer | 0.. | Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md). |
 | `structured_output` | string | `auto`, `json_schema`, `grammar`, `tool`, `none` | How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, validated after. A server that refuses the constraint gets free text, with the reason in the stage record. |
+| `release` | string | `auto`, `off` | After the last step of a run that asks a local model: auto = ask its server to free the model's memory (Ollama, a llama.cpp router, vLLM in sleep mode, else llm.release_url or llm.release_cmd). The steps that come after have it (docs/models.md). The server is never stopped and one on another computer is never asked. off = leave the model in memory. |
+| `release_url` | string |  | For a server that llm.release = auto cannot ask by itself: an address on this computer that frees its model (an empty POST), e.g. http://127.0.0.1:8080/unload. |
+| `release_cmd` | array |  | The same as a command: a list of the program and its arguments, run without a shell (after llm.release_url). |
 
 ## [depth.params]
 
