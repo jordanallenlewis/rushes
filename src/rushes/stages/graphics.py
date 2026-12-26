@@ -1238,7 +1238,7 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
             small = LG.only_small(heard, logo)
             leave(
                 logo,
-                "its name is only said as an ordinary word, without its capital letter"
+                "its name only stands in small letters, like an ordinary word: write it small in graphics.logos if it is meant"
                 if small
                 else "its name is not said in the edit",
             )
