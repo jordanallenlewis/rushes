@@ -145,10 +145,8 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
-        record, noted = (
-            made.origin_of(ctx.take, path),
-            _made(path, ctx),
-        )  # of the picture itself: the clip of a still has no record
+        record = made.origin_of(ctx.take, path)
+        noted = _made(path, ctx)  # of the picture itself: the clip of a still has no record
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)

@@ -85,8 +85,9 @@ private information as everything else that leaves this one.
 
 What comes back is not trusted either. Only a picture, or a clip that holds its own picture and sound, is opened, and Rushes
 writes it again before it keeps it. One kind of clip stays exactly as it came: one with signed content credentials, a proof
-of who made it that any change would break. It stays only when nothing else is in the file and
-its pictures per second fit your video. Otherwise it is written again too, and the proof is lost.
+of who made it that any change would break. It stays only when Rushes finds
+nothing else in the file and its pictures per second fit your video. Otherwise it is written again too, and the proof is
+lost. Rushes keeps the proof, but does not check who signed.
 
 ## Marked as generated
 

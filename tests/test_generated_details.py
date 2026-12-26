@@ -206,6 +206,7 @@ def test_a_finished_video_in_another_one_brings_what_is_known_along(tmp_path):
     a = _picture(first)
     _shows(first, a, out0=1.0)
     first.make()
+    assert F.look(first.out / "master.mp4", shown=False, heard=True).details == {}  # only its sound is used
     second = Run(tmp_path / "2")
     second.files.append(first.out / "master.mp4")
     rows = second.make().meta()["generated"]["details"]

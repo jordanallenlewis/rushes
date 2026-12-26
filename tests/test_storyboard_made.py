@@ -161,7 +161,7 @@ def test_the_broll_step_says_it_at_the_end(take, monkeypatch):  # noqa: F811
 def test_the_package_page_and_the_upload_details_name_them(take, monkeypatch):  # noqa: F811
     """What the notes on the finished video keep of each, from the b-roll step's spans: each once, with every time it shows."""
     a, b = one(take), one(take, suffix=".png", kind="still")
-    ctx, facts = _video(take, a, a, b), made_facts.Facts()
+    ctx, facts = _video(take, a, a, b), made_facts.of_span({"insert": "harbour.mov", "out0": 0.0, "made": "none"}, take)
     for span in json.loads(ctx.w("broll.json").read_text())["spans"]:
         facts += made_facts.of_span(span, take)
     rows = facts.record(made.file_of(take, a))["details"]

@@ -170,6 +170,35 @@ def test_signed_credentials_survive_the_whole_way(hostile, clean_clip, tmp_path)
     got = _sent(hostile, tmp_path, "fine.mp4", raw)
     assert got.path is not None and got.path.read_bytes() == raw
     assert not any("credentials" in n for n in got.notices)
+    side = json.loads(got.path.with_name(got.path.name + ".json").read_text())
+    assert side["bytes"] == len(raw) and len(side["sha256"]) == 64  # without our mark inside, this knows a copy
+
+
+@needs_ffmpeg
+def test_only_a_file_with_its_own_pictures_is_written_anew(private, tmp_path):
+    lists = tmp_path / "x.webm"
+    lists.write_text(DASH.format(file=private.with_suffix(".mp4")))
+    with pytest.raises(RuntimeError, match="could not normalise"):
+        generate._normalise_media(lists, tmp_path / "out.mp4", Capability.VIDEO_CLIP)
+
+
+@needs_ffmpeg
+def test_the_name_a_service_writes_costs_no_signature(clean_clip, tmp_path):
+    for n, name in enumerate(
+        ("ISO Media file produced by A Service Inc. Created on: 09/01/2025.", "Core Media Video", "\x1fSome Video Handler")
+    ):
+        f = tmp_path / f"{n}.mp4"
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", clean_clip, "-c", "copy", "-metadata:s:v", f"handler_name={name}", f]
+        subprocess.run(cmd, check=True)
+        assert generate.credentials.besides(f, generate.MADE_INPUT) == "", name
+
+
+@needs_ffmpeg
+def test_a_file_with_very_many_parts_is_given_up(clean_clip, monkeypatch):
+    clean_clip.write_bytes(clean_clip.read_bytes() + _box(b"free", b"") * 50)
+    assert generate.credentials.besides(clean_clip, generate.MADE_INPUT) == ""
+    monkeypatch.setattr(generate.credentials, "MOST", 60)
+    assert generate.credentials.besides(clean_clip, generate.MADE_INPUT) == generate.credentials.UNREADABLE
 
 
 def _with_more(clip, how):
@@ -194,6 +223,17 @@ def _with_more(clip, how):
         return _signed_by(extra)
     if how == "another box":
         return raw + _box(b"uuid", b"another program's" + text)
+    if how == "an unknown part":
+        return raw + _box(b"junk", text)
+    if how == "second credentials":
+        return raw + _box(b"uuid", generate.C2PA + text)
+    if how == "more picture data":
+        return raw + _box(b"mdat", text)
+    if how == "the first part":
+        size = int.from_bytes(raw[:4], "big")
+        return _box(b"ftyp", raw[8:size] + b"\0\0\0\0" + text + b" ") + raw[size:]
+    if how == "before the first part":
+        return _box(b"free", b"") + raw
     if how == "an empty place":
         return raw + _box(b"free", text)
     if how == "behind the end":
@@ -223,6 +263,11 @@ LOADED = [
     "a name",
     "a long text",
     "a link",
+    "an unknown part",
+    "second credentials",
+    "more picture data",
+    "the first part",
+    "before the first part",
 ]
 
 

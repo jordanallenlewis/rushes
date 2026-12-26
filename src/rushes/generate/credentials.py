@@ -5,13 +5,14 @@ file that somebody else wrote may only stay as it is when nothing else in it rea
 answers whether both go together. It knows the parts such a file is made of, and everything it does not know counts as
 something else. It does not check the signature: that says who made the clip, not that opening it is safe.
 
-Unused bytes inside the picture data or inside a part it knows are not looked for: no step reads them, and the same bytes in
-a clip that is written anew would be the picture itself.
+Two places can still hold more than they should, and no step reads either: the credentials themselves, whose text is not read
+or checked, and bytes that no picture uses inside the one block of picture data or inside another part it knows.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import BinaryIO
 
@@ -46,7 +47,11 @@ MOST = 100_000  # parts; a clip of ten minutes has a few thousand
 # what the program that wrote the file leaves in every one: its name, a date, letters for the kind of file. A long text, an
 # address or a link is somebody's own
 USUAL = {"major_brand", "minor_version", "compatible_brands", "creation_time", "language", "handler_name", "vendor_id", "encoder"}
-SHORT_NAME = re.compile(r"[\x00-\x1f]?[A-Za-z0-9 ._,+()\[\]-]{0,40}|[A-Za-z0-9]{0,80}|\d{4}-\d\d-\d\dT[\d:.]{8,15}Z")
+DATED = r"(?: Created on: \d\d/\d\d/\d{4}\.)?"  # some services write it behind their name
+SHORT_NAME = re.compile(
+    rf"[\x00-\x1f]?[A-Za-z0-9 ._,+()\[\]-]{{0,48}}{DATED}|[A-Za-z0-9]{{0,80}}|\d{{4}}-\d\d-\d\dT[\d:.]{{8,15}}Z"
+)
+BRANDS = re.compile(rb"[A-Za-z0-9 ]{0,160}")  # the kinds of file it says it is, four letters each
 UNREADABLE = "a part that cannot be read"
 
 
@@ -68,10 +73,10 @@ def besides(path: Path, options: tuple[str, ...]) -> str:
             if key not in USUAL or not SHORT_NAME.fullmatch(str(value)):
                 return "a note"
     with path.open("rb") as f:
-        return _parts(f, "", 0, path.stat().st_size, [0])
+        return _parts(f, "", 0, path.stat().st_size, Counter())
 
 
-def _parts(f: BinaryIO, parent: str, at: int, end: int, count: list[int]) -> str:
+def _parts(f: BinaryIO, parent: str, at: int, end: int, seen: Counter[bytes]) -> str:
     while at < end:
         f.seek(at)
         head = f.read(8)
@@ -80,11 +85,13 @@ def _parts(f: BinaryIO, parent: str, at: int, end: int, count: list[int]) -> str
             size, inside = int.from_bytes(f.read(8), "big"), at + 16
         elif size == 0 and not parent:
             size = end - at  # the last one, up to the end of the file
-        count[0] += 1
-        if len(head) < 8 or size < inside - at or at + size > end or count[0] > MOST:
+        seen[kind] += 1
+        if len(head) < 8 or size < inside - at or at + size > end or seen.total() > MOST:
             return UNREADABLE
-        if at == 0 and (kind != b"ftyp" or size > 4096):
+        if at == 0 and (kind != b"ftyp" or size > 4096 or not BRANDS.fullmatch(f.read(size - 8)[8:])):
             return UNREADABLE  # it could be taken for a file of another kind, such as a play list
+        if seen[b"uuid"] > 1 or seen[b"mdat"] > max(1, seen[b"moof"]):
+            return "a second block of data"  # a clip in pieces has one for each
         if kind not in PARTS[parent] or (kind == b"uuid" and f.read(16) != CONTENT):
             return "a part that Rushes does not know"
         if kind in (b"free", b"skip", b"wide") and _written(f, inside, at + size):
@@ -92,7 +99,7 @@ def _parts(f: BinaryIO, parent: str, at: int, end: int, count: list[int]) -> str
         if kind == b"url " and (size != 12 or f.read(4) != b"\0\0\0\1"):
             return "a link to another file"
         name = kind.decode("latin-1")
-        if name in PARTS and (found := _parts(f, name, inside + FIRST.get(name, 0), at + size, count)):
+        if name in PARTS and (found := _parts(f, name, inside + FIRST.get(name, 0), at + size, seen)):
             return found
         at += size
     return "" if at == end else UNREADABLE
