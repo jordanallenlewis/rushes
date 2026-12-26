@@ -297,3 +297,37 @@ def test_the_footage_log_and_the_storyboard_read_a_transcript_by_the_same_rules(
     assert _read_well(footage_log.transcript(tmp_path / "clip.mp4", tmp_path, prof, True, SECONDS)[0])
     row = {"path": str(tmp_path / "clip.mp4"), "duration": SECONDS}
     assert _read_well(hear_words(row, Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof), 1)["words"])
+
+
+VTT = "WEBVTT - made by hand v1 --> v2\nKind: captions\n\n{extra}\n\n00:01.000 --> 00:02.500 align:start\n<v Ann>Hello there.\n"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "NOTE changed v1 --> v2",
+        "NOTE\nnumbers 10 --> 20 were wrong,\n1 --> 2 as well",
+        "NOTE 00:00:05.000 --> 00:00:06.000 was cut",
+        "STYLE\n::cue(b) { color: red }",
+        "REGION\nid:fred\nwidth:40%",
+        "X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000",
+    ],
+)
+def test_what_a_subtitle_file_says_beside_its_words_is_passed_over(tmp_path, extra):
+    words = _words(tmp_path, "transcript.vtt", VTT.format(extra=extra))
+    assert [(w["w"], w["t0"]) for w in words] == [("Hello", 1.0), ("there.", 1.75)]
+
+
+@pytest.mark.parametrize(
+    ("cue", "says"),
+    [
+        ("2\n00:00:03,000 --> 00:00:04,000\nstep 1 --> step 2", "step 1 --> step 2"),
+        ("2\n00:00:03,000 --> 00:00:04,000\n1 --> 2", "1 --> 2"),
+        ("2\n00:00:03,000 --> 00:00:04,000\nNOTE this", "NOTE this"),
+        ("2\n00:00:03,000 --> 00:00:04,000\nfirst\n\nthen A1 --> B2 again", "first"),
+        ("2\n3 --> 4,5\nplain seconds", "plain seconds"),
+    ],
+)
+def test_an_arrow_somebody_said_or_wrote_is_no_time(tmp_path, cue, says):
+    words = _words(tmp_path, "transcript.srt", f"1\n00:00:01,000 --> 00:00:02,000\nHello\n\n{cue}\n")
+    assert " ".join(w["w"] for w in words) == f"Hello {says}"

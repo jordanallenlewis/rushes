@@ -432,7 +432,9 @@ def _ts(s: str) -> float:
 _CUE = re.compile(r"(?<![\w:.,-])(-?[\d:.,]+)\s*-->\s*(-?[\d:.,]+)(?!\w)")  # a shifted file can start before zero
 
 
-_TIMES = re.compile(r"\d\S*\s*-->\s*\S*\d")
+# the line of a cue that says when: a time has a colon (or both are plain seconds), an arrow somebody wrote has not
+_TIMES = re.compile(r"\d:\d\S*\s*-->|-->\s*\S*\d:\d|^\s*-?\d+(?:[.,]\d+)?\s*-->\s*-?\d+(?:[.,]\d+)?\s*$")
+_NOTE = re.compile(r"\s*NOTE(?:\s|$)")  # a remark in a .vtt file, also one with times in it
 
 
 def _unreadable(p: Path, why: str) -> RushesError:
@@ -482,10 +484,13 @@ def read_sidecar(p: Path) -> list[dict]:
             raise _unreadable(p, 'a word in it has no "w" (the word), "t0" or "t1" (its start and end in seconds)') from None
     words = []
     text = text.replace("\r", "")
+    vtt = p.suffix.lower() == ".vtt" or text.lstrip("\ufeff \n").startswith("WEBVTT")
     if "-->" not in text and text.strip() and not text.lstrip().startswith("WEBVTT"):
         raise _unreadable(p, "it holds text but no times")
     for b in re.split(r"\n\s*\n", text):
         lines = b.splitlines()
+        if vtt and _NOTE.match(b):
+            continue
         at = next((i for i, ln in enumerate(lines) if _TIMES.search(ln)), None)  # not an arrow somebody wrote in the text
         if at is None:
             continue
