@@ -1228,3 +1228,39 @@ def test_the_reader_of_a_recorded_profile(tmp_path):
 def test_the_test_would_see_a_missing_credit():
     with pytest.raises(AssertionError, match="is missing"):
         _names_all("Footage\nJane Doe")
+
+
+def test_a_short_owes_only_the_pictures_in_its_own_seconds(ctx_factory, tmp_path):
+    from rushes.stages import shorts
+
+    opening = _with_source(tmp_path / "opening.mp4")
+    closing = _with_source(tmp_path / "closing.mp4", "boat.mkv")
+    ctx = ctx_factory(**{"render.intro": str(opening), "render.outro": str(closing)})
+    main = _with_source(tmp_path / "main.mp4", "ice.jpg")
+    jsave(ctx.w("ingest.json"), {"main": str(main)})
+    jsave(ctx.w("edl.json"), {"out_fps": 30, "intro": {"place": "after_hook", "at_frame": 150, "frames": 60}})
+    assert set(owed.of_run(ctx.outdir, ctx.p)) == {main.name, opening.name, closing.name}
+    for start in range(20):
+        item = {"t0": start, "t1": start + 4, "text": "A walk.", "fit": "reframe", "overlays": []}
+        shorts._owe(ctx, item)
+        expected = {main.name, opening.name} if start < 7 and start + 4 > 5 else {main.name}
+        assert set(item["shown"]) == expected
+        assert OWED["boat.mkv"][0] not in item["description"]
+    edl = {"out_fps": 30, "intro": {"place": "after_hook", "at_frame": 150, "frames": 60}}
+    edl["pieces"] = [{"src0": 0, "src1": 5, "out0": 0, "out1": 5}, {"src0": 5, "src1": 9, "out0": 7, "out1": 11}]
+    jsave(ctx.w("edl.json"), edl)
+    assert set(owed.of_short(ctx.outdir, {"t0": 5, "t1": 7}, ctx.p)) == {opening.name}
+    jsave(ctx.w("edl.json"), {"out_fps": 30, "intro": {"place": "start", "frames": 60}})
+    assert set(owed.of_short(ctx.outdir, {"t0": 0, "t1": 4}, ctx.p)) == {main.name}
+
+
+def test_a_short_uses_the_selected_camera_and_only_the_joined_clips_it_shows(tmp_path):
+    run = tmp_path / "_rushes" / "x"
+    (run / "work").mkdir(parents=True)
+    cam, first, second = [_with_source(tmp_path / f"{name}.mp4") for name in ("cam", "first", "second")]
+    clips = [{"file": f.name, "t0": i * 5, "t1": i * 5 + 5} for i, f in enumerate((first, second))]
+    jsave(run / "work" / "ingest.json", {"cam": str(cam), "clips": clips, "clip_files": [str(first), str(second)]})
+    jsave(run / "work" / "edl.json", {"pieces": [{"src0": 2, "src1": 10, "out0": 0, "out1": 8}]})
+    item = {"t0": 3, "t1": 6, "base": "main"}
+    assert set(owed.of_short(run, item, {}.get)) == {"second.mp4"}
+    assert set(owed.of_short(run, item | {"base": "cam"}, {}.get)) == {"cam.mp4"}

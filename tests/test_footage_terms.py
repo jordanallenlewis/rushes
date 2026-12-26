@@ -132,3 +132,14 @@ def test_text_of_many_open_brackets_is_read_at_once():
 
 def test_text_that_cannot_be_written_is_cleaned():
     assert terms.plain("A \ud800 walk\u2028here\x85") == "A walk here"
+
+
+@pytest.mark.parametrize("words", ["Sunrise at Cape Hatteras, NC", "Waterfall with an ND filter", "Adelaide, SA", "2 ND street"])
+def test_a_place_or_a_filter_is_no_licence(words):
+    assert terms.forbidden({"title": words, "description": words}) == ""
+    assert terms.forbidden({"title": words, "license": "CC BY-NC 4.0"}) != ""
+
+
+@pytest.mark.parametrize("sign", ["NC", "cc-nc", "BY-SA", "CC BY ND 4.0"])
+def test_the_letters_count_where_a_licence_is_named(sign):
+    assert terms.of(sign)[0] is None

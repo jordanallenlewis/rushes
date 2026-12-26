@@ -25,13 +25,13 @@ from uuid import uuid4
 from ..artifacts import read_artifact
 from ..cache import atomic_write, file_lock, read_text_shared
 from ..contract import RushesError
+from ..timeline import intro_frame_range, output_fps
 from ..util import jsave, user_cache_dir
 from . import sources as S
 
 HEAD = "Footage"
 VIDEO = ".mp4"  # what a wall and a reel are: one file of a name, so one list and one text of credits
 MOST = 5000  # characters YouTube takes in a description
-NEAR_S = 0.5  # a Short begins and ends this much around its words
 Shown = dict[str, dict[str, Any] | None]  # a picture's name -> its source; None: nobody knows where it is from
 Get = Callable[[str], Any]  # a value of the profile
 
@@ -159,19 +159,37 @@ def notes_of(path: Path) -> list[Path]:
     return [p for p in at if p.is_file()]
 
 
+def bumpers(get: Get) -> list[Path]:
+    return [Path(str(v)).expanduser() for k in ("render.intro", "render.outro") if (v := get(k))]
+
+
+def _recordings(run: Path, base: str = "", spans: list[tuple[float, float]] | None = None) -> list[Path]:
+    if spans == []:
+        return []
+    ing = _json(Path(run) / "work" / "ingest.json")
+    if not isinstance(ing, dict):
+        return []
+    roles = (base, "audio_file") if base else ("main", "cam", "audio_file")
+    files = [Path(str(ing[k])) for k in roles if ing.get(k)]
+    if base == "cam":
+        return files
+    take, joined, clips = Path(run).resolve().parent.parent, ing.get("clip_files"), ing.get("clips")
+    if isinstance(joined, list) and (spans is None or not clips):
+        files += [Path(c) for c in joined if isinstance(c, str)]
+    elif isinstance(clips, list):
+        for i, clip in enumerate(clips):
+            if not isinstance(clip, dict) or not clip.get("file"):
+                continue
+            if spans is not None and not any(clip["t0"] < b and clip["t1"] > a for a, b in spans):
+                continue
+            files.append(Path(joined[i]) if isinstance(joined, list) and i < len(joined) else take / clip["file"])
+    return files
+
+
 def files_with_a_source(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> list[Path]:
     """The recordings, the intro and the outro of a run that have a source file beside them (or should have one)."""
     seen |= {Path(run).resolve()}
-    ing = _json(Path(run) / "work" / "ingest.json")
-    ing = ing if isinstance(ing, dict) else {}
-    files = [Path(str(v)).expanduser() for k in ("render.intro", "render.outro") if (v := get(k))]
-    files += [Path(str(ing[k])) for k in ("main", "cam", "audio_file") if ing.get(k)]
-    # several recordings joined into the main one; an older ingest wrote only their names
-    take, joined, clips = Path(run).resolve().parent.parent, ing.get("clip_files"), ing.get("clips")
-    if isinstance(joined, list):
-        files += [Path(c) for c in joined if isinstance(c, str)]
-    elif isinstance(clips, list):
-        files += [take / str(c["file"]) for c in clips if isinstance(c, dict) and c.get("file")]
+    files = bumpers(get) + _recordings(run)
     return [p for p in dict.fromkeys(files) if p.is_file() and (of_file(p, seen) or S.beside(p).exists())]
 
 
@@ -181,12 +199,18 @@ def notes(run: Path, get: Get) -> list[Path]:
     return [f for p in there for f in notes_of(p)]
 
 
-def others(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
+def others(run: Path, get: Get, seen: frozenset[Path] = frozenset(), *, unknown: list[str] | None = None) -> Shown:
     """What the recordings, the intro and the outro show of others."""
     out: Shown = {}
     seen |= {Path(run).resolve()}
-    for p in files_with_a_source(run, get, seen):
-        join(out, of_file(p, seen))
+    ends = bumpers(get)
+    for p in dict.fromkeys(ends + _recordings(run)):
+        if not p.is_file():
+            continue
+        inside = of_file(p, seen)
+        if unknown is not None and not inside and p in ends:
+            unknown.append(p.name)
+        join(out, inside)
     return out
 
 
@@ -235,22 +259,36 @@ def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     return now
 
 
-def of_short(run: Path, item: dict[str, Any], get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
+def of_short(
+    run: Path, item: dict[str, Any], get: Get, seen: frozenset[Path] = frozenset(), *, window: tuple[float, float] | None = None
+) -> Shown:
     """Every picture of others in one Short (an item of out/shorts.json): the pictures laid over the voice that it kept,
     and the recordings. Only a reframed Short shows the former; where it does not say which, all that show meanwhile."""
     if isinstance(item.get("shown"), dict):
         return dict(item["shown"])  # what was put in when it was made
     doc = _broll(run)
-    a, b = float(item.get("t0") or 0.0) - NEAR_S, float(item.get("t1") or 0.0) + NEAR_S
+    a, b = window or (float(item.get("t0") or 0.0), float(item.get("t1") or 0.0))
     out: Shown = {}
     if item.get("fit", "reframe") == "reframe":
         kept = {str(o.get("id")) for o in item["overlays"]} if "overlays" in item else None
         for sp in doc.get("spans") or []:
             name = str(sp.get("insert"))
-            here = str(sp.get("overlay")) in kept if kept is not None and sp.get("overlay") else sp["out0"] < b and sp["out1"] > a
+            here = str(sp.get("overlay")) in kept if kept is not None else sp["out0"] < b and sp["out1"] > a
             if here:
                 out |= of_insert(doc, name)
-    join(out, others(run, get, seen))
+    edl = _json(Path(run) / "work" / "edl.json") or {}
+    pieces = edl.get("pieces") or []
+    spans = [
+        (p["src0"] + max(0, a - p["out0"]), p["src1"] - max(0, p["out1"] - b)) for p in pieces if p["out0"] < b and p["out1"] > a
+    ]
+    files = _recordings(run, item.get("base", "main"), spans if pieces else None)
+    if intro := intro_frame_range(edl):
+        fps = output_fps(edl)
+        if intro[0] < round(b * fps) and intro[1] > round(a * fps) and (path := get("render.intro")):
+            files.append(Path(path).expanduser())
+    for p in files:
+        if p.is_file():
+            join(out, of_file(p, seen | {Path(run).resolve()}))
     return out
 
 

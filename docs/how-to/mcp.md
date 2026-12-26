@@ -168,7 +168,7 @@ The envelope itself only gains [`next`](#what-an-answer-holds).
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
 | `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, large words, title and music. Answer its questions. |
-| `rushes_footage` | Find free footage for a part in public libraries, and put it in with its source and terms. |
+| `rushes_footage` | Find free footage, preview a result as a small picture with its link, and put it in with its source and terms. |
 | `rushes_storyboard_approve` | Approve the version you read, or take that back. |
 | **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |

@@ -354,3 +354,29 @@ def test_each_line_fades_as_its_own_clip_and_a_longer_line_not_at_all(ctx_factor
     _run(ctx)
     lines = {o["out0"]: o.get("fade") for o in overlays.load(ctx) if o["kind"] == CR.KIND}
     assert lines == {0.0: None, 2.0: {"in": 0.2, "out": 0.3}, 8.0: {"in": 0.4, "out": 0.1}}
+
+
+@pytest.mark.parametrize("insert", [False, True])
+@pytest.mark.parametrize(
+    "opening, closing", [("intro", ""), ("", "end"), ("intro", "end"), ("logo", "logo"), ("a clip", "b clip")]
+)
+def test_outside_opening_and_closing_without_sources_are_named(ctx_factory, tmp_path, insert, opening, closing):
+    from rushes.stages import qa
+
+    ctx = _ctx(ctx_factory)
+    for where, name in (("intro", opening), ("outro", closing)):
+        if not name:
+            continue
+        path = tmp_path / f"{name}.mp4"
+        path.write_bytes(b"clip")
+        ctx.profile.values[f"render.{where}"] = str(path)
+    if insert:
+        _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], set())
+        _sources(ctx)
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+    qa.picture_sources_gate(r)
+    names = list(dict.fromkeys(f"{n}.mp4" for n in (opening, closing) if n))
+    assert r.info["picture_sources"]["unknown"] == names
+    assert not r.info["picture_sources"]["lost"]
+    assert all(name in r.notices[0] for name in names)
+    assert r.gates.get("picture_sources", True)

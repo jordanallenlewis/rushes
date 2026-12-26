@@ -62,3 +62,10 @@ def test_a_picture_model_goes_before_all(film, monkeypatch):
 def test_a_clip_that_gives_no_pictures(monkeypatch):
     monkeypatch.setattr(stretch, "pictures", lambda *a: np.zeros((0, 36, 64), np.float32))
     assert stretch.suggest(None, 30.0, 5.0, "x")[0]["from"] == 0.0
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_the_last_half_second_can_match_a_caption(film):
+    seconds = film((10, None))
+    best = stretch.suggest(None, seconds, 0.5, "glacier", [(9.5, 10, "glacier")])[0]
+    assert best["from"] == 9.5 and "glacier" in best["why"]

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import shutil
 import time
@@ -149,12 +150,10 @@ def _marked_since(take: Path, run: Path, stop: Callable[[], bool] | None) -> Cal
     return over
 
 
-def id_of(library: str, key: str) -> str:
-    return hashlib.sha256(f"{library}\n{key}".encode()).hexdigest()[:16]
-
-
-def _keep(take: Path, found: libraries.Found) -> dict[str, Any]:
-    row = {"id": id_of(found.library, found.key), **vars(found)}
+def _keep(take: Path, found: libraries.Found, words: str) -> dict[str, Any]:
+    media = hashlib.sha256(json.dumps(vars(found), sort_keys=True).encode()).hexdigest()[:16]
+    key = hashlib.sha256(f"{media}\n{words}".encode()).hexdigest()[:16]
+    row = {"id": key, "media": media, "words": words, **vars(found)}
     folder = scratch(take) / "answers"
     with atomic_write(folder / f"{row['id']}.json") as tmp:
         tmp.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
@@ -163,22 +162,29 @@ def _keep(take: Path, found: libraries.Found) -> dict[str, Any]:
 
 def _prune(take: Path) -> None:
     fetch.tidy(scratch(take))
-    dated = []
-    for p in (scratch(take) / "answers").glob("*.json"):
-        try:
-            dated.append((p.stat().st_mtime, p))
-        except OSError:
-            pass  # another search tidied it away
-    for _, p in sorted(dated)[:-KEEP]:
-        p.unlink(missing_ok=True)
-        shutil.rmtree(scratch(take) / "looks" / p.stem, ignore_errors=True)
+    for folder in ("answers", "looks"):
+        dated = []
+        for p in (scratch(take) / folder).glob("*"):
+            if not ID.fullmatch(p.stem):
+                continue
+            try:
+                dated.append((p.stat().st_mtime, p))
+            except OSError:
+                pass  # another search tidied it away
+        for _, p in sorted(dated)[:-KEEP]:
+            if folder == "answers":
+                p.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(p, ignore_errors=True)
 
 
 def kept(take: Path, key: str) -> dict[str, Any]:
     """An answer of an earlier search."""
     if ID.fullmatch(str(key)):
         try:
-            return json.loads(read_text_shared(scratch(take) / "answers" / f"{key}.json"))
+            row = json.loads(read_text_shared(scratch(take) / "answers" / f"{key}.json"))
+            if isinstance(row, dict) and ID.fullmatch(str(row.get("media"))) and row.get("words"):
+                return row
         except (OSError, ValueError):
             pass
     raise RushesError("usage", "This picture is not among the results.", fix="search again")
@@ -236,7 +242,7 @@ def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VID
     here = {
         (d["library"], d["key"]): p.name for p in sources.files(take) if (d := sources.read(p)) and "library" in d and "key" in d
     }
-    rows = [shown(take, _keep(take, f), here) for f in turns]
+    rows = [shown(take, _keep(take, f, text), here) for f in turns]
     _prune(take)
     return {
         "words": text, "kind": kind, "asked": [x.name for x in to], "results": rows, "left_out": dict(left),
@@ -247,10 +253,17 @@ def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VID
 def look(take: Path, run: Path, key: str, what: str) -> str:
     """The small picture or the preview of a result, as a path below the take."""
     row, name = kept(take, key), LOOKS[what]
-    rel = f"{SCRATCH}/looks/{key}/{name}"
+    rel = f"{SCRATCH}/looks/{row['media']}/{name}"
     if not (Path(take) / rel).is_file():
         may = lambda: refuse_private(take, run)  # noqa: E731
-        fetch.look(row, libraries.of(row["library"]), what, Path(take) / rel, may=may, stop=_marked_since(take, run, None))
+        lib, dst = libraries.of(row["library"]), Path(take) / rel
+        stop = _marked_since(take, run, None)
+        if row[what] == row["best"]:
+            fetch.bring(take, row, lib, scratch(take), may=may, stop=stop, preview=dst)
+        elif what == "picture" and not row["picture"] and row["preview"]:
+            fetch.poster(Path(take) / look(take, run, key, "preview"), dst, stop)
+        else:
+            fetch.look(row, lib, what, dst, may=may, stop=stop)
     return rel
 
 
@@ -258,7 +271,7 @@ def _said(
     take: Path, run: Path, row: dict[str, Any], lib: libraries.Library, stop: Callable[[], bool] | None = None
 ) -> list[tuple[float, float, str]]:
     """The library's captions of a clip, kept beside its other looks; none is no trouble."""
-    p = scratch(take) / "looks" / row["id"] / "captions.txt"
+    p = scratch(take) / "looks" / row["media"] / "captions.txt"
     if not p.is_file():
         if not row["captions"] or projects.is_private(run, take):
             return []
@@ -280,20 +293,38 @@ def _said(
 @net.room()
 def get(
     take: Path, run: Path, prof: Any, key: str, part: Any = None, words: str = "", *, tell: net.Progress | None = None,
-    stop: Callable[[], bool] | None = None,
+    stop: Callable[[], bool] | None = None, seconds: float | None = None, word: str = "",
 ) -> dict[str, Any]:  # fmt: skip
     """Bring a result into the project and say which seconds of it fit the part: ``{file, kind, stretches, source, ...}``."""
+    from ..storyboard import steer  # noqa: PLC0415
+
     row = kept(take, key)
+    if words and words != row["words"]:
+        raise RushesError("usage", "These words belong to a different search.", fix="search again")
     lib = libraries.of(row["library"])
-    about = words_for(take, run, prof, part) if part is not None else {"seconds": 6.0, "words": "", "text": ""}
+
+    hold = 6.0
+    if part is not None:
+        table = _table(take, run, prof)
+        beat = table.part(part)
+        hold = beat["s"]
+        if word:
+            hold -= steer.played(beat["spans"], table.picture_start(beat, word)["t"])
+    if seconds is not None:
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise RushesError("usage", "Choose a length greater than zero.")
+        hold = min(hold, seconds)
+    if hold < steer.PICTURE_MIN_S:
+        raise RushesError("usage", "There is no time to show this picture.", fix="allow at least half a second")
+    searched = row["words"]
 
     def stretches(path: Path, facts: dict[str, Any], stop: Callable[[], bool] | None = None) -> list[dict[str, Any]]:
         if row["kind"] == libraries.PHOTO:
             return []
-        hold = max(0.5, float(about["seconds"]))
-        return stretch.suggest(
-            path, sources.seconds(path, facts), hold, words or about["words"], _said(take, run, row, lib, stop), stop
-        )
+        duration = sources.seconds(path, facts)
+        if duration < steer.PICTURE_MIN_S:
+            raise RushesError("usage", "This clip is shorter than half a second.", fix="choose a longer clip")
+        return stretch.suggest(path, duration, hold, searched, _said(take, run, row, lib, stop), stop)
 
     there = fetch.there(take, row)
     if there is None:
@@ -329,7 +360,7 @@ def use(
     """``get``, then the picture over the part, as one change of the storyboard that one undo takes back."""
     from ..storyboard import steer  # noqa: PLC0415
 
-    got = get(take, run, prof, key, part, tell=tell)
+    got = get(take, run, prof, key, part, tell=tell, seconds=seconds, word=word)
     at = got["stretches"][0]["from"] if start is None and got["stretches"] else start or 0.0
     change: dict[str, Any] = {"do": "picture", "part": part, "file": got["file"]}
     change |= {"from": at} if got["kind"] == "clip" else {}

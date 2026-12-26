@@ -85,3 +85,44 @@ it('says that it stopped only when the server does', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
   vi.useRealTimers();
 });
+
+it('switches libraries with the last submitted words even while the field is being edited', async () => {
+  const { client } = open();
+  const input = await screen.findByLabelText('Search words');
+  await waitFor(() => expect(input).toHaveValue('old ice'));
+  await fireEvent.click(screen.getByText('Search'));
+  for (const [i, draft] of ['', 'sea lions', '  ', 'ice!', ...Array.from({ length: 16 }, (_, n) => `private draft ${n}`)].entries()) {
+    await fireEvent.input(input, { target: { value: draft } });
+    await fireEvent.click(screen.getByText(i % 2 ? 'Videos' : 'Photos'));
+    expect(client.footageFind).toHaveBeenLastCalledWith('take', 'profile', 'old ice', i % 2 ? 'video' : 'photo');
+    expect(input).toHaveValue(draft);
+  }
+  await fireEvent.click(screen.getByText('Search'));
+  await fireEvent.click(screen.getByText('Photos'));
+  expect(client.footageFind).toHaveBeenLastCalledWith('take', 'profile', 'private draft 15', 'photo');
+});
+
+it.each([true, false])('ignores a late answer after changing kind (error %s)', async (error) => {
+  const { client } = open();
+  await waitFor(() => expect(screen.getByLabelText('Search words')).toHaveValue('old ice'));
+  let finish!: () => void;
+  const wait = new Promise<void>((done) => { finish = done; });
+  const answer = client.footageFind.getMockImplementation()!;
+  for (let n = 0; n < 20; n++) {
+    client.footageFind.mockImplementationOnce(async (...args) => {
+      await wait;
+      if (error) throw new Error('Old search failed.');
+      return answer(...args);
+    });
+  }
+  client.footageFind.mockImplementationOnce(async (...args) => ({ ...await answer(...args), results: [{ ...row, title: 'Snow', kind: 'video' }] }));
+  await fireEvent.click(screen.getByText('Search'));
+  await fireEvent.input(screen.getByLabelText('Search words'), { target: { value: 'unsent' } });
+  for (let n = 0; n < 20; n++) await fireEvent.click(screen.getByText(n % 2 ? 'Videos' : 'Photos'));
+  finish();
+  await waitFor(() => expect(screen.getByText('Search')).toBeEnabled());
+  expect(client.footageFind).toHaveBeenLastCalledWith('take', 'profile', 'old ice', 'video');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByLabelText('Use Ice')).toBeNull();
+  expect(screen.getByLabelText('Use Snow')).toBeVisible();
+});

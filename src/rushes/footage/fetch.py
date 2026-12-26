@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from ..cache import file_lock, replace_shared
+from ..cache import atomic_write, file_lock, replace_shared
 from ..contract import RushesError
 from ..media import MEDIA_INPUT, format_duration, fps_of, probe, probe_media, video_stream
 from ..source_tags import DROP
@@ -275,6 +275,15 @@ def look(
     return dst
 
 
+@room()
+def poster(video: Path, dst: Path, stop: Stop | None) -> None:
+    """A frame of a checked preview when the library gives no small picture."""
+    with atomic_write(dst) as tmp:
+        args = ["-i", str(video), "-frames:v", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease"]
+        if not _ffmpeg([*args, "-c:v", "mjpeg", "-f", "image2", str(tmp)], OPENS_S, stop) or not tmp.stat().st_size:
+            raise Refused("Rushes could not read a picture from this preview.")
+
+
 def there(take: Path, row: dict[str, Any]) -> tuple[Path, dict] | None:
     """The file of a search result when it is in the take already, with its source."""
     for p in sources.files(take):
@@ -316,16 +325,28 @@ def _tidy(scratch: Path) -> None:
             pass
 
 
+def _keep(new: Path, path: Path, doc: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        sources.write(path, doc)
+        replace_shared(new, path)
+    except BaseException:
+        if not path.exists():
+            sources.beside(path).unlink(missing_ok=True)
+        raise
+
+
 @room()
 def bring(
     take: Path, row: dict[str, Any], lib: Library, scratch: Path, *, tell: Progress | None = None, stop: Stop | None = None,
-    may: Callable[[], None] | None = None, last: Callable[[Path, dict[str, Any]], Any] | None = None,
+    preview: Path | None = None, may: Callable[[], None] | None = None, last: Callable[[Path, dict[str, Any]], Any] | None = None,
 ) -> tuple[Path, dict, Any]:  # fmt: skip
     """The file of a search result in ``<take>/found`` with its source beside it: ``(path, source, what last gave)``.
 
     ``may`` is called right before the library is asked; what it raises keeps that from happening. ``last`` gets the
     checked file before it is kept (None: the file was there already). ``stop`` is asked all along: until the moment the
-    file is kept, whoever stops it finds nothing of it."""
+    file is kept, whoever stops it finds nothing of it. When the preview is the original, the checked file waits in
+    scratch until the person chooses it."""
     if not T.allowed(row["terms"]):
         raise Refused("The terms of this picture do not allow the use.", "choose another one")
     root = sources.folder(take)
@@ -337,12 +358,38 @@ def bring(
         if stop is not None and stop():
             raise Stopped
 
+    photo = row["kind"] == PHOTO
+    end = sources.STILL_END if photo else sources.VIDEO_END
+    saved = scratch / "looks" / row.get("media", row["id"]) / ("original" + end)
+
+    def show(path: Path) -> None:
+        if preview is not None and not preview.exists():
+            with atomic_write(preview) as tmp:
+                if photo:
+                    clean_photo(path, tmp, side=640, quality=85)
+                else:
+                    clean_video(path, tmp, "mp4", stop)
+                on()
+
     with file_lock(scratch / "bring.lock", on):
         if (old := there(take, row)) is not None:
+            show(old[0])
             return *old, None
         _tidy(scratch)
-        photo = row["kind"] == PHOTO
+        if saved.is_file() and (doc := sources.known(saved)) and doc.get("address") == row["best"]:
+            if preview is not None:
+                show(saved)
+                return saved, doc, None
+            path = root / (name_of(row, doc["sha256"]) + end)
+            more = last(saved, doc) if last is not None else None
+            on()
+            _keep(saved, path, doc)
+            sources.beside(saved).unlink(missing_ok=True)
+            return path, doc, more
         most = PHOTO_MOST if photo else VIDEO_MOST
+        seconds = PHOTO_S if photo else VIDEO_S
+        if preview is not None:
+            most, seconds = (PICTURE_MOST, PICTURE_S) if photo else (PREVIEW_MOST, PREVIEW_S)
         if 2 * (row.get("bytes") or 0) > shutil.disk_usage(scratch).free:
             raise no_room()
         own = scratch / uuid4().hex  # a folder of its own: nothing else lies beside what arrives
@@ -352,14 +399,12 @@ def bring(
             with lib.room:
                 if may is not None:
                     may()
-                got = download(
-                    row["best"], lib.hosts, raw, most=most, seconds=PHOTO_S if photo else VIDEO_S, tell=tell, stop=stop
-                )
+                got = download(row["best"], lib.hosts, raw, most=most, seconds=seconds, tell=tell, stop=stop)
             if row.get("sha1") and got["sha1"] != row["sha1"].lower():
                 raise Refused("The file is not the one the library describes. It was not kept.")
             facts = clean_photo(raw, new) if photo else clean_video(raw, new, stop=stop)
             digest = sources.sha256(new)
-            path = root / (name_of(row, digest) + (sources.STILL_END if photo else sources.VIDEO_END))
+            path = saved if preview is not None else root / (name_of(row, digest) + end)
             doc = {
                 "library": row["library"], "library_name": lib.name, "key": row["key"], "title": row["title"], "maker": row["maker"],
                 "page": row["page"], "address": row["best"], "licence": row["terms"], "got": now(), "kind": row["kind"],
@@ -368,14 +413,8 @@ def bring(
             }  # fmt: skip
             more = last(new, facts) if last is not None else None
             on()
-            root.mkdir(exist_ok=True)
-            try:
-                sources.write(path, doc)  # first the source, then the file: never a picture nobody knows
-                replace_shared(new, path)
-            except BaseException:
-                if not path.exists():
-                    sources.beside(path).unlink(missing_ok=True)
-                raise
+            _keep(new, path, doc)
+            show(path)
             return path, {"schema": sources.SCHEMA, **doc}, more
         finally:
             shutil.rmtree(own, ignore_errors=True)

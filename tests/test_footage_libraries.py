@@ -255,3 +255,133 @@ def test_one_damaged_entry_of_the_others_costs_one_entry(lib):
         return Web().json(url, lib.hosts)
 
     assert len(lib.search("walk", L.VIDEO, get).found) == 1
+
+
+def test_space_requests_images_for_photos():
+    _, web = search(L.Space(), L.PHOTO)
+    assert parse_qs(urlsplit(web.asked[0]).query)["media_type"] == ["image"]
+
+
+@pytest.mark.parametrize(
+    "restriction",
+    [
+        "Commercial use prohibited",
+        "May not be used commercially",
+        "Cannot be used for commercial purposes",
+        "Commercial use forbidden",
+        "Commercial use is not allowed",
+        "Commercial use requires approval",
+        "Commercial reproduction prohibited",
+        "For educational use",
+        "Only for personal use",
+        "For editorial use",
+        "Private use",
+        "Use only for education",
+        "Not for commercial use",
+        "No commercial use",
+        "Commercial use is prohibited",
+        "Non-commercial only",
+        "For educational use only",
+        "Educational purposes only",
+        "Educational only",
+        "Editorial use only",
+        "Personal use only",
+        "For research only",
+        "ALL rights reserved",
+        "No derivatives",
+        "No derivative works",
+        "No modifications",
+        "May not be edited",
+        "Permission required",
+        "Permission must be obtained",
+        "Use with permission only",
+        "May not be reproduced",
+        "No resale",
+        "Prior written permission is required",
+        "Requires permission",
+        "Do not redistribute",
+        "CC BY-NC 4.0",
+        "CC BY-ND",
+        "CC BY-SA",
+        "Rights unknown",
+        "All&nbsp;rights <i>reserved</i>",
+        "Not for\ncommercial use",
+    ],
+)
+def test_restrictions_anywhere_in_one_entry_leave_its_neighbours_alone(restriction, monkeypatch):
+    from copy import deepcopy
+
+    from . import footage_fake
+
+    answers = deepcopy(ANSWERS)
+    monkeypatch.setattr(footage_fake, "ANSWERS", answers)
+    for lib, place, field in (
+        (L.Space(), answers["nasa"]["search"]["collection"]["items"][0]["data"][0], "description"),
+        (L.Space(), answers["nasa"]["facts"], "XMP-dc:Rights"),
+        (L.Commons(), answers["commons"]["query"]["pages"][1]["videoinfo"][0]["extmetadata"], "ImageDescription"),
+        (L.OldFilms(), answers["prelinger"]["search"]["response"]["docs"][0], "notes"),
+        (L.OldFilms(), answers["prelinger"]["item"]["metadata"], "description"),
+        (L.OldFilms(), answers["prelinger"]["item"]["files"][0], "comments"),
+    ):
+        with monkeypatch.context() as local:
+            local.setitem(place, field, {"value": ["A view. " * 35 + restriction]})
+            got, _ = search(lib)
+        assert [f.title for f in got.found] == (["Old"] if lib.id == "commons" else []), field
+        assert got.left_out
+
+
+def test_an_unclear_rights_field_is_not_a_grant():
+    for rights in (
+        "See the page for terms",
+        "Contact the owner",
+        "Custom licence",
+        "Not specified",
+        "Public domain",
+        "CC BY 3.0",
+    ):
+        assert not _commons(Rights=rights).found
+    assert _commons(Rights="CC BY 4.0").found
+    assert not _commons(Restrictions="See the maker's conditions").found
+    assert not _commons(NonFree="yes").found
+    assert _commons(NonFree="false").found
+    for subject in ("Commercial aircraft", "Educational films", "An editorial meeting", "Private cars", "A new edition"):
+        assert _commons(ImageDescription=subject).found
+
+
+def test_the_space_agency_does_not_override_different_or_unknown_terms(monkeypatch):
+    for field in ("XMP-dc:Rights", "XMP-xmpRights:UsageTerms", "License", "CopyrightNotice"):
+        for text in ("CC BY 4.0", "Check with the owner", "Limited", "Custom agreement", "Unknown"):
+            with monkeypatch.context() as local:
+                local.setitem(ANSWERS["nasa"]["facts"], field, text)
+                got, _ = search(L.Space())
+                assert not got.found and got.left_out
+
+
+def test_space_leaves_out_a_lone_original_and_unreadable_terms():
+    lib = L.Space()
+    for files in (ANSWERS["nasa"]["files"][:1], ANSWERS["nasa"]["files"]):
+
+        def get(url, files=files):
+            if url.endswith("metadata.json"):
+                raise net.Refused("No answer.")
+            return files if url.endswith("collection.json") else ANSWERS["nasa"]["search"]
+
+        got = lib.search("ice", L.VIDEO, get)
+        assert not got.found and (got.lost or sum(got.left_out.values()) == 2)
+
+
+def test_a_photo_needs_a_picture_and_a_video_needs_a_preview():
+    class Missing(L.Commons):
+        def ask(self, words, kind, get):
+            f = super().ask(words, L.VIDEO, get).found[0]
+            f.kind, f.seconds = kind, length
+            f.picture = f.picture if picture else ""
+            f.preview = f.preview if preview else "https://example.org/elsewhere"
+            return L.Answer(found=[f])
+
+    for kind in (L.PHOTO, L.VIDEO):
+        for picture, preview in ((True, True), (True, False), (False, True), (False, False)):
+            for length in (None, 0, 0.5, 4, 30):
+                got = Missing().search("ice", kind, lambda url: ANSWERS["commons"])
+                usable = picture if kind == L.PHOTO else preview or (picture and bool(length))
+                assert bool(got.found) == usable

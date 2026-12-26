@@ -1,6 +1,6 @@
 <script lang="ts">
   // Find free footage for one part (#1100): search, look, choose the seconds, put it in. Nothing is asked of the
-  // internet before Search is pressed, and then the server asks, with the words in the field only.
+  // internet before Search is pressed. Switching kinds repeats the last search.
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
@@ -14,6 +14,8 @@
   const length = $derived(b.now?.parts.find((p) => p.id === id)?.s ?? 5);
   let panel = $state.raw<FootagePanel | null>(null);
   let words = $state('');
+  let submitted = '';
+  let request = 0;
   let kind = $state<FootageKind>('video');
   let found = $state.raw<FoundList | null>(null);
   let searching = $state(false);
@@ -41,18 +43,39 @@
     return () => { gone = true; };
   });
 
-  async function search(e?: SubmitEvent) {
-    e?.preventDefault();
-    if (searching || !words.trim()) return;
-    [searching, trouble, playing] = [true, '', null];
-    try { const got = await b.client.footageFind(b.take, b.profile, words, kind); if (!gone) found = got; }
-    catch (x) { trouble = said(x); found = null; }
+  function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!panel || panel.private || taking || !words.trim()) return;
+    submitted = words;
+    void search();
+  }
+  async function search() {
+    const turn = ++request;
+    [searching, trouble, playing, found] = [true, '', null, null];
+    try {
+      const got = await b.client.footageFind(b.take, b.profile, submitted, kind);
+      if (gone || turn !== request) return;
+      submitted = got.words;
+      found = got;
+    } catch (x) {
+      if (gone || turn !== request) return;
+      trouble = said(x);
+    }
     searching = false;
   }
-  function choose(k: FootageKind) { if (k === kind) return; kind = k; if (found) void search(); }
+  function choose(k: FootageKind) {
+    if (k === kind) return;
+    kind = k;
+    if (submitted) void search();
+  }
   async function allow(on: boolean) {
-    try { const got = await b.client.setPrivate(b.take, b.profile, !on); panel = panel && { ...panel, private: got.private }; found = null; trouble = ''; }
-    catch (x) { trouble = said(x); }
+    ++request;
+    back();
+    [submitted, searching, found, trouble] = ['', false, null, ''];
+    try {
+      const got = await b.client.setPrivate(b.take, b.profile, !on);
+      panel = panel && { ...panel, private: got.private };
+    } catch (x) { trouble = said(x); }
   }
   async function take(f: FoundItem) {
     [taking, coming, trouble, playing] = [f, null, '', null];
@@ -119,12 +142,12 @@
         </div>
       </div>
     {:else}
-      <form onsubmit={search}>
+      <form onsubmit={submit}>
         <input class="input" bind:this={input} bind:value={words} maxlength="80" aria-label="Search words" placeholder="What should be seen?" spellcheck="false" />
-        <div class="seg" role="group" aria-label="Kind">{#each [['video', 'Videos'], ['photo', 'Photos']] as const as [k, label] (k)}<button type="button" aria-pressed={kind === k} onclick={() => choose(k)}>{label}</button>{/each}</div>
-        <button class="btn primary" type="submit" disabled={searching || !words.trim() || !panel}><Icon name="search" />{searching ? 'Searching' : 'Search'}</button>
+        <div class="seg" role="group" aria-label="Kind">{#each [['video', 'Videos'], ['photo', 'Photos']] as const as [k, label] (k)}<button type="button" disabled={!!taking} aria-pressed={kind === k} onclick={() => choose(k)}>{label}</button>{/each}</div>
+        <button class="btn primary" type="submit" disabled={!!taking || searching || !words.trim() || !panel}><Icon name="search" />{searching ? 'Searching' : 'Search'}</button>
       </form>
-      {#if panel}<p class="sent muted">Only these words are sent, to {listed(names)}. <button class="link" onclick={() => allow(false)}>Never for this project</button></p>{/if}
+      {#if panel}<p class="sent muted">Only these words are sent, to {listed(names)}. Switching between Photos and Videos repeats your last search. <button class="link" onclick={() => allow(false)}>Never for this project</button></p>{/if}
 
       <div class="results" aria-live="polite" aria-busy={searching}>
         {#if trouble}<p class="trouble" role="alert"><Icon name="warn" size={14} />{trouble}</p>{/if}

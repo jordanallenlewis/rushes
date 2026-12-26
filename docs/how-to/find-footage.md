@@ -7,10 +7,11 @@ Goal: a part of your storyboard shows real footage or a photo that you may use, 
 1. Open the storyboard, choose a part and press **Find footage**.
 2. Rushes suggests search words from what is said, or from the shot that is missing. Change them if you like. One or two
    plain words for what should be *seen* find the most.
-3. Press **Search**. Only these words are sent. Nothing is sent before you press it.
-4. Play a result. Each one shows its length, size, maker and terms.
-5. Press **Use**. Rushes brings the file in at its best quality and checks it. **Stop** ends that at any moment, also
-   during the check, and nothing of the file is left.
+3. Press **Search**. Only these words are sent. Switching between **Photos** and **Videos** repeats the last search.
+   New words stay here until you press **Search** again.
+4. Look at the small picture or play a video. The result shows the maker and terms, and the length and size when known.
+5. Press **Use**. Rushes brings the file in at its best quality and checks it. **Stop** cancels the download or check
+   without adding the file to your project.
 6. Choose which seconds show. Rushes suggests up to three places. Then press **Put it in**. One undo takes it off again.
    The part then shows who made the picture and its terms.
 
@@ -19,12 +20,18 @@ Goal: a part of your storyboard shows real footage or a photo that you may use, 
 ```bash
 rushes footage words harbour --part 3                  # what to search with; asks nobody
 rushes footage find harbour --part 3 --words "glacier"  # --kind photo for photos
+rushes footage preview harbour --id 0123456789abcdef   # a small picture and the library page
 rushes footage use harbour --part 3 --id 0123456789abcdef
 rushes footage list harbour                            # what was found, and where it is from
 ```
 
-`use` starts at the best stretch. `--start` and `--seconds` choose another one, and `--word` starts the picture on a word.
-An agent has the same as the tool `rushes_footage`.
+`preview` saves a small JPEG without changing the storyboard. With `--json`, `picture` gives its path from the take
+folder and `page` links to the library entry. When the preview uses the original file, Rushes checks it and keeps it
+for `use` so it only downloads once.
+
+`use` chooses a stretch for the words you searched for and the time available. Set `--seconds` to limit its length or
+`--word` to start it on a word of the part. Set `--start` to choose the starting second of the clip yourself.
+The same actions are available through `rushes_footage`.
 
 ## Which libraries, and which terms
 
@@ -41,6 +48,7 @@ None needs a key or an account. Rushes offers public domain, CC0 and CC BY. It n
 - whose terms or own page nobody can name, or whose terms ask for credit while nobody says whom to credit;
 - where one place says something else about the terms than another: a name that says NC beside a link that does not.
 
+Rushes also looks for restrictions in the rest of each entry, such as “educational use only” or “permission required”.
 The page says how many were left out and why. The libraries do not guarantee what they say about a file, so look at its
 page before an important use. The terms of a picture say nothing about the people in it: ask them before you advertise with
 it. NASA does not allow the names or faces of its present staff in advertising.
@@ -56,7 +64,8 @@ encoded once, because the later steps would show it squeezed. So is an old film 
 - **Description.** Where the terms ask for credit, Rushes adds it under "Footage": title, maker, licence, its address and
   the page. If many credits do not fit into YouTube's 5,000 characters, Rushes says shared things once and shortens titles,
   never a name. If they still do not fit, the step stops and says so.
-- **Shorts.** A Short gets the credits of the pictures it shows. `rushes publish --short` sends them. If you upload a Short
+- **Shorts.** A Short gets the credits of the pictures it shows. It includes an opening clip only where it plays
+  during the Short, and leaves out the closing clip of the full video. `rushes publish --short` sends them. If you upload a Short
   yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`. After a build that stopped while it made the
   Shorts, none has the text of another one, and `--short` refuses until a build has finished them.
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
@@ -70,7 +79,8 @@ encoded once, because the later steps would show it squeezed. So is an old film 
 - **Publishing.** `rushes publish` refuses a description that lost a credit, for example by an edit of yours. It goes by the
   video that is there, also after you went back to an older version, or chose another clip and have not rendered it yet.
 - **Final check.** `picture_sources` fails when a found picture has lost its source or was replaced by another file. The
-  check also names every other picture over the voice whose source nobody wrote down. That is no failure: it can be yours.
+  check also names pictures over the voice and opening or closing clips whose source nobody wrote down. These may be
+  yours, so the check asks you to confirm you may use them.
 
 ## Keep a project off the internet
 

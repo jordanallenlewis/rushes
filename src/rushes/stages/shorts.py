@@ -288,7 +288,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     intro = [Path(str(ctx.p("render.intro"))).expanduser()] if ctx.p("render.intro") else []
     if _credited(ctx):
         fixed.append("broll.json")  # only while there is somebody to credit: every other Short keeps its key
-    intro += owed.notes(ctx.outdir, ctx.p)
+    intro += owed.notes(ctx.outdir, {"render.intro": ctx.p("render.intro")}.get)
     return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.take / "edits.json"]
 
 
@@ -311,7 +311,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 @stage(
     "shorts",
     edits=("shorts", "redact?"),
-    version=11,
+    version=12,
     key_values=_key_values,
     reads=[
         "llm",
@@ -418,7 +418,7 @@ def shorts(ctx: Ctx) -> None:
             item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
             ids.add(str(item["id"]))
             item["generated"] = _generated(ctx, edl, item, S0, S1).record(_new(ctx, k))
-            _owe(ctx, item)
+            _owe(ctx, item, (T0, T1))
             old = [_apart(o, ids) for o in old if Path(str(o.get("file"))).name != f"short_{k}.mp4"]
             _put(ctx, k, item, listed([*res, *old]))
         finally:
@@ -500,9 +500,9 @@ def _new(ctx: Ctx, k: int) -> Path:
     return ctx.o(f"short_{k}.part.mp4")
 
 
-def _owe(ctx: Ctx, item: dict) -> None:
+def _owe(ctx: Ctx, item: dict, window: tuple[float, float] | None = None) -> None:
     """Note whom the Short owes a credit."""
-    shown = owed.of_short(ctx.outdir, item, ctx.p)
+    shown = owed.of_short(ctx.outdir, item, ctx.p, window=window)
     item["shown"] = shown
     own = _own_credit(ctx, item)
     if not own and not any(d is None or owed.S.wants_credit(d) for d in shown.values()):

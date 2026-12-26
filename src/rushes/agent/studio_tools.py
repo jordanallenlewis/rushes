@@ -243,15 +243,16 @@ _ALL = [
     StudioTool(
         "rushes_footage",
         "Free footage for a part of the storyboard, from public libraries, with its source and terms kept. words: what to search "
-        "with, asks nobody. find: asks the libraries; only the words are sent. use: brings one in and shows it on the part. list: "
+        "with, asks nobody. find: sends only the search words. preview: saves a small picture and gives its link. "
+        "use: brings one in and shows it on the part. list: "
         "what was found and where it is from. Only when the person wants footage of others; refused in a private project.",
         "footage",
         {
-            "action": _pick("What to do.", "words", "find", "use", "list"),
+            "action": _pick("What to do.", "words", "find", "preview", "use", "list"),
             "part": _text("The part's number or id.", pattern="^[^-]"),
             "words": _text("find: one to three words that name what is seen (default: from the part).", 80, pattern="^[^-]"),
             "kind": _pick("find: what to look for.", "video", "photo", default="video"),
-            "id": _text("use: the id of a result.", 16, pattern="^[0-9a-f]{16}$"),
+            "id": _text("preview or use: the id of a result.", 16, pattern="^[0-9a-f]{16}$"),
             "start": {"type": "number", "minimum": 0, "description": "use: second of the clip (default: the best stretch)."},
             "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "use: how long it shows."},
             "word": _text("use: the word of the part it starts on.", pattern="^[^-]"),

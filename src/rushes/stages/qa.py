@@ -4801,7 +4801,7 @@ def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
 
 def picture_sources_gate(r: QARun) -> None:
     """``picture_sources`` (`rushes.footage.sources`): every picture found in a public library still has the source that
-    was written beside it. Every other picture over the voice whose source nobody wrote down is named too
+    was written beside it. Every other insert, opening or closing clip whose source nobody wrote down is named too
     (``info.picture_sources``), without a failure: it can be the person's own."""
     broll = r.art("work/broll.json", "broll", {}) or {}
     inserts = broll.get("inserts") or {}
@@ -4813,7 +4813,7 @@ def picture_sources_gate(r: QARun) -> None:
         for k, d in inside.items():  # one by one: another picture in it may have the name of its file
             owed.join(shown, {file if k == n else k: d})
         own += [] if inside else [file]
-    owed.join(shown, owed.others(r.ctx.outdir, r.ctx.p))
+    owed.join(shown, owed.others(r.ctx.outdir, r.ctx.p, unknown=own))
     if not shown and not own:
         return
     lost = owed.lost(shown)
@@ -4825,7 +4825,7 @@ def picture_sources_gate(r: QARun) -> None:
     if shown:
         r.gates["picture_sources"] = not lost
     if own:
-        r.notices.append(f"Nobody wrote down where these pictures are from: {', '.join(own)}. Check that you may use them.")
+        r.notices.append(f"Check that you may use {', '.join(own)} because nobody wrote down where they came from.")
 
 
 GATE_FAMILIES: list[Callable[[QARun], None]] = [
@@ -5213,8 +5213,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:
         inputs.append(strip)  # older masters without overlay_ids
-    if intro := ctx.p("render.intro"):
-        inputs.append(Path(intro).expanduser())
+    inputs += owed.bumpers(ctx.p) + owed.notes(ctx.outdir, ctx.p)
     try:
         from ..models import model_path  # noqa: PLC0415
         from ..sync_probe import LANDMARKER_MODEL  # noqa: PLC0415
@@ -5261,6 +5260,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
         "scan",
         "render.intro",
+        "render.outro",
         "stages.skip",
         "audio.chain",
         *("audio.joins", "cut.fade_ms"),  # join_sync: how long the parts fade at a join

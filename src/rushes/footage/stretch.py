@@ -107,9 +107,10 @@ def suggest(
         a = k * STEP_S
         b = a + hold
         i, j = int(a * RATE), max(int(a * RATE) + 1, int(np.ceil(b * RATE)))
-        inside, bad = change[i : max(i + 1, j - 1)], float(empty[i:j].mean())
+        inside, bad = change[i : j - 1], float(empty[i:j].mean())
         cuts = int((inside > CUT).sum())
-        score = -2.0 * cuts - 3.0 * bad - 4.0 * min(0.25, float(inside.mean())) + min(0.2, float(spread[i:j].mean()))
+        motion = float(inside.mean()) if inside.size else 0.0
+        score = -2.0 * cuts - 3.0 * bad - 4.0 * min(0.25, motion) + min(0.2, float(spread[i:j].mean()))
         score -= 0.3 if a < STEP_S or b > seconds - STEP_S else 0.0  # a fade or a title is often there
         why = "a steady shot" if not cuts and not bad else "the calmest part"
         heard = want & _stems(" ".join(t for x, y, t in said or [] if x < b and y > a))

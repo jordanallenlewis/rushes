@@ -220,6 +220,12 @@ class Table:
             raise _no(f"{phrase!r} is not said in this part.", f"use words from it: {strategy.clip(heard, 300)}")
         raise _no(f"{phrase!r} is said {len(found)} times in this part.", "name it with the words next to it")
 
+    def picture_start(self, row: dict, word: str) -> dict:
+        first, _ = self.phrase(row, word)
+        if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
+            raise _no(f"{word!r} was cut off this part.", "choose a word that is still in it")
+        return {"word": first[0].strip(".,;:!?"), "t": first[1]}
+
 
 def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
     """The pictures over a part as the video will show them: where each lands, how long, and what does not fit."""
@@ -441,10 +447,7 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         seen["shows"] = clip["shows"]
     left = row["s"]
     if "word" in c:
-        first, _ = t.phrase(row, c["word"])
-        if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
-            raise _no(f"{c['word']!r} was cut off this part.", "choose a word that is still in it")
-        seen["start"] = {"word": first[0].strip(".,;:!?"), "t": first[1]}
+        seen["start"] = t.picture_start(row, c["word"])
     elif k is not None and old.get("start"):
         seen["start"] = old["start"]
     if "start" in seen:

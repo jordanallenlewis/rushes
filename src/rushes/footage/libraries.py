@@ -65,6 +65,12 @@ class Answer:
     left_out: dict[str, int] = field(default_factory=dict)  # why -> how many
     lost: int = 0  # whose own answer did not come
 
+    def restricted(self, entry: Any, expected: str = "") -> bool:
+        if why := T.forbidden(entry, expected):
+            self.without(why)
+            return True
+        return False
+
     def without(self, why: str) -> None:
         self.left_out[why] = self.left_out.get(why, 0) + 1
 
@@ -131,6 +137,9 @@ class Library:
         for k in ("picture", "preview", "captions"):
             if not self._here(getattr(f, k)):
                 setattr(f, k, "")
+        usable = f.picture if f.kind == PHOTO else f.preview or (f.picture and f.seconds)
+        if not usable:
+            return "there is no usable preview"
         return ""
 
     def _here(self, url: str) -> bool:
@@ -170,7 +179,7 @@ class Space(Library):
     asks = "NASA asks to be named. It does not endorse this video."
     TERMS = T.named(asks)
     OTHERS = re.compile(
-        r"copyright|©|\(c\)|all rights reserved|courtesy|permission|licen[cs]ed|creative commons"
+        r"copyright|©|\(c\)|courtesy|permission|licen[cs]ed|creative commons"
         r"|\b(ESA|JAXA|Roscosmos|SpaceX|Boeing|Inc|Corp|LLC|Ltd|GmbH)\b"
         r"|European Space Agency|Japan Aerospace|Canadian Space Agency|\bcredits?: *(?!.{0,4}NASA)",
         re.I,
@@ -196,16 +205,18 @@ class Space(Library):
             except SPOILT:
                 out.without("its entry is damaged")
                 continue
+            if out.restricted(item, self.TERMS["label"]):
+                continue
             made = str(about.get("photographer") or about.get("secondary_creator") or "")
             alien = self.MAKERS.search(made) or ("/" in made and "nasa" not in made.lower())
             if alien or self.OTHERS.search(words_of):
                 out.without("others hold rights in it")
             else:
                 rows.append((item, about))
-        out.found = _each(lambda r: self._one(*r, kind, get), rows[:ROWS], out)
+        out.found = _each(lambda r: self._one(*r, kind, get, out), rows[:ROWS], out)
         return out
 
-    def _one(self, item: dict, about: dict, kind: str, get: Get) -> Found | None:
+    def _one(self, item: dict, about: dict, kind: str, get: Get, out: Answer) -> Found | None:
         files = [str(f).replace("http://", "https://", 1) for f in get(self._safe(item["href"]))]
         ends = (".mp4", ".mov", ".m4v") if kind == VIDEO else (".jpg", ".jpeg", ".png")
         mine = [f for f in files if f.lower().endswith(ends)]
@@ -215,10 +226,9 @@ class Space(Library):
             return None
         facts: dict = {}
         if meta := next((f for f in files if f.endswith("/metadata.json")), ""):
-            try:
-                facts = get(self._safe(meta))
-            except Refused:
-                pass
+            facts = get(self._safe(meta))
+        if out.restricted((files, facts), self.TERMS["label"]):
+            return None
         shape = re.fullmatch(r"(\d{1,6})x(\d{1,6})", str(facts.get("Composite:ImageSize") or "").replace(" ", "x"))
         weight = re.fullmatch(r"(\d{1,9}(?:\.\d+)?) (kB|MB|GB)", str(facts.get("File:FileSize") or ""))
         made = plain(about.get("photographer") or about.get("secondary_creator"), NAME_MOST - 10)
@@ -271,6 +281,8 @@ class Commons(Library):
                 info = (page.get("videoinfo") or [{}])[0]
                 if info.get("mime") not in self.TYPES[kind] or not info.get("url") or len(out.found) == ROWS:
                     continue
+                if out.restricted(page):
+                    continue
                 row = self._one(page, info, kind, out)
             except SPOILT:
                 out.without("its entry is damaged")
@@ -282,8 +294,10 @@ class Commons(Library):
     @staticmethod
     def _one(page: dict, info: dict, kind: str, out: Answer) -> Found | None:
         facts = {k: v.get("value") for k, v in (info.get("extmetadata") or {}).items() if isinstance(v, dict)}
-        if str(facts.get("NonFree") or "").lower() == "true":
-            out.without("its terms are not known")
+        free = str(facts.get("NonFree") or "").strip().lower() in ("", "false", "0", "no")
+        restrictions = plain(facts.get("Restrictions")).lower()
+        if not free or restrictions not in ("", "personality"):
+            out.without(T.NOT_KNOWN)
             return None
         code = plain(facts.get("License"))
         got, why = T.of(
@@ -311,7 +325,7 @@ class Commons(Library):
             picture=str(info.get("thumburl") or ""), preview=str((small[0] if small else info)["src" if small else "url"]) if kind == VIDEO else "",
             seconds=number(info.get("duration")),
             width=whole(info.get("width")), height=whole(info.get("height")), bytes=whole(info.get("size")),
-            sha1=str(info.get("sha1") or ""), people="personality" in str(facts.get("Restrictions") or ""),
+            sha1=str(info.get("sha1") or ""), people=restrictions == "personality",
         )  # fmt: skip
 
 
@@ -338,7 +352,7 @@ class OldFilms(Library):
         keys = [
             str(d["identifier"])
             for d in got["response"]["docs"]
-            if isinstance(d, dict) and re.fullmatch(r"[\w.-]{1,100}", str(d.get("identifier") or ""))
+            if isinstance(d, dict) and re.fullmatch(r"[\w.-]{1,100}", str(d.get("identifier") or "")) and not out.restricted(d)
         ]
         out.found = _each(lambda key: self._one(key, get, out), keys, out)
         return out
@@ -346,6 +360,8 @@ class OldFilms(Library):
     @staticmethod
     def _one(key: str, get: Get, out: Answer) -> Found | None:
         item = get(f"https://archive.org/metadata/{key}")
+        if out.restricted(item):
+            return None
         about = item["metadata"]
         got, why = T.of("", plain(about.get("licenseurl"), 2000), plain(about.get("rights")))
         if got is None:

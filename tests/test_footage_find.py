@@ -13,7 +13,8 @@ from rushes.profiles import load
 from rushes.storyboard import steer
 
 from .conftest import has_ffmpeg
-from .footage_fake import make_film, results, stand_in
+from .footage_fake import CAPTIONS, make_film, results, stand_in
+from .test_footage_stretch import film  # noqa: F401 - the fixture
 from .test_serve_storyboard import A, B, take  # noqa: F401 - the fixture
 
 needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg missing")
@@ -63,6 +64,15 @@ def test_a_search(take, run, prof, monkeypatch):  # noqa: F811
     assert not any(k in got["results"][0] for k in ("best", "sha1", "captions")) and len({r["id"] for r in got["results"]}) == 4
     web.asked.clear()
     assert find.find(take, run, prof, "x y", "photo")["asked"] == ["NASA", "Wikimedia Commons"]
+
+
+def test_a_result_and_words_from_different_searches_change_nothing(take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    row = next(iter(results(take, run, prof).values()))
+    web.asked.clear()
+    with pytest.raises(RushesError, match="different search"):
+        find.get(take, run, prof, row["id"], 1, "mouse")
+    assert not web.asked and not sources.files(take)
 
 
 def test_a_private_project_asks_nobody(take, run, prof, monkeypatch):  # noqa: F811
@@ -304,3 +314,104 @@ def test_a_full_disk_while_searching_is_said_in_plain_words(take, run, prof, mon
     monkeypatch.setattr(find, "atomic_write", full)
     with pytest.raises(RushesError, match="no room"):
         find.find(take, run, prof, "glacier")
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("first", ["play", "use"])
+def test_playing_the_original_and_using_it_share_one_download(first, take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    from copy import deepcopy
+
+    from . import footage_fake
+
+    answers = deepcopy(footage_fake.ANSWERS)
+    info = answers["commons"]["query"]["pages"][1]["videoinfo"][0]
+    info.update(derivatives=[], sha1="")
+    monkeypatch.setattr(footage_fake, "ANSWERS", answers)
+    web = stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
+    key = results(take, run, prof)["Glacier walk"]["id"]
+    if first == "play":
+        assert (take / find.look(take, run, key, "preview")).is_file()
+        assert not sources.files(take)
+        key = results(take, run, prof, "ice walk")["Glacier walk"]["id"]
+    got = find.get(take, run, prof, key, 1)
+    assert (take / find.look(take, run, key, "preview")).is_file()
+    for n in range(20):
+        another = results(take, run, prof, f"ice {n}")["Glacier walk"]["id"]
+        assert (take / find.look(take, run, another, "preview")).is_file()
+    assert web.asked.count(info["url"]) == 1
+    assert sources.known(take / "found" / got["file"])["address"] == info["url"]
+
+
+@needs_ffmpeg
+def test_a_clip_without_half_a_second_to_show_is_not_added(take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 0.4))
+    key = results(take, run, prof)["A glacier from the air"]["id"]
+    with pytest.raises(RushesError, match="half a second"):
+        find.get(take, run, prof, key, 1)
+    assert not sources.files(take)
+
+
+@needs_ffmpeg
+def test_each_search_keeps_its_words_and_scores_only_the_seconds_used(film, take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    film((30, None))
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 30))
+    monkeypatch.setattr(net, "read", lambda *_a, **_k: (CAPTIONS + "\n00:20.000 --> 00:21.000\nMouse\n").encode())
+    title = "A glacier from the air"
+    mouse = results(take, run, prof, "mouse")[title]["id"]
+    ice = results(take, run, prof, "glacier")[title]["id"]
+    for key, start in ((mouse, 20), (ice, 6)):
+        page = find.get(take, run, prof, key, 1)
+        best = page["stretches"][0]
+        assert best["from"] < start + 1 and best["from"] + best["seconds"] > start
+        for seconds in (0.5, 0.6, 0.8, 1, 1.2, 1.5, 2, 2.5, 3, 10):
+            got = find.use(take, run, prof, key, 1, seconds=seconds)
+            best = got["stretches"][0]
+            picture = steer.view(take, run, prof)["parts"][0]["pictures"][0]
+            assert best["seconds"] == picture["seconds"]
+            assert best["from"] < start + 1 and best["from"] + best["seconds"] > start
+        assert page["stretches"] == got["stretches"]
+    got = find.use(take, run, prof, mouse, 1, word="harbour")
+    assert got["stretches"][0]["seconds"] == steer.view(take, run, prof)["parts"][0]["pictures"][0]["seconds"]
+
+
+def test_preview_command_keeps_a_small_picture_and_link_without_an_edit(take, run, prof, tmp_path, monkeypatch, capsys):  # noqa: F811
+    from PIL import Image
+
+    from rushes.agent.tools import call_tool
+    from rushes.artifacts import write_artifact
+    from rushes.cli import main
+
+    photo = tmp_path / "photo.jpg"
+    Image.new("RGB", (1200, 800)).save(photo)
+    web = stand_in(monkeypatch, photo)
+    row = results(take, run, prof)["A glacier from the air"]
+    cmd = ["footage", "preview", str(take), "--json"]
+    assert main([*cmd, "--id", row["id"]]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["page"] == row["page"]
+    write_artifact(run / "work/sentences.json", "sentences", [{"id": 0, "t0": 0, "t1": 3, "text": "Ice."}])
+    response = call_tool("rushes_footage", {"take": take.name, "action": "preview", "id": row["id"]}, root=take.parent)
+    assert response["data"] == data, response
+    with Image.open(take / data["picture"]) as im:
+        assert max(im.size) <= 640
+    assert not sources.files(take) and not (take / "edits.json").exists()
+    web.asked.clear()
+    assert main(cmd) == 2
+    assert main([*cmd, "--id", "0" * 16]) == 2
+    assert not web.asked
+
+
+@needs_ffmpeg
+def test_preview_without_a_thumbnail_uses_a_frame_of_the_checked_video(take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    from PIL import Image
+
+    from .footage_fake import ANSWERS
+
+    web = stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 2))
+    files = ANSWERS["nasa"]["files"]
+    monkeypatch.setitem(ANSWERS["nasa"], "files", [p for p in files if not p.endswith(".jpg")])
+    key = results(take, run, prof)["A glacier from the air"]["id"]
+    web.asked.clear()
+    with Image.open(take / find.look(take, run, key, "picture")) as im:
+        assert im.format == "JPEG" and max(im.size) <= 640
+    assert len(web.asked) == 1 and web.asked[0].endswith("~mobile.mp4") and not sources.files(take)

@@ -2490,6 +2490,13 @@ def cmd_footage(args: argparse.Namespace) -> int:
         lines += [f"left out {n}: {why}" for why, n in d["left_out"].items()] + d["problems"]
         _out(args, d, "\n".join(lines), warnings=d["problems"])
         return 0
+    if args.action == "preview":
+        if not args.id:
+            raise RushesError("usage", "Choose a search result with --id.")
+        row = find.kept(take, args.id)
+        picture = find.look(take, run, args.id, "picture")
+        _out(args, {"picture": picture, "page": row["page"]}, f"{take / picture}\n{row['page']}")
+        return 0
     if args.id is None or args.part is None:
         raise RushesError("usage", "use needs --id and --part", fix=f"rushes footage use {args.take} --part 3 --id <from find>")
     d = find.use(take, run, prof, args.id, args.part, start=args.start, seconds=args.seconds, word=args.word or "")
@@ -3949,17 +3956,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "footage",
         help="free footage for a part of the storyboard, from public libraries (words: what to search with, asks nobody; find: "
-        "ask the libraries, only the words are sent; use: bring one in with its source and show it on the part; list: what "
-        "was found for this take and where it is from)",
+        "ask the libraries, only the words are sent; preview: save a small picture and show its link; use: bring one in "
+        "with its source and show it on the part; list: what was found for this take and where it is from)",
     )
-    p.add_argument("action", choices=["words", "find", "use", "list"])
+    p.add_argument("action", choices=["words", "find", "preview", "use", "list"])
     p.add_argument("take", help="folder with the recordings")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--part", help="the part of the storyboard: its number or id")
     p.add_argument("--words", help="find: search with these words (default: from what is said in the part)")
     p.add_argument("--kind", choices=["video", "photo"], default="video", help="find: videos (default) or photos")
-    p.add_argument("--id", help="use: the id of a result of find")
+    p.add_argument("--id", help="preview or use: the id of a result of find")
     p.add_argument("--start", type=float, help="use: the second of the clip to start at (default: the best stretch)")
     p.add_argument("--seconds", type=float, help="use: how long it shows (default: to the end of the part)")
     p.add_argument("--word", help="use: the word of the part it starts on (default: the start of the part)")

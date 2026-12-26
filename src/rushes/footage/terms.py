@@ -29,24 +29,39 @@ _PORTS = frozenset(
     "ar at au be bg br ca ch cl cn co cr cz de dk ec ee eg es fi fr gr gt hk hr hu ie igo il in it jp kr lu mk mt mx my nl no "
     "nz pe ph pl pr pt ro rs scotland se sg si th tw ug uk us vn za".split()
 )
+NOT_KNOWN, DIFFER = "its terms are not known", "the name of its terms and the link do not agree"
 _BAD = (
     (
         re.compile(
-            r"\bnc\b|non[- ]?commercial|by-?nc|nc-?(sa|nd)|not for commercial|personal use|private use|educational use|editorial use"
+            r"non ?commercial|by ?nc\b|ccbync|nc ?(?:sa|nd)\b|\b(?:not for|no|not (?:to be |be )?used for|cannot be used for) commercial\b"
+            r"|\b(?:not|cannot) (?:be used |use )?commercially\b|\buse only for (?:education|research|study)\b"
+            r"|\bcommercial (?:use|reuse|reproduction|distribution|purposes?) (?:is |are )?(?:not |prohibited|forbidden|restricted|requires)"
+            r"|\b(?:personal|private|educational|editorial) use\b"
+            r"|\b(?:personal|private|educational|editorial|research|academic|classroom) (?:(?:use|purposes?) )?only\b"
         ),
         "its terms forbid paid use",
     ),
     (
-        re.compile(r"\bnd\b|no[- ]?deriv|by-?nd|no (?:modif|chang|alter|edit)|not be (?:modif|chang|alter|edit)"),
+        re.compile(r"no ?deriv|by ?nd\b|ccbynd|\b(?:no|not be|do not) (?:modif|chang|alter|edit|adapt|remix)"),
         "its terms forbid changes",
     ),
-    (re.compile(r"\bsa\b|share[- ]?alike|by-?sa|copyleft"), "its terms would bind your whole video"),
+    (re.compile(r"share ?alike|by ?sa\b|ccbysa|copyleft"), "its terms would bind your whole video"),
+    (
+        re.compile(
+            r"\b(?:all rights reserved|in copyright|rights (?:unknown|unclear|reserved)|unknown rights|fair use"
+            r"|(?:no|do not|not be) (?:resale|reuse|re use|redistribut\w*|reproduc\w*|distribut\w*|publish\w*)"
+            r"|permission (?:is )?(?:required|needed|must be obtained)|(?:requires?|obtain|without|with) (?:prior )?(?:written )?permission"
+            r"|ask (?:the maker )?first)\b"
+        ),
+        NOT_KNOWN,
+    ),
 )
+# alone, these are a licence only where one is named: "Cape Hatteras, NC", "ND filter" and "Adelaide, SA" are none
+_LETTERS = {"nc": _BAD[0][1], "nd": _BAD[1][1], "sa": _BAD[2][1]}
 _BY = re.compile(r"(?:cc|creative commons)[ -]+(?:by|attribution)[ -]+(\d\.\d)(?:[ -]+([a-z]+))?")
 _ZERO = re.compile(r"(?:cc[ -]?0|(?:cc|creative commons)[ -]zero)(?:[ -]1\.0)?(?: universal)?(?:,? public domain dedication)?")
 _FREE = re.compile(r"(?:creative commons )?public domain(?: mark)?(?: 1\.0)?(?: licen[cs]e| dedication)?|pd|pd-[a-z0-9 .-]+")
 _LINK = re.compile(r"https?://(?:www\.)?creativecommons\.org/([a-z]+)/([a-z-]+)(?:/(\d\.\d))?(?:/([a-z]+))?(?:/[a-z._-]*)?/?")
-NOT_KNOWN, DIFFER = "its terms are not known", "the name of its terms and the link do not agree"
 
 
 def plain(value: Any, most: int = 200) -> str:
@@ -108,13 +123,45 @@ def _read(sign: str) -> dict[str, Any] | None:
     return _by(m[1], m[2] or "") if m else None
 
 
+def _restriction(value: str, *, named: bool = False) -> str:
+    """Why words forbid the use, "" when they do not. ``named``: they are the name of a licence, not any text."""
+    text = re.sub(r"[\W_]+", " ", plain(value, len(value) + 1).casefold())
+    letters = next((_LETTERS[w] for w in text.split() if w in _LETTERS), "") if named else ""
+    return letters or next((why for pattern, why in _BAD if pattern.search(text)), "")
+
+
+def forbidden(entry: Any, expected: str = "") -> str:
+    """Read every field before shortening it for display. Explicit terms must also agree."""
+    fields = [entry]
+    signs = []
+    while fields:
+        value = fields.pop()
+        if isinstance(value, dict):
+            fields.extend(value.values())
+            for field, part in value.items():
+                key = field.lower().split(":")[-1]
+                if (
+                    key in {"rights", "copyrightnotice", "usageterms", "license", "licence", "licenseshortname", "licenseurl"}
+                    and part
+                ):
+                    sign = part.get("value") if isinstance(part, dict) else part
+                    if sign is None:
+                        return NOT_KNOWN
+                    signs.append(plain(sign, 2000))
+        elif isinstance(value, (list, tuple)):
+            fields.extend(value)
+        elif isinstance(value, str) and (why := _restriction(value)):
+            return why
+    return of(expected, "", *signs)[1] if signs else ""
+
+
 def of(name: str, url: str = "", *others: str) -> tuple[dict[str, Any] | None, str]:
     """``(terms, "")`` of a licence that allows the use, or ``(None, why)``. ``name`` and ``url``: as the library calls it
     and links it. ``others``: whatever else it says about the terms. All that is given must be understood and agree."""
     clean = lambda x: " ".join(str(x or "").lower().replace("_", "-").split()).rstrip(".")  # noqa: E731
     signs = [s for s in (clean(name), *re.split(r"[,;\s]+", clean(url)), *map(clean, others)) if s]
-    for pattern, why in _BAD:
-        if any(pattern.search(s) for s in signs):
+    for sign in signs:
+        if why := _restriction(sign, named=True):
             return None, why
     all_ = [t for s in signs if (t := _read(s))]
     if not signs or len(all_) < len(signs):
