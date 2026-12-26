@@ -174,7 +174,7 @@ def _follows(stages: dict[str, Any], run: Path) -> bool | None:
     for n, s in stages.items():
         if s.get("status") == "held":
             s = s["before"] if isinstance(s.get("before"), dict) else {}  # noqa: PLW2901
-        if s.get("status") == "skipped" or n in approve.LIGHT:
+        if s.get("status") == "skipped" or n in approve.LIGHT or n not in STAGE_NAMES:
             continue
         if s.get("status") != "done":
             return False

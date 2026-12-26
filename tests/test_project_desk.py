@@ -268,6 +268,7 @@ def test_a_video_is_done_when_every_step_followed_the_approved_storyboard(tmp_pa
     ):
         assert hold(made | other, tmp_path) == ready, other
     assert hold(made | {"broll": {"status": "skipped"}, "thumbnails": at(40, None)}, tmp_path) == nothing
+    assert hold(made | {"gone": at(1, None)}, tmp_path) == nothing, "a step this version does not know"
     # no step is held any more
     done = made | {"plan": at(2)}
     assert hold(done, tmp_path) == nothing
