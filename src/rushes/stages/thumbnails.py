@@ -92,6 +92,7 @@ from ..thumbs.keep import (
     put_shown_back,
     save_set,
     shown,
+    shown_last,
     still_stands,
 )
 from ..thumbs.pick import (
@@ -2051,6 +2052,7 @@ def thumbnails(ctx: Ctx) -> None:
     key, machine = _set_key(ctx, edit, asked)
     kept = None if "thumbnails" in ctx._shared.get("forced", ()) else load_set(work, key)
     if kept is None or not still_stands(work, key, kept["machines"], machine, changes):
+        shown_last(work, key)  # also when this run is stopped
         before = _finished_before(ctx, work, key, edit, bool(changes)) if kept is None else {}
         _clear(ctx, work)
         doc, parts = _make(ctx, edit, asked)
@@ -2101,8 +2103,11 @@ MACHINE = (
 
 
 def _as_json(path: Path) -> bytes:
-    """A path as JSON writes it, between the quotes."""
-    return json.dumps(str(path))[1:-1].encode()
+    """A pattern for a path as JSON writes it between the quotes: other letters than English ones as they are, or by number."""
+    forms = dict.fromkeys(
+        json.dumps(str(path), ensure_ascii=ascii_only)[1:-1].encode(errors="replace") for ascii_only in (False, True)
+    )
+    return b"(?:" + b"|".join(map(re.escape, forms)) + b")"
 
 
 def _project_folders(ctx: Ctx, main: Path, files: list[bytes]) -> list[tuple[Path, bytes]]:
@@ -2110,15 +2115,18 @@ def _project_folders(ctx: Ctx, main: Path, files: list[bytes]) -> list[tuple[Pat
     done again still names the earlier one in its ``files``: it is where the recording was, or what stands before the run's
     own folder. That one lies in the project and needs no name of its own; only one that was put somewhere else does."""
     found = [ctx.take]
-    inside = (parent for parent in main.parents if (ctx.take / main.relative_to(parent)).is_file())
-    found.append(next(inside, main.parent))  # the recording may lie in a folder of the project
+    # the recording may lie in a folder of the project: the outermost one, as another file of its name may lie further in
+    inside = [parent for parent in main.parents if (ctx.take / main.relative_to(parent)).is_file()]
+    found.append(ctx.take if main.is_relative_to(ctx.take) else inside[-1] if inside else main.parent)
     if not ctx.outdir.is_relative_to(ctx.take):
         return [*((folder, b"<project>") for folder in found), (ctx.outdir, b"<run>")]
-    run, sep = _as_json(ctx.outdir.relative_to(ctx.take)), re.escape(_as_json(Path(os.sep)))
-    named = re.compile(rb'"((?:[^"\\]|\\.)*?)' + sep + re.escape(run) + sep + rb'((?:[^"\\]|\\.)*)"')
-    for before, name in {match for data in files for match in (named.findall(data) if run in data else ())}:
+    run, sep = _as_json(ctx.outdir.relative_to(ctx.take)), _as_json(Path(os.sep))
+    named = re.compile(rb'"((?:[^"\\]|\\.)*?)' + sep + run + sep + rb'((?:[^"\\]|\\.)*)"')
+    for before, name in {match for data in files for match in named.findall(data)}:
         folder, file = (Path(json.loads(b'"' + part + b'"')) for part in (before, name))
-        if folder.is_absolute() and (ctx.outdir / file).exists():  # else it is of another project
+        here, there = ctx.outdir / file, folder / ctx.outdir.relative_to(ctx.take) / file
+        # else it is of another project
+        if folder.is_absolute() and here.exists() and (not there.exists() or file_id(here) == file_id(there)):
             found.append(folder)
     # one may lie in the other: the longer name first
     return [(folder, b"<project>") for folder in sorted(set(found), key=lambda folder: (-len(str(folder)), str(folder)))]
@@ -2133,7 +2141,7 @@ def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
     read = {path: path.read_bytes() if path.is_file() else None for path in _inputs(ctx)}
     folders = _project_folders(ctx, Path(ingest["main"]), [data for data in read.values() if data])
     # never a longer name that starts the same
-    places = [(re.compile(re.escape(_as_json(folder)) + rb'(?=[/\\"])'), name) for folder, name in folders]
+    places = [(re.compile(_as_json(folder) + rb'(?=[/\\"])'), name) for folder, name in folders]
 
     def content(data: bytes) -> str:
         """The file without the name of this project's folder: a renamed or copied project is the same one."""

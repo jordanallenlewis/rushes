@@ -202,6 +202,11 @@ def load_set(work: Path, key: str) -> dict | None:
     return {**kept, "recipes": _unpacked(kept["recipes"], folder)}
 
 
+def shown_last(work: Path, key: str) -> None:
+    """Note which set was asked for last."""
+    _write(work / "last.json", {"key": key})
+
+
 def still_stands(work: Path, key: str, machines: list[str], machine: str, changes: Any) -> bool:
     """Whether the set of ``key`` may be used although this ``machine`` did not make it: when a change to single thumbnails
     asks for it, or one to all of them was taken back, so that another set was shown until now. What it was used for is
@@ -215,7 +220,7 @@ def still_stands(work: Path, key: str, machines: list[str], machine: str, change
     if machine not in seen and not back and used.get("changes", digest([])) == now:
         return False
     _write(path, {"machines": sorted({*seen, machine}), "changes": now})
-    _write(last, {"key": key})
+    shown_last(work, key)
     return True
 
 
