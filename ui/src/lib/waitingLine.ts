@@ -139,6 +139,7 @@ export class WaitingLine {
       open.delete(this);
       this.changed = () => {};
       window.removeEventListener('storage', heard);
+      if (!this.flying.size) return stop();
       // a message on its way goes on without the panel
       const last = setInterval(() => { if (!this.flying.size) { clearInterval(last); stop(); } }, 1000);
     };
