@@ -210,7 +210,7 @@ def check_links(page: Page, root: Path) -> Iterator[Finding]:
         where = (base / path).resolve() if path else (root / page.name).resolve()
         if not where.exists() or not where.is_relative_to(root):
             yield Finding(page.name, no, "link", f"{target} does not exist")
-        elif anchor and anchor != "top" and where.suffix == ".md":
+        elif anchor and anchor != "top" and where.suffix == ".md" and not re.fullmatch(r"L\d+(?:-L?\d+)?", anchor):
             if anchor not in anchors(_page(root, where.relative_to(root).as_posix())):
                 yield Finding(page.name, no, "link", f"{target}: no such heading")
         elif anchor and where.is_file() and (lines := re.fullmatch(r"L(\d+)(?:-L?(\d+))?", anchor)):

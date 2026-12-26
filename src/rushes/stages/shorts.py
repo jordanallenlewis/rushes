@@ -82,14 +82,10 @@ from .captions import (
     build_emphasis_subs,
     build_subs,
     caption_cfg,
-    caption_skip,
-    caption_stream,
     chunk_words,
     display_case,
     faces_in_output,
     reading_rules,
-    remove_filler_commas,
-    resolved_transcript_language,
     row_width,
 )
 from .cut import out_time
@@ -268,8 +264,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "edl.json",
         "ingest.json",
         "words.json",
-        "trims.json",
-        "transcribe.json",
+        "words_out.json",
+        "audio.json",
         "captions.json",
         "mix.wav",
         "picture.json",
@@ -292,11 +288,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
 @stage(
     "shorts",
     edits=("shorts", "redact?"),
-    version=10,
+    version=11,
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
         "llm",
-        "transcribe.language",
         "scan.words",
         "scan.secrets",
         "scan.pii",
@@ -318,10 +313,17 @@ def _inputs(ctx: Ctx) -> list[Path]:
     needs=[
         *(
             f"work/{f}"
-            for f in ("edl.json", "ingest.json", "words.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
+            for f in (
+                "edl.json",
+                "ingest.json",
+                "words.json",
+                "words_out.json",
+                "captions.json",
+                "mix.wav",
+                "picture.json",
+                "sentences.json",
+            )
         ),
-        "work/trims.json",
-        "work/transcribe.json",
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
         *("work/audio.json", "work/broll.json", "work/cards.json"),  # what was generated in it
@@ -349,7 +351,7 @@ def shorts(ctx: Ctx) -> None:
     try:
         edl = read_artifact(ctx.w("edl.json"), "edl")
         sents = read_artifact(ctx.w("sentences.json"), "sentences")
-        words = shorts_choice.edited_words(ctx.w("words.json"), edl)
+        words = shorts_choice.edited_words(ctx.w("words.json").parent, edl)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError) as e:
         raise StageFailed("Rushes could not read the edited words, so it left the Shorts alone.") from e
     choices = ctx.edits().get("shorts") or []
@@ -384,6 +386,8 @@ def shorts(ctx: Ctx) -> None:
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
     cut_hash = vhash(edl)
+    if wins and _sound_of(ctx) not in (None, cut_hash):
+        raise StageFailed("The sound belongs to an older cut, so Rushes left the Shorts alone.", fix="Run the edit again.")
     res, ids = [], set()
     for k, win in enumerate(wins, 1):
         a, b = win["t0"] - PAD_IN, win["t1"] + PAD_OUT
@@ -410,6 +414,12 @@ def shorts(ctx: Ctx) -> None:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     _drop_after(ctx, len(res))
     write_artifact(ctx.o("shorts.json"), "shorts", {"items": res, "chosen": choices, "not_made": lost} if choices else res)
+
+
+def _sound_of(ctx: Ctx) -> str | None:
+    """The cut the mix was made from; empty when its report does not say, None without a report."""
+    path = ctx.w("audio.json")
+    return str(read_artifact(path, "audio").get("cut_hash") or "") if path.exists() else None
 
 
 def _drop_after(ctx: Ctx, made: int) -> None:
@@ -444,12 +454,7 @@ def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tu
 
 def _caption_words(ctx: Ctx, T0: float, T1: float) -> list[list]:
     edl = read_artifact(ctx.w("edl.json"), "edl")
-    source = read_artifact(ctx.w("words.json"), "words")
-    items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
-    words, indices, _ = caption_stream(source, edl, items)
-    record = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
-    if resolved_transcript_language(ctx.p("transcribe.language", "en"), record) == "en":
-        remove_filler_commas(words, indices, source, caption_skip(edl), items)
+    words = shorts_choice.edited_words(ctx.w("words.json").parent, edl)
     return [[a - T0, b - T0, w] for a, b, w in words if T0 <= a and b <= T1]
 
 

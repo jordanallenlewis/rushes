@@ -129,7 +129,9 @@ def write_artifact(path: Path, name: str, data: Any) -> None:
         key = WRAP[name]
         doc = (
             {"schema": sid, **data}
-            if name in ("thumbnails", "flags", "shorts") and isinstance(data, dict) and key in data  # with more beside the list
+            if name in ("thumbnails", "flags", "shorts", "words_out")
+            and isinstance(data, dict)
+            and key in data  # with more beside the list
             else {"schema": sid, key: data}
         )
     else:

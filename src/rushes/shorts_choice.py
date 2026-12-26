@@ -30,8 +30,16 @@ SAID = 60  # characters of a sentence a message quotes
 NAMED = 4  # sentences a note names by number
 
 
-def edited_words(path: Path, edl: dict) -> list[list]:
-    source = read_artifact(path, "words")
+def edited_words(work: Path, edl: dict) -> list[list]:
+    """The words of this cut, in playback order: as the captions write them (corrected names, repeats left out) when they
+    were made from this very cut, else the transcript's own."""
+    try:
+        doc = read_artifact(work / "words_out.json", "words_out", unwrap=False)
+        if isinstance(doc, dict) and doc.get("cut_hash") == vhash(edl) and doc["words"]:
+            return [[float(a), float(b), str(w)] for a, b, w in doc["words"]]
+    except (OSError, ValueError, KeyError, TypeError, RushesError):
+        pass  # the captions come later in this run, or belong to an older one
+    source = read_artifact(work / "words.json", "words")
     if (
         not isinstance(edl, dict)
         or not isinstance(source, list)
@@ -57,7 +65,8 @@ def text_in(words: list[list], t0: float, t1: float) -> str:
 
 
 def title_of(text: str) -> str:
-    first = re.split(r"[.?!]+(?=\s|$)", text, maxsplit=1)[0].strip()
+    end = re.search(r"[.?!]+([\"'”’»)\]]*)(?=\s|$)", text)
+    first = (text[: end.start()] + end[1]).strip() if end else text.strip()
     return (first if any(c.isalnum() for c in first) else text.strip())[:90].rstrip()
 
 
@@ -70,7 +79,7 @@ def verified(item: dict, work: Path) -> bool:
         if not isinstance(item["file"], str) or not item["file"].strip():
             return False
         edl = read_artifact(work / "edl.json", "edl")
-        words = edited_words(work / "words.json", edl)
+        words = edited_words(work, edl)
         return item["cut_hash"] == vhash(edl) and text == text_in(words, item["t0"], item["t1"])
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError):
         return False

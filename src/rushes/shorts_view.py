@@ -42,7 +42,7 @@ def overview(ctx: Ctx) -> dict:
     edl, sents = _read(ctx.w("edl.json"), "edl", dict), _read(ctx.w("sentences.json"), "sentences", list)
     if edl and sents:
         try:
-            words = edited_words(ctx.w("words.json"), edl)
+            words = edited_words(ctx.w("words.json").parent, edl)
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError):
             out["message"] = "Rushes could not read the words of this cut."
             return out
