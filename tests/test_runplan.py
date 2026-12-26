@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -253,6 +254,8 @@ def test_the_next_run_plans_with_what_this_one_measured():
 
 
 def test_silent_computers_cost_one_short_timeout(monkeypatch):
+    now, limits, over = [0.0], [], threading.Event()
+
     class Client:
         _health = None
 
@@ -262,18 +265,34 @@ def test_silent_computers_cost_one_short_timeout(monkeypatch):
 
         def live_health(self) -> dict:
             if self.n > 2:
-                time.sleep(30)
+                over.wait(60)
             if self.n == 2:
                 raise rm.EngineError("unavailable", "asleep")
             info = {"backends": ["cuda"], "models": ["m"]}
             return {"computer": "Attic", "busy": False, "engines": {"matte/birefnet": info}, "device_memory_gb": {"cuda": 8.0}}
 
+    class Asking(threading.Thread):
+        """Waiting for a silent computer takes all the time there is, on a clock of the test's own."""
+
+        def __init__(self, target, args, **k):
+            super().__init__(target=target, args=args, **k)
+            self.silent = args[0].n > 2
+
+        def join(self, timeout=None):
+            limits.append(timeout)
+            if self.silent:
+                now[0] += timeout
+            else:
+                super().join(60)
+
+    monkeypatch.setattr(rp, "threading", SimpleNamespace(Thread=Asking))
+    monkeypatch.setattr(rp, "time", SimpleNamespace(monotonic=lambda: now[0]))
     monkeypatch.setattr(rm, "configs_from_env", lambda: [1, 2, 3, 4, 5, 6])
     monkeypatch.setattr(rm, "shared_client", Client)
     lanes.learn("w1", "upload", 25e6)
-    t0 = time.monotonic()
-    rows = rp.paired(answer_s=0.5)
-    assert time.monotonic() - t0 < 2
+    rows = rp.paired(answer_s=5)
+    over.set()
+    assert limits == [5, 5, 5, 0, 0, 0]  # the first silent one uses the time up, for all of them
     assert [r["state"] for r in rows] == ["ok", *["unavailable"] * 5]
     assert rows[0]["name"] == "Attic" and rows[0]["upload_mb_s"] == 25 and rows[0]["upload_measured"]
 
