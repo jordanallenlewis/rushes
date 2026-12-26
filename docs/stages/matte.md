@@ -95,15 +95,18 @@ its frames and the whole patch, or nothing. With a short sure answer at that pla
 subject elsewhere comes and goes, it is left alone, so that putting lost parts back works as before.
 On doubt nothing is done: the patch stays half see-through, exactly as without this step, and the final check reports it.
 That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
-enough on both sides of a moving arm, when the arm turns or moves fast, shows a side that was not seen or moves on by more than
-its own width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the
-doubt, when the camera moves or a screen plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is
-somewhere within about 30 of 255 steps of the room behind it. Two mistakes are left. If the model is surely wrong for 8 frames
-or more, the patch follows it. And a sleeve within about 1 of 255 steps of the room behind it, as it looks at that moment, cannot be told
-from that room; it is a little more in a noisy or strongly compressed picture, or where only a strip a few pixels wide shows.
+enough on both sides of a moving arm, when the gap is shut for two frames or more of the doubt while the sleeve still moves, when
+the arm turns or moves fast, is smeared a lot by its movement, shows a side that was not seen or moves on by more than its own
+width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the doubt,
+when the camera moves or a screen plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is
+somewhere within about 30 of 255 steps of the room behind it. Three mistakes are left. If the model is surely wrong for 8 frames
+or more, the patch follows it. A sleeve within about 1 of 255 steps of the room behind it cannot be told from that room; it is a
+little more in a noisy or strongly compressed picture, or where only a strip a few pixels wide shows. And where a shadow or a
+thing covers only a part of the gap while the arm moves, and has nearly the colours of the folded sleeve, that part is filled.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
 stay as the model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch up to about
-0.3 s on one processor core, one with a patch over a quarter of the picture about 1.5 s. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
+0.3 s on one processor core, one with a patch over a quarter of the picture about 1.5 s for each of its
+frames. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
 4K, 90 MB at 1080p) beside the frame budget. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte

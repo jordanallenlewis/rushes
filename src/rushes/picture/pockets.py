@@ -15,6 +15,8 @@ real thing looks like that: each point of the patch shows either the subject or 
    off, on the last sure frames before the doubt and the first ones after it. That can only answer "subject", between two
    lasting answers of which one is the subject, and not where the picture could be the room that was seen there. Over an
    area it has to be off by less than `TINT` as well: a shadow on the wall can come near the colour of the sleeve.
+   And a sleeve comes and goes bit by bit: a gap that is all sleeve for longer than `SHUT` frames is another room. Where
+   nobody saw the room, something in the colour of the room around the subject is no answer (`_like_the_room`).
 4. A model that leans clearly the other way over the doubt is not overruled.
 5. **A doubt is decided once and as a whole**: every frame of it and all of the patch, or nothing. So a patch does not come
    and go within a doubt. A place that is still doubted where an outline opened beside it is the same doubt (`_goes_on`).
@@ -25,14 +27,15 @@ real thing looks like that: each point of the patch shows either the subject or 
 **On doubt nothing is done.** The patch stays as the model made it, to the last bit, and the final check reports it: a
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So these are left half
 see-through: a doubt of more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), one
-with no lasting answer beside it, something in front of a gap that the model never gets sure of, an arm that turns or moves
-fast, shows a side nobody saw or moves on by more than its own width (its first place was room before and is room after), a
-sleeve that moves and is somewhere within about 30 of 255 steps of the room behind it, and a room that moves (a moving
-camera, a screen).
+with no lasting answer beside it, something in front of a gap that the model never gets sure of, a sleeve that moves on under
+the doubt for two frames or more while the gap is shut, an arm that turns or moves fast, is smeared a lot, shows a side
+nobody saw or moves on by more than its own width (its first place was room before and is room after), a sleeve that moves
+and is somewhere within about 30 of 255 steps of the room behind it, and a room that moves (a moving camera, a screen).
 
-What nothing here can tell is a model that is surely wrong for longer than `BLIP` frames, and a sleeve that is within about 1
-of 255 steps of the room it covers, or of what a shadow makes of that room for a moment (a little more in a noisy or strongly compressed picture, or where only a strip a few
-pixels wide of it shows).
+What nothing here can tell: a model that is surely wrong for longer than `BLIP` frames; a sleeve that is within about 1 of 255
+steps of the room it covers (a little more in a noisy or strongly compressed picture, or where only a strip a few pixels
+wide of it shows); and, within a doubt, a shadow or a thing in only a part of the gap that has nearly the colours of a
+folded sleeve. That part is filled.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
@@ -61,7 +64,7 @@ from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distan
 
 __all__ = ["AHEAD", "POCKET_VERSION", "Plan", "half_open", "plan"]
 
-POCKET_VERSION = 4  # cache boundary: bump when a settled pixel can change
+POCKET_VERSION = 5  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: a patch holds a diamond of this radius, a soft rim or contour does not
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
@@ -75,6 +78,7 @@ AHEAD = 7 + BLIP  # later frames read where a doubt begins: up to seven of doubt
 REST = 0.15  # a thin rest without an answer, up to this share of the patch, follows the pixels around it
 SPOT = 0.02  # ... unless more than this of the patch lies in a solid part of it: something else
 FAR = 80  # px on the measuring grid: how far an arm is followed between a sure frame and one in doubt
+SHUT = 1  # frames of a doubt on which a gap can be all sleeve, found a little way off, and no room any more
 ANCHORS = 2  # sure frames next to the doubt, on each side, in which the arm is looked for
 OFF = 0.1  # ... with no more than this share of what is around it left out
 MOVES = 3  # parts that move in different ways (an upper and a lower arm), at most
@@ -306,6 +310,8 @@ def _decide(
         return None
     lean = float(np.mean(raw[i : i + len(doubt)][(slice(None), *inner)][doubt]))
     sides = _sides(says_room, says_subject, lasting, i, len(doubt))
+    passing = sides[0].any(axis=0) & sides[1].any(axis=0)  # surely room on one side of the doubt, surely subject on the other
+    shut = 0
     out = []
     for t, patch in enumerate(doubt):
         here = np.zeros(raw.shape[1:], bool)
@@ -315,6 +321,11 @@ def _decide(
         if (left := here & ~room & ~subject).any():
             moved, blurred, solid = _followed(alphas, rgbs, i + t, box, left, room, sides, (i - 1, i + len(doubt)))
             subject |= moved
+            # A sleeve comes over the gap, or leaves it, bit by bit. Where all of it looks like the sleeve at once and for
+            # longer than a frame, the room has changed: a shadow, a chair that turns.
+            shut += moved[passing].any() and not _erode(room & passing, 1).any()
+            if shut > SHUT:
+                return None
         rest = here & ~room & ~subject
         # Along the line where the sleeve meets the room the averaged pictures show both: that strip is no part of its own. A
         # strip of the same width along the outline of the patch is: the edge of something that comes in.
@@ -536,6 +547,7 @@ def _followed(
     pad = reach + warp + 1
     wide: Box = (slice(max(0, box[0].start - pad), box[0].stop + pad), slice(max(0, box[1].start - pad), box[1].stop + pad))
     corner = box[0].start - wide[0].start, box[1].start - wide[1].start
+    beside_like = _like_the_room(now, rgbs[i][wide], alphas[i][wide] < CLEAR_ALPHA)
     for k in (k for step in range(ANCHORS) for k in (beside[0] - step, beside[1] + step) if 0 <= k < len(rgbs)):
         then, sure = _picture(rgbs[k], wide), _erode(alphas[k][wide] >= SURE, 1)
         for _ in range(MOVES):
@@ -567,7 +579,7 @@ def _followed(
             new = todo & fitting
             new &= ~off(diff, new)
             if (alone := new & ~edge).any():
-                new &= ~_strange(alone, fitting, near)
+                new &= ~(_strange(alone, fitting, near) | (alone & beside_like))
             if not _erode(new, 1).any():
                 break
             found |= new
@@ -588,6 +600,19 @@ def _strange(alone: np.ndarray, fitting: np.ndarray, near: int) -> np.ndarray:
         if np.count_nonzero(off) > OFF * np.count_nonzero(ring) or np.count_nonzero(_erode(off, 1)) > 4:
             out |= one
     return out
+
+
+def _like_the_room(now: np.ndarray, around: np.ndarray, clear: np.ndarray) -> np.ndarray:
+    """The pixels of ``now`` that have the colour of some of the room around the subject: where nobody saw what is behind it, such
+    a colour can be a gap as well as the sleeve."""
+    colours = around[clear]
+    out = np.zeros(now.shape[:2], np.int16)
+    if not len(colours):
+        return out > 0
+    colours = colours[np.linspace(0, len(colours) - 1, min(len(colours), 200)).astype(np.intp)] / np.float32(255)
+    for colour in colours:
+        out += np.max(np.abs(now - colour), axis=-1) < DIFF_LOW
+    return out > 0.02 * len(colours)
 
 
 def _mixed(now: np.ndarray, sleeve: np.ndarray, behind: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
