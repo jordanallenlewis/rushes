@@ -299,6 +299,8 @@ def make_all(
             try:
                 got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model, twin, tidy)
             except Exception as e:  # noqa: BLE001 - whatever is odd about one result: the others are worth a report
+                if "the run was cancelled" in str(e):  # this command is being stopped
+                    raise
                 got = {"ok": False, "files": [], "folder": "", "seconds": None, "by": None}
                 got["error"] = tidy(f"its result could not be kept ({type(e).__name__}: {' '.join(str(e).split())[:160]})")
             done[rec.id, k] = got
@@ -431,15 +433,15 @@ def _result(doc: dict, judged: bool, stopped: str | None, open_: bool) -> int:
         if not judged:
             doc["summary"] = "No verdict: nobody has judged yet."
             return NO_VERDICT
+        if unusable := doc.get("unusable"):
+            doc["notes"].append(
+                f"{some(unusable, 'answer')} could not be used and {'says' if unusable == 1 else 'say'} nothing: a stronger model helps."
+            )
         if not doc["check"]["trusted"]:
             doc["summary"] = (
                 f"No verdict: this judge cannot be trusted with this. {_distrust(doc['check'])} Use a stronger model, or vote on the page."
             )
             return NO_VERDICT
-        if unusable := doc.get("unusable"):
-            doc["notes"].append(
-                f"{some(unusable, 'answer')} could not be used and {'says' if unusable == 1 else 'say'} nothing: a stronger model helps."
-            )
         if shared := plain.of_all_winners(real):
             doc["notes"].append(f"Every winner was also {', '.join(plain.told(s) for s in shared)} than the other side. The judge found worse sides like "
                                 "that, so this alone did not decide; look at a few pairs on the page all the same.")  # fmt: skip
