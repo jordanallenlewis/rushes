@@ -4,7 +4,8 @@ A pull request that changes nothing else runs only these files (RUSHES_TEST_ONLY
 Nobody has to remember it: tests/conftest.py watches every test on Linux and macOS, and one that opens, lists or looks up
 a file in OUTSIDE fails while its file is not in READERS. A program whose reads nobody can see from here (git, node, a
 shell, another Python) counts as reading everything when it is started in the repository or handed a path there. Not so
-ffmpeg, which reads the files in its arguments (they are looked at), a program that is only asked for its version, the
+ffmpeg, which reads the files in its arguments (they are looked at), a program that is only asked for its version, git
+asked which commit this is (Rushes asks once per process, so it would count for whichever test came first), the
 few that say something about the computer, one that reads its standard input (gitleaks), and Rushes itself: it also runs from an installed wheel, where there is no
 repository (tests/test_affected.py holds its sources to that).
 
@@ -216,6 +217,7 @@ class Watch:
             not words
             or os.path.basename(words[0]) in SEEN_THROUGH
             or words[1:] == ["--version"]
+            or (os.path.basename(words[0]) == "git" and words[1:2] == ["-C"] and words[3:] == ["rev-parse", "HEAD"])
             or (os.path.basename(words[0]) == "gitleaks" and words[1:2] == ["stdin"])
             or rushes
         ):

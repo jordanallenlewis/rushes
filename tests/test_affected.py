@@ -355,6 +355,7 @@ def watch(tmp_path, monkeypatch):
         ("os.system", ("cat docs/a.md",), "(a program that may read any file): sh"),
         ("os.exec", ("/bin/cat", ["cat", "{root}/docs/a.md"], None), "(a program that may read any file): cat"),
         ("subprocess.Popen", ("node", ["node", "--version"], "{root}", None), None),
+        ("subprocess.Popen", ("git", ["git", "-C", "{root}", "rev-parse", "HEAD"], None, None), None),
         ("subprocess.Popen", ("nice", ["nice", "-n", "10", "ffmpeg", "-i", "{root}/ui/a.mp4"], None, None), "ui/a.mp4"),
         (
             "subprocess.Popen",
