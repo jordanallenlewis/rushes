@@ -959,7 +959,10 @@ def test_what_somebody_points_at_and_nobody_knows_is_asked_and_not_guessed(again
     doc = m.make()
     question = next(r["user"] for r in asked if r["label"].endswith("questions"))
     assert "nobody knows what is on them: Slide1.png, Slide2.png" in question
-    assert doc["made"]["ended"] == "tried" and doc["weak"][0]["what"].startswith("Here is the plan")
+    assert (
+        doc["made"]["ended"] == "tried"
+        and doc["weak"][0]["what"] == "What is told here is not seen: Here is the plan, and nobody sees it"
+    )
     assert doc["questions"][0]["ask"] == ask["questions"][0] and not any(b["seen"].get("file") for b in doc["beats"])
 
 

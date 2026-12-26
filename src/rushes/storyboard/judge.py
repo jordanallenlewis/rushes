@@ -442,6 +442,11 @@ def unknown(story: Story) -> list[str]:
     return list(dict.fromkeys(v["file"] for v in rows if not (story.shot(v.get("shot")) or {}).get("shows")))
 
 
+def _unseen(what: str) -> str:
+    """The thing somebody points at, as a fault that can be read alone."""
+    return f"What is told here is not seen: {no_numbers(' '.join(what.split()).rstrip('.')) or 'nobody could say more'}"
+
+
 def named(story: Story, doc: dict) -> list[dict] | None:
     """Without eyes: a picture that by its name shows what a beat only tells, or what somebody points at there. Where only
     pictures are left whose names say nothing, nobody guesses: that the thing is not seen stays a fault, for the maker."""
@@ -467,7 +472,7 @@ def named(story: Story, doc: dict) -> list[dict] | None:
     return [
         {"lens": "pictures", "check": "pictures", "beat": r["beat"], "what": no_numbers(" ".join(r["what"].split()).rstrip(".")) or OTHER_PICTURE,
          "words": "", "better": r["better"] if r["better"] in options else "none", "matters": True, "by": "model"}
-        | ({} if r["better"] in options else {"tried": True})
+        | ({} if r["better"] in options else {"tried": True, "what": _unseen(r["what"])})
         for r in got["faults"]
         if r["better"] not in options or options[r["better"]]["file"] not in _files(doc["beats"][r["beat"] - 1])
     ]  # fmt: skip
