@@ -66,7 +66,7 @@ ACCENT = (255, 214, 92)
 OWN_WAY = "Use a screenshot of your own instead."
 UNKEPT = "The address was not kept with it: Rushes keeps only addresses of public pages, without a sign-in."
 NOTICE_LEFT = "A cookie notice may still be in the picture. Choose a part without it, or use a screenshot of your own."
-CUT_OFF = "The page is longer than Rushes keeps: its end is missing here."
+CUT_OFF = "The page is longer than Rushes keeps: its end is missing here."  # said in PagePicker.svelte, too
 _BODY = re.compile(r"\d{3,6}\.body")  # what ``_Archive`` calls the pieces of a page
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
 AREA_MOST = 1e6  # no page is that large
@@ -427,6 +427,8 @@ def kept(take: Path, key: str) -> dict | None:
         whole = (
             texts
             and doc["id"] == key
+            and doc["kind"] in ("page", "screenshot")
+            and doc["look"] in LOOKS
             and _numbers([doc["width"], doc["height"]], 2, above=0)
             and _numbers(doc["window"], 2, above=0)
         )

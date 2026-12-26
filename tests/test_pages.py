@@ -488,6 +488,19 @@ def test_a_damaged_page_is_not_used(tmp_path, damage):
 
 
 @browser
+@pytest.mark.parametrize("change", [{"kind": "film"}, {"kind": ""}, {"look": "purple"}])
+def test_a_kept_page_of_an_unknown_kind_is_not_used(tmp_path, change):
+    """A project from a later Rushes, or a damaged one, gives one sentence."""
+    doc = P.own(tmp_path, _screenshot())
+    folder = tmp_path / P.KEPT / doc["id"]
+    at = folder / "look.json"
+    at.write_text(json.dumps(json.loads(at.read_text(encoding="utf-8")) | change), encoding="utf-8")
+    (folder / "sent.json").write_text("{}")  # what a page has and a screenshot has not
+    assert P.kept(tmp_path, doc["id"]) is None
+    with pytest.raises(P.PageError, match="not kept any more"):
+        P.take_shot(tmp_path, doc["id"], (1920, 1080))
+
+
 def test_a_page_without_what_was_sent_is_opened_again(tmp_path):
     doc = _look(tmp_path, "<h1>Tide</h1>")
     (tmp_path / P.KEPT / doc["id"] / "sent.json").unlink()
