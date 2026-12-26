@@ -88,6 +88,7 @@ from ..thumbs.keep import (
     file_id,
     key_of,
     load_set,
+    places,
     put_back,
     put_shown_back,
     save_set,
@@ -2113,13 +2114,15 @@ def _as_json(path: Path) -> bytes:
 def _project_folders(ctx: Ctx, main: Path, files: list[bytes]) -> list[tuple[Path, bytes]]:
     """The folder of this project, now and before it was copied or renamed, and what stands for it. A step that was not
     done again still names the earlier one in its ``files``: it is where the recording was, or what stands before the run's
-    own folder. That one lies in the project and needs no name of its own; only one that was put somewhere else does."""
+    own folder, or it was noted by an earlier run (`places`). The run's folder lies in the project and needs no name of its
+    own; only one that was put somewhere else does."""
     found = [ctx.take]
     # the recording may lie in a folder of the project: the outermost one, as another file of its name may lie further in
     inside = [parent for parent in main.parents if (ctx.take / main.relative_to(parent)).is_file()]
-    found.append(ctx.take if main.is_relative_to(ctx.take) else inside[-1] if inside else main.parent)
+    beside = [] if main.is_relative_to(ctx.take) or inside else [main.parent]  # a guess, for this run only
+    found += [] if main.is_relative_to(ctx.take) else inside[-1:]
     if not ctx.outdir.is_relative_to(ctx.take):
-        return [*((folder, b"<project>") for folder in found), (ctx.outdir, b"<run>")]
+        return [*((folder, b"<project>") for folder in [*found, *beside]), (ctx.outdir, b"<run>")]
     run, sep = _as_json(ctx.outdir.relative_to(ctx.take)), _as_json(Path(os.sep))
     named = re.compile(rb'"((?:[^"\\]|\\.)*?)' + sep + run + sep + rb'((?:[^"\\]|\\.)*)"')
     for before, name in {match for data in files for match in named.findall(data)}:
@@ -2128,8 +2131,8 @@ def _project_folders(ctx: Ctx, main: Path, files: list[bytes]) -> list[tuple[Pat
         # else it is of another project
         if folder.is_absolute() and here.exists() and (not there.exists() or file_id(here) == file_id(there)):
             found.append(folder)
-    # one may lie in the other: the longer name first
-    return [(folder, b"<project>") for folder in sorted(set(found), key=lambda folder: (-len(str(folder)), str(folder)))]
+    every = {*places(ctx.w(DIR), found), *beside}  # one may lie in the other: the longer name first
+    return [(folder, b"<project>") for folder in sorted(every, key=lambda folder: (-len(str(folder)), str(folder)))]
 
 
 def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
@@ -2141,11 +2144,11 @@ def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
     read = {path: path.read_bytes() if path.is_file() else None for path in _inputs(ctx)}
     folders = _project_folders(ctx, Path(ingest["main"]), [data for data in read.values() if data])
     # never a longer name that starts the same
-    places = [(re.compile(_as_json(folder) + rb'(?=[/\\"])'), name) for folder, name in folders]
+    named = [(re.compile(_as_json(folder) + rb'(?=[/\\"])'), name) for folder, name in folders]
 
     def content(data: bytes) -> str:
         """The file without the name of this project's folder: a renamed or copied project is the same one."""
-        for place, name in places:
+        for place, name in named:
             data = place.sub(name, data)
         return hashlib.sha256(data).hexdigest()
 

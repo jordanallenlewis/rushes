@@ -202,6 +202,16 @@ def load_set(work: Path, key: str) -> dict | None:
     return {**kept, "recipes": _unpacked(kept["recipes"], folder)}
 
 
+def places(work: Path, found: list[Path]) -> list[Path]:
+    """The folders this project was seen in, with ``found``. The note goes along when the project is copied or renamed, so
+    the copy knows where it comes from, whatever becomes of the first one."""
+    note = work / "places.json"
+    known = (_read(note) or {}).get("places")
+    every = list(dict.fromkeys([*map(str, found), *(str(place) for place in (known if isinstance(known, list) else []))]))
+    _write(note, {"places": every})
+    return [Path(place) for place in every]
+
+
 def shown_last(work: Path, key: str) -> None:
     """Note which set was asked for last."""
     _write(work / "last.json", {"key": key})

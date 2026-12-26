@@ -713,6 +713,26 @@ def test_a_copied_or_renamed_project_with_broll_changes_only_the_one(ctx_factory
 
 
 @ffmpeg_only
+def test_a_copy_does_not_depend_on_what_happens_in_the_first_project(ctx_factory, tmp_path, monkeypatch):
+    import shutil
+
+    from rushes.pipeline import Ctx
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster", _with_broll)
+    first, new = _files(ctx), tmp_path / "copy"
+    shutil.copytree(ctx.take, new)
+    here = Ctx(take=new, outdir=new / ctx.outdir.relative_to(ctx.take), profile=ctx.profile)
+    ingest = json.loads(here.w("ingest.json").read_text(encoding="utf-8"))
+    jsave(here.w("ingest.json"), {**ingest, "main": str(new / "take.mp4")})
+    for words, clip in (("Ice melts", b"another clip"), ("Seas rise", b"a third one")):
+        (ctx.w("broll") / "0001.mov").write_bytes(clip)
+        _edit(here, {"candidates": [{"candidate": 2, "text": words}]})
+        stage.thumbnails(here)
+        now = _files(here)
+        assert [n for n in (1, 2, 3) if now[n - 1] != first[n - 1]] == [2]
+
+
+@ffmpeg_only
 def test_another_projects_file_and_another_folder_are_no_copy(ctx_factory, tmp_path):
     """A clip of another project lies in a folder of the same name, and a recording may be there twice."""
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "poster"})
