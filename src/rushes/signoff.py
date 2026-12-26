@@ -351,7 +351,7 @@ def enforced(ctx: Ctx, stage: str = GATED_STAGE) -> bool:
 
     if stage != GATED_STAGE:
         guarded = agent_rights.origin.guarded()
-        return stage in VIDEOS and guarded and agent_rights.persons(ctx.take, ctx.profile, ctx.outdir)
+        return stage in VIDEOS and guarded and agent_rights.videos_wait(ctx.take, ctx.profile, ctx.outdir)
 
     if ctx.p("review.signoff", False) or agent_rights.reserved():
         return True
@@ -365,7 +365,8 @@ def count(doc: dict, *, agents: bool) -> dict:
 
     if agents:
         return doc
-    good = lambda r: r.get("by") != agent_rights.origin.AGENT or bool(r.get("leave"))  # noqa: E731
+    leave = not agent_rights.reserved()  # a session that keeps every sign-off for the person knows no leave
+    good = lambda r: r.get("by") != agent_rights.origin.AGENT or leave and bool(r.get("leave"))  # noqa: E731
     out = {**doc, "signoffs": {g: r for g, r in (doc.get("signoffs") or {}).items() if good(r)}}
     out["earlier"] = [r for r in doc.get("earlier") or [] if good(r)]
     return out | ({"strict": True} if agent_rights.origin.guarded() else {})  # it makes exactly what was signed (``BESIDE``)
@@ -387,7 +388,8 @@ def standing(ctx: Ctx, doc: dict | None = None) -> tuple[dict, list[dict]]:
     back = agent_rights.put_back_steps(ctx.outdir)
     doc = counted(ctx, load(ctx.outdir)) if doc is None else doc
     if back is None:
-        fps = agent_rights.steps(ctx.outdir, ctx.take)
+        written = agent_rights.recorded(ctx.outdir, "state.json").get("profile_values")
+        fps = agent_rights.steps(ctx.outdir, ctx.take, None if written else ctx.profile.values)
         return fps, group_status(doc, fps)
     fps = {**fingerprints({}), **back}
     return fps, group_status(doc if back else {}, fps)

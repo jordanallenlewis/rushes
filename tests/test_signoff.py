@@ -669,6 +669,30 @@ def test_a_style_that_asks_since_today_holds_its_folder(tmp_path, monkeypatch):
     assert signoff.asked(tmp_path, "talking-head", run)
 
 
+def test_a_style_with_a_dot_or_a_space_in_its_name_asks_too(tmp_path, monkeypatch):
+    from rushes import agent_rights, profiles
+    from rushes.agent import gate
+
+    names = ("mine.v2", "mein stil")
+    _styles(tmp_path, monkeypatch, **dict.fromkeys(names, '[review]\nsignoff = true\n[scan]\nwords = ["bluebird"]\n'))
+    assert all(agent_rights.style_asks(n) for n in names) and gate.hidden_words([], names) == ["bluebird"]
+    assert not any(map(profiles.is_bare, ("", "../x", "/x", "a/b", "~x", ".x", "x.toml", "hub:a", "-x")))
+
+
+def test_the_storyboard_an_agent_makes_asks_for_itself(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+    from rushes.storyboard import approve, propose
+
+    monkeypatch.setattr(propose.Maker, "make", lambda *a, **k: (_ for _ in ()).throw(RushesError("usage", "enough")))
+    _as_agent(monkeypatch)
+    main(["storyboard", "make", str(tmp_path), "--ask", "--json"])
+    assert approve._modes(tmp_path) == {"talking-head": approve.OWN}
+    _as_agent(monkeypatch, False)
+    main(["storyboard", "make", str(tmp_path), "--ask", "--json"])
+    assert approve.asked_by_person(tmp_path, "talking-head") == "ask"
+    capsys.readouterr()
+
+
 def test_hands_off_in_a_style_that_asks_is_about_that_run(tmp_path, monkeypatch):
     from rushes.profiles import load
 

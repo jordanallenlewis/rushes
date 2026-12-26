@@ -77,9 +77,9 @@ Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what
 `--set review.signoff=true`) holds for each later run of an agent on that project, until you take it back
 ([how](../how-to/sign-off.md#turn-it-on)). One rule (`rushes/agent_rights.py`) answers three questions: who may sign, which
 signatures count and are shown, and which finished video an agent may put in place. So an agent that is no longer allowed to
-sign is refused at once, and what it signed before no longer counts. A finished video counts as signed only for the steps it
-was made from: where the sign-offs are yours, an agent goes back to no version, restores no project and brings back no kept
-result that you did not sign, makes none with other settings, and names no folder inside a project as its run folder. What an agent asks for itself
+sign is refused at once, and what it signed before no longer counts, except what it signed with your leave (`all`; in a session with `none` that does not count either). A finished video counts as signed only for the steps it
+was made from: where you asked for the sign-offs, an agent goes back to no version, restores no project with a finished video and brings back no kept
+video that you did not sign, makes none with other settings, and names no folder inside a project as its run folder. What an agent asks for itself
 (`hands_on`) holds its own runs, never yours.
 
 ## What the agent's model sees
@@ -103,7 +103,7 @@ A withheld result is a `gate_failed` error with `data.withheld: true` and the re
 the text found. If a step failed, `data.failed_step` names it. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
 command in a terminal to see them. `scan.words` entries are blanked in every result, also in the message about an entry
-that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, and a project whose folder name holds one is left
+that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, as long as a project with your style is there or in the trash, and a project whose folder name holds one is left
 out of the list of projects.
 
 Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks

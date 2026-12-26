@@ -12,9 +12,10 @@ One rule answers who may sign, what counts as signed, and which video may be put
   review.signoff=true``), when its style asks, or when the session keeps them all. Whenever that was: also after an agent
   started the project.
 - An agent signs (``may_sign``) what an agent session started (``project.json`` ``started_by``) and is not the person's. Its
-  signature counts (``signoff.counted``) for as long as it could give it. It is recorded as ``agent``.
-- A video is signed for the steps it was made from (``video_steps``), whatever was made since. Where the sign-offs are the
-  person's, an agent puts no other video in place (``check_video``): not by a run, not from the results that are kept, not
+  signature counts (``signoff.counted``) for as long as it could give it. It is recorded as ``agent``. One it gave with the
+  person's leave (``all``) counts later too, but not in a session that keeps every sign-off for the person (``none``).
+- A video is signed for the steps it was made from (``video_steps``), whatever was made since. Where the person
+  asked for the sign-offs (``videos_wait``), an agent puts no other video in place (``check_video``): not by a run, not from the results that are kept, not
   from an earlier version and not from the trash.
 
 Invariants:
@@ -146,17 +147,27 @@ def persons(take: Path, prof: Any, run: Path) -> bool:
 
 
 def _person_asks(take: Path, prof: Any, run: Path) -> bool:
-    from . import signoff  # noqa: PLC0415
     from .storyboard import approve  # noqa: PLC0415
 
     name = prof if isinstance(prof, str) else prof.name
-    if signoff.asked(take, name, run) or approve.asked_by_person(take, name) == "ask":
+    return _asks_sign_offs(take, prof, run) or approve.asked_by_person(take, name) == "ask" or _in_style(prof, KEYS[0])
+
+
+def _in_style(prof: Any, key: str) -> bool:
+    return not isinstance(prof, str) and prof.get(key) in ("ask", True) and prof.source.get(key) != "--set"
+
+
+def _asks_sign_offs(take: Path, prof: Any, run: Path) -> bool:
+    from . import signoff  # noqa: PLC0415
+
+    if signoff.asked(take, prof if isinstance(prof, str) else prof.name, run) or _in_style(prof, KEYS[1]):
         return True
-    if isinstance(prof, str):
-        return False
-    if not origin.guarded() and prof.get("review.signoff"):
-        return True  # a person's own run that asks for them
-    return any(prof.get(k) in ("ask", True) and prof.source.get(k) != "--set" for k in KEYS)
+    return not isinstance(prof, str) and not origin.guarded() and bool(prof.get(KEYS[1]))  # a person's own run that asks
+
+
+def videos_wait(take: Path, prof: Any, run: Path) -> bool:
+    """Whether finished videos wait for the person here: they asked for the sign-offs, not only to see the storyboard."""
+    return reserved() or _asks_sign_offs(take, prof, run)
 
 
 def agents(run: Path, take: Path | None = None, prof: Any = None) -> bool:
@@ -303,9 +314,9 @@ def signed(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None]
 
 
 def may_put(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None]) -> bool:
-    """Whether this session may put these videos in place: a person always, an agent where the sign-offs are not the
-    person's, and signed ones."""
-    return not origin.guarded() or not persons(take, prof, run) or signed(run, take, prof, videos)
+    """Whether this session may put these videos in place: a person always, an agent where no video waits for the person,
+    and signed ones."""
+    return not origin.guarded() or not videos_wait(take, prof, run) or signed(run, take, prof, videos)
 
 
 def check_video(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None], what: str) -> None:

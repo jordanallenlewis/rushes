@@ -200,7 +200,7 @@ def name_of(p: Path) -> str:
 
 def is_bare(name: str) -> bool:
     """Whether ``name`` can only be the name of a profile, never a path."""
-    return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) is not None
+    return re.fullmatch(r"[^./~\\:\s-][^/\\:\0]*(?<!\.toml)", name) is not None
 
 
 def asked_name(name: str) -> str:

@@ -232,8 +232,10 @@ def hide_names(env: dict, root: Path) -> dict:
     data = env.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("takes"), list):
         return env
-    words = hidden_words([root / t["take"] for t in data["takes"]])
+    words = hidden_words([root, *(root / t["take"] for t in data["takes"])])
     said = lambda name: scan_text(f"{name}\n{re.sub(r'[^0-9A-Za-z]+|_', ' ', name)}", False, False, words)  # noqa: E731
+    if words and said(str(data.get("folder") or "")):
+        env = {**env, "data": (data := {**data, "folder": HIDDEN})}
     kept = [t for t in data["takes"] if not words or not said(t["take"])]
     if len(kept) == len(data["takes"]):
         return env

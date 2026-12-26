@@ -203,6 +203,42 @@ def test_an_approval_of_the_agent_ends_where_the_person_asks_to_look(tmp_path, m
     assert approve.counts(ctx, run, mine)  # the person's own run follows what is there
 
 
+def test_leave_ends_where_the_person_keeps_every_sign_off(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    from .test_signoff import _folder
+
+    run = tmp_path / "_rushes" / "talking-head"
+    _folder(run)
+    _agent(monkeypatch, "all")
+    for g in signoff.ORDER:
+        assert main(["signoff", g, str(tmp_path), "--json"]) == 0
+    from rushes.pipeline import Ctx
+
+    ctx = Ctx(take=tmp_path, outdir=run, profile=load("talking-head"))
+    signoff.remember(tmp_path, "talking-head", True)
+    for mode, waits in (("all", False), ("own", False), ("none", True)):  # what the person allowed then holds, but for `none`
+        monkeypatch.setenv(agent_rights.ENV, mode)
+        assert bool(signoff.gate(ctx)) is waits, mode
+    capsys.readouterr()
+
+
+def test_asking_to_see_the_storyboard_holds_no_video(project, monkeypatch):
+    """Nobody asked for the sign-offs: the agent may not give them, and none is waited for."""
+    from rushes.pipeline import Ctx
+    from rushes.storyboard import approve
+
+    take, run = project
+    approve.remember(take, "talking-head", "ask")
+    _agent(monkeypatch)
+    prof = load("talking-head")
+    assert agent_rights.persons(take, prof, run) and agent_rights.may_put(run, take, prof, [{}])
+    assert not any(signoff.enforced(Ctx(take=take, outdir=run, profile=prof), n) for n in signoff.VIDEOS)
+    signoff.remember(take, "talking-head", True)
+    assert not agent_rights.may_put(run, take, prof, [{}])
+    assert all(signoff.enforced(Ctx(take=take, outdir=run, profile=prof), n) for n in signoff.VIDEOS)
+
+
 def test_asking_for_what_a_lock_holds_already(tmp_path, monkeypatch):
     from rushes.profiles import ProfileError
 

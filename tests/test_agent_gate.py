@@ -325,6 +325,9 @@ def test_a_project_whose_name_is_hidden_is_not_listed(tmp_path, monkeypatch):
     env = listed()
     assert [t["take"] for t in env["data"]["takes"]] == ["blue-day", "harbour"] and "1 project" in env["warnings"][0]
     assert "bluebird" not in json.dumps(env).lower()
+    (tmp_path / "Bluebird_2" / "_rushes" / "mine").mkdir()
+    named = tools.call_tool("rushes_projects", {}, root=tmp_path / "Bluebird_2")
+    assert "bluebird" not in json.dumps(named).lower()
     monkeypatch.setattr(gate, "hidden_words", lambda *a: 1 / 0)
     assert _withheld(listed(), "could not run (ZeroDivisionError)")
 

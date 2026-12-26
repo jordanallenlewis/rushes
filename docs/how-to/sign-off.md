@@ -21,7 +21,7 @@ What you ask for once, there or by starting a run with **Hands-on** in the studi
 sends: its final video waits for you. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
 request back. In a profile that has `signoff = true` these two are about that one run: the next run waits again, and so does every run of an
 agent, whatever profile it sends to that folder. Where you asked, a sign-off an agent gave does not count, also an earlier one, unless you
-let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
+let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. In a session with `--sign-off none` that leave does not count either. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
 A run an agent holds for its own sign-offs is no request of yours: your runs go on as before.
 
 Where the sign-offs are yours, an agent also cannot put another finished video in place in other ways. Going back to an earlier
