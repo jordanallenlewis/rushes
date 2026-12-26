@@ -26,10 +26,11 @@ class Levels:
     still: int  # and by at most this while it stands
     steep: int  # from one point to the next at the edge of a stroke
     alike: int  # one colour
+    other: int  # a point that is off by more from look to look is part of a change of the whole picture
 
 
-SHARP = Levels(48, 18, 40, 40)
-FAINT = Levels(20, 8, 12, 20)  # soft copies and pale words, where nothing else in the picture stirs
+SHARP = Levels(48, 18, 40, 40, 30)
+FAINT = Levels(20, 8, 12, 20, 8)  # soft copies and pale words, where nothing else in the picture stirs
 CALM = 0.002  # a picture that stirs less from look to look, share of its points
 CUT = 0.5  # with more of the picture changed than this, all of it is another one
 LONGEST = 40  # looks a thing stands at most
@@ -93,7 +94,7 @@ def things(pics: Iterable[np.ndarray], lv: Levels = SHARP) -> list[Thing]:
         ref, since, came = state  # what each point showed when it last changed, when that was, and whether it jumped then
         off = _far(pic, ref)
         moved = _over(off, lv.still)
-        changed.append(_share(_over(_far(nxt, pic), 30)))
+        changed.append(_share(_over(_far(nxt, pic), lv.other)))
         if not cv2.countNonZero(moved):
             return
         gone = cv2.bitwise_or(_over(off, lv.jump), _over(_far(nxt, ref), lv.jump))
@@ -109,7 +110,7 @@ def things(pics: Iterable[np.ndarray], lv: Levels = SHARP) -> list[Thing]:
 
     for pic in pics:
         if len(held) == 1:
-            changed.append(_share(_over(_far(pic, held[0]), 30)))
+            changed.append(_share(_over(_far(pic, held[0]), lv.other)))
         elif held:
             step(pic)
         else:

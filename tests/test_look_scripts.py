@@ -103,6 +103,14 @@ def test_faint_words_on_a_still_ground_are_asked_about(how):
     assert len(passing.seen(v, (960, 540))) >= 2
 
 
+def test_a_slow_melt_between_two_still_pictures_is_no_word():
+    """Two stills hardly stir, so faint points count: all of the picture melts, and that is another one, not a thing in it."""
+    names = ("weld-90.webm", "spacewalk-1200.webm", "engine.mp4", "rocket-frost.webm")
+    scene = look_scenes.Scene("melt", "ffmpeg", names, "dissolve", lasts=1.0, size=(540, 960))
+    v = R.Video.open(look_scenes.make(scene))
+    assert passing.seen(v, v.scaled(R.SIDE)) == []
+
+
 def test_a_lamp_that_blinks_is_no_word():
     dark = np.full((540, 960, 3), 60, np.uint8)
     lamp = dark.copy()
