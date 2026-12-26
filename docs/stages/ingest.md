@@ -78,8 +78,9 @@ stops: end the run if you want the other way.
 - **HDR** (HLG of phones, PQ of cameras). The video is made in ordinary colours (BT.709), see [render](render.md).
 - **AVI.** The format has no place to say when a picture is shown. With H.264 or MPEG-4 FFmpeg then shows each picture some
   frames late and may read twice the frame rate. Ingest works the times out and reads a copy that says them:
-  `work/clips/<name>-<6 hex>.mkv`, as large as the recording, with nothing encoded again (a file that cannot be put right this
-  way is encoded once, near-lossless). `ingest.json` `originals` names the recording. Motion JPEG needs none of this.
+  `work/clips/<6 hex>/<the same name>` (Matroska, whatever the name says), as large as the recording, with nothing encoded
+  again (a file that cannot be put right this way is encoded once, near-lossless). `recording.txt` beside it says where the
+  recording lies; the timeline for an editing program names that one. Motion JPEG needs none of this.
 - **An AVI file that was cut off** is used up to its last whole picture, from such a copy.
 
 ## Inputs and outputs

@@ -84,6 +84,7 @@ const RULES: Rule[] = [
     const other = text.match(/; for an? (upright|wide) video, use/)?.[1];
     return `${m[1]} ${m[2]}, so ${m[3]}% of its picture is cut away, ${m[4]} the middle.${m[5] ? ` The rest is enlarged ${m[5]} times and looks softer.` : ''} To keep all of it, open Profiles, choose your style and set “Footage of another shape” to a blurred border.${other ? ` Or pick a style for ${other === 'upright' ? 'an upright' : 'a wide'} video.` : ''}`;
   } },
+  { on: /^(?!Storyboard: |expected feature )(.+) fills the whole picture now and then in this style, but has another shape: (\d+)% /, say: (m) => `This style shows ${m[1]} in the whole picture now and then, but the camera has another shape, so ${m[2]}% of it is cut away there. You can switch these full-screen moments off in your style.` },
   // the picture
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },

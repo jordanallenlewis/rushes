@@ -91,6 +91,7 @@ class WindowSources:
     colour: Colour | None = None  # decided once per render; None: untagged default for the output height
     redact: dict[str, dict] = field(default_factory=dict)  # id -> blur box (redact.as_windows), box in source coordinates
     src_size: tuple[int, int] | None = None  # source frame size the redaction boxes are normalised to
+    read_size: tuple[int, int] = (0, 0)  # the main recording's own size
     base_rush: str = "main"  # the rush the base runs read (a Short of a screen + camera take: "cam"), whose boxes blur it
     cam_size: tuple[int, int] | None = None  # the camera rush's frame size, for its own redaction boxes
     # a derived picture (a Short): the fit makes the base ``base_size`` (default width x height), then ``post`` (filters
@@ -103,6 +104,12 @@ class WindowSources:
     hwdec: dict[str, tuple[list[str], str]] = field(default_factory=dict)  # recordings the GPU decodes (`render.hwdec`)
     warn: Callable[[str], None] | None = None  # tells the user something while the step goes on (the run's event stream)
     held: set[str] = field(default_factory=set)  # recordings whose early end the user was told
+
+    @property
+    def smaller(self) -> bool:
+        """Whether the video has fewer points than the recording the base runs read."""
+        made = self.base_size or (self.width, self.height)
+        return self.read_size[0] * self.read_size[1] > made[0] * made[1]
 
     @property
     def col(self) -> Colour:
@@ -498,6 +505,9 @@ def _write_window(
         if sum(r.frames for r in runs) != hi - lo:
             raise StageFailed(f"window {w.f0}-{w.f1}: the {which} runs cover {sum(r.frames for r in runs)} of {hi - lo} frames")
         labels, counts = [], []
+        # an HDR recording is converted when it is as small as the video: the filters before that only cut, move and scale.
+        # A phone's 4K picture has four times as many points as a full HD video. A look or a light correction needs the colours.
+        last = which == "base" and not S.pre and not S.match and S.fit in ("crop", "pad") and S.smaller
         at = lo
         for k, r in enumerate(runs):  # per run: exact frames, then the plan (fit, LUT...) to a common W x H for concat
             i, pfx = add(r.path, r.start), f"{which}{k}_"
@@ -506,8 +516,17 @@ def _write_window(
                 inputs[i] = [*hwdec[r.path][0], *inputs[i]]
                 g.append(f"[{i}:v]format={hwdec[r.path][1]}[{pfx}sw]")
                 inp = f"{pfx}sw"
-            g.append(run_chain(inp, r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone, hold=r.hold, path=r.path))
-            g.append(_labels(per_run(at, r.frames) if callable(per_run) else per_run, pfx))
+            small = last and bool(sdr := hdr.filters(r.path))
+            g.append(
+                run_chain(
+                    inp, r.start, r.frames, fps, f"{pfx}in", None if small else S.col,
+                    tail_clone=r.tail_clone, hold=r.hold, path="" if small else r.path,
+                )
+            )  # fmt: skip
+            made = per_run(at, r.frames) if callable(per_run) else per_run
+            if small:
+                made = made.replace("[out]", "[hdr]") + f";[hdr]{sdr},{S.col.after(r.path)}[out]"
+            g.append(_labels(made, pfx))
             labels.append(f"[{pfx}out]")
             counts.append(r.frames)
             at += r.frames

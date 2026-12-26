@@ -109,6 +109,20 @@ def shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
     return Note(text, way + ".")
 
 
+def camera_shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
+    """The same for the camera beside a screen recording, where the style shows it in the whole picture now and then."""
+    if not get("layout.enabled"):
+        return None
+    (w, h), (W, H) = size, (int(get("render.width")), int(get("render.height")))
+    if min(w, h, W, H) <= 0 or (share := lost(size, (W, H))) < LOST:
+        return None
+    return Note(
+        f"{name} fills the whole picture now and then in this style, but has another shape: {round(100 * share)}% of the "
+        "camera's picture is cut away there.",
+        "To leave those moments out, add --set layout.enabled=false.",
+    )
+
+
 def told(ctx: Ctx) -> list[Note]:
     """What a run has to say about its recordings before it starts. The same thing about several files is said once."""
     from . import canvas  # noqa: PLC0415
@@ -135,4 +149,14 @@ def told(ctx: Ctx) -> list[Note]:
     ]
     size = canvas.source_size(ctx)
     cut = shape(main.name, size, ctx.p) if size else None
-    return [*([cut] if cut else []), *out]
+    beside = camera_shape(cam.name, _shown(cam), ctx.p) if cam else None
+    return [*(n for n in (cut, beside) if n), *out]
+
+
+def _shown(path: Path) -> tuple[int, int]:
+    from .engines.face import display_size  # noqa: PLC0415
+
+    try:
+        return display_size(path)
+    except (OSError, ValueError, RushesError, subprocess.SubprocessError):  # ingest says what is wrong with it
+        return 0, 0

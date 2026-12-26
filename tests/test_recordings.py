@@ -127,6 +127,21 @@ def test_several_files_with_the_same_thing_are_named_once(tmp_path):
     assert note.text.startswith("line0.mp4 (and 2 more like it) was recorded in HDR, with")
 
 
+def test_a_camera_of_another_shape_is_said_where_the_style_shows_it_in_the_whole_picture(tmp_path):
+    take = tmp_path / "take"
+    take.mkdir()
+    film(take / "screen.mp4", "640x360")
+    film(take / "cam.mp4", "180x320")
+    ctx = _ctx(take, "screen-tutorial")
+    ctx.profile.values |= {"ingest.cam": "cam*", "layout.enabled": True}
+    (note,) = R.told(ctx)
+    assert (
+        note.text.startswith("cam.mp4 fills the whole picture now and then in this style") and "68% of the camera's" in note.text
+    )
+    ctx.profile.values["layout.enabled"] = False
+    assert R.told(ctx) == []
+
+
 def test_an_agents_linked_file_is_not_opened(tmp_path, monkeypatch):
     take = tmp_path / "take"
     take.mkdir()

@@ -44,6 +44,7 @@ from xml.sax.saxutils import escape
 
 from .artifacts import read_artifact
 from .contract import RushesError
+from .display_times import original
 from .media import fps_rational, probe
 from .source_tags import carries_source_tags, clean_copy
 from .timeline import from_dicts, master_offset_s, output_fps
@@ -127,7 +128,7 @@ def _lanes(clips: list[Clip], order: int, family: str, kind: str = "video") -> l
 def _cut(ctx: Ctx, edl: dict, ing: dict, fps: float, off: int) -> list[Clip]:
     out = []
     for i, p in enumerate(from_dicts(edl["pieces"], fps)):
-        src = str(ing.get(p.rush) or ing["main"])
+        src = original(ing.get(p.rush) or ing["main"])  # the person's file, not a copy in the work folder
         meta = {"piece": i, "rush": p.rush, "src0": p.src0, "src1": p.src1} | ({"copy": True} if p.copy else {})
         out.append(Clip(Path(src).name, src, off + p.f0, p.frames, round(p.src0 * fps), meta))
     intro, intro_file = edl.get("intro") or {}, str(ctx.p("render.intro") or "")

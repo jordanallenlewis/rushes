@@ -482,7 +482,9 @@ def in_time(ctx: Ctx, path: Path) -> Path:
     if not display_times.needs_copy(path, probe(path)):
         return path
     own = hashlib.sha256(str(path).encode()).hexdigest()[:6]  # two folders may each hold a take.avi
-    return display_times.repaired(path, ctx.w(CLIPS_DIR) / f"{path.name}-{own}.mkv")
+    copy = display_times.repaired(path, ctx.w(CLIPS_DIR) / own / path.name)  # its own name: the person knows it by that
+    (copy.parent / display_times.SOURCE).write_text(str(path), encoding="utf-8")
+    return copy
 
 
 def clip_files(ctx: Ctx, videos: list[Path]) -> list[Path]:
@@ -602,7 +604,8 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
         dst = out_dir / "joined.mkv"
         lengths = conform_clips(clips, probes, dst)
         return dst, clip_spans(clips, lengths)
-    listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
+    suffix = clips[0].suffix.lower() if all(display_times.original(c) == str(c) for c in clips) else ".mkv"  # a copy is Matroska
+    listing, dst = out_dir / "clips.txt", out_dir / f"joined{suffix}"
     listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
     run(
         [
@@ -774,7 +777,7 @@ def ingest(ctx: Ctx) -> None:
         main = in_time(ctx, main)
     cam = in_time(ctx, cam) if cam else None
     aud_pat = ctx.p("ingest.audio")
-    ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
+    ext_audio = pick([f for f in files if f not in inserts], aud_pat, {chosen, cam_file}) if aud_pat else None
     pr = probe(main)
     vs = video_stream(pr)
     if vs is None:
@@ -796,8 +799,6 @@ def ingest(ctx: Ctx) -> None:
     }
     if spans:
         info["clips"] = spans
-    if copied := {r: a.name for r, a, b in (("main", chosen, main), ("cam", cam_file, cam)) if a and b != a and not spans}:
-        info["originals"] = copied
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .cache import read_text_shared, rush_hash
+from .display_times import original
 from .util import vhash
 
 if TYPE_CHECKING:
@@ -154,9 +155,7 @@ def sources(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
     if ing.get("clips"):
         return [(Path(ctx.take) / c["file"], float(c["t0"]), float(c["t1"])) for c in ing["clips"]]
     main = ing.get("audio_file") or ing.get("main")
-    if not ing.get("audio_file") and (name := (ing.get("originals") or {}).get("main")):  # read from a copy with the same sound
-        main = Path(ctx.take) / name
-    return [(Path(main), 0.0, None)] if main else []
+    return [(Path(original(main)), 0.0, None)] if main else []  # a copy with other times has the same sound
 
 
 def _is_row(row: Any, *texts: str) -> bool:

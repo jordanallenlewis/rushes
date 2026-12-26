@@ -905,6 +905,12 @@
     "message": "take.mp4 is wide and this style makes an upright video: 68% of the picture is cut away, left and right of the middle. What stays is enlarged 1.8 times and looks softer. To keep the whole picture with soft sides, add --set picture.fit=blur; for a wide video, use a wide style, such as --profile talking-head.",
     "say": "take.mp4 is wide and this style makes an upright video, so 68% of its picture is cut away, left and right of the middle. The rest is enlarged 1.8 times and looks softer. To keep all of it, open Profiles, choose your style and set “Footage of another shape” to a blurred border. Or pick a style for a wide video."
    }
+  ],
+  "recordings.py::camera_shape": [
+   {
+    "message": "cam.mp4 fills the whole picture now and then in this style, but has another shape: 68% of the camera's picture is cut away there. To leave those moments out, add --set layout.enabled=false.",
+    "say": "This style shows cam.mp4 in the whole picture now and then, but the camera has another shape, so 68% of it is cut away there. You can switch these full-screen moments off in your style."
+   }
   ]
  },
  "relays": {
@@ -941,7 +947,8 @@
    "toolreport.py::preflight",
    "workfiles.py::lack_of_space",
    "recordings.py::of_file",
-   "recordings.py::shape"
+   "recordings.py::shape",
+   "recordings.py::camera_shape"
   ],
   "stages/cards.py::_notice": [
    "stages/cards.py::cards"

@@ -403,6 +403,7 @@ def window_path(
         pip=plan.get("pip") if cam else None,
         fontsdir=burn_fontsdir(ctx) if ass else None,
         colour=colour,
+        read_size=(int(vs.get("width") or 0), int(vs.get("height") or 0)),
         moves=load_moves(ctx),
         dissolves=load_dissolves(ctx),
         framing=load_framing(ctx),

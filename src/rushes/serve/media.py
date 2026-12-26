@@ -709,8 +709,11 @@ def _probe_av(p: Path | Src) -> dict:
         return {"streams": [], "format": {}}
 
 
-def _poster_frame(src: Path | Src, at: float, sdr: str = "") -> bytes:
-    """One JPEG frame of ``src`` at ``at`` seconds, at most POSTER_W wide. ``sdr``: `hdr.chain` of its video stream."""
+def _poster_frame(src: Path | Src, at: float) -> bytes:
+    """One JPEG frame of ``src`` at ``at`` seconds, at most POSTER_W wide."""
+    from ..media import video_stream  # noqa: PLC0415
+
+    sdr = hdr.chain(video_stream(_probe_av(src)) or {})
     arg, fds = _arg(src)
     cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, at):.3f}", "-i", arg, "-frames:v", "1",
            "-vf", ",".join(filter(None, [f"scale='min({POSTER_W},iw)':-2", sdr])), "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-"]  # fmt: skip
@@ -745,8 +748,7 @@ def poster(root: Path, take: str, name: str, at: float | None) -> bytes:
         t = min(POSTER_AT_MAX, dur * 0.1) if at is None else float(int(at))
         if dur > 0:
             t = min(t, max(0.0, dur - 0.05))
-        sdr = hdr.chain(video_stream(pr) or {})
-        seen = [name, st.st_size, st.st_mtime_ns, round(t, 3), *([hdr.RECIPE] if sdr else [])]
+        seen = [name, st.st_size, st.st_mtime_ns, round(t, 3), *([hdr.RECIPE] if hdr.curve(video_stream(pr)) else [])]
         key = hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16]
         segs, fname = ["_rushes", "_posters"], f"{key}.jpg"
         try:
@@ -760,7 +762,7 @@ def poster(root: Path, take: str, name: str, at: float | None) -> bytes:
                 return data
 
         def make() -> bytes:
-            jpg = _poster_frame(src, t, sdr)
+            jpg = _poster_frame(src, t)
             with contextlib.suppress(OSError, Refused):  # a folder that is a link: answered, not cached
                 _cache_beneath(tdir, segs, fname, jpg, prune=("", ".jpg", POSTER_KEEP))
             return jpg

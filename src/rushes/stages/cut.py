@@ -66,6 +66,7 @@ from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..contract import RushesError
 from ..decision_id import decision_key, ms
+from ..display_times import original as recording_of
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..ffpipe import Pipe
@@ -2860,7 +2861,7 @@ def build_edl(
         )
     if ctx.p("render.export_timeline", True) and not restricted:  # only a validated, unrestricted EDL is exported
         off = master_offset_s(edl)
-        if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
+        if not write_otio(pieces, out_fps, recording_of(ing["main"]), ctx.o("timeline.otio"), intro, intro_file, off):
             write_cmx_edl(pieces, out_fps, Path(ing["main"]).name, ctx.o("timeline.edl"), intro, intro_file, off)
     return edl
 

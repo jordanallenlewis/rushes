@@ -121,7 +121,7 @@ def test_an_avi_that_was_cut_off_is_told_from_a_whole_one(tmp_path, film):
     got, whole = pictures(dst), pictures(src)
     assert 40 < len(got) < len(whole) and got[:40] == whole[:40]
     broken = tmp_path / "live.avi"  # a recorder that stopped before it wrote how long the file is
-    broken.write_bytes(src.read_bytes()[:4] + bytes(4) + src.read_bytes()[8:])
+    broken.write_bytes(src.read_bytes()[:4] + bytes(4) + src.read_bytes()[8 : src.stat().st_size // 2])
     assert D.cut_off(broken)
 
 
@@ -161,7 +161,7 @@ def test_two_recordings_of_one_name_get_two_copies(tmp_path, film, ctx_factory):
     for f in (here, there):
         _copied(film, f)
     one, two = ing.in_time(ctx, here), ing.in_time(ctx, there)
-    assert one != two and one.parent == two.parent == ctx.w("clips") and one.name.startswith("a.avi")
+    assert one != two and one.name == two.name == "a.avi" and [D.original(p) for p in (one, two)] == [str(here), str(there)]
 
 
 def test_the_storyboard_shows_an_avi_recording_in_step(tmp_path, film):
@@ -180,6 +180,118 @@ def test_the_storyboard_shows_an_avi_recording_in_step(tmp_path, film):
     a, b = (np.frombuffer(grey(p), np.uint8).reshape(-1, 36, 64).astype(float) for p in (film, copy))
     apart = [np.abs(a[30:90] - b[30 + k : 90 + k]).mean() for k in range(4)]
     assert int(np.argmin(apart)) == 0, apart
+
+
+def test_made_up_times_are_not_taken_for_the_files_own(tmp_path, film):
+    """With picture timing in the stream FFmpeg gives every packet a time, two pictures late and at twice the rate."""
+    hrd, src = tmp_path / "hrd.mp4", tmp_path / "take.avi"
+    ff(
+        "-i",
+        film,
+        *REORDERED,
+        "-b:v",
+        "1M",
+        "-maxrate",
+        "1M",
+        "-bufsize",
+        "1M",
+        "-x264-params",
+        "nal-hrd=vbr",
+        "-c:a",
+        "copy",
+        hrd,
+    )
+    _copied(hrd, src)
+    assert not [r for r in D._stamps(src, "packet=pts_time") if r[0] == "N/A"]  # the trap
+    assert D.missing(src, probe(src))
+    dst = D.repaired(src, tmp_path / "copy.mkv")
+    assert fps_of(video_stream(probe(dst))) == 30 and shown_at(dst)[0] == 0 and pictures(dst) == pictures(src)
+
+
+def _spoiled(src: Path, dst: Path, chunks: slice) -> None:
+    """``src`` with the content of some of its picture chunks overwritten."""
+    data = bytearray(src.read_bytes())
+    at, found = data.index(b"movi") + 4, []
+    while at + 8 < len(data) and data[at : at + 4] in (b"00dc", b"01wb"):
+        size = int.from_bytes(data[at + 4 : at + 8], "little")
+        if data[at : at + 4] == b"00dc":
+            found.append((at + 8, size))
+        at += 8 + size + size % 2
+    for a, size in found[chunks]:
+        data[a : a + size] = b"\xff" * size
+    dst.write_bytes(data)
+
+
+def test_a_damaged_start_does_not_move_the_picture(tmp_path, film):
+    """The first picture that can be read comes late because it is a later one, not because the decoder held it back."""
+    src, bad = tmp_path / "take.avi", tmp_path / "bad.avi"
+    _copied(film, src)
+    _spoiled(src, bad, slice(0, 1))
+    assert D.lateness(bad) == D.lateness(src) == pytest.approx(2 / 30, abs=1e-3)
+    dst = D.repaired(bad, tmp_path / "copy.mkv")
+    whole = dict(zip(pictures(film), shown_at(film)))
+    seen = [(whole[m], t) for m, t in zip(pictures(dst), shown_at(dst)) if m in whole]
+    assert len(seen) > 30 and max(abs(a - b) for a, b in seen) < 0.002
+
+
+def test_sound_behind_the_last_readable_picture_is_kept(tmp_path, film):
+    src, bad = tmp_path / "take.avi", tmp_path / "bad.avi"
+    ff(
+        "-t",
+        2,
+        "-i",
+        film,
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=300:d=4",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        *REORDERED,
+        "-c:a",
+        "pcm_s16le",
+        src,
+    )
+    _spoiled(src, bad, slice(-1, None))
+    pr = probe(D.repaired(bad, tmp_path / "copy.mkv"))
+    assert float(pr["format"]["duration"]) == pytest.approx(4.0, abs=0.05)
+
+
+def test_a_file_written_into_a_pipe_is_whole(tmp_path, film):
+    src = tmp_path / "take.avi"
+    with open(src, "wb") as f:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(film), "-c:v", "copy", "-c:a", "pcm_s16le", "-f", "avi", "-"],
+            stdout=f,
+            check=True,
+        )
+    assert int.from_bytes(src.read_bytes()[4:8], "little") in (0, 0xFFFFFFFF) and not D.cut_off(src)
+    src.write_bytes(src.read_bytes()[:-3000])
+    assert D.cut_off(src)
+
+
+def test_a_copy_goes_by_the_recording_it_was_made_of(tmp_path, film, ctx_factory):
+    """The storyboard, the timeline of an editing program and the note that a voice was generated know the person's file."""
+    from rushes import hearing, made_facts, nle
+    from rushes.storyboard.pins import places
+
+    ctx = ctx_factory()
+    src = ctx.take / "take.avi"
+    _copied(film, src)
+    copy = ing.in_time(ctx, src)
+    doc = {"main": str(copy), "cam": None, "offsets": {}}
+    assert places(doc) == {"take.avi": 0.0}
+    assert D.original(copy) == str(src) and D.original(src) == str(src)
+    assert "original(" in Path(nle.__file__).read_text(encoding="utf-8")
+    record = {"schema": "rushes.generated/1", "generated": True, "capability": "voice", "provider": "x", "asset": "take.avi"}
+    (ctx.take / "take.avi.json").write_text(json.dumps(record), encoding="utf-8")
+    assert made_facts.of_recordings(doc, ctx.take).found == made_facts.look(src, ctx.take, heard=True, filmed=True).found
+    ctx.w("ingest.json").write_text(
+        json.dumps({"schema": "rushes.ingest/2", "duration": 4.0, "width": 320, "height": 180, "fps": 30.0, **doc}), "utf-8"
+    )
+    assert [str(p) for p, _, _ in hearing.sources(ctx)] == [str(src)]
 
 
 @pytest.mark.e2e
@@ -222,7 +334,12 @@ def test_a_run_keeps_the_rate_and_the_step_of_an_avi_recording(tmp_path, part):
     env, _ = call(["run", str(take), "--profile", "talking-head", "--hardware", "cpu", "--no-report", "--out", str(tmp_path / "out"), "--to", "qa", *sets])  # fmt: skip
     assert env["ok"], env["error"]
     doc, edl = (read_artifact(tmp_path / f"out/work/{n}.json", n) for n in ("ingest", "edl"))
-    assert doc["fps"] == 30 and doc["originals"] == {"main": "take.avi"} and not doc["vfr"]
+    assert (
+        doc["fps"] == 30
+        and Path(doc["main"]).name == "take.avi"
+        and D.original(doc["main"]) == str(take / "take.avi")
+        and not doc["vfr"]
+    )
     master = tmp_path / "out/out/master.mp4"
     assert video_stream(probe(master))["r_frame_rate"] == "30/1"
     cmd = [

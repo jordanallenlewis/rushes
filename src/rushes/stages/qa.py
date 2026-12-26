@@ -4701,17 +4701,19 @@ def sound_licence_gates(r: QARun) -> None:
 def shape_notice(r: QARun) -> None:
     """Say how much of the recording's picture the style cut away, when that is a large part (`rushes.recordings.shape`)."""
     from ..engines.face import display_size  # noqa: PLC0415
-    from ..recordings import shape  # noqa: PLC0415
+    from ..recordings import camera_shape, shape  # noqa: PLC0415
 
     ing = r.art("work/ingest.json", "ingest", {}) or {}
     main = Path(str(ing.get("main") or ""))
     if not main.is_file():
         return
-    name = (ing.get("originals") or {}).get("main") or main.name
-    if note := shape(name, display_size(main), r.ctx.p):
-        r.info["cut_away"] = str(note)
-        r.notices.append(str(note))
-        log(f"qa: notice: {note}")
+    notes = [shape(main.name, display_size(main), r.ctx.p)]
+    if (cam := Path(str(ing.get("cam") or ""))).is_file():
+        notes.append(camera_shape(cam.name, display_size(cam), r.ctx.p))
+    if said := [str(n) for n in notes if n]:
+        r.info["cut_away"] = " ".join(said)
+        r.notices += said
+        log(f"qa: notice: {r.info['cut_away']}")
 
 
 def tools_family(r: QARun) -> None:

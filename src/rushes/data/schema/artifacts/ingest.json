@@ -25,11 +25,6 @@
         "null"
       ]
     },
-    "originals": {
-      "type": "object",
-      "description": "Per role (main, cam) that is read from a copy in work/clips, because the file does not say when its pictures are shown: the name of the recording in the take folder",
-      "additionalProperties": {"type": "string"}
-    },
     "audio_file": {
       "type": [
         "string",

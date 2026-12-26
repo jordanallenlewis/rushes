@@ -19,6 +19,7 @@ Invariants:
 from __future__ import annotations
 
 import functools
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -144,7 +145,7 @@ def _write(path: Path, kind: str, top: float) -> None:
 def _quoted(path: Path) -> str:
     """As it goes between the single quotes of a filter option, for FFmpeg's two parsers. Said again here, not taken from the
     render: a step's cache key covers what its modules import, and nearly every step reads pictures."""
-    return str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'\\''")
+    return path.as_posix().replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'\\''")
 
 
 def chain(stream: dict) -> str:
@@ -166,9 +167,15 @@ def chain(stream: dict) -> str:
 
 @functools.lru_cache(maxsize=256)
 def _stream(path: str, size: int, mtime_ns: int) -> dict:  # noqa: ARG001 - the last two: the same file still
-    from .media import probe_media, video_stream  # noqa: PLC0415
+    from .media import MEDIA_INPUT, probe_media, video_stream  # noqa: PLC0415
+    from .util import out  # noqa: PLC0415
 
-    return video_stream(probe_media(path)) or {}
+    stream = video_stream(probe_media(path)) or {}
+    if curve(stream) == "pq" and not stream.get("side_data_list"):  # what it was made for may stand only in its pictures
+        ask = ["ffprobe", "-v", "error", *MEDIA_INPUT, "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]
+        first = json.loads(out([*ask, "-of", "json", path])).get("frames") or [{}]
+        stream["side_data_list"] = first[0].get("side_data_list") or []
+    return stream
 
 
 def filters(path: str | Path) -> str:

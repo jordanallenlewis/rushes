@@ -158,6 +158,44 @@ def test_the_conversion_needs_no_special_ffmpeg(patches, tmp_path, monkeypatch):
 
 
 @needs_ffmpeg
+@pytest.mark.skipif(sys.platform == "win32", reason="a backslash is a folder there")
+def test_a_backslash_in_the_cache_folder_is_no_trouble(patches, tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "a\\b"))
+    assert _pixels(patches, hdr.filters(patches), 512, 64).max() > 100
+
+
+@needs_ffmpeg
+def test_the_brightest_light_may_stand_only_in_the_pictures(tmp_path):
+    f = tmp_path / "camera.mkv"
+    light = "log-level=error:hdr10=1:max-cll=4000,400:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(40000000,50)"
+    done = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=64x64:d=0.2", "-c:v", "libx265", "-pix_fmt",
+                           "yuv420p10le", "-x265-params", light, *TAGS, CURVE["pq"], str(f)], check=False)  # fmt: skip
+    if done.returncode:
+        pytest.skip("this FFmpeg has no libx265")
+    assert "pq-4000" in hdr.filters(f)
+
+
+@needs_ffmpeg
+def test_an_hdr_picture_converted_after_the_fit_has_the_same_colours(patches, tmp_path):
+    """A 4K recording is scaled first, then converted; with a look in between it cannot be."""
+    from rushes.hardware import mezzanine_encoder
+    from rushes.media import Colour
+    from rushes.render.compose import Source, WindowSources, compose_window
+    from rushes.render.windows import Window
+
+    enc, seen = mezzanine_encoder("ffv1", "yuv420p10le"), []
+    for pre in ([], ["null"]):
+        sources = WindowSources(fps=25.0, rate="25/1", width=256, height=32, pix_fmt="yuv420p10le", fit="crop", colour=Colour(),
+                                base=[(0, Source(str(patches), 0, 1))], pre=pre, read_size=(512, 64))  # fmt: skip
+        dst = tmp_path / f"w{len(seen)}.mkv"
+        compose_window(Window(0.0, 0.04, 0, 1, ()), sources, None, enc, dst)
+        vs = media.video_stream(media.probe(dst))
+        assert (vs["color_space"], vs["color_transfer"]) == ("bt709", "bt709")
+        seen.append(_pixels(dst, "null", 256, 32)[8:24].reshape(16, 8, 32, 3)[:, :, 8:24].mean((0, 2)))
+    assert np.abs(seen[0] - seen[1]).max() < 1.5 and np.abs(seen[0] - 255 * PATCHES).max() < 6
+
+
+@needs_ffmpeg
 def test_an_hdr_camera_beside_an_older_recording_gets_its_colours(patches):
     """The main recording is SD video (BT.601): the camera's pictures go on into that matrix."""
     sd = media.output_colour({"height": 480})

@@ -30,6 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .display_times import original
 from .media import AUDIO_EXT, VIDEO_EXT, probe
 from .util import jload, log
 
@@ -356,7 +357,7 @@ def _counts(kind: str, name: str, key: str, shown: bool, heard: bool) -> Facts:
 def look(path: Path | str, take: Path | None = None, *, shown: bool = True, heard: bool = False, filmed: bool = False) -> Facts:
     """What was generated in one file of a video. ``shown``: its picture is seen. ``heard``: its sound is played.
     ``filmed``: it is a recording that the edit is cut from (`_may_come_from`)."""
-    asked, name = Path(path), file_name(path)
+    asked, name = Path(original(path)), file_name(path)  # a copy with other times: what is noted lies beside the recording
     file = _there(asked, take)
     if file is None:
         return Facts(unsure=[f"{name} is no longer there to check"])

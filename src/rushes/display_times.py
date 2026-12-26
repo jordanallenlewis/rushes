@@ -29,6 +29,9 @@ from .contract import RushesError
 from .media import fps_rational, probe, video_stream
 from .util import log, out, run
 
+SOURCE = "recording.txt"  # beside a copy: the path of the file it was made of
+# codecs that store pictures out of the order they are shown in
+REORDERS = {"h264", "hevc", "mpeg4", "msmpeg4v3", "mpeg1video", "mpeg2video", "vc1"}
 LOOK_PACKETS = 60  # the first packets tell whether a file says when its pictures are shown
 SEGMENT, CLUSTER, CLUSTER_TIME, GROUP = 0x18538067, 0x1F43B675, 0xE7, 0xA0
 SIMPLE, BLOCK, TRACKS, TRACK, TRACK_NUMBER, TRACK_TYPE = 0xA3, 0xA1, 0x1654AE6B, 0xAE, 0xD7, 0x83
@@ -43,9 +46,13 @@ def _stamps(path: Path, what: str, *part: str) -> list[list[str]]:
 
 
 def missing(path: str | Path, pr: dict) -> bool:
-    """Whether the file holds pictures that may be stored out of their order and does not say when to show them."""
-    if str((pr.get("format") or {}).get("format_name")) != "avi" or video_stream(pr) is None:
+    """Whether the file holds pictures that may be stored out of their order and does not say when to show them. FFmpeg may
+    give times all the same, made up from what the camera wrote into the pictures (picture timing): those come late too."""
+    vs = video_stream(pr)
+    if vs is None or str((pr.get("format") or {}).get("format_name")) != "avi" or vs.get("codec_name") not in REORDERS:
         return False
+    if vs.get("codec_name") in ("h264", "hevc") or int(vs.get("has_b_frames") or 0) > 0:
+        return True
     try:
         rows = _stamps(Path(path), "packet=pts_time", "-read_intervals", f"%+#{LOOK_PACKETS}")
     except (OSError, subprocess.CalledProcessError):
@@ -72,25 +79,42 @@ def real_rate(path: str | Path) -> Fraction | None:
 
 
 def cut_off(path: str | Path) -> bool:
-    """Whether an AVI file ends before the end it announces: the recording or the copy was broken off."""
-    end, at = os.path.getsize(path), 0
+    """Whether an AVI file ends in the middle of one of its parts: the recording or the copy was broken off. A program that
+    wrote into a pipe could not fill in how long the file is; then the parts inside tell."""
+    end = os.path.getsize(path)
     with open(path, "rb") as f:
-        while at + 12 <= end:
-            f.seek(at)
-            head = f.read(12)
-            if head[:4] != b"RIFF":
-                return False  # something else after the last part: the parts before it are whole
-            size = int.from_bytes(head[4:8], "little")
-            if size < 4 or at + 8 + size > end:
-                return True
-            at += 8 + size + size % 2
-    return False
+
+        def ends_inside(at: int, stop: int) -> bool:
+            """Whether the last part in ``[at, stop)`` goes on past the end of the file."""
+            while at + 8 <= stop:
+                f.seek(at)
+                head = f.read(12)
+                size = int.from_bytes(head[4:8], "little")
+                if head[:4] in (b"RIFF", b"LIST") and (size < 4 or size == 0xFFFFFFFF):  # not filled in: look inside
+                    return ends_inside(at + 12, stop)
+                if not all(32 <= c < 127 for c in head[:4]):
+                    return False  # what follows is no part of the film
+                if at + 8 + size > end:
+                    return head[:4] != b"RIFF" or at == 0 or head[8:12] == b"AVIX"
+                at += 8 + size + size % 2
+            return False
+
+        return ends_inside(0, end)
 
 
 def lateness(path: str | Path) -> float:
-    """How many seconds too late FFmpeg shows the pictures of such a file: when its first one comes out."""
-    rows = _stamps(Path(path), "frame=best_effort_timestamp_time", "-read_intervals", f"%+#{LOOK_PACKETS}")
-    return max(0.0, float(rows[0][0])) if rows and rows[0][0] not in ("", "N/A") else 0.0
+    """How many seconds too late FFmpeg shows the pictures of such a file: the pictures the decoder holds back to put them
+    in order. Not the time of the first one that comes out: where the start is damaged, that one is right to come later."""
+    held, rate = int((video_stream(probe(path)) or {}).get("has_b_frames") or 0), real_rate(path)
+    return held / float(rate) if rate else 0.0
+
+
+def original(path: str | Path) -> str:
+    """The person's own file: ``path``, or for a copy of `repaired` the recording it was made of."""
+    try:
+        return (Path(path).parent / SOURCE).read_text(encoding="utf-8")
+    except OSError:
+        return str(path)
 
 
 def _elements(f: BinaryIO, at: int, end: int) -> Iterator[tuple[int, int, int]]:
@@ -170,8 +194,10 @@ def _write_rate(f: BinaryIO, a: int, b: int, rate: Fraction) -> None:
 def _in_order(src: Path, dst: Path, rate: Fraction, end: float | None = None) -> None:
     """``src`` as ``dst`` with nothing encoded again (see the top of this file), up to ``end`` seconds. ValueError when that
     does not come out."""
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", src, "-map", "0:v:0", "-map", "0:a?", "-c", "copy"]
-    cmd += ["-t", f"{end:.6f}"] if end is not None else []
+    read = ["-i", src, "-map", "0:v:0", "-map", "0:a?"]
+    if end is not None:  # the sound may go on behind the last picture
+        read = ["-t", f"{end:.6f}", "-i", src, "-i", src, "-map", "0:v:0", "-map", "1:a?"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *read, "-c", "copy"]
     # no checksums: they would be wrong once the times are written
     run([*cmd, "-bsf:v", "setts=pts=DTS", "-write_crc32", "0", "-f", "matroska", dst], capture_output=True)
     told = lambda rows: [round(1000 * float(r[0])) for r in rows if r[0] not in ("", "N/A")]  # noqa: E731
