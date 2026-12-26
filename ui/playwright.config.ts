@@ -21,7 +21,7 @@ export default defineConfig<MockOptions>({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|states-true|states-every-page|saving|steady|after-apply|run-line|connection|loading|status-words|run-time)\.spec\.ts/, use: { mock: STUDIO } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|states-true|states-every-page|saving|steady|after-apply|run-line|connection|loading|status-words|run-time|uploads)\.spec\.ts/, use: { mock: STUDIO } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -64,6 +64,8 @@ export default defineConfig<MockOptions>({
         { name: 'studio-line', testMatch: /(?<![\w.-])(saving|steady|after-apply|run-line|connection|loading|status-words)\.spec\.ts/, use: { mock: STUDIO } },
         // it follows one run from its start to its end, slowly enough (about 20 s) to be looked at many times
         { name: 'run-time', testMatch: /run-time\.spec\.ts/, use: { mock: ['--speed', '3', '--signoff'] } },
+        // it makes the uploads of its server slow, and stops and starts one of its own
+        { name: 'uploads', testMatch: /(?<![\w.-])uploads\.spec\.ts/, use: { mock: STUDIO } },
         // every state of every page, laid over the answers of a mock that no other file changes
         { name: 'all-states', testMatch: /states-(true|every-page)\.spec\.ts/, use: { mock: STUDIO } },
         // the player on its own page and server (made by the spec; needs ffmpeg): no mock, and its timings are measured
