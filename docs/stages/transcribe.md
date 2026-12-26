@@ -45,6 +45,48 @@ Alternatives:
 
 Whisper models tend to drop fillers and repeats, so filler handling does not rely on the text alone. See [retakes](retakes.md).
 
+## One transcript for the storyboard and the edit
+
+The storyboard and this stage listen with the same function (`rushes.stages.transcribe.hear`): the same sound, recogniser,
+model, prompt, alignment and checks. The storyboard keeps what it heard in
+`<take>/_rushes/.look/<file>/words-<key>.json`. This stage takes that transcript when the sound and the settings are the
+same (`transcribe.json` `from: "storyboard"`). Otherwise it listens itself. Either way it names the words the storyboard
+does not have, apart from an "uh" or a word heard as another one, in a notice and in `transcribe.json` `heard_more`.
+
+- **What counts as the same sound.** Mono, stereo and 5.1, at any sample rate; the level does not matter. A clip of a joined
+  take is looked for to a hundredth of a sample, up to 0.2 s from its place after the clips before it, or from the end of
+  their sound (which can be shorter than their picture). Its words get the times of the joined sound. Another microphone or
+  another sound track is another sound.
+- **Joined clips.** Each clip's transcript is taken on its own. A clip nobody speaks in, or without a sound track, has an
+  empty one. If one clip has none (its kept file is damaged, or there was too little voice in it for the storyboard), only
+  that clip is listened to here; `listened_to` names it. If the sound of one clip is not found, the whole take is listened
+  to. So is a take in which the storyboard heard nobody.
+- **A storyboard made after the edit.** When a person approves a storyboard that heard other words than the finished
+  transcript, the next run takes the storyboard's words, so the parts fit what was approved. With the same words nothing is
+  made again; a joined take of which the storyboard skipped a clip is transcribed once more, because the two cannot be
+  compared.
+- **What was not understood** and was shown in the storyboard counts as left out knowingly once somebody approved it. A
+  stretch the storyboard did not show is checked by the cut as without one.
+
+Random second tries start from a fixed seed, and the number of processor threads does not change the words.
+
+A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody are left out, in the
+storyboard and here, unless the aligner found their letters; one or two words of a spoken sentence always stay. A notice and
+`no_voice` in `transcribe.json` name what the first listening left out for this: a voice far below the noise can be among it. Without the detector
+(it comes with faster-whisper) everything stays.
+
+Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
+around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,
+several squeezed together) are heard again once. A piece that brings back missed speech is taken even if an "uh" in it is
+lost; a word at its edge is not written twice. There are at most four tries of each kind, or one per minute of a recording
+longer than four minutes. What is still not understood is in `transcribe.json` `speech_gaps`. The storyboard shows it among
+the parts it leaves out ("Speech not understood"), where it can be brought back; a loud moment inside it is a part of its own.
+
+| Heard (small.en, CPU) | Storyboard | Full transcript |
+|---|---|---|
+| Sample take (script of 107 words) | 107 | 107 |
+| NASA interview, 5:00 to 6:04 | 176 | 176 |
+
 ## Profile keys it reads
 
 `[transcribe]`, `hardware.accel`, and `lint.proper`.

@@ -596,8 +596,11 @@ def word_scores(vals: dict[int, list[float]], words: list[dict]) -> dict[int, fl
     return out
 
 
-def onnx_emitter(model: Path, *, window_s: float = 20.0, context_s: float = 1.0, threads: int = 0) -> Emitter:
-    """An emitter on onnxruntime (CPU): 20 s windows with 1 s of context each side, normalised over the whole take."""
+def onnx_emitter(
+    model: Path, *, window_s: float = 20.0, context_s: float = 1.0, threads: int = 0, stop: Callable[[], bool] | None = None
+) -> Emitter:
+    """An emitter on onnxruntime (CPU): 20 s windows with 1 s of context each side, normalised over the whole take.
+    ``stop``: asked before every window; the rest is then not wanted any more."""
     from .hardware import ort_session  # noqa: PLC0415
 
     sess = ort_session(Path(model), ["cpu"], threads=threads)
@@ -612,6 +615,8 @@ def onnx_emitter(model: Path, *, window_s: float = 20.0, context_s: float = 1.0,
         out[:, 1:] = -30.0
         mu, sd = float(x.mean()), float(x.std()) + 1e-7  # one normalisation for the whole take: windows agree
         for s in range(0, len(x), step):
+            if stop is not None and stop():
+                break
             a, b = max(0, s - ctx), min(len(x), s + step + ctx)
             seg = x[a:b]
             if len(seg) < 400:

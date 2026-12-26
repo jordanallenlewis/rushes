@@ -32,7 +32,7 @@ import importlib
 import math
 import re
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -1788,13 +1788,17 @@ def _copy_in_front(
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
-def check_missing_speech(gaps: list[dict], pieces: list[dict], words: list[dict]) -> None:
+def check_missing_speech(
+    gaps: list[dict], pieces: list[dict], words: list[dict], seen: Sequence[tuple[float, float]] = ()
+) -> None:
     """Stop only when the word cut itself discards substantial untranscribed speech between retained words
-    or at a retained edge. A deliberate sentence removal can also cross a flagged gap."""
+    or at a retained edge. A deliberate sentence removal can also cross a flagged gap. ``seen``: stretches without words in
+    the storyboard somebody approved; what they left out of them they left out knowingly."""
     for gap in gaps:
         a, b = gap["t0"], gap["t1"]
         # Even counting every retained second as speech, at least three voiced seconds would disappear.
-        retained = sum(max(0, min(b, p["src1"]) - max(a, p["src0"])) for p in pieces)
+        known = [*((p["src0"], p["src1"]) for p in pieces), *seen]
+        retained = b - a - sum(y - x for x, y in spanlib.minus([(a, b)], known))
         if gap["speech_s"] - retained < 3:
             continue
         before = next((w for w in reversed(words) if w["t1"] <= a), None)
@@ -2365,7 +2369,8 @@ def build_edl(
                 )
         if ctx.w("transcribe.json").exists():
             record = read_artifact(ctx.w("transcribe.json"), "transcribe")
-            check_missing_speech(record.get("speech_gaps", []), pieces, words)
+            seen = pins.shown_without_words(ctx, pins.places(ing)) if board is not None else []
+            check_missing_speech(record.get("speech_gaps", []), pieces, words, seen)
     else:
         rej, warn = [], []
         for p in pieces:

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, origin, procs
+from .. import edit_log, hearing, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -143,8 +143,7 @@ class Boards:
         """File -> its words as last heard."""
         out = {}
         for name, row in files.items():
-            kept = sorted((take / "_rushes" / read.LOOK_DIR / row["key"]).glob("words-*.json"), key=lambda p: p.stat().st_mtime)
-            got = read._load(kept[-1]) if kept else None
+            got = hearing.newest(take / "_rushes" / read.LOOK_DIR / row["key"])
             out[name] = got["words"] if got else []
         return out
 
