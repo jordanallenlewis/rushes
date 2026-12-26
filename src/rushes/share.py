@@ -40,6 +40,7 @@ import socket
 import tempfile
 import tomllib
 import unicodedata
+import urllib.parse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -200,6 +201,53 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
     if _DOTTED.search(plain):
         return "url", "holds a web address or a file name"
     if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", plain, re.I) for n in names):
+        return "name", "holds the name of this computer or of its user"
+    return None
+
+
+# Names that lead somewhere only inside one home or company, and what routers and private networks add to a machine's name.
+_HOME_NET = re.compile(
+    r"(?<![\w-])(?:localhost|(?:[\w-]+\.)*(?:[\w-]+\.(?:local|localdomain|localhost|lan|home|internal|intranet|corp|private|router"
+    r"|workgroup|home\.arpa)|fritz\.box|ts\.net))\.?(?![\w.-])",
+    re.I,
+)
+_IPV4 = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
+_IPV4_IN_NAME = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[.-][0-9]{1,3}){3}(?![0-9])")  # 192-168-1-5.example
+_ACCOUNT_IN_LINK = re.compile(
+    r"(?:^|[?&;#/\s])(?:e-?mail|mail|user(?:_?(?:name|id))?|login|pass(?:word|wd)?|pwd|(?:access|auth|id|refresh)_?token|token|auth"
+    r"|session(?:_?id)?|sid|api_?key|secret|sig(?:nature)?|credentials?)=[^&;#\s]",
+    re.I,
+)
+UNPACK = 8  # how often an address may be packed into another one
+
+
+def home_network(host: str) -> bool:
+    """Whether a host is a machine in somebody's own network, or an address by numbers: nothing for a public page."""
+    return bool(_HOME_NET.search(host) or _IPV4_IN_NAME.search(host))
+
+
+def address_problem(url: str, names: tuple[str, ...] = ()) -> tuple[str, str] | None:
+    """``text_problem`` for the address of a public web page: all of it, unpacked as often as it was packed, since whoever
+    opens it can do that too. The sentence never repeats the address."""
+    from .secrets import SECRETS  # noqa: PLC0415
+
+    plain = url
+    for _ in range(UNPACK):
+        before, plain = plain, urllib.parse.unquote_plus(plain)
+        if plain == before:
+            break
+    else:
+        return "url", "is packed too often to be read"
+    plain = clean(unicodedata.normalize("NFKC", plain))
+    if any(re.search(p, x, re.I) for _n, p in SECRETS for x in (url, plain)):
+        return "secret", "looks like it holds a password or an account key"
+    if _EMAIL.search(plain):
+        return "email", "holds an e-mail address"
+    if _HOME_NET.search(plain) or _IPV4.search(plain):
+        return "address", "holds the address of a computer in somebody's own network"
+    if _ACCOUNT_IN_LINK.search(plain):
+        return "name", "names an account or holds a key"
+    if any(re.search(rf"(?<![^\W_]){re.escape(n)}(?![^\W_])", plain, re.I) for n in names):
         return "name", "holds the name of this computer or of its user"
     return None
 
