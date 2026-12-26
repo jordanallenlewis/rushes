@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..events import WORK_FILE
+from ..events import TERMINAL, WORK_FILE
 from ..util import jload
 
 
@@ -76,7 +76,7 @@ class TimeLeft:
             return
         elif kind == "start":
             self._state[name] = "running"
-        elif kind in ("done", "error"):
+        elif kind in TERMINAL:
             self._state[name] = "done"
         elif kind == "progress" and (eta := _number(ev.get("eta_s"))) is not None:
             self._eta[name] = (eta, ev["t"])
