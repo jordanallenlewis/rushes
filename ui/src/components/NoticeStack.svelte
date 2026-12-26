@@ -115,8 +115,13 @@
   const up = $derived(cards.length > 0);
   $effect(() => {
     if (!up) return;
-    const look = setInterval(() => { if (!over && !inside && !document.hidden) measure(); }, 250);
-    return () => clearInterval(look);
+    const again = () => { if (!over && !inside && !document.hidden) measure(); };
+    // at once when something comes, goes or changes, once per picture; the clock is for what only moves
+    let due = 0;
+    const seen = new MutationObserver(() => { due ||= requestAnimationFrame(() => { due = 0; again(); }); });
+    seen.observe(document.querySelector('.toolbar')?.parentElement ?? document.body, { childList: true, subtree: true });
+    const look = setInterval(again, 250);
+    return () => { seen.disconnect(); cancelAnimationFrame(due); clearInterval(look); };
   });
   // how many stand under each other: a card that was not drawn yet is taken for one of the usual height, and once its own
   // height is known it does not come and go

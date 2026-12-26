@@ -20,6 +20,7 @@ const covered = (page: Page) => page.evaluate(() => {
 
 for (const [width, height] of [[1280, 800], [390, 844]] as const) {
   test(`one message while Rushes is gone, none when it is back, and everything is read again at ${width}`, async ({ browser }) => {
+    test.slow(); // it waits out the real seconds of a lost connection
     let server = await serve(await freePort());
     const context = await browser.newContext({ baseURL: server.url, viewport: { width, height }, colorScheme: 'dark' });
     const page = await context.newPage();
