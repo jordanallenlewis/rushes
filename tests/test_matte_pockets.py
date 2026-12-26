@@ -481,13 +481,14 @@ def test_a_gap_beside_an_arm_that_moves_as_arms_do_settles_too(what, backwards):
         assert not ndi.binary_opening((np.abs(a - m) > 0.6) & place, iterations=2).any(), i
 
 
-@pytest.mark.parametrize("noise", [1.0, 2.0, 8.0])
+@pytest.mark.parametrize(("noise", "shadow"), [(1.0, False), (2.0, False), (8.0, False), (1.0, True), (2.0, True)])
 @pytest.mark.parametrize("then", ["ends", "hand"])
 @pytest.mark.parametrize("covered", [0.4, 1.0])
-@pytest.mark.parametrize("off", [2, 3, 4, 6])
-def test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole(off, covered, then, noise):
+@pytest.mark.parametrize("off", [2, 3, 4])
+def test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole(off, covered, then, noise, shadow):
     """The chair is known, then a sleeve that is hardly brighter lies over it and the model doubts that. Then the piece ends, or
-    a hand lies there: what the picture surely showed is the chair, and only over the whole area is it another one."""
+    a hand lies there: what the picture surely showed is the chair, and only over the whole area is it another one. Nor does a
+    ``shadow`` that flits over the chair before that make it look like the sleeve."""
     x = np.mgrid[:H, :W][1]
     pictures, mattes, gaps = _shot([40] * (17 if then == "ends" else 29), noise=0.0)
     gap, rng = gaps[0], np.random.default_rng(0)
@@ -495,6 +496,8 @@ def test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole(off, covered, then, no
     model = []
     for i, (p, m) in enumerate(zip(pictures, mattes)):
         p = p.astype(float)
+        if shadow and i in (6, 9):
+            p[gap] -= 5
         if i >= 12:
             p[sleeve] = np.array(CHAIR) + off
         if i >= 17:

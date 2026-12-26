@@ -82,7 +82,7 @@ BLUR = 6  # px on the measuring grid: half the width of the strip that a moving 
 BESIDE = 3  # px on the measuring grid: a picture of the room that moved this little is still the room
 AREAS = 4, 12  # px at 320 wide: half the width of the areas looked at
 ENOUGH_PIXELS = 9  # ... with at least this many pixels of the room in them
-USUAL = 1.5  # ... and by less than this many times what the sure pictures of the room are off themselves
+USUAL = 3.0  # ... and by less than this many times what most sure pictures of the room are off themselves
 CLOSE = 8  # sure frames nearest to the doubt whose pictures are averaged for it: over more the light drifts
 TINT = 1.2 / 255  # a room answer holds for a picture that is off by less than this over an area: a sleeve is not a chair
 CREEP = 0.02  # a place that is this far from its averaged picture on the frames with an answer shows something else
@@ -395,18 +395,21 @@ def _answers(
 
 def _tinted(now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], where: np.ndarray, px: int) -> np.ndarray:
     """The pixels ``where`` around which the picture is, on average over an area, off by more than `TINT` from the pictures
-    ``shown`` of the sure room (each with the pixels on which it shows that): too little to see at one pixel, but a dark sleeve in front of a dark chair looks like that.
+    ``shown`` of the sure room (each with the pixels on which it shows that): too little to see at one pixel, but a dark
+    sleeve in front of a dark chair looks like that.
 
     Those pictures say themselves how far the chair is from the chair: a compressed recording is off by a little, block by
-    block. That evens out over a larger area, so two sizes are looked at."""
+    block. What most of them say counts, so one with a shadow on it hides nothing. The error evens out over a larger area,
+    so two sizes are looked at."""
     out = np.zeros(where.shape, bool)
     if not where.any():
         return out
-    seen = np.stack([clear for _, clear in shown])
-    times = seen.sum(axis=0)
-    total = np.sum([np.where(clear[..., None], picture, 0) for picture, clear in shown], axis=0)
-    usual = total / np.maximum(times, 1)[..., None]
-    solid = _erode(where & (times > 1), 2 * px)  # without the edge of what covers or uncovers it
+    times = np.sum([clear for _, clear in shown], axis=0)
+    stack = np.sort([np.where(clear[..., None], picture, np.inf) for picture, clear in shown], axis=0)  # the unknown go last
+    low, high = (np.maximum(k, 0)[None, ..., None] for k in ((times - 1) // 2, times // 2))
+    usual = np.where(times[..., None] > 0, (np.take_along_axis(stack, low, 0) + np.take_along_axis(stack, high, 0))[0] / 2, 0)
+    whole = ~_near(~_near(where, px), px)  # noise makes it full of small holes
+    solid = _erode(whole, 2 * px) & where & (times > 1)  # without the edge of what covers or uncovers it
     if not solid.any():
         return out
 
@@ -418,10 +421,8 @@ def _tinted(now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], whe
     for area in AREAS:
         size = 2 * area * px + 1
         far, enough = off(now, solid, size)
-        own = np.zeros(where.shape, np.float32)  # a picture is nearer to a mean it is part of
-        for picture, clear in shown:
-            one, known = off(picture, solid & clear, size)
-            own = np.where(known, np.maximum(own, one * times / np.maximum(times - 1, 1)), own)
+        each = [off(picture, solid & clear, size) for picture, clear in shown]
+        own = np.median([np.where(known, one, 0.0) for one, known in each], axis=0)
         out |= where & enough & (far > np.maximum(TINT, USUAL * own))
     return out
 
@@ -429,8 +430,8 @@ def _tinted(now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], whe
 def _sides(
     says_room: np.ndarray, says_subject: np.ndarray, lasting: tuple[np.ndarray, np.ndarray], i: int, n: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``(subject, room)``, each ``(2, h, w)``: what the model's first sure answer before and after the ``n`` frames from ``i`` on
-    is at each place, if it is one that lasts."""
+    """``(subject, room)``, each ``(2, h, w)``: what the model's first sure answer before and after the ``n`` frames from
+    ``i`` on is at each place, if it is one that lasts."""
     out = np.zeros((2, 2, *says_room.shape[1:]), bool)
     for side, frames in enumerate((range(i - 1, -1, -1), range(i + n, len(says_room)))):
         todo = np.ones(says_room.shape[1:], bool)
@@ -452,9 +453,9 @@ def _followed(
     sides: tuple[np.ndarray, np.ndarray],
     beside: tuple[int, int],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The pixels ``left`` of frame ``i`` that show a part of the subject which has moved: the same picture, shifted, is surely the
-    subject on a frame just before or after the doubt (``beside``: the last one before it, the first one after it). With them
-    the narrow strips where its moving edge is smeared, and the pixels that surely do not show the room that was seen there:
+    """The pixels ``left`` of frame ``i`` that show a part of the subject which has moved: the same picture, shifted, is surely
+    the subject on a frame just before or after the doubt (``beside``: the last one before it, the first one after it). With
+    them the narrow strips where its moving edge is smeared, and the pixels that surely do not show the room that was seen there:
     a thin rest is no room where it looks like something else.
 
     Only where the doubt lies between two lasting answers and at least one of them is the subject: a place that was room
@@ -543,7 +544,7 @@ def _strange(alone: np.ndarray, fitting: np.ndarray, near: int) -> np.ndarray:
 
 
 def _mixed(now: np.ndarray, sleeve: np.ndarray, behind: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Where the picture is a mix of ``sleeve`` and ``behind``, as it is where a moving edge is smeared, and the sleeve's share."""
+    """Where the picture is a mix of ``sleeve`` and ``behind``, as where a moving edge is smeared, and the sleeve's share."""
     way = sleeve - behind
     share = np.clip(np.sum((now - behind) * way, axis=-1) / np.maximum(np.sum(way * way, axis=-1), 1e-6), 0.0, 1.0)
     off = np.max(np.abs(now - behind - share[..., None] * way), axis=-1)
@@ -577,5 +578,5 @@ def _shift(
         for dy in ay:
             row = cost(np.full(len(ax), dy), ax)
             if row.min() < lowest:
-                lowest, best = float(row.min()), (int(dy), int(ax[row.argmin()]))
+                lowest, best = float(row.min()), (int(dy), int(ax[int(np.argmin(row))]))
     return best if lowest < (1 - SHARE) * DIFF_HIGH else None
