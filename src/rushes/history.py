@@ -240,16 +240,20 @@ STEPS = "steps.json"  # how the steps that make out/ had ended
 
 
 def _out_files(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink()) if folder.is_dir() else []
+    left = (".revert",)  # copies of going back to a version that was stopped
+    files = [p for p in folder.iterdir() if p.is_file() and not p.is_symlink()] if folder.is_dir() else []
+    return sorted(p for p in files if p.suffix not in left)
 
 
 def _state(run: Path) -> dict:
     """``state.json`` of the run; {} where there is none, or one of an older Rushes, whose steps are all made again."""
-    from .pipeline import STATE_SCHEMA  # noqa: PLC0415
+    from .pipeline import STATE_SCHEMA  # noqa: PLC0415 - and 2, as `pipeline.load_state` reads it
 
     doc = _jload(Path(run) / "state.json")
-    fits = isinstance(doc, dict) and doc.get("schema") == STATE_SCHEMA and isinstance(doc.get("stages"), dict)
-    return doc if fits else {}
+    fits = isinstance(doc, dict) and doc.get("schema") in (STATE_SCHEMA, 2) and isinstance(doc.get("stages"), dict)
+    if not fits:
+        return {}
+    return doc | {"stages": {n: r for n, r in doc["stages"].items() if isinstance(r, dict)}}
 
 
 def _finishing(state: dict) -> dict[str, dict]:
@@ -263,7 +267,6 @@ def _finishing(state: dict) -> dict[str, dict]:
 def _leave(run: Path, back: dict[str, Path]) -> dict[str, dict]:
     """The files ``back`` (by name) are about to take the place of those in ``out/``: from now on no step whose files change
     counts as finished, or as what its key says. The records until now."""
-    from .artifacts import write_artifact  # noqa: PLC0415
     from .pipeline import _file_id  # noqa: PLC0415
 
     if not (state := _state(run)):
@@ -278,14 +281,13 @@ def _leave(run: Path, back: dict[str, Path]) -> dict[str, dict]:
             state["stages"][name] = {"status": "running", "at": record.get("at"), "key": None}
         elif not stays:
             state["stages"][name] = {**record, "key": None}
-    write_artifact(run / "state.json", "state", state)
+    jsave(run / "state.json", state)
     return ends
 
 
 def _arrive(run: Path, version: Path, before: dict[str, dict], at: str) -> None:
     """The outputs of ``version`` are in ``out/``: its steps ended as they did then, and stand for no key, so the next run
     makes them again (or finds them by their key). ``before``: `_leave`, for a version that did not note how they ended."""
-    from .artifacts import write_artifact  # noqa: PLC0415
 
     if not (state := _state(run)):
         return
@@ -295,6 +297,8 @@ def _arrive(run: Path, version: Path, before: dict[str, dict], at: str) -> None:
             continue  # its files are the same in both
         if not isinstance(then, dict):
             state["stages"][name] = {**before[name], "key": None}
+            if before[name].get("status") == "running":  # going back was stopped before, or the build was
+                state["stages"][name] |= {"status": "failed", "error": "interrupted", "kind": "interrupted"}
         elif then[name] in ("done", "skipped"):
             state["stages"][name] = {"status": then[name], "at": at, "key": None, "note": "went back to an earlier version"}
         else:
@@ -303,7 +307,7 @@ def _arrive(run: Path, version: Path, before: dict[str, dict], at: str) -> None:
     for name in before:
         if isinstance(then, dict) and name not in then and state["stages"][name].get("status") == "running":
             del state["stages"][name]  # that version had no such step
-    write_artifact(run / "state.json", "state", state)
+    jsave(run / "state.json", state)
 
 
 def keep(run: Path, take: Path, n: int) -> str:
@@ -428,6 +432,8 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
         lists = {".json": 0, ".txt": 2}
         order = {".txt": 1, ".json": 2}
         back = {out / f".{f.name}.revert": f for f in sorted(_out_files(src / "out"), key=lambda f: order.get(f.suffix, 0))}
+        for tmp in out.glob(".*.revert"):  # of a time it was stopped
+            tmp.unlink()
         try:
             for tmp, f in back.items():
                 shutil.copy2(f, tmp)
