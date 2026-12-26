@@ -429,8 +429,8 @@ export class Session {
     const done = new Set(ids);
     const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
     const left: Change[] = [];
-    // changed again since it was sent: that one is not in the edit yet
-    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
+    // made, or changed again, since it was sent: that one is not in the edit yet
+    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!this.sent && JSON.stringify(was) !== JSON.stringify(c); };
     for (const c of this.changes) {
       if (done.has(c.id) && !newer(c)) continue;
       if (!c.profile) {

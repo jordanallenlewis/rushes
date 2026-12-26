@@ -195,6 +195,110 @@ def test_a_length_given_again_to_a_straight_cut_is_refused_when_it_is_saved(vide
     assert v.studio({"id": v.captions[0], "action": "reject"})["applied"]
 
 
+def after(v: Video, *steps: dict) -> dict:
+    """The look of the cut once a caption was rejected in Review, which asks for nothing about the cut."""
+    v.studio(*steps, {"id": v.captions[-1], "action": "reject"})
+    return v.looks()["cut"]
+
+
+SHORT = {"style": "dissolve", "duration_s": 0.2}
+
+
+@pytest.mark.parametrize("more", [{"note": "change"}, {"duration_s": 1}])
+def test_a_page_that_writes_an_old_answer_in_its_own_way_gives_nothing_anew(video, more: dict) -> None:
+    v, old = video, video.answer("cut", {"style": "dissolve", "duration_s": 1.0})
+    v.write([old], by_hand=True)
+    v.apply()
+    v.by_hand("cut", SHORT)
+    assert after(v, old | more) == SHORT
+
+
+def test_a_value_written_as_a_whole_number_is_the_same_value(video) -> None:
+    v = video
+    v.write([], profile={"transitions.bumper": {"style": "dissolve", "duration_s": 1.0}})
+    v.apply()
+    v.by_hand("ends", SHORT)
+    v.write([], profile={"transitions.bumper": {"style": "dissolve", "duration_s": 1}})
+    v.apply()
+    assert v.looks()["ends"] == SHORT
+
+
+def test_a_message_said_twice_and_taken_back_once_is_an_old_answer(video) -> None:
+    v = video
+    v.studio(v.answer("cut", DISSOLVE))
+    v.chat(v.answer("cut", NONE))
+    edit_history.act(v.take, "undo", by="person")
+    reply = v.chat(v.answer("cut", NONE))
+    conversation.turn(v.ctx, "undo", "Undo", None, None, reply["id"])
+    assert after(v) == DISSOLVE
+
+
+def test_an_answer_that_still_waits_outlives_a_message_that_is_taken_back(video) -> None:
+    v = video
+    v.studio(v.answer("cut", NONE))
+    v.by_hand("cut", SHORT)
+    v.write([v.answer("cut", NONE)])  # saved, not applied
+    reply = v.chat(v.answer("cut", DISSOLVE))
+    conversation.turn(v.ctx, "undo", "Undo", None, None, reply["id"])
+    assert v.looks()["cut"] == SHORT and after(v) == NONE
+
+
+def test_another_profile_does_not_apply_it_once_more(video) -> None:
+    v = video
+    v.run = v.take / "_rushes" / "one"
+    v.ctx = Ctx(v.take, v.run, v.profile)
+    v.render()
+    v.write([v.answer("cut", NONE)], by_hand=True)
+    v.apply()
+    v.by_hand("cut", SHORT)
+    v.run = v.take / "_rushes" / "two"
+    v.ctx = Ctx(v.take, v.run, v.profile)
+    v.render()
+    assert after(v) == SHORT
+    v.studio(v.answer("cut", NONE))
+    assert v.looks()["cut"] == NONE
+
+
+def test_a_save_while_an_apply_reads_gives_nothing_anew(video, monkeypatch) -> None:
+    v = video
+    v.write([v.answer("cut", NONE)])
+    v.apply()
+    v.by_hand("cut", SHORT)
+    build = review_pack.build
+
+    def meanwhile(*a, **k) -> dict:
+        v.write([])
+        return build(*a, **k)
+
+    monkeypatch.setattr(review_pack, "build", meanwhile)
+    v.apply()
+    assert v.looks()["cut"] == SHORT
+
+
+def test_taken_out_by_hand_and_put_back_by_hand_is_given_again(video) -> None:
+    v = video
+    v.write([v.answer("cut", NONE)])
+    v.apply()
+    v.by_hand("cut", SHORT)
+    v.write([], by_hand=True)
+    v.write([{"id": v.captions[0], "action": "approve"}])
+    v.write([v.answer("cut", NONE)], by_hand=True)
+    v.apply()
+    assert v.looks()["cut"] == NONE
+
+
+def test_an_answer_an_agent_applied_directly_can_be_given_in_the_file(video) -> None:
+    v = video
+    v.studio(v.answer("cut", NONE))
+    v.by_hand("cut", SHORT)
+    feedback.apply_to_run(v.ctx, v.profile, decisions=[v.answer("cut", NONE)])
+    assert v.looks()["cut"] == NONE
+    v.by_hand("cut", SHORT)
+    v.write([v.answer("cut", NONE)], by_hand=True)
+    v.apply()
+    assert v.looks()["cut"] == NONE
+
+
 def test_the_same_message_twice_counts_twice(video) -> None:
     v = video
     v.chat(v.answer("cut", NONE))

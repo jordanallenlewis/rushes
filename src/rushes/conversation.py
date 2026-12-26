@@ -226,8 +226,8 @@ def _undo(ctx: Any, reply: dict) -> None:
             (_put_back if kind == "feedback" else _restore)(doc, delta)
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
-        if "feedback" in docs and "feedback_log" in docs:
-            feedback.put_back(docs["feedback_log"], docs["feedback"], feedback.read_doc(ctx.take), ctx.take)
+        if "feedback_log" in docs:
+            feedback.put_back(docs["feedback_log"], changes.get("stood") or {}, ctx.take)
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
             raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
@@ -303,6 +303,7 @@ def turn(
                 note = None
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
+            stood = feedback.standing_answers(before["feedback_log"], before["feedback"], take)
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
                 asked = feedback._entry_keys(scoped)
@@ -330,7 +331,9 @@ def turn(
                     diff = {k: delta for k, p in files.items() if (delta := _delta(before[k], _read(p, k)))}
                     receipt = _receipt(take, reply)
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
+                    told = {"profile": profile.name, "delta": diff, "history": result["history"]}
+                    tokens = feedback._tokens(take)
+                    jsave(receipt, told | {"stood": {k: tokens.get(k) for k in sorted(stood)}})
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
         if next_run:
             reply["undoable"] = True

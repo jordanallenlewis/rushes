@@ -187,8 +187,15 @@ def load(take: Path) -> dict:
 
 
 def entry_fp(entry: dict) -> str:
-    """The applied-log key of one feedback entry: a hash of its canonical JSON (the same entry, the same key)."""
+    """The applied-log key of one feedback entry: a hash of its canonical JSON (the same entry, the same key). An answer
+    about a transition goes by what it asks for: a page that saves it again may add a note, or write 1.0 as 1."""
+    if _section(str(entry.get("id"))) == "transitions":
+        entry = _floats({k: entry[k] for k in ("id", "rev", "action", "style", "duration_s") if k in entry})
     return digest(entry)[:16]
+
+
+def _floats(d: dict) -> dict:
+    return {k: float(v) if isinstance(v, int) and not isinstance(v, bool) else v for k, v in d.items()}
 
 
 def note_fp(note: dict) -> str:
@@ -198,6 +205,7 @@ def note_fp(note: dict) -> str:
 
 def setting_fp(key: str, value: object) -> str:
     """The author key of a per-take profile value (the same value of the same key, the same author)."""
+    value = _floats(value) if key.startswith(JOIN_KEYS) and isinstance(value, dict) else value
     return f"profile.{key}:" + digest(value)[:16]
 
 
@@ -855,25 +863,54 @@ def _mark_values_left(log: dict, *docs: dict) -> bool:
     return bool(new)
 
 
+def _last_rows(log: dict) -> dict[str, dict]:
+    """The newest row of each entry, and of each value that a feedback file set."""
+    last = {r["entry"]: r for r in log.get("applied") or []}
+    return last | {setting_fp(r["key"], r["value"]): r for r in log.get("settings") or [] if r["source"] == "profile"}
+
+
 def _mark_given(log: dict, doc: dict, file: dict, tokens: dict[str, str]) -> None:
     """Mark (``left``) what ``doc`` asks for anew though the log has it: it was put into the take's feedback file again
     since it was applied (another token), or it is not in that file at all (a suggestion, an answer not saved yet)."""
     asks, saved = _join_answers(doc), _join_answers(file)
-    last = {r["entry"]: r for r in log.get("applied") or []}
-    last |= {setting_fp(r["key"], r["value"]): r for r in log.get("settings") or [] if r["source"] == "profile"}
+    last = _last_rows(log)
     for key in asks & last.keys():
         if key not in saved or tokens.get(key, last[key].get("given")) != last[key].get("given"):
             last[key]["left"] = True
 
 
-def put_back(log: dict, doc: dict, before: dict, take: Path) -> None:
-    """What is in the feedback file ``doc`` again because a message was taken back is not given anew."""
-    tokens, back = _tokens(take), _join_answers(doc) - _join_answers(before)
-    for r in [*(log.get("applied") or []), *(log.get("settings") or [])]:
-        if (key := r.get("entry") or setting_fp(r["key"], r["value"])) in back:
+def standing_answers(log: dict, file: dict, take: Path) -> set[str]:
+    """The answers about transitions in the feedback file that were applied and only still stand there."""
+    log = copy.deepcopy(log)
+    _mark_given(log, file, file, _tokens(take))
+    return {k for k, r in _last_rows(log).items() if k in _join_answers(file) and not r.get("left")}
+
+
+def put_back(log: dict, stood: dict[str, str | None], take: Path) -> None:
+    """What only stood in the feedback file before a message is not given anew by taking the message back. ``stood``: those
+    answers, with the token each had after the message; one that was given since has another."""
+    tokens = _tokens(take)
+    for key, r in _last_rows(log).items():
+        if key in stood and tokens.get(key) == stood[key]:
             r.pop("left", None)
-            if key in tokens:
-                r["given"] = tokens[key]
+            r |= {"given": stood[key]} if stood[key] else {}
+
+
+def _applied_elsewhere(take: Path, run: Path, log: dict, tokens: dict[str, str]) -> dict[str, list[dict]]:
+    """The answers about transitions that another profile's run of this take has applied: the edit is the same one."""
+    own, out = _last_rows(log), {"applied": [], "settings": []}
+    for p in sorted((take / "_rushes").glob(f"*/{LOG_FILE}")):
+        if p.parent.resolve() == run.resolve():
+            continue
+        try:
+            rows = _last_rows(read_artifact(p, "feedback_log"))
+        except RushesError:
+            continue  # its own run says what is wrong with it
+        for key, r in rows.items():
+            about = r.get("section") == "transitions" or str(r.get("key")).startswith(JOIN_KEYS)
+            if about and not r.get("left") and (r.get("given") == tokens[key] if key in tokens else key not in own):
+                out["applied" if "entry" in r else "settings"].append(r)
+    return out
 
 
 def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
@@ -1528,6 +1565,7 @@ def apply_to_run(
 
     take, run = Path(ctx.take), Path(ctx.outdir)
     # A scoped tool call must never apply unrelated pending feedback (especially "always" notes).
+    tokens = _tokens(take)  # before the file: a save in between then waits for the next Apply
     if direction is not None:
         doc = direction
     elif decisions is not None:
@@ -1568,15 +1606,17 @@ def apply_to_run(
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
-        file, tokens = read_doc(take), _tokens(take)
+        file = read_doc(take) if decisions is not None or direction is not None else copy.deepcopy(doc)
         marked = mark_left(log, doc, file)  # a message is no file: what the take's own file holds stays there
         marked = _mark_values_left(log, doc, file) or marked
-        _mark_given(log, doc, file, tokens)
         # an entry whose edit was undone in the history may be applied again; its row stays where versions count it.
         # Undoing is a newer choice than an answer about a transition: that one has to be given again
         undone = edit_history.undone(take)
         every = log.get("applied") or []
-        log["applied"] = [r for r in every if r.get("edit") not in undone or r.get("section") == "transitions"]
+        stays = None if copilot_action else "transitions"
+        log["applied"] = [r for r in every if r.get("edit") not in undone or r.get("section") == stays]
+        seen = {**log, **{k: [*(log.get(k) or []), *v] for k, v in _applied_elsewhere(take, run, log, tokens).items()}}
+        _mark_given(seen, doc, file, tokens)
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
         if copilot_action == "undo":
@@ -1604,7 +1644,7 @@ def apply_to_run(
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
         res = apply(
-            pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
+            pack, doc, edits, graphics_anchors=anchors, log=seen, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by,
         )  # fmt: skip
@@ -1679,7 +1719,7 @@ def apply_to_run(
         for r in [
             r for r in recs if r["section"] == "transitions"
         ]:  # when it was given; a suggestion never was in the file, so one there later is a new answer
-            r |= {"given": tokens[r["entry"]]} if r["entry"] in tokens else {} if r["entry"] in saved else {"left": True}
+            r |= {"left": True} if r["entry"] not in saved else {"given": tokens[r["entry"]]} if r["entry"] in tokens else {}
         for r in res["settings"]:
             r |= {"given": tokens[fp]} if (fp := setting_fp(r["key"], r["value"])) in tokens and r["source"] == "profile" else {}
         np_ = notes_log_path(base_profile.name)
@@ -1972,8 +2012,9 @@ def save(
         old = read_doc(take)
         was, now_in = _join_answers(old), _join_answers(doc)
         moved = (was ^ now_in) | (now_in & said)  # put in, taken out, or said again; the rest only still stands there
+        moved |= (authors(take).keys() & _tokens(take).keys()) - was  # taken out by hand since the last save
         given = dict(sorted({**_tokens(take), **{k: uuid4().hex[:12] for k in moved}}.items()))
         by_file = {"entries": _authors(doc, old, authors(take))} | ({"given": given} if given else {})
-        write_artifact(Path(take) / BY_FILE, "feedback_by", by_file)
         write_artifact(path(take), "feedback", doc)
+        write_artifact(Path(take) / BY_FILE, "feedback_by", by_file)  # last: see ``tokens`` in apply_to_run
     return {"path": where, **doc}

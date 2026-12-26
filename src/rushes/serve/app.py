@@ -482,7 +482,12 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("profile save")
     async def profile_save_ep(request: Request) -> Response:
-        from ..profile_builder import ProfileBuilderError, ProfileExistsError, save_profile  # noqa: PLC0415
+        from ..profile_builder import (  # noqa: PLC0415
+            ProfileBuilderError,
+            ProfileExistsError,
+            ProfileFileError,
+            save_profile,
+        )
 
         body = await _body(request)
         if "answers" in body:
@@ -506,7 +511,8 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
-            raise RushesError("usage", str(e), fix=e.fix) from e
+            answers_fix = "fix the profile answers and preview them again"
+            raise RushesError("usage", str(e), fix=e.fix if isinstance(e, ProfileFileError) else answers_fix) from e
         return _ok("profile save", {"path": str(path), "name": path.stem})
 
     @handle("serve open")

@@ -153,6 +153,15 @@ describe('an answer about a transition leaves with the Apply that did it (#394)'
     expect(s.feedbackFile().decisions).toEqual([]);
   });
 
+  it('keeps a look that was picked while the reject before it was on its way', async () => {
+    const { s, send } = await open();
+    reject(s, T);
+    send();
+    s.edit((fb, changes) => ({ fb, changes: [...changes, dissolve] }));
+    await s.written(answer(T));
+    expect(s.feedbackFile().decisions).toMatchObject([{ id: T, action: 'change', style: 'dissolve' }]);
+  });
+
   it('keeps a reject that was given while the change before it was on its way', async () => {
     const { s, send } = await open();
     s.edit((fb, changes) => ({ fb, changes: [...changes, dissolve] }));

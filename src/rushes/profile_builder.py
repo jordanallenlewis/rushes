@@ -26,8 +26,6 @@ from .cache import read_text_shared, rename_shared, replace_shared
 class ProfileBuilderError(profiles.ProfileError):
     """A plain-language error in first-run answers."""
 
-    fix = "fix the profile answers and preview them again"
-
 
 class ProfileFileError(ProfileBuilderError):
     """The profile's own file is what stops a save, not an answer."""

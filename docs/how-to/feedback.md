@@ -233,8 +233,8 @@ the mark. The marked notes show again on the frame they were drawn on.
   studio drops what was applied from its proposed edits and from `feedback.json`.
 - **An answer about a transition counts once, when it is given.** One that was applied and still stands in the file
   never overturns a newer choice, whether you made that in Review, in the chat, with undo, by going back to a version or
-  by hand in `edits.json`. To ask for the same again, give it again: in Review or in the chat, or take the entry out of
-  `feedback.json`, save or apply, and put it back. After **Apply**, the studio takes the reject of a transition out of
+  by hand in `edits.json`. To ask for the same again, give it again in Review or in the chat. In a file you
+  write yourself, take the entry out, save or apply, and put it back; only then is it a new answer. After **Apply**, the studio takes the reject of a transition out of
   the file too.
 - **A note keeps its answer.** A note about
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
