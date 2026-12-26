@@ -102,7 +102,7 @@ The only full AND mature open NLE engine (since 2003). Optional backend: write .
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `0.84.0`  **Update source:** `npm:@lottiefiles/dotlottie-web`
+- **Pinned:** `0.85.0`  **Update source:** `npm:@lottiefiles/dotlottie-web`
 - **Repo:** https://github.com/LottieFiles/dotlottie-web  **Home:** https://lottiefiles.com
 - **Install:** `npm (inside a HyperFrames composition)`
 - **Used by:** motion  **Formats:** all  **Hardware:** cpu

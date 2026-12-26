@@ -1554,7 +1554,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "0.84.0"
+  pinned_version: "0.85.0"
   update_source:
     type: npm
     id: '@lottiefiles/dotlottie-web'
