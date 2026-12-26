@@ -6,13 +6,14 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from rushes import cache, cli, profiles
+from rushes import cache, cli, profile_proposal, profiles
 from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract, contract_markdown
 
@@ -90,6 +91,7 @@ def found(name: str, text: str) -> list[str]:
         ("a.ts", "const a = { id: 'x', title: 'profile' };"),
         ("a.py", 'x = dict(label="profiles")'),
         ("a.svelte", "<script>const a = [{ id: 1, label: 'profile' }];</script>"),
+        ("a.yml", "    attributes:\n      options: [Style, Profile]"),
         ("a.yml", "    attributes:\n      options:\n        - Style\n        - Profile\n    validations: x"),
     ],
 )
@@ -122,6 +124,8 @@ def test_every_kind_of_text_people_read_is_found(name, text):
         ("a.ts", "// title: 'profile'\nconst a = `label: \"profile\"`;"),
         ("a.py", 'def f():\n    """Gives title="profile"."""'),
         ("a.ts", "type A = { title: 'profile' | 'preset' }; if (x.title === 'profile') go();"),
+        ("a.ts", "type B = { label: 'profile'; n: 1 }\nexport interface C { label: 'profile' }"),
+        ("a.svelte", '<!-- <X title="profile" /> --><p>x</p>'),
         ("a.yml", "take:\n  - profile\noptions:\n  - take\nkinds:\n  - profile"),
     ],
 )
@@ -233,6 +237,14 @@ UNSURE = [
     ("docs/a.md", "Open GitHub and edit your profile."),
     ("docs/a.md", "Put the link in your profile on Somewhere."),
     ("docs/a.md", "Put the link in your profile on [Somewhere](https://x.y)."),
+    ("docs/a.md", "Put the link in your profile on somewhere."),
+    ("docs/a.md", "Put the link in your profile on [the forum](https://x.y)."),
+    ("docs/a.md", "Put the link in your profile on `x.y`, or your profile on <https://x.y>."),
+    ("docs/a.md", "Put the link in your profile page."),
+    ("ui/src/a.ts", "const a = [{ id: 'x', title: 'profile' }];"),
+    ("ui/src/a.ts", "const tabs = [{ id: 1, label: 'profile' }];\nif (tabs[0].label === 'profile') go();"),
+    ("src/a.py", 'd = {"title": "profile", "x": 1}\n\n\ndef f(x):\n    return x["title"] == "profile"'),
+    ("docs/a.md", "It is in the profile on Somewhere. The profile then shows it."),
     ("docs/a.md", "Put the link in your Somewhere profile. The profile then shows it."),
     ("docs/a.md", "Film with a flat profile. The profile keeps the bright parts."),
     ("docs/a.md", "Shoot in the camera's own profile. Your profile can stay as it is."),
@@ -342,7 +354,6 @@ TOLD = [
     ("src/a.py", 'd = {"id": 1, "message": f"your profile {x}"}'),
     ("src/a.py", 'lines += [f"the profile {x}"]'),
     ("ui/src/a.ts", "const a = { id: 'x', title: 'Your profile', hint: n ? 'a' : `Your profile` };"),
-    ("ui/src/a.ts", "const a = [{ id: 'x', title: 'profile' }];"),
     ("docs/a.md", "Choose a _profile_, or __your profile__."),
     (
         "ui/src/a.svelte",
@@ -876,8 +887,12 @@ def test_a_file_nobody_may_read_or_that_is_no_file_stops_nothing(mine, capsys, m
     other.rmdir()
     if hasattr(os, "mkfifo"):
         os.mkfifo(other)  # reading it would wait for ever
+        usual = signal.signal(signal.SIGALRM, lambda *_: pytest.fail("the export reads a pipe"))
+        signal.alarm(60)
         (mine / "my-show.toml").symlink_to("nowhere")
         assert call(capsys, "profile", "export", "profiles/my-show.toml", "--yes")[0] == 0
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, usual)
         other.unlink()
     assert call(capsys, "style", "export", "my-show", "--yes")[0] == 0
     before = other.read_bytes()
@@ -893,6 +908,20 @@ def test_a_file_nobody_may_read_or_that_is_no_file_stops_nothing(mine, capsys, m
     code, env = call(capsys, "profile", "export", "my-show", "--yes")
     monkeypatch.undo()
     assert code == 0 and other.read_bytes() == before, env
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no pipes here")
+@pytest.mark.parametrize("name", ["my-show.rushes-profile.toml", "other.toml"])
+def test_a_pipe_does_not_stop_an_agent_session_either(mine, capsys, monkeypatch, name):
+    """There every style of the folder is read, to see that nothing the person is asked changes."""
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    os.mkfifo(mine / name)
+    usual = signal.signal(signal.SIGALRM, lambda *_: pytest.fail("the export reads a pipe"))
+    signal.alarm(60)
+    code, env = call(capsys, "style", "export", "my-show", "--yes")
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, usual)
+    assert code == 0, env
 
 
 def test_a_twin_that_cannot_be_written_is_said_and_the_export_counts(mine, capsys, monkeypatch):
@@ -927,11 +956,20 @@ def test_a_pair_an_older_rushes_named_twice_still_opens(mine, capsys):
     ]
 
 
+def test_a_lock_an_older_rushes_named_after_the_whole_file_is_found(mine, capsys):
+    assert call(capsys, "style", "export", "my-show", "-o", "Loud.RUSHES-PROFILE.TOML")[0] == 0
+    (mine / "Loud@1.lock.json").rename(mine / "Loud.RUSHES-PROFILE.TOML@1.lock.json")
+    code, env = call(capsys, "style", "import", "Loud.RUSHES-PROFILE.TOML", "--dir", str(mine / "got"))
+    assert code == 0 and env["data"]["lock"], env
+
+
 def test_an_ending_in_capitals_is_the_same_ending(mine, capsys):
     code, env = call(capsys, "style", "export", "my-show", "-o", "Loud.RUSHES-STYLE.TOML")
     assert code == 0 and (mine / "Loud@1.lock.json").is_file(), env
     code, env = call(capsys, "style", "import", "Loud.RUSHES-STYLE.TOML", "--dir", str(mine / "got"))
     assert code == 0 and env["data"]["lock"] and (mine / "got/Loud.toml").is_file(), env
+    assert main(["style", "export", "my-show", "-o", "Loud.RUSHES-STYLE.TOML", "--yes"]) == 0
+    assert "0.4.0b2" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("yes", [False, True])
@@ -953,6 +991,19 @@ def test_an_older_export_under_a_plain_name_is_named(mine, capsys):
     assert any("my-show.toml" in w and "old settings" in w for w in env["warnings"]), env
     code, env = call(capsys, "style", "export", "my-show", "--yes")
     assert code == 0 and len(env["warnings"]) == 1, env  # still so
+    assert call(capsys, "style", "export", "my-show", "-o", "my-show.toml", "--yes")[0] == 0
+    code, env = call(capsys, "style", "export", "my-show", "--yes")
+    assert code == 0 and env["warnings"] == [], env  # the lock is the one of both
+
+
+def test_an_export_asks_about_every_file_it_writes(mine, capsys, monkeypatch):
+    """What an agent session may not change (rushes.profile_proposal) holds for the file with the other ending too."""
+    assert call(capsys, "style", "export", "my-show")[0] == 0
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    asked = []
+    monkeypatch.setattr(profile_proposal, "keep_what_is_asked", lambda texts, *_: asked.extend(f.name for f in texts))
+    assert call(capsys, "profile", "export", "my-show", "--yes")[0] == 0
+    assert asked == ["my-show.rushes-profile.toml", "my-show.rushes-style.toml"]
 
 
 def test_a_link_to_the_exported_file_stays_a_link(mine, capsys):

@@ -1034,6 +1034,9 @@ def _profile_import(args: argparse.Namespace) -> int:
     try:
         style = share.read(raw(src))
         lock = Path(args.lock).expanduser() if args.lock else src.with_name(share.lock_name(name, style.share["version"]))
+        if not args.lock and not lock.is_file():  # an ending in capitals was once taken for a part of the name
+            whole = src.with_name(share.lock_name(src.name, style.share["version"]))
+            lock = whole if whole.is_file() else lock
         if args.lock and not lock.is_file():
             raise RushesError("usage", f"lock file not found: {lock}", fix="leave --lock out, or pass the .lock.json file")
         text = style.installed()

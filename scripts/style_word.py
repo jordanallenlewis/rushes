@@ -303,7 +303,7 @@ def markdown(src: str) -> Iterator[Span]:
     text = blank(text, r"<!--.*?-->", re.S)
     text = blank(text, r"(?<=\]\()[^)\s]+|(?<=\]: )\S+|https?://[^\s)>]+")
     # _profile_ and __your profile__ are read without the marks: to a pattern "_" is a part of the word
-    text = re.sub(r"(?<![\w`/])(_{1,2})(?![\s_])([^_`\n]*[Pp]rofile[^_`\n]*)\1(?![\w`/])", lambda m: f"{' ' * len(m[1])}{m[2]}{' ' * len(m[1])}", text)
+    text = re.sub(r"(?<![\w`/])(_{1,2})(?![\s_])([^_`\n]{0,200}?[Pp]rofile[^_`\n]{0,200})\1(?![\w`/])", lambda m: f"{' ' * len(m[1])}{m[2]}{' ' * len(m[1])}", text)
     yield 0, fields(blank(text, r"""\b(src|href|srcset|id|name)="[^"]*\""""))
 
 
@@ -326,7 +326,7 @@ def toml(src: str) -> Iterator[Span]:
 
 def yaml(src: str) -> Iterator[Span]:
     text = blank(src, r"^\s*(- )?[\w./{}\"-]+:(?=\s)|[{,]\s*[\w-]+:(?=\s)|\[[\w:, -]*\]|^\s*- [\w./-]+$", re.M, END)
-    for m in re.finditer(r"^([ \t]*)options:[ \t]*\n((?:\1[ \t]*- [^\n]*(?:\n|$))+)", src, re.M):  # what a form lets people choose
+    for m in re.finditer(r"^([ \t]*)options:[ \t]*(\[[^\]]*\]|\n(?:\1[ \t]*- [^\n]*(?:\n|$))+)", src, re.M):  # what a form lets people choose
         text = text[: m.start(2)] + m[2] + text[m.end(2) :]
     yield 0, fields(blank(text, r"(?<=[:|] )[a-z][\w|-]*(?=\s*([,}|]|$))|\$ref|\"#/[^\"]*\"", re.M, END))
 
@@ -480,8 +480,8 @@ KIND = set(
 )  # fmt: skip
 BEFORE_MANY = set("of in for with from between to by across without into on over than where are has have and or list lists".split())
 OTHER_NOUN = re.compile(  # "the profile field", "a profile picture", "your profile on <a site>", "a profile of the noise"
-    r"\W{0,2}\s+(to|is|as)\s+[`\"]?(High|Main|Baseline)\b|\W{0,2}\s+(fields?|parameters?|params?|arguments?|args?|property|properties|columns?|attributes?|members?|variables?|headers?|table|flags?|options?"
-    r"|pictures?|photos?|images?|view|shot|drawing|guided|run|trace|data)\b|\s+on\s+[\[*_\"“]*(?-i:[A-Z])\w|\s+of\s+((the|a|an|its)\s+)?(noise|sound|light|lens|face|head|car|body|speed|memory|time|cpu|gpu)\b",
+    r"\W{0,2}\s+(to|is|as)\s+[`\"]?(High|Main|Baseline)\b|\W{0,2}\s+(fields?|parameters?|params?|arguments?|args?|pages?|property|properties|columns?|attributes?|members?|variables?|headers?|table|flags?|options?"
+    r"|pictures?|photos?|images?|view|shot|drawing|guided|run|trace|data)\b|\s+on\s+([\[<`]|(?!(the|an?|this|that|your|every|each|its|top)\b)[*_\"“]*\w)|\s+of\s+((the|a|an|its)\s+)?(noise|sound|light|lens|face|head|car|body|speed|memory|time|cpu|gpu)\b",
     re.I,
 )
 
@@ -498,7 +498,7 @@ OTHER_SUBJECT = re.compile(
 
 
 # "your profile on <a site>", "in your <site> profile": then "the profile" after it is that one too
-ELSEWHERE = re.compile(r"\b[Pp]rofiles?\s+on\s+[\[*_\"“]*[A-Z]\w|(?<=[a-z]\s)[A-Z]\w+\s+profiles?\b")
+ELSEWHERE = re.compile(r"\b[Pp]rofiles?\s+on\s+([\[<`]|[*_\"“]*[A-Z]\w)|(?<=[a-z]\s)[A-Z]\w+\s+profiles?\b")
 
 
 def plain_noun(text: str, m: re.Match, names: set[str] = style_names()) -> bool:  # noqa: B006 - read once
@@ -731,6 +731,9 @@ def doubt(path: str, src: str, at: int, text: str, m: re.Match, code: list[tuple
             not re.search(r"\s", text) and re.match(r"""["']\s*:""", after) and re.search(r"[{,]\s*.$", src[max(0, at - 90) : at])
         ):
             return "the name of a field?"
+        if text.strip() in ("profile", "profiles") and any(t.start("word") == at for t in ONE_TITLE.finditer(src, max(0, at - 60), at + 60)):
+            if not path.endswith((".svelte", ".html")) or in_tag(src, at, "script"):
+                return "a title, or a name another line compares?"
         said_by = src[src.rfind("\n", 0, at) + 1 : at]
         if path.endswith((".sh", ".ps1")) and ("$(" in said_by or not (SAYS.search(said_by) or not said_by and re.search(r"^\s*cat\b.*\n$", src[max(0, at - 300) : at], re.M))):
             return "what does the command do with it?"
@@ -768,7 +771,7 @@ def doubt(path: str, src: str, at: int, text: str, m: re.Match, code: list[tuple
     return "" if plain_noun(text, m) else "a field, or another kind of profile?"
 
 
-# the same in a program: title: "profile". Not a type (title: 'profile' | 'preset')
+# the same in a program: title: "profile". Not a type (title: 'profile' | 'preset'). Another line may compare it: a person decides
 ONE_TITLE = re.compile(r"""\b(title|label|description|summary|placeholder|alt)["']?\s*(?P<is>[:=])\s*(["'])(?P<word>profiles?)\3(?!\s*(\||[=!]=))""")
 
 
@@ -777,6 +780,8 @@ def spans(path: str, src: str) -> Iterator[Span | int]:
     if path.endswith(PROGRAMS):
         code = "" if path.endswith((".svelte", ".html")) else bare(src, ".py" if path.endswith(".py") else "")[0]
         for m in ONE_TITLE.finditer(src):
+            if re.search(r"\b(type|interface)\s+\w+[^=]*[={]", line_at(src, m.start())) or src.rfind("<!--", 0, m.start()) > src.rfind("-->", 0, m.start()):
+                continue
             if not code or code[m.start("is")] == m["is"]:  # not in a comment, or in a text about it
                 yield m.start("word"), m["word"]
         for m in ONE_OR_MORE.finditer(src):

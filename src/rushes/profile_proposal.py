@@ -87,7 +87,7 @@ def _all_ask(texts: dict[Path, Any], kinds: set[str], extra: list[str], read: di
     from . import profiles as P  # noqa: PLC0415
 
     with P.as_if(texts, kinds, read):
-        there = {q for d in P.search_path(extra) for q in d.glob("*.toml")} | texts.keys()
+        there = {q for d in P.search_path(extra) for q in d.glob("*.toml") if not q.is_fifo()} | texts.keys()
         files = {f.resolve() for f in there}
         rows: dict[Path | str, tuple[dict, str]] = {f: _asks(f, extra) for f in files}
         for name in {f.stem for f in there}:  # as it stands in the folder: a link has the name, not the file it leads to
