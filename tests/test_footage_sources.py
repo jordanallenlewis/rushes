@@ -103,7 +103,7 @@ def test_a_page_is_an_https_address_and_nothing_else(tmp_path):
         "https://x.org/a b",
         "https://x.org/a\nb",
         "https://x.org/<b>",
-        "https://u:p@x.org/a",
+        "https://u:p@example.com/a",
     ):
         assert sources.known(found(tmp_path, page=page)) is None, page
     assert sources.known(found(tmp_path, page="https://example.org/walk", library="commons")) is None  # not that library's page
