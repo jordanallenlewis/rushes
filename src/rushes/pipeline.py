@@ -658,8 +658,16 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     ``"auto"`` values, so a key computed now changes when a worker comes or goes. Here the recorded choice
     (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
     code, inputs, settings. Asks no worker anything."""
+    if not record.get("key") or not (as_chosen := _as_chosen(ctx, st, record)):
+        return None
+    view, fp = as_chosen
+    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+
+
+def _as_chosen(ctx: Ctx, st: Stage, record: dict) -> tuple[Ctx, str] | None:
+    """The run as the stage saw it with the engine its record names, and that engine's part of the key."""
     chosen = record.get("chosen")
-    if record.get("status") != "done" or not record.get("key") or not chosen or not engine_in_use(ctx, st):
+    if record.get("status") != "done" or not chosen or not engine_in_use(ctx, st):
         return None
     from .engines import builtin_ports  # noqa: PLC0415
     from .engines.ports import material_fingerprint, port  # noqa: PLC0415
@@ -674,7 +682,7 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
     view = ctx.for_stage(st.name)
     view.chosen_engine = chosen["engine"]
-    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+    return view, fp
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:
@@ -886,10 +894,47 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
+def own_key(ctx: Ctx, st: Stage, record: dict, asks: dict[str, list] | None = None) -> str:
+    """The stage key without the files of other stages: its settings the way the stage takes them (also who set a value,
+    where that matters to it), code, engine, tools, edits and files from outside. Recorded as ``own``. The key of a kept
+    result needs the files of its time; this part says today whether a run would find that result
+    (``rushes.publish.gate``). ``asks``: what the storyboard asks of each stage (None: as the last run had it)."""
+    view, fp = _as_chosen(ctx, st, record) or (ctx, None)
+    asks = importlib.import_module("rushes.storyboard.pins").on_disk(ctx.work) if asks is None else asks
+    return cache_key(view, st, fp, own={n: asks.get(n) or [] for n in (st.name, *st.pins)})
+
+
+def _from_outside(ctx: Ctx, st: Stage, paths: list[Path]) -> list[Path]:
+    """Those no other stage makes. What a skipped stage left behind stays as it is, so it counts as from outside."""
+    from .sched import matches  # noqa: PLC0415
+
+    skip, pins = ctx.p("stages.skip") or [], ctx.outdir / "work" / "pins"
+    globs = [g for s in REGISTRY.values() if s.name != st.name and s.name not in skip for g in s.footprint]
+
+    def outside(p: Path) -> bool:
+        if not p.is_relative_to(ctx.outdir):  # an overlay may name its clip from the run folder
+            return p.is_absolute() or p.exists()
+        rel = p.relative_to(ctx.outdir).as_posix()
+        return p.parent != pins and not any(matches(g, rel) for g in globs)
+
+    return [p for p in map(Path, paths) if outside(p)]
+
+
+def cache_key(
+    ctx: Ctx,
+    st: Stage,
+    engine_fp: str | None = None,
+    *,
+    frames_on: str | None = None,
+    asked: bool = False,
+    own: dict | None = None,
+) -> str:
     """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
-    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
+    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it).
+    ``own``: see ``own_key``."""
     values = ctx.profile.subset(st.reads)
+    if "shorts" in (values.get("stages.skip") or []):  # nothing is made from the Shorts: leaving them out changes no step
+        values["stages.skip"] = [n for n in values["stages.skip"] if n != "shorts"]
     if st.key_values:
         values = st.key_values(ctx, values)
     if "llm.provider" in values:
@@ -904,6 +949,9 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
+    paths = st.input_paths(ctx)
+    if own is not None:
+        values["asks"], paths = own, _from_outside(ctx, st, paths)
     return stage_key(
         st.name,
         st.version,
@@ -911,7 +959,7 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         engine_fp if engine_fp is not None else _engine_fp(ctx, st),
         tool_fingerprint(st.tool),
         values,
-        _input_fps(ctx, st.input_paths(ctx), st.name, asked=asked),
+        _input_fps(ctx, paths, st.name, asked=asked),
     )
 
 
@@ -1224,6 +1272,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
+        info = {**info, "own": own_key(ctx, st, {**info, "status": "done"})}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:

@@ -189,6 +189,15 @@ def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
     return rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made), key
 
 
+def record(ctx: Ctx, name: str, key: str | None) -> dict:
+    """What was recorded of the kept result ``key`` of a stage; {} without one."""
+    try:
+        man = json.loads((stage_store.entry(ctx, name, str(key), ctx.outdir) / stage_store.MANIFEST).read_text("utf-8"))
+        return {**man["record"], "status": "done", "key": man["key"]}
+    except (OSError, ValueError, LookupError, TypeError):
+        return {}
+
+
 def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
     """The manifest of the kept result that stands for the stage now. One an engine made stands with the device that
     made it, whatever is here now (``pipeline.finished_key``)."""

@@ -417,6 +417,33 @@ def _merge_values(flat: dict[str, Any], source: dict[str, str], layer: dict[str,
     source.update(dict.fromkeys(layer, label))
 
 
+PATH_KEYS = (  # files and folders that a step looks for from the folder the command runs in
+    *("audio.music", "sound.library", "render.intro", "render.outro", "render.watermark_image"),
+    *("picture.lut", "transcribe.whisper_cpp_model", "brand_values.font_dir", "brand_values.logo"),
+)
+
+
+def setting(text: str) -> tuple[str, Any]:
+    """The key and the value of one ``--set``."""
+    if "=" not in text:
+        raise ProfileError(f"--set needs key=value, got '{text}'")
+    k, v = text.split("=", 1)
+    try:
+        return k.strip(), tomllib.loads(f"v = {v}")["v"]
+    except tomllib.TOMLDecodeError:
+        return k.strip(), v
+
+
+def from_anywhere(sets: list[str]) -> list[str]:
+    """``--set`` values that mean the same from every folder: a path beside this command is written out in full."""
+    out = []
+    for text in sets:
+        k, v = setting(text)
+        near = k in PATH_KEYS and isinstance(v, str) and v and not Path(v).expanduser().is_absolute() and Path(v).exists()
+        out.append(f"{k}={Path(v).resolve()}" if near else text)
+    return out
+
+
 def load(
     name: str,
     extra: list[str] | None = None,
@@ -492,15 +519,8 @@ def load(
         _agent_guard([hp])
         _layer(flat, source, {k: v for k, v in _read(hp).items() if k not in ("name", "description")}, str(hp))
     cli_values = {}
-    for o in overrides or []:
-        if "=" not in o:
-            raise ProfileError(f"--set needs key=value, got '{o}'")
-        k, v = o.split("=", 1)
-        try:
-            val = tomllib.loads(f"v = {v}")["v"]
-        except tomllib.TOMLDecodeError:
-            val = v
-        k = k.strip()
+    for o in from_anywhere(overrides or []):
+        k, val = setting(o)
         table = next((d for d in _DICT_KEYS if k.startswith(d + ".")), None)
         if table:  # read as one table (`ctx.p("graphics.type")`): the setting goes into it, beside the profile's own
             whole = cli_values.get(table, flat.get(table))

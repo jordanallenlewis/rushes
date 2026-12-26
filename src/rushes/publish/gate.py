@@ -3,14 +3,15 @@ only a Short of the edit as it is now (``Shorts``)."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..artifacts import read_artifact
 from ..contract import RushesError
@@ -62,7 +63,8 @@ def clip_name(item: dict) -> str:
 class Shorts:
     """The Shorts of one run folder. They are current when ``rushes run``, given again what the newest run was given (its
     --set and --hardware, ``state.json`` ``newest_run``; this command's own after them), would leave the step that makes
-    them alone. Publish, status, the Outputs page and the agent tools all ask here.
+    them alone. A setting that only switches them off is left out: it says nothing about the ones that are there. Publish,
+    status, the Outputs page and the agent tools all ask here.
 
     Times say nothing (ADR 0020): a Short that is still right keeps its older time, and Shorts are made beside the
     master."""
@@ -76,9 +78,14 @@ class Shorts:
     out: str | None = None
 
     def __post_init__(self) -> None:
+        from ..profiles import from_anywhere  # noqa: PLC0415
+
         sets, hardware = newest_run(self.run)
-        self.sets = list(dict.fromkeys(reversed([*sets, *self.sets])))[::-1]  # the last of two equal ones: the last one wins
+        self.sets = list(dict.fromkeys(reversed([*sets, *from_anywhere(self.sets)])))[
+            ::-1
+        ]  # the last of two equal ones: the last one wins
         self.hardware = self.hardware or hardware
+        self._first = ""  # what a person has to do before the command helps
 
     @property
     def command(self) -> str:
@@ -96,12 +103,16 @@ class Shorts:
     def outdated(self) -> dict[str, str] | None:
         """Why they are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix``. None when they
         are, and when the finished step made none. Never fails: what cannot be read is an answer too."""
-        from ..pipeline import Ctx  # noqa: PLC0415
-        from ..profiles import ProfileError, load  # noqa: PLC0415
+        return self._judged(lambda state: not (_made(state) and self.items() == []))
+
+    def _judged(self, asked: Callable[[dict], bool]) -> dict[str, str] | None:
+        from ..pipeline import load_state  # noqa: PLC0415
+        from ..profiles import ProfileError  # noqa: PLC0415
 
         try:
-            prof = load(self.profile, list(self.paths), self.hardware, list(self.sets))
-            return self._outdated(Ctx(Path(self.take).resolve(), self.run, prof))
+            ctx = self._switched_on()
+            state = load_state(ctx)
+            return self._outdated(ctx, state) if asked(state) else None
         except Exception as e:  # noqa: BLE001 - run and status end as they would without this check
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
@@ -109,28 +120,58 @@ class Shorts:
                 fix = self._command()  # a setting that this Rushes no longer has: a run without it helps
             return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
 
-    def _outdated(self, ctx: Ctx) -> dict[str, str] | None:
-        from ..pipeline import load_state  # noqa: PLC0415
+    def _ctx(self) -> Ctx:
+        from ..pipeline import Ctx  # noqa: PLC0415
+        from ..profiles import load  # noqa: PLC0415
+
+        prof = load(self.profile, list(self.paths), self.hardware, list(self.sets))
+        return Ctx(Path(self.take).resolve(), self.run, prof)
+
+    def _switched_on(self) -> Ctx:
+        """The run that makes Shorts: ``sets`` without the ones that switch them off, and with what it takes to switch
+        them on where the profile does. How many were asked for before is told by the Shorts that are there."""
+        from ..pipeline import load_stages, load_state, own_key  # noqa: PLC0415
+        from ..profiles import load, setting  # noqa: PLC0415
+
+        given, self._first = [(text, *setting(text)) for text in self.sets], ""
+        less = [(text, k, v) for text, k, v in given if not _off(k, v)]
+        self.sets = [text for text, _, _ in less]
+        if any(k == "stages.skip" and _off(k, v) for _, k, v in given):  # what else it skips stays skipped
+            last = [v for _, k, v in given if k == "stages.skip"][-1]
+            self.sets.append(_said("stages.skip", [n for n in last if n != "shorts"]))
+        ctx = self._ctx()
+        uncounted = any(k == "shorts.count" and _off(k, v) for _, k, v in given) or _off("shorts.count", ctx.p("shorts.count"))
+        wanted: dict[str, Any] = {}
+        if _off("shorts.enabled", ctx.p("shorts.enabled")):
+            wanted["shorts.enabled"] = True
+        if _off("stages.skip", ctx.p("stages.skip")):
+            wanted["stages.skip"] = [n for n in ctx.p("stages.skip") if n != "shorts"]
+        if uncounted:
+            now = int(ctx.p("shorts.count") or 0)
+            usual = now if now > 0 else int(load("builtin:base").get("shorts.count"))
+            record, st = load_state(ctx)["stages"].get("shorts") or {}, load_stages()["shorts"]
+            like = (
+                n
+                for n in dict.fromkeys([usual, *range(1, 11)])
+                if own_key(_with(ctx, {**wanted, "shorts.count": n}), st, record) == record.get("own")
+            )
+            if (count := next(like, usual)) != now:
+                wanted["shorts.count"] = count
+        if not wanted:
+            return ctx
+        self.sets = [text for text in self.sets if setting(text)[0] not in wanted] + [_said(k, v) for k, v in wanted.items()]
+        ctx = self._ctx()
+        if own := [k for k, v in wanted.items() if ctx.p(k) != v]:  # this video's own settings come after every --set
+            self._first = f'take {" and ".join(own)} out of the "profile" part of edits.json, then '
+        return _with(ctx, wanted)
+
+    def _outdated(self, ctx: Ctx, state: dict) -> dict[str, str] | None:
         from ..project_desk import sources  # noqa: PLC0415
         from ..storyboard import approve  # noqa: PLC0415
 
-        out, state = ctx.outdir / "out", load_state(ctx)
-        done = (state["stages"].get("shorts") or {}).get("status") == "done"
-        items = self.items()
-        if done and items == []:
-            return None
-        if (
-            "shorts" in (ctx.p("stages.skip") or [])
-            or ctx.p("shorts.enabled", True) is False
-            or int(ctx.p("shorts.count") or 0) <= 0
-        ):
-            if not any(out.glob("short_*.mp4")):
-                return None
-            fix = f"switch them on (shorts.enabled, shorts.count, stages.skip), then {self.command}"
-            return {"why": "Shorts are switched off in the settings, and these are from an earlier run", "fix": fix}
-        if not done:
-            return {"why": "the Shorts are not finished", "fix": self.command}
-        entries = _entries(ctx)
+        if not _made(state):
+            return {"why": "the Shorts are not finished", "fix": self._first + self.command}
+        items, entries = self.items(), _entries(ctx)
         asks, waits = approve.wanted(ctx, entries)
         if not _stands(ctx, state, asks):
             if not sources(ctx.take):
@@ -138,13 +179,24 @@ class Shorts:
                 return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
             why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
             first = "look at the storyboard and approve it, then " if waits else ""  # a run stops there
-            return {"why": why, "fix": first + self.command}
+            return {"why": why, "fix": self._first + first + self._unsaid(ctx) + self.command}
         if items is None or not all(
             _as_made(ctx, state, f) for f in ["out/shorts.json", *(f"out/{clip_name(i)}" for i in items)]
         ):
             why = "the files of the Shorts are not the ones the last run made"
-            return {"why": why, "fix": f"{self.command} --only shorts --force"}  # the runner looks at the step's key only
+            return {"why": why, "fix": f"{self._first}{self.command} --only shorts --force"}  # the runner looks at the key only
         return None
+
+    def _unsaid(self, ctx: Ctx) -> str:
+        """A project whose last run was of a Rushes that did not note its --set: the settings that are others now."""
+        try:
+            state = jload(self.run / "state.json")
+            had = {} if "newest_run" in state else state["profile_values"]
+            other = sorted(k for k, v in had.items() if k in ctx.profile.values and ctx.profile.values[k] != v)
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            return ""
+        names = ", ".join(other[:5]) + (" and more" if other[5:] else "")
+        return f"add the settings of the last run that an older Rushes did not note ({names}) to this: " if other else ""
 
     def items(self) -> list[dict] | None:
         """out/shorts.json, each ``file`` in this run's own out/ (a copied project names the first one's); None when it
@@ -180,9 +232,10 @@ class Shorts:
                 file="out/shorts.json",
                 fix=said["fix"],
             )
-        if not (items := self.items()):
-            fix = f"drop --short, or switch them on (shorts.enabled, shorts.count), then {self.command}"
-            raise RushesError("usage", "there are no Shorts in this run", fix=fix)
+        if not (items := self.items()):  # they were switched off, or no part of the video was fit for one
+            again = self._judged(lambda state: True)
+            none = "drop --short: no part of this video can stand on its own as a Short (shorts.min_s, shorts.max_s)"
+            raise RushesError("usage", "there are no Shorts in this run", fix=again["fix"] if again else none)
         if not 1 <= n <= len(items):
             have = "only --short 1" if len(items) == 1 else f"--short 1 to {len(items)}"
             raise RushesError("usage", f"there is no Short {n} in this run", fix=f"this run has {have}")
@@ -215,11 +268,10 @@ def _entries(ctx: Ctx) -> dict:
 
 
 def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
-    """Whether a run would leave the Shorts alone: no edit waits (one made while a run reads edits.json), their key and
-    that of every step they are made from is still right, or their results are kept and come back, and the storyboard
-    asks of them (``asks``) what it asked then."""
+    """Whether a run would leave the Shorts alone: no edit waits (one made while a run reads edits.json), and their key
+    is still right, or will be again once the run has brought back the earlier results of the steps before them."""
     from .. import edit_log, kept  # noqa: PLC0415
-    from ..pipeline import load_stages, stage_graph  # noqa: PLC0415
+    from ..pipeline import finished_record, load_stages, own_key, stage_graph  # noqa: PLC0415
     from ..storyboard import approve  # noqa: PLC0415
 
     if not edit_log.settle(ctx.take):
@@ -230,38 +282,73 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
         if (n := todo.pop()) not in chain | skip:
             chain.add(n)
             todo += deps[n]
-    late, was = {n for n in chain if not _finished(ctx, stages[n], records.get(n) or {})}, approve.asked(ctx)
-    if not late and all((was.get(n) or []) == (asks.get(n) or []) for n in chain | skip):
+    was = approve.asked(ctx)
+    asked_the_same = all((was.get(n) or []) == (asks.get(n) or []) for n in chain | skip)
+    if asked_the_same and all(_finished(ctx, stages[n], records.get(n) or {}) for n in chain):
         return True
 
-    def read(names: set[str]) -> set[Path]:
-        """The files from outside the run folder and Rushes itself."""
-        own = (ctx.outdir, Path(__file__).parents[1], ctx.take / "edits.json")
-        return {p for n in names for p in map(Path, stages[n].input_paths(ctx)) if not any(p.is_relative_to(o) for o in own)}
+    # An undone edit or a stopped run. The key of a step is its own part and the results it reads; when the own part of
+    # every step is today what it was in one run, the next run finds the results of that run again, one after the other.
+    owns: dict[tuple, bool] = {}
 
-    # an undone edit or a stopped run: the next run brings the earlier results back, and these Shorts are one of them.
-    # A file from outside is the same one only when a step that is still the one from then has read it
-    decided = ctx.edits(), ctx.profile.values, asks
-    made = kept._states(ctx).get(kept.decisions(ctx, *decided)) or {}  # noqa: SLF001
-    there = {n for n in chain if made.get(n) and (records.get(n) or {}).get("key") == made[n]}
-    files = [rel for rel, f in (state.get("files") or {}).items() if f.get("stage") in there]
-    return (
-        "shorts" in there
-        and all(deps[n] & chain - (there - late) for n in there & late)  # else its own files changed, or are gone
-        and read(chain - (there - late)) <= read(there - late)
-        and all(_as_made(ctx, state, rel) for rel in files)
-        and kept.still_there(ctx, *decided)
-    )
+    def comes_back(n: str, key: str | None) -> bool:
+        if (n, key) not in owns:
+            record = (records.get(n) or {}) if n == "shorts" else finished_record(records.get(n))
+            record = record if key and record.get("key") == key else kept.record(ctx, n, key)
+            owns[n, key] = bool(record.get("own")) and record["own"] == own_key(ctx, stages[n], record, asks)
+        return owns[n, key]
+
+    def in_place(made: dict[str, str]) -> bool:
+        """The files of the results that are not brought back are still the ones of that run."""
+        needed = {o for n in chain for o in [*stages[n].outputs, *((records.get(n) or {}).get("made") or [])]}
+        rows = [(rel, f) for rel, f in (state.get("files") or {}).items() if made.get(f.get("stage")) == f.get("key")]
+        here = [rel for rel, f in rows if f["stage"] in chain and (rel in needed or (ctx.outdir / rel).exists())]
+        return all(_as_made(ctx, state, rel) for rel in here)
+
+    mine = records["shorts"].get("key")
+    runs = [made for made in reversed(kept._states(ctx).values()) if made.get("shorts") == mine]  # noqa: SLF001
+    return any(all(comes_back(n, made.get(n)) for n in chain) and in_place(made) for made in runs)
 
 
 def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:
     """The runner's own answer (``kept.finished``). A step that ran on another device than planned (the worker or the
-    graphics card was busy) is of this edit too: a run may repeat it on the better device, for no change to the edit."""
+    graphics card was busy) is of this edit too: a run may repeat it on the better device, for no change to the edit.
+    Shorts that the newest run skipped are still the ones their key says."""
     from .. import kept  # noqa: PLC0415
     from ..pipeline import cache_key  # noqa: PLC0415
 
+    if kept.finished(ctx, st):
+        return True
+    if st.name == "shorts" and record.get("status") == "skipped":
+        return cache_key(ctx, st) == record.get("key")
     planned = record.get("planned_key")
-    return kept.finished(ctx, st) or bool(planned and record.get("status") == "done" and cache_key(ctx, st) == planned)
+    return bool(planned and record.get("status") == "done" and cache_key(ctx, st) == planned)
+
+
+def _made(state: dict) -> bool:
+    """The step that makes the Shorts finished, also when a later run skipped it."""
+    record = state["stages"].get("shorts") or {}
+    return record.get("status") == "done" or (record.get("status") == "skipped" and bool(record.get("key")))
+
+
+def _off(key: str, value: Any) -> bool:
+    """This setting switches the Shorts off."""
+    if key == "shorts.enabled":
+        return value is False
+    if key == "shorts.count":
+        return not isinstance(value, str) and int(value or 0) <= 0
+    return key == "stages.skip" and "shorts" in (value or [])
+
+
+def _said(key: str, value: Any) -> str:
+    return f"{key}={json.dumps(value)}"
+
+
+def _with(ctx: Ctx, values: dict[str, Any]) -> Ctx:
+    """The same run with other settings; none of them moves the picture size, so they need no second look."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    return replace(ctx, profile=replace(ctx.profile, values={**ctx.profile.values, **values}), apply_take_profile=False)
 
 
 def _as_made(ctx: Ctx, state: dict, rel: str) -> bool:

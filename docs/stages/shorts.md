@@ -99,7 +99,9 @@ rushes publish <take> --profile talking-head --short 1 --dry-run
 
 A run that ends before this step (`--to qa`, `--only`) leaves the earlier Shorts in `out/`. When it changed
 what they are made from, `rushes publish --short` refuses them, and the Outputs page and `rushes status` say that they are
-outdated ([publish](publish.md)).
+outdated ([publish](publish.md)). A run that only switches the Shorts off (`stages.skip`, or `shorts.enabled` and `shorts.count`
+in a run that ends before this step) leaves them as they are, and they can still be published. A whole run with
+`shorts.enabled = false` or `shorts.count = 0` empties their list; `rushes publish --short` then names the command that brings them back.
 
 To skip shorts for a video type, set `stages.skip = ["shorts"]` in the profile.
 
