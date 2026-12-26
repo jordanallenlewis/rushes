@@ -546,9 +546,9 @@ def far(monkeypatch):
     Hosted.bodies, Hosted.seeing = [], True
     numbers = iter([7, 8] * 99)
     monkeypatch.setattr(judge.secrets, "randbelow", lambda _n: next(numbers))
-    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{http.server_port}")
-    for name in ("no_proxy", "NO_PROXY", "HTTP_PROXY"):
+    for name in ("no_proxy", "NO_PROXY", "HTTP_PROXY"):  # first: on Windows HTTP_PROXY and http_proxy are one name
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{http.server_port}")
     monkeypatch.setattr(judge.llm, "detect_local", lambda *_a, **_k: (None, None, "nothing there"))
     yield (
         {"provider": "openai-compatible", "base_url": "http://judge.example.com/v1", "model": "m", "api_key_env": ""},
