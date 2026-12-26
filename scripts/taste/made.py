@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from multiprocessing import get_context
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import soundfile as sf
@@ -211,8 +212,8 @@ class Pad:
     def __init__(self, size: tuple[int, int] = (W, H), ground="ffffff", fine: int = 2, zoom: float = 1.0, at=(0.0, 0.0)):
         self.size, self.fine, self.k, self.at = size, fine, fine * zoom, at
         full = (size[0] * fine, size[1] * fine)
-        self.im = ground.resize(full, Image.Resampling.BICUBIC) if isinstance(ground, Image.Image) else None
-        self.im = self.im or Image.new("RGB", full, rgb(ground))
+        drawn = isinstance(ground, Image.Image)
+        self.im: Image.Image = ground.resize(full, Image.Resampling.BICUBIC) if drawn else Image.new("RGB", full, rgb(ground))
         self.d = ImageDraw.Draw(self.im, "RGBA")
 
     def xy(self, x: float, y: float) -> tuple[float, float]:
@@ -223,7 +224,7 @@ class Pad:
 
     def box(self, x, y, w, h, code: str, r: float = 0, alpha: float = 1.0, line: str = "", wide: float = 1.0) -> None:
         a, b = self.xy(x, y), self.xy(x + w, y + h)
-        edge = {"outline": self.ink(line), "width": max(1, round(wide * self.k))} if line else {}
+        edge: dict[str, Any] = {"outline": self.ink(line), "width": max(1, round(wide * self.k))} if line else {}
         fill = self.ink(code, alpha) if code else None
         self.d.rounded_rectangle((a[0], a[1], b[0] - 1, b[1] - 1), r * self.k, fill=fill, **edge)
 
@@ -547,7 +548,7 @@ def solid_light(scene: Scene, p: np.ndarray, way: np.ndarray) -> np.ndarray:
     for i, s in enumerate(scene.solids):
         m = which == i
         if m.any():
-            colour = s.colour(p[:, m]) if callable(s.colour) else np.broadcast_to(s.colour, (3, int(m.sum())))
+            colour: Any = s.colour(p[:, m]) if callable(s.colour) else np.broadcast_to(s.colour, (3, int(m.sum())))
             out[:, m] = light_on(scene, p[:, m], n[:, m], way[:, m], colour, s.mirror, s.gloss) + s.glow * colour
     return out
 
@@ -879,7 +880,7 @@ def bottle_stills() -> Stills:
         "6f6a5c",
         [(-0.5, 0.17, 0.12, "fff2d0", 0.5), (0.44, 0.2, 0.07, "ffc777", 0.6), (0.56, 0.08, 0.05, "8fc4b0", 0.5)],
     )
-    calm = {"sky": (0.4, 0.42, 0.44), "sunlight": (1.75, 1.6, 1.35), "window": 2.4}
+    calm: dict[str, Any] = {"sky": (0.4, 0.42, 0.44), "sunlight": (1.75, 1.6, 1.35), "window": 2.4}
     table = wood("8a6240", "e0bd8d")
 
     def paper(wet: float, drop: bool = False) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
@@ -1117,7 +1118,7 @@ def heath(x: np.ndarray, z: np.ndarray, h: np.ndarray, flat: np.ndarray) -> np.n
     return mix(rock, out, ramp(flat, 0.55, 0.82))
 
 
-def path_x(z: np.ndarray) -> np.ndarray:
+def path_x(z: Any) -> Any:
     return 1.3 * np.sin(z * 0.11) + 0.5 * np.sin(z * 0.31 + 1)
 
 

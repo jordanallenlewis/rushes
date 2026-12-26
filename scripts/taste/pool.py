@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
@@ -15,7 +15,7 @@ class Stopped(Exception):
 
 
 @contextmanager
-def workers(count: int) -> Iterator[ThreadPoolExecutor]:
+def workers(count: int) -> Generator[ThreadPoolExecutor]:
     children = procs.Children()
     pool = ThreadPoolExecutor(count, initializer=children.bind)
     try:
