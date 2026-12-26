@@ -97,35 +97,41 @@ def test_a_run_a_person_stopped_stays_stopped_also_for_a_change_sent_before(root
     assert len(box.starts()) == 2
 
 
-def test_a_question_of_the_page_never_refuses_a_change(root, monkeypatch):  # noqa: F811
-    """The page asks what the list would make again, which holds the folder, just as the run ends."""
-    from rushes import feedback
+def test_a_question_of_the_page_never_refuses_a_change(root):  # noqa: F811
+    """The page asks what the list would make again, which holds the folder, just as the change is about to be written."""
+    from rushes.cache import RunLock
 
     box = Box(root, [["transcribe"]])
-    c = pack_of(box)["captions"][0]
-    real = feedback._effect
-
-    def slowly(*a):
-        time.sleep(0.4)
-        return real(*a)
-
-    run = box.start()
-    during(box, hand(c, text="Typed"))
+    box.start()
+    state = box.c.app.state
     say(box, "captions at the top")
-    monkeypatch.setattr(feedback, "_effect", slowly)
-    ask = lambda: box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True, "feedback": {"decisions": []}})  # noqa: E731
+    looked, held, free = threading.Event(), threading.Event(), threading.Event()
+
+    def ask():
+        looked.wait(20)
+        with state.runs.hold("take1"), RunLock(box.take / "_rushes" / "talking-head"):
+            held.set()
+            free.wait(20)
+
+    page = threading.Thread(target=ask)
+    page.start()
+
+    def busy(*_):  # the look before says that nobody is there, and then the page comes
+        if not state.runs.live_for_take("take1"):
+            looked.set()
+            held.wait(20)
+        return False
+
+    state.pickup._busy = busy
     box.finish("transcribe")
-    run.done.wait(20)
-    asked = [threading.Thread(target=ask) for _ in range(3)]
-    for t in asked:
-        t.start()
-        time.sleep(0.05)
+    held.wait(20)
+    time.sleep(0.5)
+    waits = box.waiting()[0]["state"]
+    free.set()
     quiet(box)
-    for t in asked:
-        t.join(20)
-    assert [w["state"] for w in box.waiting()] == ["applied", "applied"]
-    got = box.edits()
-    assert got["captions"][0]["text"] == "Typed" and got["profile"]["captions.position"] == 0.2
+    page.join(20)
+    assert waits == "waiting" and box.waiting()[0]["state"] == "applied"
+    assert box.edits()["profile"]["captions.position"] == 0.2
 
 
 def undo(box, reply):

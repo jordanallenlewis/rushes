@@ -1,1 +1,1 @@
-An edit planned on the command line or by an agent opens in the studio as fast as one planned there: the small copies it plays from are made while the edit is planned. What is not ready when the run ends, the studio makes when you open the edit.
+An edit planned on the command line or by an agent opens faster in the studio: the small copies of the recording it plays from are made while the edit is planned. What is not ready when the run ends, and the copies of cards and clips, the studio makes when you open the edit.

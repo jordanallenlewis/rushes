@@ -596,6 +596,13 @@ describe('a start chosen before a run changed the cut', () => {
     expect(startNow(opens, 'broll:x', { time: 23, ...liesOn(opens, 'broll:x', 23) })).toBe(23);
     expect(startNow(two, 'broll:x', { time: 12, ...liesOn(two, 'broll:x', 12) })).toBe(12);
   });
+  it('zooms at the words it was put on, whatever second they play at now', () => {
+    const id = timedPack.moves![0].id;
+    const at = (fb: object) => changed(timedPlan, timedPack, [change(id, fb)], {}).moves;
+    const here = at({ time: 0.5, ...liesOn(timedPack, id, 0.5) });
+    expect(here).not.toEqual(timedPlan.moves);
+    expect(at({ time: 4.5, on: { take: 0.5 } })).toEqual(here); // chosen when those words still played at 4.5 s
+  });
   it('goes to the feedback file and comes back from it', () => {
     const c = { ...change('caption:0123456789', { time: 4.5, on: { word: 4 } }), rev: 'aaaaaaaa' };
     const file = withChanges({ schema: 'rushes.feedback/1', decisions: [], notes: [] }, [c]);

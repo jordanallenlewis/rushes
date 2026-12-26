@@ -10,7 +10,7 @@ Invariants:
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A message has its place from the moment it is sent, also while it is still being read. Test: tests/test_pickup_runs.py::test_a_message_that_was_read_while_the_run_stopped_is_in_the_video
-- What was written while no run looked is made by a new one, whichever run it was sent to; only a run a person stopped stays stopped. Test: tests/test_pickup_runs.py::test_the_next_video_has_what_was_asked_last_whenever_runs_stop
+- What was written while no run looked is made by a new one, whichever run it was sent to; only a run a person stopped stays stopped. Test: tests/test_pickup_runs.py::test_a_change_sent_to_a_run_that_has_ended_is_in_the_video
 - Nobody else writes the edit while the changes that waited are written. Test: tests/test_pickup_runs.py::test_a_question_of_the_page_never_refuses_a_change
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - A change asked for in words is told to the page as soon as it is read, before the run has it. Test: tests/test_serve_pickup.py::test_a_message_is_on_the_picture_before_the_run_has_it

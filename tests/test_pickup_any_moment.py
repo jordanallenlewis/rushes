@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
-from rushes import feedback
+from rushes import directions, feedback
 
 from .test_pickup_runs import camera_picture, quiet, seen_by_the_last_run, told
 from .test_serve_pickup import Box, hand, pack_of, root  # noqa: F401
@@ -32,6 +32,7 @@ class Person:
         self.cam = next(o for o in pack["overlays"] if o["kind"] == "camera")
         self.wishes = []  # (what, value), or ("undo", which wish, the item that waits or its answer)
         self.word = 0
+        self.sending = []
 
     # ---- how the page does it
     def by_hand(self, what, value):
@@ -64,13 +65,24 @@ class Person:
             self.start()
 
     def say(self, text, what, value, about=None):
-        r = self.patient("/api/takes/take1/thread", {"mode": "change", "text": text, "id": about, "during": True})
-        self.wishes.append((what, value, r["waiting"]["id"] if r.get("waiting") else r["reply"]["id"]))
+        """It is sent, and the person goes on as soon as it has its place, also while it is still being read."""
+        wish, there = [what, value, None], {w["id"] for w in self.waiting()}
+        self.wishes.append(wish)
+
+        def send():
+            r = self.patient("/api/takes/take1/thread", {"mode": "change", "text": text, "id": about, "during": True})
+            wish[2] = r["waiting"]["id"] if r.get("waiting") else r["reply"]["id"]
+
+        on_its_way = threading.Thread(target=send)
+        on_its_way.start()
+        self.sending.append(on_its_way)
+        while on_its_way.is_alive() and not any(w["id"] not in there and w["kind"] == "chat" for w in self.waiting()):
+            time.sleep(0.002)
 
     def undo(self):
         """One of the answers the page offers Undo for; the newest, mostly."""
         there = [m for m in self.box.c.get("/api/takes/take1/thread").json()["data"]["messages"] if m.get("undoable")]
-        of = {self.answer(w[2]): n for n, w in enumerate(self.wishes) if w[0] != "undo" and len(w) == 3}
+        of = {self.answer(w[2]): n for n, w in enumerate(self.wishes) if w[0] != "undo" and len(w) == 3 and w[2]}
         there = [m["id"] for m in there if m["id"] in of]
         taken = {w[1] for w in self.wishes if w[0] == "undo"}
         there = [i for i in there if of[i] not in taken]
@@ -140,6 +152,7 @@ class Person:
                 if refused:
                     assert since[place(what)] != w[1], ("refused for nothing", n, w, item)
                     continue
+                assert since[place(what)] == w[1], ("a newer change was undone", n, w, item)
                 state = {k: v for k, v in state.items() if k != what} | before[w[1]]
                 since[place(what)] = n
             else:
@@ -172,6 +185,12 @@ def test_the_next_video_has_what_was_asked_last_whenever_runs_stop(root, monkeyp
         for p, data in clean.items():
             (root / p).write_bytes(data)
         rnd = random.Random(seed)
+        real = directions.parse_to_run
+
+        def slowly(*a, lag=random.Random(seed + 2000), real=real, **k):  # noqa: B008 - a long video is read more slowly
+            time.sleep(lag.choice([0, 0, 0.1, 0.4]))
+            return real(*a, **k)
+
         steps = [
             [
                 f"{rnd.choice(['transcribe', 'matte', 'render', 'render'])}:{rnd.uniform(0.02, 0.5):.2f}"
@@ -192,6 +211,7 @@ def test_the_next_video_has_what_was_asked_last_whenever_runs_stop(root, monkeyp
                     stopped.append(run)
 
         meanwhile = threading.Thread(target=others)
+        monkeypatch.setattr(directions, "parse_to_run", slowly)
         meanwhile.start()
         try:
             for _ in range(rnd.randint(4, 9)):
@@ -200,6 +220,9 @@ def test_the_next_video_has_what_was_asked_last_whenever_runs_stop(root, monkeyp
         finally:
             over.set()
             meanwhile.join(20)
+            for t in person.sending:
+                t.join(20)
+            monkeypatch.setattr(directions, "parse_to_run", real)
         quiet(box)
         want = person.wanted()
         told_ = [(w["kind"], w["say"], w["state"], w["why"]) for w in person.waiting()]
@@ -207,7 +230,10 @@ def test_the_next_video_has_what_was_asked_last_whenever_runs_stop(root, monkeyp
         last = max(box.c.app.state.runs.list(), key=lambda r: r.started, default=None)
         if last not in stopped:
             assert person.got(seen_by_the_last_run(box)) == want, (seed, "video", person.wishes, told_)
-        assert told(box) is not None
+        # and an Apply about something else later brings nothing older back
+        person.by_hand(("b", "hold"), 4.5)
+        quiet(box)
+        assert person.got(box.edits()) == person.wanted(), (seed, "later", person.wishes, told_, told(box))
 
 
 def test_the_edit_file_is_read_whole(root):  # noqa: F811

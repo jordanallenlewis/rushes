@@ -54,7 +54,8 @@ taken; they go to edits.json `profile`.
 something else, so the entry also says what the start lies on: `on: {"word": s}` for a caption (when its first word was said,
 `word_t0` in the review pack) and `on: {"take": s}` for a camera move or an insert (the second of the recording that played
 there). `rushes feedback save` and the studio add it; without it `time` counts in the edit as it is when it is applied. A
-start whose part of the recording is not in the edit any more is listed under `for_agent.unmapped`.
+camera move or an insert put on a part of the recording that is not in the edit any more is listed under
+`for_agent.unmapped`; a caption whose words are gone is listed under `conflicts`.
 
 `edits.json` belongs to the take, so every profile shares it: `rushes feedback apply` waits for no one. It answers
 `locked` while a run of the take (any profile) or another apply is using it; run it again when that is done. The
@@ -80,7 +81,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `applied` | one entry per applied decision: `id`, `action`, `rev` (the decision's rev when applied), `changes` |
 | `changes` | every change, flat: `source` (the decision id), `path`, `op` (`add`, `remove`, `set`), `value`; profile changes also carry `scope` |
 | `approved`, `already` | approvals, and entries the applied-log already holds |
-| `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied. Also one that was right when it was saved and whose place a run has planned anew (`now` is null): the other entries are applied. An id that was never in the pack is still an error |
+| `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied. Also one that was right when it was saved and whose place a run has planned anew (`now` is null): the other entries are applied. An entry you wrote into the file yourself, without the save, is still an error then |
 | `notes` | one entry per note: `status` (`applied`, `needs_pick` with `options`, `no_target`, `blocked` with the `lock`, `not_understood`, `already`), its `intent`, `scope` and `changes` or `key`/`value` |
 | `always` | the keys "always" notes wrote into the profile file: `key`, `value`, `file`, `provenance` |
 | `repeats` | `video` (its number for this profile), `rate` (the share of its notes that repeat a note from an earlier video), `repeated`, and `proposals`: a style note seen in two earlier videos, not yet locked, with the note to write as `always` |

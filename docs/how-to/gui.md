@@ -141,7 +141,8 @@ playhead runs through it on the timeline, and the time counts on beside the join
 comes back with its captions, the colours of its scene and the framing of the part it joins. The line under the picture names
 what is added with the update, such as the cut-out or the background blur.
 
-A change shows at once, also one you ask for in the chat. What the player cannot draw yet, such as larger captions or
+A change shows at once, also one you ask for in the chat; a message that needs the language model shows as soon as it is
+read. What the player cannot draw yet, such as larger captions or
 shorter pauses, comes with the update, and the line under the picture says so. **Apply** puts a change in the edit. While
 a run works you can go on changing: the run picks the change up as it was when you pressed **Apply** and makes only what
 it touches again, or the studio says why it could not be applied. Press **Apply** again after another change: the run then
@@ -152,10 +153,11 @@ When you ask for two things that touch each other, by hand and in the chat, the 
 in the chat and a new length by hand are both kept. To ask again for a value you had set before a message,
 say it in the chat. A message counts from the moment you send it, and means what was there then: "cut this sentence" cuts
 the sentence you saw, also when a run cuts the video anew meanwhile, and a caption you moved stays that far from its words.
-**Undo** in the chat during a run is made by that run too. When an update fails, the picture goes on showing what is in the edit
+An **Undo** in the chat during a run is in the next video too. When an update fails, the picture goes on showing what is in the edit
 and was not made yet, until you load the page again.
 
-An edit you plan on the command line or with an agent opens here as fast as one planned in the studio. Safari does
+The small copies of the recording an edit plays from are made while it is planned, also on the command line or by an agent.
+The rest, such as the copies of cards, is made when you open it here. Safari does
 not play clips you can see through, such as cards: there they stand still, and the line under the picture says so. The
 finished video is the same everywhere.
 
