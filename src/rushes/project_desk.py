@@ -121,14 +121,23 @@ def add(take: Path, files: list[str]) -> dict:
         raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
     with home.Folder(take.parent, take.name) as into:
         for p, ns in notes:
-            for name, note in ns.items():  # first: a copy never lies there without them
-                if (take / name).exists():
-                    continue  # the same one, from an attempt that was cut off
-                temp, fd = into.create_temp(name)
-                with os.fdopen(fd, "wb") as out:
-                    out.write(_bytes(note))
-                into.publish(temp, name)
-            home.copy_new(into, p, p.name)
+            left = []  # of a copy that does not come to an end
+            try:
+                for name, note in ns.items():  # first: a copy never lies there without them
+                    if (take / name).exists():
+                        continue  # the same one, from an attempt that was cut off
+                    temp, fd = into.create_temp(name)
+                    left.append(temp)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(_bytes(note))
+                    into.publish(temp, name)
+                    left.append(name)
+                home.copy_new(into, p, p.name)
+            except BaseException as e:
+                if isinstance(e, home.Exists) or not (take / p.name).exists():
+                    for name in left:
+                        into.remove(name)
+                raise
     return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
 
 

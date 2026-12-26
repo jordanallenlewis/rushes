@@ -120,6 +120,40 @@ def test_a_copy_that_was_cut_off_can_be_made_again(tmp_path):
     assert project_desk.add(take, [str(clip)])["added"] == ["walk.mkv"]
 
 
+@pytest.mark.parametrize("stops", ["no space", "somebody else was first", "right after it is there"])
+def test_a_note_never_stays_behind_without_its_copy(stops, tmp_path, monkeypatch):
+    from rushes.serve import home
+
+    clip, own, take = tmp_path / "walk.mkv", tmp_path / "own.mkv", tmp_path / "take"
+    take.mkdir()
+    for f in (clip, own):
+        f.write_bytes(b"x")
+    sources.beside(clip).write_text("{}")
+    real = home.copy_new
+
+    def copies(into, src, name):
+        if name == "own.mkv":
+            return real(into, src, name)
+        if stops == "no space":
+            raise OSError(28, "No space left on device")
+        (take / name).write_bytes(b"x")
+        raise home.Exists(name) if stops == "somebody else was first" else KeyboardInterrupt
+
+    monkeypatch.setattr(home, "copy_new", copies)
+    with pytest.raises((OSError, home.Exists, KeyboardInterrupt)):
+        project_desk.add(take, [str(own), str(clip)])
+    left = {p.name for p in take.iterdir()}
+    note = sources.beside(clip).name
+    assert (
+        left
+        == {
+            "no space": {"own.mkv"},  # the one before it was finished
+            "somebody else was first": {"own.mkv", "walk.mkv"},  # and theirs owes nobody what ours does
+            "right after it is there": {"own.mkv", "walk.mkv", note},
+        }[stops]
+    )
+
+
 def test_a_source_file_is_never_replaced(tmp_path):
     clip, take = tmp_path / "walk.mkv", tmp_path / "take"
     take.mkdir()
