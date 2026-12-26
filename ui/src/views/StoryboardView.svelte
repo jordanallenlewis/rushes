@@ -14,6 +14,7 @@
   import { commands } from '../lib/commands.svelte';
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
+  import { noticeLine } from '../lib/noticeLines';
   import { shell } from '../lib/shell.svelte';
   import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
@@ -321,6 +322,7 @@
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
         {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
+        {#each b.doc.recordings ?? [] as n (n)}<p class="question told" role="note"><Icon name="note" /><span>{noticeLine(n) ?? n}</span></p>{/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
@@ -412,6 +414,8 @@
   .flag { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-warning); }
   .question { display: flex; gap: var(--s-4); color: var(--c-text); }
   .question :global(svg) { flex: none; margin-top: var(--s-1); color: var(--c-warning); }
+  .question.told { max-width: 110ch; color: var(--c-muted); }
+  .question.told :global(svg) { color: var(--c-muted); }
   .thumb { display: flex; align-items: center; gap: var(--s-5); max-width: 380px; margin: 0; }
   .thumb img { width: 144px; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }
   .thumb figcaption { color: var(--c-muted); }

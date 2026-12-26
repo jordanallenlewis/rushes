@@ -4698,6 +4698,22 @@ def sound_licence_gates(r: QARun) -> None:
         }
 
 
+def shape_notice(r: QARun) -> None:
+    """Say how much of the recording's picture the style cut away, when that is a large part (`rushes.recordings.shape`)."""
+    from ..engines.face import display_size  # noqa: PLC0415
+    from ..recordings import shape  # noqa: PLC0415
+
+    ing = r.art("work/ingest.json", "ingest", {}) or {}
+    main = Path(str(ing.get("main") or ""))
+    if not main.is_file():
+        return
+    name = (ing.get("originals") or {}).get("main") or main.name
+    if note := shape(name, display_size(main), r.ctx.p):
+        r.info["cut_away"] = str(note)
+        r.notices.append(str(note))
+        log(f"qa: notice: {note}")
+
+
 def tools_family(r: QARun) -> None:
     """Check the master against the first choices available before any stage ran."""
     from .. import job_report, toolreport  # noqa: PLC0415
@@ -4818,6 +4834,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     interior_alpha_family,
     notice_family,
     engine_notice_family,
+    shape_notice,
     tools_family,
     features_family,
     overlay_family,

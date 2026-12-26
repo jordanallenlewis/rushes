@@ -328,7 +328,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
     notices += t.unclean
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
-    notices += t.doc["problems"]
+    notices += [*t.doc.get("recordings", []), *t.doc["problems"]]
     note = str(t.doc["made"].get("note") or "")
     return {
         "title": everything["title"], "point": t.doc["point"], "seconds": edits.r3(sum(r["s"] for r in t.rows if r["keep"])),

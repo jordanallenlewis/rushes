@@ -107,6 +107,20 @@ test('says at once when the video cannot start where a part was moved to', async
   await expect(note).toHaveCount(0);
 });
 
+test('says what happens to the recordings, and what else can be done, before anything is approved', async ({ page }) => {
+  const recordings = [
+    'harbour.mov is upright and this style makes a wide video: 68% of the picture is cut away, above and below the middle. To keep the whole picture with soft sides, set picture.fit to blur; for an upright video, use an upright style such as short-vertical.',
+    'Something a later version says about harbour.mov.',
+  ];
+  await open(page, { approves: true, board: { ...data.board, recordings } });
+  const notes = page.getByRole('note');
+  await expect(notes).toHaveCount(2);
+  await expect(notes.first()).toContainText('harbour.mov is upright and this style makes a wide video, so 68% of its picture is cut away, above and below the middle.');
+  await expect(notes.first()).toContainText('“Footage of another shape” can get a blurred border');
+  await expect(notes.last()).toHaveText('Something a later version says about harbour.mov.');
+  await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+});
+
 test('shows the video as parts with what is heard, seen and why', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('tab', { name: 'Storyboard' })).toHaveAttribute('aria-selected', 'true');

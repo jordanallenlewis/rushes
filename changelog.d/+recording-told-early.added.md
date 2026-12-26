@@ -1,0 +1,1 @@
+**Rushes says what happens to your recording before the long work starts**, in the run, the studio and the storyboard, with what you can do instead: how much of an upright, square or very wide picture the style cuts away, that HDR is brought to ordinary colours, and that an AVI file is incomplete or gets corrected times.

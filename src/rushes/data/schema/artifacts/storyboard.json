@@ -125,6 +125,13 @@
    },
    "description": "Recordings no beat uses yet."
   },
+  "recordings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "What happens to a recording because of its colours, its file or its shape, and what else can be done."
+  },
   "problems": {
    "type": "array",
    "items": {

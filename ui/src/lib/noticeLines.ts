@@ -6,7 +6,7 @@ import { fmtTime, type RunView } from './runModel';
 import type { FailedCheck } from './types';
 
 export type RunNotice = RunView['notices'][number];
-type Say = string | ((m: RegExpMatchArray) => string | null);
+type Say = string | ((m: RegExpMatchArray, text: string) => string | null);
 /** `check`: the final check that says the same when it is listed there; `about`: only when its sentence names the first group. */
 interface Rule { on: RegExp; say: Say | null; check?: string; about?: true }
 
@@ -76,6 +76,14 @@ const REPAIRED: Record<string, string> = { audio: 'the sound', edges: 'the start
 const RULES: Rule[] = [
   // first: it starts with the name of a file, which may read like anything below
   { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
+  // what a recording is like (rushes.recordings): the storyboard says these too
+  { on: /^(?!Storyboard: |expected feature )(.+) was recorded in HDR\. The video, /, say: (m) => `${m[1]} was recorded in HDR. I make the video in ordinary colours, so it looks right on every screen. To choose the colours yourself, export the recording in ordinary colours (SDR) first.` },
+  { on: /^(?!Storyboard: |expected feature )(.+) is not complete: the recording or the copy stopped/, say: (m) => `${m[1]} stops before its end, because the recording or the copy broke off. I use what is there. If your camera still has the whole file, copy it again.` },
+  { on: /^(?!Storyboard: |expected feature )(.+) does not say when each of its pictures is shown/, say: (m) => `${m[1]} doesn’t say when each picture is shown, so I work that out in a copy. If lips and voice don’t fit, convert the recording to MP4 first.` },
+  { on: /^(?!Storyboard: |expected feature )(.+?) (is (?:wide|upright|square) and this style makes an? (?:wide|upright|square) video|is (?:wider|narrower) than the video this style makes): (\d+)% of the picture is cut away, (left and right of|above and below) the middle\.(?: What stays is enlarged ([\d.]+) times)?/, say: (m, text) => {
+    const other = text.match(/; for an? (upright|wide) video, use/)?.[1];
+    return `${m[1]} ${m[2]}, so ${m[3]}% of its picture is cut away, ${m[4]} the middle.${m[5] ? ` The rest is enlarged ${m[5]} times and looks softer.` : ''} To keep all of it, change your style: “Footage of another shape” can get a blurred border.${other ? ` Or pick a style for ${other === 'upright' ? 'an upright' : 'a wide'} video.` : ''}`;
+  } },
   // the picture
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
@@ -217,7 +225,7 @@ function missing(name: string): string {
 function read(text: string): { line: string | null; check?: string; about?: string } {
   for (const { on, say, check, about } of RULES) {
     const m = text.match(on);
-    if (m) return { line: typeof say === 'function' ? say(m) : say, check, about: about && m[1] };
+    if (m) return { line: typeof say === 'function' ? say(m, text) : say, check, about: about && m[1] };
   }
   return { line: null };
 }

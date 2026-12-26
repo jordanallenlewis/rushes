@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import display_times, hdr, recordings
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
@@ -116,6 +117,21 @@ def length_of(pr: dict, path: Path) -> float:
         return last
 
 
+SEEN_BY = 2  # raise it when the pictures of HDR or AVI recordings are read otherwise: their light copies are made again
+
+
+def _outdated(row: dict, own: Path) -> bool:
+    """Whether an older Rushes read the pictures of this HDR or AVI recording, in other colours or late. Its light copies
+    go; the words stay."""
+    if row.get("kind") != "video" or row.get("seen_by") == SEEN_BY:
+        return False
+    if not row.get("hdr") and Path(row["name"]).suffix.lower() != ".avi":
+        return False
+    for made in ("light", "stills"):
+        shutil.rmtree(own / made, ignore_errors=True)
+    return True
+
+
 def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
     """Probe one file: ``{name, dir, kind, duration, width, height, fps, sound}``; a file that does not open comes back
     as ``kind = "unreadable"`` with a plain ``problem``."""
@@ -123,7 +139,7 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
     try:
         own = root / folder(path, take, memo).name
         row["dir"] = str(own)
-        if (old := _load(own / "file.json")) is not None:
+        if (old := _load(own / "file.json")) is not None and not _outdated(old, own):
             return {**old, "name": path.name, "path": str(path), "dir": str(own)}
         pr = probe(path)
         vs = video_stream(pr)
@@ -144,7 +160,11 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
                 end = picture_end(pr, path)
                 row |= {"kind": "video", "width": w, "height": h, "fps": round(fps_of(vs), 3)}
                 row["picture_s"] = round(min(row["duration"], end or row["duration"]), 3)
-                row["hdr"] = vs.get("color_transfer") in ("smpte2084", "arib-std-b67")
+                row["hdr"] = bool(hdr.curve(vs))
+                row["seen_by"] = SEEN_BY
+                if display_times.missing(path, pr):  # what FFmpeg says of the rate and of when they are shown is wrong
+                    row["fps"] = round(float(display_times.real_rate(path) or row["fps"]), 3)
+                    row["late"] = round(display_times.lateness(path), 6)
         return _store(own / "file.json", row)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, RushesError) as e:
         why = "it is empty" if path.is_file() and not path.stat().st_size else "it is damaged or not a media file"
@@ -323,9 +343,10 @@ def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> l
     k = min(1.0, COPY_SIDE / side)
     w, h = (max(2, round(x * k / 2) * 2) for x in (row["width"], row["height"]))
     rate = fps_rational(copy_fps(row["fps"]))
-    vf = f"fps={rate.numerator}/{rate.denominator},scale={w}:{h}:flags=fast_bilinear"
-    if row.get("hdr"):  # shown simply; the finished video has its own conversion
-        vf += ",zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv"
+    late = f"setpts=PTS-{row['late']}/TB," if row.get("late") else ""
+    vf = f"{late}fps={rate.numerator}/{rate.denominator},scale={w}:{h}:flags=fast_bilinear"
+    if row.get("hdr"):  # the colours of the finished video
+        vf += hdr.then(row["path"])
     return [
         *("ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", str(threads)),
         *("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),
@@ -624,9 +645,10 @@ class Reader:
             recorded[0]["sidecar"] = str(side)  # the take's own transcript, as the full run reads it
         for r in rows:
             r |= {"words": [], "timing": "none", "shots": [], "copies": [], "bad": []}
+            r["notes"] = [str(n) for n in recordings.of_file(r["path"])] if r["kind"] == "video" else []
             self.tell("file", file=r["name"], kind_of=r["kind"], duration=r["duration"])
-            if r["problem"]:
-                self.tell("problem", file=r["name"], message=r["problem"])
+            for said in [*([r["problem"]] if r["problem"] else []), *r["notes"]]:
+                self.tell("problem", file=r["name"], message=said)
         self.rows = rows
         if not any(r["kind"] in ("video", "sound", "still") for r in rows):
             raise RushesError(
@@ -713,6 +735,16 @@ class Reader:
                                "still_t": 0.0, "still": r["path"]}]  # fmt: skip
         self.seconds["pictures"] = round(time.monotonic() - self.started, 2)
 
+    def shapes(self) -> None:
+        """Say what the style's shape cuts away from the recordings somebody talks in, or from the only one there is; other
+        footage is fitted by the step that lays it over the talk."""
+        videos = [r for r in self.rows if r["kind"] == "video"]
+        for r in videos:
+            if r["role"] == "talk" or len(videos) == 1:
+                if note := recordings.shape(r["name"], (r["width"], r["height"]), self.ctx.p):
+                    r["notes"].insert(0, str(note))
+                    self.tell("problem", file=r["name"], message=str(note))
+
     def _shots(self, r: dict, looks: list[dict]) -> None:
         r["copies"].sort(key=lambda c: c["from"])
         if r["bad"]:
@@ -743,6 +775,7 @@ class Reader:
                 on_words()
             pics.result()
         give_roles(self.rows)
+        self.shapes()
         self.seconds["read"] = round(time.monotonic() - self.started, 2)
         self.tell("read", files=len(self.rows), seconds=dict(self.seconds))
         return {"files": self.rows, "seconds": self.seconds}

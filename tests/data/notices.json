@@ -873,6 +873,38 @@
     "message": "The person is cut out with the portrait model. The better hr-matting model fits this graphics card too, but it is not downloaded",
     "say": "A better model for cutting you out fits your graphics card, but it isn’t downloaded yet. A smaller one is used."
    }
+  ],
+  "recordings.py::of_file": [
+   {
+    "message": "take.mov was recorded in HDR. The video, its thumbnails and Shorts are made in ordinary colours, which look right on every screen; very bright places lose a little detail. To choose the colours yourself, export the recording in ordinary colours (SDR) first and use that file.",
+    "say": "take.mov was recorded in HDR. I make the video in ordinary colours, so it looks right on every screen. To choose the colours yourself, export the recording in ordinary colours (SDR) first."
+   },
+   {
+    "message": "one.mov (and 2 more like it) was recorded in HDR. The video, its thumbnails and Shorts are made in ordinary colours, which look right on every screen; very bright places lose a little detail. To choose the colours yourself, export the recording in ordinary colours (SDR) first and use that file.",
+    "say": "one.mov (and 2 more like it) was recorded in HDR. I make the video in ordinary colours, so it looks right on every screen. To choose the colours yourself, export the recording in ordinary colours (SDR) first."
+   },
+   {
+    "message": "take.avi is not complete: the recording or the copy stopped before its end. What is there is used. If the camera still has the whole file, copy it again.",
+    "say": "take.avi stops before its end, because the recording or the copy broke off. I use what is there. If your camera still has the whole file, copy it again."
+   },
+   {
+    "message": "take.avi does not say when each of its pictures is shown. Rushes works it out and edits a copy that does; your file stays as it is. If lips and voice do not fit in the video, convert the recording to MP4 with a video program and use that.",
+    "say": "take.avi doesn’t say when each picture is shown, so I work that out in a copy. If lips and voice don’t fit, convert the recording to MP4 first."
+   }
+  ],
+  "recordings.py::shape": [
+   {
+    "message": "take.mov is upright and this style makes a wide video: 68% of the picture is cut away, above and below the middle. What stays is enlarged 3.2 times and looks softer. To keep the whole picture with soft sides, set picture.fit to blur; for an upright video, use an upright style such as short-vertical.",
+    "say": "take.mov is upright and this style makes a wide video, so 68% of its picture is cut away, above and below the middle. The rest is enlarged 3.2 times and looks softer. To keep all of it, change your style: “Footage of another shape” can get a blurred border. Or pick a style for an upright video."
+   },
+   {
+    "message": "take.mp4 is wider than the video this style makes: 50% of the picture is cut away, left and right of the middle. To keep the whole picture with soft sides, set picture.fit to blur.",
+    "say": "take.mp4 is wider than the video this style makes, so 50% of its picture is cut away, left and right of the middle. To keep all of it, change your style: “Footage of another shape” can get a blurred border."
+   },
+   {
+    "message": "take.mp4 is wide and this style makes an upright video: 68% of the picture is cut away, left and right of the middle. What stays is enlarged 1.8 times and looks softer. To keep the whole picture with soft sides, set picture.fit to blur; for a wide video, use a wide style such as talking-head.",
+    "say": "take.mp4 is wide and this style makes an upright video, so 68% of its picture is cut away, left and right of the middle. The rest is enlarged 1.8 times and looks softer. To keep all of it, change your style: “Footage of another shape” can get a blurred border. Or pick a style for a wide video."
+   }
   ]
  },
  "relays": {
@@ -907,7 +939,9 @@
   ],
   "pipeline.py::_run_stage": [
    "toolreport.py::preflight",
-   "workfiles.py::lack_of_space"
+   "workfiles.py::lack_of_space",
+   "recordings.py::of_file",
+   "recordings.py::shape"
   ],
   "stages/cards.py::_notice": [
    "stages/cards.py::cards"

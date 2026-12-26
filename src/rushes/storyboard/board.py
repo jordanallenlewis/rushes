@@ -629,6 +629,7 @@ def lay_out(
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
+        "recordings": list(dict.fromkeys(n for r in look["files"] for n in r.get("notes") or [])),
         "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m],
         "questions": [],
         "review": [],
@@ -935,7 +936,7 @@ def show(doc: dict, width: int = 92) -> str:
     for head, rows in (
         ("DECIDED FOR YOU", told(doc)),
         ("QUESTIONS FOR YOU", asks),
-        ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)]),
+        ("GOOD TO KNOW", [*doc.get("recordings", []), *doc["problems"], *_spelled(doc)]),
     ):
         if rows:
             lines.append(head)

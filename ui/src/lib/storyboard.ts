@@ -29,6 +29,8 @@ export interface BoardDoc {
   spelling?: { heard: string; write: string }[];
   music?: { mood?: string; where?: string; track?: string } | null;
   problems: string[];
+  /** What happens to a recording because of its colours, its file or its shape, and what else can be done (rushes.recordings). */
+  recordings?: string[];
   /** What the video promises (#849): other titles and a picture for the thumbnail, when the engine proposes them. */
   alternative_titles?: string[];
   thumbnail?: { file: string; time: number; idea: string } | null;

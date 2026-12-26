@@ -1191,6 +1191,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
     if short := ctx._shared.pop("space_notice", None):
         ctx.events.notice("warning", short, fix="rushes cache gc <take>", stage=st.name)
+    for note in ctx._shared.pop("recording_notes", ()):
+        ctx.events.notice("notice", str(note), stage=st.name)
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
@@ -2120,6 +2122,7 @@ def _run(
     ctx._shared.pop("tool_ready", None)
     ctx._shared.pop("said_left_out", None)
     ctx._shared.pop("space_notice", None)
+    ctx._shared.pop("recording_notes", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
@@ -2175,6 +2178,13 @@ def _run(
     if short := workfiles.lack_of_space(ctx, [n for n in names if n not in done]):
         log(f"WARNING: {short}")
         ctx._shared["space_notice"] = short  # told on the event stream too, by the first step (a notice needs one)
+    looked = {"ingest", "picture"} & set(names)
+    if looked and not force and looked <= _standing(ctx, stages, names, deps, of=lambda n: n in looked):
+        looked = set()  # what they made still stands, and it was said then
+    if looked:
+        ctx._shared["recording_notes"] = notes = importlib.import_module(".recordings", __package__).told(ctx)
+        for note in notes:
+            log(f"NOTE: {note}")
     sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
         ctx.outdir,
