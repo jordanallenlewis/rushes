@@ -24,8 +24,8 @@ United States (https://www.nasa.gov/nasa-brand-center/images-and-media/); people
 when they are used commercially. The speaker of `talk-globe` is an astronaut of the European Space Agency, the one of
 `interview-welding` works for a company that builds for NASA. The addresses of two films contain the name of the speaker.
 Nothing of the footage is passed on here: everybody who runs the comparison fetches it from NASA, about 240 MB once, and
-about 50 MB of parts are kept. The parts are scaled to 1280x720 at 30 frames a second and
-otherwise unchanged. The seconds between the parts are left out because a company is named there.
+about 50 MB of parts are kept. The parts are scaled to 1280x720 at 30 frames a second and otherwise
+unchanged. The seconds between the parts are left out because a company is named there.
 
 - Credit line for any place where a picture of it is shown: "Footage: NASA (public domain). NASA does not endorse Rushes."
 - The people in it are real. The footage is for this comparison only: no picture of them goes into the README, the
@@ -39,4 +39,4 @@ otherwise unchanged. The seconds between the parts are left out because a compan
 Pictures, words and sound are made by the script alone. The sound is shaped noise under the words, no voice of anybody.
 Everything told in them is made up. They have what raw footage has: a slow start, false starts, slips and a tangent.
 
-A new recording needs the same: CC0 or public domain, its source here, at most about 90 seconds, no private data.
+A new recording needs the same: CC0 or public domain, its source here, at most about 100 seconds, no private data.

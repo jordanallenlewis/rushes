@@ -20,11 +20,11 @@ You get three things in the folder it names at the end:
 ## What happens
 
 1. **Both versions are frozen.** The code is copied aside, so you can go on working. Both get the same recordings, words,
-   profile, model, settings and packages. Nothing learned from your own projects is used, and no usage report is sent.
+   profile, model and settings, and the same packages unless one of them asks for others. Nothing learned from your own projects is used, and no usage report is sent.
 2. **Both make their result.** Ten recordings of five kinds: interview, screen recording, vlog, talk and product. See
    [where they come from](../../examples/taste/MANIFEST.md) or run `taste_bench.py recordings`. The first start fetches about
-   240 MB and draws the others, about a minute each. For thumbnails only the steps
-   they depend on are run, by each version's own account.
+   240 MB and draws the others, about a minute each. For thumbnails only the steps they depend on are run, by each
+   version's own account.
 3. **Fresh judges compare.** Three for every pair, each with another way of looking. A judge gets two things called P and Q
    and is never told that there are versions. Every question is new and remembers nothing. Each judge is asked twice, with
    the places swapped; an opinion that changes with the order counts as a tie. More than half of the judges decide a recording.
@@ -49,7 +49,8 @@ uv run python scripts/taste_bench.py thumbnails main my-branch --judge provider=
 
 Whether a model sees pictures is tried out first: it has to read two random numbers from two pictures. If no connected model
 can, the command says so. Storyboards are then judged by their words alone. Thumbnails are not judged at all: you still get
-the page and can vote yourself. The command ends with 3 when there is no verdict, with 0 when there is one.
+the page and can vote yourself. The command ends with 3 when there is no verdict, with 0 when there is one
+and with 1 when it was stopped half way.
 
 The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
 `--set llm.provider=none` compares the built-in rules alone; the judge stays the connected model.
@@ -62,8 +63,8 @@ place, outside the repository). You can delete it at any time.
 
 ## Vote yourself
 
-Open `page.html` and choose left, right or same (or press the arrow keys and S). Which side is which version is not in the page. At
-the end it shows a short line with your votes:
+Open `page.html` and choose left, right or same (or press the arrow keys and S). Which side is which version is not in
+the page. At the end it shows a short line with your votes:
 
 ```bash
 uv run python scripts/taste_bench.py count FOLDER a1b2c3-lrslrrlrllsr
@@ -81,6 +82,7 @@ instead of `url`. Your own recordings are shown only to a judge on this computer
 
 - Ten recordings show a clear difference, not a small one. "Not clear" does not mean "equally good".
 - A model never plans the same storyboard twice. Two commits with the same storyboard code have given 3 losses and no win on
-  four recordings. (Name one version twice to see what chance does on yours.) The range allows for that, a glance at the wins does not: believe the sentence, not the count.
+  four recordings. (Name one version twice to see what chance does on yours.) The range allows for that, a
+  glance at the wins does not: believe the sentence, not the count.
 - A storyboard is judged as a plan and thumbnails as pictures, not the finished video.
 - A model has its own taste. When much depends on it, let a few people vote as well.
