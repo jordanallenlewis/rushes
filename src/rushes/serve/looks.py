@@ -141,7 +141,7 @@ def _cues(text: str) -> str:
 
 def _words(take: Path, dst: Path) -> None:
     """The words somebody put beside the recording, as far as the look goes, in the form they have."""
-    from ..stages.transcribe import read_sidecar  # noqa: PLC0415
+    from ..stages.transcribe import read_sidecar, sidecar_text  # noqa: PLC0415
 
     f = next((take / n for n in SIDECARS if (take / n).is_file()), None)
     text, name = "", "transcript.json"
@@ -152,8 +152,8 @@ def _words(take: Path, dst: Path) -> None:
                 text = json.dumps({"words": words if f.suffix == ".json" else []})
             else:  # by the file's ending, not by how it begins: subtitles may start with a brace, as in {\\an8}
                 name = f.name
-                text = _cues(f.read_text(encoding="utf-8-sig", errors="replace"))
-        except (ValueError, KeyError, TypeError, AttributeError):
+                text = _cues(sidecar_text(f))
+        except (RushesError, ValueError, KeyError, TypeError, AttributeError):
             raise RushesError(
                 "bad_input", f"{f.name} beside the recording cannot be read", fix="repair it or take it away"
             ) from None

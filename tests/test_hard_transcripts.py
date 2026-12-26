@@ -332,3 +332,14 @@ def test_what_a_subtitle_file_says_beside_its_words_is_passed_over(tmp_path, ext
 def test_an_arrow_somebody_said_or_wrote_is_no_time(tmp_path, cue, says):
     words = _words(tmp_path, "transcript.srt", f"1\n00:00:01,000 --> 00:00:02,000\nHello\n\n{cue}\n")
     assert " ".join(w["w"] for w in words) == f"Hello {says}"
+
+
+def test_a_style_is_tried_with_subtitles_of_a_windows_editor(tmp_path):
+    """The other reader of the same file took UTF-16 for nothing but signs."""
+    from rushes.serve import looks
+
+    (tmp_path / "take").mkdir()
+    (tmp_path / "part").mkdir()
+    (tmp_path / "take" / "transcript.srt").write_bytes(SRT.encode("utf-16"))
+    looks._words(tmp_path / "take", tmp_path / "part")
+    assert [w["w"] for w in T.read_sidecar(tmp_path / "part" / "transcript.srt")] == ["Größer", "è", "più"]

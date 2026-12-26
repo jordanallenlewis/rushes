@@ -448,7 +448,7 @@ def _unreadable(p: Path, why: str) -> RushesError:
     )
 
 
-def _sidecar_text(p: Path) -> str:
+def sidecar_text(p: Path) -> str:
     """The text of a sidecar: UTF-8, or UTF-16 when the file says so in its first two bytes (Windows editors)."""
     if p.stat().st_size >= 2:
         with p.open("rb") as f:
@@ -462,7 +462,7 @@ def read_sidecar(p: Path) -> list[dict]:
     """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue. A file that is
     neither is a ``bad_input`` error that says so."""
     try:
-        text = _sidecar_text(p)
+        text = sidecar_text(p)
     except UnicodeDecodeError:
         raise _unreadable(p, "its letters are not in UTF-8") from None
     if p.suffix.lower() == ".json":
