@@ -367,6 +367,36 @@ def test_a_log_from_before_still_knows_what_was_applied(project: Project) -> Non
     assert not p.edits()
 
 
+def test_an_answer_from_before_that_a_page_wrote_again(project: Project) -> None:
+    """The page left out the key the old name was made with, and added a note."""
+    p = project
+    entry = p.entries["caption"] | {"key": p.pack["captions"][0]["key"]}
+    write_artifact(p.take / feedback.FILE, "feedback", {"decisions": [entry], "notes": []})
+    p.apply()
+    path = p.run / feedback.LOG_FILE
+    path.write_text(path.read_text().replace(feedback.entry_fp(entry), review_pack.digest(entry)[:16]))
+    p.step("undo")
+    p.page(p.other)
+    p.apply()
+    assert "ROBOT WORDS" not in str(p.edits())
+
+
+def test_a_value_from_before_that_another_one_replaced_can_be_given_again(project: Project) -> None:
+    p = project
+    for value in (1.0, 2.0):
+        write_artifact(p.take / feedback.FILE, "feedback", {"profile": {"cut.max_pause": value}})
+        p.apply()
+    path = p.run / feedback.LOG_FILE
+    log = json.loads(path.read_text())
+    for row in log["settings"]:
+        row.pop("left", None)  # a log from before does not say it
+    path.write_text(json.dumps(log))
+    (p.take / feedback.BY_FILE).unlink()
+    write_artifact(p.take / feedback.FILE, "feedback", {"profile": {"cut.max_pause": 1.0}})
+    p.apply()
+    assert p.edits()["profile"]["cut.max_pause"] == 1.0
+
+
 def test_a_message_from_before_can_still_be_taken_back(project: Project) -> None:
     """Its row had the old name when the message was sent, and an Apply since gave it the new one."""
     p = project
@@ -392,6 +422,21 @@ def test_a_suggestion_that_was_taken_back_is_not_put_in_by_the_next_run(project:
     assert not put() and not p.edits()
     p.step("redo")
     assert p.edits()
+    edit_history.become(p.take, {}, "Went back", "person")  # to a version from before it
+    assert not put() and not p.edits()
+    p.opened("two")
+    assert not put() and not p.edits()
+
+
+def test_a_suggestion_does_not_overturn_what_a_person_answered(project: Project) -> None:
+    p = project
+    mine = p.entries["clip length"] | {"hold": 3.0}
+    feedback.apply_to_run(p.ctx, p.profile, decisions=[p.entries["clip length"]])
+    p.page(mine)
+    p.apply()
+    p.page(doc={"decisions": []})
+    feedback.apply_to_run(p.ctx, p.profile, decisions=[p.entries["clip length"]])
+    assert p.edits()["broll"][0]["hold"] == 3.0
 
 
 def test_two_chapters_named_at_once_are_undone_at_once(project: Project) -> None:

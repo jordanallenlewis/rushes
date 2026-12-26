@@ -331,6 +331,39 @@ describe('the last answer about a decision counts, whatever it is about (#394)',
     }
   });
 
+  it('a value and a note given again over the same that still stands are new answers', async () => {
+    const note = { t: 1, text: 'remove this caption' };
+    const { s, save } = await open({ decisions: [], profile: { 'sound.music_start': 2 }, notes: [note] });
+    const value = () => ({ id: 'music', label: 'x', profile: { 'sound.music_start': 2 } });
+    s.edit((fb) => ({ fb: { ...fb, notes: [] }, changes: [] }));
+    expect(s.fb.dirty).toBe(true);
+    s.edit((fb) => ({ fb: { ...fb, notes: [{ ...note }] }, changes: [value()] }));
+    expect(s.fb.dirty).toBe(true);
+    await s.saveFeedback();
+    expect(save.mock.calls.map((c) => [c[2].profile, c[2].notes])).toEqual([[{}, []], [{ 'sound.music_start': 2 }, [note]]]);
+    expect(s.fb.dirty).toBe(false);
+  });
+
+  it('a value that only stood in the file leaves the list after Apply', async () => {
+    const { s } = await open({ decisions: [], profile: { 'captions.position': 0.8 }, notes: [] });
+    s.changes = [{ id: 'music', label: 'x', profile: { 'captions.position': 0.8 } }];
+    await s.dropApplied(['profile:captions.position'], []);
+    expect(s.changes).toEqual([]);
+  });
+
+  it('lines of words another page wrote come along, and what it took out goes', async () => {
+    const line = (label: string, t?: number) => ({ id: label, label, ...(t === undefined ? {} : { t }) });
+    const { withChanges } = await import('../../src/lib/changes');
+    const file = (...changes: ReturnType<typeof line>[]) => withChanges({ schema: 'rushes.feedback/1' }, changes);
+    const { s, read } = await open(file(line('old line'), line('old note', 1)));
+    vote(s, 'removed:0123456789', 'reject');
+    s.edit((fb, changes) => ({ fb, changes: [...changes, line('mine', 5)] }));
+    read.mockResolvedValue({ ...file(line('direction: warmer music'), line('move caption', 2)), rev: 'b' } as never);
+    await s.loadFeedback([]);
+    expect(s.changes.map((c) => c.label).sort()).toEqual(['direction: warmer music', 'mine', 'move caption']);
+    expect(s.feedbackFile().text).toBe('[proposed] direction: warmer music');
+  });
+
   it('Save feedback stays dark after a reload when nothing is different', async () => {
     const { s, read } = await open();
     vote(s, T, 'reject');

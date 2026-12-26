@@ -216,24 +216,29 @@ def setting_fp(key: str, value: object) -> str:
     return f"profile.{key}:" + digest(_floats(value))[:16]
 
 
-def _old_names(*docs: dict) -> dict[str, str]:
+def _old_names(*docs: dict, keys: dict[str, Any] | None = None) -> dict[str, str]:
     """The keys the entries of these files had before a key went by what is asked for alone, each with its key now: a
-    log or a list of authors from before still knows them, also when a page added a note to the entry since."""
-    left_out: tuple[tuple[str, ...], ...] = ((), ("note",), ("key",), ("note", "key"))
-    was = {
-        digest({k: v for k, v in d.items() if k not in less})[:16]: entry_fp(d)
-        for doc in docs
-        for d in doc.get("decisions") or []
-        for less in left_out
-    }
+    log or a list of authors from before still knows them, also when a page added a note to the entry since, or left out
+    its key (``keys``: the pack's, by decision)."""
+    was = {}
+    for d in [d for doc in docs for d in doc.get("decisions") or []]:
+        bare, i = {k: v for k, v in d.items() if k not in ("note", "key")}, d["id"]
+        keyed = [bare | {"key": k} for k in (d.get("key"), (keys or {}).get(i)) if k is not None]
+        noted = [x | {"note": d["note"]} for x in [bare, *keyed] if "note" in d]
+        was |= {digest(x)[:16]: entry_fp(d) for x in [bare, *keyed, *noted]}
     values = [(k, v) for doc in docs for k, v in (doc.get("profile") or {}).items()]
     was |= {f"profile.{k}:" + digest(v)[:16]: setting_fp(k, v) for k, v in values}
     return {old: new for old, new in was.items() if old != new}
 
 
-def _renamed(log: dict, *docs: dict) -> dict:
-    """``log`` with the entries of ``docs`` under the keys they have now."""
-    names = _old_names(*docs)
+def _renamed(log: dict, *docs: dict, keys: dict[str, Any] | None = None) -> dict:
+    """``log`` with the entries of ``docs`` under the keys they have now. A value that another one took the place of left
+    the file then, also where a log from before does not say so."""
+    names, last = _old_names(*docs, keys=keys), {}
+    for r in [r for r in log.get("settings") or [] if r["source"] == "profile"]:
+        if (old := last.get(r["key"])) and old["value"] != r["value"]:
+            old["left"] = True
+        last[r["key"]] = r
     for r in [*(log.get("applied") or []), *(log.get("undone") or [])]:
         r["entry"] = names.get(r["entry"], r["entry"])
     return log
@@ -935,19 +940,30 @@ def _taken_out(take: Path, keys: set[str], tokens: dict[str, str]) -> None:
             write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": authors(take), "given": given})
 
 
-def _applied_elsewhere(take: Path, run: Path, log: dict, tokens: dict[str, str], *docs: dict) -> dict[str, list[dict]]:
-    """The answers that another profile's run of this take has applied: the edit is the same one. A note that is for every
-    video goes into a profile, so each profile takes it once."""
-    own, out = dict(_rows(log)), {"applied": [], "settings": []}
-    always = {note_fp(n) for doc in docs for n in doc.get("notes") or [] if n.get("scope") == "always"}
+def _other_logs(take: Path, run: Path, *docs: dict, keys: dict[str, Any] | None = None) -> list[dict]:
+    """The logs of the other profiles' runs of this take, as far as they can be read."""
+    out = []
     for p in sorted((take / "_rushes").glob(f"*/{LOG_FILE}")):
         if p.parent.resolve() == run.resolve():
             continue
         try:
-            rows = dict(_rows(_renamed(_read_log(p), *docs)))
+            log = _renamed(_read_log(p), *docs, keys=keys)
+            _rows(log)
         except (RushesError, OSError, ValueError, TypeError, KeyError):
             continue  # damaged: its own run says what is wrong with it
-        for key, r in rows.items():
+        out.append(log)
+    return out
+
+
+def _applied_elsewhere(
+    take: Path, run: Path, log: dict, tokens: dict[str, str], *docs: dict, keys: dict[str, Any] | None = None
+) -> dict[str, list[dict]]:
+    """The answers that another profile's run of this take has applied: the edit is the same one. A note that is for every
+    video goes into a profile, so each profile takes it once."""
+    own, out = dict(_rows(log)), {"applied": [], "settings": []}
+    always = {note_fp(n) for doc in docs for n in doc.get("notes") or [] if n.get("scope") == "always"}
+    for other in _other_logs(take, run, *docs, keys=keys):
+        for key, r in dict(_rows(other)).items():
             stands = r.get("given") == tokens[key] if key in tokens else key not in own
             if stands and not r.get("left") and key not in always:
                 out["applied" if "entry" in r else "settings"].append(r)
@@ -1245,7 +1261,10 @@ def apply(
         remember(ch, fp)
     for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
-    requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks and not _value_stands(log, k, v)}
+    given = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
+    stands = {k: v for k, v in given.items() if _value_stands(log, k, v)}
+    already += [{"id": f"profile:{k}", "action": "change", "entry": setting_fp(k, v), "rev": ""} for k, v in stands.items()]
+    requested = {k: v for k, v in given.items() if k not in stands}
     if requested:
         bad = profile_errors(requested)
         if bad:
@@ -1574,6 +1593,7 @@ def apply_to_run(
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
+    from .review_joins import said  # noqa: PLC0415
     from .signoff import where  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
@@ -1623,8 +1643,11 @@ def apply_to_run(
         lp = run / LOG_FILE
         log = _read_log(lp)
         file = read_doc(take) if decisions is not None or direction is not None else copy.deepcopy(doc)
-        marked = mark_left(_renamed(log, doc, file), doc, file)  # a message is no file: what the take's own file holds stays
-        elsewhere = _applied_elsewhere(take, run, log, tokens, doc, file)
+        keys = {i: e["key"] for i, (_, e) in _index(pack).items()}
+        marked = mark_left(
+            _renamed(log, doc, file, keys=keys), doc, file
+        )  # a message is no file: what the take's own file holds stays
+        elsewhere = _applied_elsewhere(take, run, log, tokens, doc, file, keys=keys)
         out = marked | ({k for k, _ in _rows(elsewhere)} - _entry_keys(doc) - _entry_keys(file))
         # Undoing is a newer choice than an answer: that one has to be given again. A suggestion can be applied again;
         # its row stays where versions count it
@@ -1641,13 +1664,17 @@ def apply_to_run(
             reserved = {d["id"] for d in read_doc(take).get("decisions", [])}
             index = _index(pack)
             doc["decisions"] = []
-            last = {r["id"]: r for r in every}  # what a person took back is not suggested into the edit again
-            refused = {r["id"] for r in log.get("undone") or []} | {k for k, r in last.items() if r.get("edit") in undone}
+            # what was suggested once, or answered by a person, is not put into the edit again by the next run, whatever
+            # became of it: taken back, changed by hand, or another version
+            logs = [{**log, "applied": every}, *_other_logs(take, run)]
+            answered = {r["id"] for x in logs for r in [*x["applied"], *(x.get("undone") or [])]}
             for decision in decisions:
                 key = decision["id"]
-                if key in reserved or key not in index or (key in refused and not copilot_action):
+                if key in reserved or key not in index or (key in answered and not copilot_action):
                     continue
                 section, item = index[key]
+                if section == "transitions" and said(item, edits) and not copilot_action:
+                    continue
                 if item.get("stale") or set(item.get("sids", [])) & set(edits.get("keep", [])):
                     continue
                 if section == "removed" and item.get("sid") in edits.get("cut", []):
@@ -2001,8 +2028,9 @@ def save(
     if pack is not None:
         index = _index(pack)
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
-        log = _renamed(_read_log(lp), doc)
-        other = _applied_elsewhere(take, run, log, _tokens(take), doc)
+        keys = {i: e["key"] for i, (_, e) in index.items()}
+        log = _renamed(_read_log(lp), doc, keys=keys)
+        other = _applied_elsewhere(take, run, log, _tokens(take), doc, keys=keys)
         done = {r["entry"] for r in [*(log.get("applied") or []), *other["applied"]]}
         ep = Path(take) / "edits.json"
         try:

@@ -12,6 +12,20 @@ export const asks = (d: FeedbackDecision): string => {
   return JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
 };
 
+export const noteKey = (n: { t: number; text: string }): string => `note:${n.t}\n${n.text}`;
+
+/** Everything a file asks for, one by one: the decisions, the values for this video and the notes, each with a name. */
+export const asked = (f: Feedback): { id: string; as: string }[] => [
+  ...(f.decisions ?? []).map((d) => ({ id: d.id, as: asks(d) })),
+  ...Object.entries(f.profile ?? {}).map(([k, v]) => ({ id: `profile:${k}`, as: JSON.stringify([k, v]) })),
+  ...(f.notes ?? []).map((n) => ({ id: noteKey(n), as: noteKey(n) })),
+];
+/** The file without some of what it asks for. */
+export const leftOut = (f: Feedback, ids: string[]): Feedback => ({
+  ...f, decisions: f.decisions?.filter((d) => !ids.includes(d.id)), notes: f.notes?.filter((n) => !ids.includes(noteKey(n))),
+  ...(f.profile ? { profile: Object.fromEntries(Object.entries(f.profile).filter(([k]) => !ids.includes(`profile:${k}`))) } : {}),
+});
+
 /** The file as text to compare: the same decisions in another order are the same file. */
 export const sameKey = (f: Feedback): string => JSON.stringify({ ...f, decisions: [...(f.decisions ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) });
 
@@ -33,7 +47,12 @@ export function lastCounts(was: Answers, next: Answers): Answers {
 }
 
 const byId = (f: Feedback) => new Map((f.decisions ?? []).map((d) => [d.id, asks(d)]));
-const noteKey = (n: { t: number; text: string }) => `${n.t}\n${n.text}`;
+/** A change that Apply cannot make stands in the file as a line of words: which one it is there. */
+const lineOf = (c: Change): string | null => {
+  const f = withChanges({ schema: 'rushes.feedback/1' }, [c]);
+  return f.decisions?.length || f.profile ? null : JSON.stringify([f.notes, f.text]);
+};
+const linesOf = (changes: Change[]) => new Set(changes.map(lineOf).filter((x) => x !== null));
 
 /** What is not saved here (`mine`, made on the file `base`), with what the file says now (`theirs`) wherever that is
  * something else than `base`: an answer the chat wrote is newer than mine, and one that it took back is gone, unless I
@@ -56,7 +75,12 @@ export function merged(mine: Answers, base: Feedback, theirs: Feedback, said: st
     const left = entries.filter(([k, v]) => !theirKeys.has(k) || (!(k in after) && !same(v, before[k])));
     return left.length === entries.length ? [c] : left.length ? [{ ...c, profile: Object.fromEntries(left) }] : [];
   });
-  changes.push(...added.filter((c) => gone.has(c.id) || Object.keys(c.profile ?? {}).some((k) => theirKeys.has(k))));
+  // the lines of words: what they wrote since is there too, what they took out is gone
+  const [linesWas, linesNow, linesHere] = [linesOf(changesFrom(base)), linesOf(added), linesOf(mine.changes)];
+  const fresh = (c: Change) => { const line = lineOf(c); return line !== null && !linesWas.has(line) && !linesHere.has(line); };
+  const old = (c: Change) => { const line = lineOf(c); return line !== null && linesWas.has(line) && !linesNow.has(line); };
+  changes.splice(0, changes.length, ...changes.filter((c) => !old(c)));
+  changes.push(...added.filter((c) => fresh(c) || gone.has(c.id) || Object.keys(c.profile ?? {}).some((k) => theirKeys.has(k))));
   const known = new Set(fromFeedback(base).notes.map(noteKey));
   const held = new Set(saved.notes.map(noteKey));
   const own = mine.fb.notes.filter((n) => held.has(noteKey(n)) || !known.has(noteKey(n)));

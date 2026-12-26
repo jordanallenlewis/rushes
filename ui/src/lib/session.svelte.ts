@@ -7,7 +7,7 @@ import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
-import { asks, lastCounts, merged, sameKey } from './answers';
+import { asked, lastCounts, leftOut, merged, noteKey, sameKey } from './answers';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
@@ -307,8 +307,8 @@ export class Session {
   /** The answers of `again` that the saved file holds already. */
   private givenAgain(file: Feedback): string[] {
     if (!this.again.size) return [];
-    const saved = new Set(((JSON.parse(this.savedKey) as Feedback).decisions ?? []).map(asks));
-    return (file.decisions ?? []).filter((d) => this.again.has(d.id) && saved.has(asks(d))).map((d) => d.id);
+    const saved = new Set(asked(JSON.parse(this.savedKey) as Feedback).map((a) => a.as));
+    return asked(file).filter((a) => this.again.has(a.id) && saved.has(a.as)).map((a) => a.id);
   }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
     const f = toFeedback(fb);
@@ -322,7 +322,8 @@ export class Session {
     this.wentBack = [];
     const next = lastCounts(this, fn(this.fb, this.changes));
     for (const [id, v] of Object.entries(next.fb.votes)) if (v.action === 'reject' && this.fb.votes[id]?.action !== v.action) this.again.add(id);
-    for (const c of next.changes) if (!this.changes.includes(c)) this.again.add(c.id);
+    for (const c of next.changes) if (!this.changes.includes(c)) for (const id of [c.id, ...Object.keys(c.profile ?? {}).map((k) => `profile:${k}`)]) this.again.add(id);
+    for (const n of next.fb.notes) if (!this.fb.notes.includes(n)) this.again.add(noteKey(n));
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
@@ -421,7 +422,7 @@ export class Session {
       const again = this.givenAgain(file);
       this.again.clear(); // what is given from here on belongs to the next save
       if (again.length) {
-        const without = { ...file, decisions: file.decisions?.filter((d) => !again.includes(d.id)) };
+        const without = leftOut(file, again);
         this.savedRev = (await app.client.saveFeedback(this.take, this.profile, without, this.savedRev))?.rev;
         this.savedKey = sameKey(without);
         this.keepDraft();
@@ -465,7 +466,8 @@ export class Session {
    * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
   async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes']): Promise<boolean> {
     const done = new Set(ids);
-    const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
+    // a value that only stood in the file is done too: it counted when it was given
+    const keys = new Set([...applied.filter((c) => c.source === 'profile').map((c) => c.path), ...[...done].filter((id) => id.startsWith('profile:')).map((id) => id.replace(':', '.'))]);
     const left: Change[] = [];
     // made, or changed again, since it was sent: that one is not in the edit yet
     const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!this.sent && JSON.stringify(was) !== JSON.stringify(c); };

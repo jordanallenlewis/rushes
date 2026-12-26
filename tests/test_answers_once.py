@@ -387,11 +387,12 @@ def test_taken_out_by_hand_and_put_back_by_hand_is_given_again(video) -> None:
 
 def test_an_answer_an_agent_applied_directly_can_be_given_in_the_file(video) -> None:
     v = video
-    v.studio(v.answer("cut", NONE))
-    v.by_hand("cut", SHORT)
-    feedback.apply_to_run(v.ctx, v.profile, decisions=[v.answer("cut", NONE)])
+    suggest = lambda: feedback.apply_to_run(v.ctx, v.profile, decisions=[v.answer("cut", NONE)])  # noqa: E731
+    suggest()
     assert v.looks()["cut"] == NONE
     v.by_hand("cut", SHORT)
+    suggest()  # by the next run: it was suggested once, and a person chose something else since
+    assert v.looks()["cut"] == SHORT
     v.write([v.answer("cut", NONE)], by_hand=True)
     v.apply()
     assert v.looks()["cut"] == NONE
