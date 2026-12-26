@@ -50,6 +50,18 @@ describe('StylePanel', () => {
     expect(screen.getByText(/Settings that move it/)).toHaveTextContent('cut.max_pause');
   });
 
+  it('gives no score for a look nobody could read, and says why', async () => {
+    const parts = [{ part: 'ink', title: 'Colour of the words', score: null, on_purpose: false }];
+    const kept = [{ part: 'camera', what: 'Camera moves', why: 'It could not be read well and nobody answered.', unknown: true }, { part: null, what: 'Black bars', why: 'The picture fills the frame.' }];
+    const c = client({ styleMatch: vi.fn(async () => ({ ...match, has_look: true, look: { score: null, why: 'Too little of the look could be read.', parts, kept } })) });
+    render(StylePanel, { profile: 'mine', own: true, client: c });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Compare the look' }));
+    expect(await screen.findByTestId('look-score')).toHaveTextContent('No score');
+    expect(screen.getByText('Too little of the look could be read.')).toBeInTheDocument();
+    expect(screen.getByText('Camera moves').closest('li')).toHaveTextContent('Could not be told');
+    expect(screen.getByText('Black bars').closest('li')).toHaveTextContent('Not counted');
+  });
+
   it('maps notes to a diff and writes only the checked rows into your own profile', async () => {
     const c = client();
     render(StylePanel, { profile: 'mine', own: true, client: c });

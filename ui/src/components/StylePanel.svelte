@@ -10,12 +10,12 @@
   import { ApiError } from '../lib/api';
   import { aiNote, checkedAtFirst, LOOK_GROUPS, lookGroups, notSetTitle, plainValue, searchSettings, settingRows, shown, STATUS_WORDS, targetStatus } from '../lib/styleModel';
   import { autonomy } from '../lib/autonomy.svelte';
-  import type { ExplainRow, LearnRow, NoteRow, NotesBody, ProfileHistory, Settled, StyleLearn, StyleMatch, StyleNotes, Take } from '../lib/types';
+  import type { ExplainRow, LearnRow, LookMatch, NoteRow, NotesBody, ProfileHistory, Settled, StyleLearn, StyleMatch, StyleNotes, Take } from '../lib/types';
   import Icon from './Icon.svelte';
 
   interface StyleClient {
     takes(): Promise<Take[]>;
-    styleMatch(take: string, profile: string): Promise<StyleMatch>;
+    styleMatch(take: string, profile: string, look?: boolean): Promise<StyleMatch>;
     profileExplain(profile: string): Promise<ExplainRow[]>;
     profileHistory(profile: string): Promise<ProfileHistory>;
     profileLearn(profile: string): Promise<StyleLearn>;
@@ -78,6 +78,17 @@
       .finally(() => { if (!dead) matching = false; });
     return () => { dead = true; };
   });
+
+  // the look: the finished video read again and held against the video this profile was made from
+  let look = $state<LookMatch | null>(null);
+  let comparing = $state(false);
+  let lookProblem = $state('');
+  $effect(() => { void take; void profile; look = null; lookProblem = ''; });
+  async function compareLook() {
+    const t = take; const p = profile;
+    comparing = true; lookProblem = '';
+    try { const m = await client.styleMatch(t, p, true); if (t === take && p === profile) look = m.look ?? null; } catch (e) { lookProblem = why(e, 'Could not compare the look.'); } finally { comparing = false; }
+  }
 
   // ---- 2 describe your style: notes mapped to settings, shown as a diff, written only on accept
   const LIMIT_S = 75; // the server gives the AI 60 s; past this it is not coming back
@@ -205,6 +216,22 @@
           </li>
         {/each}
       </ul>
+      {#if match.has_look}
+        {#if look}
+          <h3 id="sp-lookmatch">The look, against the video it comes from</h3>
+          <p class="score" data-testid="look-score">{look.score === null ? 'No score' : `${look.score} / 100`}<small>{take}</small></p>
+          {#if look.score === null && look.why}<p class="note">{look.why}</p>{/if}
+          <ul class="targets" aria-labelledby="sp-lookmatch">
+            {#each look.parts as x (x.part)}
+              <li class="look"><span class="what">{x.title}{#if x.on_purpose}<small>{x.why}</small>{/if}</span><span class="num">{x.on_purpose ? 'Not counted' : x.score === null ? 'Could not be told' : x.score}</span></li>
+            {/each}
+            {#each look.kept.filter((k) => !look?.parts.some((x) => x.part === k.part)) as k (k.what)}<li class="look"><span class="what">{k.what}<small>{k.why}</small></span><span class="num">{k.unknown ? 'Could not be told' : 'Not counted'}</span></li>{/each}
+          </ul>
+        {:else}
+          <div class="acts"><button class="btn" disabled={comparing} onclick={compareLook}>{comparing ? 'Reading the finished video…' : 'Compare the look'}</button></div>
+          {#if lookProblem}<p class="bad" role="status"><Icon name="warn" size={14} />{lookProblem}</p>{/if}
+        {/if}
+      {/if}
     {/if}
   </section>
 
@@ -348,6 +375,9 @@
   .note, .bad { display: flex; align-items: center; gap: var(--s-2); }
   .bad { color: var(--c-danger); }
   .level { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+  .look { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) 0; }
+  .look small { display: block; }
+  .look .num { flex: none; }
   .score { display: flex; align-items: baseline; gap: var(--s-4); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .targets li { border-bottom: 1px solid var(--c-line); }
   .trow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: var(--s-2) 0; border: 0; background: none; color: var(--c-text); font: inherit; text-align: left; }

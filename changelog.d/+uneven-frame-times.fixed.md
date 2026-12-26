@@ -1,0 +1,1 @@
+A screen recording with uneven frame times no longer fails with "wrote 883 frames, the plan needs 884", and a piece that starts while nothing changes on the screen shows the right picture instead of a later one, in MP4, MOV and MKV files alike.

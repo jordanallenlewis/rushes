@@ -359,6 +359,7 @@ def test_try_installs_nothing(fake_hub, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("rushes.cli.cmd_draft", lambda a: seen.append((a.take, a.profile)) or 0)
     assert main(["profile", "try", REF, str(tmp_path)]) == 0
     assert seen == [(str(tmp_path), f"hub:{REF}@1")] and not list(user_profiles_dir().iterdir())
+    assert hub_styles.used_version(REF) == 1  # a rating of theirs is about this one
 
 
 # ---- the commands while there is no site to ask

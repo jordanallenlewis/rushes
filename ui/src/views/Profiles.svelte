@@ -17,6 +17,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
+  import LookOfVideo from '../components/LookOfVideo.svelte';
   import SaveProfile from '../components/SaveProfile.svelte';
   import Select from '../components/Select.svelte';
   import StylePanel from '../components/StylePanel.svelte';
@@ -27,7 +28,7 @@
   type Tab = 'preview' | 'questions' | 'file' | 'style';
 
   let questions = $state<ProfileQuestion[] | null>(null); let rows = $state<ProfileRow[] | null>(null);
-  let failed = $state(false); let saving = $state(false); let said = $state('');
+  let failed = $state(false); let saving = $state(false); let looking = $state(false); let said = $state('');
   let tab = $state<Tab>('preview');
   let list = $state<HTMLElement>();
   let file = $state<{ toml: string | null; errors: string[] } | null>(null);
@@ -146,6 +147,12 @@
     select(name);
     said = `Saved as ${name}. Choose it when you start a project.`;
   }
+  async function lookSaved(name: string, open: number) {
+    looking = false;
+    try { rows = await app.client.profiles(); } catch { /* the list is asked for again on the next visit */ }
+    select(name);
+    said = `Saved as ${name}.${open ? ` ${open} question${open === 1 ? ' was' : 's were'} left open.` : ''} Choose it when you start a project.`;
+  }
   const pacingKeys = macroKeys(MACROS.find((m) => m.id === 'pacing')!);
   function customChoice(id: string, draft: ProfileDraft) {
     if (id === 'caption_position' && 'captions.position' in draft.set) return `Custom (${draft.set['captions.position']})`;
@@ -234,6 +241,7 @@
     { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Profiles', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['style', 'sliders', 'right pane'], run: () => shell.toggleInspector('profiles') },
     { id: 'profiles.duplicate', title: 'Duplicate this profile to edit', group: 'Profiles', icon: 'copy', aliases: ['copy', 'customise', 'own profile'], when: () => current?.kind === 'builtin' && !!questions?.length, run: duplicate },
     { id: 'profiles.new', title: 'New profile: build from questions', group: 'Profiles', icon: 'plus', aliases: ['profile builder', 'create', 'channel'], when: () => !!questions?.length, run: fromQuestions },
+    { id: 'profiles.look', title: 'New profile: use the look of a video', group: 'Profiles', icon: 'film', aliases: ['copy a look', 'reference', 'style from video'], when: () => !!app.caps.look, run: () => (looking = true) },
     { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
     { id: 'profiles.revert', title: 'Revert the profile’s changes', group: 'Profiles', icon: 'undo', aliases: ['undo', 'reset'], when: () => dirty, run: revert },
     { id: 'profiles.questions', title: 'Profile: answer the builder’s questions', group: 'Profiles', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
@@ -324,6 +332,7 @@
 
 <Toolbar crumbs={current ? [{ label: 'Profiles' }, { label: current.label, testid: 'profile-crumb' }] : [{ label: 'Profiles' }]}>
   {#snippet trailing()}
+    {#if app.caps.look}<button class="btn wide-only" data-command="profiles.look" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
     {#if questions?.length}<button class="btn" data-command="profiles.new" onclick={fromQuestions}><Icon name="plus" size={14} />Build from questions</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('profiles')}><Icon name="inspector" /></button>
   {/snippet}
@@ -342,6 +351,7 @@
         {#if entries.own.length}<optgroup label="Yours">{#each entries.own as e (e.id)}<option value={e.id}>{e.label}{changed(e) ? ` (${e.kind === 'draft' ? 'not saved' : 'changed'})` : ''}</option>{/each}</optgroup>{/if}
       </Select>
       {@render styleLinks()}
+      {#if app.caps.look}<button class="find" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
       {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in profile to make it yours.</p>{/if}
     </div>
     <nav class="plist" bind:this={list} aria-label="Profiles">
@@ -454,8 +464,10 @@
 </div>
 
 {#if saving && work}<SaveProfile draft={work} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => (saving = false)} onsaved={saved} />{/if}
+{#if looking}<LookOfVideo bases={builtIn.length ? builtIn : ['talking-head']} {taken} onclose={() => (looking = false)} onsaved={lookSaved} />{/if}
 
 <style>
+  @media (max-width: 719px) { .wide-only { display: none; } } /* the picker has it there: the toolbar is full */
   .profiles { flex: 1; min-height: 0; display: flex; }
   .picker { display: none; }
   .cli { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
