@@ -741,6 +741,17 @@ def test_it_never_says_compared_when_nothing_was(make):
     assert "Nobody read it anew" in " ".join(rounds.told(doc))
 
 
+def test_pairs_nobody_had_time_for_are_told(make):
+    answered = []
+
+    def some(req):
+        answered.append(1)
+        return {"difference": "d", "better": "same"} if len(answered) <= 8 else None
+
+    _, _, _, doc = make(Model(comparison=some))
+    assert "There was time for 2 of the 6 pairs only." in rounds.told(doc)
+
+
 def test_a_picture_finding_without_words_ends_nothing(make, again, monkeypatch):  # noqa: F811
     monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
     m, _ = again(with_clip(), **{"retakes.enabled": False})
@@ -762,6 +773,8 @@ def test_a_model_with_little_room_for_a_long_recording_is_a_small_one(monkeypatc
     at = ("local", "openai-compatible", "http://127.0.0.1:1/v1", "m")
     of = lambda chars: rounds.means_of(SimpleNamespace(at=at, prof=profile(), units=[{"text": "x" * chars}]))  # noqa: E731
     assert not of(3000).small and of(22000).small
+    chinese = SimpleNamespace(at=at, prof=profile(), units=[{"text": "船" * 9000}])
+    assert rounds.means_of(chinese).small  # each letter is about a word there
 
 
 @pytest.fixture
@@ -912,3 +925,25 @@ def test_a_long_take_and_many_clips_go_the_same_way(make, again, monkeypatch):  
     answers(monkeypatch, *[Model()] * 600)
     doc = m.make()
     assert doc["made"]["ended"] and len({b["at"]["file"] for b in doc["beats"]}) >= 3
+
+
+def test_ideas_that_are_new_in_two_of_three_are_better_than_none_and_it_says_so(make):
+    near = CRANE | {"point": LETTER["point"]}
+    _, _, _, doc = make(Model(ideas={"ideas": [LETTER, near]}))
+    assert len(doc["made"]["ideas"]) == 3 and "Some of them share the point, the opening or the order." in rounds.told(doc)
+    _, _, _, doc = make(Model(ideas={"ideas": [LETTER, CRANE, SISTER]}))
+    assert "Some of them share" not in " ".join(rounds.told(doc))
+
+
+def test_a_spoken_storyboard_of_an_older_rushes_is_met_and_not_lost(make):
+    """None of the fields that came with the rounds: it is one more version, and it can be opened again."""
+    m, _, _, one = make(Model(likes="Nobody in the harbour"))
+    old = on_disk(m)
+    old.pop("weak")
+    for k in ("task", "prints", "ideas", "pairs", "near", "rounds", "bar", "ended", "small", "saw_pictures"):
+        old["made"].pop(k, None)
+    (m.dir / best.FILE).unlink()
+    (m.dir / "proposal.json").write_text(json.dumps(old))
+    _, _, _, two = make(Model(likes="The crane broke"))
+    assert any(r["way"] == "the one there was" for r in two["made"]["ideas"]) and first_line(two).startswith("The crane broke")
+    assert best.versions(m.dir)[-1]["say"] == "From before"

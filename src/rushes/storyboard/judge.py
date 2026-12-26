@@ -271,9 +271,10 @@ def stranger(story: Story, doc: dict) -> tuple[list[dict], str] | None:
     if got["stays"]:
         return [], about
     first = [k for k, b in enumerate(doc["beats"], 1) if k <= 2 or b["plays"]["from"] < FIRST_S]
-    beat = next((k for k in first if _in(got["words"], doc["beats"][k - 1]["heard"]["text"])), 1)
+    beat = next((k for k in first if _in(got["words"], doc["beats"][k - 1]["heard"]["text"])), 0)
+    words = " ".join(got["words"].split()) if beat else ""  # leaving is about the opening, also when the quote is not there
     what = no_numbers(" ".join(got["why"].split()).rstrip(".")) or f"after the first lines a stranger only knows this: {about}"
-    return [{"lens": "stranger", "check": "opening", "beat": beat, "what": what, "words": " ".join(got["words"].split()),
+    return [{"lens": "stranger", "check": "opening", "beat": beat or 1, "what": what, "words": words,
              "matters": True, "by": "model"}], about  # fmt: skip
 
 

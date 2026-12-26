@@ -28,7 +28,7 @@ or another order, and it handed over whatever was left. Making it again put the 
 - **Never worse.** `proposal.json` is the best version so far at every moment. Only a version that wins takes its place, also
   against the storyboard from before and against one another session made meanwhile (`best.py`). The winner of the ideas
   then gets its pictures, titles and reasons, and is compared once more: finished, it must beat the storyboard from before, and
-  where there was none it must be no worse than its words alone. Otherwise it goes on without the new pictures. Another purpose, style or
+  where there was none it must be no worse than its words alone (a tie, or no answer, lets the first storyboard have its pictures). Otherwise it goes on without the new pictures. Another purpose, style or
   recording is another question and starts anew.
 - **The model decides how it is asked.** One with little room gets one idea, one fault and a few parts at a time. What was not
   done is written down.

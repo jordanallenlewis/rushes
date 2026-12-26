@@ -42,8 +42,9 @@ def there(folder: Path) -> dict | None:
 
     path = folder / "proposal.json"
     try:
-        return read_artifact(path, "storyboard") if path.is_file() else None
-    except (OSError, ValueError, RushesError):
+        doc = read_artifact(path, "storyboard") if path.is_file() else None
+        return doc if doc and "by" in doc["made"] and isinstance(doc["beats"], list) else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RushesError):
         return None
 
 

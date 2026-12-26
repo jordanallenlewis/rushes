@@ -80,7 +80,7 @@ def means_of(story: Story) -> Means:
         window = skill_guides.context({**cfg, "provider": "openai-compatible", "base_url": url, "model": model or ""})
         slots = (reply_cache._props(url, detect_timeout(cfg)) or {}).get("total_slots")
         slots = slots if type(slots) is int and slots > 0 else 1
-    text = sum(len(u["text"]) for u in story.units)  # a question about two storyboards says all of it some six times
+    text = sum(len(u["text"].encode()) for u in story.units)  # a question about two storyboards says all of it some six times
     small = window is not None and window < max(ROOM, 4000 + 1.6 * text)
     return Means(small, min(slots, SIDE_BY_SIDE), ROUNDS_SMALL if small else ROUNDS, 1 if small else 2, sees)
 
@@ -331,6 +331,7 @@ class Work:
         """The winner as it was compared, with the titles and reasons that were written since."""
         log("storyboard: the pictures chosen for it made it worse, so it shows what was filmed")
         plan = won.plan.copy()
+        self.found = [f for f in self.found if not f["did"].startswith("joined beats")]  # they are two again
         for g in board.group(self.story.by_n, plan):
             new = dressed.notes.get(g[0], {})
             plan.notes[g[0]] = {**plan.notes.get(g[0], {}), **{k: new[k] for k in ("title", "why") if new.get(k)}}
@@ -737,6 +738,9 @@ def told(doc: dict) -> list[str]:
         )
     else:
         rows.append("These recordings gave only one idea.")
+    pairs, every = made.get("pairs"), n * (n - 1) // 2
+    if pairs and pairs < every:
+        rows.append(f"There was time for {pairs} of the {every} pairs only.")
     if n > 1 and made.get("near"):
         rows.append("Some of them share the point, the opening or the order.")
     if made["rounds"]:

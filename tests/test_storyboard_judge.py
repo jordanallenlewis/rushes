@@ -250,3 +250,19 @@ def test_the_facts_are_held_against_what_was_recorded_and_not_only_what_plays(tw
     assert "welcome back" in asked[0]["user"] and "SECRETREASON" in asked[0]["user"]
     judge.facts(st, new, range(0, 1))  # a small model gets the parts around these beats, and what the title is about
     assert "What was recorded around these beats" in asked[1]["user"] and "eleven years" in asked[1]["user"]
+
+
+def test_a_stranger_who_leaves_counts_also_when_the_quote_is_wrong(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, spoken())
+    st.settle(plan)
+    doc = board.lay_out(st.look, st.units, plan, st.prof)
+    leaves = {"about": "?", "stays": False, "why": "The greeting tells me nothing"}
+    answers(
+        monkeypatch,
+        leaves | {"words": "something nobody said"},
+        leaves | {"words": " ".join(doc["beats"][1]["heard"]["text"].split()[:4])},
+    )
+    (wrong,), _ = judge.stranger(st, doc)
+    (right,), _ = judge.stranger(st, doc)
+    assert (wrong["beat"], wrong["words"], wrong["matters"]) == (1, "", True)
+    assert right["beat"] == 2 and right["words"]

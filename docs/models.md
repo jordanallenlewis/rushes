@@ -202,7 +202,7 @@ can do decides how it is asked:
 
 | Model | How it is asked |
 |---|---|
-| A service or a signed-in program, or a local model with room for 24,000 tokens or more | Whole running orders at once, two viewers in every comparison, up to 6 rounds. Not on this computer: up to 6 questions side by side; local: as many as the server has slots |
+| A service or a signed-in program, or a local model with room for 24,000 tokens or more (for a long recording more: about 4,000 and 1.6 for each letter that is said) | Whole running orders at once, two viewers in every comparison, up to 6 rounds. Not on this computer: up to 6 questions side by side; local: as many as the server has slots |
 | A local model with less room, or one that does not say how much it has | One other idea, one fault and one repair in each question, the readers get at most 6 beats at a time, one viewer, up to 3 rounds. The questions about the story and the repairs still hold all that was said |
 | None | The sketch from the rules, and it says so. A finished storyboard from before stays |
 

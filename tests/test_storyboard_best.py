@@ -151,3 +151,9 @@ def test_another_version_of_rushes_left_one_that_can_be_opened_again(again, monk
     old = best.rev(best.there(m.dir))
     m.write(best.there(m.dir) | {"title": "The oak"})
     assert [v["say"] for v in best.versions(m.dir)] == ["Another title", "From before"] and best.versions(m.dir)[1]["rev"] == old
+
+
+@pytest.mark.parametrize("text", ["[]", "3", "{}", '{"made": 1}', "{"])
+def test_a_file_that_is_no_storyboard_is_as_good_as_none(tmp_path, text):
+    (tmp_path / "proposal.json").write_text(text)
+    assert best.there(tmp_path) is None
