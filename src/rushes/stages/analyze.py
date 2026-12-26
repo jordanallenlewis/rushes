@@ -276,15 +276,23 @@ def _ffmpeg(
             slots.release()
 
 
+STORED_AHEAD_S = 20.0  # ffprobe ends at the first picture behind the end; one shown seconds later can be stored before others
+
+
 def picture_before(rush: Path, t: float) -> float:
     """When the picture on screen at ``t`` came up, in a file whose pictures come at uneven times. Both count from the
-    file's start. ffprobe reads from the key frame before ``t``, so a picture that stood still for long is found too."""
-    zero = float((probe(rush).get("format") or {}).get("start_time") or 0.0)
-    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"{zero + t:.6f}%{zero + t + 0.001:.6f}"]
-    cmd += ["-show_entries", "packet=pts_time", "-of", "csv=p=0", str(rush)]
-    said = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False).stdout
-    times = [float(x) - zero for x in (ln.strip().strip(",") for ln in said.splitlines()) if re.fullmatch(r"-?[\d.]+", x)]
-    return max((x for x in times if x <= t + 1e-6), default=0.0 if not times else max(0.0, min(times)))
+    file's start. It is found however long it stood still."""
+    zero, first = float((probe(rush).get("format") or {}).get("start_time") or 0.0), 0.0
+    for back in (0.0, 10.0, 100.0, t):  # ffprobe goes to the nearest key frame, which can lie behind ``t``
+        part = f"{zero + max(0.0, t - back):.6f}%{zero + t + STORED_AHEAD_S:.6f}"
+        cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", part]
+        cmd += ["-show_entries", "packet=pts_time", "-of", "csv=p=0", str(rush)]
+        said = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False).stdout
+        times = [float(x) - zero for x in (ln.strip().strip(",") for ln in said.splitlines()) if re.fullmatch(r"-?[\d.]+", x)]
+        if there := [x for x in times if x <= t + 1e-6]:
+            return max(there)
+        first = max(0.0, min(times, default=0.0))
+    return first
 
 
 def cut_span(i: int, fps: float) -> tuple[float, float]:

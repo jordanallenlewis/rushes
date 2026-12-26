@@ -126,7 +126,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
-from ..media import count_frames, detect_runs, probe, video_stream
+from ..media import count_frames, detect_runs, fps_of, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_stages, load_state, stage, tool_fingerprint
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
@@ -1243,14 +1243,20 @@ TAIL_S = 1.0  # the stretch of the master's end the continuity gate checks
 TAIL_MAX_JUMP = 3.0  # qa.tail_max_jump default: mean luma step (8-bit levels) between two frames; chroma gets half
 
 
-def yuv_means(path: Path, start_s: float, size: tuple[int, int] = (64, 36), frames: int | None = None) -> np.ndarray:
+def yuv_means(
+    path: Path, start_s: float, size: tuple[int, int] = (64, 36), frames: int | None = None, early: float = 0.0
+) -> np.ndarray:
     """Per decoded frame from ``start_s`` to the end (or ``frames`` of them): mean Y, U, V (8-bit levels) at a small
-    size, shape (n, 3)."""
+    size, shape (n, 3). ``early``: seconds to start reading before that; where pictures come at uneven times and are
+    stored out of their order, ffmpeg can go past the one that is asked for."""
     w, h = size
+    start_s = max(0.0, start_s)
+    early = min(early, start_s)
+    past = f"select='gte(t,{early:.3f})'," if early else ""
     raw = run(
-        ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start_s):.3f}", "-i", path, "-map", "0:v:0", "-an",
+        ["ffmpeg", "-v", "error", "-ss", f"{start_s - early:.3f}", "-i", path, "-map", "0:v:0", "-an",
          *(["-frames:v", str(frames)] if frames else []),
-         "-vf", f"scale={w}:{h}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
+         "-vf", f"{past}scale={w}:{h}:flags=area,format=yuv444p", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
         capture_output=True,
     ).stdout  # fmt: skip
     n = len(raw) // (3 * w * h)
@@ -1329,6 +1335,8 @@ def tail_continuity_gate(r: QARun) -> None:
 def source_makes_jump(r: QARun, jump: dict) -> bool:
     """Whether the recording itself changes at this master frame, the same way: a click that opens another view in a
     screen recording, a light switched on. Only a change the edit added (a look or grade that drops out) is a fault."""
+    from .analyze import picture_before  # noqa: PLC0415
+
     ing = r.art("work/ingest.json", "ingest", {}) or {}
     path = Path(str(ing.get("main") or ""))
     f = int(jump["frame"]) - round(master_offset_s(r.edl, r.master_json) * r.fps)
@@ -1337,7 +1345,10 @@ def source_makes_jump(r: QARun, jump: dict) -> bool:
         return False
     at = piece.src0 + (f - piece.f0) / r.fps + video_offset_s(ing, "main")
     fps = float(ing.get("fps") or r.fps)
-    steps = np.diff(yuv_means(path, max(0.0, at - 3 / fps), frames=6), axis=0)
+    since, early = max(0.0, at - 3 / fps), 0.0
+    if ing.get("vfr") or fps_of(video_stream(probe(path)) or {}) < 0.9 * fps:  # a picture can have come up long before
+        since, early = max(0.0, min(since, picture_before(path, max(0.0, at - 1.5 / fps)) - 0.002)), 2.0
+    steps = np.diff(yuv_means(path, since, frames=6, early=early), axis=0)
     want = np.array([jump["dY"], jump["dU"], jump["dV"]])
     channel = int(np.argmax(np.abs(want)))
     # the grade may stretch or soften the step; half of it, in the same direction, is the recording's own

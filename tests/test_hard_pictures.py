@@ -242,3 +242,51 @@ def test_the_rate_is_decided_once_and_a_new_one_for_the_cards_looks_at_no_pictur
     shutil.rmtree(ctx.w("analyze-roles"))  # looked at afresh, it still finds the same pictures
     analyze(ctx)
     assert read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]["scenes"] == main["scenes"]
+
+
+@pytest.mark.parametrize("vf", ["fps=1", "select='if(lt(t,2.5),1,not(mod(n,20)))'"], ids=["1 a second", "slower and slower"])
+def test_a_change_in_a_slow_recording_is_its_own_at_the_end_of_the_film_too(tmp_path, vf):
+    """The last check looks a tenth of a second back in the recording, where such a one has no picture."""
+    from types import SimpleNamespace
+
+    from rushes.stages.qa import source_makes_jump
+
+    rush = tmp_path / "slow.mp4"
+    grey = "color=c=0x606060:s=160x90:r=30:d=4[a];color=c=0x404040:s=160x90:r=30:d=0.9[b];[a][b]concat=n=2:v=1"
+    argv = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        grey,
+        "-vf",
+        vf,
+        "-fps_mode",
+        "vfr",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+    ]
+    subprocess.run([*argv, rush], check=True)
+    ing = {"main": str(rush), "fps": 30.0, "vfr": "select" in vf}
+    piece = {"rush": "main", "src0": 3.0, "src1": 4.8, "out0": 0.0, "out1": 1.8, "f0": 0, "f1": 54}
+    run = SimpleNamespace(fps=30.0, edl={"pieces": [piece], "master_offset_s": 0.0}, master_json={}, art=lambda *_a: ing)
+    assert source_makes_jump(run, {"frame": 30, "dY": -27.0, "dU": 0.0, "dV": 0.0})
+    assert not source_makes_jump(run, {"frame": 30, "dY": 27.0, "dU": 0.0, "dV": 0.0})
+
+
+@pytest.mark.parametrize(
+    "order",
+    [["-bf", 0], ["-bf", 3, "-b_strategy", 0], ["-bf", 8, "-b_strategy", 0]],
+    ids=["in order", "out of order", "far out of order"],
+)
+def test_the_picture_that_stands_is_found_however_the_file_stores_them(tmp_path, order):
+    from rushes.stages.analyze import picture_before
+
+    f = tmp_path / "s.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=1:d=30", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    *map(str, order), "-force_key_frames", "8", f], check=True)  # fmt: skip
+    assert [picture_before(f, t) for t in (0.5, 7.9, 8.0, 20.4)] == [0.0, 7.0, 8.0, 20.0]
