@@ -33,7 +33,7 @@ import numpy as np
 
 from . import listen
 from .moved_cuts import spoken
-from .timeline import from_dicts, words_in_pieces
+from .timeline import from_dicts, heard_pieces, words_in_pieces
 from .util import log
 
 JOIN_WINDOW_S = 0.6  # a planned word this close to a join is "at" it (a clipped word sits right on the cut)
@@ -321,6 +321,7 @@ def listen_again(
     if not voice.exists() or not master.exists() or not words:
         return None
     began = time.monotonic()
+    pieces = heard_pieces(edl["pieces"])  # at a split join the sound changes some frames away from the picture
     wav = ctx.w("qa_listen.wav")
     head = ["-ss", f"{offset:.6f}"] if offset else []
     run(
@@ -348,11 +349,11 @@ def listen_again(
         left_out = {int(i) for key in ("trimmed_words", "stray_words") for i in edl.get(key) or []}
         planned = [
             p | {"src0": float(by[p["i"]]["t0"]), "src1": float(by[p["i"]]["t1"]), "aligned": bool(by[p["i"]].get("aligned"))}
-            for p in planned_words(words, edl["pieces"], left_out)
+            for p in planned_words(words, pieces, left_out)
         ]
         removed = removed_words(words, planned)
-        end = round(float(edl["pieces"][-1]["out1"]) / listen.HOP)
-        sound = listen.Sound(envelope_file(voice), envelope_file(wav)[:end], edl["pieces"], effects)
+        end = round(float(pieces[-1]["out1"]) / listen.HOP)
+        sound = listen.Sound(envelope_file(voice), envelope_file(wav)[:end], pieces, effects)
         found = listen.screen(sound, planned, cues, removed, effects)
         out: dict[str, Any] = {"state": "clear", "findings": [], "repairs": [], "places": len(found), "read_s": 0.0}
         out["slipped"] = listen.slipped(sound, limit_s)

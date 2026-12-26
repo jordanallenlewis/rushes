@@ -74,8 +74,10 @@ GATE_HELP: dict[str, GateHelp] = {
     "word_endings": GateHelp(
         "A cut may have clipped the end of a word.",
         "cut.post_roll",
-        "A word loses more than 15 dB at a join.",
-        "Check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
+        "A word loses more than 15 dB at a join, or the recording cuts to another picture while the word still sounds and "
+        "the edit stops there.",
+        "Re-run from the cut stage, which lets such a word sound on under the next picture (qa.json words_cut_off). For the "
+        "others check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
     ),
     "accent_sync": GateHelp(
         "A sound effect is missing or out of time with the picture.",
@@ -715,8 +717,9 @@ GATE_HELP: dict[str, GateHelp] = {
         "Two different poses blend together at a cut.",
         "moves.flow",
         "A dissolve (a soft cut or a morph cut) mixes two different poses: the subject's face box differs across the cut "
-        "by more than the match threshold (8 px at 1080p), so two faces or sets of hands show for a few frames; qa.json "
-        "info.moves.mixed_pose_dissolves lists the cuts.",
+        "by more than the match threshold (8 px at 1080p), or the hands, arms or body are in another place in the frames "
+        "it mixes, so two faces or sets of hands show for a few frames; qa.json info.moves.mixed_pose_dissolves lists the "
+        "cuts and info.moves.blended_hands the ones where the hands or the body moved, measured in the recording.",
         "Re-run from the moves stage: it only dissolves a cut where the pose matches. A reviewer dissolve kept on such a "
         "cut makes it: remove it. Setting moves.min_cut_step = 0 stops the morph cuts, and moves.flow = false the "
         "framing steps that get softened.",
@@ -779,6 +782,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "At a change to another picture the voice does not lead (or trail) it as set: they change together, the voice starts "
         "late or is cut short, or they are too far apart; qa.json info.voice_lead lists the measured frames.",
         "Set cut.voice_lead_frames to 4 to 8 (negative to let the voice finish after the change), or 0 to turn it off.",
+    ),
+    "join_sync": GateHelp(
+        "The sound and the picture change at the wrong moment at a cut.",
+        "cut.split_edits",
+        "At a join of two pieces the sound changes more than one frame away from where the edit plans it: on the picture's "
+        "cut, or as many frames before or after it as the join is split; qa.json info.join_sync.wrong lists the joins with "
+        "the planned and the measured frames.",
+        'Re-run from the audio stage. If it happens again, set cut.split_edits = "off" and report it.',
+        rerun_from="audio",
     ),
     "scene_cut_in_piece": GateHelp(
         "An unexpected shot appears in the middle of a clip.",

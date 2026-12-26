@@ -32,6 +32,7 @@ from .. import broll_focus as F
 from .. import join_style as J
 from .. import made_facts as G
 from .. import overlays
+from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -104,6 +105,8 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json")]
+    if VL.split(ctx.p):
+        paths.append(ctx.w("voice.wav"))  # where the voice really starts
     try:
         ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
@@ -562,7 +565,7 @@ def matched_seams(
     pins=["broll"],
     edits=("broll",),
     version=5,
-    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
+    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *VL.READS, *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -653,8 +656,11 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             x_in,
             details=dense,
             clip_ids={k: str(Path(found[k]["file"]).resolve()) for k in usable},  # two inserts of one file are one clip
-            voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+            voice_lead=VL.overlay_lead(ctx.p, fps),
             xfade_out=x_out,
+            split=VL.split(ctx.p),
+            late=VL.late_voice(ctx.w("voice.wav")) if VL.split(ctx.p) else VL.written,
+            straight=set(ctx.p("cut.straight_joins") or ()),
         )
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)

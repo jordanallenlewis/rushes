@@ -874,3 +874,31 @@ def test_the_sample_heard_again(ctx_factory, monkeypatch, fault):
     kinds = [f["kind"] for f in got["findings"]]
     assert kinds == {"none": [], "cut": ["cut_off"], "twice": ["twice"], "gone": ["lost"]}[fault], got["findings"]
     assert got["slipped"] == [] and bool(got["repairs"]) == (fault in ("cut", "twice"))
+
+
+@pytest.mark.parametrize(("kind", "s"), [("J", -0.2), ("L", 0.2)])
+def test_a_join_that_runs_on_is_heard_where_its_sound_changes(ctx_factory, monkeypatch, kind, s):
+    """With a J-cut or an L-cut the picture changes in the middle of a word on purpose: that is no word cut off, no voice
+    too many and no slip. A fault is looked for where the sound changes."""
+    import soundfile as sf
+
+    from rushes.timeline import heard_pieces
+
+    monkeypatch.setattr(SC, "reader", lambda ctx, fetch: (None, "no speech engine"))
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    sr, rng = 48000, np.random.default_rng(5)
+    voice = rng.normal(0, 0.0004, 8 * sr).astype("float32")
+    for _, a, b in TAKE:
+        voice[round(a * sr) : round(b * sr)] += rng.normal(0, 0.08, round(b * sr) - round(a * sr)).astype("float32")
+    sf.write(ctx.w("voice.wav"), voice, sr)
+    straight = pieces((0.8, 3.1), (4.95, 7.0))  # what is heard
+    # J: the picture stays on the first piece, and that of the second starts later, in the middle of "after"; L: earlier
+    split = [straight[0] | {"src1": 3.1 - s, "out1": 2.3 - s}, straight[1] | {"src0": 4.95 - s, "out0": 2.3 - s}]
+    split[1]["split"] = {"kind": kind, "frames": 6, "s": s, "reason": "x"}
+    for a, b in zip(heard_pieces(split), straight):
+        assert all(a[k] == pytest.approx(b[k]) for k in ("src0", "src1", "out0", "out1"))
+    sf.write(ctx.w("m.wav"), np.concatenate([voice[round(p["src0"] * sr) : round(p["src1"] * sr)] for p in straight]), sr)
+    W = [w | {"aligned": True} for w in words()]
+    got = SC.listen_again(ctx, ctx.w("m.wav"), {"pieces": split, "out_fps": 30.0}, W, [], offset=0.0, limit_s=0.1)
+    assert got["places"] == 0 and got["slipped"] == [] and got["state"] == "clear", got

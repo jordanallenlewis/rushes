@@ -40,7 +40,21 @@ from typing import Any
 
 import numpy as np
 
-from .. import cold_open, damage, decisions, highlights, loud_moments, moved_cuts, pauses, privacy, selector, single_words
+from .. import (
+    cold_open,
+    damage,
+    decisions,
+    highlights,
+    loud_moments,
+    moved_cuts,
+    pauses,
+    privacy,
+    selector,
+    single_words,
+    split_edits,
+    sync_probe,
+    word_over_scene,
+)
 from .. import cut_spans as spanlib
 from .. import edges as edgelib
 from .. import holds as holdslib
@@ -59,6 +73,7 @@ from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
 from ..media import black_runs, conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
+from ..same_sound import Sound
 from ..storyboard import pins
 from ..storyboard.follow_cut import HAND, NEAR_S, Board
 from ..templates import load_spec
@@ -66,6 +81,7 @@ from ..templates import resolve as resolve_template
 from ..timeline import (
     frame_pieces,
     from_dicts,
+    heard_pieces,
     master_offset_s,
     planned_bumpers,
     runs,
@@ -1266,7 +1282,8 @@ def plan_sentence(ch: dict, plan: list[dict], kept: set[int]) -> int | None:
 def write_cmx_edl(
     pieces: list[dict], fps: float, reel: str, path: Path, intro: dict | None = None, intro_file: str = "", offset: float = 0.0
 ) -> None:
-    """``offset``: seconds the master carries before the edit (``timeline.master_offset_s``): record times start there."""
+    """``offset``: seconds the master carries before the edit (``timeline.master_offset_s``): record times start there. A
+    piece beside a split join has one event for its picture and one for its sound."""
 
     def tc(t: float) -> str:
         f = int(round(t * fps))
@@ -1274,13 +1291,18 @@ def write_cmx_edl(
         return f"{f // (3600 * r):02d}:{f // (60 * r) % 60:02d}:{f // r % 60:02d}:{f % r:02d}"
 
     lines = ["TITLE: rushes edit", "FCM: NON-DROP FRAME", ""]
-    events = [(float(p["out0"]), p, reel) for p in pieces]
+    events = []
+    for p, h in zip(pieces, heard_pieces(pieces)):
+        split = any(abs(p[k] - h[k]) > 1e-9 for k in ("src0", "src1"))
+        events += [(float(p["out0"]), p, reel, "V   "), (float(h["out0"]), h, reel, "AA  ")] if split else [
+            (float(p["out0"]), p, reel, "AA/V")
+        ]  # fmt: skip
     if intro and intro.get("place") == "after_hook":
         a, b = float(intro["at"]), float(intro["at"]) + float(intro["duration"])
-        events.append((a, {"src0": 0, "src1": intro["duration"], "out0": a, "out1": b}, Path(intro_file).name))
-    for i, (_at, p, clip_name) in enumerate(sorted(events, key=lambda x: x[0]), 1):
+        events.append((a, {"src0": 0, "src1": intro["duration"], "out0": a, "out1": b}, Path(intro_file).name, "AA/V"))
+    for i, (_at, p, clip_name, track) in enumerate(sorted(events, key=lambda x: x[0]), 1):
         lines.append(
-            f"{i:03d}  AX       AA/V  C        {tc(p['src0'])} {tc(p['src1'])} {tc(p['out0'] + offset)} {tc(p['out1'] + offset)}"
+            f"{i:03d}  AX       {track}  C        {tc(p['src0'])} {tc(p['src1'])} {tc(p['out0'] + offset)} {tc(p['out1'] + offset)}"
         )
         lines.append(f"* FROM CLIP NAME: {clip_name}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1334,6 +1356,31 @@ def write_otio(
                 ),
             )
         )
+    heard = heard_pieces(pieces)
+    if heard is not pieces:  # a split join: the sound has a track of its own, as it is heard
+        sound = otio.schema.Track(name="A1", kind=otio.schema.TrackKind.Audio)
+        tl.tracks.append(sound)
+        at = 0.0
+        for p in heard:
+            start = float(p["out0"]) + offset
+            if (start - at) * fps > 0.5:
+                sound.append(
+                    otio.schema.Gap(
+                        source_range=otio.opentime.TimeRange(
+                            otio.opentime.RationalTime(0, fps), otio.opentime.RationalTime((start - at) * fps, fps)
+                        )
+                    )
+                )
+            rng = otio.opentime.TimeRange(
+                otio.opentime.RationalTime(p["src0"] * fps, fps),
+                otio.opentime.RationalTime((p["src1"] - p["src0"]) * fps, fps),
+            )
+            sound.append(
+                otio.schema.Clip(
+                    name=Path(src).name, media_reference=otio.schema.ExternalReference(target_url=src), source_range=rng
+                )
+            )
+            at = float(p["out1"]) + offset
     otio.adapters.write_to_file(tl, str(path))
     return True
 
@@ -1679,6 +1726,88 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
     return held
 
 
+def sight_of(ctx: Ctx, ing: dict) -> split_edits.Sight:
+    """What analyze saw of the speaker in every camera, and the mouth on request: measured in the
+    recording (``sync_probe.mouth_open``), or read from face samples that carry ``mouth_open``."""
+    p = ctx.w("analysis.json")
+    rushes = (jload(p).get("rushes") or {}) if p.exists() else {}
+    roles = [r for r in ("main", "cam") if ing.get(r)]
+    tracks = {r: (x.get("faces") if (x := rushes.get(r) or {}).get("face_engine") or x.get("faces") else None) for r in roles}
+
+    def mouth(t0: float, t1: float) -> float | None:
+        widest = None
+        for role, track in tracks.items():
+            if not split_edits.Sight([track]).face(t0, t1):
+                continue
+            own = [s for s in track or [] if s.get("mouth_open") is not None]
+            if own:
+                near = [float(s["mouth_open"]) for s in own if t0 - 0.1 <= float(s["t"]) <= t1 + 0.1]
+                got = max(near) if near else None
+            else:
+                got = sync_probe.mouth_open(Path(str(ing[role])), t0 + video_offset_s(ing, role), t1 - t0)
+            if got is None:
+                return None
+            widest = got if widest is None else max(widest, got)
+        return widest
+
+    return split_edits.Sight(list(tracks.values()), mouth)
+
+
+def redact_boxes(ctx: Ctx) -> list[dict]:
+    """The boxes a person drew over something private (edits.json ``redact``): no picture is made longer over one."""
+    return [b for b in ctx.edits().get("redact") or [] if b.get("t0") is not None and b.get("t1") is not None]
+
+
+def taken_out_by_hand(
+    ed: dict, sents: list[dict], words: list[dict], out: set[int], at: list[tuple[float, float]], fps: float
+) -> list[tuple[float, float]]:
+    """Every stretch of the recording a person took out, in whole frames of it: sentences (``cut``, less those ``keep``
+    brings back), stretches (``cut_spans``) and words (``out``: their indices; ``at``: where the cut really took them out)."""
+    gone = {int(x) for x in ed.get("cut") or []} - {int(x) for x in ed.get("keep") or []}
+    spans = [(float(s["t0"]), float(s["t1"])) for s in sents if int(s["id"]) in gone]
+    spans += [*at, *spanlib.seconds(ed, "cut_spans"), *((float(w["t0"]), float(w["t1"])) for w in words if w["i"] in out)]
+    return [(math.floor(a * fps + 1e-6) / fps, math.ceil(b * fps - 1e-6) / fps) for a, b in spans]
+
+
+def says_word_lost(warning: str, held: dict) -> bool:
+    """Whether a warning says that a word loses its end which it now keeps (``held``: a row of ``word_over_scene.mend``). The
+    same word can end another sentence and really lose something there, so the time has to be this word's."""
+    word = re.escape(held["word"])
+    at = re.match(rf"short release the release of '{word}' at ([\d.]+)s ", warning) or re.match(
+        rf"{re.escape(CUT_REPAIR)}ended '{word}' at the scene cut at [\d.]+s before its aligned end at ([\d.]+)s ", warning
+    )
+    t0, t1 = held["said"]
+    return at is not None and t0 <= float(at[1]) <= t1 + word_over_scene.MOST_S
+
+
+def intro_clip_frames(file: str, out_fps: float) -> int:
+    """How many frames the intro clip of ``render.intro`` takes in the video."""
+    ip = Path(file).expanduser()
+    if not ip.exists():
+        raise StageFailed(
+            f"intro clip not found: {ip}",
+            fix="fix render.intro or set it to an empty string",
+            detail="Check that the selected intro clip is in the project folder.",
+        )
+    if video_stream(probe(ip)) is None:
+        raise StageFailed(f"intro clip has no video stream: {ip}", detail="Choose an intro clip with playable video.")
+    frames = conformed_frame_count(ip, out_fps)
+    if frames <= 0:
+        raise StageFailed(
+            f"intro clip has no video frames after conforming to {out_fps:g} fps: {ip}",
+            detail="Choose an intro clip with playable video.",
+        )
+    return frames
+
+
+def before_intro(ctx: Ctx, words: list, sents: list, pieces: list, out_fps: float, salience: object, env: object) -> list[int]:
+    """The piece an intro clip will be put behind (``intro.place = after_hook``), so that its last word gets its end first."""
+    if not pieces or not ctx.p("render.intro") or ctx.p("intro.place", "after_hook") != "after_hook":
+        return []
+    _, intro = place_intro(words, sents, pieces, out_fps, 1, requested="after_hook", salience=salience, energy=env)
+    return [k for k, p in enumerate(pieces) if intro and int(p["f1"]) == intro.get("at_frame")]
+
+
 def lift_cold_open(
     ctx: Ctx,
     pieces: list[dict],
@@ -1697,6 +1826,8 @@ def lift_cold_open(
     out_fps: float,
     scenes: list[float],
     board: Board | None = None,
+    keep_out: list[tuple[float, float]] | None = None,
+    sound: Sound | None = None,
 ) -> tuple[list[dict], dict | None, dict, str | None]:
     """``(pieces, EDL cold_open, edge facts of the new head, warning)``: the chosen line (``rushes.cold_open``) copied in
     front of the edit. The copies are the body's own pieces, clipped to the line, with fresh outer edges
@@ -1705,7 +1836,8 @@ def lift_cold_open(
     if board is not None:
         return _open_with_board(
             ctx, pieces, words, removed, spans, E, by_id, board,
-            env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes,
+            env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes, keep_out=keep_out,
+            sound=sound,
         )  # fmt: skip
     heard = {
         int(s["id"]): ws
@@ -1727,7 +1859,8 @@ def lift_cold_open(
     own = {w["i"] for i in ids for w in heard[i]}
     return _copy_in_front(
         ctx, pieces, words, sents, ids, own, removed, spans, E, why, source,
-        env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes,
+        env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes, keep_out=keep_out,
+        sound=sound,
     )  # fmt: skip
 
 
@@ -1769,6 +1902,7 @@ def _copy_in_front(
     ctx: Ctx, pieces: list[dict], words: list[dict], sents: list[dict], ids: list[int], own: set[int], removed: set[int],
     spans: list[tuple[float, float]], E: dict, why: str, source: str, *, env: np.ndarray, floor: float, duration: float,
     fps: float, out_fps: float, scenes: list[float], board: Board | None = None,
+    keep_out: list[tuple[float, float]] | None = None, sound: Sound | None = None,
 ) -> tuple[list[dict], dict | None, dict, str | None]:  # fmt: skip
     """``lift_cold_open`` for the chosen words ``own``, the sentences (or rows) ``ids``."""
     first, last = words[min(own)], words[max(own)]
@@ -1787,6 +1921,13 @@ def _copy_in_front(
         face_samples=edge_face_samples(ctx), fps=fps,
     )  # fmt: skip
     snap(copies, fps, duration)
+    for c in copies:
+        c.pop("over", None)
+        c.pop("word_ends", None)
+    word_over_scene.mend(
+        copies, words, lambda w: w["i"] in own, env, floor, scenes, fps, out_fps, duration, keep_out or [], final=False,
+        sound=sound,
+    )  # fmt: skip
     for c in copies:
         c["cold_open"] = True
         if board is not None:
@@ -2372,6 +2513,23 @@ def build_edl(
             spanlib.seconds(ed, "keep_spans"),  # what a person put back in Review stays in
         )
     pieces = place(pieces, out_fps)  # no piece with zero output frames
+    ends = {
+        "env": env, "floor": floor, "scenes": scene_starts(ctx), "fps": float(ing["fps"]), "out_fps": out_fps,
+        "duration": float(ing["duration"]), "keep_out": [*frame_drops, *hand_spans, *spanlib.seconds(ed, "cut_spans"), *(m["out"] for m in moved if "out" in m)],
+        "sound": (lambda a, b: (voice[0][max(0, int(a * voice[1])) : int(b * voice[1])], voice[1])) if voice else None,
+    }  # fmt: skip
+    heard_now = {i for i, sid in sent_of.items() if sid in kept and i not in removed}  # ``kept`` changes its meaning below
+    plays = lambda w: w["i"] in heard_now  # noqa: E731
+    salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
+    held_ends = []
+    if eng == "words" and env is not None:
+        behind = before_intro(ctx, words, sents, pieces, out_fps, salience, env)
+        held_ends = word_over_scene.mend(pieces, words, plays, **ends, final=False, apart=behind)
+    if held_ends:
+        if edge_info and held_ends[-1]["piece"] == len(pieces) - 1:  # the tail beat starts where the last word is heard to end
+            heard_end = held_ends[-1]["t"] + held_ends[-1]["over_s"]
+            edge_info |= {"last_word_t1": max(float(edge_info["last_word_t1"]), round(heard_end, 3)), "scene_follows": True}
+        pieces = place(pieces, out_fps)
     if not pieces:
         if persisted and prohibit:
             # An empty EDL cannot be published. Reconcile stale drops here so scan can run on a valid edit.
@@ -2437,6 +2595,7 @@ def build_edl(
         pieces, cold, head, note = lift_cold_open(
             ctx, pieces, wordlib.heard(words, taken), sents, kept, removed, cut_spans, E, ed.get("cold_open"),
             env=env, floor=floor, duration=ing["duration"], fps=ing["fps"], out_fps=out_fps, scenes=scenes, board=board,
+            keep_out=ends["keep_out"], sound=ends["sound"],
         )  # fmt: skip
         edge_info.update(head if edge_info else {})
         total = pieces[-1]["out1"]
@@ -2480,23 +2639,7 @@ def build_edl(
     intro = None
     intro_file = str(ctx.p("render.intro") or "")
     if ctx.p("intro.place", "after_hook") == "after_hook" and intro_file:
-        ip = Path(intro_file).expanduser()
-        if not ip.exists():
-            raise StageFailed(
-                f"intro clip not found: {ip}",
-                fix="fix render.intro or set it to an empty string",
-                detail="Check that the selected intro clip is in the project folder.",
-            )
-        pr = probe(ip)
-        if video_stream(pr) is None:
-            raise StageFailed(f"intro clip has no video stream: {ip}", detail="Choose an intro clip with playable video.")
-        intro_frames = conformed_frame_count(ip, out_fps)
-        if intro_frames <= 0:
-            raise StageFailed(
-                f"intro clip has no video frames after conforming to {out_fps:g} fps: {ip}",
-                detail="Choose an intro clip with playable video.",
-            )
-        salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
+        intro_frames = intro_clip_frames(intro_file, out_fps)
         if cold is not None:
             pieces, intro = after_cold_open(pieces, cold, out_fps, intro_frames)
         else:
@@ -2517,7 +2660,41 @@ def build_edl(
     chs, ch_probs = chapters_out(plan, pieces, every, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
+    if eng == "words" and env is not None:
+        held_ends += word_over_scene.mend(pieces, words, plays, **ends, final=True)
+        warn = [w for w in warn if not any(says_word_lost(w, e) for e in held_ends)]
+        for e in held_ends:
+            warn.append(f"{CUT_REPAIR}{e['why']}")
+            did = decision_key("split", ["word", ms(e["t"])])
+            decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "word_end", "reason": e["why"], **e})
+            ctx.events.decided("word end", e["why"], chosen=e["how"], decision_id=did, rejected=["end on the scene cut"])
+    split_rows: list[dict] = []
+    split_mode = str(ctx.p("cut.split_edits", "off"))
+    if split_mode != "off" and eng == "words" and env is not None:
+        private = [*frame_drops, *avoid, *((float(b["t0"]), float(b["t1"])) for b in redact_boxes(ctx))]
+        # what the approved storyboard leaves out, a person left out too
+        away = asked_out if board is None else {w["i"] for w in words} - heard_now
+        private += taken_out_by_hand(ed, every, words, away, hand_spans, float(ing["fps"]))
+        starts = {int(c["id"]) for c in chs if c.get("id") is not None}
+        split_rows = split_edits.plan(
+            pieces, words, plays, every, env, floor, out_fps, split_mode, sight_of(ctx, ing), duration=float(ing["duration"]),
+            scenes=scenes, blocked=private, chapters=starts, straight=set(ctx.p("cut.straight_joins") or ()),
+        )  # fmt: skip
+        for row in split_rows:
+            if "id" in row:
+                decisions.record(ctx.work, {**row, "stage": "cut", "kind": "split", "join": row["kind"]})
+                ctx.events.decided(f"join at {row['out']:.2f} s", row["reason"], chosen=row["kind"], decision_id=row["id"],
+                                   rejected=[x for x in ("J", "L", "straight") if x != row["kind"]])  # fmt: skip
+        if (
+            split_rows
+            and all(r["kind"] == "straight" for r in split_rows)
+            and any("nobody can tell" in r["reason"] for r in split_rows)
+        ):
+            lacks = sync_probe.no_mouth() or "it does not show clearly beside the cuts"
+            warn.append(f"cut.split_edits: every join stays straight, because nobody could look at the speaker's mouth: {lacks}")
     hold_foreign_shots(ctx, pieces, out_fps, video_offset_s(ing, "main"))
+    for p in pieces:
+        p.pop("over", None)
     if choice is not None:
         say_why(
             ctx,
@@ -2548,6 +2725,8 @@ def build_edl(
         "reject": rej,
         "warnings": warn,
     }
+    if split_rows:
+        edl["joins"] = split_rows
     if edge_info:
         fade = float(ctx.p("cut.edge_fade", 0.0))
         hands_off = not bool(ctx.p("review.signoff", False))
@@ -2606,7 +2785,7 @@ def build_edl(
         if eng == "highlights" and (fade := float(ctx.p("cut.edge_fade", 0.0))):
             edl["fade_in_s"] = edl["fade_out_s"] = fade  # shots start and end mid-action: fade up from and down to black
     if moved:
-        edl["moved_cuts"] = moved_cuts.timed(moved, edl["pieces"])
+        edl["moved_cuts"] = moved_cuts.timed(moved, heard_pieces(edl["pieces"]))
     if intro is not None:
         edl["intro"] = intro
     if cold is not None:
@@ -2730,6 +2909,11 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
     """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
     values = soundrun.mood_key({k: v for k, v in values.items() if not music_unread(ctx, k)})
+    split = values.get("cut.split_edits", "off") != "off"
+    if not split:  # ids that change nothing then
+        values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}
+    else:  # with the means to look at a mouth more joins may be split
+        values = {**values, "mouth": sync_probe.no_mouth() is None}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
@@ -2784,7 +2968,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 @stage(
     "cut",
     edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact?"),
-    version=12,
+    version=13,
     reads=[
         "cut",
         "scan.enabled",

@@ -871,6 +871,12 @@
     "message": "This run is likely to need about 41.20 GB of working space, and 12.30 GB are free on its disk. It may stop before the video is done.",
     "say": "Your disk may be too full for this video: it needs about 41 GB and 12 GB are free. Please make some room."
    }
+  ],
+  "engines/matte_birefnet.py::_better_model": [
+   {
+    "message": "The person is cut out with the portrait model. The better hr-matting model fits this graphics card too, but it is not downloaded",
+    "say": "A better model for cutting you out fits your graphics card, but it isn’t downloaded yet. A smaller one is used."
+   }
   ]
  },
  "relays": {
@@ -939,7 +945,8 @@
    "engines/remote.py::_unused",
    "engines/remote.py::RemoteEngine._lose",
    "engines/remote.py::RemoteEngine._full",
-   "engines/remote.py::RemoteEngine._transfer"
+   "engines/remote.py::RemoteEngine._transfer",
+   "engines/select.py::_better_model"
   ],
   "stages/cards.py::cards": [
    "closed.py::warning"
@@ -965,6 +972,9 @@
   ],
   "stages/ingest.py::ingest": [
    "stages/ingest.py::hold_short_pictures"
+  ],
+  "engines/select.py::_better_model": [
+   "engines/matte_birefnet.py::_better_model"
   ]
  }
 }
