@@ -217,7 +217,8 @@ def test_what_the_video_does_not_read_itself(publish, project, rel):
     """The topic, and the title an approved storyboard asks for: the video stays as it is, the text does not."""
     (project.run / rel).parent.mkdir(parents=True, exist_ok=True)
     (project.run / rel).write_text('{"topic": "Something else"}')
-    refused(publish(), "the title, the description and the chapters")
+    why = "were made before your last change to them" if "pins" in rel else OTHER  # the cut is the same either way
+    refused(publish(), "the title, the description and the chapters", why)
     project.make("package", "thumbnails")
     assert publish() is None
     (project.run / rel).write_text('{"topic": "A third thing"}')
@@ -776,6 +777,18 @@ def test_a_change_of_the_thumbnails_and_one_of_the_video(publish, project):
     assert publish() is None and publish.waits
     project.make()
     assert publish() is None and publish.waits is None
+
+
+def test_the_status_says_both(project):
+    """Also when a setting is in the way of the button: the named command leaves the other change out."""
+    project.state(lambda d: d["stages"]["thumbnails"].update(status="failed", key=None))
+    project.edits(redact=BLUR)
+    for values in ({}, {"stages.skip": '["thumbnails"]'}):
+        said = before_publishing(project.ctx(**values), "rushes run x")
+        assert "--only" in said["publish_outdated"]["fix"] and said["publish_waits"]["why"] == WAITS
+    project.edits(cut=[3])
+    project.make(to="captions")
+    assert before_publishing(project.ctx(), "rushes run x").keys() == {"publish_outdated"}  # a whole run makes both
 
 
 def test_a_change_of_the_text(publish, project):

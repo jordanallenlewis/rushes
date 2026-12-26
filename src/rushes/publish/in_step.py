@@ -92,7 +92,7 @@ def before_publishing(ctx: Ctx, command: str) -> dict[str, dict]:
     except (*DAMAGED, OSError, RushesError):
         return {}
     # a whole run makes what waits as well: then one thing to do is said, not two
-    more = waits(ctx, command) if old is None or "only" in old.get("run", {}) else None
+    more = waits(ctx, command) if old is None or " --only " in old["fix"] else None
     return ({"publish_outdated": old} if old else {}) | ({"publish_waits": more} if more else {})
 
 
@@ -352,7 +352,7 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
     if plan in made and (not moved or _at(now, "plan") <= _at(now, "render")) and made[plan] != _now(ctx.outdir, now, plan):
         return OTHER
     if not moved and made.get(pins) != _now(ctx.outdir, now, pins):
-        return OTHER
+        return WISH
     return WISH if _wish(ctx, now, name, record) else ""
 
 
