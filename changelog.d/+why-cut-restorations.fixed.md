@@ -1,0 +1,1 @@
+“Why this cut?” now restores all the words you accept, limits named suggestions to the words they match, and hides sentences the privacy scan removed. A false start can link to the next try even when the speaker drops an opening word.

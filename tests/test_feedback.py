@@ -202,6 +202,14 @@ def test_reject_cut_and_removed_map_to_cut_keep():
     assert [a["id"] for a in r["applied"]] == [d["id"] for d in ds]
 
 
+def test_a_keep_cannot_restore_a_private_sentence():
+    p, _ = _fixed()
+    gone = p["removed"][0]
+    gone["reasons"] = ["editor", "scan"]
+    result = fb.apply(p, _doc({"id": gone["id"], "action": "reject"}), {})
+    assert not result["changes"] and "private" in result["for_agent"]["unmapped"][0]["reason"]
+
+
 def test_caption_change_and_hide():
     p, ga = _fixed()
     a, b = p["captions"][0], p["captions"][1]

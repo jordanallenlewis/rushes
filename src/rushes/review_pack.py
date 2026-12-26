@@ -321,6 +321,15 @@ class Stayed:
         if not said:
             return None
         after = self._playing(b + 1, 1, NEAR_WORDS + STAYS_WORDS)
+        if t["reason"] == "false_start" and self.lang.split("-")[0].lower() == "en":
+            # The cut can take stranded openers along with the abandoned phrase.
+            start = 0
+            while start < len(said) and said[start] in trimlib.OPENERS:
+                start += 1
+            if start and (run := self._same(said[start:], after)):
+                shared = self._tokens(run)
+                if len(shared) >= 2 and set(shared) - trimlib.FUNCTION_WORDS:
+                    return self._of(run)
         starts = range(len(said)) if t.get("moved") == "connector" else range(1)
         for skip in starts:
             for k in range(min(NEAR_WORDS, len(after))):
@@ -569,6 +578,7 @@ def pack(
     kept = {int(x) for x in edl.get("kept_sentences") or []}
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
     removed = []
+    scanned = set(edl.get("scan_dropped") or []) | (scanned or set())
     noted = noted_reasons(edl.get("warnings") or [])
     for sid in out_sids:
         s = S.get(sid)
@@ -579,11 +589,11 @@ def pack(
             why.append("edits.json")
         if not why and (said := (edl.get("cut_reasons") or {}).get(str(sid))):
             why = [said]
-        if not why:
-            if board is not None and sid not in (scanned or set()):
+        if not why or sid in scanned:
+            if board is not None and sid not in scanned:
                 why = [board.get(sid, "unknown")]
             else:
-                why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
+                why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned)]
         codes = ["agent" if r == "edits.json" and f"cut/{sid}" in by else r for r in why]
         removed.append(
             entry(
@@ -593,7 +603,7 @@ def pack(
                 sid=sid,
                 src0=_r(s["t0"]),
                 src1=_r(s["t1"]),
-                text=str(s.get("text", "")),
+                text="a private sentence" if "scan" in why else str(s.get("text", "")),
                 reasons=why,
                 says=why_cut.cut(codes, len(str(s.get("text", "")).split())),
                 _codes=codes,

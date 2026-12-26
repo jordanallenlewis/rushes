@@ -289,7 +289,7 @@ A removed sentence can leave one word behind that then plays alone between two c
 - `work/trims.json` (`rushes.trims/1`): every word-level trim candidate (see above). `edl.json` gains `trimmed_words` (word indices) when a trim is cut, and `stray_words` when a lead or tail reaches over a word of a cut sentence.
 - `out/timeline.otio` when OpenTimelineIO is installed, otherwise `out/timeline.edl`. Written only for a validated EDL, and never for a restricted project (a sentence the scan dropped, or a redaction box): the timeline points at the original media, which still holds what was dropped or blurred. The cut then warns and the scan removes an earlier export; export the rendered master instead.
 
-Which sentences are cut: those flagged by `retakes` (retake, filler, editor, fragment, false start, tangent, aside), plus `cut` ids from `edits.json`, plus sentences `scan` asked to drop, minus `keep` ids from `edits.json`.
+Rushes cuts sentences flagged by `retakes` (retake, filler, editor, fragment, false start, tangent, aside) or listed in `edits.json` under `cut`, unless `keep` names them. The privacy scan removes a sentence even when `keep` names it.
 
 ## Word-level trims: fillers, repeats, false starts
 

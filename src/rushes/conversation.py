@@ -127,7 +127,9 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
         "edit": [r[2] for r in sorted(rows, key=lambda r: r[:2])[:40]],
     }
     if found:
-        could = [c["say"] for c in found.offer] or ["remove this", "make this 1 second shorter"]
+        could = [c["say"] for c in found.offer]
+        if not could and found.id and not found.id.startswith(("removed:", "trim:")):
+            could = ["remove this", "make this 1 second shorter"]
         context["about"] = {
             "what": found.what,
             "recorded_reason": found.reason or "none was recorded",
@@ -172,6 +174,8 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
             said = ask_json(provider, system, payload, schema)
             words = str(said.get("change") or "").strip()
             changes = why_answer.offer(ctx, found, words, pack, at, selected) if found and words else []
+            if found and words and not changes:
+                reason = f"{reason} Nothing changed because the suggestion didn't fit this cut.".strip()
             return why_answer.answer(reason, said["answer"]), ({"by": origin.MODEL, "changes": changes} if changes else None)
         except NoRoom:
             raise
@@ -367,9 +371,9 @@ def turn(
             scoped = thread._merge({}, parsed, note)
             if held:  # it was tried when it was offered; what no longer fits the edit is not saved
                 now_ = feedback.apply_to_run(ctx, profile, dry_run=True, direction=scoped)
-                taken["offer"]["state"] = "taken" if now_["edits_changed"] else "gone"
-                if not now_["edits_changed"]:
-                    said_ = "The edit has changed since, so this does not fit any more. The video has not changed. Ask again."
+                taken["offer"]["state"] = "taken" if why_answer.fits(now_) else "gone"
+                if taken["offer"]["state"] == "gone":
+                    said_ = "Ask again for a new suggestion because this one no longer fits the edit."
                     reply.update(status="unchanged", text=said_)
             if not pick and not unavailable and not refused and not (taken and taken["offer"]["state"] == "gone"):
                 feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)

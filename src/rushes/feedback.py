@@ -13,7 +13,7 @@ decision            reject                                               change
                                                                          it passes the middle of, kept or cut;
                                                                          ``words`` ``{out, back}``: words of the piece
                                                                          out of it (``cut_words``) or back in
-``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
+``removed:``        its sentence into ``keep`` unless private            (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
 ``caption:``        ``captions`` ``{t, hide}``                           ``captions`` ``{t, text}`` (``text``)
@@ -371,6 +371,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "removed" and e.get("sid") is None:  # a stretch without words: it leaves cut_spans
         return cut_spans.edit(ed, "keep_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
     if sec == "removed":
+        if "scan" in (e.get("reasons") or []):
+            return [], "This sentence stays out because it contains private information."
         sid = int(e["sid"])
         _set(ed, "keep", add={sid})
         _set(ed, "cut", drop={sid})

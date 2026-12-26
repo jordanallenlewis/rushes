@@ -15,7 +15,7 @@ from rushes.pipeline import Ctx
 from rushes.profiles import load
 
 from .fake_llm import FakeLLM
-from .test_why_cut import FALSE_START, _edit
+from .test_why_cut import FALSE_START, _edit, _sidecar, _w
 
 WHY = "Why this cut?"
 
@@ -118,6 +118,88 @@ def test_the_reason_is_of_the_edit_as_it_is_now_not_of_an_older_pack(it):
 
 
 # ------------------------------------------------------------------------------------------------ the offer
+def _spoken(tmp_path, monkeypatch, text, *, cut=None, fillers="remove", change=None):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    if change:
+        model = Model({"answer": "It should stay in the sentence.", "change": change})
+        monkeypatch.setattr(conversation, "Provider", lambda cfg: model)
+    spec = [(w["w"], w["t0"], w["t1"]) for w in _w(text, 1.0, 0.6)]
+    return _sidecar(tmp_path, spec, {"cut": cut} if cut else None, **{"cut.fillers": fillers, "cut.repeats": "remove"})
+
+
+def _ask_at_join(ctx):
+    pack = rp.build(ctx.outdir, take=ctx.take)
+    join = next(g for g in pack["gaps"] if g["of"])
+    return conversation.turn(ctx, "ask", WHY, join["out0"], None, None)["reply"]
+
+
+def test_accepting_two_trims_on_one_piece_restores_both(tmp_path, monkeypatch):
+    from rushes.stages.cut import build_edl
+
+    ctx = _spoken(tmp_path, monkeypatch, "Today I um I want to ride my bike.")
+    said = _ask_at_join(ctx)
+    assert "“I”" in said["offer"]["say"] and "“um”" in said["offer"]["say"]
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "applied"
+    assert not build_edl(ctx).get("trimmed_words")
+    assert len(read_artifact(ctx.take / "feedback.json", "feedback")["decisions"][0]["words"]["back"]) == 2
+
+
+@pytest.mark.parametrize("change", [None, "Put it back."])
+def test_no_offer_to_restore_a_private_sentence(tmp_path, monkeypatch, change):
+    from .test_privacy_drops import _scan_cut
+
+    ctx = _spoken(tmp_path, monkeypatch, "Here we go. The project is Bluebird. Thanks for watching.", change=change)
+    _scan_cut(ctx, "Bluebird")
+    gone = rp.build(ctx.outdir, take=ctx.take)["removed"][0]
+    selected = conversation.turn(ctx, "ask", WHY, None, gone["id"], None)["reply"]
+    for said in (selected, _ask_at_join(ctx)):
+        assert "private" in said["text"] and "offer" not in said
+    assert not (ctx.take / "feedback.json").exists()
+
+
+def test_a_scan_after_an_offer_blocks_the_whole_change(tmp_path, monkeypatch):
+    from .test_privacy_drops import _scan_cut
+
+    ctx = _spoken(tmp_path, monkeypatch, "Here we go. The project is Bluebird. Try again. Thanks for watching.", cut=[1, 2])
+    said = _ask_at_join(ctx)
+    before = (ctx.take / "edits.json").read_bytes()
+    _scan_cut(ctx, "Bluebird")
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "unchanged"
+    assert (ctx.take / "edits.json").read_bytes() == before and not (ctx.take / "feedback.json").exists()
+
+
+def test_only_the_sentence_named_in_a_join_comes_back(tmp_path, monkeypatch):
+    ctx = _spoken(
+        tmp_path,
+        monkeypatch,
+        "Here we go. Um. I meant to explain. Oops, let me say that again. Now we can start.",
+        cut=[1, 2, 3],
+        change="Put back “Um.”",
+    )
+    said = _ask_at_join(ctx)
+    assert said["offer"]["say"] == "Put back “Um.”"
+    conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])
+    edits = read_artifact(ctx.take / "edits.json", "edits")
+    assert edits["keep"] == [1] and edits["cut"] == [2, 3]
+
+
+def test_a_repeated_name_at_a_join_is_ambiguous(tmp_path, monkeypatch):
+    ctx = _spoken(tmp_path, monkeypatch, "Here we go. Um. Um. Now we can start.", cut=[1, 2], change="Restore “um”")
+    said = _ask_at_join(ctx)
+    assert "offer" not in said and "nothing changed" in said["text"].lower()
+
+
+@pytest.mark.parametrize("change", ["Put it back.", "Bring this word back", "Restore the word “um”", "Undo this cut"])
+def test_put_back_never_removes_a_kept_word(tmp_path, monkeypatch, change):
+    ctx = _spoken(tmp_path, monkeypatch, "I went um to the store and saw my friend.", fillers="keep", change=change)
+    kept = rp.build(ctx.outdir, take=ctx.take)["trims"][0]
+    assert kept["action"] == "keep"
+    said = conversation.turn(ctx, "ask", WHY, None, kept["id"], None)["reply"]
+    assert "offer" not in said and "nothing changed" in said["text"].lower()
+
+
 def test_an_offer_is_taken_or_left(it):
     it.model({"answer": "It is said again.", "change": "put it back"})
     gone = it.pack["removed"][0]

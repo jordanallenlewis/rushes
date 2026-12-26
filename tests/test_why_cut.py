@@ -57,13 +57,21 @@ def test_the_strongest_reason_comes_first_and_each_is_said_once():
 
 # ------------------------------------------------------------------------------------------------ every kind has a sentence
 def _said(node: ast.AST | None) -> list[str]:
-    """The texts an expression can be: a constant, or either side of a choice."""
+    """The possible texts, including choices in a list or a table lookup."""
     if isinstance(node, ast.Constant):
         return [node.value] if isinstance(node.value, str) else []
     if isinstance(node, ast.IfExp):
         return _said(node.body) + _said(node.orelse)
     if isinstance(node, ast.BoolOp):
         return [x for v in node.values for x in _said(v)]
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return [x for v in node.elts for x in _said(v)]
+    if isinstance(node, ast.ListComp):
+        return _said(node.elt)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+        table = node.func.value
+        values = table.values if isinstance(table, ast.Dict) else []
+        return [x for v in [*values, *node.args[1:]] for x in _said(v)]
     return []
 
 
@@ -85,7 +93,9 @@ def kinds_in(
                     pairs = list(zip(target.elts, node.value.elts))
                 for t, v in pairs:
                     if _key(t) in keys or isinstance(t, ast.Name) and t.id in names:
-                        out += _said(v.elts[0] if isinstance(v, ast.List) and v.elts else v)
+                        out += _said(v)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id in names:
+            out += _said(node.value)
         elif isinstance(node, ast.Dict):
             for k, v in zip(node.keys, node.values):
                 if isinstance(k, ast.Constant) and k.value in keys and k.value != "reason":
@@ -94,6 +104,13 @@ def kinds_in(
             f = node.func
             if isinstance(f, ast.Name) and f.id == "_cand":
                 out += _said(node.args[1])
+            if (
+                isinstance(f, ast.Attribute)
+                and f.attr in ("append", "extend")
+                and isinstance(f.value, ast.Name)
+                and f.value.id in names
+            ):
+                out += _said(node.args[0])
             if isinstance(f, ast.Attribute) and f.attr == "append" and isinstance(f.value, ast.Subscript) and node.args:
                 if isinstance(f.value.value, ast.Name) and f.value.value.id == "flags":
                     out += _said(node.args[0])
@@ -109,12 +126,15 @@ def _written() -> dict[str, set[str]]:
     known = set(re.findall(r'\("[^"]+", "([a-z_]+)"\)', pack[pack.index("def board_reasons") :][:1500]))
     return {
         "trims.py": kinds_in(read("trims.py"), names=("why", "kind")) - {""},
-        "stages/cut.py": kinds_in(_function(read("stages/cut.py"), "word_trims")),
+        "stages/cut.py": kinds_in(read("stages/cut.py"), keys=("why",)),
         "stages/retakes.py": kinds_in(read("stages/retakes.py")),
-        "script_takes.py": kinds_in(read("script_takes.py")) & {"retake", "other_take"},
+        "script_takes.py": kinds_in(read("script_takes.py"), keys=()),
         "single_words.py": kinds_in(read("single_words.py"), returns=("_why",)),
         "storyboard/board.py": kinds_in(read("storyboard/board.py"), names=("flag",), keys=("flag",)) - {""},
-        "review_pack.py": kinds_in(pack, names=("codes",), returns=("why_removed",)) | noted | known,
+        "review_pack.py": kinds_in(pack, names=("code", "codes"), returns=("why_removed",))
+        | kinds_in(_function(pack, "pack"), names=("why",))
+        | noted
+        | known,
     }
 
 
@@ -137,6 +157,7 @@ def test_every_kind_the_code_can_produce_has_a_sentence():
     assert {"length", "partly", "scan", "not_chosen", "quiet", "unknown", "no_voice", "cut_off", "damaged"} <= written[
         "review_pack.py"
     ]
+    assert {"pause", "storyboard", "hand", "agent"} <= written["review_pack.py"] <= why_cut.CUT.keys()
     # and the lists the code decides by
     assert CUT_FLAGS | set(LLM_LABELS) | {k for k, _ in TRIM_KEYS} <= why_cut.CUT.keys()
     item = json.loads((SCHEMA_DIR / "trims.json").read_text(encoding="utf-8"))["properties"]["items"]["items"]["properties"]
@@ -151,6 +172,11 @@ def test_every_kind_the_code_can_produce_has_a_sentence():
 )  # fmt: skip
 def test_a_new_kind_without_a_sentence_is_found(planted):
     assert "newkind" in kinds_in(planted, names=("why",)) and "newkind" not in why_cut.CUT
+
+
+def test_a_new_gap_kind_without_a_sentence_is_found():
+    planted = 'codes = [{"silence": "quiet", "auto-editor": "low_volume"}.get(engine, "pause")]'
+    assert kinds_in(planted, names=("codes",)) == {"quiet", "low_volume", "pause"}
 
 
 def test_every_flag_of_the_storyboard_has_its_words_from_the_table():
@@ -256,6 +282,32 @@ def test_a_false_start_and_a_repeat_name_the_words_that_stayed(tmp_path):
         s = e["stays"]
         c = next(c for c in words.values() if c["src0"] - 0.05 <= s["src0"] < c["src1"])
         assert s["out0"] == pytest.approx(c["out0"] + max(0.0, s["src0"] - c["src0"]), abs=1e-3)
+
+
+def _sidecar(tmp_path, spec, edits=None, **profile):
+    from rushes.stages.cut import build_edl
+
+    from .test_edges import _cut_ctx
+
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], spec[-1][2] + 2, edits=edits)
+    ctx.profile.values.update(profile)
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "timing": "sidecar", "language": "en"})
+    build_edl(ctx)
+    return ctx
+
+
+def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path):
+    from .test_trims import RAN_ON
+
+    ctx = _sidecar(tmp_path, RAN_ON, **{"cut.false_starts": "remove"})
+    pack = rp.build(ctx.outdir, take=ctx.take)
+    trim = next(t for t in pack["trims"] if t["reason"] == "false_start")
+    assert trim["text"].startswith("and we are") and trim["action"] == "cut"
+    stays = trim["stays"]
+    assert stays["text"].startswith("We're seeing") and stays["src0"] == 3.34
+    piece = next(p for p in pack["cuts"] if p["src0"] <= 3.41 < p["src1"])
+    assert stays["out0"] == pytest.approx(piece["out0"] + max(0, 3.34 - piece["src0"]), abs=1e-3)
+    assert next(g for g in pack["gaps"] if trim["id"] in g["of"])["stays"] == stays
 
 
 def test_every_place_says_the_same_sentence(tmp_path):
@@ -472,6 +524,24 @@ def test_the_scan_tells_the_agent_panel_what_it_took_out(tmp_path, monkeypatch):
     assert {e[3] for e in heard.said} == {e["id"] for e in [*p["removed"], *p["trims"]]}  # the page finds the cut by its id
 
 
+@pytest.mark.parametrize("already_cut", [False, True])
+def test_scan_decisions_never_quote_the_private_sentence(tmp_path, monkeypatch, already_cut):
+    from rushes import cut_events
+
+    from .test_privacy_drops import _scan_cut
+
+    words = _w("Here we go. The project is Bluebird. Thanks for watching.", 1.0, 0.6)
+    ctx = _sidecar(tmp_path, [(w["w"], w["t0"], w["t1"]) for w in words], {"cut": [1]} if already_cut else None)
+    heard = _Heard()
+    monkeypatch.setattr(ctx, "events", heard)
+    _scan_cut(ctx, "Bluebird")
+    cut_events.say(ctx)
+    rows = [e for e in heard.said if (e[3] or "").startswith("removed:")]
+    assert len(rows) == 2
+    assert "Bluebird" not in str(rows) and "project" not in str(rows)
+    assert all(why_cut.CUT["scan"] in e[1] for e in rows)
+
+
 def test_a_sentence_kept_against_the_rules_says_what_they_were(tmp_path):
     take, run, _ = _edit(tmp_path)
     edl = json.loads((run / "work/edl.json").read_text())
@@ -536,6 +606,7 @@ def test_a_stretch_without_words_says_what_it_is():
         "Cut: the picture is damaged here; other moments had more to see or hear"
     ]
     assert _gaps("silence") == ["Cut: quieter than this style keeps"]
+    assert _gaps("auto-editor") == ["Cut: quieter than this style keeps"]
     assert _gaps("highlights") == ["Cut: other moments had more to see or hear"]
     assert _gaps(cut_out=["main:3000-6000"]) == ["Cut: you took it out"]
     loud = [{"src0": 3.0, "src1": 6.0, "why": why_cut.CUT["loud_rest"]}]

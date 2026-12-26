@@ -50,9 +50,16 @@ def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
     doc = {"schema": "rushes.feedback/1", **{k: v for k, v in doc.items() if k != "schema"}}
     decisions = list(doc.get("decisions") or [])
     profile = dict(doc.get("profile") or {})
+    restored: dict[str, list[str]] = {}
     for c in parsed.get("changes") or []:
         if "decision" in c:
-            decisions = [d for d in decisions if d["id"] != c["decision"]["id"]] + [c["decision"]]
+            entry = c["decision"]
+            if set(entry.get("words") or {}) == {"back"}:
+                # Several trims in this message can belong to the same piece.
+                refs = restored.setdefault(entry["id"], [])
+                refs.extend(entry["words"]["back"])
+                entry = {**entry, "words": {"back": list(dict.fromkeys(refs))}}
+            decisions = [d for d in decisions if d["id"] != entry["id"]] + [entry]
         else:
             profile |= c["profile"]
     doc["decisions"] = decisions

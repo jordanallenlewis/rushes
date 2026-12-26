@@ -42,11 +42,13 @@ The video stays as it was.
 ### Why this cut?
 
 Select a cut in Review, or move the playhead to one, and ask “Why this cut?”. The answer starts with the reason that was
-written down when the cut was made, in the same sentence Review shows, and names the words that stayed. A connected service or a
-model on your computer adds an explanation; it cannot change the reason. Without a model you get the reason alone.
+written down when the cut was made, in the same sentence Review shows. When the words that stayed are clear, the answer
+names them and gives their time. A connected service or a model on your computer can add an explanation.
 
 The answer can offer one change, such as putting the words back. **Do it** makes the change like any other, with **Undo**.
 **Leave it** keeps the edit as it is, and the same change is not offered again. Nothing changes before you choose.
+If a suggestion names one sentence at a cut, only that sentence comes back. If the same words appear twice there,
+select the sentence you mean. The panel gives the reason for a privacy cut without quoting the sentence or offering to restore it.
 
 In Review, selecting an item takes priority over an open question. Check **About** above the box
 for the item and time. Remove the reference to stop pointing at that item.

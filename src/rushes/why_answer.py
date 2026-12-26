@@ -69,15 +69,18 @@ def about_the_cut(text: str, section: str | None) -> bool:
     return bool(why) and not (section == "cuts" and other and not cut)
 
 
-def _takes_back(words: str, found: About) -> bool:
-    """Whether a model's words ask for the change that takes this cut back, and nothing else."""
+def _restorations(words: str, found: About) -> list[dict] | None:
+    """The restorations requested, [] for an unclear target, None for a different kind of request."""
     m = _BACK.fullmatch(_ROUND.sub("", " ".join(words.split()).rstrip(".! ")))
-    if not m or not found.offer:
-        return False
+    if not m:
+        return None
+    back = [c for c in found.offer if c["decision"]["id"].startswith("removed:") or "back" in c["decision"].get("words", {})]
     what = (m["a"] or m["b"] or m["c"] or "it").strip()
-    bare = lambda s: re.sub(r"\W+", " ", s).casefold().strip()  # noqa: E731
-    named = [bare(c["say"].partition(" back ")[2]) for c in found.offer]
-    return bool(_IT.fullmatch(what)) or any(bare(re.sub(r"^the (?:words?|sentence|line) ", "", what)) == n for n in named)
+    if _IT.fullmatch(what):
+        return back if len(back) == 1 or what.lower() in ("them", "these words", "those words", "the words") else []
+    name = review_pack.text_key(re.sub(r"^the (?:words?|sentence|line) ", "", what, flags=re.I))
+    matches = [c for c in back if review_pack.text_key(c["say"].removeprefix("Put back ")) == name]
+    return matches if name and len(matches) == 1 else []
 
 
 def cuts_now(ctx: Any, pack: dict) -> dict:
@@ -120,8 +123,7 @@ def about(pack: dict, at: float | None, selected: str | None) -> About | None:
             if e is None:
                 continue
             if sec == "removed":
-                got = directions.parse("put this back", pack, selected=selected)
-                return About(selected, directions.name(sec, e), _said(e), got["changes"])
+                return About(selected, directions.name(sec, e), _said(e), _back(pack, selected))
             if sec == "trims":
                 return About(selected, f"“{e['text'].strip(' ,;:')}”", _said(e), _words(pack, e))
             if sec == "cuts":
@@ -147,6 +149,8 @@ def about(pack: dict, at: float | None, selected: str | None) -> About | None:
 
 def _back(pack: dict, key: str) -> list[dict]:
     if key.startswith("removed:"):
+        if any(e["id"] == key and "scan" in (e.get("reasons") or []) for e in pack.get("removed") or []):
+            return []
         return directions.parse("put this back", pack, selected=key)["changes"]
     return next((_words(pack, t) for t in pack.get("trims") or [] if t["id"] == key), [])
 
@@ -162,11 +166,16 @@ def answer(reason: str, said: str | None) -> str:
     return f"{reason} {said}"
 
 
+def fits(tried: dict) -> bool:
+    return bool(tried["edits_changed"] and not tried["conflicts"] and not tried["for_agent"]["unmapped"])
+
+
 def offer(ctx: Any, found: About, words: str | None, pack: dict, at: float | None, selected: str | None) -> list[dict]:
     """The changes to offer: what ``words`` (a model's) ask for, or without them the one that takes the cut back. Empty when
     they are not understood or would change nothing."""
-    changes = found.offer
-    if words is not None and not _takes_back(words, found):
+    if words is None:
+        changes = found.offer
+    elif (changes := _restorations(words, found)) is None:
         scene = lambda moves_camera: directions.caption_scene(ctx, moves_camera=moves_camera)  # noqa: E731
         read = directions.parse(words, pack, at=at, selected=selected, scene=scene)
         changes = read["changes"] if read["understood"] else []
@@ -177,4 +186,4 @@ def offer(ctx: Any, found: About, words: str | None, pack: dict, at: float | Non
         return []
     direction = thread._merge({}, {"changes": changes}, None)
     tried = feedback.apply_to_run(ctx, ctx.profile, dry_run=True, peek=True, direction=direction)
-    return changes if tried["edits_changed"] and not tried["conflicts"] else []
+    return changes if fits(tried) else []
