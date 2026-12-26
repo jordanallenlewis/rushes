@@ -940,6 +940,18 @@ def test_the_page_says_what_helps_when_a_run_does_not(project):
     assert "put the recording back" in listed and "Run again" not in listed
 
 
+def test_still_right_when_the_run_that_made_it_stopped_after_it(publish, project, monkeypatch):
+    project.edits(cut=[2])
+    project.finish(but=QA)
+    with monkeypatch.context() as mp:
+        mp.setattr(kept, "remember", lambda *a: None)  # what a run notes at its end
+        project.finish("shorts", force=False)
+    project.edits(cut=[6])
+    project.finish(but=QA)
+    project.edits(cut=[2])
+    assert publish("--short", "1") is None
+
+
 @pytest.mark.parametrize("between", ["a run that skips them", "the same edit, skipped", "a step before them"])
 def test_still_right_when_no_whole_run_made_it_and_another_came_between(publish, project, between):
     project.edits(cut=[2])
