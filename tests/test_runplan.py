@@ -177,6 +177,20 @@ def test_a_step_that_still_waits_for_a_switched_off_one_has_a_chain():
     assert written == [["cut", "skin", "qa"]] and plan.rank() == ["matte", "skin", "qa"]
 
 
+def test_a_step_that_waits_for_a_late_one_has_the_late_one_before_it():
+    clock = [0.0]
+    steps = {n: rp.Step(n, s, "budget", lane=n) for n, s in {"late": 10.0, "other": 20.0, "last": 30.0}.items()}
+    plan = rp.RunPlan(steps, {"last": ["late", "other"]}, FILM, [], clock=lambda: clock[0])
+    plan.on_state("late", "running")
+    plan.on_state("other", "running")
+    clock[0] = 20.0
+    plan.on_state("other", "done")  # planned to end last, but the late one still runs
+    assert plan.doc["longest_chain"] == ["late", "last"]
+    clock[0] = 25.0
+    plan.on_state("late", "done")
+    assert plan.doc["longest_chain"] == ["late", "last"]
+
+
 def test_the_plan_follows_every_run_whatever_is_off_late_or_failed():
     rng = random.Random(1022)  # noqa: S311
     for _ in range(300):
