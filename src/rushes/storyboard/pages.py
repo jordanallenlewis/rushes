@@ -57,7 +57,7 @@ _SMALL = {
 _SPOKEN = re.compile(rf"(?:https?://)?(?:[a-z0-9-]+\.)+(?:{_ENDS})(?:/[^\s,;!?]*)?", re.IGNORECASE)
 
 
-_RUN_ON = re.compile(r"[a-z]\.(It|In|At|No|Us)$")  # "over.It": two sentences without the space between them
+_RUN_ON = re.compile(r"[a-z0-9]\.(It|In|At|No|Us)$")  # "over.It": two sentences without the space between them
 
 
 def _clean(raw: Any) -> str:

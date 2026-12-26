@@ -88,7 +88,9 @@ def test_a_spoken_address_says_that_it_was_heard(it, words):  # noqa: F811
     assert not offered(it)[0]["heard"]  # the style confirms it
 
 
-@pytest.mark.parametrize("word", ["e.g.", "3.5", "harbour.mov", "localhost.local", "No.it", "over.It", "sail.In", "ready.At"])
+@pytest.mark.parametrize(
+    "word", ["e.g.", "3.5", "harbour.mov", "localhost.local", "No.it", "over.It", "sail.In", "ready.At", "2024.It"]
+)
 def test_what_is_no_address_is_not_heard_as_one(it, word):  # noqa: F811
     say(it, word)
     assert [o for o in offered(it) if word != "No.it"] == []
