@@ -564,6 +564,8 @@ export class Client {
   deleteProjects(take: string, profiles: string[], opts: { dry_run?: boolean; hide?: boolean } = {}): Promise<DeleteResult> { return this.post<DeleteResult>(`api/takes/${enc(take)}/delete`, { profiles, ...opts }); }
   /** Remove a take's card from the project list (or bring it back); the footage and runs are never touched (#268). */
   hideTake(take: string, hidden: boolean): Promise<{ take: string; hidden: boolean; changed: boolean }> { return this.post(`api/takes/${enc(take)}/hide`, { hidden }); }
+  /** Take a project that never ran off the list: an empty one goes, one with files keeps them and is hidden. */
+  discard(take: string): Promise<{ take: string; removed: boolean; hidden: boolean }> { return this.post(`api/takes/${enc(take)}/discard`); }
   restore(take: string, id: string): Promise<{ profile: string; name: string }> { return this.post(`api/takes/${enc(take)}/restore`, { id }); }
   trash(): Promise<{ trash: TrashEntry[]; days: number }> { return this.get('api/trash'); }
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
@@ -625,16 +627,19 @@ export class Client {
   /** The page that opens in a window of its own, where the person picks the file. */
   importUrl(take: string, place: string): string { return this.url(`api/imports/start/${enc(place)}`, { take }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
-  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
+  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, onPause?: (sent: number) => void): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);
     const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`;
     await resumeUpload(file, {
       status: () => this.get<{ offset: number; done: boolean }>(url),
       send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
       stopped: () => !!signal?.aborted,
+      paused: onPause,
     }, onProgress);
     return { file: file.name, size: file.size };
   }
+  /** Forget what has arrived of a file whose upload was cancelled. An older serve has no such route: the rest expires there. */
+  dropUpload(take: string, name: string): Promise<{ dropped: number }> { return this.request('DELETE', `api/takes/${enc(take)}/upload/${enc(name)}`); }
   /** Set from capabilities.upload_resume: an older serve takes whole files only. */
   resumable = false;
   private sendChunk(path: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {

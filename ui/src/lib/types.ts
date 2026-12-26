@@ -310,6 +310,10 @@ export interface Take {
   runs: TakeRun[];
   /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
   hidden?: boolean;
+  /** Made as a project in Rushes (or a folder somebody chose for one), so it is listed before it has footage. Absent from older serves. */
+  started?: boolean;
+  /** When that was (epoch seconds). */
+  started_at?: number | null;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';

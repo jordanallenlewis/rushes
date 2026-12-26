@@ -57,6 +57,17 @@ describe('resumable upload', () => {
     await expect(resumeUpload(new Blob([new Uint8Array(20)]), cancelled, () => {}, 10)).rejects.toBeInstanceOf(ApiError);
     expect(calls).toBe(1);
   });
+  it('says where it stands when the connection goes, and is done when only the last answer was lost', async () => {
+    const s = fakeServe();
+    const paused: number[] = [];
+    s.drop();
+    await resumeUpload(new Blob([new Uint8Array(20)]), { ...s.port, paused: (n) => paused.push(n) }, () => {}, 10);
+    expect(paused).toEqual([0]); // what is known to be there, not what was on its way
+    let there = false, sends = 0;
+    const lost: ChunkPort = { status: async () => ({ offset: 0, done: there }), send: async () => { sends++; there = true; throw new ApiError(0, null); }, wait: async () => {} };
+    await resumeUpload(new Blob([new Uint8Array(5)]), lost, () => {}, 10);
+    expect(sends).toBe(1); // not sent again from the start
+  });
   it('is used only when serve says it resumes', async () => {
     const c = new Client({ base: 'http://127.0.0.1:8765/', fetch: (async () => new Response('{}')) as typeof fetch });
     expect(c.resumable).toBe(false);

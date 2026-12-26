@@ -8,9 +8,11 @@
   import { ago } from '../lib/runs';
   import { shell } from '../lib/shell.svelte';
   import { taskRows, tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
+  import { isActive, uploads, uploadText, type UploadRow } from '../lib/uploads.svelte';
   import Icon from './Icon.svelte';
 
   const rows = $derived(taskRows(shell.runs, shell.takes, tasks.now, { view: (r) => tasks.view(r), pace: (r) => tasks.pace(r), expected: (r) => tasks.expected(r) }));
+  const files = $derived(uploads.rows.filter((u) => u.state === 'failed' || (isActive(u) && !u.checking)));
   let root = $state<HTMLElement>();
   let confirming = $state<string | null>(null);
   let busy = $state<string | null>(null);
@@ -46,6 +48,9 @@
     close();
     app.go({ view, take: t.take, profile: t.profile });
   }
+  /** The row goes; the focus stays in here. */
+  function stop(u: UploadRow) { uploads.cancel(u.id); root?.focus(); }
+  function footage(u: UploadRow) { close(); app.go({ view: 'new', take: u.take, section: undefined }); }
   async function control(t: TaskRow, action: 'pause' | 'resume' | 'cancel') {
     busy = t.id;
     try {
@@ -61,6 +66,22 @@
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
 <div class="tasks-pop popover" role="dialog" aria-label="Background tasks" tabindex="-1" bind:this={root} in:popIn out:popOut>
+  {#if files.length}
+    <h2 class="label">Footage</h2>
+    <ul aria-label="Files on their way">
+      {#each files as u (u.id)}
+        <li class="task file" data-upload={u.name} data-state={u.state}>
+          <button class="open" title="{u.name}, for {u.take}" onclick={() => footage(u)}>
+            <span class="name">{u.name} <small>{u.take}</small></span>
+            <span class="meta num">{uploadText(u)}</span>
+          </button>
+          {#if u.state === 'failed' && !u.taken}<button class="btn sm" aria-label="Try {u.name} again" onclick={() => uploads.retry(u.id)}>Try again</button>{/if}
+          <button class="btn sm ghost" aria-label="{u.state === 'failed' ? 'Remove' : 'Cancel'} {u.name}" onclick={() => stop(u)}>{u.state === 'failed' ? 'Remove' : 'Cancel'}</button>
+          {#if u.state !== 'failed'}<span class="bar" role="progressbar" aria-label="Upload of {u.name}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((u.sent / (u.size || 1)) * 100)}><i style="width:{(u.sent / (u.size || 1)) * 100}%"></i></span>{/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if rows.active.length}
     <h2 class="label">Running</h2>
     <ul aria-label="Runs that are going">
@@ -99,7 +120,7 @@
       {/each}
     </ul>
   {/if}
-  {#if !rows.active.length && !rows.finished.length}
+  {#if !files.length && !rows.active.length && !rows.finished.length}
     <h2 class="label">Tasks</h2>
     <p class="none">Nothing is running. A run you start keeps going here while you work on something else.</p>
   {/if}
@@ -118,6 +139,9 @@
   .task:not(.over) .meta { display: block; } /* its end is a dot dot dot, not half a word */
   /* the clock over what is left, so the name keeps its room; its place is as wide before the time is known */
   .time { flex: none; max-width: 136px; margin-right: var(--s-2); text-align: right; text-wrap: balance; color: var(--c-muted); font-size: var(--fs-sm); }
+  .name small { color: var(--c-muted); font-size: var(--fs-sm); font-weight: 450; }
+  .task[data-state='failed'].file { height: auto; min-height: 48px; padding-top: var(--s-3); padding-bottom: var(--s-3); }
+  .file[data-state='failed'] .meta { white-space: normal; }
   .task .btn { flex: none; }
   .bar { position: absolute; left: var(--s-6); right: var(--s-6); bottom: 0; height: 2px; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-panel) var(--ease); }

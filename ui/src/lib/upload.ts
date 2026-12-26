@@ -1,6 +1,7 @@
 // A large file goes up in chunks that resume (#44): serve keeps what arrived (PUT with Content-Range), says how far it
 // got (GET of the same URL), and publishes the file after the last chunk. A dropped chunk is retried from there, and
-// dropping the same file again after a reload (or a restarted serve) goes on from the bytes already sent.
+// dropping the same file again after a reload (or a restarted serve) goes on from the bytes already sent. This gives up
+// after a few tries; uploads.svelte.ts waits for as long as the server is away and then calls it again.
 import { ApiError } from './api';
 
 /** Files above this go up in chunks of this size; smaller ones in one request. */
@@ -17,6 +18,8 @@ export interface ChunkPort {
   wait?(ms: number): Promise<void>;
   /** True once the person cancelled: no retry after that. */
   stopped?(): boolean;
+  /** The connection went: `offset` bytes are known to be there, and the same chunk is tried again in a moment. */
+  paused?(offset: number): void;
 }
 
 /** Retried: the connection dropped (status 0), the chunk ended short (400) or was out of place (416), serve busy (429). */
@@ -39,9 +42,13 @@ export async function resumeUpload(file: Blob, port: ChunkPort, progress: (sent:
       tries = 0;
       progress(offset, total);
     } catch (e) {
-      if (!retryable(e) || port.stopped?.() || ++tries > RETRIES) throw e;
+      if (!retryable(e) || port.stopped?.()) throw e;
+      if ((e as ApiError).status === 0) port.paused?.(offset);
+      if (++tries > RETRIES) throw e;
       await wait(Math.min(8000, 500 * 2 ** (tries - 1)));
-      ({ offset } = await port.status());
+      if (port.stopped?.()) throw e;
+      ({ offset, done } = await port.status());
+      if (done) return; // the last chunk had arrived, only its answer was lost
       progress(offset, total);
     }
   }

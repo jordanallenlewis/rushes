@@ -2,14 +2,16 @@
   import CopilotChoice from '../components/CopilotChoice.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
-  import type { ProfileRow, TakeFile } from '../lib/types';
+  import type { ProfileRow, Take, TakeFile } from '../lib/types';
   import { cleanProfileDescription, compareProfiles, fmtBytes, groupProfiles, profileName, suggestTakeName, takeNameProblem } from '../lib/home';
   import { hub } from '../lib/hub.svelte';
   import { autonomy, type Autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { dropped } from '../lib/dropped';
+  import { shell } from '../lib/shell.svelte';
+  import { isActive, uploads, uploadText, type UploadRow } from '../lib/uploads.svelte';
   import { describeAutonomy, startsLower } from '../lib/autonomy-text';
   import { pipelineLayout } from '../lib/pipelineGraph';
   import { stepName } from '../lib/stepNames';
@@ -34,14 +36,17 @@
   let fileError = $state(false);
   let profileError = $state(false);
   let profiles = $state<ProfileRow[] | null>(null); let profile = $state((hub.picked ?? hub.forProfile) || 'talking-head'); let startingRun = $state(false); let copied = $state(false); let nameInput = $state<HTMLInputElement | null>(null);
-  interface Upload { name: string; size: number; sent: number; state: 'waiting' | 'sending' | 'done' | 'failed'; error?: string; }
-  let uploads = $state<Upload[]>([]); let announce = $state(''); let dragging = $state(false); let fileInput = $state<HTMLInputElement | null>(null);
+  // what is on its way belongs to the app (lib/uploads.svelte.ts): leaving this page changes nothing about it
+  const mine = $derived(take ? uploads.of(take).filter((u) => !u.checking || !files.some((f) => f.name === u.name)) : []);
+  /** What has arrived is a file of the project at once, also before the list was read again. */
+  const present = $derived<Pick<TakeFile, 'name' | 'size' | 'kind'>[]>([...files, ...uploads.rows.filter((u) => u.take === take && u.state === 'done' && !u.listed && !files.some((f) => f.name === u.name)).map((u) => ({ name: u.name, size: u.size, kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.name) ? 'audio' as const : 'video' as const }))]);
+  let sentHere = false; let picker = $state<HTMLButtonElement | null>(null); let announce = $state(''); let dragging = $state(false); let fileInput = $state<HTMLInputElement | null>(null);
   let arrived = $state<HereFile[]>([]); // recordings that are with the server and wait for a project
   $effect(() => { if (!take && app.caps.imports) app.client.imports().then((i) => { arrived = i.here ?? []; }, () => {}); });
   let importing = $state(false); // the server is copying a file into this project
   let advancedOpen = $state(false);
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
-  const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && !importing && uploads.every((u) => u.state !== 'sending' && u.state !== 'waiting'));
+  const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && !importing && !mine.some(isActive));
   $effect(() => { autonomy.profile = profile; });
   // "Change" in the last step's list opens the step that holds the choice; Continue there comes straight back.
   let changing = $state(false);
@@ -56,7 +61,11 @@
   let firstStep = true;
   $effect(() => { const current = step; if (firstStep) { firstStep = false; return; } announce = `Step ${idx + 1} of ${STEPS.length}: ${STEPS[idx].label}`; void focusStep(current); });
 
-  async function create(existOk = false) { touched = true; if (problem) return; if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await app.client.newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take }); } catch (e) { if (e instanceof ApiError && e.status === 409) exists = true; else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
+  // a project somebody started here and that has not run yet: it is gone on with, not made twice
+  let asked = $state<Take | null>(null);
+  const begun = $derived.by(() => { const n = name.trim(); return !take || n !== take ? [asked, ...shell.takes].find((t) => t?.take === n && t.started && !t.runs.length) ?? null : null; });
+  function goOn(t: Take) { if (t.hidden) void app.client.hideTake(t.take, false).catch(() => undefined); app.go({ view: 'new', take: t.take, section: undefined }); }
+  async function create(existOk = false) { touched = true; if (problem) return; if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await app.client.newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take }); } catch (e) { if (e instanceof ApiError && e.status === 409) { asked = await app.client.takes().then((all) => all.find((t) => t.take === name.trim()) ?? null, () => null); exists = true; } else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
   let last = new Map<string, string>();
   /** Asks for itself what the server can do when the page is so new that this is not known yet. */
   async function stillCopying(name: string): Promise<boolean> {
@@ -68,10 +77,10 @@
   async function poll() {
     if (!take) return;
     try {
-      const r = await app.client.files(take); fileError = false; folder = r.path; title = r.title ?? ''; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
+      const r = await app.client.files(take); fileError = false; folder = r.path; title = r.title ?? ''; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.rows.filter((u) => u.take === take && u.state === 'done').map((u) => u.name));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`; for (const f of r.files) if (!ours.has(f.name) && last.get(f.name) !== sig(f)) nextGrowing.add(f.name);
-      last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
-      if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) {
+      last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files; uploads.seen(take, r.files);
+      if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !sentHere && !uploads.of(take).length) {
         // not past a file that is still being copied in
         const more = await stillCopying(take);
         if (!more && step === 'footage') step = 'profile';
@@ -86,40 +95,29 @@
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
     void focusStep(step);
     const waiting = dropped.take(); // footage dropped on the project list or the first-run sheet
-    if (waiting.length) { step = 'footage'; void send(waiting); }
+    if (waiting.length) { step = 'footage'; send(waiting); }
     let timer: ReturnType<typeof setTimeout> | undefined; let stopped = false; const loop = async () => { await poll(); if (!stopped) timer = setTimeout(loop, 2000); }; void loop();
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => { stopped = true; clearTimeout(timer); uploads.left(take); };
   });
   const MEDIA = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
-  async function send(list: FileList | File[]) {
+  function send(list: FileList | File[]) {
     if (!take || !app.caps.upload) return;
-    const queue: File[] = [];
-    for (const file of list) {
-      if (!MEDIA.test(file.name)) {
-        app.toast('error', `${file.name} is not a video or audio file`);
-        continue;
-      }
-      if (uploads.some((u) => u.name === file.name && (u.state === 'waiting' || u.state === 'sending'))) continue;
-      uploads = [...uploads.filter((u) => u.name !== file.name), { name: file.name, size: file.size, sent: 0, state: 'waiting' }];
-      queue.push(file);
-    }
-    for (const file of queue) {
-      const row = uploads.find((u) => u.name === file.name)!;
-      row.state = 'sending';
-      try {
-        await app.client.upload(take, file, (sent) => (row.sent = sent));
-        row.sent = row.size;
-        row.state = 'done';
-        announce = `${row.name} uploaded`;
-      } catch (e) {
-        row.state = 'failed';
-        row.error = e instanceof Error ? e.message : String(e);
-        announce = `${row.name} did not upload`;
-      }
-      await poll();
-    }
+    const good = [...list].filter((file) => MEDIA.test(file.name));
+    for (const file of list) if (!MEDIA.test(file.name)) app.toast('error', `${file.name} is not a video or audio file`);
+    sentHere = true;
+    uploads.add(take, good);
   }
-  function drop(e: DragEvent) { e.preventDefault(); dragging = false; if (e.dataTransfer?.files.length) void send(e.dataTransfer.files); }
+  $effect(() => { if (uploads.said) announce = uploads.said; });
+  // a file arrived: the project's own list shows it at once
+  const arrivals = $derived(uploads.rows.filter((u) => u.take === take && u.state === 'done').length);
+  $effect(() => { if (arrivals) untrack(() => void poll()); });
+  /** Its row goes: the focus stays in the list, or goes back to the button that adds files. */
+  async function cancel(e: MouseEvent, u: UploadRow) {
+    const rows = [...document.querySelectorAll('.file-list .file')]; const at = rows.indexOf((e.currentTarget as HTMLElement).closest('.file')!);
+    uploads.cancel(u.id); await tick();
+    const left = document.querySelectorAll<HTMLElement>('.file-list .file'); (left[Math.min(at, left.length - 1)]?.querySelector<HTMLElement>('button') ?? picker)?.focus();
+  }
+  function drop(e: DragEvent) { e.preventDefault(); dragging = false; if (e.dataTransfer?.files.length) send(e.dataTransfer.files); }
   async function copyPath() { try { await navigator.clipboard.writeText(folder); copied = true; setTimeout(() => (copied = false), 1600); } catch { const el = document.getElementById('folder-path'); if (el) getSelection()?.selectAllChildren(el); app.toast('info', 'Path selected: press Ctrl+C or Cmd+C to copy it'); } }
   async function loadProfiles() {
     try {
@@ -166,19 +164,19 @@
           <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : take && name.trim() === take ? 'Keep this name' : 'Create folder'}<Icon name="next" /></button></form>
           <p id="name-msg" class="message" class:error={touched && !!problem}>{touched && problem ? problem : 'Letters, digits, spaces, dots, dashes and underscores.'}</p>
           {#if arrived.length}<p class="help" role="status">{arrived.length === 1 ? `${arrived[0].name} is already in your account. You can use it in the next step.` : `${arrived.length} recordings are already in your account. You can use them in the next step.`}</p>{/if}
-          {#if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
+          {#if begun}<div class="exists" role="status"><p>You already started <b>{begun.take}</b>.</p><button class="btn" onclick={() => goOn(begun!)}>Continue it</button></div>{:else if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
         </section>
       {:else if step === 'footage'}
         <section class="panel step" aria-labelledby="h-footage"><h2 id="h-footage" tabindex="-1">Add footage</h2><p class="help">Use one recording, or camera, screen and audio files from the same take.</p>
           <div class="footage-grid">
-            {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} hidden type="file" aria-label="Footage files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) void send([...f]); e.currentTarget.value = ''; }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
+            {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" bind:this={picker} onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} hidden type="file" aria-label="Footage files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) send([...f]); e.currentTarget.value = ''; }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
             {#if app.caps.imports && take}<ImportFrom {take} bind:busy={importing} onannounce={(text) => (announce = text)} onarrived={poll} />{/if}
             {#if folder || !loadedFiles}<div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>{/if}
           </div>
-          <div class="file-list"><h3>In this project</h3>{#each uploads.filter((u) => u.state !== 'done') as u (u.name)}<div class="file"><span>{u.name}</span>{#if u.state === 'failed'}<span class="error" role="alert">{u.error} Choose the file again to retry.</span>{:else}<span>{fmtBytes(u.sent)} of {fmtBytes(u.size)}</span><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
-            {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
+          <div class="file-list"><h3>In this project</h3>{#each mine as u (u.id)}<div class="file" data-state={u.state}><Icon name="upload" /><span class="name" title={u.name}>{u.name}</span>{#if u.state === 'failed'}<span class="error" role="alert">{uploadText(u)}</span>{#if !u.taken}<button class="btn sm" aria-label="Try {u.name} again" onclick={() => uploads.retry(u.id)}>Try again</button>{/if}<button class="btn sm ghost" aria-label="Remove {u.name} from this list" onclick={(e) => cancel(e, u)}>Remove</button>{:else}<span class="how num">{uploadText(u)}{u.again ? ' · Already here' : ''}</span><button class="btn sm ghost" aria-label="Cancel {u.name}" onclick={(e) => cancel(e, u)}>Cancel</button><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
+            {#if fileError && !(loadedFiles && (app.lost || mine.some((u) => u.state === 'paused')))}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
             {:else if !loadedFiles}<p role="status">Loading footage…</p>
-            {:else if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !uploads.length}<p class="waiting" role="status">{importing ? 'Your file appears here when it is copied.' : 'Waiting for footage…'}</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
+            {:else if present.length}<ul data-testid="take-files">{#each present as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{take && uploads.already(take, file.name) ? 'Already here' : growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !mine.length}<p class="waiting" role="status">{importing ? 'Your file appears here when it is copied.' : 'Waiting for footage…'}</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
           </div><div class="nav">{#if forBoard}<button class="btn primary" disabled={!ready} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>{:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => onward('profile')}>Continue<Icon name="next" /></button>{/if}</div>
         </section>
       {:else if step === 'profile'}
@@ -211,7 +209,7 @@
   .step { min-width: 0; padding: var(--s-8); display: flex; flex-direction: column; gap: var(--s-6); }.step h2 { font-size: var(--fs-xl); }.step h2:focus { outline: none; }.help, .folder p, .mode-row p, .waiting { color: var(--c-muted); }
   label { display: grid; gap: var(--s-4); font-weight: 600; }.name-row { display: grid; grid-template-columns: 1fr auto; gap: var(--s-6); align-items: end; }input { min-height: 40px; width: 100%; padding: 0 var(--s-4); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-bg); color: var(--c-text); }.message { color: var(--c-faint); font-size: var(--fs-sm); }.message.error, .file .error { color: var(--c-danger); }.exists { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4); border: 1px solid var(--c-warning); border-radius: var(--r-sm); }.exists p { flex: 1; }
   .footage-grid { display: grid; gap: var(--s-5); min-width: 0; }.drop, .folder, .capability { min-width: 0; padding: var(--s-8); border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--s-4); text-align: center; }.drop { min-height: 220px; }.drop.dragging { background: var(--c-accent-soft); border-color: var(--c-accent); }.folder { min-height: 0; padding: var(--s-5) var(--s-6); align-items: stretch; text-align: left; border-style: solid; background: var(--c-raised); }.path { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }.path code { flex: 1; min-width: 0; overflow: hidden; padding: var(--s-2) var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-bg); color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }.folder p { font-size: var(--fs-sm); }
-  .file-list { display: grid; gap: var(--s-4); }.file-list h3 { font-size: var(--fs-md); }.file-list ul { list-style: none; padding: 0; margin: 0; border: 1px solid var(--c-line); border-radius: var(--r-sm); }.file-list li, .file { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); }.file-list li + li { border-top: 1px solid var(--c-line); }.file-list li span, .file > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }.file-list small { color: var(--c-muted); }.file progress { width: 120px; accent-color: var(--c-text); }
+  .file-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }.file-list h3 { font-size: var(--fs-md); }.file-list ul { list-style: none; padding: 0; margin: 0; border: 1px solid var(--c-line); border-radius: var(--r-sm); }.file-list li, .file { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); }.file-list li + li { border-top: 1px solid var(--c-line); }.file-list li span, .file > .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }.file-list small { color: var(--c-muted); }.file { flex-wrap: wrap; }/* why it failed takes a line of its own */ .file[data-state='failed'] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: var(--s-2) var(--s-4); }.file[data-state='failed'] > :is(.how, .error) { grid-area: 2 / 2 / 3 / -1; }.file[data-state='failed'] button:last-of-type { grid-column: 4; }.file > .name { min-width: 8em; white-space: nowrap; }.file .how { color: var(--c-muted); font-size: var(--fs-sm); }.file .error { font-size: var(--fs-sm); }.file progress { flex: 0 0 100%; height: 2px; border: 0; border-radius: var(--r-xs); background: var(--c-line); appearance: none; }.file progress::-webkit-progress-bar { background: var(--c-line); }.file progress::-webkit-progress-value { background: var(--c-text); }.file progress::-moz-progress-bar { background: var(--c-text); }
   .profiles { display: grid; gap: var(--s-5); min-width: 0; margin: 0; padding: 0; border: 0; }.pgroup { min-width: 0; }.pgroup h3 { margin-bottom: var(--s-2); }.profile-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(240px,1fr)); gap: var(--s-3) var(--s-4); }.profile { position: relative; }.profile input { position: absolute; opacity: 0; width: 1px; min-height: 1px; }.choice { height: 100%; min-height: 56px; display: flex; flex-direction: column; gap: 0; padding: var(--s-3) var(--s-5); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-surface); }.profile-title { display: flex; align-items: center; gap: var(--s-4); }.choice small { color: var(--c-muted); font-weight: 400; }/* two lines at most; the chosen one says all of it */ .choice .says { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: var(--fs-sm); line-height: var(--lh-sm); }.profile input:checked + .choice .says { -webkit-line-clamp: none; line-clamp: none; }.choice .profile-id { color: var(--c-faint); font-size: var(--fs-sm); }.basic-tag { padding: 1px var(--s-4); border: 1px solid var(--c-line-strong); border-radius: var(--r-xs); color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; }.profile input:checked + .choice { border-color: var(--c-accent); background: var(--c-accent-soft); }.profile input:focus-visible + .choice { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   .more-styles { justify-self: start; align-self: flex-start; margin-left: calc(var(--s-5) * -1); }
   .advanced { border-top: 1px solid var(--c-line); padding-top: var(--s-6); }.advanced summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); color: var(--c-text); font-weight: 600; list-style: none; }.advanced summary::-webkit-details-marker { display: none; }.advanced summary small { color: var(--c-muted); font-weight: 400; text-align: right; }.advanced-title { display: flex; align-items: center; gap: var(--s-4); }.advanced-chevron { display: flex; transition: transform 150ms ease; }.advanced[open] .advanced-chevron { transform: rotate(180deg); }.advanced-body { display: grid; gap: var(--s-8); padding: var(--s-6) 0; }.mode-row { display: flex; justify-content: space-between; gap: var(--s-6); }.pipeline { display: flex; align-items: center; gap: var(--s-4); overflow-x: auto; padding: var(--s-4) 2px; }.level { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -222,6 +220,6 @@
   .new-project:has(.nav) { padding-bottom: 0; }.new-project:has(.nav) .wrap { padding-bottom: var(--s-6); }
   .last { gap: var(--s-5); }:is(.last, .pick) .nav { position: sticky; bottom: 0; z-index: 1; border-radius: 0 0 var(--r-md) var(--r-md); margin-bottom: calc(-1 * var(--s-6)); padding-bottom: var(--s-6); background: var(--c-surface); }.last .nav .btn:first-child { margin-right: auto; }
   .nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); padding-top: var(--s-6); border-top: 1px solid var(--c-line); }
-  @media (max-width: 700px) { .new-project { padding: var(--s-6); }.step { padding: var(--s-6); }.stepper li { flex-direction: column; font-size: var(--fs-sm); }.name-row { grid-template-columns: 1fr; }.name-row .btn { width: 100%; }.profiles { gap: var(--s-3); }.pgroup h3 { margin: 0; }.profile-grid { grid-template-columns: minmax(0,1fr); gap: 0; }.choice { min-height: var(--h-touch); justify-content: center; padding: 1px var(--s-4); border-color: transparent; }.choice .says { -webkit-line-clamp: 1; line-clamp: 1; }.advanced summary { align-items: flex-start; flex-direction: column; gap: var(--s-2); }.advanced summary small { padding-left: var(--s-8); text-align: left; }.mode-row { align-items: flex-start; flex-direction: column; }.pipeline { align-items: stretch; flex-direction: column; overflow: visible; }.level { flex-direction: row; flex-wrap: wrap; }.pipeline > :global(svg) { transform: rotate(90deg); align-self: center; }.file-list li, .file { flex-wrap: wrap; }.nav .btn { min-width: 104px; }.last { padding: var(--s-5); gap: var(--s-4); }.last .nav { margin-bottom: calc(-1 * var(--s-5)); padding-bottom: var(--s-5); }.summary > div { grid-template-columns: minmax(0, 1fr) auto; min-height: 52px; }.summary > div > :global(.btn) { grid-area: 1 / 2 / 3 / 3; }.summary > :global(div:has(.mine)) { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: var(--s-4); }.summary > div > :global(.btn.mine) { grid-area: 3 / 1; justify-self: start; }.summary dt { font-size: var(--fs-sm); line-height: var(--lh-sm); }.summary dd small { display: block; margin: 0; }.with-choice dd { grid-column: 1 / -1; } }
+  @media (max-width: 700px) { .new-project { padding: var(--s-6); }.step { padding: var(--s-6); }.stepper li { flex-direction: column; font-size: var(--fs-sm); }.name-row { grid-template-columns: 1fr; }.name-row .btn { width: 100%; }.profiles { gap: var(--s-3); }.pgroup h3 { margin: 0; }.profile-grid { grid-template-columns: minmax(0,1fr); gap: 0; }.choice { min-height: var(--h-touch); justify-content: center; padding: 1px var(--s-4); border-color: transparent; }.choice .says { -webkit-line-clamp: 1; line-clamp: 1; }.advanced summary { align-items: flex-start; flex-direction: column; gap: var(--s-2); }.advanced summary small { padding-left: var(--s-8); text-align: left; }.mode-row { align-items: flex-start; flex-direction: column; }.pipeline { align-items: stretch; flex-direction: column; overflow: visible; }.level { flex-direction: row; flex-wrap: wrap; }.pipeline > :global(svg) { transform: rotate(90deg); align-self: center; }.file-list li { flex-wrap: wrap; }.file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: var(--s-2) var(--s-4); }.file > :is(.how, .error) { grid-area: 2 / 2 / 3 / -1; }.file button:last-of-type { grid-column: 4; }.file progress { grid-column: 1 / -1; width: 100%; }.nav .btn { min-width: 104px; }.last { padding: var(--s-5); gap: var(--s-4); }.last .nav { margin-bottom: calc(-1 * var(--s-5)); padding-bottom: var(--s-5); }.summary > div { grid-template-columns: minmax(0, 1fr) auto; min-height: 52px; }.summary > div > :global(.btn) { grid-area: 1 / 2 / 3 / 3; }.summary > :global(div:has(.mine)) { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: var(--s-4); }.summary > div > :global(.btn.mine) { grid-area: 3 / 1; justify-self: start; }.summary dt { font-size: var(--fs-sm); line-height: var(--lh-sm); }.summary dd small { display: block; margin: 0; }.with-choice dd { grid-column: 1 / -1; } }
   .footage-grid .folder { padding: var(--s-6); margin-top: var(--s-4); }
 </style>

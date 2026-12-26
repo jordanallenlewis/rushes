@@ -11,6 +11,7 @@
   import { leadRun, runTime, type RunRow } from '../lib/runs';
   import { hub } from '../lib/hub.svelte';
   import { shell } from '../lib/shell.svelte';
+  import { uploads } from '../lib/uploads.svelte';
   import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
@@ -25,16 +26,18 @@
       .filter((t) => !t.hidden)
       .map((t) => {
         const run = leadRun(t.runs as RunRow[]);
-        const state = projectState(t.videos.length, run);
+        const state = projectState(t.videos.length, run, null, t.sources?.length);
         const profile = run?.profile ?? 'talking-head';
         const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' || state.kind === 'checks' ? 'warning' : state.kind === 'waiting' ? 'ask' : 'none';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.action.id === 'review' || state.kind === 'done' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
-        return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
+        return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: (run && runTime(run)) || t.started_at || 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),
   );
   const going = $derived(shell.running.length);
+  const sending = $derived(uploads.active.length);
+  const tasksSay = $derived([going && `${going} running`, sending && `${sending} file${sending === 1 ? '' : 's'} on the way`].filter(Boolean).join(', ') || 'nothing running');
   const paletteKeys = $derived(commands.shown('palette.toggle', 'Mod+K'));
   const tasksKeys = $derived(commands.shown('tasks.open', 'Mod+9'));
 
@@ -77,7 +80,7 @@
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' && !onAccount ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
     <button class="row" data-command="help.open" title={shell.rail && !sheet ? 'Help' : undefined} onclick={() => { shell.navOpen = false; commands.toggle('?'); }}><Icon name="question" /><span class="txt">Help</span></button>
-    {#if sheet}{@render account(true)}{/if}
+    {#if sheet}<button class="row" aria-haspopup="dialog" aria-label="Tasks: {tasksSay}" onclick={() => { shell.navOpen = false; shell.tasksOpen = true; }}><Icon name="tasks" /><span class="txt">Tasks</span>{#if going + sending}<span class="count num">{going + sending}</span>{/if}</button>{@render account(true)}{/if}
   </nav>
 {/snippet}
 
@@ -89,8 +92,8 @@
   {@render nav(false)}
   <div class="foot">
     {@render account(false)}
-    <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {going ? `${going} running` : 'nothing running'}" title="Background tasks ({tasksKeys})" onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
-      <Icon name="tasks" /><span class="txt">Tasks</span>{#if going}<span class="count num">{going}</span>{/if}
+    <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {tasksSay}" title="Background tasks ({tasksKeys})" onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
+      <Icon name="tasks" /><span class="txt">Tasks</span>{#if going + sending}<span class="count num">{going + sending}</span>{/if}
     </button>
     <VersionSpot rail={shell.rail} />
   </div>
