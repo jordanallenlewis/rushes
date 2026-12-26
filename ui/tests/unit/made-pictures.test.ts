@@ -81,8 +81,7 @@ describe('using a picture again', () => {
   beforeAll(() => { HTMLTextAreaElement.prototype.scrollIntoView = vi.fn(); });
   afterAll(() => { Reflect.deleteProperty(HTMLTextAreaElement.prototype, 'scrollIntoView'); });
   afterEach(cleanup);
-  function show(newer: number, missing = false, s = 1) {
-    const { beat, part } = on();
+  function show(newer: number, missing = false, { beat, part, words } = { ...on(), words: data.words }) {
     const photo = (file: string) => v(file, file, { kind: 'still', part: 'other', request: file });
     const pictures = [
       ...(missing ? [] : [photo('sea')]),
@@ -92,14 +91,27 @@ describe('using a picture again', () => {
     const act = vi.fn();
     const plan = { kinds: { still: { services: [service], look: '' } } };
     const b = {
-      beats: new Map([[A, beat]]), now: { parts: [{ ...part, s }] }, answer: data, edit: vi.fn(), media: { still: () => 'photo' },
+      beats: new Map([[A, beat]]), now: { parts: [part] }, answer: { words }, edit: vi.fn(), media: { still: () => 'photo' },
       made: { pictures, act, seen: vi.fn(), job: vi.fn() },
       client: { storyboardPictures: async () => ({ plan }), storyboardRequest: async () => ({}) },
     } as unknown as BoardSession;
     return { act, edit: b.edit, ...render(MakePicture, { b, id: A }) };
   }
+  it.each(Array.from({ length: 20 }, (_, i) => i + 1))('uses a photo on a half-second word at %i s', async t0 => {
+    const t1 = t0 + 0.5;
+    const beat = { ...data.board.beats[0], at: { file: 'harbour.mov', t0, t1: t0 + 1.5 } };
+    const words: Words = { [A]: { before: null, after: null, words: [['Coffee?', t0, t1], ['Yes,', t1, t0 + 1], ['please.', t0 + 1, t0 + 1.5]] } };
+    const [part] = resolve({ ...data.board, beats: [beat], left_out: [] }, words, { [`beats/${A}/end`]: { t1 } }).parts;
+    const { edit, getByText, queryByRole } = show(0, false, { beat, part, words });
+    await fireEvent.click(getByText('Use it'));
+    expect(edit).toHaveBeenCalledWith(expect.any(String), {
+      [`beats/${A}/seen`]: { seen: expect.objectContaining({ file: 'fog', start: { word: 'Coffee', t: t0 }, hold: 0.5 }) },
+    });
+    expect(queryByRole('alert')).toBeNull();
+  });
   it('explains when the picture cannot fit without changing the edit', async () => {
-    const { edit, getByText, getByRole } = show(0, false, 0.4);
+    const { beat, part } = on();
+    const { edit, getByText, getByRole } = show(0, false, { beat, part: { ...part, s: 0.4 }, words: data.words });
     await fireEvent.click(getByText('Use it'));
     expect(edit).not.toHaveBeenCalled();
     expect(getByRole('alert')).toHaveTextContent('There is no room for this picture on this part.');

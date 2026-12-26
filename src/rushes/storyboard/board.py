@@ -16,6 +16,7 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 import re
 import textwrap
 from collections.abc import Callable
@@ -33,7 +34,7 @@ BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
 BEAT_LONG_S = 6.5  # from here on two beats are better than one, where the words allow a break
 UNIT_S = 5.0  # a sentence longer than this is offered in clauses
 UNIT_MIN_S = 1.4
-UNCLEAR_MIN_S = 0.5  # what a loud moment leaves of speech nobody understood is a part from this length on
+PART_MIN_S = 0.5
 LOOK_MIN_S, LOOK_MAX_S = 2.0, 6.0  # beats without speech
 JOINS = ("cut", "dissolve")  # what the render can put between two shots of the recording
 CLIP_JOINS = ("cut", "dissolve", "dip", "whip", "zoom", "slide")  # and into or out of an insert
@@ -50,6 +51,11 @@ _TIE = set(
 
 # ------------------------------------------------------------------------------------------------------------- units
 STUMBLE_GAP_S = 0.15  # the pause left where a stumble went, half of it on each side
+
+
+def long_enough(seconds: float, fps: float = 30.0) -> bool:
+    """Allow one frame for a part or picture, using the page's default rate before the output rate is known."""
+    return math.isfinite(seconds) and seconds > 0 and seconds + 1 / fps >= PART_MIN_S - 1e-9
 
 
 def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float, list[list[float]]]:
@@ -221,7 +227,7 @@ def _unclear(r: dict) -> list[dict]:
     """Where somebody speaks and no words were understood: a part of its own, left out with the reason, so that it can be
     listened to and brought back. What is a loud moment in it is a part already; what is left around it is a part each."""
     loud = [(float(a), float(b)) for m in r.get("loud") or [] for a, b in (m["kept"], *(x[:2] for x in m["rest"]))]
-    left = [s for a, b in r.get("unclear") or [] for s in minus([(a, b)], loud) if s[1] - s[0] >= UNCLEAR_MIN_S]
+    left = [s for a, b in r.get("unclear") or [] for s in minus([(a, b)], loud) if long_enough(s[1] - s[0])]
     return [
         {
             "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": round(b - a, 2), "idx": [], "trims": [], "text": "",

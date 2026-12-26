@@ -100,6 +100,27 @@ def test_refused(operation, says):
     assert says in e.value.message and "beats/" not in e.value.message
 
 
+def test_a_start_exactly_one_frame_short_of_half_a_second():
+    beat = DOC["beats"][3]
+    t = beat["at"]["t1"] - 14 / 30
+    entries = {f"beats/{beat['id']}/start": {"t0": t}}
+    edits.check_result(DOC, WORDS, entries)
+    parts = edits.resolve(DOC, WORDS, entries)["parts"]
+    assert next(p for p in parts if p["id"] == beat["id"])["t0"] == edits.r3(t)
+
+
+def test_a_trim_and_the_suggested_end_allow_one_frame_short_of_half_a_second():
+    key = A["id"]
+    doc = DOC | {"beats": [A], "left_out": []}
+    words = {key: WORDS[key] | {"words": [["Coffee?", 2, 2.467], ["Yes", 2.467, 5.5]], "no_end": [[5.5, "unfinished"]]}}
+    assert edits.resolve(doc, words, {})["edges"][0]["near"] == {"id": key, "t": 2.467}
+    end = f"beats/{key}/end"
+    edits.check_result(doc, words, {end: {"t1": 2.467}})
+    assert edits.resolve(doc, words, {end: {"t1": 2.467}})["parts"][0]["t1"] == 2.467
+    with pytest.raises(RushesError, match="nothing of this part"):
+        edits.check_result(doc, words, {end: {"t1": 2.466}})
+
+
 def test_a_state_nobody_could_play_is_refused():
     gone = {f"beats/{b['id']}/keep": {"keep": False} for b in DOC["beats"]}
     with pytest.raises(RushesError, match="At least one part"):

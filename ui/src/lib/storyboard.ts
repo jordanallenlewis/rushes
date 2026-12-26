@@ -150,6 +150,9 @@ export function whyAgain(rows: Approval['changes']): string {
 export const LEAD_S = 0.08;
 export const TAIL_S = 0.18;
 export const PART_MIN_S = 0.5;
+const DEFAULT_FPS = 30;
+// One frame, with rounding error at the frame boundary (board.long_enough).
+const longEnough = (seconds: number) => Number.isFinite(seconds) && seconds + 1 / DEFAULT_FPS >= PART_MIN_S - 1e-9;
 const SPAN_MIN_S = 0.04;
 const EPS = 1e-3;
 export const TITLE_MOST = 120;
@@ -186,7 +189,7 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
     let t1 = of(entries, `beats/${b.id}/end`, 't1', b.at.t1);
     t0 = Math.max(b.at.t0, Math.min(t0, b.at.t1));
     t1 = Math.min(b.at.t1, Math.max(t1, b.at.t0));
-    if (t1 - t0 < PART_MIN_S) [t0, t1] = [b.at.t0, b.at.t1];
+    if (!longEnough(t1 - t0)) [t0, t1] = [b.at.t0, b.at.t1];
     const spans = spansOf(words[b.id], t0, t1, b.heard.trims);
     return {
       id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans,
@@ -238,7 +241,7 @@ function edgeNotes(doc: BoardDoc, words: Words, kept: Part[]): EdgeNote[] {
     const inside = (said?.words ?? []).filter(([, a, c]) => !takenOut(a, c, own.heard.trims));
     let spots = inside
       .filter(([w, a, c], i) => (start ? i === 0 || SENTENCE.test(inside[i - 1][0]) : SENTENCE.test(w))
-        && (start ? p.t1 - a : c - p.t0) >= PART_MIN_S && !whyNot(said, side, start ? a : c))
+        && longEnough(start ? p.t1 - a : c - p.t0) && !whyNot(said, side, start ? a : c))
       .map(([, a, c]) => ({ id: p.id, t: start ? a : c }));
     if (!spots.length) {
       spots = beats
@@ -328,13 +331,13 @@ export function step(b: Beat, said: Said | undefined, p: { t0: number; t1: numbe
   const i = list.reduce((best, t, k) => (Math.abs(t - now) < Math.abs(list[best] - now) ? k : best), 0) + by;
   if (i < 0 || i >= list.length) return null;
   const s = side === 'start' ? p.t1 - list[i] : list[i] - p.t0;
-  return s < PART_MIN_S ? null : list[i];
+  return longEnough(s) ? list[i] : null;
 }
 
 /** The allowed edge nearest to `t`. */
 export function snap(b: Beat, said: Said | undefined, p: { t0: number; t1: number }, side: 'start' | 'end', t: number): number {
   const { starts, ends } = edges(b, said);
-  const fits = side === 'start' ? starts.filter((x) => p.t1 - x >= PART_MIN_S) : ends.filter((x) => x - p.t0 >= PART_MIN_S);
+  const fits = side === 'start' ? starts.filter((x) => longEnough(p.t1 - x)) : ends.filter((x) => longEnough(x - p.t0));
   return fits.reduce((best, x) => (Math.abs(x - t) < Math.abs(best - t) ? x : best), side === 'start' ? p.t0 : p.t1);
 }
 
@@ -431,7 +434,6 @@ export function laidOver(b: Beat, p: Part): Shown[] {
 
 // ---- the pictures of a part ----
 
-const PICTURE_MIN_S = 0.5;
 /** The storyboard with the pictures of the edits, so that a change shows before the server answers (`pictured` in edits.py). */
 export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   const part = (b: Beat): Beat => {
@@ -463,7 +465,7 @@ export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number
   const t = words[k];
   if (t === undefined) return null;
   const at = inPart(p, t), before = all[i - 1], after = all[i + 1];
-  if ((before && at - before.at < PICTURE_MIN_S) || (after?.at ?? p.s) - at < PICTURE_MIN_S) return null;
+  if ((before && !longEnough(at - before.at)) || !longEnough((after?.at ?? p.s) - at)) return null;
   const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
   return put(all, i, { ...one.seen, start: { word, t } });
 }
@@ -472,25 +474,26 @@ export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, b
   const all = laidOver(b, p), one = all[i];
   if (!one) return null;
   const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, one.seen));
-  const now = one.end - one.at, to = r3(Math.min(room, Math.max(PICTURE_MIN_S, now + by)));
-  return Math.abs(to - now) < 0.05 || to < PICTURE_MIN_S ? null : put(all, i, { ...one.seen, hold: to });
+  const now = one.end - one.at, to = r3(Math.min(room, Math.max(PART_MIN_S, now + by)));
+  return Math.abs(to - now) < 0.05 || !longEnough(to) ? null : put(all, i, { ...one.seen, hold: to });
 }
 /** The pictures with another file in place of one of them, at the same word. */
 export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[] {
   const all = laidOver(b, p), { seen } = all[i];
-  const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
+  const hold = Math.max(PART_MIN_S, all[i].end - all[i].at);
   return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
 }
 /** The pictures with one more, allowing a shorter first picture on an empty part. */
 export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {
   const all = laidOver(b, p);
   const words = edges(b, said).starts.filter((t) => t >= p.t0 - EPS && t < p.t1 - EPS);
-  const minimum = all.length ? 1 : PICTURE_MIN_S;
   for (const t of words.length ? words : [p.t0]) {
     const at = inPart(p, t), next = Math.min(p.s, ...all.filter((x) => x.at >= at - EPS).map((x) => x.at));
-    if (all.some((x) => at >= x.at - EPS && at < x.end - EPS) || next - at < minimum) continue;
+    if (all.some((x) => at >= x.at - EPS && at < x.end - EPS)) continue;
+    const room = next - at;
+    if (!longEnough(room) || (all.length && room < 1)) continue;
     const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
-    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
+    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(room, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
   }
   return null;
 }
@@ -621,7 +624,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
   // A drawn scene fills the frame: its words stay with the captions, also until the blocks are placed anew.
   const seen = blocks.filter((b) => !scenes.some((s) => s.at < b.at + b.dur && b.at < s.at + s.dur));
   const type = style && seen.length ? { style, blocks: seen, fonts: { small: media.font!(style.fonts, 'small'), big: media.font!(style.fonts, 'big') } } : undefined;
-  return { ...(type && { type }), music, width, height, fps: first?.fps || 30, sources, shots, inserts, cards, captions, scenes };
+  return { ...(type && { type }), music, width, height, fps: first?.fps || DEFAULT_FPS, sources, shots, inserts, cards, captions, scenes };
 }
 
 // ---- history ----

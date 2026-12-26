@@ -27,10 +27,9 @@ import re
 from typing import Any
 
 from ..contract import RushesError
-from .board import STUMBLE_GAP_S, spell
+from .board import STUMBLE_GAP_S, long_enough, spell
 
 LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
-PART_MIN_S = 0.5  # a part shorter than this is no part
 SPAN_MIN_S = 0.04
 EPS = 1e-3
 TITLE_MOST = 120
@@ -65,7 +64,7 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
         t0 = float((entries.get(f"beats/{key}/start") or {}).get("t0", at["t0"]))
         t1 = float((entries.get(f"beats/{key}/end") or {}).get("t1", at["t1"]))
         t0, t1 = max(at["t0"], min(t0, at["t1"])), min(at["t1"], max(t1, at["t0"]))
-        if t1 - t0 < PART_MIN_S:  # a start and an end that were set apart and do not fit together
+        if not long_enough(t1 - t0):  # a start and an end that were set apart and do not fit together
             t0, t1 = at["t0"], at["t1"]
         spans = _spans(words.get(key), t0, t1, b["heard"]["trims"])
         rows.append(
@@ -127,7 +126,7 @@ def _edge_notes(doc: dict, words: dict[str, dict], kept: list[dict]) -> list[dic
         for i, w in enumerate(inside):
             whole = i == 0 or _SENTENCE.search(inside[i - 1][0]) if side == "start" else _SENTENCE.search(w[0])
             left = row["t1"] - w[1] if side == "start" else w[2] - row["t0"]
-            if whole and left >= PART_MIN_S and _why_not(said, side, w[k]) is None:
+            if whole and long_enough(left) and _why_not(said, side, w[k]) is None:
                 spots.append((w[k], row["id"]))
         spots = spots or [
             (b["at"][field], b["id"])
@@ -278,7 +277,7 @@ def check_result(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> 
         t0 = (entries.get(f"beats/{b['id']}/start") or {}).get("t0", b["at"]["t0"])
         t1 = (entries.get(f"beats/{b['id']}/end") or {}).get("t1", b["at"]["t1"])
         own = b["at"]["t1"] - b["at"]["t0"]
-        if t1 - t0 < min(PART_MIN_S, own) - EPS:
+        if t1 - t0 < own - EPS and not long_enough(t1 - t0):
             raise _no("That would leave nothing of this part.", "Remove the part instead.")
     if not any(r["keep"] for r in resolve(doc, words, entries)["parts"]):
         raise _no("At least one part has to stay.")

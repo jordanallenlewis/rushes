@@ -75,6 +75,18 @@ def test_pictures_lie_where_the_storyboard_shows_them():
     assert not odd and spans[0]["join_out"] == spans[1]["id"]
 
 
+@pytest.mark.parametrize("fps", [24, 30, 60])
+def test_a_picture_can_be_one_frame_short_of_half_a_second_in_the_part_or_file(fps):
+    clk = follow.Clock([{"src0": 0, "src1": 2, "f0": 0, "f1": 2 * fps}], [], fps)
+    for n in (fps // 2 - 1, fps // 2 - 2):
+        for seconds, frames in ((n / fps, 2 * fps), (2, n)):
+            spans, odd = lay([ask(shows("a.mp4"), spans=((0, seconds),))], clk, {"a.mp4": frames})
+            if n == fps // 2 - 1:
+                assert [(s["f0"], s["f1"]) for s in spans] == [(0, n)]
+            else:
+                assert not spans and odd["beat:01/picture"][0] == "not_possible"
+
+
 def test_the_speaker_never_flashes_between_two_pictures():
     clk, asks = clock((0.0, 9.0)), [ask(shows("a.mp4", at=1.0), shows("b.mp4", at=3.7), spans=((0.0, 9.0),))]
     at = lambda frames, gaps=(): [(s["f0"], s["f1"]) for s in lay(asks, clk, frames, gaps=gaps)[0]]  # noqa: E731

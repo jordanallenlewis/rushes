@@ -134,6 +134,23 @@ describe('shortening and moving', () => {
   it('snaps a dragged edge to the nearest word', () => {
     expect(sb.snap(a, words[A], p, 'end', words[A].words[3][2] + 0.05)).toBe(words[A].words[3][2]);
   });
+  it('allows a start exactly one frame short of half a second', () => {
+    const beat = board.beats[3], t = beat.at.t1 - 14 / 30;
+    const said: sb.Said = { ...words[D], words: [['Ready?', beat.at.t0, t], ['Go.', t, beat.at.t1]] };
+    expect(sb.step(beat, said, beat.at, 'start', 1)).toBe(t);
+    expect(sb.snap(beat, said, beat.at, 'start', t)).toBe(t);
+  });
+  it.each([0.466, 0.467, 0.48, 0.5])('allows up to one frame short when trimming to %f s', s => {
+    const t = p.t0 + s;
+    const said: sb.Said = { ...words[A], words: [['Stop.', p.t0, t], ['Go', t, p.t1]], no_end: [[p.t1, 'unfinished']] };
+    const doc = { ...board, beats: [a], left_out: [] };
+    const fits = s >= 0.467;
+    expect(sb.step(a, said, p, 'end', -1)).toBe(fits ? t : null);
+    expect(sb.snap(a, said, p, 'end', t)).toBe(fits ? t : p.t1);
+    expect(sb.resolve(doc, { [A]: said }, {}).edges?.[0].near).toEqual(fits ? { id: A, t } : null);
+    const [cut] = sb.resolve(doc, { [A]: said }, { [`beats/${A}/end`]: { t1: t } }).parts;
+    expect(cut.t1).toBeCloseTo(fits ? t : p.t1, 3);
+  });
   it('moves a part to a place, whatever the ranks are', () => {
     for (const flat of [false, true]) {
       const start = flat ? Object.fromEntries([A, B, C, D].map((id) => [`order/${id}`, { rank: 5 }])) : {};
@@ -230,6 +247,16 @@ describe('the pictures of a part', () => {
     expect(sb.holdPicture(b, p, files, 0, 0.5)![0].hold).toBe(1.1);
     expect(sb.holdPicture(b, p, files, 0, 5)![0].hold).toBe(1.2);
     expect(sb.holdPicture(b, p, files, 0, -5)![0].hold).toBe(0.5);
+  });
+  it.each([0.466, 0.467, 0.48, 0.5])('keeps the same minimum when placing, moving and resizing a picture with %f s left', s => {
+    const { b, p } = at([pic('a.mp4', 'one', starts[0], 0.2)]);
+    const t = starts[1];
+    const short = { ...p, s: sb.inPart(p, t) + s };
+    const fits = s >= 0.467;
+    expect(sb.startPicture(b, short, words[A], 0, 1)?.[0].start?.t).toBe(fits ? t : undefined);
+    expect(sb.holdPicture(b, p, [{ ...files[0], seconds: s }], 0, 1)?.[0].hold).toBe(fits ? s : undefined);
+    const empty = { ...p, s: sb.inPart(p, starts[0]) + s };
+    expect(sb.addPicture(board.beats[0], empty, words[A], files[1])?.[0].hold).toBe(fits ? s : undefined);
   });
   it('adds one where nothing is shown yet', () => {
     const { b, p } = at([pic('a.mp4', 'one', starts[0], 1)]);

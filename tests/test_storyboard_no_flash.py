@@ -180,6 +180,19 @@ def test_the_second_clip_starts_with_its_part_where_only_a_moment_of_it_is_left(
         assert beats[1]["seen"] == {"kind": "clip", "file": "b.mp4", "from": 1.0, "hold": hold}
 
 
+def test_a_picture_runs_on_for_one_frame_short_of_half_a_second():
+    first = {"kind": "still", "file": "a.png", "hold": 1.8, "otherwise": {"kind": "speaker"}}
+    then = first | {"file": "b.png", "start": {"t": 2.48, "word": "bridge"}}
+    beats = [
+        {"id": key, "at": {"file": "film", "t0": t, "t1": t + 2}, "rank": t, "keep": True,
+         "heard": {"trims": []}, "next": None, "why": "", "seen": seen}
+        for key, t, seen in [("a", 0, first), ("b", 2, then)]
+    ]  # fmt: skip
+    run_on.mend(beats, [])
+    assert beats[1]["seen"]["hold"] == 0.48
+    assert beats[1]["seen"]["more"][0]["start"] == then["start"]
+
+
 def test_pictures_chosen_by_hand_run_up_to_each_other():
     """The agent's view shows what the build makes of them; ``ui/tests/unit/storyboard.test.ts`` has the page's."""
     pics = [

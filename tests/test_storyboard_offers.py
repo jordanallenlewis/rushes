@@ -121,6 +121,12 @@ def test_an_offer_is_taken_or_left(it):
         it.do({"do": "take_offer", "offer": "nobody"})
 
 
+def test_an_offer_can_be_one_frame_short_of_half_a_second(it):
+    it.style(boat=BOAT | {"max_s": 0.48})
+    (offer,) = it.page()["offers"]
+    assert offer["seconds"] == 0.48 and offer["set"]
+
+
 def test_what_was_taken_off_by_hand_is_not_offered(it):
     path = it.run / "work/storyboard/proposal.json"
     doc = json.loads(path.read_text())

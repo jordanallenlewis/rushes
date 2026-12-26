@@ -159,6 +159,16 @@ def test_a_picture_is_added_swapped_and_removed(it):
     assert "shot_needed" not in part(got, B) and part(got, B)["pictures"][0]["seconds"] == 1.2
 
 
+def test_a_picture_can_be_one_frame_short_of_half_a_second(it):
+    picture = {"do": "picture", "part": 1, "file": "map.png"}
+    with pytest.raises(RushesError, match="no time"):
+        it.do(picture | {"seconds": 0.466})
+    assert it.ops() == []
+    it.do(picture | {"seconds": 0.467})
+    (pic,) = part(it.view(), A)["pictures"]
+    assert pic["seconds"] == 0.467 and "note" not in pic
+
+
 def test_the_page_and_the_approval_have_the_picture(it):
     it.do({"do": "picture", "part": 1, "file": "low-water.mp4", "word": "lay"})
     shown = page(Boards(), it.take, it.run, "talking-head", [], None, None, "")

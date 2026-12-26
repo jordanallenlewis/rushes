@@ -54,6 +54,7 @@ def test_speech_nobody_understood_comes_back_in_its_place():
         ([10.0, 12.3], [(6.0, 10.0), (12.3, 34.5)]),  # a bang in the middle
         ([5.0, 7.0], [(7.0, 34.5)]),  # over its start
         ([6.2, 34.4], []),  # a breath on each side is no part
+        ([6.48, 34.04], [(6.0, 6.48)]),  # only the first is within one frame of half a second
         ([5.0, 36.0], []),  # all of it is the loud moment
         ([40.0, 42.0], [(6.0, 34.5)]),  # beside it
     ],

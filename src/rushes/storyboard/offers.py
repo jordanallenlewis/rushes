@@ -20,6 +20,7 @@ from typing import Any
 from ..decision_id import rev_of
 from . import edits
 from .bind import _shown
+from .board import long_enough
 
 NEAR_S = 0.35  # a picture that starts this close to a word starts on it
 MOST = 40
@@ -84,12 +85,12 @@ class _Finder:
         if row is not None:
             pic = {"kind": clip["kind"], "file": clip["file"], "from": start, "hold": hold, "start": {"word": word, "t": t}}
             there = [p for p in self.shown[row["id"]] if p is not gone]
-            old = next((p for p in there if abs(self.at(row, p) - t) < edits.PART_MIN_S), None)
+            old = next((p for p in there if not long_enough(abs(self.at(row, p) - t))), None)
             rest = [p for p in there if p is not old]
             before = lambda x: sum(max(0.0, min(b, x) - a) for a, b in row["spans"])  # noqa: E731
             ends = [before(self.at(row, p)) for p in rest if self.at(row, p) > t]
             out["seconds"] = edits.r3(max(0.0, min([hold, row["s"] - before(t), *(e - before(t) for e in ends)])))
-            if out["seconds"] >= edits.PART_MIN_S:
+            if long_enough(out["seconds"]):
                 out["instead"] = old["file"] if old and old["file"] != clip["file"] else ""
                 out["set"] = [{"entry": f"beats/{row['id']}/seen", "to": laid([*rest, pic])}]
                 if gone is not None and (home := more["home"])["id"] != row["id"]:  # its words changed: it leaves the old place
@@ -122,7 +123,7 @@ class _Finder:
                 continue
             if any(self.by_hand(r["id"]) for r, _ in mine) or (same and any(self.by_hand(r["id"]) for r, _, _ in spots)):
                 continue  # somebody moved it, or took it off
-            r, w, t = next((s for s in spots if s[2] + edits.PART_MIN_S < s[0]["t1"]), spots[0])
+            r, w, t = next((s for s in spots if long_enough(s[0]["t1"] - s[2])), spots[0])
             home, gone = mine[0] if mine and was and not same else (None, None)
             self.offer("style", clip, r, w, t, start=start, hold=hold, home=home, gone=gone)
 

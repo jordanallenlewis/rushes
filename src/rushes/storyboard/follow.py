@@ -17,11 +17,11 @@ from typing import Any
 
 from ..broll import FLASH_S, VETO_TOL
 from ..decision_id import decision_key, ms
+from .board import long_enough
 
 HARD = ("none", "cut", "end", "")
 EDGE_S = 0.35  # a picture this close to an edge of its part starts or ends with it: no flash of what is under it
 HOLD_SLACK_S = 0.5
-MIN_S = 0.5  # a picture shown for less is a flash
 
 
 class Clock:
@@ -112,14 +112,14 @@ def pictures(
             clip_f0 = 0 if s["still"] else round(float(s["from"]) * fps)
             room = f1 - f0 if s["still"] else n - clip_f0
             if room < f1 - f0 - 1:
-                if room < round(MIN_S * fps):
+                if not long_enough(room / fps, fps):
                     say(ask, "not_possible", f"{s['file']} ends before the moment you chose")
                     continue
                 say(
                     ask, "adjusted", f"the clip is {room / fps:.1f} s, you asked for {(f1 - f0) / fps:.1f} s; the file ends there"
                 )
                 f1 = f0 + room
-            if f1 - f0 < round(MIN_S * fps):
+            if not long_enough((f1 - f0) / fps, fps):
                 say(
                     ask,
                     "not_possible",

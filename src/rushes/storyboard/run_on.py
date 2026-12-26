@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..broll import FLASH_S
+from .board import long_enough
 
 ROUND_S = 0.1  # the build counts in frames and hears the words a little earlier or later than the quick read did
 MOST = 200  # rounds: every one closes a gap or takes a picture out
@@ -99,10 +100,8 @@ def mend(beats: list[dict], files: list[dict]) -> None:
 
 def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[str, float]) -> str:
     """The first picture goes on until the second one starts, also over the start of the next part. Else why not: its file is too
-    short, or a shot that is still to be filmed, or a part too short for any picture, lies between. Where only a moment of the next part would be left for it
-    (``follow.MIN_S``: the build shows no picture for less), the second picture starts with that part instead."""
-    from .follow import MIN_S  # noqa: PLC0415
-
+    short, or a shot that is still to be filmed, or a part too short for any picture, lies between. If the first picture
+    would show too briefly in the next part, the second picture starts with that part."""
     first, gap = a["seen"], b["at"] - a["end"]
     begin = float(first.get("from") or 0.0)
     if first["kind"] != "still" and begin + (b["at"] - a["at"]) > length.get(first["file"], 0.0) + 0.005:
@@ -111,7 +110,8 @@ def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[
     between = range(a["beat"] + 1, b["beat"] + 1)
     if any(beats[k]["seen"]["kind"] == "missing" for k in between):
         return "a shot that is still to be filmed lies between them"
-    if any(0.005 < row[beats[k]["id"]]["s"] < MIN_S for k in between[:-1]):
+    lengths = (row[beats[k]["id"]]["s"] for k in between[:-1])
+    if any(s > 0.005 and not long_enough(s) for s in lengths):
         return "the part between them is too short to show a picture"
     mine = row[beats[a["beat"]]["id"]]
     _change(beats, a, hold=round(min(mine["from"] + mine["s"], b["at"]) - a["at"], 2))
@@ -120,7 +120,7 @@ def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[
         lasts = min(r["from"] + r["s"], b["at"]) - r["from"]
         if lasts <= 0.005:
             continue
-        if k == b["beat"] and lasts < MIN_S:
+        if k == b["beat"] and not long_enough(lasts):
             second = b["seen"]
             room = length.get(second["file"], 0.0) - float(second.get("from") or 0.0) if second["kind"] != "still" else r["s"]
             _change(beats, b, start=None, hold=round(min(b["end"] - b["at"] + lasts, max(room, b["end"] - b["at"])), 2))

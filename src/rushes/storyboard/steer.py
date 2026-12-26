@@ -25,6 +25,7 @@ from .. import edit_log, origin
 from ..broll import norm, phrase_tokens
 from ..contract import RushesError
 from . import approve, edits, offers, run_on, strategy
+from .board import long_enough
 from .run_on import played
 
 ABOUT_ONE_PART = (
@@ -46,7 +47,6 @@ CHANGES = (
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 NEAR_S = 0.15  # a change belongs to the large words that start this close to it (``changeBlock`` in ui/src/lib/boardType.ts)
-PICTURE_MIN_S = 0.5
 WORDS_MOST = 2000
 
 # What a storyboard is made from in a style. Another value makes the storyboard on disk an old one.
@@ -237,7 +237,7 @@ def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
             "file": s["file"], "kind": s["kind"], "from": s.get("from") or 0.0, "at": edits.r3(row["from"] + at),
             "seconds": edits.r3(plays), "word": (s.get("start") or {}).get("word", ""), "clip_seconds": clip,
         }  # fmt: skip
-        if plays < PICTURE_MIN_S:
+        if not long_enough(plays):
             pic["note"] = "there is no time to show it: it starts too late in the part or in the clip"
         elif left is not None and left < wanted - 0.05:
             pic["note"] = f"the clip ends {wanted - left:.1f} s before the moment you chose"
@@ -278,7 +278,7 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
 
 def _no_flash(pics: list[dict], length: dict[str, float]) -> None:
     """The pictures as the build shows them: the speaker never flashes up between two of them."""
-    pics = [p for p in pics if p["seconds"] >= PICTURE_MIN_S]
+    pics = [p for p in pics if long_enough(p["seconds"])]
     rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in pics]
     for pic, was, now in zip(pics, [dict(r) for r in rows], run_on.close(rows, length)):
         if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
@@ -451,7 +451,7 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         seen["from"] = float(c.get("from", 0.0))
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
-    if seen["hold"] < PICTURE_MIN_S:
+    if not long_enough(seen["hold"]):
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
     return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
 
