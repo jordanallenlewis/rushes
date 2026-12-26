@@ -230,7 +230,7 @@
   const ready = $derived(told !== null && b.making?.state === 'done' && b.making.started === told);
   $effect(() => {
     if (!b.doc || document.hidden) return; // nobody looks: the next poll tries again
-    const next = announce(readAnnounced(), take, profile, b.making);
+    const next = announce(readAnnounced(), b.making);
     if (!next) return;
     keepAnnounced(next);
     told = b.making!.started;
