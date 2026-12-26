@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 SCHEMA = "rushes.stage_store/2"
 KEEP = 3
 MANIFEST = "manifest.json"
+LISTS = (".json", ".txt")  # in this order they go out, a list before the texts of what it names
 _RECORD_SKIP = ("status", "at", "key", "secs", "inputs", "error", "kind", "fix", "note", "planned_key", "asked_key")
 
 
@@ -272,15 +273,20 @@ def _copy_in(store: _Dirs, tmp: _Dirs, plan: list[tuple[str, dict]], name: str, 
 def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
     """Move every staged file into the run folder; on any failure, undo the moves already made (each file a restore
     replaced comes back from its backup) and raise. Backups live in their own temporary folder (``bak``), apart from
-    the staged tree, so no restored path can name one."""
+    the staged tree, so no restored path can name one. What says something about other files (``LISTS``) goes out before
+    the first of them changes and comes in after the last: a kill never leaves it beside those of another result."""
     done: list[tuple[str, str | None]] = []  # (rel, backup name in bak or None)
+    lists = [rel for end in LISTS for rel in rels if rel.endswith(end)]
     try:
-        for i, rel in enumerate(rels):
+        for i, rel in enumerate([*lists, *(rel for rel in rels if rel not in lists)]):
             backup = None
             if _exists(out, rel):
                 backup = str(i)
                 _move(out, rel, bak, backup)
             done.append((rel, backup))
+            if rel not in lists:
+                _move(tmp, rel, out, rel)
+        for rel in reversed(lists):
             _move(tmp, rel, out, rel)
     except BaseException:
         for rel, backup in reversed(done):
@@ -288,7 +294,8 @@ def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
                 if backup is None:
                     parent, _, leaf = rel.rpartition("/")
                     base = out.get(parent)
-                    os.unlink(leaf, dir_fd=base) if _FD else os.unlink(base / leaf)
+                    with contextlib.suppress(FileNotFoundError):  # it had not come yet
+                        os.unlink(leaf, dir_fd=base) if _FD else os.unlink(base / leaf)
                 else:
                     _move(bak, backup, out, rel)
             except OSError as e:

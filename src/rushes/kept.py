@@ -16,6 +16,8 @@ Invariants:
 - The same for the storyboard, its approval and its withdrawal. Test: tests/test_undo_storyboard.py::test_undoing_a_storyboard_edit_makes_nothing_again
 - A result comes back only for its own pins, settings and stage version. Test: tests/test_undo_storyboard.py::test_a_kept_result_belongs_to_its_pins_profile_and_version
 - A copy that is gone or damaged only makes its stage run. Test: tests/test_kept.py::test_a_cleaned_or_damaged_copy_runs_the_stage
+- Killed while files are put back, the step does not count as finished and no video lies beside the list of another
+  result. Test: tests/test_join_kill.py::test_an_undo_stopped_after_every_file_step
 - Files of the newer result that the earlier one did not have are removed. Test: tests/test_kept.py::test_files_only_the_newer_result_had_are_gone
 """
 
@@ -211,13 +213,34 @@ def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
         return _put_back(ctx, st, key)
 
 
+def _say(ctx: Ctx, name: str, record: dict | None, *, whole: bool = False) -> dict | None:
+    """Change the record of a step in ``state.json`` (``whole``: put this one there); gives the one before. Not in the
+    history: the step does not run."""
+    p = _pipeline()
+    with p.STATE_LOCK:
+        state = p.load_state(ctx)
+        was = state["stages"].get(name)
+        if whole and record is None:
+            state["stages"].pop(name, None)
+        else:
+            state["stages"][name] = {**({} if whole else was or {}), **(record or {})}
+        p.write_artifact(p.state_path(ctx), "state", state)
+    return was
+
+
 def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     p = _pipeline()
     man = _found(ctx, st, key)
     if man is None:
         return False
     before_writing(ctx, st)  # what is there now stays available for a redo
-    record = stage_store.restore(ctx, st.name, man["key"], home=ctx.outdir)
+    was = _say(ctx, st.name, {"status": "running"})  # killed from here on, its files are of two results: none is finished
+    record = None
+    try:
+        record = stage_store.restore(ctx, st.name, man["key"], home=ctx.outdir)
+    finally:
+        if record is None:  # nothing was moved
+            _say(ctx, st.name, was, whole=True)
     if record is None:
         return False
     here = {f["path"] for f in man["files"]}
