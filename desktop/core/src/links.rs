@@ -2,7 +2,7 @@
 //!
 //! Any web page can open one, so a link only ever goes to a page of the studio. It cannot name a file or folder, start
 //! or change anything, and what it names is checked the way the engine checks names (`safe_name` in
-//! `src/rushes/serve/guard.py`).
+//! `src/rushes/serve/guard.py` for a project, `name_problem` in `src/rushes/profiles.py` for a profile).
 //!
 //! ```text
 //! rushes://new                                  a new project
@@ -12,6 +12,8 @@
 //! ```
 
 use crate::http::segment;
+use icu_normalizer::ComposingNormalizer;
+use icu_properties::{props::GeneralCategory as Gc, CodePointMapData};
 
 pub const SCHEME: &str = "rushes";
 const DEFAULT_PROFILE: &str = "talking-head";
@@ -59,8 +61,58 @@ fn slug(s: &str, least: usize, most: usize) -> bool {
 
 /// The route of a project's page, when both names are ones the engine would take.
 pub fn take_route(take: &str, profile: &str, page: &str) -> Option<String> {
-    (safe_name(take, true) && safe_name(profile, false) && !profile.contains('.'))
+    (safe_name(take, true) && profile_name(profile))
         .then(|| format!("/take/{}/{}/{page}", segment(take), segment(profile)))
+}
+
+/// Whether `name` can be the name of a profile: `name_problem` in `src/rushes/profiles.py`, sign by sign. Both sides are
+/// tested with `profile-names.json`.
+pub fn profile_name(name: &str) -> bool {
+    let kind = |c: char| CodePointMapData::<Gc>::new().get(c);
+    let letter_or_number = |c: char| {
+        use Gc::*;
+        matches!(
+            kind(c),
+            UppercaseLetter
+                | LowercaseLetter
+                | TitlecaseLetter
+                | ModifierLetter
+                | OtherLetter
+                | DecimalNumber
+                | LetterNumber
+                | OtherNumber
+        )
+    };
+    let picture = |c: char| kind(c) == Gc::OtherSymbol;
+    let inner = |c: char| {
+        letter_or_number(c)
+            || picture(c)
+            || matches!(c, '.' | '_' | '-' | '\u{200d}')
+            || matches!(
+                kind(c),
+                Gc::NonspacingMark | Gc::SpacingMark | Gc::SpaceSeparator
+            )
+    };
+    let low = name.to_lowercase();
+    name.chars().count() <= 128
+        && name.len() <= 200
+        && name.starts_with(|c: char| letter_or_number(c) || picture(c))
+        && name.chars().all(inner)
+        && !name.ends_with(|c: char| c == '.' || c.is_whitespace())
+        && !low.ends_with(".toml")
+        && !device(name)
+}
+
+/// A name that opens a device instead of a file on Windows, with any ending.
+fn device(name: &str) -> bool {
+    let plain = ComposingNormalizer::new_nfkc().normalize(name);
+    let low = plain.to_lowercase();
+    let stem = low.split('.').next().unwrap_or_default();
+    matches!(stem, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        || ["com", "lpt"].iter().any(|port| {
+            stem.strip_prefix(port)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+        })
 }
 
 /// `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, for a project also with spaces.
@@ -102,6 +154,12 @@ mod tests {
             "/take/Team%20demo/talking-head/run"
         );
         assert_eq!(to("rushes://take/a/vlog/review?x=1"), "/take/a/vlog/review");
+        assert_eq!(
+            to("rushes://take/a/promo-0.3-x/outputs"),
+            "/take/a/promo-0.3-x/outputs"
+        );
+        assert_eq!(to("rushes://take/a/k%C3%BCche"), "/take/a/k%C3%BCche/run");
+        assert_eq!(to("rushes://take/a/My%20style"), "/take/a/My%20style/run");
         assert_eq!(to("rushes://"), "");
         assert_eq!(
             to("rushes://style/paper-boat/quick-cuts"),
@@ -122,6 +180,11 @@ mod tests {
             "rushes://take/a/b/run/extra",
             "rushes://take/a/b/delete",
             "rushes://take/a/%zz",
+            "rushes://take/a/..",
+            "rushes://take/a/%2e%2e",
+            "rushes://take/a/b%2Fc",
+            "rushes://take/a/b%00",
+            "rushes://take/a/mine%402",
             "rushes://take/a/x');alert(1)//",
             "new",
             "rushes://style",
@@ -155,6 +218,18 @@ mod tests {
         };
         assert!(to(3, 1).is_some() && to(30, 60).is_some());
         assert!(to(2, 1).is_none() && to(31, 1).is_none() && to(3, 61).is_none());
+    }
+
+    #[test]
+    fn the_name_of_a_profile_follows_the_engines_rule() {
+        let names: std::collections::HashMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("profile-names.json")).unwrap();
+        for (kind, good) in [("good", true), ("bad", false)] {
+            assert!(names[kind].len() > 10);
+            for name in &names[kind] {
+                assert_eq!(profile_name(name), good, "{name:?}");
+            }
+        }
     }
 
     #[test]

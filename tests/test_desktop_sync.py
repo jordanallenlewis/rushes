@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import app_version  # noqa: E402
 
+from rushes.profiles import name_problem  # noqa: E402
 from rushes.serve import app as serve_app  # noqa: E402
 from rushes.serve import spec  # noqa: E402
 
@@ -98,3 +99,13 @@ def test_the_start_page_has_the_studios_colours():
 def test_the_app_opens_the_files_the_engine_takes():
     media = re.search(r"MEDIA: \[&str; \d+\] = \[(.*?)\];", rust("core/src/footage.rs"), re.S).group(1)
     assert {f".{e}" for e in re.findall(r'"(\w+)"', media)} == serve_app.VIDEO_EXT | serve_app.AUDIO_EXT
+
+
+def test_a_link_can_name_every_profile_the_list_shows():
+    """One rule in two languages: the app is tested with the same names (links.rs)."""
+    from tests.test_profile_names import BAD, GOOD  # noqa: PLC0415
+
+    names = json.loads((DESKTOP / "core/src/profile-names.json").read_text(encoding="utf-8"))
+    assert set(GOOD) <= set(names["good"]) and set(BAD) <= set(names["bad"])
+    assert [n for n in names["good"] if name_problem(n)] == [] and [n for n in names["bad"] if not name_problem(n)] == []
+    assert 'include_str!("profile-names.json")' in (DESKTOP / "core/src/links.rs").read_text(encoding="utf-8")
