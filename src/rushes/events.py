@@ -684,19 +684,21 @@ class Events:
         models: list[str] | None = None,
         stage: str | None = None,
         video_t: float | None = None,
-    ) -> None:
+    ) -> bool:
         """Something the user should know or fix while the running stage goes on in a degraded way (a missing model):
         ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names.
         ``stage`` names the stage when the caller is a thread it started (a remote worker's warning, relayed).
-        A new wording needs its plain sentence for the studio: tests/data/notices.json, ui/src/lib/noticeLines.ts."""
+        A new wording needs its plain sentence for the studio: tests/data/notices.json, ui/src/lib/noticeLines.ts.
+        False when no stage runs, so nobody was told."""
         with self._lock:
             stage = self._current(stage)
             if stage is None:
-                return
+                return False
             extra: dict[str, Any] = {"models": list(models)} if models else {}
             if video_t is not None:
                 extra["video_t"] = video_t
             self.emit("notice", stage, kind=kind, message=message[:2000], fix=fix, **extra)
+            return True
 
     def model(self, state: str, secs: float) -> None:
         """The local model the run will ask: ``loading`` (a sleeping server loads it again), then ``ready`` or ``down``;

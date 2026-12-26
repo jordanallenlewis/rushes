@@ -139,7 +139,7 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
 - **Paths are confined** to the session folder (`rushes mcp --root`, which the adapters set to the take or session
   folder). `take` and `out` are resolved, symlinks included, and refused when they land outside it (`..`, absolute
   paths elsewhere, a symlink out). A `take` or an `out` inside a project's folder is refused too: its versions, its draft and its trash lie there.
-- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `-`, `_`); there
+- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `.`, `-`, `_`); there
   is no `profile_path` argument. Each tool child runs through `rushes.agent.child`, which sets
   `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in profiles and your own
   `~/.config/rushes/profiles`, never in `./profiles`, a take folder or `RUSHES_PROFILE_PATH`. It also sets
