@@ -83,34 +83,45 @@ def test_a_file_that_was_replaced_ends_the_old_storyboard(tmp_path):
     assert not best.finished(doc | {"made": {"by": "rules"}}, look) and not best.finished(None, look)
 
 
-def test_stopped_at_any_moment_the_best_version_is_there(again, monkeypatch):
-    """Every write is one whole storyboard, and none of them is worse than the one before: a kill between two loses nothing."""
+class Stopped(BaseException):
+    """As a kill: nothing in between may catch it."""
 
-    class Stopped(BaseException):
-        pass
 
-    m, _ = again()
-    by_kind(monkeypatch, story=understood(ending=6))
-    m.make(improve=False)
-    good = on_disk(m)
-    m, told = again()
-    left = [3]
+@pytest.mark.parametrize("after", [1, 4, 12, 30, 45, 52])
+def test_stopped_at_any_moment_the_best_version_is_there(again, monkeypatch, tmp_path, after):
+    """Ended inside any question, of the ideas, of a comparison or of a round, the last whole version is on disk, and one that
+    was finished before is only gone when a better one took its place."""
+    from tests.test_storyboard_rounds import HARBOUR, LONG, STRONG, Model, fault, first_line, run
 
-    def reply(req):
-        left[0] -= 1
-        if left[0] < 0:
-            raise Stopped
-        return (
-            {"misheard": [{"line": 1, "meant": "", "heard": "a", "write": "b", "sure": False}]}
-            if "words" in req["label"]
-            else None
-        )
+    monkeypatch.setattr("rushes.storyboard.rounds.means_of", lambda story: STRONG)
+    mend = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+    model, asked, written = Model(likes=HARBOUR, finds=[[fault(1, "sister")]], **{"rework mend": mend}), [], []
 
-    answers(monkeypatch, *[reply] * 50)
-    with pytest.raises(Stopped):
+    def made(stop=None):
+        m, _ = again(spoken(LONG), **{"retakes.enabled": False})
+        real = m.write
+        monkeypatch.setattr(m, "write", lambda doc: written.append(json.loads(json.dumps(real(doc)))) or doc)
+
+        def reply(req):
+            asked.append(req["label"])
+            if stop and len(asked) > stop:
+                raise Stopped
+            return model(req)
+
+        answers(monkeypatch, *[reply] * 600)
         m.make()
-        raise Stopped
-    assert on_disk(m)["beats"] == good["beats"] and on_disk(m)["title"] == good["title"]
+        return m
+
+    with pytest.raises(Stopped):
+        made(after)
+    folder = tmp_path / "run/work/storyboard"
+    assert best.there(folder)["beats"] == written[-1]["beats"]
+    done = best.there(made().dir)
+    assert first_line(done).startswith("Nobody in the harbour")
+    asked.clear()
+    with pytest.raises(Stopped):
+        made(after)
+    assert first_line(best.there(folder)).startswith("Nobody in the harbour")
 
 
 def test_a_version_is_another_video_and_says_what_is_different(again, monkeypatch):

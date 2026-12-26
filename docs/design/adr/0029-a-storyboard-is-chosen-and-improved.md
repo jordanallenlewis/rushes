@@ -25,7 +25,9 @@ or another order, and it handed over whatever was left. Making it again put the 
 - **A bar in plain words** (`judge.BAR`). It ends when a full round finds nothing that matters. When the time, the rounds or
   the ideas are used up first, the storyboard says what is still weak and asks at most two questions.
 - **Never worse.** `proposal.json` is the best version so far at every moment. Only a version that wins takes its place, also
-  against the storyboard from before and against one another session made meanwhile (`best.py`). Another purpose, style or
+  against the storyboard from before and against one another session made meanwhile (`best.py`). The winner of the ideas is
+  then finished without another comparison: its beats get pictures, titles and reasons, and a beat too short to be heard joins
+  its neighbour. Another purpose, style or
   recording is another question and starts anew.
 - **The model decides how it is asked.** One with little room gets one idea, one fault and a few parts at a time. What was not
   done is written down.
@@ -37,8 +39,9 @@ or another order, and it handed over whatever was left. Making it again put the 
 - A fixed number of rounds: too many for a good first idea, too few for a hard one.
 
 ## Consequences
-- A storyboard takes minutes and some 40 to 150 questions with a model that is not on this computer, against about 20 before.
-  The first version shows as early as before.
+- It costs more. Measured on eight recordings of up to a few minutes with a model that is not on this computer: 49 to 128
+  questions where something is said, against 13 to 38 before, and 2 to 6 minutes until it is ready, against 2 to 5. A first
+  version could be played after 2 to 6 seconds, as before; the one recording without speech took 28.
 - The rules still hold: whole sentences, no answer before its question. An idea keeps at least 60 % of what can be used when
   no length is asked for. A repair may take out up to 35 % of what plays, as before, and has to win for it.
 - A title or a line that is not true is mended by a comparison in which the judges are told what the recordings say. A written

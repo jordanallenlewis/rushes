@@ -552,7 +552,10 @@ class Work:
             tell=self.maker.tell, write=self.write_small, reader=self.maker.reader, seconds=self.maker.seconds
         )
         self.say(f"Round {self.rounds}: mending one thing at a time")
-        doc = review.improve(story, self.best.plan, self.document, guarded, looks=LOOKS_SMALL, hint=ideas.said_of(self.seen.open))
+        doc = review.improve(
+            story, self.best.plan, self.document, guarded, looks=LOOKS_SMALL, hint=ideas.said_of(self.seen.open),
+            wins=lambda old, new: self.beats(self.document(old), self.document(new)) == 1,
+        )  # fmt: skip
         self.found += [{**f, "round": self.rounds} for f in doc["review"] if f.get("did") != "still open"]
         plan = best.plan_of(story, doc)
         if plan is not None:

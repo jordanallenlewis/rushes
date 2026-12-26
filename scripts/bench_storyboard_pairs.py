@@ -3,7 +3,8 @@
 ``rushes storyboard make FOLDER --json > FOLDER.json`` writes a storyboard; do it per recording with each version of Rushes,
 each on its own copy, in two folders under the same names. The recording stays beside its storyboard: what may leave this
 computer is checked against it, as in Rushes itself. This shows every pair to several judges, in both orders, never saying which is which. The judges
-are asked other questions than the ones Rushes asks itself (``rushes.storyboard.judge``), and ``--model`` can name models that
+are asked other questions than the ones Rushes asks itself (``rushes.storyboard.judge``), one of them knows everything that
+was said in the recordings, and ``--model`` can name models that
 did not make the storyboards. A pair is won by more than half of all answers with at least two more than the other side.
 
 The storyboards hold the recordings' words: keep them outside the repository.
@@ -29,11 +30,12 @@ from rushes.storyboard.judge import watched
 SYSTEM = "You have watched two finished videos. You say honestly which one is better, and you have no stake in it. Answer with JSON only."
 JUDGES = {
     "friend": "You will send one of these to a friend who does not know the subject, and your name is on it. Which one do you send?",
-    "owner": "You are the person who was filmed. Which one tells it truly, shows you well and leaves out nothing that matters?",
+    "owner": "You are the person who was filmed, and you know everything you recorded. Which one tells it truly, shows you well and "
+    "leaves out nothing that matters?",
     "editor": "You cut videos for a living and must sign one of these off. Which one has the better beginning, order, tightness and end?",
 }
 TASK = """{who}
-
+{recorded}
 FIRST
 {a}
 
@@ -51,6 +53,23 @@ SCHEMA = {
 }
 
 
+def both(old: Path, new: Path) -> tuple[dict[str, tuple[dict, dict]], list[str]]:
+    """Name -> the two storyboards, and the names where one of them is missing or failed."""
+    names = sorted({x.stem for x in old.glob("*.json")} | {x.stem for x in new.glob("*.json")})
+    got = {n: (board(old / f"{n}.json"), board(new / f"{n}.json")) for n in names}
+    return {n: (a, b) for n, (a, b) in got.items() if a and b}, [n for n, (a, b) in got.items() if not (a and b)]
+
+
+def recorded(docs: tuple[dict, ...]) -> str:
+    """Everything that was said, in the order it was recorded, out of what plays and what was left out of one storyboard."""
+    rows = {
+        (b["at"]["file"], b["at"]["t0"]): b["heard"]["text"]
+        for b in [*docs[0]["beats"], *docs[0]["left_out"]]
+        if not b.get("again")
+    }
+    return "\n".join(text for _, text in sorted(rows.items()) if text)
+
+
 def board(path: Path) -> dict | None:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -59,12 +78,15 @@ def board(path: Path) -> dict | None:
         return None
 
 
-def ask(ctx: Ctx, cfg: dict, model: str, who: str, old: str, new: str, flip: bool) -> tuple[int | None, str]:
+def ask(ctx: Ctx, cfg: dict, model: str, who: str, old: str, new: str, said: str, flip: bool) -> tuple[int | None, str]:
     """1: the new one, -1: the old one, 0: equal, None: no answer; with the reason."""
     a, b = (new, old) if flip else (old, new)
-    user = TASK.format(who=JUDGES[who], a=a, b=b)
+    told = f"\nEverything that was said in the recordings:\n{said}\n" if who == "owner" and said else ""
+    user = TASK.format(who=JUDGES[who], recorded=told, a=a, b=b)
     with bound(ctx):
-        got = llm.ask_tiers({**cfg, "model": model or cfg.get("model", ""), "max_tokens": 200}, SYSTEM, user, SCHEMA, label="pair")
+        got = llm.ask_tiers(
+            {**cfg, "model": model or cfg.get("model", ""), "max_tokens": 200}, SYSTEM, user, SCHEMA, label="pair"
+        )
     if not got.data:
         return None, got.why
     if got.data["pick"] == "equal":
@@ -98,11 +120,13 @@ def main() -> int:
     args = p.parse_args()
     prof = load(args.profile, overrides=args.set)
     cfg = prof.section("llm")
-    names = sorted({x.stem for x in args.old.glob("*.json")} & {x.stem for x in args.new.glob("*.json")})
-    pairs = {n: (x, y) for n in names if (x := board(args.old / f"{n}.json")) and (y := board(args.new / f"{n}.json"))}
+    pairs, missing = both(args.old, args.new)
     jobs = [(n, m, who, flip) for n in pairs for m in args.model or [""] for who in JUDGES for flip in (False, True)]
-    shown = {n: tuple(watched(d) for d in both) for n, both in pairs.items()}
-    of = {n: Ctx(args.new / n, args.new / n / "_rushes" / prof.name / "work/storyboard", prof, apply_take_profile=False) for n in pairs}
+    shown = {n: (*(watched(d) for d in docs), recorded(docs)) for n, docs in pairs.items()}
+    of = {
+        n: Ctx(args.new / n, args.new / n / "_rushes" / prof.name / "work/storyboard", prof, apply_take_profile=False)
+        for n in pairs
+    }
     with ThreadPoolExecutor(args.at_once) as pool:
         got = list(pool.map(lambda j: ask(of[j[0]], cfg, j[1], j[2], *shown[j[0]], j[3]), jobs))
     rows = []
@@ -110,12 +134,27 @@ def main() -> int:
         mine = [(job, vote, why) for job, (vote, why) in zip(jobs, got) if job[0] == n]
         votes = [v for _, v, _ in mine]
         said = [{"model": j[1], "judge": j[2], "new_first": j[3], "vote": v, "reason": w} for j, v, w in mine]
-        rows.append({"take": n, "won": verdict(votes), "new": votes.count(1), "old": votes.count(-1), "equal": votes.count(0), "said": said})
+        rows.append(
+            {
+                "take": n,
+                "won": verdict(votes),
+                "new": votes.count(1),
+                "old": votes.count(-1),
+                "equal": votes.count(0),
+                "said": said,
+            }
+        )
         none = f"  no answer {votes.count(None)}: {next(w for _, v, w in mine if v is None)[:160]}" if None in votes else ""
         print(f"{n:<20} {rows[-1]['won']:<4} new {votes.count(1):>2}  old {votes.count(-1):>2}  equal {votes.count(0):>2}{none}")
     won = Counter(r["won"] for r in rows)
-    print(f"\n{len(rows)} pairs: new {won['new']}, old {won['old']}, tie {won['tie']}; by chance alone p = {chance(won['new'], won['old']):.3f}")
-    print(f"single answers: new {sum(r['new'] for r in rows)}, old {sum(r['old'] for r in rows)}, equal {sum(r['equal'] for r in rows)}")
+    print(
+        f"\n{len(rows)} pairs: new {won['new']}, old {won['old']}, tie {won['tie']}, no answer {won['?']}; by chance alone p = {chance(won['new'], won['old']):.3f}"
+    )
+    print(
+        f"single answers: new {sum(r['new'] for r in rows)}, old {sum(r['old'] for r in rows)}, equal {sum(r['equal'] for r in rows)}"
+    )
+    if missing:
+        print(f"not compared, because one of the two is missing or failed: {', '.join(missing)}")
     if args.out:
         args.out.write_text(json.dumps({"rows": rows, "won": dict(won)}, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0

@@ -187,7 +187,9 @@ working on. What you see is always the best version so far.
 - **Ready for you** appears once, when it is done. If something is still weak, a line under the title says what, and at most
   two questions ask for what would help.
 
-It takes at most 6 minutes with a model (`review.storyboard_minutes` in the profile). Made again for the same recordings, a new
+After the first version it goes on for up to 6 minutes with a model (`review.storyboard_minutes` in the profile), and a
+little longer to write down what is left to know. Under **History** you read how many versions were compared and why it
+ended. Made again for the same recordings, a new
 storyboard takes the place of the one you had only when it is the better video.
 
 ## Choose the pictures over a part

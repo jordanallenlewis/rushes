@@ -296,6 +296,8 @@ def test_what_the_model_can_do_decides_how_it_is_asked(make, monkeypatch):
     assert small.small and small.at_once == 3 and small.sees and small.rounds < rounds.ROUNDS
     monkeypatch.setattr(skill_guides, "context", lambda cfg: 65536)
     assert not real(story("local", "openai-compatible", "http://127.0.0.1:1/v1", "m")).small
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 0)
+    assert real(story("local", "openai-compatible", "http://127.0.0.1:1/v1", "m")).small  # it does not say how much it holds
     program = real(story("hosted", "cli:claude-code", None, "x"))
     assert not program.small and not program.sees and program.at_once > 1
 
@@ -548,3 +550,108 @@ def test_a_detour_the_editor_names_may_go(make):
     assert "numbered by my sister" not in text and "Hello and welcome" in text and doc["made"]["ended"] == "bar"
     row = next(r for r in doc["review"] if r["check"] == "one point" and r["kept"])
     assert row["did"] == "without what leads away from it"
+
+
+def test_a_tie_leaves_the_best_one_in_place(make):
+    mend = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+    reworks = {f"rework {w}": mend for w in ("mend", "order", "opening", "point")}
+    _, told, asked, doc = make(Model(finds=[[fault()]], comparison={"difference": "d", "better": "same"}, **reworks))
+    assert any("rework" in r["label"] for r in asked) and first_line(doc).startswith("Hello and welcome")
+    assert not any(k == "improved" for k, _ in told) and [r["won"] for r in doc["made"]["ideas"]][0]
+
+
+def test_the_page_hears_in_one_line_what_is_being_done(make):
+    mend = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+    _, told, _, _ = make(Model(finds=[[fault(what="Nobody knows yet which boat is meant " * 8)], []], **{"rework mend": mend}))
+    lines = [(d["round"], d["say"]) for k, d in told if k == "doing"]
+    assert [r for r, _ in lines] == sorted(r for r, _ in lines) and len({s for _, s in lines}) >= 6
+    text = " | ".join(s for _, s in lines)
+    for part in ("Thinking of different ways", "Comparing 4 versions", "Choosing the pictures", "Round 1: reading it with fresh eyes",
+                 "Round 1: mending what readers stumbled over", "Round 1: comparing"):  # fmt: skip
+        assert part in text
+    assert all(len(s) <= rounds.LINE_MOST and "\n" not in s for _, s in lines)
+
+
+def test_the_plain_story_and_the_others_are_asked_for_at_the_same_time(make):
+    """Each waits until the other one has been asked as well: one after the other, neither would ever be answered."""
+    import threading
+
+    both, met = threading.Barrier(2, timeout=5), []
+
+    def model(req):
+        if req["label"].endswith((" ideas", " promise")) and len(met) < 2:
+            both.wait()
+            met.append(req["label"])
+        return Model()(req)
+
+    make(model, rounds.Means(at_once=2))
+    assert len(met) == 2
+
+
+def test_a_picture_that_hurts_is_changed_when_the_video_with_the_other_one_wins(make, monkeypatch):
+    from tests import test_storyboard_rounds as here
+    from tests.storyboard_look import row, shot
+
+    look = spoken(LONG, [row("crane.mp4", "footage", shots=[shot(0, 8, None)], duration=8.0)])
+    monkeypatch.setattr(here, "spoken", lambda texts: look)
+    monkeypatch.setattr(judge, "_still", lambda story, seen: "a.jpg")
+    monkeypatch.setattr(judge, "_jpeg", lambda path: "x")
+    checks = [{"faults": [{"beat": 2, "what": "Nobody sees the boat here", "better": "P2", "matters": True}]}, {"faults": []}]
+
+    def go(likes):
+        left = list(checks)
+        found = {"picture check": lambda r: left.pop(0) if len(left) > 1 else left[0]}
+        _, _, asked, doc = make(Model(likes=likes, **found), rounds.Means(at_once=1, sees=True))
+        assert any(r["cfg"].get("images") for r in asked) and doc["made"]["saw_pictures"]
+        return doc["beats"][1]["seen"].get("file")
+
+    assert go("crane (crane.mp4)") == "crane.mp4"
+
+
+def test_a_false_title_is_changed_and_the_judges_know_what_is_true(make):
+    wrong = {
+        "where": "title",
+        "beat": 0,
+        "words": "Eleven years",
+        "what": "It was ten years",
+        "true_is": "It was ten years and a day",
+        "matters": True,
+    }
+    looks = [{"faults": [wrong]}, {"faults": []}]
+    titles = [
+        ["Eleven years under water", "A boat under water", "Under water"],
+        ["The boat that was under water", "The boat from under water", "A boat again"],
+    ]
+
+    def named(req):
+        late = any("fresh eyes" in x for x in said)
+        return {"titles": titles[late], "best": 1}
+
+    said = []
+    better = lambda r: {"difference": "d", "better": Model(likes="Title: The boat that").better(r["user"])}  # noqa: E731
+    model = Model(
+        facts=lambda r: said.append("fresh eyes") or (looks.pop(0) if len(looks) > 1 else looks[0]),
+        title=named,
+        comparison=better,
+    )
+    _, _, asked, doc = make(model)
+    assert doc["title"] == "The boat that was under water"
+    assert any("It was ten years and a day" in r["user"] for r in asked if r["label"].endswith("comparison"))
+
+
+def test_a_small_model_judges_a_repair_as_somebody_who_only_sees_the_video(make):
+    drop = {"check": "repeats", "beat": 1, "what": "The greeting adds nothing", "fix": "drop", "first": 1, "last": 1, "after": 0, "picture": "",
+            "from_word": "", "say": ""}  # fmt: skip
+    _, _, asked, doc = make(Model(likes='heard: "This boat', finds=[[fault()], []], **{"second look": drop}), SMALL)
+    assert first_line(doc).startswith("This boat")
+    pairs = [r["user"] for r in asked if r["label"].endswith("comparison")]
+    assert pairs and not any("Everything that was recorded" in u or "part 1" in u for u in pairs)
+
+
+def test_a_small_repair_that_does_not_win_is_not_kept(make):
+    drop = {"check": "repeats", "beat": 1, "what": "The greeting adds nothing", "fix": "drop", "first": 1, "last": 1, "after": 0, "picture": "",
+            "from_word": "", "say": ""}  # fmt: skip
+    _, _, _, doc = make(Model(likes='heard: "Hello', finds=[[fault()]], **{"second look": drop}), SMALL)
+    assert first_line(doc).startswith("Hello") and not any(
+        r["kept"] for r in doc["review"] if r["what"].startswith("The greeting")
+    )

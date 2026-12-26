@@ -219,3 +219,34 @@ def test_a_fault_of_the_whole_needs_no_words_and_a_lost_one_is_no_praise(two, mo
     seen = judge.look(rounds.one_by_one, st, plan, old, sees=False, small=False)
     assert not seen.open and not judge.good_enough(seen)
     assert next(r["state"] for r in judge.bar(seen) if r["check"] == "order") == "open"
+
+
+def test_every_finding_of_every_reader_counts(two, monkeypatch):
+    """Each of the four finds something that matters, and each shows on the bar as weak, with the reason."""
+    st, plan, old, _ = two
+    lines = {
+        "stranger": ({"about": "?", "stays": False, "why": "The greeting tells me nothing", "words": "Hello"}, "opening"),
+        "editor": ({"faults": [{"beat": 2, "check": "order", "words": "two summers", "what": "Out of what did they get it", "matters": True}]}, "order"),
+        "facts": ({"faults": [{"where": "point", "beat": 0, "words": "floats again", "what": "Nobody says again", "true_is": "It floats", "matters": True}]}, "truth"),
+        "picture check": ({"faults": [{"beat": 1, "what": "The picture is black", "better": "none", "matters": True}]}, "pictures"),
+    }  # fmt: skip
+    monkeypatch.setattr(judge, "_still", lambda story, seen: "a.jpg")
+    monkeypatch.setattr(judge, "_jpeg", lambda path: "x")
+    beat = next(k for k, b in enumerate(old["beats"], 1) if "two summers" in b["heard"]["text"])
+    lines["editor"][0]["faults"][0]["beat"] = beat
+    asked = answers(monkeypatch, *[lambda r: lines[r["label"].removeprefix("storyboard ")][0]] * 4)
+    seen = judge.look(rounds.one_by_one, st, plan, old, sees=True, small=False)
+    assert {f["lens"] for f in seen.open if f["by"] == "model"} == {"stranger", "editor", "facts", "pictures"}
+    state = {r["check"]: r for r in judge.bar(seen)}
+    for _, check in lines.values():
+        assert state[check]["state"] == "weak" and state[check]["why"]
+    assert "Parts left out" not in asked[1]["user"]
+
+
+def test_the_facts_are_held_against_what_was_recorded_and_not_only_what_plays(two, monkeypatch):
+    st, _, _, new = two  # the greeting is not in the new one
+    asked = answers(monkeypatch, *[{"faults": []}] * 3)
+    judge.facts(st, new)
+    assert "welcome back" in asked[0]["user"] and "SECRETREASON" in asked[0]["user"]
+    judge.facts(st, new, range(0, 1))  # a small model gets the parts around these beats, and what the title is about
+    assert "What was recorded around these beats" in asked[1]["user"] and "eleven years" in asked[1]["user"]

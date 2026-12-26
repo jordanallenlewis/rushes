@@ -566,9 +566,20 @@ def vary(story: Story, plan: Plan) -> None:
             return
 
 
-def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any, *, looks: int = ROUNDS, hint: str = "") -> dict:
+def improve(
+    story: Story,
+    plan: Plan,
+    document: Callable[..., dict],
+    maker: Any,
+    *,
+    looks: int = ROUNDS,
+    hint: str = "",
+    wins: Callable[[Plan, Plan], bool] | None = None,
+) -> dict:
     """Look, repair, compare, keep the better one; every kept repair is an event with the new document. This is the round of a
-    small model (``rounds``): one fault and one repair in each question. ``hint``: what its readers found."""
+    small model (``rounds``): one fault and one repair in each question. ``hint``: what its readers found; ``wins``: whether
+    the second plan is the better one, when somebody else than ``prefers`` is to say it."""
+    wins = wins or (lambda old, new: prefers(story, old, new) is True)
     if plan.waiting:
         return document(plan)
     started = time.monotonic()
@@ -612,7 +623,7 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any,
             if b > a + 1.0:
                 row["did"] = f"{did}: not kept, it makes a new fault ({faults(story, new)[0]['what']})"
             else:
-                row["kept"] = prefers(story, plan, new) is True
+                row["kept"] = wins(plan, new)
                 if not row["kept"]:
                     row["did"] = f"{did}: not kept, it was no better"
         found.append(row)

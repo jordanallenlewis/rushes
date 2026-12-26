@@ -203,10 +203,11 @@ can do decides how it is asked:
 | Model | How it is asked |
 |---|---|
 | A service or a signed-in program, or a local model with room for 24,000 tokens or more | Whole running orders at once, two viewers in every comparison, up to 6 rounds. Not on this computer: up to 6 questions side by side; local: as many as the server has slots |
-| A local model with less room, or one that does not say how much it has | One idea, one fault and at most 6 parts in each question, one viewer, up to 3 rounds |
+| A local model with less room, or one that does not say how much it has | One other idea, one fault and one repair in each question, the readers get at most 6 beats at a time, one viewer, up to 3 rounds. The questions about the story and the repairs still hold all that was said |
 | None | The sketch from the rules, and it says so. A finished storyboard from before stays |
 
-`review.storyboard_minutes` (6) is the most time it takes. `rushes storyboard show` says under "How it was made" how many
+`review.storyboard_minutes` (6) is the time for the comparing and the rounds. The first storyboard takes what it takes, and a
+last minute goes into what is left to know. `rushes storyboard show` says under "How it was made" how many
 versions were compared, how many rounds there were, why it ended and what nobody could look at.
 
 `python scripts/bench_storyboard_pairs.py OLD_DIR NEW_DIR` compares two sets of storyboards of the same recordings blind.

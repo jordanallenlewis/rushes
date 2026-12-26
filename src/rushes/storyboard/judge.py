@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import broll
 from ..util import log
-from . import board
+from . import board, promise
 from .board import Plan, clock_text
 from .propose import DESCRIBE_MOST, _jpeg, _obj, _text, no_numbers
 
@@ -42,6 +42,7 @@ FIRST_S = 15.0  # what the stranger gets
 MATTERS = 0.8  # the weight from which on a fault that code can prove counts (``review.faults``)
 FINDINGS_MOST = 4  # of one reader
 WINDOW = 6  # beats a small model reads at a time
+AROUND = 3  # recorded parts on each side of a beat that it is held against
 
 WATCHER = (
     "You watch videos; you do not make them. Judge only by what you see and hear, as an ordinary person with little time. "
@@ -200,7 +201,7 @@ EDITOR_CHECKS = {
     "ending": "an end that does not close: it just stops, or goes on after the last thought",
 }  # fmt: skip
 
-FACTS_TASK = """Everything that was recorded, in numbered parts:
+FACTS_TASK = """{which}, in numbered parts:
 {parts}
 
 From this a video was made. What is heard in it, in this order:
@@ -313,6 +314,19 @@ def editor(
     return out
 
 
+def _near(story: Story, doc: dict, only: range | None) -> list[dict]:
+    """The recorded parts these beats have to be held against: all, or for a few beats those around them, and with the first
+    ones what comes nearest to the title and the point."""
+    if only is None:
+        return story.units
+    mine = {n + k for i in only for n in doc["beats"][i].get("units") or [] for k in range(-AROUND, AROUND + 1)}
+    if only[0] == 0:
+        said = promise.stems(f"{doc['title']} {doc['point']}")
+        rows = sorted(story.recorded, key=lambda u: -len(said & promise.stems(u["text"])))
+        mine |= {u["n"] for u in rows[: 4 * AROUND]}
+    return [u for u in story.recorded if u["n"] in mine]
+
+
 WHERE = ("title", "point", "beat title", "reason", "words")
 
 
@@ -320,6 +334,8 @@ def facts(story: Story, doc: dict, only: range | None = None) -> list[dict] | No
     """Every statement against the recordings. The reasons are in it as statements to check, not to be convinced by."""
     beats = [(k, b) for k, b in enumerate(doc["beats"], 1) if only is None or k - 1 in only]
     written = [f"title: {doc['title']}"] * bool(doc["title"]) + [f"point: {doc['point']}"] * bool(doc["point"])
+    if only is not None and only[0]:
+        written = []  # the first beats were held against them
     for k, b in beats:
         written += [f"beat {k}, title: {b['title']}"] * bool(b["title"]) + [f"beat {k}, reason: {b['why']}"] * bool(b["why"])
     heard = "\n".join(f'Beat {k}: "{b["heard"]["text"]}"' for k, b in beats if b["heard"]["text"]) or "(nobody speaks)"
@@ -327,7 +343,11 @@ def facts(story: Story, doc: dict, only: range | None = None) -> list[dict] | No
     row = _obj(where={"enum": list(WHERE)}, beat={"type": "integer"}, words=_text(90), what=_text(220), true_is=_text(200),
                matters={"type": "boolean"})  # fmt: skip
     user = FACTS_TASK.format(
-        parts=story.parts_text(story.units), video=heard, written="\n".join(written) or "(nothing)", most=most
+        which="Everything that was recorded" if only is None else "What was recorded around these beats",
+        parts=story.parts_text(_near(story, doc, only)),
+        video=heard,
+        written="\n".join(written) or "(nothing)",
+        most=most,
     )
     schema = _obj(faults={"type": "array", "maxItems": most, "items": row})
     got = story.ask("facts", user, schema, most=120 + 180 * most, system=WATCHER)
