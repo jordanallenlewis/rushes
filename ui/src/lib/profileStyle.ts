@@ -1,6 +1,7 @@
 // The style of a profile as a few sliders. Each slider has named stops, and each stop stands for exact profile keys:
 // either through the profile builder's own answers (what `rushes profile new --ask` writes), or as reviewed keys set
 // beside them (what `--set key=value` takes). Pure, so the keys of every stop are unit tested against the builder.
+import { LOOK_KEYS } from './styleModel';
 import type { ExplainRow, KeyValue, ProfileQuestion } from './types';
 
 export type Answers = Record<string, unknown>;
@@ -176,7 +177,9 @@ function answered(draft: ProfileDraft): Record<string, unknown> {
  *  `all` every value that holds. What was switched off, taken out or undone leaves the draft too. */
 export function synced(draft: ProfileDraft, own: Record<string, unknown>, all: Record<string, unknown>): ProfileDraft {
   const given = answered(draft);
-  const more = Object.fromEntries(Object.entries(own).filter(([k, v]) => given[k] !== v));
+  // The server carries other rules over from the file when replacing it.
+  const keys = new Set([...Object.keys(ANSWER_OF), ...MACROS.flatMap(macroKeys), ...LOOK_KEYS, ...Object.keys(draft.set)]);
+  const more = Object.fromEntries(Object.entries(own).filter(([k, v]) => keys.has(k) && given[k] !== v));
   for (const k of Object.keys(given)) if (!(k in own) && k in all && all[k] !== given[k]) more[k] = all[k];
   return withWritten({ answers: draft.answers, set: {} }, more);
 }

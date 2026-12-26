@@ -41,7 +41,11 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `split:` (a join where the sound leads or trails the picture, `cut.split_edits`) | a straight cut there: `profile` `"cut.straight_joins"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
-| `transition:` | makes that one join a straight cut (`transitions` `{join, t, style}`) | `style` (`none`, `dissolve`; at a clip over the voice also `dip`, `whip`, `zoom`, `slide`) and `duration_s` |
+| `transition:` | makes that one join a straight cut (`transitions` `{join, t, style}`) | `style` (`none`, `dissolve`, or at a clip over the voice also `dip`, `whip`, `zoom`, `slide`) and `duration_s`. Use `material` alone to restore a matched blend still shown in the picture. |
+
+In Review, select the piece to change a straight cut at its start or at a chapter. Other straight cuts stay in the
+decision list. If you change a matched blend before the picture is redrawn, choosing **Matched blend** again removes
+your change at that end of the clip.
 
 `approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
 

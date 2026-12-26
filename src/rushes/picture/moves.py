@@ -51,6 +51,10 @@ scale to ``headroom x max_upscale``; ``"warn"`` keeps it (qa then fails above ``
 decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids``).
 
 Invariants:
+- Approval keeps the proposed cut or chapter transition, including its length.
+  Test: tests/test_transition_joins.py::test_approval_keeps_the_proposed_screen_joins
+- A lone requested blend can use all but one frame on each side.
+  Test: tests/test_transition_joins.py::test_a_lone_storyboard_dissolve_can_use_both_shots
 - A dissolve between two views of the speaker needs the whole person in the same place in every frame it mixes; without
   that measure there is none. Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
 - An approved dissolve to another picture or a screen is not judged by hands and body. Test: tests/test_blend_whole_person.py::test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check
@@ -763,9 +767,7 @@ def plan(
         else:
             kept_d.append(d)
     unread = {int(pieces[k]["f0"]) for k in twice if info[k]["blind"]}
-    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread)
-    drawn, refused = _house_dissolves(out, pieces, house, dissolves, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread)
-    dissolves += drawn
+    dissolves = kept_d
     if min_step > 0:
         dissolves += _morph_cuts(
             out,
@@ -783,10 +785,14 @@ def plan(
             ms,
             min_step,
         )
-    dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
     skip = {int(d["f"]) for d in dissolves} | screen_cuts | clean | {int(pieces[k]["f0"]) for k in house}
     soft = _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
+    drawn, refused = _house_dissolves(
+        out, pieces, house, dissolves + soft, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread
+    )
+    dissolves += drawn
+    dis_at = {d["f"] for d in dissolves}
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
 
@@ -1750,37 +1756,6 @@ def _morph_cuts(
     return kept
 
 
-def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset(), unread=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
-    """The dissolves the approved storyboard has between two parts, where the picture allows one."""
-    from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
-
-    made: dict[int, dict] = {}
-    for key, k in (cfg.get("asked_dissolve") or {}).items():
-        p = pieces[k] if k is not None else None
-        if p and (said := edited_cut(cfg.get("join_edits"), p)):
-            if said["style"] == "none":
-                out.odd[key] = ("adjusted", "you took it out in Review")
-                continue  # another length: _house_dissolves draws it
-        f = int(p["f0"]) if p else 0
-        side, why = (
-            _no_dissolve(pieces, k, int(cfg.get("asked_frames") or DISSOLVE_FRAMES), clean, opaque, close_cuts, unread)
-            if p
-            else (0, "the two parts run straight on, there is no cut to dissolve")
-        )
-        if why:
-            out.odd[key] = ("not_possible", why)
-        elif vetoed("dissolve", float(p["src0"])):
-            out.odd[key] = ("adjusted", "you took it out in Review")
-        else:
-            o = float(p["out0"])
-            made[f] = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
-                       "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0, "approved": True,
-                       "reason": "the approved storyboard dissolves here"}  # fmt: skip
-            _anchor(made[f], p, fps, rev_of, ms)
-    assign_ids(list(made.values()), lambda m: "cover")
-    return list(made.values())
-
-
 def _dissolve_record(d: dict) -> dict:
     """Why a cut is blended, as the decision the run reports."""
     return {
@@ -1817,28 +1792,30 @@ TAKEN_OUT = "a straight cut, as you chose in Review"
 BEHIND_INTRO = "the intro plays between the two shots, so there is no cut to dissolve"
 
 
-def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) -> dict[int, dict]:
+def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int], *, plain: bool = False) -> dict[int, dict]:
     """How the cut into a piece is asked to look (piece -> ``{style, frames, why, by}``), where someone said so: the entry
-    this one cut got in review, else a dissolve of the approved storyboard (``_asked_dissolves`` draws it: not listed),
-    else the profile's ``transitions.chapter`` / ``transitions.cut``. ``frames``: mixed frames, both sides together."""
+    this one cut got in review, else the approved storyboard, else the profile's ``transitions.chapter`` / ``transitions.cut``.
+    The storyboard names the style. A matching profile entry still gives the length, in frames over both sides."""
 
     def frames(seconds: float) -> int:
         return max(DISSOLVE_FRAMES, 2 * round(seconds * fps / 2))
 
-    planned = {k for k in (cfg.get("asked_dissolve") or {}).values() if k is not None}  # drawn by _asked_dissolves
+    planned = set((cfg.get("asked_dissolve") or {}).values())
     out: dict[int, dict] = {}
     for k in range(1, len(pieces)):
         p = pieces[k]
+        house = cfg.get("house_chapter" if k in chapters else "house_cut")
         said = edited_cut(cfg.get("join_edits"), p)
         if said is not None:
             style, secs = str(said["style"]), edited_s(said, CUT_S)
             why = TAKEN_OUT if style == "none" else "you chose a dissolve here in Review"
             out[k] = {"style": style, "frames": frames(secs), "why": why, "by": "review"}
-        elif (
-            k not in planned
-            and k not in (cfg.get("approved_joins") or ())
-            and (house := cfg.get("house_chapter" if k in chapters else "house_cut"))
-        ):
+        elif k in planned and (house or not plain):
+            length = frames(house[1]) if house and house[0] == "dissolve" else int(cfg.get("asked_frames") or DISSOLVE_FRAMES)
+            out[k] = {"style": "dissolve", "frames": length, "why": "the approved storyboard dissolves here", "by": "storyboard"}
+        elif house and k in (cfg.get("approved_joins") or ()):
+            out[k] = {"style": "none", "frames": 0, "why": "a straight cut on the approved storyboard", "by": "storyboard"}
+        elif house:
             why = HARD_CUT if house[0] == "none" else "your style dissolves here"
             out[k] = {"style": house[0], "frames": frames(float(house[1])), "why": why, "by": "style"}
     return out
@@ -1851,7 +1828,7 @@ def _no_dissolve(  # noqa: PLR0913
     if apart(pieces, k):
         return 0, BEHIND_INTRO
     f = int(pieces[k]["f0"])
-    side = min(frames // 2, *((int(x["f1"]) - int(x["f0"]) - 1) // 2 for x in pieces[k - 1 : k + 1]))  # room for the next one
+    side = min(frames // 2, *(int(x["f1"]) - int(x["f0"]) - 1 for x in pieces[k - 1 : k + 1]))
     why = (
         "the picture cuts to or from a closer view there, so it stays a cut"
         if f in close_cuts
@@ -1871,36 +1848,59 @@ def _no_dissolve(  # noqa: PLR0913
 def _house_dissolves(
     out, pieces, house, there, clean, opaque, vetoed, fps, close_cuts=frozenset(), unread=frozenset()
 ) -> tuple[list[dict], dict[int, str]]:  # noqa: ANN001, PLR0913
-    """The dissolves ``_house_joins`` asks for, where the picture allows one, and why not elsewhere (piece -> reason). One
-    that a review entry changed takes the place of the storyboard's in ``there``."""
+    """The dissolves ``_house_joins`` asks for, where the picture allows one, and why not elsewhere (piece -> reason)."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
 
-    made, refused = [], {}
+    made, refused, sides = [], {}, {}
     for k, h in house.items():
-        p, f = pieces[k], int(pieces[k]["f0"])
-        there[:] = [d for d in there if int(d["f"]) != f]
+        p = pieces[k]
         if h["style"] == "none":
             continue
         side, why = _no_dissolve(pieces, k, h["frames"], clean, opaque, close_cuts, unread)
-        if not why and h["by"] == "style" and vetoed("dissolve", float(p["src0"])):
+        if not why and h["by"] != "review" and vetoed("dissolve", float(p["src0"])):
             why = "vetoed in review"
         if why:
             refused[k] = why
             out.considered.append(_skip(p, "dissolve", why))
+        else:
+            sides[k] = side
+    occupied = {d["piece"]: d["frames"] // 2 for d in there}
+    for k, side in sides.items():
+        p, h = pieces[k], house[k]
+        for i, other in ((k - 1, k - 1), (k, k + 1)):
+            room = int(pieces[i]["f1"]) - int(pieces[i]["f0"])
+            reserved = occupied.get(other, 0) or min(sides.get(other, 0), (room + 1) // 2)
+            side = min(side, room - reserved)
+        if side < 1:
+            refused[k] = "another blend fills the shot"
             continue
-        o = float(p["out0"])
+        o, f = float(p["out0"]), int(p["f0"])
         d = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
-             "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0, "asked": h["by"],
-             "reason": f"{2 * side / fps:.2g} s dissolve: {h['why']}"}  # fmt: skip
+             "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0}  # fmt: skip
+        if h["by"] == "storyboard":
+            d.update(approved=True, reason=h["why"])
+        else:
+            d.update(asked=h["by"], reason=f"{2 * side / fps:.2g} s dissolve: {h['why']}")
         _anchor(d, p, fps, rev_of, ms)
         made.append(d)
+    for key, k in (out.cfg.get("asked_dissolve") or {}).items():
+        if k is None:
+            out.odd[key] = ("not_possible", "the two parts run straight on, there is no cut to dissolve")
+        elif k not in house:
+            continue
+        elif house[k]["style"] == "none" or refused.get(k) == "vetoed in review":
+            out.odd[key] = ("adjusted", "you took it out in Review")
+        elif k in refused:
+            out.odd[key] = ("not_possible", refused[k])
+        else:
+            out.odd.pop(key, None)
     assign_ids(made, lambda m: "cover")
     return made, refused
 
 
 def _plain_joins(out, pieces, faces, cfg, fps, chapters) -> None:  # noqa: ANN001, PLR0913
     """The joins asked for, where no camera moves are planned (``moves.style = off``, or nothing that finds a face)."""
-    house = _house_joins(pieces, cfg, fps, chapter_cuts(pieces, chapters))
+    house = _house_joins(pieces, cfg, fps, chapter_cuts(pieces, chapters), plain=True)
     if not house:
         return
     clean = set()

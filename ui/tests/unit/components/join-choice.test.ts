@@ -49,6 +49,19 @@ describe('JoinChoice', () => {
     expect(s.changes).toEqual([]); // what the edit says already
   });
 
+  it.each(['broll_in', 'broll_out'] as const)('restores the matched blend at %s before redraw', async (side) => {
+    const s = session();
+    const drawn = { ...join, join: side, style: 'material' as const, duration_s: 0.3 };
+    const { rerender } = render(JoinChoice, { s: s as never, join: drawn });
+    for (const style of ['none', 'dissolve', 'dip', 'whip', 'zoom', 'slide'] as const) {
+      await rerender({ join: { ...drawn, asked: { style, duration_s: 0.2 } } });
+      await fireEvent.change(screen.getByRole('combobox'), { target: { value: 'material' } });
+      expect(s.changes[0].fb).toEqual({ style: 'material' });
+      expect(s.changes[0].label).toContain('Matched blend, 0.3 s');
+      s.changes = [];
+    }
+  });
+
   it('takes the place of a reject that was given before it', async () => {
     let fb = { votes: { [join.id]: { action: 'reject', rev: 'r' } } as Record<string, unknown> };
     const s = { changes: [] as Change[], edit(fn: (f: never, c: Change[]) => { fb: never; changes: Change[] }) { ({ fb, changes: s.changes } = fn(fb as never, s.changes)); } };

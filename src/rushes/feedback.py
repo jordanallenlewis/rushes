@@ -373,6 +373,10 @@ def _join_errors(entry: dict, e: dict, ed: dict | None = None) -> list[str]:
     from .review_joins import STYLES, longest_s  # noqa: PLC0415
 
     errs, can, most = [], STYLES[e["join"]], longest_s(e["join"])
+    if entry.get("style") == "material":
+        if e["join"] not in ("broll_in", "broll_out") or e["style"] != "material":
+            return ["there is no matched blend to restore here"]
+        return ["the picture sets the length of a matched blend"] if "duration_s" in entry else []
     if "style" in entry and entry["style"] not in can:
         errs.append(f"style {entry['style']!r} cannot be drawn at this join (it takes {', '.join(can)})")
     if "duration_s" in entry:
@@ -627,7 +631,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "transitions":
         now = _join_now(e, ed)
         style = "none" if act == "reject" else str(entry.get("style", now["style"]))
-        style = "dissolve" if style == "material" else style  # a matched seam with a length of its own is a dissolve
+        if style == "material" and "duration_s" in entry:
+            style = "dissolve"  # a matched seam with a length of its own is a dissolve
         how: dict[str, Any] = {"style": style}
         if style != "none" and "duration_s" in entry:
             how["duration_s"] = round(float(entry["duration_s"]), 3)
@@ -641,6 +646,9 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         where = place(e)
         new = {**where, **how}
         items = [x for x in ed.get("transitions") or [] if not same_join(x, where)]
+        if style == "material":
+            ed["transitions"] = items
+            return [{"path": "transitions", "op": "remove", "value": where}], None
         ed["transitions"] = sorted([*items, new], key=lambda x: (float(x["t"]), canon(x)))
         chapter = {"scope": CHAPTER} if e["join"] == "chapter" else {}
         return [{"path": "transitions", "op": "set", "value": new, **chapter}], None
@@ -1067,10 +1075,16 @@ def _undo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict]:
         else:
             # A graphic veto merges hide into the existing placement. Other vetoes replace their row.
             expected = {**old[0], **value} if key == "graphics" and old else value
-            if expected not in ed.get(key, []):
-                raise conflict
-            ed[key].remove(expected)
-            ed[key].extend(old)
+            if key == "transitions" and change["op"] == "remove":
+                from .review_joins import same_join  # noqa: PLC0415
+
+                if any(same_join(x, value) for x in ed.get(key, [])):
+                    raise conflict
+            else:
+                if expected not in ed.get(key, []):
+                    raise conflict
+                ed[key].remove(expected)
+            ed.setdefault(key, []).extend(old)
             ed[key].sort(key=lambda item: (item.get("t", item.get("t0", 0)), canon(item)))
     log["applied"].remove(row)
     # A recut can drop the decision from the review, so the row is what a second Apply works from.
@@ -1117,7 +1131,8 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
             if any(item not in rows for item in old):
                 raise conflict
             ed[key] = [item for item in rows if item not in old]
-            ed[key].append({**old[0], **value} if key == "graphics" and old else value)
+            if change["op"] != "remove":
+                ed[key].append({**old[0], **value} if key == "graphics" and old else value)
             ed[key].sort(key=lambda item: (item.get("t", item.get("t0", 0)), canon(item)))
         done.append(change)
     if row["section"] == "chapters" and ed.get("chapters") == []:

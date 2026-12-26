@@ -250,6 +250,28 @@ def test_moves_switched_off_is_a_reason(tmp_path):
     assert not doc["moves"] and {r["state"] for r in rows} == {"not_possible"} and "switched off" in rows[0]["why"]
 
 
+def test_an_approved_dissolve_checks_the_frames_it_blends(tmp_path, monkeypatch):
+    from rushes.stages import moves
+
+    sides = []
+
+    def measured(ing, pieces, fps, src, screens, d, hands, side, faces):
+        sides.append(side)
+        return dict.fromkeys(range(1, len(pieces)), 0.0)
+
+    monkeypatch.setattr(moves, "join_motion", measured)
+    doc, rows = moved(
+        tmp_path,
+        lambda p: [join(1, p)],
+        "moves.min_cut_step=0.12",
+        "layout.transition_s=0.2",
+        'transitions.cut={style="dissolve",duration_s=0.8}',
+    )
+    assert rows[0]["state"] == "followed"
+    assert [d["frames"] for d in doc["dissolves"] if d.get("approved")] == [24]
+    assert sides[0] >= 12
+
+
 def test_a_dissolve_needs_a_cut_between_the_parts(tmp_path):
     def straight(p):
         row = join(1, p)

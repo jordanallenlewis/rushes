@@ -437,7 +437,7 @@
               <div data-key={r.key} class="ctl"><dt title={r.key}>{r.label.replace(/ \((s|dB|share of the frame)\)$/, '')}</dt><dd>
                 <SettingControl setting={c} label={r.label.replace(/ \((s|dB|share of the frame)\)$/, '')} onset={(v) => setLook(r.key, r.label, v)} />
                 <button class="btn sm ghost hold" class:on={c.state === 'locked'} aria-pressed={c.state === 'locked'} aria-label="Lock {r.label}" title={STATE[c.state]}
-                  onclick={() => change(c.state === 'locked' ? { unlock: [r.key] } : { lock: [r.key] }, c.state === 'locked' ? `${r.label} is unlocked. The AI and suggestions may change it.` : `${r.label} is locked.`)}><Icon name="lock" size={14} />{c.state === 'locked' ? 'Locked' : c.state === 'ai' ? 'AI may choose' : 'Fixed'}</button>
+                  onclick={() => change(c.state === 'locked' ? { unlock: [r.key] } : { lock: [r.key] }, c.state === 'locked' ? `You unlocked “${r.label}”.` : `${r.label} is locked.`)}><Icon name="lock" size={14} />{c.state === 'locked' ? 'Locked' : c.state === 'ai' ? 'AI may choose' : 'Fixed'}</button>
               </dd></div>
             {:else}
             <div data-key={r.key}><dt>{r.label}</dt><dd title={r.key}><span>{r.key.startsWith('transitions.') && c ? c.says.replace(/^[^:]*: /, '') : plainValue(r.value)}</span>{#if r.locked}<span class="lock" title="Locked: style notes and suggestions leave it alone"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>

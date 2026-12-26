@@ -42,6 +42,9 @@ are guesses: the studio leaves them unticked, and the command prints a `--write 
 the rows you saw, without asking the model again. A wish no setting fits stays listed as not set. A key in `locks` is never proposed:
 the row is listed as `blocked_by_lock`.
 
+“No fades into B-roll” changes only how extra clips start. “Hard cuts everywhere, except a quick whip into B-roll”
+keeps the whip. If Rushes cannot tell which join you meant in an exception, it leaves the whole wish unset.
+
 ### Learn from your corrections
 
 When you make the same fix take after take (drag the captions up, reject the music, reject every punch-in,
@@ -78,6 +81,7 @@ first "Every video" makes your own copy. The Style tab in Profiles shows the sam
 Every setting your own profile holds is a rule. The Style tab lists them, one sentence each, with where each came from and
 when. You can change a rule, switch it off (it keeps its value; what your style builds on holds meanwhile), take it out,
 lock it, or undo its last change. Undo is about that one rule: the others stay as they are.
+After you unlock a setting, check its button. **Fixed** means the value in your profile still holds.
 
 ```sh
 rushes profile rules my-style

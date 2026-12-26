@@ -33,6 +33,13 @@ describe('transitions', () => {
     expect(joinAgent(list, [why]).get('transition:0123456789')).toBe(why);
   });
 
+  it.each(['broll_in', 'broll_out', 'layout_in', 'layout_out', 'bumper'] as const)('keeps a straight %s editable after redraw', (join) => {
+    const straight = t({ join, style: 'none', duration_s: 0, ref: '' });
+    const row = decisions(pack([straight])).find((d) => d.id === straight.id);
+    expect(row).toMatchObject({ kind: 'transition', votable: true, rev: straight.rev, t0: straight.out });
+    expect(row?.text).toBe(joinText(straight));
+  });
+
   it('go into the feedback file as one decision and come back from it', () => {
     const c: Change = { id: 'transition:0123456789', rev: '01234567', fb: { style: 'dissolve', duration_s: 0.3 }, label: 'transition: x' };
     expect(applies(c)).toBe(true);

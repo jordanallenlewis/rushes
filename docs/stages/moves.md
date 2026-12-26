@@ -295,6 +295,9 @@ the face or the body is in another place after it, where a close-up starts, wher
 dissolve of any other kind either). `chapter` counts only where a chapter starts on the cut. One cut can
 differ from the style: reject or change its `transition:` in review.
 
+Approving the proposed storyboard keeps the length set for each cut or chapter. A lone dissolve can use all but
+one frame of either shot. When two blends share a short shot, Rushes leaves room for both.
+
 ### Density: why these defaults
 
 Moments earn attention by being rare. The first version placed a punch-in at every other jump cut (70 in 8:47, about 8 a

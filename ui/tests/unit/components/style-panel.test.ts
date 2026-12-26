@@ -247,6 +247,19 @@ describe('StylePanel', () => {
     expect(last(c)).toEqual(['mine', { unlock: ['cut.max_pause'] }]);
   });
 
+  it.each(['cut.fillers', 'broll.enabled', 'broll.max_per_min'])('confirms unlocking %s without promising who can change it', async (key) => {
+    const setting = { ...size, key, state: 'locked' };
+    const c = ruled({
+      profileExplain: async () => [{ key, value: 1, from: 'mine' }],
+      profileRules: async () => ({ ...doc, settings: [setting] }),
+      changeRules: async () => { setting.state = 'fixed'; return { ...doc, settings: [setting] }; },
+    });
+    render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
+    await fireEvent.click(await screen.findByRole('button', { name: /^Lock / }));
+    expect(await screen.findByText(/^You unlocked “.+”\.$/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Lock / })).toHaveTextContent('Fixed');
+  });
+
   it('keeps history and export in a menu, and goes back to a version', async () => {
     const c = ruled();
     URL.createObjectURL = vi.fn(() => 'blob:x'); URL.revokeObjectURL = vi.fn();

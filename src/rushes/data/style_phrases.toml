@@ -465,16 +465,44 @@ value = 1
 why = "how many vertical clips are made"
 
 # ---------------------------------------------------------------- transitions
-# One phrase can say several kinds: "hard cuts everywhere except a quick whip into b-roll". The exception comes first.
+# A named join changes only that part of the edit.
 [[phrase]]
-pattern = '\bwhips?( pans?)? (in|into|to|onto)( the| my)? (b-?roll|clips?|inserts?|extra clips?)\b'
+pattern = '\b(no (transitions|dissolves|fades|crossfades)|(hard|straight|clean)[ -]cuts?) (at|on|around)( the| my)? bumpers$'
+key = "transitions.bumper"
+op = "set"
+value = { style = "none" }
+why = "the intro and outro cut straight"
+
+[[phrase]]
+pattern = '\b(no (transitions|dissolves|fades|crossfades)|(hard|straight|clean)[ -]cuts?) (at|between|into|on)( the| my| new| each| every)* chapters?$'
+key = "transitions.chapter"
+op = "set"
+value = { style = "none" }
+why = "each chapter starts with a straight cut"
+
+[[phrase]]
+pattern = '\b(no (transitions|dissolves|fades|crossfades)|(hard|straight|clean)[ -]cuts?) (out|out of|from|back from)( the| my)? (b[- ]?roll|clips?|inserts?|extra clips?)$'
+key = "transitions.broll_out"
+op = "set"
+value = { style = "none" }
+why = "clips cut straight out"
+
+[[phrase]]
+pattern = '\b(no (transitions|dissolves|fades|crossfades)|(hard|straight|clean)[ -]cuts?) (in|into|to|onto)( the| my)? (b[- ]?roll|clips?|inserts?|extra clips?)$'
+key = "transitions.broll_in"
+op = "set"
+value = { style = "none" }
+why = "clips cut straight in"
+
+[[phrase]]
+pattern = '\bwhips?( pans?)? (in|into|to|onto)( the| my)? (b[- ]?roll|clips?|inserts?|extra clips?)$'
 key = "transitions.broll_in"
 op = "set"
 value = { style = "whip", duration_s = 0.2 }
 why = "clips come in with a quick whip"
 
 [[phrase]]
-pattern = '\bwhips?( pans?)? (out|out of|from|back from)( the| my)? (b-?roll|clips?|inserts?|extra clips?)\b'
+pattern = '\bwhips?( pans?)? (out|out of|from|back from)( the| my)? (b[- ]?roll|clips?|inserts?|extra clips?)$'
 key = "transitions.broll_out"
 op = "set"
 value = { style = "whip", duration_s = 0.2 }
@@ -488,42 +516,42 @@ value = { style = "dissolve", duration_s = 0.4 }
 why = "a chapter starts with a dissolve"
 
 [[phrase]]
-pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+pattern = '\b((hard|straight|clean)[ -]cuts? (only|everywhere)|(only|just) (hard|straight|clean)[ -]cuts?|no (transitions|dissolves|fades|crossfades)( anywhere)?)$'
 key = "transitions.cut"
 op = "set"
 value = { style = "none" }
 why = "cuts are never blended"
 
 [[phrase]]
-pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+pattern = '\b((hard|straight|clean)[ -]cuts? (only|everywhere)|(only|just) (hard|straight|clean)[ -]cuts?|no (transitions|dissolves|fades|crossfades)( anywhere)?)$'
 key = "transitions.broll_in"
 op = "set"
 value = { style = "none" }
 why = "clips cut straight in"
 
 [[phrase]]
-pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+pattern = '\b((hard|straight|clean)[ -]cuts? (only|everywhere)|(only|just) (hard|straight|clean)[ -]cuts?|no (transitions|dissolves|fades|crossfades)( anywhere)?)$'
 key = "transitions.broll_out"
 op = "set"
 value = { style = "none" }
 why = "clips cut straight out"
 
 [[phrase]]
-pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+pattern = '\b((hard|straight|clean)[ -]cuts? (only|everywhere)|(only|just) (hard|straight|clean)[ -]cuts?|no (transitions|dissolves|fades|crossfades)( anywhere)?)$'
 key = "transitions.layout"
 op = "set"
 value = { style = "none" }
 why = "you and your screen change with a straight cut"
 
 [[phrase]]
-pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+pattern = '\b((hard|straight|clean)[ -]cuts? (only|everywhere)|(only|just) (hard|straight|clean)[ -]cuts?|no (transitions|dissolves|fades|crossfades)( anywhere)?)$'
 key = "transitions.bumper"
 op = "set"
 value = { style = "none" }
 why = "the intro and outro cut straight"
 
 [[phrase]]
-pattern = '\b(hard|straight)[ -]cuts?\b'
+pattern = '\b(hard|straight)[ -]cuts?$'
 key = "transitions.cut"
 op = "set"
 value = { style = "none" }
@@ -535,3 +563,8 @@ key = "transitions.cut"
 op = "set"
 value = { style = "dissolve", duration_s = 0.25 }
 why = "cuts dissolve where the picture allows it"
+
+# A condition or a place that no transition setting covers.
+[[phrase]]
+pattern = '\b(no (transitions|dissolves|fades|crossfades)|(hard|straight|clean)[ -]cuts?)\b'
+op = "none"

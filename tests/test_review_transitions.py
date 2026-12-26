@@ -188,6 +188,33 @@ def test_what_a_cut_cannot_do_is_refused(bad: dict) -> None:
         _apply(pack, {"id": _of(pack, "cut")["id"], "action": "change", **bad})
 
 
+@pytest.mark.parametrize("side", ["in", "out"])
+def test_restoring_a_matched_blend_clears_only_that_answer(tmp_path, side):
+    from rushes.profiles import load
+
+    pack = _pack(spans=[{**SPAN, "styles": {side: "material"}}])
+    clip = _of(pack, f"broll_{side}")
+    other = {"id": _of(pack, "cut")["id"], "action": "reject"}
+    first = _apply(pack, other, {"id": clip["id"], "action": "change", "style": "whip", "duration_s": 0.2})["edits"]
+    take = tmp_path / "take"
+    run = take / "_rushes" / "base"
+    write_artifact(run / "work" / "draft" / "review.json", "review_pack", pack)
+    write_artifact(take / "edits.json", "edits", first)
+    restore = {"id": clip["id"], "action": "change", "style": "material"}
+    saved = fb.save(take, run, {"decisions": [restore]}, load("base"))
+    result = fb.apply(pack, saved, first, scoped=True)
+    assert result["edits"] == _apply(pack, other)["edits"]
+    log = {"applied": result["applied"]}
+    fb._undo_scoped(result["edits"], log, restore, set())
+    assert result["edits"] == first
+    fb._redo_scoped(result["edits"], log, restore, set())
+    assert result["edits"] == _apply(pack, other)["edits"]
+    with pytest.raises(RushesError):
+        _apply(_pack(), restore, edits=first)
+    with pytest.raises(RushesError):
+        _apply(pack, restore | {"duration_s": 0.3}, edits=first)
+
+
 def test_two_answers_in_a_row_both_count() -> None:
     """The second answer comes before anything is drawn again: the pack still shows how the join was."""
     pack = _pack()

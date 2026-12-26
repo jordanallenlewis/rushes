@@ -20,10 +20,10 @@
   function set(next: JoinStyle, seconds: number) {
     const long = Math.round(Math.min(longest(join.join), Math.max(0.05, seconds)) * 100) / 100;
     const same = next === now.style && (next === 'none' || next === 'material' || Math.abs(long - now.duration_s) < 0.005);
-    const fb: ChangeFields = next === 'none' || next === 'material' ? { style: 'none' } : { style: next, duration_s: long };
+    const fb: ChangeFields = next === 'none' || next === 'material' ? { style: next } : { style: next, duration_s: long };
     s.edit((votes, changes) => ({
       fb: votes.votes?.[join.id]?.action === 'reject' ? vote(votes, join, 'reject') : votes, // a reject given before it goes
-      changes: [...changes.filter((c) => c.id !== join.id), ...(same ? [] : [{ id: join.id, ...(seen ? { rev: seen } : {}), fb, t: join.out, stage: joinStage(join.join), label: `transition: ${joinText({ ...join, style: next, duration_s: long })}` }])],
+      changes: [...changes.filter((c) => c.id !== join.id), ...(same ? [] : [{ id: join.id, ...(seen ? { rev: seen } : {}), fb, t: join.out, stage: joinStage(join.join), label: `transition: ${joinText({ ...join, style: next, duration_s: next === 'material' ? join.duration_s : long })}` }])],
     }));
   }
 </script>

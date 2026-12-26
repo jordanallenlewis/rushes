@@ -194,6 +194,13 @@ it('copies typed profile answers, including custom timing, without forwarding ar
 });
 
 describe('a draft beside its saved rules', () => {
+  it('keeps file-only rules out of the draft when a slider changes', () => {
+    const own = { 'moves.flow': false, 'moves.cover_screen_cuts': true, 'render.crf': 18, 'captions.size': 0.07 };
+    const next = moveTo(MACROS.find((m) => m.id === 'sound')!, synced(fresh(), own, own), 0);
+    expect(next.answers.ambience).toBe(false);
+    expect(next.set).toEqual({ 'captions.size': 0.07 });
+  });
+
   it('follows the saved profile after a rule was switched off, undone or learned', () => {
     const draft: ProfileDraft = { answers: { base_profile: 'talking-head', pacing: 'tight', caption_position: 'bottom', ambience: true, caption_highlight: 'none' }, set: { 'moves.style': 'off', 'captions.size': 0.06 } };
     const built = { 'cut.max_pause': 0.5, 'cut.pre_roll': 0.15, 'cut.post_roll': 0.2, 'cut.max_cuts_per_min': 20, 'captions.position': 0.879, 'captions.highlight': 'none', 'sound.ambience': 'auto' };

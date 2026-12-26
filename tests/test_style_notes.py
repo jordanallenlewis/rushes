@@ -326,6 +326,56 @@ def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
     assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"
 
 
+@pytest.mark.parametrize("look", ["fades", "crossfades", "dissolves", "transitions"])
+@pytest.mark.parametrize(
+    "where, key",
+    [("into B-roll", "broll_in"), ("out of the clips", "broll_out"), ("between chapters", "chapter"), ("at bumpers", "bumper")],
+)
+def test_no_fades_stays_at_the_named_join(look, where, key):
+    d = sn.propose(P.load("talking-head"), f"No {look} {where}.")
+    assert {r["key"]: r["proposed"] for r in d["rows"]} == {f"transitions.{key}": {"style": "none"}}
+
+
+@pytest.mark.parametrize("separator", [" ", ", ", ",", " — ", "; ", ": "])
+def test_a_punctuated_exception_stays_with_its_rule(separator):
+    text = f"Hard cuts everywhere{separator}except a quick whip into B-roll."
+    d = sn.propose(P.load("talking-head"), text)
+    assert {r["key"]: r["proposed"]["style"] for r in d["rows"]} == {
+        "transitions.cut": "none",
+        "transitions.broll_in": "whip",
+        "transitions.broll_out": "none",
+        "transitions.layout": "none",
+        "transitions.bumper": "none",
+    }
+    assert not d["conflicts"]
+
+
+@pytest.mark.parametrize(
+    "wish",
+    [
+        "I hate: hard cuts",
+        "I hate it when there are hard cuts",
+        "I dislike videos with big captions",
+        "I hate seeing soft cuts",
+        "I can't stand it when you use straight cuts",
+        "No fades near the end of the talk",
+        "Hard cuts everywhere, except during the story",
+        "Hard cuts when the speaker pauses",
+        "No fades on the intro",
+    ],
+)
+def test_unclear_or_unwanted_edits_are_left_unset(wish):
+    guess = _Model({"rows": [{"n": 1, "key": "transitions.style", "value": "cut"}]})
+    d = sn.propose(P.load("talking-head"), wish, guess)
+    assert not d["rows"] and d["unmapped"] and not guess.calls
+    assert "No settings changed" in sn.text_report(d)
+
+
+@pytest.mark.parametrize("wish", ["No fades please", "Only straight cuts please", "Hard cuts everywhere please"])
+def test_a_global_wish_can_end_in_please(wish):
+    assert len(sn.map_phrase(sn.phrases(wish)[0])) == 5
+
+
 def test_transitions_in_words_and_their_exception(tmp_path):
     """The sentence of rushes#394, said once: straight cuts everywhere, and one kind that differs."""
     (tmp_path / "mine.toml").write_text('extends = "talking-head"\n[transitions]\nbroll_in = { style = "zoom" }\n')

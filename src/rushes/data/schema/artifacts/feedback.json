@@ -134,8 +134,8 @@
             "description": "change: the sentence (id) the video opens on (a cold_open: decision)"
           },
           "style": {
-            "enum": ["none", "dissolve", "dip", "whip", "zoom", "slide"],
-            "description": "change: a transition; none is a straight cut"
+            "enum": ["none", "dissolve", "dip", "whip", "zoom", "slide", "material"],
+            "description": "Use none for a straight cut or material to restore a matched blend."
           },
           "duration_s": {
             "type": "number",

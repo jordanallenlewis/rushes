@@ -806,7 +806,7 @@ export interface ChangeFields {
   /** Words of a kept piece to take out or to put back, by their `ref` (cut: ids). */
   words?: { out?: string[]; back?: string[] };
   /** How one transition looks and how long it lasts, seconds (transition: ids). */
-  style?: Exclude<JoinStyle, 'material'>;
+  style?: JoinStyle;
   duration_s?: number;
   /** Where a full-frame beat should be, output seconds (layout: ids); the sentence the video opens on (cold_open: ids). */
   move?: { out0: number; out1: number };

@@ -62,8 +62,8 @@ export function decisions(pack: ReviewPack): Decision[] {
     const t = outAt(tr.src0);
     out.push({ id: tr.id, rev: tr.rev, kind: 'trim', t0: t, t1: t, label: 'Trim', text: trim(plainTrim(tr)), stale: !!tr.stale, votable: false });
   }
-  // A straight cut is on its piece (the inspector there can change it); the joins that are more are listed.
-  const joins = (pack.transitions ?? []).filter((x) => x.style !== 'none');
+  // Only ordinary and chapter cuts can also be changed on the piece they start.
+  const joins = (pack.transitions ?? []).filter((x) => x.style !== 'none' || (x.join !== 'cut' && x.join !== 'chapter'));
   const covers = new Set(joins.map((x) => x.ref));
   for (const x of joins)
     out.push({ id: x.id, rev: seenRev(x), kind: 'transition', t0: x.out, t1: x.out, label: 'Transition', text: joinText(x), reason: x.reason, ...(x.ref.startsWith('cover:') ? { ref: x.ref } : {}), stale: x.stale, votable: true });

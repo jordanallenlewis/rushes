@@ -21,6 +21,7 @@ Invariants:
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
 - A value equal to the current one is listed under ``unchanged``, not as a row.
+- A transition exception stays with its rule across punctuation. An unclear exception leaves the whole rule unset.
 - A match right after a negation ("don't", "never", "avoid", "I hate") that the pattern does not hold itself is no match: such a
   phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
 - Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
@@ -50,6 +51,7 @@ MODEL_SECONDS = 60.0  # for the whole question, every tier included
 ABOUT_CHARS = 160
 _WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
 _SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+")
+_EXCEPT = re.compile(r"(?:\s*[,;:—–-]\s*|\s+)except(?: for)?\s+")
 _ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
 _NEGATION = re.compile(r"\b(?:no|not|don'?t|didn'?t|doesn'?t|shouldn'?t|wouldn'?t|never|without|zero)\b")
 # These are about the very next words: "I hate dissolves: hard cuts only" still asks for hard cuts.
@@ -58,8 +60,9 @@ _NEXT = (
     r"\s+[\"'“]?$"
 )
 _DISLIKE = re.compile(
-    r"\b(?:avoid(?:s|ing)?|hat(?:e|es|ed|ing)|dislik(?:e|es|ed)|detest|loathe|(?:can'?t|cannot) (?:stand|bear)|skip|stop|get rid of"
-    r"|no more|too(?: many| much)?|instead of|rather than)" + _NEXT
+    r"\b(?:hat(?:e|es|ed|ing)|dislik(?:e|es|ed)|detest|loathe|(?:can'?t|cannot) (?:stand|bear))\b\s*:?"
+    r"(?:(?!\b(?:so use|instead use|i want|i prefer|i like|please use)\b)[^:])*$"
+    r"|\b(?:avoid(?:s|ing)?|skip|stop|get rid of|no more|too(?: many| much)?|instead of|rather than)" + _NEXT
 )
 _FEWER = re.compile(r"\b(?:fewer|less)" + _NEXT)
 _BACKGROUND = re.compile(r"\b(?:background|under)\b")  # "less background music" is a wish of its own
@@ -109,7 +112,7 @@ def phrases(text: str) -> list[str]:
         else:
             lines.append(line)
         wrapped = len(line) >= _WRAPPED and line[-1] not in ".;,!?:"
-    parts = (p.strip(" -*\t\"'()") for ln in lines for p in _SPLIT.split(normal(ln)))
+    parts = (p.strip(" -*\t\"'()") for ln in lines for p in _SPLIT.split(_EXCEPT.sub(" except ", normal(ln))))
     return list(dict.fromkeys(p for p in parts if p))
 
 
@@ -166,6 +169,15 @@ def value(entry: dict, current: Any) -> Any:
 def map_phrase(phrase: str) -> list[dict]:
     """Every phrasebook entry that matches ``phrase``, at most one per key (the first in the file). A match right after
     a negation ("not big captions") is no match: only a pattern that holds the negation itself counts."""
+    phrase = phrase.removesuffix(" please")
+    if " except " in phrase:
+        rule, exception = phrase.split(" except ", 1)
+        if " except " in exception:
+            return []
+        general, specific = map_phrase(rule), map_phrase(exception)
+        if not general or len(specific) != 1 or not all(e["key"].startswith("transitions.") for e in general + specific):
+            return []
+        return list({e["key"]: e for e in general + specific}.values())
     negs = [n.span() for n in _NEGATION.finditer(phrase)]
     seen: dict[str, dict] = {}
     for e in phrasebook():
@@ -183,6 +195,8 @@ def map_phrase(phrase: str) -> list[dict]:
 
 def no_setting(phrase: str) -> bool:
     """The phrasebook knows this wish and knows that no setting does it, so no model is asked to guess one."""
+    if _DISLIKE.search(phrase) or " except " in phrase:
+        return True
     return any(e["op"] == "none" and e["re"].search(phrase) for e in phrasebook())
 
 
@@ -419,7 +433,7 @@ def text_report(d: dict) -> str:
     lines += [
         f'blocked_by_lock: "{r["phrase"]}" would set {r["key"]} to {j(r["proposed"])} (locked)' for r in d["blocked_by_lock"]
     ]
-    lines += [f'unmapped: "{p}"' for p in d["unmapped"]]
+    lines += [f'No settings changed for "{p}".' for p in d["unmapped"]]
     guessed = [r for r in d["rows"] if not r.get("sure", True)]
     if not lines:
         lines = ["no phrases in the notes"]

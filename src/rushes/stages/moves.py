@@ -16,6 +16,7 @@ A screen recording stays whole and still. ``screen_plan`` goes closer only when 
 to read, or when the person asks (``screen.reframe = "follow"``, a framing in edits.json), and says why.
 
 Invariants:
+- Check enough frames for the requested blend. Test: tests/test_storyboard_follow.py::test_an_approved_dissolve_checks_the_frames_it_blends
 - A screen with readable text gets no move at all, on any kind of screen. Test: tests/test_still_screen.py::test_a_readable_screen_stays_whole_and_still
 - Small text gets one held close-up, large enough to be worth it. Test: tests/test_still_screen.py::test_small_text_gets_a_close_up_that_stays
 - Classify and frame screen pieces in one pass. Test: tests/test_scan_one_pass.py::test_auto_classification_and_framing_share_a_pass
@@ -1155,7 +1156,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/followed/moves.json", "work/edits_moves.json", "work/moves_frames/**"],
-    version=9,
+    version=10,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
@@ -1216,6 +1217,9 @@ def moves(ctx: Ctx) -> None:
     if faces is not None or screen_pieces:  # what moves at each cut picks cut, dissolve or punch-in (#695)
         cfg["join_hands"] = {}
         side = max(BLEND_SIDE, int(cfg.get("asked_frames") or 0) // 2)
+        for entry in (cfg["house_cut"], cfg["house_chapter"]):
+            if entry and entry[0] == "dissolve":
+                side = max(side, round(entry[1] * fps / 2))
         cfg["join_motion"] = join_motion(
             ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"), cfg["join_hands"], side, faces
         )

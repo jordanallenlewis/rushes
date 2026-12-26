@@ -190,12 +190,75 @@ def test_one_cut_can_differ_from_the_default() -> None:
     assert _drawn(plan) == {pieces[2]["f0"]: 12} and plan.dissolves[0]["reason"].endswith("in Review")
 
 
+@pytest.mark.parametrize("cut, chapter", [(0.8, 0), (0, 0.4), (0.6, 0.2), (0, 0)])
+def test_approval_keeps_the_proposed_screen_joins(cut, chapter):
+    from rushes.storyboard import board
+
+    seconds = (3.0,) * 3
+    prof = load("talking-head")
+    for kind, length in (("cut", cut), ("chapter", chapter)):
+        prof.values[f"transitions.{kind}"] = {"style": "dissolve", "duration_s": length} if length else {"style": "none"}
+    units = {n: {"n": n, "t0": n * 4, "t1": n * 4 + 3, "file": "a.mp4", "shot": 1, "text": "words"} for n in range(3)}
+    beats = [{"seen": {"kind": "scene"}, "camera": None, "chapter": c} for c in ("One", "One", "Two")]
+    board._joins(beats, [[0], [1], [2]], units, board.Plan(by="rules"), prof)
+    asks = {f"{k}/join": k for k, b in enumerate(beats, 1) if b["next"]["join"] == "dissolve"}
+    opts = dict(
+        seconds=seconds,
+        chapters=[{"t": 6.0}],
+        screen_pieces=[0, 1, 2],
+        join_motion={1: 0.01, 2: 0.01},
+        house_cut=J.cut_join(prof.get, "cut"),
+        house_chapter=J.cut_join(prof.get, "chapter"),
+        transition_s=0.2,
+    )
+    before = _cuts(**opts)[1]
+    after = _cuts(**opts, approved_joins={1, 2}, asked_dissolve=asks, asked_frames=6)[1]
+    assert [(d["f"], d["frames"]) for d in after.dissolves] == list(_drawn(before).items())
+
+
+@pytest.mark.parametrize("k", [1, 2])
+@pytest.mark.parametrize("frames", range(12, 22))
+def test_a_lone_storyboard_dissolve_can_use_both_shots(k, frames):
+    from .test_moves_covers import box
+
+    pieces, plan = _cuts([box()] * 3, seconds=(3, frames / 30, 3), asked_dissolve={"part/join": k}, asked_frames=30)
+    assert _drawn(plan) == {pieces[k]["f0"]: 2 * min(15, frames - 1)}
+
+
 def test_dissolves_on_short_shots_never_overlap() -> None:
     from .test_moves_covers import box
 
     pieces, plan = _cuts([box()] * 4, seconds=(2.0, 0.3, 0.3, 2.0), house_cut=("dissolve", 1.0))
     spans = sorted((d["f"] - d["frames"] // 2, d["f"] + d["frames"] // 2) for d in plan.dissolves)
     assert len(spans) >= 2 and all(a[1] <= b[0] for a, b in zip(spans, spans[1:], strict=False)), spans
+
+
+def test_a_short_neighbour_leaves_the_rest_of_the_shot_for_a_longer_blend():
+    from .test_moves_covers import box
+
+    _, plan = _cuts(
+        [box()] * 3,
+        seconds=(3, 0.6, 3),
+        chapters=[{"t": 3.6}],
+        house_cut=("dissolve", 1.0),
+        house_chapter=("dissolve", 0.4),
+    )
+    assert [d["frames"] for d in plan.dissolves] == [24, 12]
+
+
+def test_a_storyboard_dissolve_leaves_room_for_a_neighbouring_morph():
+    from .test_moves_covers import box
+
+    _, plan = _cuts(
+        [box(), box(), box(0.0035)],
+        seconds=(3, 0.6, 3),
+        chapters=[{"t": 3.6}],
+        asked_dissolve={"part/join": 1},
+        asked_frames=30,
+        min_cut_step=0.12,
+    )
+    first, second = sorted(plan.dissolves, key=lambda d: d["f"])
+    assert first["approved"] and second["morph"] and first["f1"] <= second["f0"]
 
 
 def test_a_length_needs_a_style() -> None:
