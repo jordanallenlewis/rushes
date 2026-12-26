@@ -397,6 +397,18 @@ def test_veto_in_edits_keeps_that_filler(tmp_path):
         assert len(edl["pieces"]) == 1 and edl["runtime"] > cut["runtime"] + 0.4
 
 
+def test_a_trim_cannot_erase_a_sentence_asked_for_in_full(tmp_path):
+    from rushes.artifacts import write_artifact
+    from rushes.stages.cut import build_edl
+
+    from .test_edges import _cut_ctx
+
+    spec = [(w, 1 + i * 0.6, 1.3 + i * 0.6) for i, w in enumerate("Here we go. Um. We um went home.".split())]
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], 7.5, edits={"keep": [1, 2]})
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "timing": "sidecar", "language": "en"})
+    assert build_edl(ctx)["trimmed_words"] == [5]
+
+
 def test_keys_off_edl_unchanged(tmp_path, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.stages import cut as cut_mod

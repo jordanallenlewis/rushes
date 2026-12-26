@@ -197,6 +197,28 @@ def test_a_timed_word_comes_back_when_accepted(tmp_path, monkeypatch, change):
     assert done["status"] == "applied" and not build_edl(ctx).get("trimmed_words")
 
 
+@pytest.mark.parametrize("select", [True, False])
+def test_a_timed_word_restores_the_sentence_at_the_join_only(tmp_path, monkeypatch, select):
+    from rushes.stages.cut import build_edl
+
+    ctx = _spoken(tmp_path, monkeypatch, "Here we go. Um. We um went home.", cut=[1], change="Put back the um at 0:02.03")
+    gone = rp.build(ctx.outdir, take=ctx.take)["removed"][0]
+    said = conversation.turn(ctx, "ask", WHY, 2.03, gone["id"] if select else None, None)["reply"]
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "applied" and done["decisions"] == [gone["id"]]
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 1, 2] and edl["trimmed_words"] == [5]
+
+
+@pytest.mark.parametrize(("section", "when"), [("removed", "0:02"), ("removed", "0:02.73"), ("trims", "0:02.03")])
+def test_a_timed_word_cannot_point_away_from_the_selection(tmp_path, monkeypatch, section, when):
+    ctx = _spoken(tmp_path, monkeypatch, "Here we go. Um. We um went home.", cut=[1], change=f"Restore “um” at {when}")
+    gone = rp.build(ctx.outdir, take=ctx.take)[section][0]
+    said = conversation.turn(ctx, "ask", WHY, None, gone["id"], None)["reply"]
+    assert "offer" not in said and "nothing changed" in said["text"].lower()
+    assert not (ctx.take / "feedback.json").exists()
+
+
 @pytest.mark.parametrize("change", ["Put back the um at 1:00", "Put back the uh at 0:01", "Restore “um” at 0:01 or later"])
 def test_an_unclear_timed_word_changes_nothing(tmp_path, monkeypatch, change):
     ctx = _spoken(tmp_path, monkeypatch, "I went um to the store and saw my friend.", change=change)

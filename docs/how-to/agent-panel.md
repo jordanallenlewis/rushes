@@ -49,7 +49,8 @@ The answer can offer one change, such as putting the words back. **Do it** makes
 **Leave it** keeps the edit as it is, and the same change is not offered again. Nothing changes before you choose.
 If a suggestion names one sentence at a cut, only that sentence comes back. If the same words appear twice there,
 select the sentence you mean. A suggestion can also name a word and its time, like “Put back the um at 0:01”.
-If the time fits two copies equally well, the panel offers no change.
+The time can also point to a word that made up a whole sentence. If two copies fit equally well or the time points to
+a different cut from the one you selected, the panel offers no change.
 
 Before the privacy scan, the panel describes cuts without quoting the recording. If the scan removes a sentence,
 the panel gives the reason without offering to restore it.

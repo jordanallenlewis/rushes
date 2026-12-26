@@ -1467,12 +1467,14 @@ def word_trims(
     E: dict,
     approved: set[int] | None = None,
     back: set[int] | frozenset[int] = frozenset(),
+    keep_sentences: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
 ) -> tuple[list[dict], set[int], str, list[str]]:
     """Fillers, repeats and false starts inside kept sentences (``rushes.trims``) -> (candidates, indices of the words
     the active ones remove, word timing, edits.json ``keep_trims`` entries that name no trim). Every candidate is listed; only the kinds the profile removes, not vetoed in
     edits.json ``keep_trims``, on aligned (or sidecar) word times, are cut. ``approved``: words the approved storyboard
     plays; none of them is removed, and a broken-off start it does not show goes also when the profile keeps those.
-    ``back``: words of sentences a person brought back, of which the storyboard says nothing."""
+    ``back``: words of sentences a person brought back, of which the storyboard says nothing.
+    ``keep_sentences``: a trim may shorten a sentence the person kept but cannot take the whole sentence away."""
     kinds = {k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"}
     pf5_notice(ctx.profile)
     tr = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
@@ -1510,6 +1512,9 @@ def word_trims(
             t["action"], t["why"] = "keep", "approved"
         elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back and t["w1"] not in nots:
             t["action"], t["why"] = "cut", None
+    for t in found:
+        if t["action"] == "cut" and (t["w0"], t["w1"]) in keep_sentences:
+            t["action"], t["why"] = "keep", "veto"
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)
@@ -2265,8 +2270,9 @@ def build_edl(
                 warn_edges.append(
                     f"{CUT_REPAIR}limited '{w['w']}' from {w['t1']:.2f}s to the recording end at {ing['duration']:.2f}s"
                 )
+    keep_sentences = {(s["w0"], s["w1"]) for s in sents if s["id"] in keep_ids}
     found, removed, timing, unmatched = (
-        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set())
+        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set(), keep_sentences)
         if eng == "words"
         else ([], set(), "none", [])
     )

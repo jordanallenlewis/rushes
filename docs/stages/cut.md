@@ -350,7 +350,8 @@ alignment the run shows a `notice` whenever `cut.fillers`, `cut.repeats` or `cut
 it found no trim: an unaligned recogniser leaves most fillers out, so "no trims" there does not mean the take has none.
 See [transcribe](transcribe.md#verbatim-words-and-aligned-times-word-level-cuts).
 
-Trims are found only inside sentences the cut keeps. They are cut only on aligned (or JSON sidecar) word times
+Trims are found only inside sentences the cut keeps. If a trim would remove a whole sentence you asked to keep,
+the sentence stays. Trims are cut only on aligned (or JSON sidecar) word times
 (`transcribe.align`): whisper's own times can be a second off, and `.srt`/`.vtt` sidecar words are only spread over
 their cue. Alignment is judged per word: a trim is cut only when its words and the kept word on each side say
 `aligned: true` (`work/words.json`); a chunk the aligner could not place keeps the recogniser's times and its trims

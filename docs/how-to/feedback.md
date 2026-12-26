@@ -105,7 +105,7 @@ these without a language model:
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it unless the privacy scan removed it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
-| "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
+| "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out. A time also finds a one-word sentence at the cut that removed it. If two copies fit equally well or the time points outside the selected cut, nothing changes. |
 | "change the caption “old words” to “new words”", "change this caption to “new words”" | `text` of that caption |
 | "move the camera to the top left" (`top right`, `bottom left`, `bottom right`) | `profile` `camoverlay.corner` |
 | "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position`: the nearest line there that stays clear of faces |

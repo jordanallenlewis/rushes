@@ -320,30 +320,35 @@ class Stayed:
         said = [x for i in cut for x in trimlib.tokens(self.words[i]["w"], self.lang)]
         if not said:
             return None
-        after = self._playing(b + 1, 1, NEAR_WORDS + STAYS_WORDS)
+        after = self._playing(b + 1, 1, max(NEAR_WORDS + STAYS_WORDS, 2 * len(said) + 2))
         start = 0
         if t["reason"] == "false_start" and self.lang.split("-")[0].lower() == "en":
             # The cut can take stranded openers along with the abandoned phrase.
             while start < len(said) and said[start] in trimlib.OPENERS:
                 start += 1
-            # Like trims._restarts, require the same opening and the return of the content words.
+            # Like trims._restarts, look one attempt plus two tokens past the shared opening.
             opening = self._tokens(after[:2])[:2]
             attempt = said if opening == said[:2] else said[start:]
             content = set(said[start:]) - trimlib.FUNCTION_WORDS
             if content and len(opening) == 2 and opening == attempt[:2]:
-                for n, i in enumerate(after[:STAYS_WORDS], 1):
-                    content.difference_update(trimlib.tokens(self.words[i]["w"], self.lang))
+                shared = self._same(attempt, after)
+                left = len(self._tokens(shared)) + len(attempt) + 2
+                for n, i in enumerate(after, 1):
+                    tokens = trimlib.tokens(self.words[i]["w"], self.lang)
+                    content.difference_update(tokens[:left])
                     if not content:
-                        shared = self._same(attempt, after)
                         return self._of(shared if len(shared) >= n else after[:n])
-                    if edges.SENTENCE_END.search(self.words[i]["w"]):
+                    left -= len(tokens)
+                    if left <= 0 or edges.SENTENCE_END.search(self.words[i]["w"]):
                         break
         starts = range(len(said)) if t.get("moved") == "connector" else range(1)
         for skip in starts:
             for k in range(min(NEAR_WORDS, len(after))):
                 if run := self._same(said[skip:], after[k:]):
                     if start and not set(self._tokens(run)) - trimlib.OPENERS - trimlib.FUNCTION_WORDS:
-                        continue
+                        # Within a sentence the repeated opening itself can be the restart ("and I was").
+                        if k or skip or len(run) <= start or edges.SENTENCE_END.search(self.words[b]["w"]):
+                            continue
                     return self._of(run)
         if t["reason"] == "repeat":  # the second copy went: the first one stayed
             before = self._playing(a - 1, -1, len(cut))[::-1]

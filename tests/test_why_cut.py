@@ -296,6 +296,14 @@ def _sidecar(tmp_path, spec, edits=None, **profile):
     return ctx
 
 
+@pytest.mark.parametrize("opening", ["and I was", "but we were", "so they were"])
+def test_a_restart_after_a_break_can_repeat_only_function_words(tmp_path, opening):
+    words = _w(f"{opening[0].upper()}{opening[1:]} going to, {opening} hoping to see you.", 1.0, 0.6)
+    ctx = _sidecar(tmp_path, [(w["w"], w["t0"], w["t1"]) for w in words], **{"cut.false_starts": "remove"})
+    join = next(g for g in rp.build(ctx.outdir, take=ctx.take)["gaps"] if g["of"])
+    assert join["stays"]["text"] == opening and join["stays"]["out0"] == pytest.approx(0.1)
+
+
 @pytest.mark.parametrize("retry", ["seeing those", "now seeing", "also seeing", "still seeing"])
 def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path, retry):
     from .test_trims import RAN_ON
@@ -312,6 +320,19 @@ def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path, retry)
     piece = next(p for p in pack["cuts"] if p["src0"] <= 3.41 < p["src1"])
     assert stays["out0"] == pytest.approx(piece["out0"] + max(0, 3.34 - piece["src0"]), abs=1e-3)
     assert next(g for g in pack["gaps"] if trim["id"] in g["of"])["stays"] == stays
+
+
+def test_a_restart_can_be_longer_than_the_words_shown(tmp_path):
+    from .test_trims import RAN_ON
+
+    retry = "We're seeing a lot more of these serious impacts in heat waves."
+    spec = RAN_ON[:8] + [(w, 3.34 + i * 0.38, 3.60 + i * 0.38) for i, w in enumerate(retry.split())]
+    ctx = _sidecar(tmp_path, spec, **{"cut.false_starts": "remove"})
+    pack = rp.build(ctx.outdir, take=ctx.take)
+    trim = next(t for t in pack["trims"] if t["reason"] == "false_start")
+    assert trim["action"] == "cut"
+    assert trim["stays"]["src0"] == 3.34 and trim["stays"]["text"].startswith("We're seeing")
+    assert next(g for g in pack["gaps"] if trim["id"] in g["of"])["stays"] == trim["stays"]
 
 
 @pytest.mark.parametrize(
