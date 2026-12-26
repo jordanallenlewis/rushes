@@ -1117,6 +1117,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "waits_for",
             "made_with",
             "stands",
+            "unsure",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1167,6 +1168,7 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     if not stage_enabled(ctx, st):
         cache, note = "skip", f"profile: {st.name}.enabled = false"
     report = importlib.import_module(".work_report", __package__)
+    ctx._shared.setdefault("judged", set()).add(st.name)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
@@ -1359,11 +1361,13 @@ def _ended(record: dict) -> dict | None:
 
 
 def _unhold(ctx: Ctx, name: str) -> None:
-    """A step that was finished before it was held is finished again when it may start."""
+    """A step that was finished before it was held is finished again when it may start. The video is not free by that: the
+    steps before it may still wait to be looked at (``unsure``, until ``_same_video`` says that it is the right one)."""
     with STATE_LOCK:
         st = load_state(ctx)
         if (old := st["stages"].get(name, {})).get("status") == "held" and old.get("before"):
-            st["stages"][name] = old["before"]
+            sure = name != "render" or old.get("stands") is True
+            st["stages"][name] = old["before"] if sure else {**old["before"], "unsure": True}
             write_artifact(state_path(ctx), "state", st)
 
 
@@ -1527,6 +1531,7 @@ def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
     """Whether the video on disk is still that of the edit, whatever waits, failed or was signed: the results it was made
     from are there unchanged, and what the run ``names`` was still to look at, or waited before, is as it would be made now.
     A video that was held is looked at as a whole: the run that held it may have stopped before it came to every change.
+    What this run made or found in place needs no second look.
     A change that no run has seen yet is not known here."""
     records = load_state(ctx)["stages"]
     render = finished_record(records.get("render"))
@@ -1542,8 +1547,10 @@ def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
     if changed_since(was, render):
         return False
     stages, skip = load_stages(), ctx.p("stages.skip") or []
-    unsure = {n for n in held if not records[n].get("stands")}
-    look = {*before, "render"} if "render" in unsure else unsure | ({*before, "render"} & set(names))
+    waited = {n for n in held if not records[n].get("stands")}
+    whole = "render" in waited or render.get("unsure")
+    look = {*before, "render"} if whole else waited | ({*before, "render"} & set(names))
+    look -= ctx._shared.get("judged", set()) - held
     for n in look & stages.keys():
         record = finished_record(records.get(n))
         if (n in skip) == bool(record) or (record and not _stands(ctx, stages[n], record)):
@@ -1566,8 +1573,11 @@ def _answered(ctx: Ctx) -> None:
         st = load_state(ctx)
         stages, board = st["stages"], ctx._shared.get("storyboard")
         old = {n: r for n, r in stages.items() if r.get("status") == "held"}
-        if not old or not _same_video(ctx, []):
+        unsure = (stages.get("render") or {}).get("unsure")
+        if not (old or unsure) or not _same_video(ctx, []):
             return
+        if unsure:
+            del stages["render"]["unsure"]
         settled = board is None or board.settled()
         for n, r in old.items():
             if r.get("waits_for") == "storyboard":
@@ -1579,7 +1589,7 @@ def _answered(ctx: Ctx) -> None:
                     r["stands"] = True  # it still waits, and the video has it as it is
                 continue
             if was := r.get("before"):
-                stages[n] = was
+                stages[n] = {k: v for k, v in was.items() if k != "unsure"}
             else:
                 del stages[n]
         write_artifact(state_path(ctx), "state", st)
@@ -1605,6 +1615,8 @@ def _rest_waits(ctx: Ctx, asks: str, names: list[str]) -> None:
                 st["stages"][n] = r["before"]
             elif r.get("status") == "held" and finished_record(r):
                 r["stands"] = same
+            elif n == "render" and same:
+                r.pop("unsure", None)
         write_artifact(state_path(ctx), "state", st)
         for n, old in st["stages"].items():
             if old.get("status") == "failed" and n not in mended:
@@ -1642,7 +1654,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
             ctx._shared.pop("said_older", None)
-            ctx._shared["ran"] = set()
+            ctx._shared["ran"], ctx._shared["judged"] = set(), set()  # what worked, and what was made or found in place
             _open_edit().begin(ctx, load_stages())
             _note_made_with(ctx, ran=False)
             ok = False
@@ -1652,6 +1664,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
                 if _edit_is_over(ctx, names, ok):
                     _open_edit().end(ctx)
             if not ctx.waits_for:
+                _note_made_with(ctx, ran=True)
                 _answered(ctx)
             _note_made_with(ctx, ran=True)  # also when a step after the video failed
             return ok

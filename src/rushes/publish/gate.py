@@ -52,6 +52,8 @@ def check_publishable(outdir: Path) -> None:
         why = "the record of what the master was made from is damaged"
     elif changed:
         why = f"{', '.join(changed)} changed or failed after the master was rendered"
+    elif r.get("unsure"):
+        why = "the edit changed after the master was rendered, and not every step before it was looked at again"
     elif str(q.get("at", "")) < str(r.get("at", "")):
         why = "qa ran before the latest render: the master on disk was never gated"
     if why:

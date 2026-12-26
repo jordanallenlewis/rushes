@@ -530,6 +530,9 @@ def test_one_of_two_changes_taken_back_does_not_free_the_video(desk, monkeypatch
     refused(desk)
     assert run(desk.ctx(), only=["shorts"], force=True)
     refused(desk)
+    for how in ({"only": ["render"]}, {"start": "render"}, {"only": ["qa"]}):  # its own turn does not free it either
+        assert run(desk.ctx(), **how)
+        refused(desk)
     desk.values["captions.max_chars"] = 30
     assert run(desk.ctx(), only=["shorts"], force=True)
     check_publishable(desk.take / "_rushes/t")
@@ -620,6 +623,48 @@ def test_a_storyboard_holds_the_video_only_when_it_changed(desk, monkeypatch, ap
     assert run(desk.ctx(), stop="cut") and publishable(desk) is not approved  # nobody answered
     monkeypatch.setattr(approve, "open_run", lambda ctx: None)
     assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
+class Follows(Asks):
+    """An approved storyboard, that every step follows from now on."""
+
+    closed, mode = False, "ask"
+
+    def __init__(self, version):
+        self.version, self.asked = version, False
+
+    def hold(self, ctx, name):
+        from rushes.storyboard import pins
+
+        if name != "cut":
+            self.asked = True
+            pins.write(ctx.work, {"captions": [{"key": self.version, "kind": "k", "id": "p"}]})
+
+    def plain(self):
+        return True
+
+    def settled(self):
+        return self.asked
+
+
+@pytest.mark.parametrize("then", [{"only": ["render"]}, {"start": "render"}, {"only": ["shorts"], "force": True}])
+def test_a_video_of_the_storyboard_before_is_held_until_the_new_one_is_followed(desk, monkeypatch, then):
+    from rushes.storyboard import approve
+
+    desk.stages["captions"].inputs = ["work/cut.json", "work/matte.json", pipeline.TAKE_EDITS]
+    monkeypatch.setattr(approve, "LIGHT", ("cut",))
+    monkeypatch.setattr(approve, "load", lambda run: {"parts": []})
+    monkeypatch.setattr(approve, "open_run", lambda ctx: Follows("A"))
+    with_extras(desk)
+    monkeypatch.setattr(approve, "open_run", lambda ctx: Asks())
+    assert not run(desk.ctx())
+    refused(desk)
+    monkeypatch.setattr(approve, "open_run", lambda ctx: Follows("B"))
+    assert run(desk.ctx(), **then)
+    refused(desk)
+    desk.ran.clear()
+    assert run(desk.ctx()) and {"captions", "render"} <= set(desk.ran)
     check_publishable(desk.take / "_rushes/t")
 
 
