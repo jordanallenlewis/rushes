@@ -89,7 +89,8 @@ class Person:
         if there:
             i = there[-1] if self.rnd.random() < 0.7 else self.rnd.choice(there)
             body = {"mode": "undo", "text": "Undo", "undo": i, "during": True}
-            r = self.box.c.post("/api/takes/take1/thread", json=body)
+            while (r := self.box.c.post("/api/takes/take1/thread", json=body)).status_code == 409:
+                time.sleep(0.02)  # a run began just then: pressed again
             if r.status_code == 400:
                 self.wishes.append(("undo", of[i], None))
                 return

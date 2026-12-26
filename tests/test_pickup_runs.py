@@ -621,3 +621,32 @@ def test_a_model_that_answers_after_the_new_cut_was_asked_about_the_old_one(root
     answer.set()
     finished(box)
     assert not box.edits() and told(box)[-1]["status"] == "unchanged"
+
+
+def test_a_save_beside_an_undo_never_brings_the_undone_text_back(root, monkeypatch):  # noqa: F811
+    """The page saves its list, which still has the text, in the very moment the undo is written."""
+    from rushes import feedback
+
+    box = Box(root, [["transcribe"]])
+    a, b = pack_of(box)["captions"][:2]
+    said = now(box, 'change this caption to "One"', a["id"])
+    listed = json.loads((box.take / "feedback.json").read_text())["decisions"]
+    box.start()
+    undo(box, said)
+    real, once = feedback._authors, []
+
+    def between(*args):  # the save has looked at the version, and has not written yet
+        if not once:
+            once.append(1)
+            box.finish("transcribe")
+            end = time.time() + 1.5
+            while box.waiting()[0]["state"] == "waiting" and time.time() < end:
+                time.sleep(0.02)
+        return real(*args)
+
+    monkeypatch.setattr(feedback, "_authors", between)
+    save(box, *listed, hand(b, hold=1.5))
+    during_or_now = box.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+    assert during_or_now.json()["ok"], during_or_now.text
+    quiet(box)
+    assert [(c["t"], c.get("text")) for c in box.edits()["captions"]] == [(b["src"], None)]

@@ -223,7 +223,8 @@ def _undo(ctx: Any, reply: dict) -> set[str]:
     if changes["profile"] != ctx.profile.name:
         raise RushesError("usage", "This edit belongs to another profile.", fix="Open the original profile.")
     edit_log.settle(ctx.take)
-    with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False):
+    # no page saves its list between the look and the write: it would bring back what is undone here
+    with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False), feedback._SAVING:
         files = _files(ctx)
         docs, back = {}, set()
         for kind, delta in changes["delta"].items():
