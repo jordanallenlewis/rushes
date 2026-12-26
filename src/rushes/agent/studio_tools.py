@@ -689,6 +689,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/storyboard/edits": {
         "seen": "the changes of a call are checked against the storyboard as it is", "operations": "rushes_storyboard_edit:changes",
+        "table": "rushes_project:file",
     },
     "POST /api/takes/{take}/storyboard/make": {
         "stop": "rushes_job:do", "silent": "only the person knows that nobody speaks where no speech model is; without the model the tool says what is missing",
