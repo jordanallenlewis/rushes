@@ -543,7 +543,14 @@ class Preparation:
 
     def _left(self) -> int:
         """Bytes of the models in this request that are not here yet; what arrived before a pause counts as here."""
-        return sum(models.remaining(i) for i in self.job["ids"] if i != filters.ID)
+        left = 0
+        for part in self.job["parts"]:
+            if part["id"] != filters.ID:
+                try:
+                    left += models.remaining(part["id"])
+                except (OSError, RushesError):  # it cannot be looked at now: all of it
+                    left += part["size"]
+        return left
 
     def _adds_filters(self) -> bool:
         return filters.ID in self.job["ids"] and filters.ready() is None
