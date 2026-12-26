@@ -1,1 +1,1 @@
-With `sound.sfx_family` a sweep is heard when the card or the drawing arrives, not when it starts to move, and moments in the middle of a sentence get their sound too: quietly under the words, never on the beginning of a stressed one.
+With `sound.sfx_family` a sweep is heard when the card or the drawing arrives, not when it starts to move, and moments in the middle of a sentence get their sound too: quietly under the words, never on the beginning of a stressed one. The style fast-upright-short uses the family `clean`.

@@ -35,7 +35,7 @@ FAMILIES: dict[str, dict] = {
     "deep": {"contact": 820.0, "answer": 320.0, "sweep": (90.0, 520.0), "grow": (130.0, 700.0), "air": 0.05},
 }
 HITS = ("contact", "answer")
-RANGE_DB = 10.0  # dB between the smallest moment and the main one
+RANGE_DB = 11.0  # dB between the smallest moment and the main one
 LEAD = (4, 8)  # frames a sweep starts before it peaks
 HIT_OFF, SWEEP_OFF = 1, 2  # frames a hit, a sweep may peak away from its picture
 MERGE = 3  # frames: changes closer than this are one sound
@@ -49,13 +49,14 @@ VOICE_DB = 12.5  # dB: every sound lies at least this far under the voice
 UNDER_DB = 13.0  # dB: and this far under each word it meets (the check asks for 12)
 EASE_MOST = 8.0  # dB: a sound that had to give way by more is left out
 STRESS = (2, 0.06)  # frames, s: the beginning of a stressed word, which no sound touches, is at least this long
-STRESS_LONG_S = 0.13  # s: a shorter word ("the", "is") carries no stress, however loud
+STRESS_LONG_S = 0.1  # s: a shorter word ("a", "is") carries no stress, however loud
 NEAR = 5  # words on each side a word is compared with
 GUARD_S = 0.05  # s from the words around a pause
 TAIL_S = {"contact": 0.03, "answer": 0.09, "sweep": 0.25, "grow": 0.16}
 TAIL_MIN_S = 0.015  # a sweep into a word ends this fast
 SWELL = 1.6  # how sharply a sweep comes to its peak
-VARY = ((0.0, 0.0), (0.25, -0.8), (-0.25, 0.4), (0.12, -0.4))  # (semitones, dB) of the repeats of one sound
+STARTS = 0.06  # of its peak: a sweep is heard from its first frame on
+VARY = ((0.0, 0.0), (0.25, -0.5), (-0.25, 0.3), (0.12, -0.25))  # (semitones, dB) of the repeats of one sound
 STEPS_MOST = 12  # semitones a list climbs at most
 
 SCENE = {  # what a drawn scene does -> role, weight
@@ -146,18 +147,14 @@ def scene_events(scenes: list[dict], fps: float) -> list[dict]:
     return out
 
 
-def type_events(groups: list[dict], fps: float, appear_s: float = 0.0) -> list[dict]:
-    """The large spoken words: one answer for each group that appears, a movement where a scene of them begins (it lands
-    when the first word stands, ``appear_s``)."""
-    seen: set[str] = set()
+def type_events(groups: list[dict], scenes: list[dict], fps: float) -> list[dict]:
+    """The large spoken words: a movement where a scene of them opens, and one answer for each group that appears. The
+    picture goes over at once at a cut, else in ``lead`` frames."""
     out = []
-    for g in groups:
-        new = str(g.get("scene")) not in seen
-        seen.add(str(g.get("scene")))
-        role, weight = ("sweep", 0.7) if new else ("answer", 0.5)
-        e = {"kind": "type", "t": g["f0"] / fps, "ref": str(g["id"]), "role": role, "weight": weight}
-        out.append(e | {"lands": (g["f0"] + (round(0.54 * appear_s * fps) if new else 0)) / fps})
-    return out
+    for sc in scenes:
+        e = {"kind": "type", "t": sc["f0"] / fps, "ref": f"{sc['id']}:opens", "role": "sweep", "weight": 0.7}
+        out.append(e | {"lands": (sc["f0"] + round(0.8 * int(sc.get("lead") or 0))) / fps})
+    return out + [{"kind": "type", "t": g["f0"] / fps, "ref": str(g["id"]), "role": "answer", "weight": 0.5} for g in groups]
 
 
 def zoomed(move: dict, fps: float) -> int:
@@ -374,7 +371,7 @@ def sound(family: str, role: str, sr: int, lead_s: float, tail_s: float, semis: 
                 2 * np.pi * np.cumsum(lo * k * (1 + t / max(lead_s, 1e-6))) / sr
             )
         # it swells into its peak and falls away from it: a round top would have its loudest moment anywhere near it
-        env = np.concatenate([((np.arange(a) + 1) / a) ** SWELL, (1 - np.arange(b) / b) ** SWELL])
+        env = np.concatenate([STARTS + (1 - STARTS) * ((np.arange(a) + 1) / a) ** SWELL, (1 - np.arange(b) / b) ** SWELL])
     y = y * env
     if role not in HITS:  # chance in the noise must not put its loudest moment elsewhere: it follows the curve
         w = max(1, round(0.01 * sr))
@@ -390,6 +387,8 @@ def sound(family: str, role: str, sr: int, lead_s: float, tail_s: float, semis: 
         y = z
     fade = min(n, round(0.004 * sr))
     y[n - fade :] *= np.linspace(1, 0, fade)
+    if role not in HITS:
+        y[:fade] *= np.linspace(0, 1, fade)
     return (y / max(1e-9, np.abs(y).max()) * 0.7).astype(np.float32), a if role not in HITS else round(0.003 * sr)
 
 
@@ -589,6 +588,20 @@ def _tone(y: np.ndarray, sr: int, role: str) -> float:
     return FAMILIES[best[0]][role] * 2 ** (float(fine) / 12)
 
 
+def _is(y: np.ndarray, sr: int, e: dict, family: str) -> bool:
+    """Whether ``y`` holds the sound of this family for this kind of moment, more than any other family's or kind's."""
+    size = 1 << math.ceil(math.log2(2 * len(y) + 1))
+    heard = np.fft.rfft(y, size)
+
+    def fits(name: str, role: str) -> float:
+        hit = role in HITS
+        tail = TAIL_S[role] if hit else max(TAIL_MIN_S, e["tail_s"])
+        one, _ = sound(name, role, sr, 0.003 if hit else max(e["lead_s"], 0.02), tail, e["semis"])
+        return float(np.fft.irfft(heard * np.conj(np.fft.rfft(one, size)), size).max() / np.sqrt(np.sum(one**2)))
+
+    return max(((f, r) for f in FAMILIES for r in ROLES), key=lambda c: fits(*c)) == (family, e["role"])
+
+
 def _over_bed(fx: np.ndarray, bed: np.ndarray, sr: int, top: int) -> float:
     """How far a sound stands out from what plays with it (dB), at its loudest and where its own energy lies."""
     w = round(0.03 * sr)
@@ -615,7 +628,7 @@ def check(
     def loudness(y: np.ndarray) -> float:
         return float(db(np.sqrt(np.mean(np.asarray(y, np.float64) ** 2))))
 
-    rows, stressed_db, touched = [], [], 0
+    rows, stressed_db, touched, other = [], [], 0, False
     by_role: dict[str, list[dict]] = defaultdict(list)
     w = max(1, round(0.01 * sr))
     for e in doc["events"]:
@@ -665,6 +678,8 @@ def check(
             row["quiet_frames"] = round((e["quiet"][1] - e["quiet"][0]) * fps, 1)
             if voice is not None:
                 row["room_db"] = round(loudness(voice[q[0] : q[1]]), 1)
+        if doc.get("family"):
+            other |= not _is(y, sr, e, str(doc["family"]))
         rows.append(row | {"start": round(start, 3), "peak": round(peak, 3)})
         by_role[e["role"]].append(rows[-1])
     in_words = max((r["in_words_db"] for r in rows if "in_words_db" in r), default=None)
@@ -701,11 +716,12 @@ def check(
     quiet = [r for r in rows if "quiet_db" in r]
     near = 0.01 * fps  # the peak is measured over 10 ms
     kept = {
-        "same_moment_same_sound": spread <= 0.5,
+        "same_moment_same_sound": spread <= 0.5 and not other,
         "loudness_follows_weight": order <= 2.0,
         "on_their_frame": all(abs(r["peak_off_frames"]) <= HIT_OFF + near for r in hits)
         and all(
-            abs(r["peak_off_frames"]) <= SWEEP_OFF + near and LEAD[0] - 1 <= r["early_frames"] <= LEAD[1] + 0.5 for r in sweeps
+            abs(r["peak_off_frames"]) <= SWEEP_OFF + near and LEAD[0] - near <= r["early_frames"] <= LEAD[1] + near
+            for r in sweeps
         ),
         "steps_rise": all(abs(v) <= 0.3 for v in rises),
         "repeats_vary": repeats == 0,
@@ -720,8 +736,27 @@ def check(
         "off_stressed_words": not touched and all(v <= -18 for v in stressed_db),
         "works_in_mono": all(r["side_db"] <= 1 and r["mono_db"] >= -1 for r in rows),
     }
+    measured = {  # a rule without anything to measure is kept, and said to be so
+        "same_moment_same_sound": bool(doc.get("family")) or any(len(r) > 1 for r in by_role.values()),
+        "loudness_follows_weight": any(len(r) > 1 for r in by_role.values()),
+        "steps_rise": bool(rises),
+        "repeats_vary": any(len(r) > 2 for r in by_role.values()),
+        "changes_are_one_sound": nearest is not None,
+        "quiet_before": bool(quiet),
+        "room_tone_stays": any("room_db" in r for r in quiet),
+        "quiet_after_main": bool(after),
+        "off_stressed_words": bool(stressed_db),
+    }
+    # as it is heard, with the small variations and what a sound gave way to the words
+    apart = {
+        role: round(max(rs, key=lambda r: r["weight"])["level_lufs"] - min(rs, key=lambda r: r["weight"])["level_lufs"], 1)
+        for role, rs in by_role.items()
+        if len({r["weight"] for r in rs}) > 1
+    }
     numbers = {
         "sounds": len(rows),
+        "nothing_to_measure": [k for k, yes in measured.items() if not yes],
+        "main_over_small_db": apart,
         "in_words_db": in_words,
         "on_stressed_db": round(max(stressed_db), 1) if stressed_db else None,
         "pitch_spread_semitones": round(spread, 2),

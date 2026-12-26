@@ -54,7 +54,7 @@ def finished(events, words=(), main=None, family="soft", bed=0.02, end=60.0, **k
     base = (np.random.default_rng(0).standard_normal((round(end * SR), 2)) * bed).astype(np.float32)
     sounds, _ = arrange(events, words, main=main, end=end, **kw)
     out, recs, hushes, _ = fam.mix(base, SR, sounds, family, -14.0, 11.0)
-    doc = {"events": recs, "hushes": hushes, "main": main, "ref_m": -14.0}
+    doc = {"events": recs, "hushes": hushes, "main": main, "ref_m": -14.0, "family": family}
     return base, out, doc, *fam.check(out, base, SR, doc, list(words), FPS)
 
 
@@ -77,6 +77,32 @@ def test_the_same_sweep_is_8_to_12_db_louder_for_the_main_reveal():
     louder = big - small - (doc["events"][1]["vary_db"] - doc["events"][0]["vary_db"])
     assert 8 <= louder <= 12
     assert kept["loudness_follows_weight"]
+
+
+def test_the_range_holds_as_it_is_heard_for_every_repeat():
+    for small in (0.0, 0.1):
+        for n in range(4):  # whatever variation the two get
+            events = [ev(4.0 + 2 * i, "sweep", 0.5) for i in range(n)] + [ev(20.0, "sweep", small), ev(24.0, "sweep", 1.0)]
+            _, _, _, _, info = finished(events, bed=0.0)
+            assert 8 <= info["main_over_small_db"]["sweep"] <= 12, (small, n)
+
+
+@pytest.mark.parametrize("role", ["sweep", "grow"])
+def test_a_sweep_of_another_family_is_found(role):
+    base, out, doc, kept, _ = finished([ev(5.0, role), ev(9.0, role), ev(13.0, role)], bed=0.001)
+    assert kept["same_moment_same_sound"]
+    e = doc["events"][1]
+    y, peak = fam.sound("deep", role, SR, e["lead_s"], e["tail_s"], e["semis"])
+    a = round(e["t"] * SR) - peak
+    out[a - SR : a + SR] = base[a - SR : a + SR]
+    out[a : a + len(y)] += (y * 0.05)[:, None]
+    assert not fam.check(out, base, SR, doc, [], FPS)[0]["same_moment_same_sound"]
+
+
+@pytest.mark.parametrize("weight", [0.0, 0.5, 1.0])
+def test_a_sweep_is_heard_4_to_8_frames_early(weight):
+    *_, info = finished([ev(5.0, "sweep", weight), ev(9.0, "grow", weight)], bed=0.0)
+    assert all(3.9 <= r["early_frames"] <= 8.1 for r in info["rows"]), info["rows"]
 
 
 def test_a_hit_is_on_its_frame_and_a_sweep_arrives_with_it():
@@ -259,6 +285,11 @@ def test_the_check_sees_each_broken_rule():
         return fam.check(done, base, SR, doc | changed, list(words), FPS)[1]["broken"]
 
     assert broken(out) == []
+    other, _ = fam.sound("deep", "contact", SR, 0.003, 0.03)
+    swapped = base.copy()
+    i = round(5.0 * SR)
+    swapped[i : i + len(other)] += (other * 0.05)[:, None]
+    assert "same_moment_same_sound" in broken(swapped, events=doc["events"][:1])
     late = [e | {"at": e["at"] - 0.1} for e in doc["events"]]
     assert broken(out, events=late) == ["on_their_frame"]
     one = out.copy()
@@ -309,7 +340,15 @@ def test_whatever_it_makes_of_an_edit_passes_its_own_check(seed):
     )
     assert len(recs) + len(left) == len(events) and recs  # nothing is lost without a reason
     done = master_limit(out, SR, -1.5)[0]
-    kept, info = fam.check(done, base, SR, {"events": recs, "hushes": hushes, "main": main, "ref_m": ref}, words, fps, keep)
+    kept, info = fam.check(
+        done,
+        base,
+        SR,
+        {"events": recs, "hushes": hushes, "main": main, "ref_m": ref, "family": list(fam.FAMILIES)[seed % 3]},
+        words,
+        fps,
+        keep,
+    )
     assert all(kept.values()), info
 
 
@@ -464,6 +503,15 @@ def test_a_camera_move_is_heard_when_it_is_there():
     assert move(ease="ease-in-out", f1=20) == 16
     path = [[f, 1 + 0.4 * min(1, f / 12), 0.5, 0.5] for f in range(60)]
     assert move(path=path, ease="linear") == 11
+
+
+def test_a_scene_of_large_words_is_heard_where_the_picture_changes():
+    groups = [{"id": "type:0", "f0": 256, "scene": "s"}, {"id": "type:7", "f0": 313, "scene": "s"}]
+    opens, *words = fam.type_events(groups, [{"id": "s", "f0": 245, "f1": 400, "lead": 0}], FPS)
+    assert opens["role"] == "sweep" and round(opens["lands"] * FPS) == 245  # at a cut the picture is there at once
+    assert [(e["role"], round(e["t"] * FPS)) for e in words] == [("answer", 256), ("answer", 313)]
+    glides = fam.type_events(groups, [{"id": "s", "f0": 246, "f1": 400, "lead": 10}], FPS)[0]
+    assert glides["lands"] * FPS == pytest.approx(254)
 
 
 def test_every_sound_is_a_file_for_the_timeline_export(ctx_factory):

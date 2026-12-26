@@ -350,7 +350,7 @@ def _roles(ctx: Ctx, cands: list[dict], on: set[str], fps: float) -> list[dict]:
         out += sfxfamily.scene_events(_opt(ctx, "scenes", "scenes"), fps)
     if "type" in on:
         doc = read_artifact(ctx.w("type.json"), "type") if ctx.w("type.json").exists() else {}
-        out += sfxfamily.type_events(list(doc.get("groups") or []), fps, float(doc.get("appear_s") or 0.0))
+        out += sfxfamily.type_events(list(doc.get("groups") or []), list(doc.get("scenes") or []), fps)
     for e in out:
         clip, shape, first, clear = (e.pop(k, None) for k in ("clip", "shape", "first", "clear"))
         if clip is not None and not e.pop("opens", False) and e["role"] not in sfxfamily.HITS:

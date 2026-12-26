@@ -1030,7 +1030,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the "
             "presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, "
-            "reactions). Sounds stay off the words at every density (with sfx_family: in a pause first).",
+            "reactions). Sounds stay off the words at every density; with sfx_family they may lie quietly under them.",
             {"enum": ["sparse", "lively", "energetic"]},
         ),
         "sfx_max_per_min": (
