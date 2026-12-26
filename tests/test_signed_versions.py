@@ -364,6 +364,29 @@ def test_signed_before_the_sound_effects_were_placed(desk, monkeypatch):
     assert desk.render(only="sfx") == "done" and desk.render() == "done"
 
 
+def test_an_undo_at_the_cut_leaves_what_the_person_signed(desk, monkeypatch):
+    """The person signed all three. An agent tries another cut, which waits, and takes it back: the cut of before is put
+    back later than the sound effects were placed, and they are still the ones that were signed."""
+    work = desk.run / "work"
+    work.mkdir(exist_ok=True)
+    (work / "sfx.json").write_text('{"events": [{"t": 1}]}')
+    (work / "words.json").write_text('{"words": "of the signed cut"}')
+    state = json.loads((desk.run / "state.json").read_text())
+    fp = pipeline.run_file_fp(desk.run, {}, work / "words.json", "sfx")
+    state["stages"]["sfx"] = {"status": "done", "key": "s", "at": "2026-01-01T00:00:00Z", "inputs": {"work/words.json": fp}}
+    (desk.run / "state.json").write_text(json.dumps(state))
+    desk.sign()
+    signoff.remember(desk.take, "talking-head", True)
+    state["stages"]["cut"]["at"] = "2026-01-02T00:00:00Z"  # brought back, with the key it had
+    (desk.run / "state.json").write_text(json.dumps(state))
+    _as_agent(monkeypatch)
+    assert desk.signed_by() == ["person"] * 3 and desk.show()["step"] == "run"
+    (work / "words.json").write_text('{"words": "of another cut"}')
+    assert desk.signed_by()[-1] == "stale"  # placed for other words: nobody knows yet which effects this cut gets
+    (work / "words.json").write_text('{"words": "of the signed cut"}')
+    assert desk.render() == "done"
+
+
 def test_the_other_steps_of_a_run_hold_nobody(desk):
     """The key of the sound effects depends on whether the check runs too; the documented order signs once."""
     desk.sign()

@@ -311,6 +311,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
 
 def _next(d: dict) -> tuple[str, str]:
     """What to do now: the step (``STEPS``) and one sentence."""
+    from .signoff import VIDEOS  # noqa: PLC0415
+
     board, video = d["storyboard"]["state"], any(o["path"] == "out/master.mp4" for o in d["outputs"])
     stop = d["stopped"]
     if d["running"]:
@@ -338,7 +340,7 @@ def _next(d: dict) -> tuple[str, str]:
             return "run", "Some steps the sign-off covers have not finished. Run it."
         if d.get("edits_newer"):
             return "run", "The edit was changed after the last run. Run it again, then sign off."
-        cut = r["group"] == "cut"  # it is asked for on its own, before anything slow
+        cut = r["group"] == "cut" and stop["stage"] not in VIDEOS  # asked for on its own, before anything slow
         waits, then = ("The steps after the cut wait", " Then run it again.") if cut else ("The final video waits", "")
         if not (d["draft"] and d["draft"]["current"]):
             return "draft", f"{waits}: make a draft, look at the {r['group']} and sign it off.{then}"

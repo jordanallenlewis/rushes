@@ -1528,7 +1528,7 @@ def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
     name = st.name
     if type(ctx) is not Ctx or not signoff.before(ctx, name):
         return True
-    if ctx.no_signoff:
+    if signoff.overridden(ctx):
         if name != signoff.GATED_STAGE:
             return True
         bad = signoff.holding(ctx)
@@ -2507,7 +2507,7 @@ def _run(
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
     signoff = importlib.import_module(".signoff", __package__)
-    cut_first = type(ctx) is Ctx and not ctx.no_signoff and signoff.before(ctx, "matte") == ("cut",)
+    cut_first = type(ctx) is Ctx and not signoff.overridden(ctx) and signoff.before(ctx, "matte") == ("cut",)
     ctx._shared.pop("after_the_cut", None)
     if cut_first:  # the question comes right after the cut: the same for the steps after it
         upto = {n for n in names if n in signoff.GROUPS["cut"]}

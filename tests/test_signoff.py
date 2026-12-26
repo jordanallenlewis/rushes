@@ -362,6 +362,28 @@ def test_an_agent_never_runs_past_a_sign_off_a_person_asked_for(tmp_path, monkey
     assert _held_for_the_agent(tmp_path, monkeypatch, capsys, *first, then=then) == render
 
 
+def test_an_agent_takes_no_request_back_with_a_flag(tmp_path, monkeypatch, capsys):
+    """No tool offers it, but an agent with a terminal knows ``--no-signoff`` too. In its own project nobody asked."""
+    from rushes import agent_rights
+    from rushes.cli import main
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
+    main([*run, "--set", "review.signoff=true"])
+    _as_agent(monkeypatch)
+    capsys.readouterr()
+    assert main([*run, "--no-signoff"]) == 1 and _env(capsys)["data"]["waits_for"] == "signoff"
+    _as_agent(monkeypatch, False)
+    assert main([*run, "--no-signoff"]) == 0  # the person may
+    _env(capsys)
+    _as_agent(monkeypatch)
+    assert main([*run, "--no-signoff"]) == 0
+    _env(capsys)
+    monkeypatch.setenv(agent_rights.ENV, "none")
+    assert main([*run, "--no-signoff"]) == 1
+
+
 def test_a_project_held_by_an_older_rushes_stays_held_for_an_agent(tmp_path, monkeypatch, capsys):
     """It wrote down no request, only that the render waits."""
     from rushes.cli import main

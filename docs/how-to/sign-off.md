@@ -64,7 +64,7 @@ in a step they are made from: those have to work before you can sign.
 In the studio you sign in **Run** or in **Review**. When you signed in the menu of Review, press **Continue** there or in
 Run (**Build** when everything is signed), and the edit goes on.
 
-`rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
+`rushes run --no-signoff` (not for an agent program where the sign-offs are yours) renders anyway and writes a note in `state.json` saying whether the gate would have held the
 render, and why.
 
 `rushes signoff status my-take --profile talking-head` shows where you are:

@@ -489,6 +489,16 @@ def before(ctx: Ctx, stage: str) -> tuple[str, ...]:
     return ("cut",) if asks_for_the_cut(ctx) else ()
 
 
+def overridden(ctx: Ctx) -> bool:
+    """Whether this run goes past the sign-offs (``--no-signoff``). An agent session cannot take back with it what is the
+    person's to sign."""
+    from . import agent_rights  # noqa: PLC0415
+
+    if not getattr(ctx, "no_signoff", False):
+        return False
+    return not (agent_rights.origin.guarded() and agent_rights.videos_wait(ctx.take, ctx.profile, ctx.outdir))
+
+
 def asks_for_the_cut(ctx: Ctx) -> bool:
     """Whether a run stops right after the cut: the run or its style says so, or a person asked for the sign-offs here."""
     from .agent_rights import origin  # noqa: PLC0415
@@ -518,7 +528,7 @@ def describe(bad: list[dict]) -> str:
 def gate(ctx: Ctx, stage: str = GATED_STAGE, *, override: bool = True) -> RushesError | None:
     """Why ``stage`` may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
     ``override=False``), or everything it waits for signed for the current stage keys."""
-    if not (groups := before(ctx, stage)) or (override and getattr(ctx, "no_signoff", False)):
+    if not (groups := before(ctx, stage)) or (override and overridden(ctx)):
         return None
     bad = holding(ctx, stage, groups)
     if not bad:

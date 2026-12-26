@@ -242,7 +242,8 @@ def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) ->
         )
     sound = stages.get("sfx") or {}
     # by what was placed: the key of the step also depends on which other steps a run has. Not known before it ran
-    ran = sound.get("status") in ("done", "skipped") and not _made_after(stages, str(sound.get("at") or ""))
+    ran = sound.get("status") in ("done", "skipped")
+    ran = ran and (not _made_after(stages, str(sound.get("at") or "")) or _reads_the_same(run, state, sound))
     out["effects"] = _digest(recorded(run, "work/sfx.json").get("events") or []) if ran else None
     out["effects made with"] = sound.get("settings")
     noted = state.get("made_with")
@@ -252,6 +253,21 @@ def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) ->
     if out.get("vertical cuts") and edits.get("shorts"):  # chosen for this video, sentence by sentence
         out["vertical cuts"] = _digest([out["vertical cuts"], edits["shorts"]])
     return {**signoff.fingerprints(stages), **out}
+
+
+def _reads_the_same(run: Path, state: dict[str, Any], record: dict[str, Any]) -> bool:
+    """Whether every file the sound effects were placed by is what it was then. A cut that is brought back by an undo is
+    newer than they are, and the same."""
+    from .pipeline import run_file_fp  # noqa: PLC0415
+
+    was, files = record.get("inputs"), state.get("files")
+    if not isinstance(was, dict) or not was:
+        return False
+    files = {k: r for k, r in files.items() if isinstance(r, dict)} if isinstance(files, dict) else {}
+    try:
+        return all((run / p).is_file() and run_file_fp(run, files, run / p, "sfx") == fp for p, fp in was.items())
+    except (OSError, RushesError):
+        return False
 
 
 def _digest(value: Any) -> str:

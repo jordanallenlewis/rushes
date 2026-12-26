@@ -117,6 +117,10 @@ def test_next_never_asks_for_what_is_done(tmp_path, monkeypatch):
     draft = lambda when: {"draft": {"at": when, "current": when >= at}}  # noqa: E731
     assert _stand(monkeypatch, run, held, **ok, **draft("2025"))[0] == "draft"  # it shows an older edit
     assert _stand(monkeypatch, run, held, **ok, **draft("2027"))[0] == "sign"
+    first = lambda **more: _stand(monkeypatch, run, {**held, **more}, **ok, **draft("2027"))[1]  # noqa: E731
+    assert first().startswith("The final video waits: look at the cut")  # everything before it is made
+    at_the_cut = {"status": "held", "at": at, "waits_for": "cut"}
+    assert first(matte=at_the_cut).startswith("The steps after the cut wait: look at the cut")
     late = {**held, "qa": {"status": "failed", "error": "x", "at": "2025-12-31T00:00:00Z"}}  # about the video before this one
     assert _stand(monkeypatch, run, late, **ok, **draft("2027"))[0] == "sign"
     assert _stand(monkeypatch, run, {**late, "cut": {"status": "failed", "error": "x"}}, **ok)[0] == "fix"
