@@ -81,3 +81,18 @@ def test_the_words_are_taken_out_of_the_picture():
 
 def test_the_phone_size_is_the_smallest_word():
     assert C.smallest_on_a_phone(doc()) == pytest.approx(0.09 * 202.5)
+
+
+def test_the_next_line_is_not_the_ground_of_a_word():
+    """Lines stand close: a tall letter under a small word is no bright ground behind it. A real bright patch still is."""
+    d = doc()
+    first = dict(d["groups"][0]["words"][0], text="to", level="plain", x=0.4, y=0.4, size=0.06)
+    below = dict(first, text="bold", level="big", y=0.4 + 0.115, size=0.15)
+    d["groups"] = [dict(d["groups"][0], words=[first, below])]
+    words = C.glyphs(d, (W, H))
+    pic = np.full((H, W), 20.0)
+    for g in words:
+        pic[g.y, g.x][g.near] = 245.0
+    assert np.any(words[0].ground) and C.contrast_of(pic, words[0]) > 10
+    pic[words[0].y, words[0].x][words[0].ground] = 240.0
+    assert C.contrast_of(pic, words[0]) < 1.5

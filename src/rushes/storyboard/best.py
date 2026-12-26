@@ -22,7 +22,7 @@ from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..util import jsonable, now
-from . import board
+from . import board, run_on
 from .board import Plan
 
 if TYPE_CHECKING:
@@ -163,13 +163,14 @@ def plan_of(story: Story, doc: dict) -> Plan | None:
         seen_parts |= set(part)
         groups.append(part)
         note: dict[str, Any] = {"title": b["title"]} if b["title"] and b["title"] != board.LOUD_TITLE else {}
-        why = b["why"].removesuffix(TWICE).strip()
+        why = run_on.reason(b["why"]).removesuffix(TWICE).strip()
         for lead in MOVED:
             why = why.removeprefix(lead).strip() if b.get("moved") else why
         if why and not by_n[part[0]].get("loud"):
             note["why"] = why
-        if "otherwise" in b["seen"] or "until_then" in b["seen"]:  # chosen; without a choice it shows what was filmed
-            note["seen"] = {k: v for k, v in b["seen"].items() if k not in ("otherwise", "until_then")}
+        seen = run_on.own(b["seen"])
+        if "otherwise" in seen or "until_then" in seen:  # chosen; without a choice it shows what was filmed
+            note["seen"] = {k: v for k, v in seen.items() if k not in ("otherwise", "until_then")}
         if b.get("camera"):
             note["push"] = True
         if b["cards"]:

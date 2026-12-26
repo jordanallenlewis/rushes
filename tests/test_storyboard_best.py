@@ -157,3 +157,43 @@ def test_another_version_of_rushes_left_one_that_can_be_opened_again(again, monk
 def test_a_file_that_is_no_storyboard_is_as_good_as_none(tmp_path, text):
     (tmp_path / "proposal.json").write_text(text)
     assert best.there(tmp_path) is None
+
+
+def test_what_was_laid_against_a_flash_is_no_choice_of_the_plan(tmp_path):
+    """The first clip runs on to the second one, also over the next part (``run_on``). Read back, each part has its own picture
+    and its own reason again, and laid out again it is the same video."""
+    import random
+
+    from rushes.pipeline import Ctx
+    from rushes.storyboard import board, judge, run_on
+    from rushes.storyboard.propose import Story, rules_plan
+    from tests.storyboard_look import profile, spoken
+    from tests.test_storyboard_no_flash import clip, insert
+
+    ran = 0
+    for seed in range(12):
+        dice = random.Random(seed)
+        words = [[f"w{n}x{k}" for k in range(dice.randint(8, 14))] for n in range(4)]
+        inserts, clips = {}, []
+        for n in range(3):  # a clip near the end of one sentence, and one a little after the start of the next
+            for name, phrase, seconds in ((f"a{n}", words[n][-2], 0.8), (f"b{n}", words[n + 1][dice.randint(0, 2)], 0.8)):
+                clips.append(clip(f"my {name}.mp4", dice.choice([2.0, 9.0])))
+                inserts[name] = insert(f"my {name}.*", phrase, seconds)
+        look = spoken([" ".join(w) + " ." for w in words], extra=clips)
+        prof = profile(**{"broll.inserts": inserts})
+        board.number_shots(look)
+        units = board.units_of(look, prof)
+        st = Story(Ctx(take=tmp_path, outdir=tmp_path / "o", profile=prof), look, units, lambda *a, **k: None)
+        plan = st.apply_house(st.settle(rules_plan(look, units, prof, "")))
+        for g in board.group(st.by_n, plan):
+            plan.notes.setdefault(g[0], {})["why"] = "They come home. It took 3.5 hours."
+        doc = board.lay_out(look, units, plan, prof, mend=run_on.mend)
+        ran += any(b["seen"].get("runs_on") for b in doc["beats"])
+        back = best.plan_of(st, doc)
+        assert back is not None
+        again = board.lay_out(look, units, back, prof, mend=run_on.mend)
+        assert judge.watched(again) == judge.watched(doc), seed
+        for g in board.group(st.by_n, back):
+            note = back.notes[g[0]]
+            assert note["why"] == "They come home. It took 3.5 hours." and not note.get("seen", {}).get("runs_on"), seed
+    assert ran >= 3

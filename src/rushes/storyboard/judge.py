@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import broll
 from ..util import log
-from . import board, promise
+from . import board, promise, run_on
 from .board import Plan, clock_text
 from .propose import DESCRIBE_MOST, _jpeg, _obj, _text, no_numbers
 
@@ -339,7 +339,9 @@ def facts(story: Story, doc: dict, only: range | None = None) -> list[dict] | No
     if only is not None and only[0]:
         written = []  # the first beats were held against them
     for k, b in beats:
-        written += [f"beat {k}, title: {b['title']}"] * bool(b["title"]) + [f"beat {k}, reason: {b['why']}"] * bool(b["why"])
+        written += [f"beat {k}, title: {b['title']}"] * bool(b["title"]) + [
+            f"beat {k}, reason: {why}" for why in [run_on.reason(b["why"])] if why
+        ]
     heard = "\n".join(f'Beat {k}: "{b["heard"]["text"]}"' for k, b in beats if b["heard"]["text"]) or "(nobody speaks)"
     most = FINDINGS_MOST if only is None else 1
     row = _obj(where={"enum": list(WHERE)}, beat={"type": "integer"}, words=_text(90), what=_text(220), true_is=_text(200),
@@ -365,7 +367,7 @@ def facts(story: Story, doc: dict, only: range | None = None) -> list[dict] | No
             "title": doc["title"],
             "point": doc["point"],
             "beat title": b["title"],
-            "reason": b["why"],
+            "reason": run_on.reason(b["why"]),
             "words": b["heard"]["text"],
         }
         text = str(said[r["where"]])

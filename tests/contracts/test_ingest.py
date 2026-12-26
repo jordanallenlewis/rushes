@@ -25,12 +25,15 @@ def calls(ctx_factory, monkeypatch):
     ctx.work.mkdir(parents=True, exist_ok=True)
     (ctx.take / "main.mp4").write_bytes(b"main" * 10)
     (ctx.take / "cam.mp4").write_bytes(b"cam")
-    seen: dict[str, list[list[str]]] = {"probe": [], "ffmpeg": []}
+    seen: dict[str, list[list[str]]] = {"probe": [], "tail": [], "ffmpeg": []}
     video = {"codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080, "avg_frame_rate": "30/1"}
     video |= {"start_time": "1.500000", "duration": "8.0"}
     answer = {"streams": [video, {"codec_type": "audio"}], "format": {"duration": "10.0", "start_time": "1.000000"}}
 
     def fake_out(cmd, **kw):
+        if "packet=pts_time" in cmd:  # the last picture of a file (media.last_picture): 1/30 s before its stream ends
+            seen["tail"].append([str(c) for c in cmd])
+            return "9.433333\n9.466667\n"
         seen["probe"].append([str(c) for c in cmd])
         return json.dumps(answer)
 
@@ -58,6 +61,8 @@ def test_the_probe_honours_the_contract(calls):
     # both start times come back from that probe: the picture ends 8 s after its stream's 0.5 s lead over the container
     assert media.picture_end(media.probe("main.mp4")) == 8.5
     assert record["duration"] == 10.0
+    assert record["picture_end"] == {"main": 8.5, "cam": 8.5}  # the last picture agrees with what the container says
+    assert [argv[0] for argv in seen["tail"]] == ["ffprobe", "ffprobe"]
 
 
 @pytest.mark.parametrize(("key", "source", "target"), [("voice", "main.mp4", "voice.wav"), ("sync", "cam.mp4", "cam_audio.wav")])

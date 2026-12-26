@@ -684,19 +684,21 @@ class Events:
         models: list[str] | None = None,
         stage: str | None = None,
         video_t: float | None = None,
-    ) -> None:
+    ) -> bool:
         """Something the user should know or fix while the running stage goes on in a degraded way (a missing model):
         ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names.
         ``stage`` names the stage when the caller is a thread it started (a remote worker's warning, relayed).
-        A new wording needs its plain sentence for the studio: tests/data/notices.json, ui/src/lib/noticeLines.ts."""
+        A new wording needs its plain sentence for the studio: tests/data/notices.json, ui/src/lib/noticeLines.ts.
+        False when no stage runs, so nobody was told."""
         with self._lock:
             stage = self._current(stage)
             if stage is None:
-                return
+                return False
             extra: dict[str, Any] = {"models": list(models)} if models else {}
             if video_t is not None:
                 extra["video_t"] = video_t
             self.emit("notice", stage, kind=kind, message=message[:2000], fix=fix, **extra)
+            return True
 
     def model(self, state: str, secs: float) -> None:
         """The local model the run will ask: ``loading`` (a sleeping server loads it again), then ``ready`` or ``down``;
@@ -726,7 +728,7 @@ class Events:
         *,
         piece: int | None,
         pieces: int | None,
-        before: int,
+        before: int | Callable[[], int],
         frames: int,
         total: int,
         span: tuple[float, float] = (0.0, 1.0),
@@ -740,8 +742,8 @@ class Events:
         """Open a piece for `tick`: code inside it (an engine's frame loop, an ffmpeg call of render) reports frames
         done in the piece with ``tick(n, image=...)``, and the stage gets ``progress`` (fraction and frames, no
         ``piece``: that field means a piece just finished) at most every ``PIECE_EVERY_S`` and a live ``frame`` at
-        most every ``FRAME_EVERY_S``. ``before`` frames of ``total`` were done before the piece; the stage's fraction
-        runs over ``span``. Without an image a tick's frame comes from ``source`` at ``src_t0 + n / fps`` (a remote
+        most every ``FRAME_EVERY_S``. ``before`` frames of ``total`` were done before the piece (a function: by the pieces
+        beside it, asked at every report); the stage's fraction runs over ``span``. Without an image a tick's frame comes from ``source`` at ``src_t0 + n / fps`` (a remote
         engine's piece), else none. Never changes what the stage computes: reporting only. ``check(n)`` is called at every
         tick; what it raises ends the piece (`rushes.engines.frames.Superseded`)."""
         opened = _Piece(self, piece, pieces, before, frames, total, span, t_out0, fps, kind, source, src_t0)
@@ -919,7 +921,7 @@ class _Piece:
         if n < self.last_n or (not force and (n <= self.last_n or now - self.last < PIECE_EVERY_S)):
             return
         self.last, self.last_n = now, n
-        done = self.before + n
+        done = (self.before() if callable(self.before) else self.before) + n
         lo, hi = self.span
         rate = None
         if self.ready_at is not None and self.ready_n is None:  # the first batch lands with the marker: it is the base

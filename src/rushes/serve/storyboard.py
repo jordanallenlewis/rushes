@@ -12,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -346,7 +347,7 @@ def _captions_on(prof: str, dirs: list[str]) -> bool:
 def decide(take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
     """The person approves exactly what the page shows (``seen``), or takes the approval back."""
     if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
-        approve.withdraw(run)
+        approve.withdraw(run, take, prof)
         return {"approved": False}
     seen = body.get("seen")
     if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:
@@ -518,7 +519,11 @@ class Makers:
             if old.asked == asked and not old.stopped:
                 return old.view()
             old.stopped = True
-            self._end(old)  # without the lock: it can take some seconds
+            # without the lock: it can take some seconds. It has to be gone: two of them would write over each other.
+            self._signal(old, signal.SIGTERM)
+            self._end(old)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                old.proc.wait(3.0)
             old.over = True
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:
@@ -546,16 +551,6 @@ class Makers:
         except (KeyError, OSError, RushesError):
             return ""
 
-    def _end(self, made: Making) -> None:
-        """End it and wait until it is gone: two of them would write over each other."""
-        for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", 15)):
-            self._signal(made, sig)
-            try:
-                made.proc.wait(timeout=3)
-                return
-            except subprocess.TimeoutExpired:
-                continue
-
     @staticmethod
     def _follow(made: Making) -> None:
         envelope: dict = {}
@@ -579,15 +574,25 @@ class Makers:
         made = self._all.get((take, prof))
         if made and not made.over:
             made.stopped = True
-            self._signal(made, signal.SIGTERM)
-            threading.Timer(3.0, lambda: made.proc.poll() is None and self._signal(made, getattr(signal, "SIGKILL", 15))).start()
+            self._signal(made, signal.SIGTERM)  # it ends its programs itself, and knows then why they ended
+            threading.Thread(target=self._end, args=(made,)).start()
         return made.view() if made else None
+
+    @staticmethod
+    def _end(made: Making, grace_s: float = 3.0) -> None:
+        """What is left of a stopped one goes: itself when it hangs, and programs it did not end."""
+        if os.name != "posix":
+            return  # its job ended with everything in it
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            made.proc.wait(grace_s)
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # nothing is left
+            os.killpg(made.proc.pid, signal.SIGKILL)
 
     @staticmethod
     def _signal(made: Making, sig: int) -> None:
         try:
             if os.name == "posix" and made.proc.poll() is None:
-                os.killpg(made.proc.pid, sig)
+                os.kill(made.proc.pid, sig)
             elif (job := getattr(made.proc, "_rushes_job", None)) is not None:
                 procs.terminate_job(job)
             elif made.proc.poll() is None:

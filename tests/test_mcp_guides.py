@@ -199,6 +199,48 @@ def test_a_withheld_result_carries_nothing_of_the_project(tmp_path, transport, m
     assert "video-use" in edit.content[1].text and "Never cover" not in edit.content[1].text
 
 
+def test_pictures_arrive_as_images(tmp_path, transport, monkeypatch):
+    """With the person's leave the agent gets what it asked to see, checked first: a video, its thumbnails, one moment."""
+    import base64
+
+    from PIL import Image
+
+    from rushes.agent import gate
+    from rushes.artifacts import write_artifact
+    from rushes.stages import scan
+
+    from .conftest import has_ffmpeg
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    run = tmp_path / "take" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "work").mkdir()
+    shutil.copy("examples/sample-take/take.mp4", tmp_path / "take")
+    shutil.copy("examples/sample-take/take.mp4", run / "out" / "master.mp4")
+    Image.new("RGB", (640, 360), (200, 30, 30)).save(run / "out" / "thumbnail_1.jpg")
+    write_artifact(run / "work" / "sentences.json", "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}])
+    read = []
+    monkeypatch.setattr(scan, "_ocr_engine", lambda: lambda path: read.append(path) or None)
+    monkeypatch.setattr(scan, "ocr_lines", lambda got, path: (["a sign"], None))
+    shutil.copy("examples/sample-take/take.mp4", run / "out" / "short_1.mp4")
+    (run / "out" / "shorts.json").write_text(json.dumps({"items": [{"file": str(run / "out" / "short_1.mp4"), "dur": 3.0}]}))
+    KINDS = ({}, {"of": "thumbnails", "part": "1"}, {"at": [1.0, 2.0]}, {"of": "vertical", "part": "1"})
+    calls = [("rushes_look", {"take": "take", **of}) for of in KINDS]
+    monkeypatch.setenv(gate.PICTURES_ENV, "0")
+    _, kept = _call(tmp_path, *calls)
+    assert not [c for r in kept for c in r.content if c.type == "image"]
+    assert all("has not allowed" in str(r.structured_content["warnings"]) for r in kept)
+    monkeypatch.setenv(gate.PICTURES_ENV, "1")
+    _, shown = _call(tmp_path, *calls)
+    images = [[c for c in r.content if c.type == "image"] for r in shown]
+    assert [len(i) for i in images] == [1, 1, 2, 1] and len(read) == 5  # every one was read before it left
+    _, (none,) = _call(tmp_path, ("rushes_look", {"take": "take", "of": "vertical", "part": "2"}))
+    assert none.is_error and "no vertical cut" in none.structured_content["error"]["message"]  # the part arrives
+    for c in (c for i in images for c in i):
+        assert c.mime_type == "image/jpeg" and base64.b64decode(c.data).startswith(b"\xff\xd8")
+
+
 def test_the_reminder_is_the_short_form_of_every_named_job():
     from rushes.agent import standing
     from rushes.agent.tools import tool_table
