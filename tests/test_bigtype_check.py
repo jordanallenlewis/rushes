@@ -157,5 +157,16 @@ def test_a_small_face_wholly_under_a_large_word_is_found():
     """It is a small part of the word and still a face."""
     g = doc()["groups"]
     face = np.zeros((360, 640), bool)
-    face[165:182, 130:147] = True
-    assert [h["word"] for h in C.on_hands([(30, face)], g)] == ["again."]
+    face[165:178, 130:143] = True
+    hits = C.on_hands([(30, face), (34, face)], g)
+    assert [h["word"] for h in hits] == ["again."] * 2
+    assert len(C.lasting(hits, 25.0)) == 2 and C.lasting(hits[:1], 25.0) == []  # once only: a speck
+    big = np.zeros((360, 640), bool)
+    big[160:215, 80:200] = True
+    assert len(C.lasting(C.on_hands([(30, big)], g), 25.0)) == 1  # a hand counts on one frame
+
+
+def test_a_word_that_starts_with_the_end_fade_is_not_judged_half_there():
+    d = doc()
+    d["groups"][0]["words"][1]["f"] = 43
+    assert [g.text for g in C.glyphs(d, (W, H), (0, 45))] == ["never"]

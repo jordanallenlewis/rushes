@@ -28,7 +28,7 @@ REAL = Path(__file__).parent / "fixtures" / "real"
 INTERVIEW = "https://svs.gsfc.nasa.gov/vis/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4"
 TEXT = "The new telescope sees ten times further than the last one did. We never stop looking at the sky above New York City."
 SHAPES = {"wide": (640, 360), "upright": (360, 640)}
-SECONDS = 7.9
+SECONDS = 8.1
 
 
 def film(src: list[str], size: tuple[int, int], out: Path) -> None:

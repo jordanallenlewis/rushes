@@ -104,6 +104,7 @@ WHOLE = [
     ("It costs 3 to 4 dollars and takes two and a half times as long.", ["3 to 4 dollars", "two and a half times"]),
     ("Das haben schon 25 Millionen Menschen in 5 Jahren zu 25 Prozent gesehen.", ["25 Millionen Menschen", "5 Jahren", "25 Prozent"]),
     ("Hace 10 años eran cinco 20 por ciento de todos.", ["10 años", "20 por ciento"]),
+    ("The biggest storm in the twenty-first century came in 2020 an hour later.", ["twenty-first century"]),
     ("That is what van Gogh wrote about Alexander the Great in his letters.", ["van Gogh", "Alexander the Great"]),
 ]  # fmt: skip
 
@@ -124,7 +125,8 @@ def test_names_and_numbers_of_every_kind_stay_on_one_line():
 def test_a_name_or_a_spoken_number_has_one_size():
     """ "New York" small beside a large "City" reads as two things. Figures may be large before their unit."""
     for text, name in [("We look at the sky above New York City.", "New York City"), ("He was born in nineteen ninety nine.", "nineteen ninety nine"),
-                       ("We met Mary Smith.", "Mary Smith")]:  # fmt: skip
+                       ("We met Mary Smith.", "Mary Smith"), ("We love van Gogh.", "van Gogh"),
+                       ("It took two and a half hours.", "two and a half"), ("It grew 5 to 10 percent.", "5 to 10")]:  # fmt: skip
         ws = [w for g in blocks(text) for w in g]
         part = [w.level for w in ws if W.bare(w.text) in name.lower().split()]
         assert len(part) == len(name.split()) and set(part) == {"strong"}, (text, part)

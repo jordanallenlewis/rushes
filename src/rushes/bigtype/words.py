@@ -43,7 +43,7 @@ _UNITS = frozenset(
     "gigabyte gigabytes megabytes terabytes mm cm m km kg g mg ml mph kph w kw gb mb tb fps am pm a.m p.m "
     "km/h m/s o'clock prozent grad jahr jahre jahren monat monate monaten woche wochen tag tage tagen stunde stunden "
     "minuten sekunden million millionen milliarde milliarden tausend hundert kilometern metern uhr mal leute menschen "
-    "pour cent ans an mois semaines jours heures minutes secondes mille milliers milliards fois personnes "
+    "pour cent ans mois semaines jours heures minutes secondes mille milliers milliards fois personnes "
     "por ciento grados años año meses semanas días horas minutos segundos mil millones veces personas kilómetros metros "
     "people times points half thirds quarters fifths tenths hundred thousand million billion trillion per".split()
 )
@@ -103,7 +103,13 @@ def bare(text: str) -> str:
 def is_number(text: str) -> bool:
     b = bare(text)
     parts = re.split(r"[-\u2013]", b)  # "twenty-five", "20-30"
-    return all(_NUMBER.match(p) or p in _NUMBER_WORDS or k and p == "one" for k, p in enumerate(parts))
+    return all(
+        _NUMBER.match(p)
+        or p in _NUMBER_WORDS
+        or k
+        and p in ("one", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+        for k, p in enumerate(parts)
+    )
 
 
 def _capital(text: str) -> bool:
@@ -198,7 +204,8 @@ def wholes(ws: Sequence[Word]) -> list[tuple[int, int]]:
     A figure stays apart from its unit: "25" may be large before "million"."""
     texts = [w.text for w in ws]
     tied = ties(texts)
-    spoken = lambda t: (is_number(t) or bare(t) in ("one", "and", "point") or bare(t) in _PARTS) and not _digits(t)  # noqa: E731
+    small = ("one", "and", "a", "point", "to", "or")
+    spoken = lambda t: (is_number(t) or bare(t) in small or bare(t) in _PARTS) and not _digits(t)  # noqa: E731
     out, k = [], 0
     while k < len(ws):
         j = k
@@ -206,7 +213,18 @@ def wholes(ws: Sequence[Word]) -> list[tuple[int, int]]:
             j += 1
         part = texts[k : j + 1]
         if len(part) > 1:
-            if sum(map(_capital, part)) >= 2 or _capital(part[0]) and _digits(part[-1]):
+            low = [bare(t) for t in part]
+            if (
+                len(part) > 2 and low[1] in ("to", "or") and is_number(part[0]) and is_number(part[2])
+            ):  # "5 to 10": neither end alone
+                out.append((k, k + 3))
+            elif (
+                sum(map(_capital, part)) >= 2
+                or low[0] in _LEADS
+                and _capital(part[-1])
+                or _capital(part[0])
+                and _digits(part[-1])
+            ):
                 out.append((k, j + 1))
             elif (n := next((q for q, t in enumerate(part) if not spoken(t)), len(part))) > 1:
                 out.append((k, k + n))

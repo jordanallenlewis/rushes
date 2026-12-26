@@ -81,10 +81,11 @@ def glyphs(doc: dict, size: tuple[int, int], lit: tuple[int, int] | None = None)
             f0, f1 = word["f"] + into, g["f1"] - out
             low, high = lit or (0, g["f1"])
             f0, f1 = max(f0, low), min(f1, high)
-            shown = range(max(word["f"], low), min(g["f1"], high))
-            if f1 <= f0 and shown:  # it shows only for a moment: it is judged on the frame it stands out most
+            if (
+                g["f1"] - out <= word["f"] + into and low <= word["f"] and g["f1"] <= high
+            ):  # it shows only for a moment: it is judged on the frame it stands out most
                 leave = min(float(doc["leave_s"]), 0.25 * (g["f1"] - max(x["f"] for x in g["words"])) / fps)
-                f0 = max(shown, key=lambda f: D.strength(f, word["f"], g["f1"], fps, leave)[0])  # noqa: B023
+                f0 = max(range(word["f"], g["f1"]), key=lambda f: D.strength(f, word["f"], g["f1"], fps, leave)[0])  # noqa: B023
                 f1 = f0 + 1
             if f1 > f0 and ink.any():
                 rows.append(
@@ -186,7 +187,15 @@ def on_hands(skin: Iterable[tuple[int, np.ndarray]], groups: Sequence[dict]) -> 
                 x0, y0, x1, y1 = _box(word)
                 part = mask[max(0, round(y0 * h)) : max(0, round(y1 * h)), max(0, round(x0 * w)) : max(0, round(x1 * w))]
                 if part.size and ((share := float(part.mean())) >= TOUCHED or part.sum() >= TOUCHED_AREA * h * w):
-                    out.append({"frame": f, "word": word["text"], "share": round(share, 3), "group": g.get("id", "")})
+                    out.append(
+                        {
+                            "frame": f,
+                            "word": word["text"],
+                            "share": round(share, 4),
+                            **({} if share >= TOUCHED else {"small": True}),
+                            "group": g.get("id", ""),
+                        }
+                    )
     return out
 
 
@@ -198,6 +207,13 @@ def confirmed(faces: list | None, fps: float) -> list | None:
     half = 0.5 * fps
     near = lambda a, b: abs(a[0] - b[0]) < min(a[2], b[2]) and abs(a[1] - b[1]) < min(a[3], b[3])  # noqa: E731
     return [(f, b) for f, b in faces if any(g != f and abs(g - f) <= half and near(b, c) for g, c in faces)]
+
+
+def lasting(hits: list[dict], fps: float) -> list[dict]:
+    """The hits of `on_hands` without the small ones seen on a single look: a speck of a colour like skin. A small face or
+    a fingertip that is really there shows on a second look within half a second."""
+    again = lambda x: any(y["group"] == x["group"] and 0 < abs(y["frame"] - x["frame"]) <= 0.5 * fps for y in hits)  # noqa: E731
+    return [{k: v for k, v in x.items() if k != "small"} for x in hits if not x.get("small") or again(x)]
 
 
 def covered(faces: Iterable[tuple[int, Sequence[float]]], groups: Sequence[dict]) -> list[dict]:

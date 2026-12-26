@@ -90,6 +90,7 @@ HAND = {"big", "lines", "size", "place"}  # changes that set a block anew
 CUTTER = "matte/mediapipe"  # finds people where the profile makes no cut-out
 CUT_W = 640
 CLOSER = 4  # how often a shot is looked at again, enlarged, for faces the first look missed
+FACES_AT_ONCE = 96  # pictures held in memory for the face finder
 GAP = 0.2  # two people with this much of the frame's width between them have the words there
 ROUND = np.ones((3, 3), np.uint8)  # it is a coarse one
 READ_S = 0.7  # and neither half may show for less than this
@@ -225,6 +226,11 @@ def look_key(ctx: Ctx) -> str:
     return rev_of([settings(ctx), ctx.p("render.width"), ctx.p("render.height"), bool(ctx.p("matte.enabled", False))])
 
 
+def clips_over(spans: list[dict], f0: int, f1: int) -> list[str]:
+    """The B-roll that shows on output frames ``[f0, f1)``, by its file and place in it."""
+    return [Path(s["clip"]).name for s in spans if s.get("clip") and int(s["f0"]) < f1 and f0 < int(s["f1"])]
+
+
 def _pinned(ctx: Ctx) -> dict[int, dict]:
     """What the approved storyboard asks (`storyboard.large_type`), by the index of each block's first word."""
     asked = [a for a in pins.asks(ctx, "spokentype") if a["key"] != "only"]
@@ -355,9 +361,15 @@ def look_closer(ctx: Ctx, under: Under, shots: list[Shot], said: list[Said]) -> 
     w0, h0 = under.src
     k = CUT_W / max(w0, h0)
     whole = (max(2, round(w0 * k / 2) * 2), max(2, round(h0 * k / 2) * 2))
-    for s in shots:  # one at a time: a long video has hundreds
-        if s.faces < 2 and any(x.f0 < s.f1 and s.f0 < x.f1 for x in said) and under.covered((s.f0 + s.f1) // 2) < 0.5:
+    before: Shot | None = None  # as the last shot looked at was before, and how many it has
+    many = 0
+    for s in shots:  # one at a time: a long video has hundreds, mostly one picture with pauses cut out of it
+        if before is not None and s.face and before.face and s.faces == before.faces and alike(before, s):
+            s.faces = max(s.faces, many)
+        elif s.faces < 2 and any(x.f0 < s.f1 and s.f0 < x.f1 for x in said) and under.covered((s.f0 + s.f1) // 2) < 0.5:
+            before = replace(s)
             _closer(ctx, under, s, whole)
+            many = s.faces
 
 
 def _closer(ctx: Ctx, under: Under, s: Shot, whole: tuple[int, int]) -> None:
@@ -402,7 +414,12 @@ def one_each(boxes: list[tuple[float, float, float, float]], looks: int) -> list
             groups.append([b])
         else:
             g.append(b)
-    return [tuple(float(v) for v in np.median(np.array(g), axis=0)) for g in groups if len(g) >= min(2, looks)]  # type: ignore[misc]
+    out = []
+    for g in groups:
+        if len(g) >= min(2, looks):
+            x, y, w, h = (float(v) for v in np.median(np.array(g), axis=0))
+            out.append((x, y, w, h))
+    return out
 
 
 def _meets(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
@@ -808,8 +825,18 @@ def people_faces(ctx: Ctx, under: Under, sc: Scene) -> list[tuple[int, tuple[flo
         return []
     step = max(1, round(under.fps / 5))
     size = (640, max(2, round(640 * under.src[1] / under.src[0] / 2) * 2))
-    kept = [(f, rgb) for f, rgb in under.colours(sc.f0, sc.f1, size) if (f - sc.f0) % step == 0]
-    return faces_at(ctx, kept)
+    kept: list[tuple[int, np.ndarray]] = []
+    out: list[tuple[int, tuple[float, float, float, float]]] = []
+    for f, rgb in under.colours(sc.f0, sc.f1, size):  # a stretch at a time: a scene can be the whole video
+        if (f - sc.f0) % step == 0:
+            kept.append((f, rgb))
+        if len(kept) >= FACES_AT_ONCE or f == sc.f1 - 1:
+            got = faces_at(ctx, kept)
+            if got is None:
+                return None
+            out += got
+            kept = []
+    return out
 
 
 def faces_at(ctx: Ctx, frames: list[tuple[int, np.ndarray]]) -> list[tuple[int, tuple[float, float, float, float]]] | None:
@@ -959,7 +986,12 @@ def shifted(ws: list[W.Word], by: float, low: float, high: float) -> list[W.Word
     to be read before the next one (``high``)."""
     if not by:
         return ws
-    by = max(by, min(0.0, low - ws[0].t0)) if by < 0 else min(by, max(0.0, high - 2 * SHORTEST_S - ws[-1].t0))
+    asked = by
+    by = max(by, min(0.0, low - ws[0].t0)) if by < 0 else min(by, max(0.0, high - WORD_S - 0.05 - ws[-1].t0))
+    if abs(by - asked) > 0.02:
+        log(
+            f'spokentype: "{" ".join(w.text for w in ws)[:40]}" moves by {by:.2f} s, not {asked:g} s: the blocks beside it leave no more room'
+        )
     return [replace(w, t0=w.t0 + by, t1=w.t1 + by) for w in ws]
 
 
@@ -1399,6 +1431,9 @@ def lay_scene(
         }  # fmt: skip
         return row, block.centre, block.base
 
+    def fits(x: dict, row: dict) -> bool:  # another picture over the speaker is judged anew
+        return x.get("over") in (None, clips_over(under.spans, row["f0"], row["f1"]))
+
     def best(
         g: list[W.Word], q: list[float], sid: int, after: int, want: tuple[float, float] | None, before: int = 0
     ) -> tuple[list[dict], tuple[float, float] | None, float, list[dict]]:
@@ -1420,7 +1455,7 @@ def lay_scene(
                     return one[0] + two[0], two[1], small, one[3] + two[3]
         if whole is None:
             return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": NO_ROOM}]
-        if why := refused(whole[0][0], cfg.get("refused") or []):
+        if why := refused(whole[0][0], [x for x in cfg.get("refused") or [] if fits(x, whole[0][0])]):
             return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": why}]
         return whole
 

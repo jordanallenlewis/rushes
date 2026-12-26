@@ -487,6 +487,13 @@ def test_a_block_the_final_check_refused_goes_to_the_captions(run):
     st.spokentype(ctx)
     after = read_artifact(ctx.w("type.json"), "type")
     assert not after["groups"] and after["skipped"][0]["why"] == st.REFUSED["hand"]  # the whole sentence, never half of it
+    other = {**{k: first[k] for k in ("w0", "w1", "f0", "f1", "box")}, "fault": "hand", "over": ["another.mkv"]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [other]}))  # it was at fault over other footage
+    st.spokentype(ctx)
+    assert read_artifact(ctx.w("type.json"), "type")["groups"] == doc["groups"]
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [{**other, "over": [], "look": "other settings"}]}))
+    st.spokentype(ctx)
+    assert read_artifact(ctx.w("type.json"), "type")["groups"] == doc["groups"]
     far = {**first, "box": [0.9, 0.9, 0.05, 0.05]}  # another place was at fault: this one is tried
     ctx.w("qa-heal.json").write_text(json.dumps({"type": [{k: far[k] for k in ("w0", "w1", "f0", "f1", "box")}]}))
     st.spokentype(ctx)
@@ -554,6 +561,16 @@ def test_every_style_setting_reaches_the_picture(run, key, value, holds):
     _, usual = run(faces=faces)
     _, styled = run(faces=faces, style={key: value})
     assert holds(usual, styled), (key, styled["scenes"][0], styled["groups"][0])
+
+
+def test_a_block_with_no_room_to_come_later_says_so(run, monkeypatch):
+    """The next block is said right after it: words come within two frames of being said, so there is no time to give."""
+    told = []
+    monkeypatch.setattr(st, "log", told.append)
+    _, plain = run()
+    one = plain["groups"][0]
+    _, doc = run(edits=[{"t": one["at"], "shift": 0.5}])
+    assert abs(doc["groups"][0]["f0"] - one["f0"]) <= 2 and any("moves by" in t and "0.5" in t for t in told)
 
 
 @pytest.mark.parametrize("by", [-0.2, 0.2])
