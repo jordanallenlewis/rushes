@@ -15,6 +15,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from . import hdr
 from .contract import RushesError
 from .util import out, stderr_of
 
@@ -133,6 +134,9 @@ def _rate(r: str | None) -> float:
         return 0.0
 
 
+REORDER_MAX = 16  # frames a codec may hold back to show them later
+
+
 def detect_vfr(path: str | Path, stream: dict | None = None, packets: int = 300, spread: float = 0.1) -> tuple[bool, dict]:
     """Variable frame rate? True when the container rate (r_frame_rate) and the average rate disagree by more than 1 %,
     or when frame durations over the first ``packets`` frames spread by more than ``spread`` of their median
@@ -143,11 +147,15 @@ def detect_vfr(path: str | Path, stream: dict | None = None, packets: int = 300,
     r, avg = _rate(vs.get("r_frame_rate")), _rate(vs.get("avg_frame_rate"))
     raw = out(
         [
-            *("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time"),
+            *("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time"),
             *("-of", "csv=p=0", "-read_intervals", f"%+#{packets}", path),
         ]
     )
-    pts = sorted(float(x) for x in (s.strip(",") for s in raw.split()) if re.fullmatch(r"-?[\d.]+", x))
+    rows = [[float(x) if re.fullmatch(r"-?[\d.]+", x) else None for x in s.strip(",").split(",")] for s in raw.split()]
+    pts = sorted(r[0] for r in rows if r and r[0] is not None)
+    if len(rows) >= packets:  # cut off among frames stored out of their order: later ones are shown between the last of these
+        stored = [r[1] for r in rows if len(r) > 1 and r[1] is not None]
+        pts = [t for t in pts if t <= max(stored)] if stored else pts[: -REORDER_MAX or None]
     d = sorted(b - a for a, b in zip(pts, pts[1:]) if b > a)
     med = d[len(d) // 2] if d else 0.0
     tick = _rate(vs.get("time_base"))  # one timebase tick of rounding is not variation (1 ms in Matroska)
@@ -510,6 +518,14 @@ class Colour:
         f = self.setparams(self.src_range)
         return f + (",scale=out_range=tv,setparams=range=tv" if self.src_range == "pc" else "")
 
+    def after(self, path: str | Path) -> str:
+        """`tag` for a picture read from ``path``, behind `hdr.then`: an HDR recording is limited BT.709 by then, and goes
+        on into this colour when the main recording has another one."""
+        if not path or not hdr.filters(path):
+            return self.tag()
+        turn = f"scale=in_color_matrix=bt709:out_color_matrix={self.matrix}," if self.matrix != "bt709" else ""
+        return turn + self.setparams("tv")
+
     def to_rgb_overlay(self) -> str:
         """Options for the ``scale`` that brings an overlay clip into this colour (RGB -> YUV with the right matrix)."""
         return f"out_color_matrix={self.matrix}:out_range=tv"
@@ -523,8 +539,10 @@ class Colour:
 
 
 def output_colour(stream: dict | None, height: int | None = None) -> Colour:
-    """The source's tags when it has a known matrix; untagged: BT.709 for HD (height >= 720), BT.601 (smpte170m) for SD."""
+    """BT.709 for an HDR source. Else the source's tags when it has a known matrix; untagged: BT.709 for HD (height >= 720), BT.601 (smpte170m) for SD."""
     vs = stream or {}
+    if hdr.curve(vs):  # every read brings its pictures to ordinary colours (`rushes.hdr`)
+        return Colour()
     rng = "pc" if vs.get("color_range") in ("pc", "jpeg", "full") else "tv"
     space = vs.get("color_space")
     if space not in _SPACES:
@@ -591,7 +609,16 @@ def r128(path: str | Path) -> dict:
 def black_runs(path: str | Path, t0: float, t1: float, least: float = 0.1) -> list[tuple[float, float]]:
     """Where the picture of a file is black for ``least`` seconds or longer between ``t0`` and ``t1`` (its own seconds)."""
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-ss", f"{max(0.0, t0):.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(path)]
-    cmd += ["-map", "0:v:0?", "-an", "-vf", f"scale=320:-2,blackdetect=d={least:.2f}:pix_th=0.06", "-f", "null", "-"]
+    cmd += [
+        "-map",
+        "0:v:0?",
+        "-an",
+        "-vf",
+        f"scale=320:-2{hdr.then(path)},blackdetect=d={least:.2f}:pix_th=0.06",
+        "-f",
+        "null",
+        "-",
+    ]
     found = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", stderr_of(cmd))
     return [(max(0.0, t0) + float(a), max(0.0, t0) + float(b)) for a, b in found]
 

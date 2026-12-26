@@ -4,12 +4,14 @@ Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
+- A file that does not say when its pictures are shown is read from a copy that does. Test: tests/test_avi.py::test_a_run_keeps_the_rate_and_the_step_of_an_avi_recording
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import re
 import subprocess
@@ -21,6 +23,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import fftconvolve
 
+from .. import display_times, hdr
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
@@ -471,7 +474,15 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
     return records
 
 
-CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (ingest.clips)
+CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (ingest.clips), copies with display times
+
+
+def in_time(ctx: Ctx, path: Path) -> Path:
+    """``path``, or its copy in ``work/clips`` when the file does not say when its pictures are shown (`display_times`)."""
+    if not display_times.missing(path, probe(path)):
+        return path
+    own = hashlib.sha256(str(path).encode()).hexdigest()[:6]  # two folders may each hold a take.avi
+    return display_times.repaired(path, ctx.w(CLIPS_DIR) / f"{path.name}-{own}.mkv")
 
 
 def clip_files(ctx: Ctx, videos: list[Path]) -> list[Path]:
@@ -493,9 +504,6 @@ def _format_of(pr: dict) -> dict:
     out["rotation"] = (v.get("tags") or {}).get("rotate") or [d.get("rotation") for d in v.get("side_data_list") or []]
     out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels")) for a in audio_streams(pr)]
     return out
-
-
-HDR_TRANSFERS = ("arib-std-b67", "smpte2084")  # HLG and PQ
 
 
 def _shown_size(v: dict) -> tuple[int, int]:
@@ -547,22 +555,13 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
                 fix="export every clip with the same audio tracks",
                 detail="Record or export all clips with the same audio tracks.",
             )
-    hdr = [(video_stream(pr) or {}).get("color_transfer") in HDR_TRANSFERS for pr in probes]
-    if any(hdr) and not all(hdr):  # nothing here tone-maps, and a clip read on the wrong curve looks washed out or crushed
-        a, b = clips[hdr.index(True)], clips[hdr.index(False)]
-        raise StageFailed(
-            f"ingest.clips: {a.name} is HDR and {b.name} is not, so they cannot be joined in one picture",
-            kind="bad_input",
-            fix="export every clip in standard dynamic range (BT.709), or every clip in HDR",
-            detail="Record or export all clips either in HDR or in standard dynamic range.",
-        )
     graph, legs, lengths = [], [], []
     for i, (c, pr) in enumerate(zip(clips, probes)):
         frames = max(1, round(format_duration(pr, c) * rate))
         d = float(frames / rate)
         lengths.append(d)
         graph.append(
-            f"[{i}:v:0]{cfr_filter(float(rate))},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+            f"[{i}:v:0]{cfr_filter(float(rate))}{hdr.then(c)},scale={w}:{h}:force_original_aspect_ratio=decrease:"
             f"out_color_matrix={colour.matrix},pad={w}:{h}:-1:-1,setsar=1,format={enc.pix_fmt},"
             f"tpad=stop_mode=clone:stop_duration={d},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]"
         )
@@ -766,8 +765,14 @@ def ingest(ctx: Ctx) -> None:
             fix="leave ingest.cam and ingest.audio empty, or record each clip with its own sound",
             detail="Use either several clips or a separate camera or sound recording.",
         )
+    chosen, cam_file = main, cam  # the files of the take; what is read may be a copy of one
     if len(clips) > 1:
-        main, spans = join_clips(ctx, clips)
+        ready = [in_time(ctx, c) for c in clips]
+        main, spans = join_clips(ctx, ready)
+        spans = [span | {"file": c.name} for span, c in zip(spans, clips)]
+    else:
+        main = in_time(ctx, main)
+    cam = in_time(ctx, cam) if cam else None
     aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
     pr = probe(main)
@@ -791,6 +796,8 @@ def ingest(ctx: Ctx) -> None:
     }
     if spans:
         info["clips"] = spans
+    if copied := {r: a.name for r, a, b in (("main", chosen, main), ("cam", cam_file, cam)) if a and b != a and not spans}:
+        info["originals"] = copied
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}
@@ -809,6 +816,7 @@ def ingest(ctx: Ctx) -> None:
                 info["warnings"].append(msg)
                 log("ingest: WARNING: " + msg)
                 continue
+            f = in_time(ctx, f)
             info["broll"][name] = broll_info(f)
             if made:
                 info["broll"][name]["generated"] = made
