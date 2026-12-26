@@ -70,7 +70,7 @@ from ..timeline import (
     video_offset_s,
     words_in_pieces,
 )
-from ..util import log
+from ..util import log, vhash
 from ..vocab import correct, names_in, unique
 from .broll import broll_input, load_spans
 from .layout import layout_input
@@ -2903,7 +2903,7 @@ def _emphasis_captions(
     "captions",
     pins=["captions"],
     edits=("captions", "keep"),
-    version=7,
+    version=8,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms", "face"),
@@ -2932,6 +2932,7 @@ def captions(ctx: Ctx) -> None:
     """Output-time words, readable chunks, styled ASS for burn-in (one fixed baseline in the reserved caption band, or
     with ``place = "auto"`` placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
+    cut_hash = vhash(edl)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     trimmed = caption_skip(edl)  # one word source for the text and its source indices
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
@@ -2968,7 +2969,7 @@ def captions(ctx: Ctx) -> None:
         # Chunks share ow's tokens. Change punctuation after grouping and stutter removal, before hand edits.
         if lang == "en" and trimmed:
             remove_filler_commas(ow, src_idx, words, trimmed, items)
-        write_artifact(ctx.w("words_out.json"), "words_out", display)
+        write_artifact(ctx.w("words_out.json"), "words_out", {"words": display, "cut_hash": cut_hash})
 
     if mode != "running":
         write_caption_words(ow)

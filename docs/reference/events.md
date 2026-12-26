@@ -25,7 +25,7 @@ previous run's stream first moves to `work/events/<run id>.ndjson` (the newest 2
 as the one before a qa auto-fix re-run, can still be reviewed. A
 reader that attaches late, such as a UI opened in the middle of a run or an agent resuming a session, reads the file
 from the top and then follows it. Each line is flushed as it is written. The run is over when a `run_end` line
-appears. Earlier runs are summarised in `state.json`, and their events are not kept.
+appears.
 
 A run that is killed (SIGKILL, power loss) leaves no `run_end`. A reader that sees no new line for a while should check
 whether the run is still alive: the run holds an exclusive lock on `<run folder>/.lock` (`flock`), and the lock frees
@@ -52,9 +52,9 @@ its `start` and its terminal event, and a stage starts only after every stage `r
 A stage that cannot start yet may say so with `waiting` (`waits_on`: the missing inputs such as `work/words.json`, or
 `slot:<lane>` / `memory` / `placement`). A failure cancels only the stages that depend on it: they never start. In a `serial` run
 (`rushes run --serial`) every `start` has exactly one terminal event, `done`, `error` or `held`, before the next stage starts. `progress`, `preview`,
-`gate`, `frame` and `device` appear only between a stage's `start` and its terminal event. A `notice` may also come before the
-`start`: the run warns ahead of a step that will be slow on this computer. `seq` counts from 0 with no gaps, and every
-event of a run carries the same `run` id. A stage that fails ends with `error`, and the run stops there: `run_end` has
+`gate`, `frame`, `device`, `considering` and `decided` appear only between a stage's `start` and its terminal event; a `notice` may also
+come before the `start`: the run warns ahead of a step that will be slow on this computer. `seq` counts from 0 with no gaps, and every
+event of a run carries the same `run` id. A stage that fails ends with `error`; a serial run stops there. `run_end` has
 `ok: false` and `failed` names the stage. An interruption (Ctrl-C) or an unexpected exception still gives the open
 stage its `error` event (`interrupted` or `internal`) and the run its `run_end`. `rushes.events.check_sequence(events)`
 checks all of this. It returns an empty list for a well-formed run.
@@ -62,7 +62,9 @@ checks all of this. It returns an empty list for a well-formed run.
 ### A run that waits for a person
 
 A run can stop because a person decides first: `review.signoff` holds the render until cut, look and package are signed,
-and `review.storyboard = "ask"` holds every heavy step until the storyboard is approved. Nothing failed, so there is no
+and `review.storyboard = "ask"` holds every heavy step until the storyboard is approved. In a run of an agent program where
+you asked for the sign-offs, the vertical cuts (`shorts`) are held like the render, and `rushes mcp --sign-off none` holds both
+without that setting. Nothing failed, so there is no
 `error`. The stage ends with `held` and the run with
 
 ```json
@@ -99,16 +101,16 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `progress` | each when known: `fraction` (0-1), `piece` of `pieces` (0-based: the piece just finished; absent on progress inside a piece), `frames` (done so far), `fps`, `eta_s`, `message`; `heartbeat: true` marks a runner-generated update for an otherwise silent stage |
 | `preview` | `path` (relative to the run folder), `kind` (`image` / `video`), `piece` |
 | `gate` | `gate` (the name in `out/qa.json`, or `render.frame_count` / `render.av_duration`), `ok`, `warn_only` |
-| `frame` | a live frame: `path` (`work/live/<stage>.jpg`, run-relative), `kind` (`frame`, `matte`: the source with the mask laid over it, `overlay`), and when known `t_out` (output seconds) and `piece` |
+| `frame` | a live frame: `path` (`work/live/<stage>.jpg`, run-relative), `kind` (`frame`, `matte`: the source with the mask laid over it, `overlay`), and when known `t_out` (output seconds), `piece`, `captioned` (the captions are already in the picture) and `kept` (the number of the copy kept as `work/live/<stage>/<kept>.jpg`) |
 | `device` | where the stage's engine runs: `backend` (`cpu`, `gpu:<backend>` such as `gpu:vulkan`, or `remote:<machine>`, the worker's own label, never a host name) and `engine` (`<family>/<name>`); once per engine and backend in a stage, so a fallback shows as a second `device` |
+| `notice` | something to know or fix, while the stage runs or before it starts: `kind` (`warning` or `notice`), `message`, `fix` (one command or setting, may be empty), and when known `models` (the ones it names) and `video_t` |
 | `considering` | agent mind: `message` (what is being decided), `candidates`, `criteria`, `scores` (one per candidate) |
 | `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
-| `notice` | something to know, while the stage runs or before it starts: `kind` (`notice` or `warning`), `message`, `fix` (what to do about it), optional `models` |
-| `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take) |
-| `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, optional [`failed_checks`](cli.md#commands) with the full list of failed checks |
+| `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take); `lane` |
+| `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, `lane`, and optional `title` and `detail` (the same in plain words), `reportable` (it looks like a fault in Rushes) and [`failed_checks`](cli.md#commands) with the full list of failed checks |
 | `held` | the stage did not start, it waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (`cut`, `look` or `package`, for a sign-off), `message`, `fix`, `secs` |
 | `model` | the local model the run will ask, `stage` null: `state` (`loading`: its server loads it again after a sleep; then `ready`, or `down` when it did not come), `secs` since it was asked. Nothing is sent for a model that is awake |
-| `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run waits for a person: `waits_for`, `group`, `message`, `fix`; when the run could not start: `kind` (`locked`), `message`, `fix` |
+| `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run waits for a person: `waits_for`, `group`, `message`, `fix`; when the run could not start: `kind` (`locked`, or the error kind of an engine or model that is missing), `message`, `fix` |
 
 An optional `video_t` gives the output video time in seconds for a notice or decision. Event time `t` measures run time and cannot locate a video frame.
 
@@ -122,11 +124,12 @@ New optional fields may be added within version 1. A change to an existing field
 | Stage | Progress | Previews | Gates |
 |---|---|---|---|
 | matte, skin, bokeh | every piece (skipped pieces too), with frames, and inside a long piece; a live `frame` of the frame just made (matte: `kind: matte`) | - | - |
-| render | every window (the first 80 %, with a live `frame`) and inside it, then the delivery encode as it runs; the single-pass fast path as its encode runs | `out/master.mp4` | its own failures (`render.frame_count`, `render.av_duration`) |
-| moves | one per move decision (also a `considering` + `decided` pair each, with the `move:` id) | - | - |
+| render | every window, or part of a long one (the first 80 %, with a live `frame`), and inside it; several are made at once and reported in the order of the edit; then the delivery encode as it runs; the single-pass fast path as its encode runs | `out/master.mp4` | its own failures (`render.frame_count`, `render.av_duration`) |
+| moves, broll, cards, layout | one per option weighed (also a `considering` + `decided` pair each, with the decision id) | - | - |
 | qa | - | `out/contact.jpg` | every gate, `warn_only` flagged |
-| thumbnails | - | each `out/thumbnail_<n>.jpg` | - |
-| other stages | `start` and `done` / `error` only | | |
+| audio | - | - | only a gate that failed |
+| analyze, scenes, spokentype, thumbnails | a `fraction` as they work, some with a `message` | - | - |
+| other stages | `start` and `done` / `error`, some with a `notice` or a `decided`; any stage may send a `message` while it waits for a model or a device | | |
 
 Without a `fraction`, `piece` of `pieces` gives one. `fps` comes from `frames` and the stage's elapsed time, and `eta_s`
 from `fraction` and the elapsed time. Durations, fps, ETA and the throttle use a monotonic clock; only `t` is wall
@@ -137,7 +140,8 @@ different lengths.
 ### Inside a piece
 
 A piece can take minutes (a CPU matte of a long shot), so the long stages also report while a piece runs: `progress`
-with `fraction` and `frames` (and the derived `fps` / `eta_s`) but **no** `piece`, at most every 0.75 s, and a live
+with `fraction` and `frames` (and the derived `fps` / `eta_s`) but **no** `piece`, at most every 0.75 s for each piece that
+is being made (render can make several at once), and a live
 `frame` of the frame just made (with `t_out` and `piece`) at most every 1.5 s. Where the count comes from:
 
 - matte: the engine's frame loop (`rushes.engines.matte.run_matte`, every core engine); a remote worker sends its
@@ -155,7 +159,8 @@ Long stages keep `work/live/<stage>.jpg` up to date: a JPEG about 480 px wide (q
 temporary file, then a rename), at most once every 1.5 s per stage, each announced by a `frame` event. The file name
 stays the same, so a viewer adds the event's `seq` as a cache-buster. `rushes serve` serves it at
 `/media/<take>/<profile>/live/<stage>.jpg`. Making a frame never fails a run: a frame that cannot be read is logged
-and skipped. Engines report where they run with `device` when they run (`BoundEngine.note_engine`); stages without an
+and skipped. On Windows there are no live frames. Up to 600 copies per stage and run stay in `work/live/<stage>/<k>.jpg`
+for scrubbing. Engines report where they run with `device` when they run (`BoundEngine.note_engine`); stages without an
 engine send none.
 
 ## Reading the stream

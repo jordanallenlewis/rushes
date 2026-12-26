@@ -10,10 +10,10 @@ map or measured in a chart. Every change starts on its word.
 
 The drawing claims only what the words say:
 
-- One thing turns into the next, or gets an arrow to it, only where the words say that it gives, makes, becomes or holds
+- One thing turns into the next, or gets an arrow to it (icons only), only where the words say that it gives, makes, becomes or holds
   it. Otherwise the two stand side by side, or the stage is cleared.
-- A crowd has as many copies as its number says. When they would be too many to see (over 2,500, or over 120 beside
-  another picture), one picture stands there with the number.
+- A crowd has as many copies as its number says. Too many to see are not drawn one by one: with icons (over
+  2,500, or over 120 beside another picture) one picture stands there with the number, with made pictures (over 100) a heap.
 - A ship follows a way over the sea, found on the map. A train or a car goes only where there is land. Where a vehicle
   cannot go, a plain line joins the places.
 - A country lights up when it is named itself. A city in it is only a spot.
@@ -47,12 +47,15 @@ four different ones: up to 100 are that many separate pictures, more than that i
 **Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it,
 its water or ground goes on to the horizon, the hills sink behind that, and the coasts grow out of it. The camera follows its
 way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn very faintly, and
-only when a country was named. Rushes makes ships, planes, trains and road vehicles itself, as small solid models: the same
+only when a country was named. Rushes makes ships, planes, trains, trams, buses, lorries, vans and cars itself, as small solid models: the same
 vehicle is seen from its side on the stage and from above on the map, and bow and stern both stay on the line, so it turns as
-the way turns. Anything else that travels stands on the map as its picture. A longer leg takes longer, as far as the words
+the way turns. Anything else that travels stands on the map as its picture. When that has a front (a bicycle, a motorcycle, a bird, a
+rocket), Rushes shows the picture to the AI service of `[llm]` and asks which way it points. This needs
+`llm.frames = true` and a model that sees pictures; without an answer the scene is drawn with icons. A longer leg takes longer, as far as the words
 leave room, and no place is left before its name could be read. The vehicle starts and stops beside a place, not on top of
 it. Names stay sharp while the map moves. A ship sails only over water, on the same coasts that are drawn; canals, straits
-and a few river mouths are opened by hand. Without such a way there is no made map. A name that finds no room beside its
+and a few river mouths are opened by hand. Where no way over the sea is known, the ship stays behind and only a line joins
+the places. Where the way found would cross land that is drawn, the scene is drawn with icons. A name that finds no room beside its
 place is joined to it by a thread. In an upright video the map is turned when the way then fills the picture better.
 
 **Charts, shares and pairs.** A chart says what its values are of ("solar, % of the town's power"), in the words of the
@@ -73,10 +76,13 @@ Names that were said are left out of the prompts, and a scene that shows people 
 Each picture is checked: one thing (or four), on an even ground, nothing touching the edge, large enough, and no writing on
 it (needs the `ocr` extra). One that fails is made again once.
 
-**The whole scene is drawn with icons, never a mix,** when there is no image service, when a picture fails twice, when the
-video is neither 16:9 nor 9:16, when its words find no clear place, or when a number you gave a source yourself is no value of a chart. A made
-chart writes the source under what it is of; one whose name has no room there is drawn with icons too. Rushes says so once, and `work/scenes.json` has the
-reason in `style_why`.
+**The whole scene is drawn with icons, never a mix,** when it needs a picture and there is no image service (a chart,
+a map, and a vehicle Rushes makes itself for a map or a comparison need none), when a picture fails twice, when nobody can tell which way a thing
+that travels points, when the
+video is neither 16:9 nor 9:16, when its words or its map find no clear place, or when the scene has a sign, people, a
+number you gave a source yourself that is no value of a chart, more than six pictures, a share of more than 100, a crowd that would travel, or goes on with another
+thing after its map or chart. A made chart
+writes the source under what it is of; one whose name has no room there is drawn with icons too. Rushes says so once, and `work/scenes.json` has the reason in `style_why`.
 
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut
 or another render uses the same ones. Delete the folder to get new ones. `work/scenes.json` names every picture under
@@ -91,13 +97,13 @@ Each scene is drawn from a small plan, and every one of its frames is checked be
 
 - a change starts within 3 frames of its word, and no word of a label shows before it is said;
 - no text lies over another text, leaves the frame or is smaller than `qa.min_text_px`;
-- the copies beside a number are as many as it says, or a single one;
+- with icons, the copies beside a number are as many as it says, or a single one;
 - no ship's way crosses land outside its ports and the canals, no route runs through a name, and every name is nearest to its own place;
 - the text's contrast is at least 4.5 : 1;
 - nothing is suddenly there or gone, and whatever moves fast has motion blur.
 
-For a scene with made pictures the same holds on every frame, and nothing flies past a word: the way of each thing is
-chosen around the words.
+In a scene with made pictures every frame is checked for its words: they start on time, are large enough, stay in the
+frame and above the captions, and nothing flies past them. The way of each thing is chosen around the words.
 
 A scene that breaks a rule, cannot be drawn or takes too long is left out. The reason is in `work/scenes.json` under
 `skipped`, and the edit goes on.
@@ -116,7 +122,7 @@ soon as that is painted, and with icons until then. Looking at a storyboard neve
 (`scene`). Put a changed document in `edits.json`, or leave a scene out:
 
 ```json
-{"scenes": [
+{"schema": "rushes.edits/2", "scenes": [
   {"t": 12.4, "words": 14, "scene": {
     "objects": {"tree": {"icon": "tree"}, "acorn": {"icon": "acorn"}},
     "steps": [
@@ -132,16 +138,19 @@ soon as that is painted, and with icons until then. Looking at a storyboard neve
 | `do` | What happens |
 |---|---|
 | `show` | the first picture is drawn |
-| `next` | another one beside it with an arrow, out of `from`; the words have to say so |
+| `next` | another one out of `from`; the words have to say so. With icons it stands beside it with an arrow; with made pictures it comes out of the thing that holds it, takes in the crowd it is made from, or gets a place of its own |
 | `become` | one in its place, out of `from`; the words have to say so |
-| `beside` | another one beside it, with no arrow |
-| `fresh` | the stage is cleared and a new one drawn |
+| `beside` | another one beside it, with no arrow (rules only) |
+| `fresh` | the stage is cleared and a new one drawn (rules only) |
 | `count` | as many of them as the number says |
 | `share` | "nine out of ten" of them stay, the rest step back |
 | `number` | a number that does not count the picture |
 | `label` | words for it |
 | `map`, `place` | a map with the first place, and each next one (an object with `"kind": "map"`) |
 | `bar` | one more value of a chart (`"kind": "chart"`) that was said, with its year as the label. For numbers from a file: a [data picture](data-pictures.md) |
+
+`beside` and `fresh` appear in the scenes the rules make. `edits.json` does not take them yet: a file with one of them
+is refused and the run stops with the reason.
 
 A scene written here is drawn even with `enabled = false`. The same check applies to it. A connected agent changes a
 scene the same way.

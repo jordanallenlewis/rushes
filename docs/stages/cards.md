@@ -10,8 +10,10 @@ Install browser support for local HTML and network captures:
 pip install 'rushes[cards]' && playwright install chromium
 ```
 
-Supplied screenshots do not need Playwright. Missing browser support emits a warning with that exact installation fix;
-it does not silently omit browser-backed cards.
+Supplied screenshots do not need Playwright. Every card is drawn by the graphics engine, so all three kinds need
+`rushes tools install hyperframes` (or another graphics engine); without one the stage skips the cards with a warning.
+Missing browser support emits a warning with that exact installation fix and skips the browser-backed cards. When no
+other card is left, the stage fails and the run stops there.
 
 ## Choose local or network material
 
@@ -33,10 +35,10 @@ sources = [
 ]
 ```
 
-Profile paths are relative to the profile file; paths in `edits.json` are relative to the take folder. The same source
-objects may be placed under `cards` in `edits.json`. Local material paths are not GUI safe-set keys.
+Profile paths are relative to the profile file. `cards` in `edits.json` takes `{url, phrase}` or `{url, trigger}`
+only: a source with a local `html` or `screenshot` belongs in the profile. Local material paths are not GUI safe-set keys.
 
-Each match is sentence-bounded and clamped to `min_s`--`max_s`. The take's own screen recording is never turned into a
+Each match stays inside its sentence and lasts at most `max_s`. A sentence shorter than `min_s` gets no card. The take's own screen recording is never turned into a
 source card. The registered card box makes later graphics and camera moves avoid it. The card itself keeps out of the
 caption band (`captions.place = "band"`): it moves up, or shrinks into the room above the band, with a `decided`
 event; the captions never move for it.
@@ -80,4 +82,4 @@ is skipped instead of drawing a misleading highlight.
 
 Rejecting a card writes a `{url, t, hide}` veto while preserving its source mapping. The stage writes `work/cards.json`,
 local captures and alpha clips under `work/cards/`, daily network captures in the user cache, and registrations in
-`work/overlays.json`. The edits, feedback, and review-pack flow is the same for local and network cards.
+`work/overlays/cards.json`. The edits, feedback, and review-pack flow is the same for local and network cards.

@@ -57,8 +57,8 @@ the camera instead.
 - **Animation**: every appearance pops in and out over `morph_s` (box styles grow from 92 % and fade; the cut-out rises from
   and sinks below the bottom edge). A deliberate consistent-placement change travels between corners with cubic
   easing and no scale pulse. Screen cuts never resize the camera.
-  The full-frame morph between the face and the corner needs face pieces in the edit, which come
-  with multicam.
+  With `layout.transition = "morph"` the card grows into the full-frame beats that [layout](layout.md) places, and
+  shrinks back after them.
 
 Skipped with a reason, never drawn as an empty frame: pieces the camera rush does not cover, and pieces where the face
 track shows no face (the screen only, a camera turned away). With the stage on, `picture.layout = "pip"` is off, so a

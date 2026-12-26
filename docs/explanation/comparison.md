@@ -11,7 +11,7 @@ video and is meant to be driven by a person or an AI agent. It is in beta.
 
 | | Rushes | Cloud editors | Desktop NLEs | AI shorts tools | Cut-only CLI tools |
 |---|---|---|---|---|---|
-| **Local / offline** | Yes. `rushes run` makes no network call except an LLM endpoint you name or a remote worker you configure ([SECURITY.md](../../SECURITY.md)) | Usually web or hosted apps; some have desktop clients that still depend on the service | Yes, runs on your machine | Typically hosted: you upload or link a video | Yes |
+| **Local / offline** | Yes. `rushes run` uses the network only for what you turn on, such as an LLM endpoint you name, a remote worker or source cards, and to fetch a speech model the first time ([SECURITY.md](../../SECURITY.md)) | Usually web or hosted apps; some have desktop clients that still depend on the service | Yes, runs on your machine | Typically hosted: you upload or link a video | Yes |
 | **Price** | Free | Usually a free tier plus paid plans per seat | Free to paid, one-off or subscription | Usually a free tier plus paid plans by minutes | Free |
 | **Open source** | Apache-2.0 | Usually not | Mostly not (a few are) | Usually not | Often yes |
 | **Scriptable / CLI / agent-drivable** | CLI with a versioned JSON contract; MCP server `rushes mcp` (optional extra) ([docs](agent-sessions.md)) | Varies: some offer an API or agent features | Varies: scripting and plugin support differ widely | Varies: some offer an API | Yes, they are command-line programs |
@@ -23,8 +23,8 @@ video and is meant to be driven by a person or an AI agent. It is in beta.
 Being honest about this is the point of the page.
 
 - **Cloud editors** often let several people edit together in a real-time interface, and some let you edit video by
-  editing a transcript. Rushes has a local studio (`rushes serve`) for reviewing and signing off decisions, but no
-  shared, multi-user editing and no transcript-as-timeline editor.
+  editing a transcript. Rushes has a local studio (`rushes serve`) for reviewing and signing off decisions, where
+  you can also take single sentences and words out, but no shared, multi-user editing.
 - **Desktop NLEs** are full manual editors with mobile or tablet versions in some cases, large template and effects
   libraries, and mature multicam and colour tools. Rushes has no mobile app and no template marketplace; it ships
   profiles you write and read as text.
@@ -39,7 +39,7 @@ Being honest about this is the point of the page.
 ## What Rushes is for
 
 - **One profile per video type**, a text file you can version, share and re-run. Change one key and only the stages
-  that read it run again.
+  that read it, and those that use their results, run again.
 - **Deterministic first.** Cuts, retake detection, captions, loudness and QA gates are code; a language model is
   optional and only proposes, and code validates.
 - **Quality gates before anything ships:** loudness, true peak, A/V sync, black frames, leftover pauses, caption reading

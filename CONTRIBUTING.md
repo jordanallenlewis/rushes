@@ -48,8 +48,8 @@ need a real model or Node are marked (`slow`, `node`) and skip themselves when i
 optional tools reported as missing are normal.
 
 **Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
-scrub check, the changelog build, the CI-policy tests, action pinning, actionlint and zizmor. These are the gates that
-fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
+scrub check, the showcase hub, the documentation check (`scripts/docs_check.py`), the changelog build, the CI-policy
+tests, action pinning, actionlint and zizmor. These are the gates that fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
 runs one slice), balanced by the times in `tests/times.json` (`scripts/ci/test_times.py` writes them from CI's logs). With `-n`
 each worker computes on one processor; a test that measures time belongs under `budget`, which runs alone.
 
@@ -73,8 +73,8 @@ The selector caps importers and can miss runtime dependencies. CI still runs the
 
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
-The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser
-(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`); GitHub-hosted runs keep the defaults. The draft test counts the
+`RUSHES_E2E_BUDGET_S` and `RUSHES_SMOKE_CPU_BUDGET_S` loosen the budgets on a slow or shared computer; GitHub-hosted
+runs keep the defaults. The draft test counts the
 stages the draft skips instead of timing it, with one loose CPU bound that holds on every runner.
 
 To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
@@ -139,7 +139,7 @@ These are the places Rushes is built to be extended. Each is a small, self-conta
 2. Check it: `uv run rushes profile validate my-style` and `uv run rushes profile explain my-style` (every effective
    value and where it came from).
 3. Run it on the sample take: `uv run rushes run examples/sample-take --profile my-style`, and look at `out/qa.json`.
-4. Add it to the built-in profile table in `README.md` and [docs/profiles.md](docs/profiles.md);
+4. Add it to the built-in profile table in [docs/profiles.md](docs/profiles.md);
    `uv run pytest -q tests/test_profiles.py` checks every built-in loads and validates.
 
 ### Add a graphics template (a card style)
@@ -151,7 +151,7 @@ These are the places Rushes is built to be extended. Each is a small, self-conta
    `src/rushes/templates/lint.py` enforces it and fails the stage otherwise.
 3. Test: `uv run pytest -q tests/test_graphics.py` (lints every built-in template). To see it, set it in a profile
    (`graphics.lower_third = { template = "lower-third/my-style", at = "first_sentence", title = "", subtitle = "" }`) and run the sample take; rendering needs
-   `rushes tools install hyperframes` (Node 22.19+) or falls back to the built-in renderer.
+   `rushes tools install hyperframes` (Node 22.19+); without it the run skips the card and says why.
 4. Rules for motion, placement and sizes: [docs/stages/graphics.md](docs/stages/graphics.md),
    [docs/how-to/graphics.md](docs/how-to/graphics.md).
 
@@ -249,7 +249,8 @@ Security problems are never reported in a public issue or pull request: follow [
    ([below](#what-a-pull-request-leaves-out)). To run the full tier on a PR before that, a maintainer adds the label
    `full-ci`: a PR opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the
    fast tier it starts the rest at once (the edits, the smoke tests, the budgets and the coverage limit), with checks named
-   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again. Other labels start and cancel nothing.
+   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again, unless it failed or was cancelled, ran only some
+   of the Python tests, or its coverage data is gone (kept one day): then everything runs. Other labels start and cancel nothing.
 7. **A maintainer reviews it** against [the bar](#the-bar-for-a-contribution) (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **A maintainer merges it** once every required check is green. Each PR lands as its own squash commit with the PR
@@ -266,7 +267,7 @@ run again on `main` (full tier). The job names are the same in both tiers:
 
 | Check | What it runs | Locally |
 |---|---|---|
-| `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
+| `lint` | `ruff check` and `ruff format --check` on `src` and `tests`, `uv lock --check`, the changelog build | `scripts/check-fast.sh` |
 | `test (3.11)`, `test (3.13)` | on Python 3.11 and 3.13 (with the model extras and coverage). Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
 | `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced only with `full-ci` (with the end-to-end tests counted); on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
@@ -286,14 +287,16 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
   or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add (a file read only by a library
   in C is found by its path in the text of the test or of a helper module it imports: write such a path as `ROOT / "docs/a.png"`, because one put together
   in another way is not found);
-- the studio's own job (`ui`) when none of its inputs changed. The job checks out nothing but those inputs, so a test that
+- the studio's own job (`ui`), and its unit tests on Windows, when none of its inputs changed. The job checks out nothing but those inputs, so a test that
   starts to need another file fails until you add it to `UI_INPUTS` and to the job;
 - the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
 - in `Fresh install`, which repeats the suite with every dependency's newest release, the unit tests while the dependencies
   did not change. The real transcriptions, the edits and the budgets always run there.
 
 A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
-nothing is left out; a PR that runs the full tier leaves out none of the tests.
+nothing is left out. A PR that has the label `full-ci` when its CI starts leaves out nothing in `ci.yml`; `Fresh install`,
+the desktop app's checks and the studio's tests on Windows still leave out what the change cannot reach. When the label
+comes later and only the rest runs (step 6), a studio job (`ui`) that the fast tier left out stays left out.
 
 ### What the PR bot checks
 
@@ -311,7 +314,7 @@ Must fix (the check fails):
   wrong name, or an edit to `CHANGELOG.md` (only a release PR, labelled `release`, writes it);
 - a new Python or npm dependency whose licence is copyleft, a vendor's own or unknown (core dependencies must be
   permissive; a maintainer can allow an optional one with the label `licence-ok`);
-- a binary, media file or file over 1 MB is added (a maintainer can allow a reviewed CC0 asset with the label
+- a binary, media file or file over 1 MB (5 MB for `uv.lock` and `ui/package-lock.json`) is added (a maintainer can allow a reviewed CC0 asset with the label
   `binary-ok`);
 - the added lines contain private data: a personal home path, a private IP address, an email address (other than
   `@example.com` or a GitHub noreply address), something that looks like a key or token, or one of the patterns in
@@ -334,9 +337,9 @@ Suggestions (the check passes, the comment notes them):
 
 ### Where CI runs
 
-On this repository, CI runs on the maintainer's self-hosted Linux runners: every job gets a fresh sandboxed container
-that is destroyed afterwards, with no secrets and an internet-only network. Release and publishing jobs run on a
-separate trusted pool that never takes a pull-request job. On your fork, the same workflows run on GitHub-hosted
-runners, so you can see CI results before opening the PR. macOS and Windows install checks run on GitHub-hosted
-runners, and so do the Windows tests (`windows.yml`): a short set on every pull request, the whole suite after a merge.
+CI runs on GitHub-hosted runners, on this repository and on your fork, so you can see CI results before opening the PR.
+That includes the macOS and Windows install checks and the Windows tests (`windows.yml`): a short set on every pull
+request, the whole suite after a merge. The maintainer's own Linux runners check and build a
+release and write its page, make the container image and check the dependencies every night; they never take a
+pull-request job. The uploads to PyPI and the desktop app are made on GitHub's runners.
 Workflow changes in a pull request are reviewed with extra care, and every action is pinned by commit SHA.

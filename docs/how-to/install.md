@@ -12,16 +12,13 @@ Two installs cover almost everything. The extras are explained once, in [Extras]
 
 | You want to | Install |
 |---|---|
-| Try the sample take, no GPU, no model download | `pipx install rushes`, then download the take (below) |
-| Edit your own footage | `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core` (about 400 MB, once) |
+| Try the sample take, no GPU, no model download | `pipx install rushes`, then get the take (below) |
+| Edit your own footage | `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core` (about 400 MB, once). The speech model downloads by itself at the first transcription |
 
-The sample take is not in the wheel. Download it:
+The sample take is in the package. The studio can open it, and this puts a copy into a folder of its own:
 
 ```bash
-mkdir my-take && cd my-take
-curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/take.mp4
-curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/transcript.json
-cd ..
+rushes project example my-take
 ```
 
 Other ways to run it: `uvx rushes --help` (no install, needs [uv](https://docs.astral.sh/uv/)), or the CPU container
@@ -31,9 +28,12 @@ unstable, not for real work.
 
 ## The container
 
-The container keeps your footage under `/work` and downloaded models in `/cache`:
+The container keeps your footage under `/work` and downloaded models in `/cache`. `my-take` is the folder with your
+recordings. The first command puts the sample take there; leave it out for your own:
 
 ```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" \
+  ghcr.io/jordanallenlewis/rushes project example my-take
 docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
   ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
 ```
@@ -171,7 +171,8 @@ To transcribe your own footage and cut filler words (the `asr` warning), use the
 ## Extras
 
 Extras are optional engines, named in brackets: `pipx install "rushes[asr,align,face]"`. To change the set,
-reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` keeps the old Python; to change it add
+reinstall with the full list: `pipx install --force "rushes[...]"`. Some reference pages write
+`pip install "rushes[...]"`: that is for a Python environment of your own; with pipx use the line above. `--force` keeps the old Python; to change it add
 `--python /path/to/python3.13`.
 
 | Extra | What it adds | Used by |
@@ -181,13 +182,15 @@ reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` ke
 | `face` | Face finding (YuNet on ONNX Runtime, MediaPipe) | framing and the skin stage |
 | `matte` | Cut-out of the person (ONNX Runtime, MediaPipe) | camera overlay, [background blur](background-blur.md) |
 | `ocr` | Reading on-screen text (RapidOCR, Tesseract) | screen recordings, thumbnail checks |
+| `lan`, `discovery` | Sharing work with another computer over an encrypted connection; finding it on the network | [two computers](two-computers.md) |
 | `serve` | The local web studio (`rushes serve`) | [the studio](gui.md) |
 | `hub` | The signature check of the list of [shared styles](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes profile get` |
 | `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
 | `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
+| `audiotag` | Naming the kinds of sound in an audio library (ONNX Runtime) | `rushes style audio` |
 | `cuda`, `rocm`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |
 | `gpu` | PyTorch for skin and bokeh frames on a GPU | [Hardware](../hardware.md) |
-| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`, `hub`. Not `serve`, `agent`, `cinetic`, `llm-anthropic`, `generate-local` or `gpu`. | |
+| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`, `hub`. Not `serve`, `lan`, `discovery`, `agent`, `audiotag`, `cinetic`, `llm-anthropic`, `generate-local`, `gpu` or a vendor's GPU extra. | |
 
 The use-case pages say which of these they add to the second install, for example "plus `matte` and `ocr`".
 

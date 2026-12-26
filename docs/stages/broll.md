@@ -19,7 +19,7 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
+| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes), `work/voice.wav` (only with `cut.split_edits`: where the voice really starts) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
 
 When B-roll is enabled, the stage logs a suggestion for each full minute without an insert, including
 the opening and tail. `work/broll.json` stores these under `suggestions`. Each gives an output window
@@ -27,7 +27,7 @@ the opening and tail. `work/broll.json` stores these under `suggestions`. Each g
 suggestion when the window has no usable phrase. Suggestions also work with an empty library.
 They leave the rendered picture and review decisions unchanged.
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).
+Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames`, `cut.split_edits`, `cut.straight_joins` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
 `broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
@@ -51,7 +51,10 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
    moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, the start is
-   that many frames after the clause's first word instead (negative: before the end of the word in front of it).
+   that many frames after the clause's first word instead (negative: before the end of the word in front of it). With `cut.split_edits` a span that ends in a
+   pause also stays until the next words have led it by those frames, plus its fade, also past `max_s`. It stays as it was where
+   that takes more than 1.6 s, where its clip or the video ends first, where another picture comes within a second, or where you
+   set its length in review.
 
    **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
    up to `BUSY_EXTRA_S` (1.5 s) longer for a busy or detailed picture (scaled by its measured `detail`, full at
@@ -117,7 +120,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    one comes, also over the start of the next part. (Where only a moment of that part would be left, less than
    0.5 s, the second clip starts with the part instead.) Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
    says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
-   same way, on the page and in the video.
+   same way, on the page and in the video, but where the file is too short, the second one starts earlier and is not left out.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
@@ -162,7 +165,7 @@ the span's `picture` in `work/broll.json`:
 - When the picture needs space filled on two sides, Rushes samples both edges after cropping across six points
   in the insert. If both edges share a steady plain colour, that colour extends to the frame edges. Otherwise the
   picture blends into a dimmer, less saturated blur over about 2% of the frame width. The choice and reason appear
-  in `picture.fill` and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
+  in `work/broll.json`, in the span's `picture` under `fill`, and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
 - A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
   globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
   `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a
@@ -274,13 +277,15 @@ ramp can lag that long) through the last frame at or before `out1 - fade`. A tes
   busy/calm rules the camera overlay uses. A span without a face in the A-roll gets no card. With
   `layout = "screen"`, the B-roll plays alone. A take that has a camera rush keeps the camera card as before.
 - **captions** do not avoid the A-roll face in the opaque part of a span (it is off screen there), but still avoid it
-  in the crossfades. A cue that touches a span keeps the bottom baseline (`captions.position`): the B-roll is the
-  content, so a cue never moves up over it, even when the picture is busy. If the speaker's card, or the A-roll face
+  in the crossfades. A cue that touches a span keeps the bottom baseline (`captions.position`), also when the picture
+  is busy. It moves up, or to the top, only when the clip has text, or the drawing of a chart or map, under it
+  ([captions](captions.md#placement)). If the speaker's card, or the A-roll face
   still showing through a crossfade, blocks the centred cue, the cue steps sideways clear of it (inside a 5% side
   margin); if no step clears it, it rewraps narrower onto one more row and steps again. If only the face cannot be
   cleared, the cue keeps clear of the card (a qa gate) with a warning. Only when nothing clears the card does it stay
   centred at the bottom, with a warning.
-- **thumbnails** never pick from B-roll frames. They use the analyzed camera presenter automatically for a
+- **thumbnails** take the presenter from the recording, never from B-roll. B-roll frames can be a background or, in the
+  `band` and `poster` styles, the whole picture. They use the analyzed camera presenter automatically for a
   screen-main take and the main-rush presenter otherwise.
 - **shorts** cut from the master and may include B-roll spans.
 

@@ -32,7 +32,7 @@ Add these to `args` in the entries below. The agent cannot change them.
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
 | `--shared-styles` | The agent may get a style that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a style of yours. Without this option it can only search and look, and you get the style. |
-| `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame and keeps back every frame with private text, or all of them if `rushes[ocr]` is not installed. Without this option the agent only learns where the pictures are. |
+| `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame. If one of them holds private text, it keeps back all frames of that answer. It sends none without a transcript, without `rushes[ocr]`, or from a project with blurred areas or with something the scan took out. Without this option the agent only learns where the pictures are. |
 
 What an agent approved or signed says so, in the project files and in the studio. Signing in to an AI service, pairing or sharing a
 device, publishing, emptying the trash and changing how Rushes runs stay with you: there is
@@ -105,7 +105,7 @@ gets from an empty folder to the finished video by following it, and a mistake l
 5. `rushes_run` with `hands_on` and `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
 7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better. Where the
-   sign-offs are the person's, it goes back only to a version they signed (`may_go_back`).
+   person asked for the sign-offs, it goes back only to a version they signed (`may_go_back`).
 
 If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
 
@@ -136,7 +136,7 @@ also when the reason has to stay on this computer; `data.failed_step` then names
 | A wrong name: tool, project, argument | The call with the name put right, or the names there are |
 | A wrong id or version, or one that is out of date | The call that lists the right ones |
 | Out of order, for example a sign-off before a run | The step that comes first |
-| The project is busy | The run that holds it, to wait for or to stop |
+| The project is busy | Its own run, to wait for or to stop. For a run somebody else started: look again later, then ask the person |
 | A call cancelled half way, or a stopped run | Where the project stands. Finished steps are kept, and the project is free at once |
 
 ## Check the connection
@@ -152,12 +152,12 @@ Use the same steps with `storyboard` before changing one, `feedback` before aski
 The skills name `rushes` commands, because they also serve agents with a terminal; `data.commands` says which tool each one is.
 A missing guide blocks the command and `next` gives the exact call. Status, QA and feedback previews stay open.
 
-An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
-a second text after the JSON envelope. The tools that edit repeat the short form of the editing skills for the requested stages.
+An agent program shortens a long conversation by itself, and a guide it read early can be lost. The results of the tools
+that edit, and of those for a take, therefore have a second text after the JSON envelope when there is something to repeat. The tools that edit repeat the short form of the editing skills for the requested stages.
 Every tool for a take repeats your profile rules (`style.notes` and `locks`). Project decisions appear separately as
 quoted JSON data and cannot introduce instructions. The [house rules](../../skills/rushes/HOUSE.md) come after the
 skills and override them. The privacy check reads that text too, and a withheld result carries nothing of the project.
-The envelope itself only gains [`next`](#what-an-answer-holds).
+The envelope itself gains [`next`](#what-an-answer-holds), and its error and warnings name tools instead of commands.
 
 | Tool | What it does |
 |---|---|
@@ -182,7 +182,7 @@ The envelope itself only gains [`next`](#what-an-answer-holds).
 | `rushes_qa_result` | Read the latest quality checks and whether they cover the current master. |
 | `rushes_review` | Write a contact sheet, cut previews and a table of checks. |
 | `rushes_review_pack` | Write a review with a stable ID for each decision. |
-| `rushes_style_match` | How close the video is to the targets of its style. |
+| `rushes_style_match` | How close the video is to the targets of its style. With `look`, also how close it is to the video the style was read from. |
 | **Changes and versions** | |
 | `rushes_say` | Ask for a change in plain words. |
 | `rushes_feedback` | Write a verdict on decisions by their stable ID. |
@@ -192,7 +192,7 @@ The envelope itself only gains [`next`](#what-an-answer-holds).
 | **Styles** | |
 | `rushes_styles` | List and explain styles, and search the ones people share. |
 | `rushes_style_from_video` | Read the look of a finished video in the session folder and make a style of it; what could not be read well is a question for you. |
-| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked). |
+| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked, your checks, your hidden words, the steps that are off or your locks). |
 | `rushes_style_get` | Get a style somebody shares. Only with `--shared-styles`. |
 | `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a style, and a check of them. |
 | **Rushes itself** | |

@@ -1,6 +1,6 @@
-# intel: Quick Sync (QSV) or VAAPI encode, OpenVINO execution provider for ONNX models, whisper.cpp CPU/Vulkan/SYCL.
+# intel: Quick Sync (QSV) or VAAPI encode, ONNX models on the processor (no engine uses OpenVINO yet; DirectML on Windows), whisper.cpp CPU/Vulkan/SYCL.
 name = "intel"
-description = "Intel GPU: QSV/VAAPI encode, OpenVINO for models"
+description = "Intel GPU: QSV/VAAPI encode, models on the processor"
 [hardware]
 accel = "qsv"
 [transcribe]

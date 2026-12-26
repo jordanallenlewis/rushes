@@ -178,6 +178,9 @@ is off learns it when it is back. In a terminal:
 
 ```bash
 rushes worker pairs                 # id, name, added, last used
+```
+
+```bash
 rushes worker pairs --remove ID
 ```
 
@@ -200,7 +203,13 @@ another program holds open is removed as soon as that program lets go. In a term
 
 ```bash
 rushes worker copies                # how much they take
+```
+
+```bash
 rushes worker copies --clear        # remove all that are not in use
+```
+
+```bash
 rushes worker copies --clear --json
 ```
 

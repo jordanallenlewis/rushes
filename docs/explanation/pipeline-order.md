@@ -54,7 +54,7 @@ flowchart TD
     skin --> bokeh
     skin --> camoverlay --> graphics --> chapterstrip --> scenes --> spokentype --> captions
     audio --> sfx
-    graphics --> sfx
+    spokentype --> sfx
   end
   bokeh --> render
   captions --> render
@@ -98,16 +98,17 @@ for measuring only) and the **composite** (everything burned in).
 |---|---|---|
 | analyze | source, decoded once to the 960 px proxy | face tracks, scenes, activity (`analysis.json`) |
 | picture | 7 source frames at 480 px | the picture plan (`picture.json`), never pixels |
+| cut | source frames beside a join, only with `cut.split_edits` (is the mouth closed?) | the edit list (`edl.json`) |
 | scan | source frames, only with `scan.ocr` | redaction boxes, a possibly shorter EDL |
-| moves | source screen frames at 960 px, OCR | camera moves (`moves.json`, `screen.json`) |
+| moves | source frames at 960 px: of screens, and of the speaker beside each cut; OCR | camera moves (`moves.json`, `screen.json`) |
 | layout | source, cropped on the face track | full-frame face clips (FFV1), refreshed from the mezzanine |
 | matte | source, full size | alpha (`work/matte/`, FFV1 16-bit grey) |
 | skin, bokeh | source (bokeh: skin's piece) and the alpha | the mezzanine (FFV1) |
 | camoverlay | source or skin's camera piece, the alpha | the camera card clip (ProRes 4444 with alpha) |
 | broll, cards, graphics, chapterstrip, scenes | their own media and templates, no take pixels | overlay clips with alpha |
-| captions | none: the face track and the overlay boxes | `captions.ass`, placed clear of both |
+| captions | small pictures of the source and of the B-roll clips under the captions, the face track, the overlay boxes | `captions.ass`, placed clear of faces, cards and what a clip shows |
 | render | mezzanine or source, every overlay, captions | `out/master.mp4`, the only lossy encode of camera pixels |
-| qa | the composite (it is the gate) | `qa.json`, a contact sheet for people |
+| qa | the composite (it is the gate), and source frames beside cuts to compare | `qa.json`, a contact sheet for people |
 | thumbnails | source frames with the exposure plan applied, a still matte of their own, b-roll and screen frames as plates | thumbnail JPEGs |
 | shorts | mezzanine or source pieces, every overlay re-placed for 9:16, captions made again for the vertical frame | `short_*.mp4` |
 | package | none | titles, description, chapters |
@@ -145,12 +146,11 @@ without a corrected copy of the take on disk.
 - A new derived output should read the layers. If it seems to need the composite, it needs a new layer or a new field
   in an overlay manifest instead.
 
-## Open work
+## What the audit changed
 
-The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/issues/383)) found these gaps:
+The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/issues/383)) found two gaps, both closed:
 
-- Overlays are chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
-  (The extra ProRes passes on graphics and card clips are gone: the pad, backdrop and trim are lossless.)
-- `moves` and `scan` can OCR the same screen frames twice
-  ([#387](https://github.com/jordanallenlewis/rushes/issues/387)). (Both now decode their sampled frames in one
-  ffmpeg pass per rush instead of one per frame.)
+- Overlays are blended in 4:4:4, before the chroma is subsampled for delivery
+  ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
+- `moves` and `scan` decode their sampled frames in one ffmpeg pass per rush, and `moves` reuses the text `scan` read in
+  a frame ([#387](https://github.com/jordanallenlewis/rushes/issues/387)).

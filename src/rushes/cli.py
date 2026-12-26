@@ -2136,7 +2136,7 @@ def _run_again(args: argparse.Namespace) -> str:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
-    from . import generated_media  # noqa: PLC0415
+    from . import generated_media, shorts_choice  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
@@ -2159,18 +2159,32 @@ def cmd_publish(args: argparse.Namespace) -> int:
             fix=f"rushes run {args.take} --profile {prof.name}",
         )
     meta = jload(meta_p)
-    if args.short:
-        sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
-        if not sh:
-            raise RushesError("usage", "no shorts in this run", fix="drop --short or enable [shorts]")
+    if args.short is not None:
+        try:
+            sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
+        except (OSError, ValueError, RushesError) as e:
+            raise RushesError(
+                "usage", "Rushes could not read the list of Shorts for this run.", fix="Run the edit again with Shorts on."
+            ) from e
+        if not isinstance(sh, list) or not sh:
+            raise RushesError("usage", "There are no Shorts in this run.", fix="Run the edit again with Shorts on.")
+        if not 1 <= args.short <= len(sh):
+            many = f"a number from 1 to {len(sh)}" if len(sh) > 1 else "--short 1, the only one"
+            raise RushesError("usage", f"there is no short {args.short} in this run", fix=f"use {many}")
         s = sh[args.short - 1]
+        if not shorts_choice.verified(s, outdir / "work"):
+            raise RushesError(
+                "usage",
+                "Rushes could not check that this Short matches the current cut.",
+                fix="Run the edit again before uploading.",
+            )
         meta = dict(
             meta,
             video=s["file"],
             thumbnail=None,
             captions=None,
             chapters=[],
-            snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
+            snippet=dict(meta["snippet"], title=s["title"][:100], description=s["text"][:4900]),
         )
     choice = generated_media.chosen(meta, generated_media.told(prof))
     meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
@@ -2184,7 +2198,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             raise RushesError("publish_refused", f"{generated['text']} {generated_media.SAY_IT}", fix=generated_media.SAY_IT)
         told.append(f"Nothing is uploaded until that is known. {generated_media.SAY_IT}")
     privacy = args.privacy or prof.get("publish.privacy", "private")
-    screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
+    screen = None if args.short is not None else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if dry:
@@ -3184,8 +3198,8 @@ def _edits_shorts(args: argparse.Namespace, take: Path) -> int:
     lines += ["", *(f"Short {c['from']}-{c['to']}: " + (f"{c['message']} Fix: {c['fix']}" if "message" in c
               else f"{c['dur']:.1f} s" if "dur" in c else "chosen") for c in got["chosen"])]  # fmt: skip
     lines += [f"  {c['note']}" for c in got["chosen"] if "note" in c]
-    lines.append(_shorts_stand(got))
-    _out(args, got, "\n".join(lines).strip("\n"))
+    lines.append(_shorts_stand(got) if ctx.shorts_enabled else "Shorts are off in this style, so none will be made.")
+    _out(args, got, got.get("message") or "\n".join(lines).strip("\n"))
     return 0
 
 

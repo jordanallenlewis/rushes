@@ -112,6 +112,9 @@ run that command first:
 
 ```bash
 rushes publish ./take --profile my-show --dry-run
+```
+
+```bash
 rushes publish ./take --profile my-show                # uploads PRIVATE and reads the privacy back
 ```
 

@@ -13,17 +13,79 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 
+from . import timeline
+from .artifacts import read_artifact
 from .cache import read_text_shared
+from .contract import RushesError
+from .stages.captions import caption_skip
+from .util import vhash
 
 FRAGMENT_S = 0.15  # less of a sentence than this in a piece is the breath around its neighbour, not the sentence
 SAID = 60  # characters of a sentence a message quotes
 NAMED = 4  # sentences a note names by number
 
 
-def places(edl: dict, sentences: list[dict]) -> list[dict]:
+def edited_words(work: Path, edl: dict) -> list[list]:
+    """The words of this cut, in playback order: as the captions write them (corrected names, repeats left out) when they
+    were made from this very cut, else the transcript's own."""
+    try:
+        doc = read_artifact(work / "words_out.json", "words_out", unwrap=False)
+        if isinstance(doc, dict) and doc.get("cut_hash") == vhash(edl) and doc["words"]:
+            return [[float(a), float(b), str(w)] for a, b, w in doc["words"]]
+    except (OSError, ValueError, KeyError, TypeError, RushesError):
+        pass  # the captions come later in this run, or belong to an older one
+    source = read_artifact(work / "words.json", "words")
+    if (
+        not isinstance(edl, dict)
+        or not isinstance(source, list)
+        or any(
+            not isinstance(w, dict)
+            or not isinstance(w["w"], str)
+            or not (math.isfinite(w["t0"]) and math.isfinite(w["t1"]) and w["t0"] <= w["t1"])
+            for w in source
+        )
+    ):
+        raise ValueError("Invalid transcript")
+    skip = caption_skip(edl)
+    skip.update(w.get("i", k) for k, w in enumerate(source) if w.get("unheard"))
+    words = timeline.edited_words(source, edl["pieces"], skip)
+    if not words and edl["kept_sentences"]:
+        raise ValueError("No words in the cut")
+    return words
+
+
+def text_in(words: list[list], t0: float, t1: float) -> str:
+    """Edited words in playback order, using the midpoint as in room() so padding never adds a neighbour."""
+    return " ".join(w for a, b, w in words if t0 <= (a + b) / 2 < t1).strip()
+
+
+def title_of(text: str) -> str:
+    end = re.search(r"[.?!]+([\"'”’»)\]]*)(?=\s|$)", text)
+    first = (text[: end.start()] + end[1]).strip() if end else text.strip()
+    return (first if any(c.isalnum() for c in first) else text.strip())[:90].rstrip()
+
+
+def verified(item: dict, work: Path) -> bool:
+    """Check both the cut that made the clip and the words that would go with it."""
+    try:
+        text = item["text"]
+        if not isinstance(text, str) or not item["title"] or item["title"] != title_of(text):
+            return False
+        if not isinstance(item["file"], str) or not item["file"].strip():
+            return False
+        edl = read_artifact(work / "edl.json", "edl")
+        words = edited_words(work, edl)
+        return item["cut_hash"] == vhash(edl) and text == text_in(words, item["t0"], item["t1"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError):
+        return False
+
+
+def places(edl: dict, sentences: list[dict], words: list[list] | None = None) -> list[dict]:
     """Every kept sentence where it plays in the finished video, in that order: ``{"id", "t0", "t1", "text",
     "opening"}``. The copy of a line in front of the edit is a place of its own (``opening``)."""
     kept = {int(i) for i in edl["kept_sentences"]}
@@ -46,7 +108,9 @@ def places(edl: dict, sentences: list[dict]) -> list[dict]:
             parts = [x for x in parts if x[1] - x[0] >= FRAGMENT_S] or parts
             if parts:
                 t0, t1 = min(a for a, _ in parts), max(b for _, b in parts)
-                out.append({"id": sid, "t0": round(t0, 3), "t1": round(t1, 3), "text": str(s["text"]), "opening": opening})
+                t0, t1 = round(t0, 3), round(t1, 3)
+                text = text_in(words, t0, t1) if words is not None else str(s["text"])
+                out.append({"id": sid, "t0": t0, "t1": t1, "text": text, "opening": opening})
     return sorted(out, key=lambda x: (x["t0"], x["t1"]))
 
 

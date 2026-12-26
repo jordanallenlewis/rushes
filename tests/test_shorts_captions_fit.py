@@ -18,6 +18,7 @@ from rushes.stages.captions import caption_cfg
 from rushes.stages.shorts import short_caption_subs, vertical_captions, vertical_platforms
 
 from .conftest import has_ffmpeg
+from .test_publish import short_cut
 
 W, H = 540, 960
 PLAIN = "We actually took the near infrared camera and we took images in different parts of the sky."
@@ -43,11 +44,9 @@ def _ctx(ctx_factory, tmp_path, text, **values):
     }
     ctx = ctx_factory(**keys)
     ctx.profile.source.update({k: str(tmp_path / "t.toml") for k in keys})
-    write_artifact(
-        ctx.w("words_out.json"),
-        "words_out",
-        [[round(0.2 + i * 0.32, 3), round(0.2 + i * 0.32 + 0.28, 3), w] for i, w in enumerate(text.split())],
-    )
+    short_cut(ctx.work, [], duration=10)
+    words = [{"t0": round(0.2 + i * 0.32, 3), "t1": round(0.2 + i * 0.32 + 0.28, 3), "w": w} for i, w in enumerate(text.split())]
+    write_artifact(ctx.w("words.json"), "words", words)
     return ctx
 
 

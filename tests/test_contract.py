@@ -42,8 +42,9 @@ def test_cli_profile_invalid_exit_2(tmp_path, capsys):
     assert env["ok"] is False and env["error"]["kind"] == "profile_invalid"
 
 
-def test_cli_reference_doc_in_sync(capsys):
+def test_cli_reference_doc_in_sync(capsys, monkeypatch):
     """docs/reference/cli.md is generated from the contract (commands, tiers, flags, error kinds, exit codes)."""
+    monkeypatch.delenv("RUSHES_HUB_URL")  # the page has what a new install shows, with shared styles (no request is made)
     from pathlib import Path
 
     from rushes.contract import contract_markdown

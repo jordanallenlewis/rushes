@@ -4,11 +4,11 @@
 
 ## What it does
 
-Builds the upload metadata from the edit, without reading the master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. It also writes the short text options the thumbnail stage can use. Every string is checked against platform rules and your banned-word list before the stage succeeds.
+Builds the upload metadata from the edit, without reading the master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. Every string is checked against platform rules and your banned-word list before the stage succeeds.
 
 ## Status
 
-**Simple.** Deterministic title fallback, scoring, chapters, tags and validation are complete. The model tier (a local server first, then a hosted provider only when configured; see [models](../models.md#text-model-tier)) writes title variants, a description lead, tags and thumbnail text, and its output is validated by code.
+**Simple.** Deterministic title fallback, scoring, chapters, tags and validation are complete. The model tier (a local server first, then a hosted provider only when configured; see [models](../models.md#text-model-tier)) writes title variants, a description lead and tags, and its output is validated by code.
 
 ### Title without a model
 
@@ -25,7 +25,7 @@ The deterministic title, in order:
 A title approved in the storyboard comes before all of these and is used as it is. Only two things win over it, and
 Review then gives the reason: a different `package.title`, and a title longer than `package.title_max`.
 
-Model titles are scored together with it; `Untitled video` is only a candidate when there is nothing else. Keyword research and a richer packaging planner are on the roadmap.
+Model titles are scored together with it; `Untitled video` is only a candidate when there is nothing else.
 
 ## Why this tool
 
@@ -48,7 +48,7 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `package.llm` | `true` | Let the model tier propose title variants, a description lead, tags and thumbnail text (all validated). With nothing detected or configured, deterministic copy is used. |
+| `package.llm` | `true` | Let the model tier propose title variants, a description lead and tags (all validated). With nothing detected or configured, deterministic copy is used. |
 | `package.title` | `""` | Fixed title; overrides generated titles. `{topic}` and `{take}` are substituted. |
 | `package.description` | `"{lead}\n\n{chapters}\n\n{links}\n\n{credits}\n\n{hashtags}"` | Description template. |
 | `package.tags` | `[]` | Tags always added. |
@@ -66,10 +66,10 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/words_out.json`, `work/plan.json`, `out/qa.json`.
-- `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths).
+- Input: `work/edl.json`, `work/words.json`, `work/trims.json`, `work/plan.json`, `work/graphics.json`. Not the master or its qa verdict.
+- `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths, and `end_screen` when the graphics stage drew one).
 - `out/description.txt`: title and description as plain text for review.
-- `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile` or `neutral`).
+- `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile`, `storyboard` or `neutral`).
 - `work/copy.json`: always written. The validated model answer when one was used, plus `text_tier` (`{tier, why, attempts}`) and `title_source`: which tier produced the text and why.
 - Events: a `decided` event for the title with every candidate and score.
 - Log: which server and model wrote the copy, or why the rules title was used.
@@ -92,7 +92,7 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 **A changed copy without that note.** A cut, resized or converted copy cannot be matched with its original. When a picture, clip, sound or voice that Rushes generated lies in the same folder (or its record is left there), another file of the same type that you put into the video is "not known", and so is a picture beside a generated clip. A recording that plays longer than a generated clip is not asked about because of it, and no recording is because of generated music. Beside a generated voice, any file whose sound is used is "not known", because the voice may be mixed into it.
 
-**What does not count.** Drawn graphics, drawn backgrounds and sound effects. Generated music gives "not known", because video sites do not agree on it.
+**What does not count.** Drawn graphics, the backgrounds Rushes draws itself, a shader backdrop behind a card, and sound effects. A shader picture as the background of a thumbnail does count. Generated music gives "not known", because video sites do not agree on it.
 
 **What it cannot see.** These look like your own:
 
@@ -104,7 +104,7 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 Set `publish.synthetic_media = true` for those. A `.json` that you put back later counts once the B-roll, the video and the thumbnails are made again: `rushes run ./take --from broll --force`.
 
-**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew or an earlier version of them is brought back: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload. If you change `status.containsSyntheticMedia` in `out/meta.json` by hand to `true` or `false`, that counts too, before the profile, and lasts as long as a choice given to `rushes run`.
+**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew or an earlier version of them is brought back: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload. With `--short N` the answer is about that Short alone. If you change `status.containsSyntheticMedia` in `out/meta.json` by hand to `true` or `false`, that counts too, before the profile, and lasts as long as a choice given to `rushes run`.
 
 `out/meta.json` `generated` holds the answer, your choice and one plain sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. A video from before Rushes looked is "not known" until you run it again, unless you had set the mark yourself.
 

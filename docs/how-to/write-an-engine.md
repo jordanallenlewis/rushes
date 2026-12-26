@@ -120,10 +120,13 @@ installed plugin without `plugins.allow` gets `licence_blocked` (the plugin is n
 ## Check it
 
 ```bash
-rushes doctor                                    # the per-stage plan shows your engine and its backends
-rushes profile validate my-show                  # your params against the engine's schema
+rushes doctor --profile my-show                  # in process: the per-stage plan shows your engine and its backends
+rushes profile validate my-show                  # in process: your params against the engine's schema
 rushes bench matte --clip clip.mp4 --engines matte/mymatte matte/birefnet   # speed, memory, stability, halo
 ```
+
+`rushes doctor` and `rushes profile validate` do not start a plugin: doctor calls it "not a known engine" even when the
+profile opts in. `rushes bench` starts it, and so does a run, which first checks your params against its `params_schema`.
 
 For a matte engine, the [matting benchmark](../explanation/matting-benchmark.md) page explains the measurements; the
 `matte_stability` gate in qa holds every engine to the same limit.

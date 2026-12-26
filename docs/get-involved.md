@@ -22,12 +22,8 @@ without code. Where the project is heading is on the [roadmap](../ROADMAP.md).
 
 More places to start:
 
-- **The official agent skills** ([#577](https://github.com/jordanallenlewis/rushes/issues/577),
-  [#578](https://github.com/jordanallenlewis/rushes/issues/578),
-  [#579](https://github.com/jordanallenlewis/rushes/issues/579),
-  [#580](https://github.com/jordanallenlewis/rushes/issues/580)): a `SKILL.md` to edit a take end to end, one to make
-  Shorts from a long video, one to review a finished video and apply notes, and `rushes skills install`. Good if you
-  work with an AI agent every day.
+- **The official agent skills** ([skills/](../skills/README.md)): a `SKILL.md` to make Shorts from a long video is still
+  missing ([#578](https://github.com/jordanallenlewis/rushes/issues/578)). Good if you work with an AI agent every day.
 - **Plug-ins**: a profile, a graphics template, a provider, a sound pack or a language, with no change to the pipeline
   ([CONTRIBUTING.md](../CONTRIBUTING.md#plug-in-surfaces)).
 - **A quality gate** that turns a review comment into code.

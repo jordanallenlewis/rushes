@@ -21,7 +21,7 @@ Alternatives:
 | Tool | Licence | Note |
 |---|---|---|
 | Presidio analyzer | MIT | Roadmap: PII entities in transcript and OCR text. |
-| Tesseract | Apache-2.0 | OCR fallback. |
+| Tesseract | Apache-2.0 | OCR. This stage does not use it. |
 | TruffleHog | AGPL-3.0 | Not used: AGPL, and it verifies secrets over the network. |
 
 ## Profile keys it reads
@@ -43,7 +43,7 @@ The whole `[scan]` section.
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples each picture rush at its own picture offset).
+- Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples each picture rush at its own picture offset), `edits.json`.
 - `work/scan.json`: `{enabled, policy, hits, review}`. Each hit has a kind (`secret`, `pii`, `word`), the rule name, the matched text, and the sentence id or source time.
 - With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences. It checks every sentence of the transcript, not only the kept ones, and records the dropped ones in `work/scan.json` (`dropped_sentences`, with the `transcript_digest` they belong to). The cut applies them after every `keep` in `edits.json`, so a keep cannot bring a sentence with a secret back, and a cut re-run leaves it out too.
 - `work/scan.json` `prohibited`: the source spans `[t0, t1, why]` no output may read (`scan` for a dropped sentence, `redact` for a redaction box).
@@ -64,7 +64,7 @@ Add `redact` to `edits.json` (source seconds, normalised box). `rush` names the 
 {"redact": [{"rush": "main", "t0": 12.0, "t1": 15.5, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.05}]}
 ```
 
-Only the main rush is blurred (`rush` is `main`, `primary` or the file name); boxes for other rushes are skipped with a note. v1 and v2 edits files both load.
+`primary` is an old name for `main`. v1 and v2 edits files both load.
 
 ### Painting out a passing element (`patch`)
 
@@ -74,7 +74,7 @@ The patch is refused, and the box is blurred as before, when the surroundings mo
 
 The render blurs each box per window (see [render](render.md)): the region is shrunk 24 times, scaled back up and Gaussian-blurred, on the source picture before the picture plan and the fit (so pad, crop and the blurred-fill background all carry it), and so before graphics and captions: captions stay the last burned layer. Shorts apply the same boxes on their own frames, before their captions. Redaction boxes are not entries in the overlay manifest: captions may sit over a blurred region.
 
-Limits: on-screen redaction needs `scan.ocr = true`; a secret spoken in the transcript is not blurrable and still follows `scan.on_hit`. A secret split over two OCR lines has no box and still fails. The blur box is the text's place on the sampled frame: text that moves or scrolls (a terminal scrolling, a window being dragged) can leave the box between samples and stay sharp, so check such takes by eye or add manual boxes.
+Limits: on-screen redaction needs `scan.ocr = true`; a secret spoken in the transcript is not blurrable and still follows `scan.on_hit`. A secret split over two OCR lines is blurred over both; when the OCR engine gives no place for a line, the hit has no box and still fails. The blur box is the text's place on the sampled frame: text that moves or scrolls (a terminal scrolling, a window being dragged) can leave the box between samples and stay sharp, so check such takes by eye or add manual boxes.
 
 ## GPU and hardware
 
@@ -89,7 +89,7 @@ rushes run <take> --profile screen-tutorial --set scan.ocr=true --only scan
 rushes run <take> --profile talking-head --set 'scan.words=["project falcon"]' --only scan
 ```
 
-When the stage fails, it names the hit and the sentence id. Add the id to `edits.json` in the take folder, then re-run:
+When the stage fails, the log names each hit's rule, time and sentence id (`work/scan.json` has the text). Add the id to `edits.json` in the take folder, then re-run:
 
 ```json
 {"cut": [27]}

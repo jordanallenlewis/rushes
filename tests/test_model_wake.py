@@ -420,3 +420,8 @@ def test_steps_beside_the_edit_have_a_wait_of_their_own(sleeper):
     assert time.monotonic() - t0 < 20, "the steps before the cut share one wait"
     threading.Timer(0.1, server.loaded.set).start()
     assert wake.settle(server.url, 30, "package") == "ready"
+
+
+def test_shorts_off_needs_no_picker(ctx_factory):
+    ctx = ctx_factory(**{"llm.routing": "local", "shorts.enabled": False, "shorts.count": 2})
+    assert not wake.asks(ctx, "shorts")

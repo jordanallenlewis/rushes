@@ -39,8 +39,8 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
-from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
+from ..timeline import edited_words, from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
+from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, vhash, which
 
 
 def splice_graph(pieces: list[dict], fade_ms: int) -> str:
@@ -409,8 +409,7 @@ def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
 
 
 def _edit_times(source: list[dict] | None, pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[tuple[float, float]]:
-    words = [w for k, w in enumerate(source or []) if int(w.get("i", k)) not in trimmed]
-    return [(t0, t1) for t0, t1, _w in words_in_pieces(words, from_dicts(pieces))]
+    return [(t0, t1) for t0, t1, _w in edited_words(source or [], pieces, trimmed)]
 
 
 _MAX_LAG = 8192  # samples: the most latency a denoiser may add
@@ -592,6 +591,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
     rep["pass"] = not failed
     _record_versions(rep)
+    rep["cut_hash"] = vhash(edl)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     v = rep["voice"]
     log(
@@ -763,7 +763,7 @@ def _unended(facts: dict) -> list[str]:
 @stage(
     "audio",
     pins=["audio"],
-    version=8,
+    version=9,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -973,6 +973,7 @@ def _audio(ctx: Ctx) -> None:
     }
     rep["pass"] = all(rep["gates"].values())
     _record_versions(rep)
+    rep["cut_hash"] = vhash(edl)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     log(
         f"audio: {before['I']:.1f} -> {fin['I']:.1f} LUFS, TP {fin['TP']:.1f} dBTP, crest {fin.get('crest')} dB, steps {rep['steps']}"

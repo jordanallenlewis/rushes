@@ -255,6 +255,7 @@ def _cut(take):
         "sentences",
         [{"id": i, "t0": 5.0 * i, "t1": 5.0 * i + 4, "text": f"Line {i}."} for i in range(3)],
     )
+    write_artifact(work / "words.json", "words", [{"t0": i * 5, "t1": i * 5 + 4, "w": f"Line {i}."} for i in range(3)])
     pieces = [{"src0": 10.0, "src1": 14.0, "sids": [2]}, {"src0": 0.0, "src1": 4.0, "sids": [0]}]
     edl = {"engine": "words", "fps": 30.0, "out_fps": 30.0, "source": "harbour.mov", "runtime": timeline(pieces, 30.0)}
     edl |= {"pieces": pieces, "source_duration": 15.0, "cut_sentences": [1], "kept_sentences": [0, 2]}
@@ -306,11 +307,13 @@ def test_shorts_from_the_command_line(client, take, capsys):
 
 
 def _made(take, *rows):
-    from rushes.artifacts import write_artifact
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.util import vhash
 
     out = take / "_rushes/talking-head/out/shorts.json"
     chosen = on_disk(take)["shorts"]
-    items = [{"file": f"short_{i}.mp4", **{k: r[k] for k in ("from", "to", "t0", "t1")}} for i, r in enumerate(rows, 1)]
+    cut_hash = vhash(read_artifact(out.parent.parent / "work/edl.json", "edl"))
+    items = [{"file": f"short_{i}.mp4", "cut_hash": cut_hash, **r} for i, r in enumerate(rows, 1)]
     write_artifact(out, "shorts", {"items": items, "chosen": chosen, "not_made": []})
     return out
 
@@ -371,3 +374,50 @@ def test_the_last_line_says_what_is_made(client, take, capsys):
     assert last() == "Choose with FROM-TO."
     last("2-0")
     assert last("--set", 'stages.skip=["shorts"]') == "This style leaves Shorts out (stages.skip), so none is made."
+
+
+def test_picker_does_not_guess_when_the_transcript_is_missing(client, take, capsys):
+    from rushes.cli import main
+
+    _cut(take)
+    (take / "_rushes/talking-head/work/words.json").unlink()
+    got = client.get(SHORTS).json()["data"]
+    assert got["sentences"] == [] and "words" in got["message"]
+    assert main(["edits", "shorts", str(take)]) == 0
+    assert capsys.readouterr().out.strip() == got["message"]
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_shorts_preview_follows_the_words_left_in_the_edit(client, take, capsys, stale):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.cli import main
+
+    _cut(take)
+    body = {"shorts": [{"from": 2, "to": 0}, {"from": 0, "to": 0}]}
+    assert client.post(SHORTS, json=body).status_code == 200
+    work = take / "_rushes/talking-head/work"
+    words = [
+        {"t0": 0, "t1": 1, "w": "Zero."},
+        {"t0": 5, "t1": 6, "w": "One."},
+        {"t0": 10, "t1": 11, "i": 7, "w": "Remove"},
+        {"t0": 11, "t1": 12, "w": "Two!"},
+    ]
+    write_artifact(work / "words.json", "words", words)
+    cut = read_artifact(work / "edl.json", "edl")
+    write_artifact(work / "edl.json", "edl", cut | {"trimmed_words": [7]})
+    if stale:
+        write_artifact(work / "words_out.json", "words_out", [[0, 1, "One."], [4, 5, "Remove"]])
+    got = client.get(SHORTS).json()["data"]
+    assert [s["text"] for s in got["sentences"]] == ["Two!", "Zero."]
+    assert [s["text"] for s in got["chosen"]] == ["Two! Zero.", "Zero."]
+    assert main(["edits", "shorts", str(take), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["sentences"] == got["sentences"]
+
+
+@pytest.mark.parametrize("off", ["shorts.enabled=false", "shorts.count=0"])
+def test_short_choice_says_when_the_style_is_off(take, capsys, off):
+    from rushes.cli import main
+
+    _cut(take)
+    assert main(["edits", "shorts", str(take), "2-0", "--set", off]) == 0
+    assert "Shorts are off" in capsys.readouterr().out

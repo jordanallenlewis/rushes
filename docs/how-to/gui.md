@@ -1,12 +1,25 @@
 # Open the Rushes studio in your browser
 
 `rushes serve` starts the web studio: watch the edit take shape, see what the agent is considering and deciding,
-shape the cut, captions and look, then sign off. Everything stays on your machine.
+shape the cut, captions and look, then sign off.
+
+The studio runs on your machine, and your recordings stay there unless you set up or start something that sends them on:
+
+- a hosted AI service, switched on in **Settings, AI services** or in a profile, gets the transcript and other text about
+  the video: captions, cuts, measurements of sound and picture, the names of your clips, your notes, messages, decisions
+  and settings, and what Rushes chose and why. With `scan.ocr` on the co-pilot sends text read from the
+  screen, and with pictures allowed the storyboard sends what a model on your computer saw in the stills
+  ([which job sends what](../models.md#choosing-services-by-job)). Pictures go only when you allow them;
+- an AI agent you connect gets what the Rushes tools tell it;
+- a computer you paired or named as a worker gets the recordings it works on;
+- publishing uploads the finished video with its texts and thumbnail, a Short with its text, or a style you share.
+
+The [full list](../../SECURITY.md#what-can-use-the-network) also names what Rushes downloads and when.
 
 ## Start it
 
 ```bash
-pip install "rushes[asr,serve]"
+pipx install --force "rushes[asr,align,face,serve]"   # name every extra you use
 rushes serve --root ~/Videos/takes --open
 ```
 
@@ -28,11 +41,13 @@ Press **New project** (or `N`):
 1. **Name** it: Rushes makes a folder with that name under the root.
 2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
    appear as they arrive; a file still being copied shows as *copying*.
-3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
+3. Under **Choices**, pick the profile that fits your video. To make your own first, use **Build from questions** in
+   **Profiles**: it is saved for every video after this one.
 4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
-   goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
+   goes to it and back. Then **Make storyboard**: you see the video as a sketch, and nothing is rendered before you
+   approve it. With **Hands-off** there is also **Start run**, which makes the video without that stop.
 
-In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
+**Try the example**, in the menu of the project list, adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
@@ -52,9 +67,9 @@ The conversation shows choices that affect the edit. Use a linked time to see th
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
 A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
-**Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
-**Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
-profile; **What's this?** opens the full sign-off guide.
+**Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
+the profile sets `review.signoff`. **Hands-on** also stops for the cut, look and package. [Sign-off](sign-off.md) says
+what each stop means.
 
 ## Name and delete projects
 
@@ -79,14 +94,41 @@ Agents and scripts do the same from the command line (or the matching API endpoi
 
 ```bash
 rushes project list my-take                               # names, sources and sizes
+```
+
+```bash
 rushes project rename my-take -p talking-head --name "Team demo"
+```
+
+```bash
 rushes project delete my-take -p talking-head --dry-run   # what would go and the space it frees
+```
+
+```bash
 rushes project delete my-take --all                       # to the trash; --permanent skips it (no undo)
+```
+
+```bash
 rushes project hide my-take                              # remove its card from the list; the footage and runs stay
+```
+
+```bash
 rushes project unhide my-take                            # bring the card back (`rushes project hidden .` lists them)
+```
+
+```bash
 rushes project delete my-take --all --hide               # delete the runs and remove the card
+```
+
+```bash
 rushes project trash .                                    # the trash of every take here
+```
+
+```bash
 rushes project restore my-take --id talking-head~20261216T101500
+```
+
+```bash
 rushes project trash . --empty                            # remove entries older than 7 days (--days 0: all)
 ```
 
@@ -108,7 +150,7 @@ the browser on the other machine can scrub without copying the take.
 
 ## Use it on a phone or tablet
 
-Open the same private LAN or tailnet URL. On **Run**, open **Agent** to talk about the edit below the timeline.
+Open the same private LAN URL. On **Run**, open **Agent** to talk about the edit below the timeline.
 On **Review**, the video and the first decision are on screen together. **Picture tools** opens arranging, cropping, notes
 on the picture, comparing and zoom; its label says so while one of them is on. The timeline accepts finger scrubbing,
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
@@ -150,7 +192,7 @@ or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bi
 | A punch-in or push-in | seek into it, then drag the crop to move it, pinch (or the wheel, or `+` / `-`) to zoom | the move's framing: centre and scale |
 | The preview | pinch or Ctrl+wheel to zoom, two fingers to pan; `0` or the zoom label fits it again | nothing: only your view |
 
-A change shows at once on the picture and joins the proposed edits. **Apply and re-run from <stage>** saves your
+A change shows at once on the picture and joins the proposed edits. **Apply** (with the number of changes) saves your
 feedback, applies it and runs the take again; the run redoes every stage that is out of date, starting at the
 earliest one the change touches (for example `captions` for the band, `moves` for a crop), or earlier when an earlier
 Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
@@ -170,7 +212,7 @@ and the studio says so. A sentence split over two pieces counts by its part insi
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
-**Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+**Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
@@ -179,6 +221,8 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
+Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
+short for that, the second one starts earlier.
 
 When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
 in it yet. It takes you to the part where each belongs: **Show it** or **Leave it out**. A new file in the footage folder

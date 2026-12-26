@@ -119,7 +119,7 @@ def test_a_moved_opening_and_a_backwards_range_in_the_default_style(tmp_path):
     }
     assert where[3]["t1"] <= where[0]["t0"]
     assert [(i["from"], i["to"], i["fit"]) for i in items] == [(3, 0, "reframe"), (2, 3, "reframe")]
-    words = read_artifact(ctx.w("words_out.json"), "words_out")
+    words = shorts_choice.edited_words(ctx.w("words.json").parent, doc | {"pieces": pieces})
     for i in items:
         t0, t1 = where[i["from"]]["t0"], where[i["to"]]["t1"]
         assert (i["t0"], i["t1"]) == (t0, t1) and (ctx.out / i["file"].rsplit("/")[-1]).is_file()
@@ -175,7 +175,7 @@ def test_the_run_says_which_sentence_a_short_goes_on_without(tmp_path):
 
 
 @pytest.mark.parametrize("off", ["shorts.count=0", "shorts.enabled=false"])
-def test_a_choice_wins_over_a_style_without_shorts(tmp_path, off):
+def test_a_choice_does_not_turn_shorts_back_on(tmp_path, off):
     from rushes.mezzanine import shorts_need_mezzanine
     from rushes.pipeline import Ctx, load_stages, stage_enabled
     from rushes.profiles import load
@@ -184,8 +184,8 @@ def test_a_choice_wins_over_a_style_without_shorts(tmp_path, off):
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", overrides=[off]))
     assert "shorts" in work_report(ctx, ["shorts"])["unneeded"] and not shorts_need_mezzanine(ctx)
     _choose(ctx, (0, 1))
-    assert "shorts" not in work_report(ctx, ["shorts"])["unneeded"] and shorts_need_mezzanine(ctx)
-    assert stage_enabled(ctx, load_stages()["shorts"])
+    assert "shorts" in work_report(ctx, ["shorts"])["unneeded"] and not shorts_need_mezzanine(ctx)
+    assert not stage_enabled(ctx, load_stages()["shorts"])
 
 
 def test_choosing_is_one_change_that_can_be_undone(tmp_path):
@@ -200,3 +200,205 @@ def test_choosing_is_one_change_that_can_be_undone(tmp_path):
     assert read_artifact(edits, "edits")["shorts"] == two
     assert edit_history.choose_shorts(tmp_path, [], "person")
     assert not read_artifact(edits, "edits").get("shorts") and read_artifact(edits, "edits")["cut"] == [7]
+
+
+@pytest.mark.parametrize(
+    "settings", [{"shorts.count": 0}, {"shorts.enabled": False}, {"shorts.count": 0, "shorts.enabled": False}]
+)
+def test_off_makes_no_shorts_and_keeps_the_choices(ctx_factory, settings):
+    from rushes.shorts_view import overview
+
+    ctx = ctx_factory(**{"shorts.count": 1, **settings})
+    _choose(ctx, (0, 1))
+    ctx.o("short_1.mp4").write_bytes(b"earlier")
+    assert _run_shorts(ctx) == []
+    assert not ctx.o("short_1.mp4").exists()
+    assert overview(ctx)["off"] and overview(ctx)["chosen"] == [{"from": 0, "to": 1}]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("chosen", [False, True])
+def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, capsys, chosen):
+    from rushes.cli import main
+    from rushes.stages import shorts
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    ctx.profile.values["shorts.min_s"] = 10
+    if chosen:
+        _choose(ctx, (0, 3))
+    words = read_artifact(ctx.w("words.json"), "words")
+    cut = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("words_out.json"), "words_out", [[1, 2, "Deleted sentence."]])
+    offered, sent = [], []
+
+    def pick(cfg, rows):
+        offered.extend(row["text"] for row in rows)
+        return rows
+
+    def upload(meta, *args):
+        sent.append(meta["snippet"])
+        return {"video_id": "v", "read_back": "private", "requested": "private"}
+
+    clip = ctx.o("short_1.mp4")
+    clip.write_bytes(b"clip")
+    monkeypatch.setattr(shorts.roles, "pick", pick)
+    monkeypatch.setattr(shorts, "short_audio", lambda *_: {"target": -14, "gain_db": 0, "lufs": -14, "true_peak": -1})
+    monkeypatch.setattr(shorts, "render_fit", lambda *_: {"file": str(clip)})
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.youtube.upload", upload)
+    ctx.o("meta.json").write_text(json.dumps({"snippet": {"title": "Long video"}, "status": {}}))
+    args = [
+        "publish",
+        str(ctx.take),
+        "--out",
+        str(ctx.outdir),
+        "--short",
+        "1",
+        "--set",
+        "publish.synthetic_media=false",
+        "--json",
+    ]
+    for i in range(len(words)):
+        source = [dict(w) for w in words]
+        if source[i]["w"].endswith("."):
+            source[i - 1]["w"] += "."
+        write_artifact(ctx.w("words.json"), "words", source)
+        write_artifact(ctx.w("edl.json"), "edl", cut | {"trimmed_words": [i]})
+        expected = " ".join(w["w"] for k, w in enumerate(source) if k != i)
+        offered.clear()
+        [item] = _run_shorts(ctx)
+        assert item["text"] == expected and item["title"] == expected.partition(".")[0]
+        assert not offered if chosen else offered == [expected]
+        capsys.readouterr()
+        assert main([*args, "--dry-run"]) == 0
+        preview = json.loads(capsys.readouterr().out)["data"]["body"]["snippet"]
+        assert main(args) == 0
+        assert preview == sent.pop() == {"title": item["title"], "description": expected}
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_publish_refuses_a_different_cut_even_if_the_short_says_the_same_words(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0))
+    [item] = _run_shorts(ctx)
+    assert item["text"] == "I built a small robot."
+    ctx.o("meta.json").write_text(json.dumps({"snippet": {}, "status": {}}))
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
+    args = [
+        "publish",
+        str(ctx.take),
+        "--out",
+        str(ctx.outdir),
+        "--short",
+        "1",
+        "--json",
+        "--set",
+        "publish.synthetic_media=false",
+    ]
+    cut = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("edl.json"), "edl", cut | {"trimmed_words": [12]})
+    capsys.readouterr()
+    for flags in (["--dry-run"], []):
+        assert main([*args, *flags]) == 2
+        assert "Short" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize("word", [".NET", ".5", ".gitignore", "3.14", "node.js", "example.org"])
+def test_title_keeps_dots_in_words(word):
+    assert shorts_choice.title_of(f"{word} works. More here.") == f"{word} works"
+    assert shorts_choice.title_of(f"Try {word} now. More here.") == f"Try {word} now"
+
+
+def test_a_title_falls_back_to_the_first_words():
+    text = "... Here we go " + "again " * 20
+    assert shorts_choice.title_of(text) == text[:90].rstrip()
+    assert shorts_choice.title_of("...") == "..."
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_leading_dot_does_not_stop_the_stage(tmp_path):
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0))
+    words = read_artifact(ctx.w("words.json"), "words")
+    for word, text in zip(words, ".NET makes this run faster.".split()):
+        word["w"] = text
+    write_artifact(ctx.w("words.json"), "words", words)
+    ctx.w("words_out.json").unlink()
+    [item] = _run_shorts(ctx)
+    assert item["title"] == ".NET makes this run faster"
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_no_words_in_a_choice_leaves_existing_clips_alone(tmp_path):
+    from rushes.pipeline import StageFailed
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0), (1, 1))
+    write_artifact(ctx.w("words.json"), "words", [{"t0": 0.6, "t1": 1, "w": "First."}, {"t0": 7, "t1": 8, "w": "Third."}])
+    clip = ctx.o("short_1.mp4")
+    clip.write_bytes(b"earlier")
+    with pytest.raises(StageFailed, match="words"):
+        _run_shorts(ctx)
+    assert clip.read_bytes() == b"earlier" and not ctx.o("short_2.mp4").exists()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize(
+    "bad", [[], [{"t0": 0, "t1": 1}], [{"t0": 0, "t1": 1, "w": None}], [{"t0": 2, "t1": 1, "w": "Backwards."}]]
+)
+def test_unreadable_words_leave_earlier_clips_alone(tmp_path, bad):
+    from rushes.pipeline import StageFailed
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": bad}))
+    clip = ctx.o("short_1.mp4")
+    clip.write_bytes(b"earlier")
+    with pytest.raises(StageFailed, match="words"):
+        _run_shorts(ctx)
+    assert clip.read_bytes() == b"earlier"
+
+
+@pytest.mark.parametrize(
+    ("text", "title"),
+    [
+        ('She said, "This one works well." Today I want to show you more.', 'She said, "This one works well"'),
+        ("He asked “does it run?” Then it ran.", "He asked “does it run”"),
+        ("It works (mostly.) Now the rest.", "It works (mostly)"),
+        ("It works. “Now” the rest.", "It works"),
+    ],
+)
+def test_a_title_ends_with_its_sentence_inside_quotation_marks(text, title):
+    assert shorts_choice.title_of(text) == title
+
+
+def test_shorts_say_the_words_of_the_captions_only_when_they_belong_to_this_cut(tmp_path):
+    from rushes.util import vhash
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    cut = read_artifact(ctx.w("edl.json"), "edl")
+    own = shorts_choice.edited_words(ctx.w("edl.json").parent, cut)
+    corrected = [[a, b, "YouTube" if k == 0 else w] for k, (a, b, w) in enumerate(own)]
+    write_artifact(ctx.w("words_out.json"), "words_out", {"words": corrected, "cut_hash": vhash(cut)})
+    assert shorts_choice.edited_words(ctx.w("edl.json").parent, cut) == corrected
+    assert shorts_choice.edited_words(ctx.w("edl.json").parent, cut | {"trimmed_words": [1]})[0][2] == own[0][2]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("said", [{"cut_hash": "an older cut"}, {}], ids=["older cut", "older Rushes"])
+def test_the_sound_of_another_cut_makes_no_short(tmp_path, said):
+    from rushes.pipeline import StageFailed
+    from rushes.util import vhash
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0))
+    report = {"steps": [], "out": {}, "gates": {}, "pass": True}
+    write_artifact(ctx.w("audio.json"), "audio", report | {"cut_hash": vhash(read_artifact(ctx.w("edl.json"), "edl"))})
+    assert len(_run_shorts(ctx)) == 1
+    before = ctx.o("short_1.mp4").read_bytes()
+    write_artifact(ctx.w("audio.json"), "audio", report | said)
+    with pytest.raises(StageFailed, match="older cut"):
+        _run_shorts(ctx)
+    assert ctx.o("short_1.mp4").read_bytes() == before

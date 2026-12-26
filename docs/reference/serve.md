@@ -1,7 +1,8 @@
 # The local API (`rushes serve`)
 
-`rushes serve` runs the local API and the web UI for a folder of takes. Every endpoint is one CLI command, or a
-read-only view of files a run wrote, so the UI holds no logic the CLI lacks. The full spec is OpenAPI 3.1 in
+`rushes serve` runs the local API and the web UI for a folder of takes. Most endpoints are one CLI command, or a
+read-only view of files a run wrote. The rest serve the studio itself: settings, uploads, paired devices, and playing an
+edit before it is made. The full spec is OpenAPI 3.1 in
 [serve-api.yaml](serve-api.yaml). `rushes contract --json` lists the endpoints under `data.serve`, with the CLI
 command each one mirrors and the capability flags.
 
@@ -73,20 +74,26 @@ and `contract`. The HTTP status follows the error kind:
 | Status | When |
 |---|---|
 | 200 / 202 | ok (202: a run was started) |
-| 400 | `usage`, `profile_invalid` |
+| 400 | `usage`, `bad_input`, `profile_invalid` |
 | 401 / 421 / 403 | no or wrong token / foreign Host / foreign Origin |
 | 404 | not there yet (the `fix` names the command that makes it), or outside the root |
 | 409 | `locked` (a run holds the folder), `gate_failed` |
 | 501 | not in this build: pause on Windows |
 | 503 | `missing_tool` (ffmpeg, or no `xdg-open` for the open-folder endpoint) |
-| 415 | a POST without `Content-Type: application/json` |
-| 411 / 413 / 429 / 507 | an upload without `Content-Length` / over the upload limit / while 2 others run / that would leave under 1 GiB free |
+| 415 | a POST without `Content-Type: application/json` (cancel, pause and resume may come without a body) |
+| 411 / 413 / 416 / 429 / 507 | an upload without `Content-Length` / over the upload limit / with a chunk out of place / while 2 others run / that would leave under 1 GiB free |
+| 413 | a JSON body over its limit: 64 KiB for most endpoints |
+| 429 / 502 | one test, check or sign-in at a time / an answer of the shared styles site that makes no sense |
+| 500 | any other error |
 
 ## Endpoints in short
 
+The most used ones. [serve-api.yaml](serve-api.yaml) has all of them, also the storyboard, profiles, paired devices,
+sharing, updates, and renaming, deleting and hiding projects.
+
 | Endpoint | Mirrors |
 |---|---|
-| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `edits`, `upload_resume`, `doctor`, `keep`, `telemetry`; a server that fetches footage itself also says `imports`, which `rushes serve` never does) |
+| `GET /api/contract` | `rushes contract` (with `serve.capabilities`, among them `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `edits`, `upload_resume`, `doctor`, `keep`, `telemetry`; a server that fetches footage itself also says `imports`, which `rushes serve` never does) |
 | `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/signin {service, device?}` | start `cli:claude-code` or `cli:codex` sign-in on the computer running Rushes when the row reports `signin`. Device mode requires both `device` and `terminal` so the program can display instructions directly. Waits up to ten minutes for exit. Check `GET /api/ai` again for status. |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
@@ -106,12 +113,12 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
 | `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device or through a proxy `here` is `false`, and nothing about the account is in the answer; `account` is `false` with `--no-account`. `ending`: signed out, and the site has not heard of it yet |
 | `GET /api/hub/account` | asks the site whether it still knows the sign-in: `{handle, may_write, why_not, since}`; `why_not` is null or `{code, message}`: `read_only` (paused for everyone), `muted` (this person, the reason is on their account page) or `no_handle`. 409 `signed_out` when it does not; the sign-in is then gone here too |
-| Every route below that signs in or out, publishes, withdraws, rates, comments or reports, `GET /api/hub/account` and `POST /api/hub` | only from the computer `rushes serve` runs on: 403 `not_here` for any other device, also one with the token, and for whatever a [proxy](#behind-a-proxy) passed on |
+| Every route below that signs in or out, publishes, withdraws, changes the texts of a style, keeps one, rates, comments or reports, `GET /api/hub/account` and `POST /api/hub` | only from the computer `rushes serve` runs on: 403 `not_here` for any other device, also one with the token, and for whatever a [proxy](#behind-a-proxy) passed on |
 | Every `POST` below for shared styles | only from the studio's own page (`Origin`), and no `GET` from a page elsewhere (`Sec-Fetch-Site`): 403 `confirm`. While the site is not open: 503 `closed`, without a request |
 | `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `.../clip.mp4`, `GET /api/hub/updates` | `rushes profile search`, `look`, the preview picture made again here, the preview clip passed on, `update`. The page never talks to the hub itself. The list also takes `screen` (`wide`, `upright`, `square`), sorted out here: `page` in the answer is the last page that was read. `shelves=1` adds the first page by kind of video. `?version=` on a picture or clip names the version the page shows; without a sample of that version there is none. One style also has `used` (your own finished videos and tries, known here only) and `takes` (what the hub takes now) |
 | `POST /api/hub/styles/{handle}/{name}/compare {with, version?}` | what the style does differently from one of your profiles, in words, and `settings`: all that the installed style does differently from the built-in one it builds on, read from its file and its lock together. `gone` names what this Rushes no longer has. It fetches the style, checks it and keeps nothing of it |
 | `POST /api/hub/styles/{handle}/{name}/look {take, seen}`, `GET /api/hub/looks/{id}`, `POST /api/hub/looks/{id}/stop {}`, `GET /api/hub/looks/{id}/video.mp4` | a quick look: the first 30 seconds of a project drafted in the style, made in the cache folder. The project is only read and `GET /api/runs` does not list it. One at a time: a new one ends the one before. `state` is `running`, `done`, `failed` or `stopped`; `GET /api/hub` has the one there is as `look`. 404 `no_look` when it is over |
-| `GET /api/hub/saved`, `POST /api/hub/saved {style, saved}` | the styles somebody keeps for later, in `hub-kept.json` beside the settings. Asks no hub and tells nobody. Only from the computer `rushes serve` runs on |
+| `GET /api/hub/saved`, `POST /api/hub/saved {style, saved}` | the styles somebody keeps for later, in `hub-kept.json` beside the settings. Nobody is told what you keep. The hub is asked only when you keep a style that this server has not shown since it started. Only from the computer `rushes serve` runs on |
 | `POST /api/hub/styles/{handle}/{name}/describe {good_for?, not_for?, videos?}` | change what people read about a style of yours, without a new version; `videos` only where the hub keeps them |
 | `GET`, `POST /api/hub/styles/{handle}/{name}/comments`, `POST /api/hub/comments/{id}/remove`, `POST .../rating/remove`, `GET /api/hub/people/{handle}` | read and write comments, take back a comment or rating of yours, the styles of one person |
 | `POST /api/profiles/{profile}/back {}` | undo an update of a shared style, keeping your own changes. Asks no hub |
@@ -122,13 +129,13 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
 | `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart. Partials expire after seven days without writes. Studio checks at startup, hourly and when uploads start or resume |
-| `GET /api/doctor` | `rushes doctor` for the first run: `{ok, report, error, warnings}`, whole even when doctor fails (no ffmpeg) |
+| `GET /api/doctor` | `rushes doctor` for the first run: `{ok, report, error, warnings}`, whole even when doctor fails (no ffmpeg); 429 while another check runs |
 | `POST /api/takes/example {}` | copy the bundled CC0 sample take to `<root>/sample-take` (501 when the install has none) |
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
 | `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `failed`, `cancelled` |
-| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run's process group (SIGKILL after 5 s), SIGSTOP, SIGCONT |
+| `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run, which ends its own programs (SIGKILL to its process group after 5 s); SIGSTOP and SIGCONT to the group |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
@@ -140,7 +147,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET, POST /api/takes/{take}/thread {text, at?, id?, mode?, undo?, propose?, signoff?, no_signoff?, run?}` | `rushes thread show`, `rushes thread say` (Studio modes ask, change or undo a saved reply in [Agent](../how-to/agent-panel.md), otherwise the message is applied as feedback and recorded with the answer in `<take>/thread.json`; when it changed the edit, the run starts with the body's own `signoff` / `no_signoff`, never one serve picks; `run: false` starts none) |
 | `GET, POST /api/takes/{take}/edits {action, op?, name?, agreed?, dry?}`, `GET .../edits/compare?a=&b=` | `rushes edits`: every change with who made it, one step (`undo`, `redo`, `back`, `name`, `forget`), and two versions side by side. A step is taken while a run is working as well and starts none; when a later change depends on the one to undo, the answer lists it in `ask` and nothing is changed until the step comes again with those ids in `agreed` |
 | `GET, POST /api/takes/{take}/shorts {shorts: [{from, to}]}` | `rushes edits shorts`: the sentences in the order of the finished video and the chosen Shorts; a `POST` chooses exactly these (an empty list: Rushes picks again), as one change of the history. It is taken while a run is working as well and starts none |
-| `GET /api/takes/{take}/versions`, `GET .../versions/compare?a=&b=`, `POST .../versions/{n}/revert` | `rushes version list`, `rushes version compare`, `rushes version revert` (versions list `size_bytes` and `pinned`; a revert restores the saved edits and outputs as a new turn without starting a run; the kept media are served under `/media/.../preview/versions/<n>/out/`) |
+| `GET /api/takes/{take}/versions`, `GET .../versions/compare?a=&b=`, `POST .../versions/{n}/revert` | `rushes version list`, `rushes version compare`, `rushes version revert` (versions list `size_bytes`, `pinned`, `signed` and `may_go_back`; a revert restores the saved edits and outputs as a new turn without starting a run; the kept media are served under `/media/.../preview/versions/<n>/out/`) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |
 | `GET /api/takes/{take}/compare?profile=` | which stages Before / after can show (`stages`: `stage`, `ok`, and for one without pictures `why`, `fix` and, when a re-run brings them back, `run`: the `POST run` body that makes them again and keeps them with `render.keep_mezzanine=true`) |
@@ -150,7 +157,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /media/{take}/source/{name}` | a video or audio file directly in the take folder, with HTTP Range (the take before any run) |
 | `GET\|HEAD /media/{take}/source/{name}/poster.jpg?at=` | one JPEG frame of a source video, `at` in whole seconds (cached in `<take>/_rushes/_posters/`); HEAD answers the headers only |
 | `GET /media/{take}/{profile}/master`, `/draft` | `out/master.mp4`, `work/draft/draft.mp4`, with HTTP Range |
-| `GET /media/{take}/{profile}/preview/{path}` | a file a `preview` event names (images and videos under `out/` or `work/`) |
+| `GET /media/{take}/{profile}/preview/{path}` | a file a `preview` event names (images, sounds and videos under `out/`, `work/` or `versions/`) |
 | `GET /media/{take}/{profile}/live/{stage}.jpg` | the stage's latest live frame (`frame` events) |
 | `GET /media/{take}/{profile}/live/{stage}/{k}.jpg` | a kept live frame, for scrubbing a running stage |
 | `GET /media/{take}/{profile}/file/{name}` | a file directly under `out/`; text as `text/plain`, JSON as `application/json`, `?download=1` to save it |
@@ -200,7 +207,7 @@ machine, or inside your LAN when you ask for it.
 - **Cross-site requests.** A request with an Origin header must come from the server's own origin, else 403.
   WebSocket handshakes are checked the same way. There is no CORS for any other origin (no `--allow-origin`): the
   desktop shell loads the UI from the server's own URL, so it is same-origin and needs none, and a preflight from
-  anywhere else is refused (403) before the token check. Every POST must be `Content-Type: application/json` (else
+  anywhere else is refused (403) before the token check. Every POST must be `Content-Type: application/json`, except cancel, pause and resume without a body (else
   415, the media type compared exactly, parameters such as charset allowed), which a cross-site form cannot send
   without a preflight. The SameSite=Lax cookie is not sent on cross-site subrequests or POSTs either.
 - **Paths.** A take is one path segment naming a folder directly under the root. Profiles, stages and media names
@@ -209,7 +216,9 @@ machine, or inside your LAN when you ask for it.
   missing file, so nothing about the outside leaks. The source video that before / after reads must also lie under
   the root. A property test (Hypothesis) checks the confinement function against arbitrary segments.
 - **Writes.** The server writes only where you ask it to: new take folders (one `mkdir` directly under the root,
-  never through a link), uploads and the sample take into such a folder. An upload is a `PUT` (cross-site, that
+  never through a link), uploads and the sample take into such a folder. A video you give for its look (at most 8 GiB)
+  goes to a private temporary folder and is deleted before the answer. The quick look at a shared style is made in the
+  cache folder of Rushes. An upload is a `PUT` (cross-site, that
   needs a preflight, which the Origin check refuses; the SameSite=Lax cookie is not sent with it). Its name is a
   single safe segment with a video or audio extension; the body goes to a hidden temp file created with `O_EXCL`
   and `O_NOFOLLOW` beneath a descriptor of the take folder opened without following links, and gets its name with
@@ -255,7 +264,9 @@ machine, or inside your LAN when you ask for it.
   take and profile accept up to 8 event WebSockets and the server 32 in all (the next one closes with 1013, try
   again later). A take that has never run with the profile has no run folder: its socket closes with 4404 (connect
   again once a run has started). An events line longer than 1 MiB is dropped rather than buffered.
-- **No network, no telemetry.** The server only listens. ffmpeg reads local files. Nothing is fetched or reported.
+- **Network.** ffmpeg reads local files, and [usage reports](telemetry.md) are not collected. The server asks another
+  computer only for what you use: AI services, downloads of tools and models, shared styles, paired devices, and the check
+  for a newer version (off until you switch it on).
 
 ### On a LAN
 
