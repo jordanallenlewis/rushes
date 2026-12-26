@@ -501,7 +501,17 @@ def _format_of(pr: dict) -> dict:
     v = video_stream(pr) or {}
     out = {
         k: v.get(k)
-        for k in ("codec_name", "profile", "width", "height", "pix_fmt", "r_frame_rate", "color_space", "color_transfer")
+        for k in (
+            "codec_name",
+            "profile",
+            "width",
+            "height",
+            "pix_fmt",
+            "r_frame_rate",
+            "color_space",
+            "color_transfer",
+            "time_base",
+        )
     }
     out["rotation"] = (v.get("tags") or {}).get("rotate") or [d.get("rotation") for d in v.get("side_data_list") or []]
     out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels")) for a in audio_streams(pr)]

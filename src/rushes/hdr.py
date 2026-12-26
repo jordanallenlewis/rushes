@@ -171,11 +171,22 @@ def _stream(path: str, size: int, mtime_ns: int) -> dict:  # noqa: ARG001 - the 
     from .util import out  # noqa: PLC0415
 
     stream = video_stream(probe_media(path)) or {}
-    if curve(stream) == "pq" and not stream.get("side_data_list"):  # what it was made for may stand only in its pictures
-        ask = ["ffprobe", "-v", "error", *MEDIA_INPUT, "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]
-        first = json.loads(out([*ask, "-of", "json", path])).get("frames") or [{}]
-        stream["side_data_list"] = first[0].get("side_data_list") or []
-    return stream
+    return with_light(stream, out(["ffprobe", "-v", "error", *MEDIA_INPUT, *FIRST_PICTURE, path])) if unsaid(stream) else stream
+
+
+FIRST_PICTURE = ("-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-of", "json")  # for ffprobe
+
+
+def unsaid(stream: dict) -> bool:
+    """A PQ recording that does not say in its head for how bright a screen it was made; its first picture may."""
+    said = (key for row in stream.get("side_data_list") or [] for key in row)
+    return curve(stream) == "pq" and not {"max_content", "max_luminance"} & set(said)
+
+
+def with_light(stream: dict, first_picture: str) -> dict:
+    """``stream`` with what ffprobe said about its ``FIRST_PICTURE``."""
+    frames = json.loads(first_picture or "{}").get("frames") or [{}]
+    return stream | {"side_data_list": [*(stream.get("side_data_list") or []), *(frames[0].get("side_data_list") or [])]}
 
 
 def filters(path: str | Path) -> str:

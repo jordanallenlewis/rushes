@@ -713,8 +713,16 @@ def _poster_frame(src: Path | Src, at: float) -> bytes:
     """One JPEG frame of ``src`` at ``at`` seconds, at most POSTER_W wide."""
     from ..media import video_stream  # noqa: PLC0415
 
-    sdr = hdr.chain(video_stream(_probe_av(src)) or {})
+    stream = video_stream(_probe_av(src)) or {}
     arg, fds = _arg(src)
+    if hdr.unsaid(stream):
+        stream = hdr.with_light(
+            stream,
+            _run(["ffprobe", "-v", "error", *hdr.FIRST_PICTURE, arg], timeout=POSTER_TIMEOUT, max_out=POSTER_MAX, pass_fds=fds)[
+                1
+            ].decode(),
+        )
+    sdr = hdr.chain(stream)
     cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, at):.3f}", "-i", arg, "-frames:v", "1",
            "-vf", ",".join(filter(None, [f"scale='min({POSTER_W},iw)':-2", sdr])), "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-"]  # fmt: skip
     rc, data = _run(cmd, timeout=POSTER_TIMEOUT, max_out=POSTER_MAX, pass_fds=fds)

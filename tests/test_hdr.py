@@ -173,6 +173,15 @@ def test_the_brightest_light_may_stand_only_in_the_pictures(tmp_path):
     if done.returncode:
         pytest.skip("this FFmpeg has no libx265")
     assert "pq-4000" in hdr.filters(f)
+    turned = tmp_path / "turned.mov"  # the turn is said in the same place
+    ff("-display_rotation", 90, "-i", f, "-c", "copy", "-tag:v", "hvc1", turned)
+    assert "pq-4000" in hdr.filters(turned)
+    from rushes.serve import media as served
+
+    grey = np.asarray(
+        __import__("PIL.Image").Image.open(__import__("io").BytesIO(served._poster_frame(turned, 0.0))).convert("RGB")
+    )
+    assert grey.mean() == pytest.approx(255 * _grey(0.502, "pq", 4000)[0], abs=4)
 
 
 @needs_ffmpeg

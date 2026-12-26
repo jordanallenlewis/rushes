@@ -18,6 +18,7 @@ Invariants:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections.abc import Iterator
 from fractions import Fraction
@@ -36,6 +37,7 @@ LOOK_PACKETS = 60  # the first packets tell whether a file says when its picture
 SEGMENT, CLUSTER, CLUSTER_TIME, GROUP = 0x18538067, 0x1F43B675, 0xE7, 0xA0
 SIMPLE, BLOCK, TRACKS, TRACK, TRACK_NUMBER, TRACK_TYPE = 0xA3, 0xA1, 0x1654AE6B, 0xAE, 0xD7, 0x83
 EVERY, LACED = 0x23E383, 0x9C  # the time from one picture to the next (nanoseconds); may a block hold several?
+OVER = 10  # bytes a program may count too many: the eight before a part, and a filling one
 MOST_LOST = 0.98  # a file of which fewer pictures come back is read otherwise
 
 
@@ -94,7 +96,10 @@ def cut_off(path: str | Path) -> bool:
                     return ends_inside(at + 12, stop)
                 if not all(32 <= c < 127 for c in head[:4]):
                     return False  # what follows is no part of the film
-                if at + 8 + size > end:
+                over = at + 8 + size - end
+                if head[:4] in (b"RIFF", b"LIST") and 0 < over <= OVER:  # it counted its own head: look inside
+                    return ends_inside(at + 12, stop)
+                if over > 0:
                     return head[:4] != b"RIFF" or at == 0 or head[8:12] == b"AVIX"
                 at += 8 + size + size % 2
             return False
@@ -110,10 +115,14 @@ def lateness(path: str | Path) -> float:
 
 
 def original(path: str | Path) -> str:
-    """The person's own file: ``path``, or for a copy of `repaired` the recording it was made of."""
+    """The person's own file: ``path``, or for a copy in ``work/clips/<6 hex>/`` the recording it was made of. Anywhere else
+    a file of that name is the person's own."""
+    home = Path(path).parent
+    if home.parent.name != "clips" or not re.fullmatch(r"[0-9a-f]{6}", home.name):
+        return str(path)
     try:
-        return (Path(path).parent / SOURCE).read_text(encoding="utf-8")
-    except OSError:
+        return (home / SOURCE).read_text(encoding="utf-8")
+    except (OSError, ValueError):
         return str(path)
 
 
