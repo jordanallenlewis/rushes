@@ -735,8 +735,7 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     # where nothing in the reference is blown out: such areas look like any other wall in the faded part.
     told = _comparable(row, ref) or want.max() < 219 * BLOWN / 255
     lifted = (16 + 219 * gain * share[1] ** bend, *(row[2:4] * gain))
-    shown, wanted = _as_shown(lifted, tuple(ref[1:4]))
-    tint = _tint(np.subtract(wanted, shown)[1:] if told else (0, 0), strength)
+    tint = _tint(np.subtract(ref[1:4], _as_shown(lifted, tuple(ref[1:4])))[1:] if told else (0, 0), strength)
     return (0.0, round(bend * 200) / 200, *tint, round(gain * 200) / 200, round(top * 100) / 100)
 
 
@@ -795,22 +794,24 @@ def _over(level: float, params: tuple) -> float:
     return lost + _outrun(params) * q * q * (3 - 2 * q)
 
 
-def _visible(level: float, u: float, v: float) -> tuple[tuple[float, float, float], float]:
-    """A colour as a screen shows it, with red, green and blue each within the range, and how far one of them was outside."""
+def _rgb(level: float, u: float, v: float) -> tuple[float, float, float]:
+    """Red, green and blue of a colour, 0..1 where a screen can show them."""
     y = (level - 16) / 219
     red, blue = y + v * 1.5748 / 224, y + u * 1.8556 / 224
-    rgb = (red, (y - 0.2126 * red - 0.0722 * blue) / 0.7152, blue)
-    red, green, blue = (min(1.0, max(0.0, float(c))) for c in rgb)
+    return float(red), float((y - 0.2126 * red - 0.0722 * blue) / 0.7152), float(blue)
+
+
+def _as_shown(after: tuple, ref: tuple) -> tuple:
+    """The colour ``after`` (level, u, v) as a screen shows it. A lift takes a blue sky past the end of blue: that looks just
+    like the sky whose blue the camera cut off in ``ref``. That one was recorded, so it cannot be out there itself: where its
+    numbers are, its level and its tint come from two surfaces, and ``after`` may go as far, or a colour nobody sees would
+    be cut off. Far out there they say nothing about the end of the range."""
+    low, high = min(0.0, *_rgb(*ref)), max(1.0, *_rgb(*ref))
+    if max(-low, high - 1) > TWO_SURFACES:
+        return after
+    red, green, blue = (min(high, max(low, c)) for c in _rgb(*after))
     y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-    return (16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748), max(0.0, float(max(rgb)) - 1, -float(min(rgb)))
-
-
-def _as_shown(after: tuple, ref: tuple) -> tuple[tuple, tuple]:
-    """Two colours (level, u, v) as a screen shows them. A lift takes a blue sky past the end of blue: that looks just like
-    the sky whose blue the camera cut off there. A reference was recorded, so it cannot be out there itself: where its
-    numbers are, its level and its tint come from two surfaces, and both stay as they are."""
-    (shown, _), (wanted, outside) = _visible(*after), _visible(*ref)
-    return (after, ref) if outside > TWO_SURFACES else (shown, wanted)
+    return 16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
@@ -1158,14 +1159,13 @@ def _shown(span: dict, left_out: list[tuple[float, float]]) -> float:
 
 def _differs(after: dict, ref: dict, person: str | None = None) -> dict:
     """``person``: "other" where someone else sits in the same light, which is no difference to speak of.
-    Both sides are compared as a screen shows them."""
+    Colours are compared as a screen shows them."""
     out: dict = {}
-    after, ref = dict(after), dict(ref)
+    after = dict(after)
     for keys in (("background", "u", "v"), ("window", "window_u", "window_v")):
         if keys[0] in after and keys[0] in ref:
             shown = _as_shown(*(tuple(look[k] for k in keys) for look in (after, ref)))
-            for look, colour in zip((after, ref), shown, strict=True):
-                look.update(zip(keys, colour, strict=True))
+            after.update(zip(keys, shown, strict=True))
     for what, key in (("person", "subject"), ("room", "background"), ("window", "window")):
         if key in ref and key in after and abs(after[key] - ref[key]) > STEP[key] and (what, person) != ("person", "other"):
             out[what] = round(after[key] - ref[key], 1)

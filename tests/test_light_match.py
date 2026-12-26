@@ -1156,16 +1156,19 @@ def test_a_window_that_differs_on_the_screen_is_still_named(sky):
 
 
 def test_what_can_be_shown_is_kept_and_the_rest_is_cut_off():
-    from rushes.exposure_match import _visible
+    from rushes.exposure_match import _as_shown
 
     def codes(red, green, blue):
         y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
         return 16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748
 
+    grey, near, far = codes(0.5, 0.5, 0.5), codes(0.9, 0.9, 1.03), codes(0.9, 0.9, 1.1)
     for rgb in itertools.product((0.0, 0.3, 1.0), repeat=3):
-        assert _visible(*codes(*rgb))[0] == pytest.approx(codes(*rgb), abs=1e-6)
-    assert _visible(*codes(0.6, 0.9, 1.4))[0] == pytest.approx(codes(0.6, 0.9, 1.0), abs=1e-6)
-    assert _visible(*codes(-0.1, 0.5, 0.2))[0] == pytest.approx(codes(0.0, 0.5, 0.2), abs=1e-6)
+        assert _as_shown(codes(*rgb), grey) == pytest.approx(codes(*rgb), abs=1e-6)
+    assert _as_shown(codes(0.6, 0.9, 1.4), grey) == pytest.approx(codes(0.6, 0.9, 1.0), abs=1e-6)
+    assert _as_shown(codes(-0.1, 0.5, 0.2), grey) == pytest.approx(codes(0.0, 0.5, 0.2), abs=1e-6)
+    assert _as_shown(codes(0.6, 0.9, 1.4), near) == pytest.approx(codes(0.6, 0.9, 1.03), abs=1e-6)
+    assert _as_shown(codes(0.6, 0.9, 1.4), far) == codes(0.6, 0.9, 1.4)
 
 
 def beside_a_board(wall, board, exposure=1.0, tone=(1, 1, 1)):
@@ -1189,7 +1192,13 @@ def test_a_board_beside_a_coloured_wall_brings_no_tint(wall, board, exposure):
 
 @pytest.mark.parametrize(
     ("wall", "board", "tone"),
-    [((0.5, 0.62, 0.85), (0.9,) * 3, (1, 0.97, 0.85)), ((0.8, 0.55, 0.6), (0.9,) * 3, (0.8, 0.95, 1))],
+    [
+        ((0.5, 0.62, 0.85), (0.9,) * 3, (1, 0.97, 0.85)),
+        ((0.8, 0.55, 0.6), (0.9,) * 3, (0.8, 0.95, 1)),
+        ((0.5, 0.62, 0.85), (0.8,) * 3, (1, 0.97, 0.85)),
+        ((0.4, 0.55, 0.9), (0.7,) * 3, (1, 0.97, 0.85)),
+        ((0.85, 0.6, 0.45), (0.84,) * 3, (0.85, 0.97, 1)),
+    ],
 )
 def test_a_tint_of_a_wall_beside_a_board_is_still_named(wall, board, tone):
     rgb = beside_a_board(wall, board, tone=tone)
