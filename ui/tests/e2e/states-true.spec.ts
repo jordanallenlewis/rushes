@@ -176,6 +176,23 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       expect((await start).postDataJSON()).not.toHaveProperty('from');
     });
 
+    // a run that somebody started in a terminal: its video is being made, so nothing offers to make it
+    test('a run from a terminal is shown as running, and only what works on it is offered', async ({ page }) => {
+      await lay(page, { end: 'terminal' });
+      await page.addInitScript(() => { const w = window as unknown as { __said: string[] }; w.__said = []; new MutationObserver(() => { const h = document.querySelector('.status-strip h1')?.textContent?.trim(); if (h && w.__said.at(-1) !== h) w.__said.push(h); }).observe(document, { childList: true, subtree: true, characterData: true }); });
+      await page.goto('#/');
+      const card = page.locator('article[data-take="sample-take"]');
+      await expect(card.getByTestId('project-status')).toHaveText(/^Running/);
+      await expect(card.getByRole('button', { name: 'Make the video' })).toHaveCount(0);
+      await card.getByRole('button', { name: 'Watch progress', exact: true }).click();
+      const strip = page.locator('.status-strip');
+      await expect(strip.locator('h1')).toHaveText('Planning the picture');
+      await expect(strip.getByRole('button', { name: /^(Pause|Stop|Cancel|Resume|Start|Make the video)$/ })).toHaveCount(0); // it is stopped where it was started
+      expect(await page.evaluate(() => (window as unknown as { __said: string[] }).__said)).not.toContain('Not started');
+      if (phone) await expect(page.locator('.status-pill')).toHaveText('Running');
+      else await expect(page.locator('.statusbar .state')).toHaveText('Running');
+    });
+
     // #372
     test('an error inside Rushes is one line and a way on; what the program said is one press away', async ({ page, context }) => {
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);

@@ -23,7 +23,7 @@ export const CHECKS = [
   check('broll_no_bars', 'Black bars appear around an extra clip at 2:10.', { time: 130 }),
 ];
 
-export type End = 'done' | 'checks' | 'checks-no-video' | 'internal' | 'stage' | 'cancelled' | 'board' | 'board-none' | 'signoff' | 'signed' | 'failed-then-held' | 'held-then-failed' | 'undone' | 'running' | 'model-notice';
+export type End = 'done' | 'checks' | 'checks-no-video' | 'internal' | 'stage' | 'cancelled' | 'board' | 'board-none' | 'signoff' | 'signed' | 'failed-then-held' | 'held-then-failed' | 'undone' | 'running' | 'terminal' | 'model-notice';
 type Ev = Record<string, unknown> & { type: string };
 
 /** The events of one run of the sample take that ended (or goes on) like this. */
@@ -51,8 +51,10 @@ const wait = (stage: string, waits: Record<string, unknown>): Ev[] => [...upTo(s
     'board-none': wait('plan', { waits_for: 'storyboard', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: 'make it in the studio' }),
     signoff: held, signed: held, // held, and signed since: beside the video of an earlier run
     running: [...upTo('picture'), { type: 'start', stage: 'picture', index: 5, of: 11 }, { type: 'progress', stage: 'picture', fraction: 0.4, message: 'grading' }],
+    terminal: [], // as running, but nobody in the studio started it
     'model-notice': [...upTo('plan'), { type: 'start', stage: 'plan', index: 3, of: 11 }, { type: 'progress', stage: 'plan', fraction: 0.2 }],
   };
+  body.terminal = body.running;
   return [{ type: 'run_start', stage: null, stages: STAGES, take: 'sample-take', profile: 'talking-head', outdir: '.' }, ...body[end]];
 }
 
@@ -74,8 +76,9 @@ export interface World {
 }
 
 const rowOf = (end: End | undefined) => (!end ? {} : {
-  status: ({ done: 'done', signed: 'done', undone: 'done', running: 'partial', board: 'waiting', 'board-none': 'waiting', signoff: 'waiting' } as Record<string, string>)[end] ?? 'failed',
-  master: ['done', 'checks', 'internal', 'signed', 'undone'].includes(end), draft: false, storyboard: end !== 'board-none', interrupted: end === 'cancelled',
+  status: ({ done: 'done', signed: 'done', undone: 'done', running: 'partial', terminal: 'done', board: 'waiting', 'board-none': 'waiting', signoff: 'waiting' } as Record<string, string>)[end] ?? 'failed',
+  master: ['done', 'checks', 'internal', 'signed', 'undone', 'terminal'].includes(end), draft: false, storyboard: end !== 'board-none', interrupted: end === 'cancelled',
+  elsewhere: end === 'terminal' || undefined,
   ready: end === 'signed' ? 'signoff' : undefined, waits_for: end.startsWith('board') ? 'storyboard' : end === 'signoff' ? 'signoff' : undefined, checks_failed: end.startsWith('checks') ? CHECKS.length : undefined,
 });
 const ENDS: End[] = ['done', 'checks', 'internal', 'cancelled', 'board', 'board-none', 'signoff', 'stage'];

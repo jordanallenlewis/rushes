@@ -180,7 +180,8 @@
   });
   const paused = $derived(s.active?.state === 'paused');
   // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
-  const heard = $derived(s.heard && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
+  // and a run that goes on may be one from a terminal, which only the list knows
+  const heard = $derived(s.heard && (runs.loaded || run.ended || !run.run) && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
   const standing = $derived(isWorking(row) ? undefined : row); // a list from while it ran says nothing of how it ended
   // only a list from after this run started can say that what it waited for is over
   const holdOver = $derived(!!row && !isWorking(row) && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
