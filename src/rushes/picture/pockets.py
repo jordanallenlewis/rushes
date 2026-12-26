@@ -36,7 +36,8 @@ moves (a moving camera, a screen).
 What nothing here can tell: a model that is surely wrong for longer than `BLIP` frames; a sleeve that is within about 1 of
 255 steps of the room it covers (a little more in a noisy or strongly compressed picture, or where only a strip a few pixels
 wide of it shows); and, within a doubt, a shadow or a thing that has nearly the colours of the sleeve and lies in only a
-part of the gap, or for one frame in one that is almost shut. That part is filled.
+part of the gap, or for one frame in one that is almost shut, or that has a pattern so fine that it evens out to the
+sleeve's colour. That part is filled.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
