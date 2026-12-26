@@ -50,7 +50,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
             return True, how
         return False, GENERATION_ON if generate.makers(kind, {**asked, "enabled": True}) else how
 
-    matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"))
+    matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"), downloaded=True)
     own_model = matte not in (tools.birefnet_model(), PORTRAIT)  # named in the profile: the one step gets another
     get_matte = f"rushes models fetch {matte}" + (" (requires a download of its own)" if own_model else "")
     have_ort, have_ocr = (importlib.util.find_spec(m) is not None for m in ("onnxruntime", "rapidocr"))

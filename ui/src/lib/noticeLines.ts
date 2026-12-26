@@ -105,6 +105,7 @@ const RULES: Rule[] = [
   // the time in the text is the processor's, whatever does the work
   { on: /^Running the matte locally on cpu\. .+? is ([\d.]+) (min|hours)\./, say: (m) => `This computer cuts you out of the background itself. That takes about ${m[2] === 'min' ? many(m[1], 'minute') : many(m[1], 'hour')}.` },
   { on: /^Running the matte locally on /, say: 'This computer cuts you out of the background itself.' },
+  { on: /^The person is cut out with the \S+ model\. The better /, say: 'A better model for cutting you out fits your graphics card, but it isn’t downloaded yet. A smaller one is used.' },
   { on: /^matte on the remote GPU/, say: 'Cutting you out of the background takes longer, because the other computer is short of graphics memory.' },
 
   // the words

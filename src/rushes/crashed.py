@@ -13,7 +13,7 @@ _LIBRARY = re.compile(r"([\w.+-]+\.so[\w.]*): cannot open shared object file")
 
 
 _ROOT = r"(?:(?:~|\.{1,2}|[A-Za-z]:|\\\\)?[\\/])"  # how a path starts: /, ~/, ../, C:\, \\server
-_QUOTED = re.compile(rf"""(['"])({_ROOT}(?:(?!\1(?!\w))[^\n])*)\1(?!\w)""")  # an apostrophe inside is none of the two
+_QUOTED = re.compile(rf"""(['"])({_ROOT}(?:(?!\1(?!\w))[^\n]){{0,400}})\1(?!\w)""")  # an apostrophe inside is none of the two
 _PART = r"""(?:[^\s'":\\/|]|[':](?=\w))"""  # spaces only inside a folder name: " and /" is no folder
 _BEFORE = r"""(?:(?<![\w/\\.~'"-])|(?<![^\s'"=])(?P<flag>-{1,2}[A-Za-z][\w-]{0,40}?))"""  # -I/srv/x is a path too, and/or is none
 _BARE = re.compile(rf"""{_BEFORE}(?!(?<=:)//)(?P<root>{_ROOT}+)(?P<parts>(?:{_PART}(?:(?:{_PART}| )*{_PART})?[\\/]+)*)""")
@@ -27,7 +27,7 @@ _WEB = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) $")  # what fol
 _PROGRAMS = re.compile(r"(?:[^\n]*/)?s?bin/$|/(?:proc|dev|sys)/")  # a program in its folder, or a device: nobody's own names
 _SPACE = re.compile(r"\s")
 _DISK = r"/(?:srv|home|Users|mnt|media|tmp|var|private|Volumes|opt|root|run|data|usr|etc)/"  # never an address on a server
-_API = re.compile(r"""/(?:v\d+|api|mcp)(?:/[a-z\d_-]+)+(?=[\s:,;)'"?.]*(?:\s|$))""")
+_API = re.compile(r"""/(?:v\d+|api|mcp)(?:/[a-z\d._?=&%-]*[a-z\d])+(?=[\s:,;)'"?.]*(?:\s|$))""")
 _ON_DISK = re.compile(_DISK)
 _NEAR = re.compile(  # a path from where a program stands
     r"""(?<![\w/\\.:~-])(?!(?:work|out|docs|_rushes)/)[\w-]+[\\/](?:[\w.-]+[\\/])*(?=[\w-][\w.-]*?\.(?P<kind>[A-Za-z0-9]{1,8})(?![\w/\\]|\.\w))"""
@@ -60,10 +60,16 @@ def _there(path: str, what: Callable[[Path], bool]) -> bool:
         return False
 
 
+def _address(said: str, at: int = 0) -> bool:
+    """An address on a server and no file: ``/v1/models/a-1.5``."""
+    found = _API.match(said, at)
+    return found is not None and _kind(found[0]) not in KINDS
+
+
 def _quoted(found: re.Match[str]) -> str:
     sign, path = found[1], found[2]
     name = re.split(r"[\\/]", path.rstrip("\\/"))[-1]
-    if _API.match(path) or not name or len(re.findall(r"[\\/]+", path.rstrip("\\/"))) < 2 and path.startswith("/"):
+    if _address(path) or not name or len(re.findall(r"[\\/]+", path.rstrip("\\/"))) < 2 and path.startswith("/"):
         return found[0]  # "/mcp" and the like: one name at the root
     told = _last(name, path)
     return f"{sign}{told}{sign}" if told == name else told
@@ -77,7 +83,7 @@ def _bare(said: str) -> str:
         out.append(said[at : found.start()] + flag)
         path = root + parts
         web = _WEB.search(said[max(0, found.start() - 8) : found.start()]) and not _ON_DISK.match(path)
-        if web or _API.match(said, found.start("root")):
+        if web or _address(said, found.start("root")):
             end = next(_SPACE.finditer(said, end), None)
             end = end.start() if end else len(said)
             out.append(said[found.start("root") : end])
@@ -130,7 +136,7 @@ def _said(error: BaseException) -> str:
 def _why(error: BaseException) -> str:
     if isinstance(error, subprocess.CalledProcessError):
         said = _said(error)
-        last = plain(said).strip().splitlines()[-1:]
+        last = [plain(line[-4000:]) for line in said.strip().splitlines()[-1:]]
         return f"exit code {error.returncode}" + (f": {last[0].strip()[:200]}" if last else "")
     whole = str(error)
     if isinstance(error, OSError):  # a folder has no file name to keep: its own name can be the client's

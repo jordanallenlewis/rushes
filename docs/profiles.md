@@ -101,6 +101,11 @@ file and the files they name.
 
 ## Validation
 
+The file name without `.toml` is the profile's name. The studio, agents and `rushes project` take these names:
+letters (accents too), digits, dots, dashes and underscores, starting with a letter or a digit, up to 128 characters
+(fewer in scripts that take more than one byte a letter). So `promo-0.3-x.toml` is fine and `my show.toml` is not.
+`rushes profile validate` and `rushes profile new` say so when a file needs another name; `rushes run` still takes it.
+
 `rushes profile validate <name>` checks types, ranges, enums and unknown keys against the schema
 (`src/rushes/data/schema/profile.schema.json`) and suggests the closest key for typos:
 
@@ -172,6 +177,8 @@ rushes profile explain my-show                                           # each 
 It also writes `<name>.tokens.json` with the palette roles, every font with its licence, and the provenance of each key.
 A name that already has any of these files is refused before anything is written. `--force` replaces them, after
 keeping each one as `<file>.bak-<UTC time>`.
+
+Like the look of a finished video? [Use the look of a video](how-to/copy-a-look.md) reads it and makes a profile.
 
 Want a finished look first? [Starter styles](styles/README.md) are ten ready files in `examples/styles`.
 

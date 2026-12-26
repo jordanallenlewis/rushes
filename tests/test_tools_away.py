@@ -595,6 +595,8 @@ def test_a_thumbnail_made_without_the_model_is_made_again_with_it(ctx_factory, m
         ("https://h.example/a/b/c failed", "https://h.example/a/b/c failed"),
         ("https://h.example/a/b.json failed", "https://h.example/a/b.json failed"),
         ("POST /chat/completions: HTTP 500", "POST /chat/completions: HTTP 500"),
+        ("404: /v1/models/gemma-1.5 not found", "404: /v1/models/gemma-1.5 not found"),
+        ("no route /v1/images?size=2", "no route /v1/images?size=2"),
         ("no answer from /v1/images: gone", "no answer from /v1/images: gone"),
         ("PUT /srv/client/a.mov failed", "PUT a.mov failed"),
         ("Impossible to open '/srv/L'Oreal/Secret Launch/film.mp4'", "Impossible to open 'film.mp4'"),
@@ -622,6 +624,17 @@ def test_only_the_folders_go(said, told):
     from rushes import crashed
 
     assert crashed.plain(said) == told
+
+
+@pytest.mark.parametrize("hostile", ["'\"C:/", "/a ", "'/", "-I/a", "a/", "/v1/a", "/srv/a b "])
+def test_a_long_message_takes_no_time(hostile):
+    import time
+
+    from rushes import crashed
+
+    text, began = hostile * (60_000 // len(hostile)), time.process_time()
+    crashed.plain(text)
+    assert time.process_time() - began < 3  # a second at most here; it was 14 when each quote was looked for to the end
 
 
 @needs_ffmpeg
