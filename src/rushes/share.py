@@ -418,7 +418,7 @@ _never("brand_values", "says who you are", "name credits links")
 _shared(
     "cut",
     "how tightly the talk is cut",
-    "lead_pad loud_moments fillers repeats false_starts",
+    "lead_pad loud_moments fillers repeats false_starts split_edits",
     engine=_program("auto-editor"),
     cold_open=_cold_open,
     cold_open_max_s=(2, 30),
@@ -655,6 +655,7 @@ _shared(
 _local("sound", "a folder of yours", "library")
 _local("sound", "a generator of one computer", "sfx_source")
 _local("sound", "decisions about one video", "sfx_mute")
+_local("cut", "decisions about one video", "straight_joins")
 
 # ---- what comes out
 _shared("render", "size, shape and frame rate", "upscale", width=(240, 3840, _even), height=(240, 3840, _even))

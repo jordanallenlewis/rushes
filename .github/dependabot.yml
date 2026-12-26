@@ -30,6 +30,9 @@ updates:
       - {dependency-name: nvidia-cuda-nvrtc}
       - {dependency-name: nvidia-cuda-runtime}
       - {dependency-name: nvidia-cufft}
+      # torch 2.16 needs exactly cuBLAS 13.4.3.11 on Linux, which has no Windows file, and pyproject.toml keeps that version
+      # out. Take this line out when a torch release asks for a cuBLAS that exists for Windows too.
+      - {dependency-name: torch, versions: [">=2.16"]}
       # Installed from its own repository at a fixed commit; "earshot" on PyPI is an unrelated library (see pyproject.toml).
       - {dependency-name: earshot}
   - package-ecosystem: npm  # the web UI (ui/package.json + package-lock.json)

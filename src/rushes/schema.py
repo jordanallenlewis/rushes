@@ -557,6 +557,19 @@ SPEC: dict[str, dict[str, tuple]] = {
             "broll.join_guard_s there. 0 = off.",
             {"minimum": -12, "maximum": 12},
         ),
+        "split_edits": (
+            S,
+            "J-cuts and L-cuts: at a cut the sound may start a few frames before the picture, or run on a few frames after "
+            "it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). Only at a new "
+            "thought and between the speaker and another picture, only inside the pause, and never where the picture that "
+            "stays shows a moving mouth. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll.",
+            {"enum": ["off", "subtle", "strong"]},
+        ),
+        "straight_joins": (
+            L,
+            'Joins that cut.split_edits leaves straight, by decision id (from the review pack, e.g. "split:0123456789").',
+            {"items": {"type": S, "pattern": "^split:[0-9a-f]{10,64}(-[0-9]+)?$"}},
+        ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "loud_moments": (
             B,

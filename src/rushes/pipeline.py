@@ -1128,7 +1128,11 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
                 s.pop(attr, None)
             if name in REGISTRY:
                 s["edits"] = edits_asked(ctx, REGISTRY[name])
+        before = s.get("key")
         s.update(status=status, at=now(), **info)
+        importlib.import_module(".agent_rights", __package__).note_settings(
+            st, name, status, s.get("key"), before, ctx.profile.values
+        )
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )
@@ -1232,12 +1236,12 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.share and not force and _from_store(ctx, st, key):
         return True
+    if not _signoff_gate(ctx, st):
+        return False
     kept = importlib.import_module(".kept", __package__)
     if not force and kept.bring_one(ctx, st, key):
         _stage_done(ctx, st, "hit", note="brought back")
         return True
-    if st.name == "render" and not _signoff_gate(ctx):
-        return False
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
@@ -1389,6 +1393,8 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
     """Earlier results in place of steps that would make them again (``rushes.kept``). What the storyboard asks of a step
     is part of its key, so it is settled first, as soon as the light steps stand."""
     kept, gate = importlib.import_module(".kept", __package__), ctx._shared.get("storyboard")
+    signoff = importlib.import_module(".signoff", __package__)
+    wait = frozenset(n for n in signoff.VIDEOS if signoff.enforced(ctx, n))  # an earlier video is a video to sign, too
     if gate is not None:
         light = [n for n in names if n in importlib.import_module("rushes.storyboard.approve").LIGHT]
         kept.bring_back(ctx, stages, light, deps)
@@ -1397,7 +1403,7 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
             return  # each step looks for its own once it may start (``_run_stage``)
         for n in heavy:
             _unhold(ctx, n)
-    kept.bring_back(ctx, stages, names, deps)
+    kept.bring_back(ctx, stages, names, deps, wait=wait)
 
 
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
@@ -1415,13 +1421,13 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     return True
 
 
-def _signoff_gate(ctx: Ctx) -> bool:
-    """The render is about to run: with ``review.signoff`` on it needs cut, look and package signed for the current
+def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
+    """The render is about to run or to bring back an earlier video (in an agent session also the vertical cuts): with ``review.signoff`` on it needs cut, look and package signed for the current
     stage keys (``rushes.signoff``), unless ``--no-signoff`` (noted, with what the gate would have said). A refusal
     marks the render ``held`` and keeps its recorded key: the master on disk is still the one that key made."""
     from . import signoff  # noqa: PLC0415
 
-    if not signoff.enforced(ctx):
+    if st.name not in signoff.VIDEOS or not stage_enabled(ctx, st) or not signoff.enforced(ctx, st.name):
         return True
     if ctx.no_signoff:
         bad = signoff.holding(ctx)
@@ -1433,12 +1439,12 @@ def _signoff_gate(ctx: Ctx) -> bool:
         add_note(ctx, f"{now()} render: started with --no-signoff; {said}")
         log(f"render: --no-signoff; {said}")
         return True
-    err = signoff.gate(ctx)
+    err = signoff.gate(ctx, stage=st.name)
     if err is None:
         return True
-    mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
-    log(f"render: held: {err.message}")
-    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx)[0]["group"])
+    mark(ctx, st.name, "held", error=err.message, kind=err.kind, fix=err.fix)
+    log(f"{st.name}: held: {err.message}")
+    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx, st.name)[0]["group"])
     return False
 
 
@@ -1767,10 +1773,13 @@ def _plan_candidate(ctx: Ctx, bound: Any, backend: str) -> tuple[dict, tuple[str
 
 
 def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[dict, tuple[str, ...]]]) -> None:
-    """Verify/fetch every registry model a possible local fallback needs, before stage threads start."""
+    """Verify/fetch every registry model a possible local fallback needs, before stage threads start. Where this
+    computer has the model for its best device, one that only the next device would need (the smaller model of the CPU
+    behind a graphics card) does not stop the run: it is named, and the step stops there should the first one fail."""
     from . import models  # noqa: PLC0415
 
     checked: set[str] = set()
+    first = next((c["backend"] for c, _ in candidates if not c["backend"].startswith("remote:")), None)
     for candidate, ids in candidates:
         if candidate["backend"].startswith("remote:"):
             continue
@@ -1783,27 +1792,41 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
                 continue
             except RushesError:
                 pass
-            fix = f"rushes models fetch {model}"
-            if not ctx.p("models.auto_fetch_core", False):
-                err = StageFailed(
-                    f"{stage_name} preflight: model {model} is not downloaded",
-                    kind="missing_tool",
-                    fix=fix,
-                )
-                err.stage = stage_name
-                raise err
-            try:
-                models.fetch(model)
-                candidate["fetched"] = True
-                log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
-            except RushesError as e:
-                err = StageFailed(
-                    f"{stage_name} preflight: could not fetch model {model}: {e.message}",
-                    kind=e.envelope_kind,
-                    fix=e.fix or fix,
-                )
-                err.stage = stage_name
-                raise err from e
+            fix, kind, cause = f"rushes models fetch {model}", "missing_tool", None
+            why = f"model {model} is not downloaded"
+            if ctx.p("models.auto_fetch_core", False):
+                try:
+                    models.fetch(model)
+                    candidate["fetched"] = True
+                    log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
+                    continue
+                except RushesError as e:
+                    why, kind, fix, cause = f"could not fetch model {model}: {e.message}", e.envelope_kind, e.fix or fix, e
+            if candidate["backend"] != first:
+                candidate.update(available=False, reason=why, fix=fix)
+                log(f"{stage_name} preflight: no fallback to {candidate['backend']}, {why} ({fix})")
+                continue
+            err = StageFailed(f"{stage_name} preflight: {why}", kind=kind, fix=fix)
+            err.stage = stage_name
+            raise err from cause
+
+
+def _with_better_model(sctx: Ctx, name: str, bound: Any) -> Any:
+    """With ``models.auto_fetch_core`` the best model that fits is fetched, also when a smaller one is there to go on
+    with. A fetch that fails (no network) costs the run nothing: it goes on with that one, and its notice."""
+    better = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "better_model"), None)
+    if better is None or not sctx.p("models.auto_fetch_core", False):
+        return bound
+    from . import models  # noqa: PLC0415
+
+    try:
+        for model in better["models"]:
+            models.fetch(model)
+            log(f"{name} preflight: fetched {model} (models.auto_fetch_core)")
+    except RushesError as e:
+        log(f"{name} preflight: {e.message}; going on with the {better['to']} model")
+        return bound
+    return sctx.engines.select(bound.manifest.family)
 
 
 def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> None:
@@ -1879,7 +1902,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         if st.engine not in HEAVY_ENGINE_FAMILIES or not engine_in_use(ctx, st):
             continue
         sctx = ctx.for_stage(name)
-        bound = sctx.engines.select(st.engine)
+        bound = _with_better_model(sctx, name, sctx.engines.select(st.engine))
         bound, rejected = _without_the_model(sctx, name, st.engine, bound)
         candidates = [_plan_candidate(sctx, bound, backend) for backend in bound.backends]
         if bound.local is not None:
