@@ -271,6 +271,13 @@
           }
         }
       }
+      // The run orders each choice by whether it was in the feedback file when the message arrived.
+      if (during && turn.mode === 'change' && s?.fb.dirty && !(await s.saveFeedback())) {
+        failed = turn;
+        turn.sent = undefined;
+        interrupted = false;
+        return;
+      }
       turn.sent = messages.length;
       const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && turn.mode !== 'ask' ? { during } : {}) });
       if (said.waiting) {
@@ -362,7 +369,11 @@
       {#if !undecided && (failed || minutes)}
         <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
           {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
-          <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
+          {#if failed && failed.sent === undefined}
+            <p>Your message is waiting because your changes could not be saved.</p>
+          {:else}
+            <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
+          {/if}
           <div class="acts">
             <button class="btn sm" onclick={() => { if (failed) failed = null; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
             <button class="btn sm ghost" onclick={() => cancel(failed ? queue.indexOf(failed) : 0)}>Cancel</button>

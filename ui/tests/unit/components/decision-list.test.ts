@@ -1,6 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRawSnippet, tick } from 'svelte';
 import DecisionList from '../../../src/components/DecisionList.svelte';
+import Inspector from '../../../src/components/Inspector.svelte';
+import ReviewView from '../../../src/views/ReviewView.svelte';
+import { app } from '../../../src/lib/app.svelte';
+import { Session } from '../../../src/lib/session.svelte';
+import { shell } from '../../../src/lib/shell.svelte';
+import type { ReviewPack } from '../../../src/lib/types';
 import type { Decided } from '../../../src/lib/agentModel';
 import { emptyFeedback, vote, type Decision } from '../../../src/lib/reviewModel';
 
@@ -12,6 +19,60 @@ const list = [
 const unsure = { id: 'd1', decision: 'move:1', choice: 'Push in', why: 'tightens a pause', rejected: [], confidence: 0.62, t: 0 } as unknown as Decided;
 
 afterEach(cleanup);
+
+vi.mock('../../../src/components/LivePlayer.svelte', () => ({ default: () => {} }));
+
+it('selects and rejects the caption on Master after moving its neighbour on Live', async () => {
+  const caps = app.caps;
+  const scroll = Element.prototype.scrollIntoView;
+  try {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    Element.prototype.scrollIntoView = vi.fn();
+    app.caps = { ...caps, live_edit: true, draft: false };
+    const s = new Session('take', 'p');
+    s.live.known = true;
+    s.live.plan = {
+      state: 'ready', rev: 'a', width: 640, height: 360, fps: [50, 1], frames: 150, fit: 'pad', source_size: [640, 360],
+      pieces: [], sources: {}, colour: {}, shades: [], moves: [], layers: [], dissolves: [], captions: null,
+      sound: { mix: null, voice: null, stamp: '', offset: 0 }, fade_in: 0, fade_out: 0, intro: null, pip: null,
+      stamps: {}, stand_ins: [], ready: { film: false }, making: 0,
+    };
+    vi.spyOn(s.live, 'refresh').mockResolvedValue();
+    const captions = [
+      { id: 'caption:0123456789', rev: 'a', text: 'Then came the winter', t0: 0, t1: 1.467, word_t0: 0 },
+      { id: 'caption:1234567890', rev: 'b', text: 'and nothing worked at all.', t0: 1.467, t1: 3, word_t0: 1.467 },
+    ];
+    vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ captions, out_fps: 50, runtime: 3, cuts: [], removed: [], chapters: [], graphics: [], overlays: [] } as unknown as ReviewPack);
+    render(ReviewView, { s });
+    await fireEvent.click(await screen.findByText(captions[1].text));
+    render(Inspector, { item: shell.slots.item, fallback: 'item', agent: createRawSnippet(() => ({ render: () => '<div></div>' })) });
+    const earlier = screen.getByRole('button', { name: 'Caption one frame earlier' });
+    for (let i = 0; i < 25; i++) await fireEvent.click(earlier);
+    s.review!.seek(1.2);
+    await tick();
+    const caption = () => screen.getByRole('textbox', { name: 'Caption' });
+    expect(caption()).toHaveValue(captions[1].text);
+    await fireEvent.click(screen.getByRole('tab', { name: 'Master' }));
+    expect(caption()).toHaveValue(captions[0].text);
+    await fireEvent.click(screen.getByText(captions[1].text));
+    expect(s.point?.at).toBe(1.467);
+    for (let i = 0; i < 20; i++) {
+      s.review!.seek(0.98 + i * 0.025);
+      await tick();
+      expect(caption()).toHaveValue(captions[0].text);
+    }
+    s.review!.seek(1.2);
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(s.feedbackFile().decisions).toMatchObject([{ id: captions[0].id, action: 'reject' }, { id: captions[1].id, action: 'change', time: 0.967 }]);
+  } finally {
+    app.caps = caps;
+    Element.prototype.scrollIntoView = scroll;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  }
+});
 
 describe('DecisionList', () => {
   it('votes, seeks and flags stale decisions', async () => {

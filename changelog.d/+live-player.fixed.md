@@ -1,1 +1,1 @@
-Live keeps the selected caption when you move it, saves a later rejection and keeps newer chat corrections when you change the length. A zoom pauses over a restored sentence, and an interrupted voice copy is made again.
+Live keeps the selected caption when you move it and saves a later rejection. Master and Draft select the caption at its original time. Changing the length keeps newer chat wording even if the earlier correction was unsaved. A zoom you moved pauses over a sentence you bring back. An interrupted voice copy is made again.

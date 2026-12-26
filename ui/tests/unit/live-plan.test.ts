@@ -220,9 +220,59 @@ describe('a part that was brought back', () => {
       }
     }
   });
+  it('holds the framing of a move timed before the sentence came back, then resumes it', () => {
+    for (const ease of ['linear', 'ease-in', 'ease-out', 'ease-in-out']) {
+      const move = { ...push, f0: 91, f1: 151, scale1: 1.12, ease };
+      const p = { ...timedPlan, camera: { moves: [move], blocked: [], asks: [] } };
+      for (const n of [1, 12, 30, 43, 90]) {
+        const removed = [{ ...pack.removed[0], src1: 14 + n / 30 }];
+        const review = { ...timedPack, removed, moves: [{ ...timedPack.moves![0], out0: 91 / 30, out1: 151 / 30 }] };
+        for (const fields of [{ time: 3 }, { hold: 2.2 }, { time: 3, hold: 1.9 }]) {
+          const hand = [{ ...change(move.id, fields), asked: 10 }];
+          const before = changed(p, review, hand, {});
+          const now = changed(p, review, inOrder([], hand, no('removed:x'), { 'removed:x': 20 }), {});
+          for (let f = 90; f < now.frames; f++) {
+            const original = f < 120 ? f : Math.max(119, f - n);
+            expect(moveAt(now.moves, f)).toEqual(moveAt(before.moves, original));
+          }
+        }
+      }
+    }
+  });
   it('keeps the timing of a move placed by hand across the restored part', () => {
     const now = changed(timedPlan, timedPack, [change('move:1', { time: 3, hold: 2.5 })], no('removed:x'));
     expect(moveAt(now.moves, 120)[2]).toBeGreaterThan(moveAt(now.moves, 149)[2]);
+  });
+  it('does not extend a zoom nudged clear of the join before the sentence came back', () => {
+    const move = { ...push, f0: 61, f1: 121, scale1: 1.12 };
+    const p = { ...timedPlan, camera: { moves: [move], blocked: [], asks: [] } };
+    const review = { ...timedPack, moves: [{ ...timedPack.moves![0], out0: 61 / 30, out1: 121 / 30 }] };
+    const hand = [{ ...change(move.id, { time: 2 }), asked: 10 }];
+    const now = changed(p, review, inOrder([], hand, no('removed:x'), { 'removed:x': 20 }), {});
+    expect(moveAt(now.moves, 119)).toEqual(moveAt(changed(p, review, hand, {}).moves, 119));
+    expect(moveAt(now.moves, 150)).toEqual([0, 0, 1]);
+  });
+  it('keeps the space a second pending move made for the crossing zoom', () => {
+    const moves = [{ ...push, id: 'move:2', t: 0, f0: 0, f1: 60 }, push];
+    const p = { ...timedPlan, camera: { moves, blocked: [], asks: [] } };
+    const review = { ...timedPack, moves: moves.map((m) => ({ ...timedPack.moves![0], id: m.id, key: [m.kind, 'main', m.t * 1000], out0: m.f0 / 30, out1: m.f1 / 30 })) };
+    const hand = [{ ...change('move:1', { time: 0 }), asked: 10 }, { ...change('move:2', { time: 3 }), asked: 20 }];
+    const before = changed(p, review, hand, {});
+    const now = changed(p, review, inOrder([], hand, no('removed:x'), { 'removed:x': 30 }), {});
+    expect(moveAt(before.moves, 119)[2]).toBeLessThan(1);
+    expect(moveAt(now.moves, 140)).toEqual(moveAt(before.moves, 119));
+  });
+  it('still pauses a crossing zoom when a saved restore has no timestamp or only the framing changed later', () => {
+    const move = { ...push, f0: 91, f1: 151, scale1: 1.12, ease: 'ease-in-out' };
+    const p = { ...timedPlan, camera: { moves: [move], blocked: [], asks: [] } };
+    const review = { ...timedPack, moves: [{ ...timedPack.moves![0], out0: 91 / 30, out1: 151 / 30 }] };
+    const hand = { ...change(move.id, { time: 3, params: { scale: 1.15 } }), asked: 30, earlier: { time: 10 } };
+    const votes = no('removed:x');
+    const after = (at: number) => changed(p, review, inOrder([], [hand], votes, { 'removed:x': at }), {});
+    for (const now of [changed(p, review, [hand], votes), after(20)]) {
+      expect(moveAt(now.moves, 149)).toEqual(moveAt(now.moves, 119));
+    }
+    expect(moveAt(after(5).moves, 149)[2]).toBeLessThan(moveAt(after(5).moves, 119)[2]);
   });
   it('says which part of the look comes with the update', () => {
     const now = changed(finished, timedPack, [], no('removed:x'));

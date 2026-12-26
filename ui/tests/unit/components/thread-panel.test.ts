@@ -2,6 +2,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ThreadPanel from '../../../src/components/ThreadPanel.svelte';
 import { app } from '../../../src/lib/app.svelte';
+import { withPart } from '../../../src/lib/changes';
+import { inOrder } from '../../../src/lib/live.svelte';
+import { Session } from '../../../src/lib/session.svelte';
 import type { ThreadMessage } from '../../../src/lib/types';
 
 const at = '2026-12-21T00:00:00Z';
@@ -51,6 +54,59 @@ describe('ThreadPanel', () => {
     const said = (text: string) => ({
       message: { id: 'm3', from: 'you' as const, text, at }, reply: { id: 'm4', from: 'rushes' as const, text: 'Done.', at },
       rerun_from: null, next: null, run: null,
+    });
+
+    it('lets the run see the earlier correction before chat and the new length after it', async () => {
+      const caps = app.caps;
+      app.caps = { ...caps, thread: true, live_edit: true, feedback: true };
+      try {
+        const s = new Session('take', 'p');
+        const item = { id: 'caption:0123456789', rev: 'r1', t: 1, stage: 'captions' };
+        const text = 'Meet me on Thursday.';
+        const later = 'Meet me on Friday.';
+        vi.spyOn(s.live, 'refresh').mockResolvedValue();
+        vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+        const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'saved' });
+        const say = vi.spyOn(app.client, 'say').mockResolvedValue({
+          ...said(later), waiting: { id: 'w', state: 'waiting', kind: 'chat', say: later, why: null, result: null,
+            changes: [{ decision: { id: item.id, action: 'change', text: later }, stage: 'captions', say: later, t: 1 }] },
+        });
+        s.edit((fb, changes) => ({ fb, changes: withPart(changes, item, 'rest', { text }, text) }));
+        s.point = { id: item.id, at: 1 };
+        render(ThreadPanel, { take: s.take, profile: s.profile, active: true, s });
+        await screen.findByText(/Say what to change/);
+        await write(`Change this caption to "${later}"`, 'Send');
+        await screen.findByText('The run picks this up');
+        s.edit((fb, changes) => ({ fb, changes: withPart(changes, item, 'time', { hold: 1.5 }, 'Caption lasts longer') }));
+        expect(inOrder(s.live.requests, s.changes, {}, {})[0].fb).toEqual({ text: later, hold: 1.5 });
+        await s.saveFeedback();
+        expect(save).toHaveBeenCalledBefore(say);
+        expect(save.mock.calls.map(([, , file]) => file.decisions)).toMatchObject([[{ text }], [{ text, hold: 1.5 }]]);
+      } finally {
+        app.caps = caps;
+        sessionStorage.clear();
+      }
+    });
+
+    it('keeps the message for retry if the earlier choices could not be saved', async () => {
+      const caps = app.caps;
+      app.caps = { ...caps, thread: true, live_edit: true, feedback: true };
+      try {
+        const s = new Session('take', 'p');
+        s.edit((fb) => ({ fb, changes: [{ id: 'move:0123456789', label: 'Earlier', fb: { time: 1 } }] }));
+        vi.spyOn(s, 'saveFeedback').mockResolvedValue(false);
+        vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+        const say = vi.spyOn(app.client, 'say').mockResolvedValue(said('Done'));
+        render(ThreadPanel, { take: s.take, profile: s.profile, active: true, s });
+        await screen.findByText(/Say what to change/);
+        await write('Remove this zoom', 'Send');
+        expect(say).not.toHaveBeenCalled();
+        expect(await screen.findByText('Your message is waiting because your changes could not be saved.')).toBeInTheDocument();
+        expect(s.fb.dirty).toBe(true);
+      } finally {
+        app.caps = caps;
+        sessionStorage.clear();
+      }
     });
 
     it('survive a reload in their order, and go out when the run has ended', async () => {

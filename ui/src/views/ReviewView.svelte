@@ -128,6 +128,7 @@
   /** Every change that is on the picture, in the order it was asked for: sent and not made yet, asked for in the chat, and
    * the ones in the list. */
   const laid = $derived(inOrder(s.live.requests, s.changes, s.fb.votes, s.voted));
+  const onPicture = $derived(source === 'live' ? laid : []);
   const list = $derived(pack ? decisions(pack) : []);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
@@ -136,7 +137,7 @@
   const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
   const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
-  const spans = $derived(shownList.map((d) => placeNow(d, laid, pack)));
+  const spans = $derived(shownList.map((d) => placeNow(d, onPicture, pack)));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked, spans); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
@@ -167,8 +168,8 @@
   const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
   // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
   const activeBoxes = $derived(boxes.filter((b) => {
-    if (source === 'live' && laid.some((c) => c.id === b.id && c.action === 'reject')) return false;
-    const at = placeNow(b, laid, pack);
+    if (onPicture.some((c) => c.id === b.id && c.action === 'reject')) return false;
+    const at = placeNow(b, onPicture, pack);
     return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
   }));
 
@@ -454,7 +455,7 @@
     untrack(() => pick(d, true));
   });
   function pick(d: Decision, focus = false) {
-    const { t0 } = placeNow(d, laid, pack);
+    const { t0 } = placeNow(d, onPicture, pack);
     seek(t0 + 0.001);
     picked = d.id;
     s.point = { id: d.id, at: t0, label: d.label };
@@ -504,7 +505,7 @@
   const selected = $derived.by(() => {
     const d = picked ? list.find((x) => x.id === picked) : undefined;
     if (!d) return null;
-    const { t0, t1 } = placeNow(d, laid, pack);
+    const { t0, t1 } = placeNow(d, onPicture, pack);
     return t >= t0 - 1e-3 && t < Math.max(t1, t0 + 0.25) ? d.id : null;
   });
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
@@ -839,7 +840,7 @@
 
   // ---- a camera move's framing (#20): the move under the playhead shows its crop; drag it to move the centre,
   // pinch (or the wheel, or + / -) to change its scale; arrow keys nudge. A `move:` change with params centre / scale.
-  const curMove = $derived(arrange ? (pack?.moves ?? []).find((m) => { const at = placeNow({ id: m.id, t0: m.out0, t1: m.out1 }, s.changes, pack); return t >= at.t0 && t < at.t1; }) ?? null : null);
+  const curMove = $derived(arrange ? (pack?.moves ?? []).find((m) => { const at = placeNow({ id: m.id, t0: m.out0, t1: m.out1 }, onPicture, pack); return t >= at.t0 && t < at.t1; }) ?? null : null);
   let cropLive = $state<Record<string, Framing>>({});
   let crop = $state<{ id: string; x0: number; y0: number; f0: Framing; el: DOMRect; d0: number } | null>(null);
   const cropFingers = new Map<number, { x: number; y: number }>();

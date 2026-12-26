@@ -8,6 +8,7 @@
 //   (`captions.lay`, `camera`), as the step does: lib/captionRules.ts, lib/cameraRules.ts, tests/fixtures/player_rules.json.
 // - What only the update can work out is said (`later`, `notShown`), never left out in silence.
 // - What a change does to the length moves everything after it, and what belongs to a removed piece goes with it.
+// - Restoring a sentence pauses a move already in place. A move placed across it afterwards keeps its timing.
 import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
 import { UNPLACED, type Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
@@ -285,9 +286,12 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   });
   let cutTo: NewCut | null = null;
   const lead = plan.pieces.length ? plan.pieces[0].start - plan.pieces[0].src0 * fps : 0;
+  const restored: { at: number; asked?: number }[] = [];
   for (const r of pack.removed) {
     if (!gone(r.id)) continue; // a rejected removal is a sentence that comes back
     if (pieces.some((p) => !p.opening && p.src0 <= r.src0 && r.src1 <= p.src1)) continue;
+    const at = body.find((c) => c.src0 >= r.src1 - 1e-6)?.out0 ?? pack.runtime;
+    restored.push({ at, asked: changes.find((c) => c.id === r.id)?.asked });
     touched = true;
     const start = Math.max(0, Math.round(r.src0 * fps + lead));
     const frames = Math.max(1, even((r.src1 - r.src0) * fps));
@@ -381,7 +385,19 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
     return q ? t + (q.at - (q.off ?? 0) - plan.pieces[p].at) / fps : t;
   };
   let moves = out.moves;
-  if (movesAsked && plan.camera) moves = cameraNow(plan, out, pack, changes, gone, cutTo, later);
+  const placedAfter = new Set<string>();
+  const earlier: MoveEntry[] = [];
+  if (cutTo && movesAsked) for (const m of pack.moves ?? []) {
+    const c = changes.find((x) => x.id === m.id);
+    const fb = c?.fb;
+    if (!fb || (fb.time === undefined && fb.hold === undefined)) continue;
+    const when = (key: 'time' | 'hold') => fb[key] === undefined ? 0 : c?.earlier?.[key] ?? c?.asked ?? 0;
+    const placed = Math.max(when('time'), when('hold'));
+    // A saved vote has no date. Keep an existing crossing, and respect a newly placed span.
+    if (restored.some(({ at, asked }) => asked === undefined ? m.out0 < at && at < m.out1 : placed <= asked)) earlier.push(m);
+    else placedAfter.add(m.id);
+  }
+  if (movesAsked && plan.camera) moves = cameraNow(plan, out, pack, changes, gone, cutTo, later, earlier);
   else if (movesAsked)
     for (const m of pack.moves ?? []) {
       if (gone(m.id)) moves = moves.filter((x) => x.of !== m.id);
@@ -430,7 +446,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const silent = (x: { id: string }) => gone(x.id) || turnedOff(changes, x.id);
   if (mix === 'mix_sfx.wav' && hits.length && hits.every(silent)) mix = 'mix.wav';
   if (mix && beds.length && beds.every(silent)) mix = 'voice_bus.wav';
-  if (cutTo) ({ moves, shades: out.shades } = joined(plan, { ...out, moves }, changes));
+  if (cutTo) ({ moves, shades: out.shades } = joined(plan, { ...out, moves }, placedAfter));
   return { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix }, ...(later.size ? { later: [...later] } : {}) };
 }
 
@@ -485,15 +501,24 @@ const SOFT = 'The cut beside this camera move can still be softened with the upd
 const MADE = 'This camera move evens out a cut: the update decides where it goes.';
 const PATH = 'The slow camera path is planned again with the update.';
 /** The camera with the changes that wait on it, on the changed cut. */
-function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Change[], gone: (id: string) => boolean, cut: NewCut | null, later: Set<string>): LiveMove[] {
+function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Change[], gone: (id: string) => boolean, cut: NewCut | null, later: Set<string>, earlier: MoveEntry[]): LiveMove[] {
   const lay = plan.camera!;
   const [fps, span] = [rate(plan), cut?.span];
   const off = (pack.moves ?? []).filter((m) => gone(m.id));
-  const rows = lay.moves.filter((m) => !off.some((o) => sameMove(rowOf(o), m))).flatMap((m): Placed[] => {
+  let asks = askedMoves(lay, pack, changes);
+  let base = lay.moves.filter((m) => !off.some((o) => sameMove(rowOf(o), m)));
+  // Place earlier moves on the cut they were timed on, so the extra frames do not use up a chosen length.
+  if (span && earlier.length) {
+    const before = (a: MoveAsk) => earlier.some((m) => sameMove(rowOf(m), a));
+    base = layMoves({ ...lay, moves: base }, asks.filter(before), plan.pieces, plan.frames, fps);
+    asks = asks.filter((a) => !before(a));
+  }
+  const rows = base.flatMap((m): Placed[] => {
     const at = span ? span(m.f0, m.f1) : [m.f0, m.f1];
     if (!at) return [];
     const path = m.path?.flatMap((q) => { const f = span ? span(q[0], q[0] + 1) : [q[0]]; return f ? [[f[0], q[1], q[2], q[3]] as typeof q] : []; });
-    return [{ ...m, f0: at[0], f1: at[1], ...(m.path ? { path: path && path.length > 1 ? path : undefined } : {}) }];
+    const hold = span && m.hold_to ? { hold_to: span(m.f0, m.hold_to)?.[1] } : {};
+    return [{ ...m, f0: at[0], f1: at[1], ...hold, ...(m.path ? { path: path && path.length > 1 ? path : undefined } : {}) }];
   });
   if (off.some((m) => m.flow)) later.add(PATH);
   // the step made it after everything it planned, for a cut as it is now: there is nothing a change could be laid on
@@ -506,7 +531,7 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
         return g && p ? [[g[0], hidden, us6(p.at / fps), us6((p.at + p.frames) / fps)]] : [];
       })
     : lay.cuts;
-  const laid = layMoves({ ...lay, moves: rows, blocked, cuts }, askedMoves(lay, pack, changes), out.pieces, out.frames, fps);
+  const laid = layMoves({ ...lay, moves: rows, blocked, cuts }, asks, out.pieces, out.frames, fps);
   const names = new Map((pack.moves ?? []).map((m) => [m.ref ?? m.id, m.id]));
   const moves = laid.flatMap((m) => segmentsOf({ ...m, id: names.get(m.id) ?? m.id }));
   // what takes the whole plan again: a close-up without a clear step, and the short dissolve over a step at a cut
@@ -523,9 +548,8 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
 
 /** What came back looks like its neighbours (#1104): the view the camera has at the join is held through it, and it has the
  * colours of the scene it lies in. */
-function joined(plan: LivePlan, now: LivePlan, changes: Change[]): Pick<LivePlan, 'moves' | 'shades'> {
+function joined(plan: LivePlan, now: LivePlan, timed: Set<string>): Pick<LivePlan, 'moves' | 'shades'> {
   const back = stretchesBack(plan, now);
-  const timed = new Set(changes.filter((c) => c.fb?.time !== undefined || c.fb?.hold !== undefined).map((c) => c.id));
   const moves = now.moves.map((m) => {
     if (m.of && timed.has(m.of)) return m;
     const pauses = back.filter((p) => m.f0 < p.from && p.from + p.n < m.f1);

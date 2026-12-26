@@ -123,7 +123,8 @@ the browser always reads current private data from `rushes serve`.
 As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
 extra footage and sound, on top of a light copy of your recording. You do not have to wait for the video. The line under
 the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
-of these appears as soon as it is made. **Master** plays the finished video.
+of these appears as soon as it is made. **Master** plays the finished video. On **Master** and **Draft**, selecting a
+caption or camera move uses its time in that video. Switch to **Live** to see a move you have yet to apply.
 
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
@@ -149,8 +150,9 @@ it touches again, or the studio says why it could not be applied. Press **Apply*
 makes what is in your list now, and nothing you took back. When you took everything back, press **Take it back**. A new cut
 plays with the music of the old one until the update is there, and the studio says so.
 
-When you ask for two things that touch each other, by hand and in the chat, the last one counts. New words for a caption
-in the chat and a new length by hand are both kept. To ask again for a value you had set before a message,
+When you ask for two things that touch each other, by hand and in the chat, the last one counts. Before sending a change
+in the chat, the studio saves your pending feedback. You still press **Apply** to put those choices in the edit.
+New words for a caption in the chat and a new length by hand are both kept. To ask again for a value you had set before a message,
 say it in the chat. A message counts from the moment you send it, and means what was there then: "cut this sentence" cuts
 the sentence you saw, also when a run cuts the video anew meanwhile, and a caption you moved stays that far from its words.
 An **Undo** in the chat during a run is in the next video too. When an update fails, the picture goes on showing what is in the edit
