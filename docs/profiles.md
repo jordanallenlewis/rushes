@@ -102,6 +102,11 @@ file and the files they name.
 
 ## Validation
 
+The file name without `.toml` is the profile's name. The studio, agents and `rushes project` take these names:
+letters (accents too), digits, dots, dashes and underscores, starting with a letter or a digit, up to 128 characters
+(fewer in scripts that take more than one byte a letter). So `promo-0.3-x.toml` is fine and `my show.toml` is not.
+`rushes profile validate` and `rushes profile new` say so when a file needs another name; `rushes run` still takes it.
+
 `rushes profile validate <name>` checks types, ranges, enums and unknown keys against the schema
 (`src/rushes/data/schema/profile.schema.json`) and suggests the closest key for typos:
 

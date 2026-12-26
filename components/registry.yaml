@@ -2954,13 +2954,13 @@ components:
     entry: rushes (every cv2 call)
     checked: "2026-12-22"
     # The most positional arguments per function. The next slot is often an optional output array: an option put there
-    # is dropped without an error. add and multiply write into their first picture (its name again in the output slot).
+    # is dropped without an error. add and multiply write into their first picture (its name again in the output slot), copyTo into its third.
     positional: {BFMatcher: 1, Canny: 3, DISOpticalFlow_create: 1, GaussianBlur: 3, Laplacian: 2, ORB_create: 0, SIFT_create: 1,
-      LUT: 2, Sobel: 4, add: 3, addWeighted: 5, approxPolyDP: 3, bitwise_not: 1, blendLinear: 4, blur: 2, boxFilter: 3, circle: 5, connectedComponents: 1,
+      LUT: 2, Sobel: 4, absdiff: 2, add: 3, addWeighted: 5, approxPolyDP: 3, bitwise_and: 2, bitwise_not: 1, bitwise_or: 2, blendLinear: 4, blur: 2, boxFilter: 3, circle: 5, compare: 3, connectedComponents: 1,
       connectedComponentsWithStats: 1, contourArea: 1, convertScaleAbs: 1, convexHull: 1,
-      copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, distanceTransformWithLabels: 3, drawContours: 5, ellipse: 8, erode: 2,
+      copyMakeBorder: 6, copyTo: 3, countNonZero: 1, cvtColor: 2, dilate: 2, distanceTransform: 3, distanceTransformWithLabels: 3, drawContours: 5, ellipse: 8, erode: 2,
       estimateAffinePartial2D: 2, fillConvexPoly: 3, fillPoly: 5, findContours: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
-      getStructuringElement: 2, imdecode: 2, imencode: 3, inpaint: 4, integral: 1, line: 6, magnitude: 2, merge: 1, morphologyEx: 3, multiply: 4, pointPolygonTest: 3, polylines: 7,
+      getStructuringElement: 2, imdecode: 2, imencode: 3, inpaint: 4, integral: 1, line: 6, magnitude: 2, max: 2, merge: 1, min: 2, morphologyEx: 3, multiply: 4, norm: 3, pointPolygonTest: 3, polylines: 7,
       rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, split: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
     keywords: {resize: [interpolation], connectedComponentsWithStats: [connectivity]}
     connectivity: 8
