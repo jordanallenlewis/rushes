@@ -50,7 +50,8 @@ uv run python scripts/taste_bench.py thumbnails main my-branch --judge provider=
 Whether a model sees pictures is tried out first: it has to read two random numbers from two pictures. If no connected model
 can, the command says so. Storyboards are then judged by their words alone. Thumbnails are not judged at all: you still get
 the page and can vote yourself. The command ends with 3 when there is no verdict, with 0 when there is one
-and with 1 when it was stopped half way.
+with 1 when the judge
+stopped answering half way, and with 130 when you stopped it.
 
 The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
 `--set llm.provider=none` compares the built-in rules alone; the judge stays the connected model.

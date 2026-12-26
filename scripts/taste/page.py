@@ -48,7 +48,7 @@ def _judges(pair: dict, sides: tuple[str, str]) -> str:
 
 def write(what: str, pairs: list[dict], seed: int, dst: Path) -> dict:
     """Write the page and return its key: ``{id, pairs: [{pair, sides}]}``, sides from left to right."""
-    rng = random.Random(seed)
+    rng = random.Random(f"page {seed}")  # draws of its own: the known pairs use the bare seed
     real = [p for p in pairs if not p["known"] and not p["settled"]]
     known = [p for p in pairs if p["known"] and p["expect"] != "same"]
     shown = real + rng.sample(known, min(KNOWN_ON_PAGE, len(known))) if real else []

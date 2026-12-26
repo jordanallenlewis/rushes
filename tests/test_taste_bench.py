@@ -762,6 +762,18 @@ def test_the_page_does_not_give_away_the_old_version():
     assert sides == {"NEW", "OLD"}
 
 
+def test_what_is_on_the_page_says_nothing_about_the_version(tmp_path, monkeypatch):
+    """Which known pairs a person sees must not hang together with which version they were made from."""
+    monkeypatch.setattr(page, "_side", lambda _s: {})
+    pairs = [pair(board([f"NEW {k}"]), board([f"OLD {k}"]), f"r{k}") for k in range(5)]
+    shown = []
+    for seed in range(600):
+        known = {p["id"]: p["new"].parts[0].heard[:3] for p in bench.known_pairs("storyboards", pairs, seed)}
+        key = page.write("storyboards", pairs + bench.known_pairs("storyboards", pairs, seed), seed, tmp_path / "p.html")
+        shown += [known["known-1"] for r in key["pairs"] if r["pair"] == "known-1"]
+    assert len(shown) > 150 and 0.38 < shown.count("NEW") / len(shown) < 0.62
+
+
 def test_no_folder_of_this_computer_is_in_the_page(run, tmp_path):
     run("storyboards", "--no-judge")
     assert str(tmp_path) not in (tmp_path / "out" / "page.html").read_text(encoding="utf-8")
@@ -875,7 +887,7 @@ def test_a_service_that_refuses_everything_stops_the_run(tmp_path):
         return len(fake.seen)
 
     assert run("HTTP Error 400: your credit balance is too low") == 1
-    assert run("HTTP Error 400: Bad Request") <= 24
+    assert run("HTTP Error 400: Bad Request") <= 28  # three pairs, and what was on its way
     refused = {"expect": "same", "outcome": None, "refused": True, "looks": [{"answers": [{"place": "same"}], "agreed": True}]}
     assert bench.check_of([refused])["twice"] == 0
 

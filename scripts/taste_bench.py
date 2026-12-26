@@ -186,9 +186,11 @@ def report(doc: dict) -> str:
         lines += [
             "## The judges themselves",
             "",
+            "They can be trusted here." if check["trusted"] else "**They cannot be trusted here: there is no verdict.**",
+            "",
             f"- Pairs with a deliberately worse side: found in {check['right']} of {check['worse']}, preferred in {check['wrong']}. "
-            + ("They can be trusted here." if check["trusted"] else "**That is not good enough: there is no verdict.**"),
-            f"- The same thing twice: {check['twice_same']} of {check['twice']} were ties, as they should be.",
+            f"At least {RIGHT_LEAST:.0%} have to be found and none preferred.",
+            f"- The same thing twice: a tie in {check['twice_same']} of {check['twice']}. All have to be.",
             f"- Same opinion in both orders: {check['agreed']} of {check['looks']}. An opinion that changed counts as a tie.",
             f"- Chose the one shown first: {check['first_place']} of {check['picked']} (about half is right).",
             "",

@@ -342,6 +342,7 @@ def compare(judge: Judge, what: str, pairs: list[dict], judges: int, pictures: b
             if said := next((a["why"] for x in looks for a in x["answers"] if a.get("refused")), None):
                 pair |= {"outcome": None, "why": f"Not counted. {said}", "refused": True}
                 if sum(bool(p.get("refused")) for p in pairs) > max(2, len(pairs) // 5):
+                    stop.set()
                     raise Stopped(said)
             tell(f"judged {sum('looks' in p for p in pairs)} of {len(pairs)}: {pair['told']}")
 
