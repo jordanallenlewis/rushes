@@ -734,7 +734,7 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     # The same gain brings the colour back. Measured on the whole side strips, a tint of this part alone can be told only
     # where nothing in the reference is blown out: such areas look like any other wall in the faded part.
     told = _comparable(row, ref) or want.max() < 219 * BLOWN / 255
-    lifted = (16 + 219 * min(1.0, gain * share[1] ** bend), *(row[2:4] * gain))
+    lifted = (16 + 219 * gain * share[1] ** bend, *(row[2:4] * gain))
     shown, wanted = _as_shown(lifted, tuple(ref[1:4]))
     tint = _tint(np.subtract(wanted, shown)[1:] if told else (0, 0), strength)
     return (0.0, round(bend * 200) / 200, *tint, round(gain * 200) / 200, round(top * 100) / 100)
@@ -1067,7 +1067,7 @@ def _plan_setup(
                     away = not opposite and abs(_level(float(row[0]), undone) - ref[0]) > abs(row[0] - ref[0])
                     same = _person_same(row, ref)
                     # Too bright, one colour of a wall reaches the end before the others: its level says too little then.
-                    near = max(row[1], ref[1]) > 16 + 219 * NEARLY_BLOWN
+                    near = ref[1] > 16 + 219 * NEARLY_BLOWN
                     if undone[4] < 1 or near or (away or same) and not (same and _window_follows(row, ref, undone)):
                         undone = None
                 if other or _person_alone(row, ref):  # nothing but a tint can be told from this

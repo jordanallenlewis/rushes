@@ -118,6 +118,19 @@ for face, shirt in ((0.35, 0.85), (0.4, 0.4), (0.6, 0.6), (0.5, 0.9)):
     share = dict(skin=face, shirt=shirt)
     case(f"a lamp on the person, face {face}, shirt {shirt}", lambda n, s=share: seen(s.get(n, 1.0))(n), seen())
 case("a lamp of their own", lambda n: seen(0.75 if n in PERSON else 0.5)(n), seen())
+# Before a wall that is close to white: a lamp of their own, and another person when the long part is the dark one.
+LAMP = dict(wall=(0.7374, 0.8157, 0.7898), window=(0.7374, 0.8157, 0.7898), skin=SKIN["light"], shirt=SHIRT["white"])
+for exposure, share in ((0.7, 0.6), (0.8, 0.6), (0.7, 0.7)):
+    look = lambda n, e=exposure, s=share: seen(e * (s if n in PERSON else 1), **LAMP)(n)  # noqa: E731
+    case(f"light wall, a lamp of their own, {exposure}, {share}", look, seen(**LAMP))
+CREAM = dict(wall=(0.76, 0.83, 0.69))
+case(
+    "light wall, another person after a long dark part",
+    person("light", "black", 0.45, **CREAM),
+    person("dark", "white", **CREAM),
+    (110, 70),
+    good=person("light", "black", **CREAM),
+)
 DIM = dict(wall=(0.09, 0.085, 0.08), window=(0.09, 0.085, 0.08), card=(0.05,) * 3, dark=(0.02,) * 3)
 for skin, exposure in itertools.product(SKIN, (0.7, 0.5)):
     case(f"dim room, {skin}, {exposure}", person(skin, "blue", exposure, **DIM), person(skin, "blue", **DIM))
