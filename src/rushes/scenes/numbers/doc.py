@@ -206,7 +206,7 @@ def _drew(doc: dict, table: Table) -> tuple[tuple[str, list[str]], tuple[str, li
     called after a place could be the first that fits."""
     called = [c for c in table.columns if table.kind(c) == "number" and is_place(c)]
     first, (x, y) = _default(doc, table, ()), _default(doc, table, called)
-    refused = ("x" not in doc and x in called) or (not y and doc["kind"] not in PLACES)
+    refused = ("x" not in doc and x in called) or (table.kind(x) == "text" if doc["kind"] in PLACES else not y)
     return first, first if refused else (x, y)
 
 
@@ -235,15 +235,22 @@ def _named(doc: dict, table: Table, x: str) -> set[str]:
     ]
     for name in sorted({n for n, _ in ways if n}, key=lambda n: (-len(n), n)):  # "births in towns" is no "births"
         if len(name) == 1:
-            hit, rx = title == name, None
-        else:
-            stem = name[:-1] if len(name) > 3 and name.endswith("s") else name
-            rx = re.compile(rf"(?<!\w){re.escape(stem)}s?(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
-            hit = bool(rx.search(title))
-        if hit:
-            out |= {c for n, c in ways if n == name}
-            title = rx.sub("\n", title) if rx else title
+            if title == name:
+                out |= {c for n, c in ways if n == name}
+            continue
+        whole = _as_said(name)
+        parts = [_as_said(w) for w in re.findall(r"\w+", name) if len(w) > 1]  # "the max temp" for "temp (max)"
+        hit = [whole] if whole.search(title) else parts if len(parts) > 1 and all(p.search(title) for p in parts) else []
+        for rx in hit:
+            title = rx.sub("\n", title)
+        out |= {c for n, c in ways if n == name and hit}
     return out
+
+
+def _as_said(name: str) -> re.Pattern[str]:
+    """A name in a text: death and deaths are one; a short one ("US") is written as it is."""
+    stem = name[:-1] if len(name) > 3 and name.endswith("s") else name
+    return re.compile(rf"(?<!\w){re.escape(stem)}s?(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
 
 
 def _can_be(table: Table, c: str) -> str:
@@ -280,6 +287,9 @@ def unsure(doc: dict, table: Table) -> str:
         return ""
     if (named := _named(doc, table, x)) and y[0] not in named:
         return _other(table, named, y[0])
+    short = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$")
+    if alike := [c for c in table.columns if c in named and c != y[0] and short.sub("", c) == short.sub("", y[0])]:
+        return f"the title can name {' or '.join(repr(c) for c in (y[0], *alike))}. Name the column to draw as y"
     if doc["kind"] == "lines" and len(named) > 1:
         return f"the title names {listed([repr(c) for c in table.columns if c in named])}. Name the lines to draw as y"
     others = [c for c in table.columns if table.kind(c) == "number" and c not in (x, y[0]) and c not in places_of(table)[0]]
@@ -704,13 +714,18 @@ def resolve(doc: dict, table: Table) -> Series:
     if spots and kind == "text":
         raise ValueError(f"the column {x!r} is no year and no date. Write dates as 2012-10-29")
     # a row that says something and has no place among the others is never passed over
-    rows = []
+    rows, lost_x = [], []
     for r in range(len(table.rows)):
         p, named = col.places[r], bool(table.text(r, x)) if kind == "text" else col.places[r] is not None
         if named and p is not None:
             rows.append((p, r))
         elif any(table.number(r, c) is not None for c in needed) or _says(table, r, x):
-            raise ValueError(col.bad.get(r) or f"{table.line(r)} is filled in, but has nothing in the column {x!r}")
+            if r in col.bad:
+                raise ValueError(_each(col.bad, [r for r in range(len(table.rows)) if r in col.bad]))
+            lost_x.append(r)
+    if lost_x:
+        is_, has = ("is", "has") if len(lost_x) == 1 else ("are", "have")
+        raise ValueError(f"{table.line(*lost_x)} {is_} filled in, but {has} nothing in the column {x!r}")
     if kind == "number" and (again := turns(x, [table.number(r, x) or 0.0 for _, r in rows])):
         year = (
             ", or write the year with each: 2021-W52, 2021-12, 2021-12-31 or 2021-12-31 23:00"
@@ -736,8 +751,9 @@ def resolve(doc: dict, table: Table) -> Series:
     last = called_so(doc["to"], "to")[-1] if "to" in doc else len(rows) - 1
     if last < first:
         raise ValueError(f"{doc['from']} comes after {doc['to']}")
-    if wrong := next((w for _, r in rows[first : last + 1] for c in needed if (w := table.column(c).bad.get(r))), ""):
-        raise ValueError(wrong)
+    for c in needed:
+        if wrong := sorted(r for _, r in rows[first : last + 1] if r in table.column(c).bad):
+            raise ValueError(_each(table.column(c).bad, wrong))
     if spots and (lost := _left_out(table, [r for _, r in rows[first : last + 1]], x, (*dict.fromkeys((lat, lon, *needed)),))):
         raise ValueError(lost)
     full = [(all if spots else any)(table.number(r, c) is not None for c in needed) for _, r in rows]
@@ -814,6 +830,12 @@ def resolve(doc: dict, table: Table) -> Series:
         names = (col.names[rows[a][1]], col.names[rows[b][1]])
         s.groups.append({"rows": mine, "names": names, "mean": average(s, mine), "label": g.get("label", "")})
     return s
+
+
+def _each(bad: dict[int, str], rows: Sequence[int]) -> str:
+    """What is wrong with each of these rows; of many, the first three and how many there are."""
+    more = f"; and {len(rows) - 3} more like these" if len(rows) > 3 else ""
+    return "; ".join(bad[r] for r in rows[:3]) + more
 
 
 def _nothing(table: Table, rows: Sequence[int], column: str) -> str:

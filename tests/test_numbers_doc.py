@@ -670,6 +670,9 @@ def test_a_title_names_a_column_however_it_is_written():
     for raw, title, column in (
         ("year,GDP (USD),GDP (EUR)", "GDP (EUR)", "GDP (EUR)"),
         ("year,temp (min),temp (max)", "Temp (max) in May", "temp (max)"),
+        ("year,temp (min),temp (max)", "Max temp in May", "temp (max)"),
+        ("year,temp_min,temp_max", "The max temp", "temp_max"),
+        ("year,GDP (USD),GDP (EUR)", "GDP in EUR", "GDP (EUR)"),
         ("year,deaths,birthRate", "Birth rate", "birthRate"),
         ("year,deaths,birth rate", "The birth-rate", "birth rate"),
         ("year,rain,death", "Deaths", "death"),
@@ -678,6 +681,9 @@ def test_a_title_names_a_column_however_it_is_written():
     ):
         table_ = f"{raw}\n2001,10,20\n2002,11,21\n"
         assert f"names the column {column!r}" in numbers_of(table_, title=title)[0], title
+    found, _ = numbers_of("year,temp (min),temp (max)\n2001,10,20\n2002,11,21\n", title="Temp in May")
+    assert "'temp (min)' or 'temp (max)'" in found
+    assert numbers_of("year,temp (min),temp (max)\n2001,10,20\n2002,11,21\n", title="Temp (min) in May")[1].y == ["temp (min)"]
     assert numbers_of("year,B,A\n2001,10,20\n2002,11,21\n", title="A dry year")[1].y == ["B"]
 
 
@@ -697,6 +703,18 @@ def test_places_that_are_missing_are_named_for_every_column():
     raw = "year,lat,lon,v\n2001,,1,5\n2002,2,,5\n2003,3,3,\n2005,5,5,5\n2006,6,6,6\n"
     found, _ = numbers_of(raw, kind="map", y=["v"])
     assert all(f"Line {n} of a.csv has nothing in the column {c!r}" in found for n, c in ((2, "lat"), (3, "lon"), (4, "v")))
+
+
+def test_every_line_that_cannot_be_read_is_named():
+    assert (
+        "Lines 3 and 4 of a.csv are filled in, but have nothing in the column 'year'" in numbers_of("year,v\n2001,1\n,2\n,3\n")[0]
+    )
+    found, _ = numbers_of("year,v\n2001,1\n2002,x\n2003,3\n2004,y\n2005,5\n2006,6\n")
+    assert "Line 3 of a.csv says 'x'" in found and "Line 5 of a.csv says 'y'" in found
+
+
+def test_a_map_only_one_version_could_draw_is_drawn():
+    assert saved("longitude,latitude,city,mag\n1,2,Rome,5\n2,3,Oslo,6\n", "Two", kind="map")[1].x == "longitude"
 
 
 def test_the_advice_fits_the_column():
