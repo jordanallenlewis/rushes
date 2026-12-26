@@ -4,6 +4,7 @@ import multiprocessing
 import os
 import stat
 import time
+import traceback
 
 import pytest
 
@@ -19,8 +20,12 @@ def _create_token(root, data, start, results, index):  # noqa: ANN001
         return f"token-{index:02d}-" + "x" * 40
 
     serve_main.secrets.token_urlsafe = generate
-    start.wait()
-    results.put(serve_main.server_token(root))
+    try:
+        start.wait(60)  # until every process is ready: they ask at the same moment
+        results.put((serve_main.server_token(root), ""))
+    except BaseException:
+        results.put(("", traceback.format_exc()))
+        raise
 
 
 def test_same_root_reuses_token_across_server_starts(tmp_path, monkeypatch):
@@ -74,15 +79,16 @@ def test_concurrent_first_start_uses_one_stored_token(tmp_path, monkeypatch):
     data = str(tmp_path / "user-data")
     monkeypatch.setenv("RUSHES_DATA", data)
     ctx = multiprocessing.get_context("spawn")
-    start = ctx.Event()
+    start = ctx.Barrier(4)
     results = ctx.Queue()
     processes = [ctx.Process(target=_create_token, args=(root, data, start, results, i)) for i in range(4)]
     for process in processes:
         process.start()
-    start.set()
-    tokens = [results.get(timeout=10) for _process in processes]
+    answers = [results.get(timeout=120) for _process in processes]  # a process that fails sends its error
+    assert not any(error for _token, error in answers), "\n".join(error for _token, error in answers)
+    tokens = [token for token, _error in answers]
     for process in processes:
-        process.join(timeout=10)
+        process.join(timeout=60)
         assert process.exitcode == 0
 
     assert len(set(tokens)) == 1
