@@ -16,13 +16,15 @@ exchange (`rushes.lan`). The rows of a link live and end together:
   `rushes.lan.Pairing.ask`), with a number both screens show.
 
 `Keeper` runs beside the studio and ``rushes worker share``. It only calls devices this one is paired with: it says where
-this device listens and whether it is shared, sends kept notices and asks for the answer to an offer.
+this device listens and whether it is shared, sends kept notices and asks for the answer to an offer. The other device
+answers whether it gets through to this one (``reached``), so both can say so when a firewall keeps it out.
 
 Invariants:
 - A pair counts on both devices or on neither, whatever breaks in between. Test: tests/test_mesh.py::test_a_broken_connection_never_leaves_half_a_pair
 - A paired device changes only its own link: its address, shared or not. Test: tests/test_mesh.py::test_a_paired_device_cannot_widen_its_rights
 - A pair in one direction gets the other one only with a click on each device. Test: tests/test_mesh.py::test_an_old_pair_gets_the_other_direction_with_a_click_on_each_device
 - Removing a link on one device ends it on the other, also when that one was off. Test: tests/test_mesh.py::test_a_removed_pair_reaches_a_device_that_was_off
+- A device that is kept out is known on both sides until it gets through. Test: tests/test_mesh.py::test_both_devices_know_when_one_is_kept_out
 - Two devices paired with a third are not paired with each other. Test: tests/test_mesh.py::test_three_devices_are_paired_by_people_only
 """
 
@@ -40,7 +42,7 @@ import threading
 import time
 import urllib.parse
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,7 @@ PENDING_S = 60.0  # an unfinished pair counts for nothing and is dropped after t
 TICK_S = 10.0  # the keeper looks at the files this often; it calls nobody while nothing changed
 LOOK_S = 60.0  # ... and checks its own listener this often
 HELLO_S = 120.0  # ... and says hello to every device it is linked with this often
+KEPT_OUT_S = 30.0  # ... sooner to one that could not reach this device, which tries again then
 RETRY_S = (10.0, 30.0, 60.0)  # pauses after a device did not answer
 KEEP_NOTICE_S = 90 * 86400.0  # a removal that never reached the other device
 LINK_RE = re.compile(r"^[0-9a-f]{24}$")
@@ -85,6 +88,11 @@ def number(showing_pin: str, asking_pin: str, link: str, token: str) -> str:
     """Six digits both screens show while one device asks for the other direction: they differ when somebody else asks."""
     n = int.from_bytes(hashlib.sha256("|".join((showing_pin, asking_pin, link, token)).encode()).digest()[:8], "big")
     return lan.shown(f"{n % 10**6:06d}")
+
+
+def named(w: dict[str, Any]) -> str:
+    """What this device calls the one of the row ``w``."""
+    return said_name(w.get("name") or w.get("peer") or urllib.parse.urlsplit(w["url"]).hostname) or "a device"
 
 
 def _is_ip(host: str | None) -> bool:
@@ -267,7 +275,7 @@ class Files:
             d.grants.append(
                 {
                     "id": uuid.uuid4().hex[:12],
-                    "name": w.get("name") or w.get("peer") or urllib.parse.urlsplit(w["url"]).hostname or "a device",
+                    "name": named(w),
                     "token_sha256": digest(token),
                     "added": int(time.time()),
                     "used": None,
@@ -350,6 +358,23 @@ class Files:
             for w in d.access:
                 if w["id"] == worker_id and (link := w.pop("link", None)):
                     d.grants = [g for g in d.grants if g.get("link") != link]
+
+    def reached(self, worker_id: str, ok: bool) -> bool:
+        """The device of ``worker_id`` tried to reach this one; whether that is news. ``reached`` False stays in its row
+        until it gets through."""
+        with self.change() as d:
+            for w in d.access:
+                if w["id"] == worker_id and (w.get("reached") is not False) != ok:
+                    if ok:
+                        w.pop("reached")
+                    else:
+                        w["reached"] = False
+                    return True
+        return False
+
+    def kept_out(self) -> list[str]:
+        """The names of the paired devices that got no answer from this one when they last tried."""
+        return [named(w) for w in self.read().access if w.get("link") and "pending" not in w and w.get("reached") is False]
 
     def edit(self, worker_id: str, **values: Any) -> None:
         with self.change() as d:
@@ -487,6 +512,7 @@ class Keeper:
         self.said: dict[str, tuple[tuple[Any, ...], float]] = {}  # link -> what it was told, when
         self.after: dict[str, tuple[int, float]] = {}  # link or notice -> (misses, not before)
         self.at: tuple[tuple[str, int] | None, float] = (None, 0.0)  # where this device listens, and until when that holds
+        self.on_reach: Callable[[str, bool], None] = lambda name, ok: None  # a device gets through here now, or no longer
 
     def start(self) -> Keeper:
         threading.Thread(target=self._run, daemon=True, name="rushes-mesh").start()
@@ -513,6 +539,7 @@ class Keeper:
     def nudge(self) -> None:
         """Something changed on this device: tell the others now, those that did not answer before too."""
         self.after.clear()
+        self.said.clear()
         self.at = (None, 0.0)
         self.woken.set()
 
@@ -556,10 +583,11 @@ class Keeper:
             told, when = self.said.get(w["link"], ((), 0.0))
             if self.closing.is_set() or not self._due(w["link"]):
                 continue
-            if told == state and time.monotonic() - when < HELLO_S and w.get("sharing") is not False:
+            every = KEPT_OUT_S if at and w.get("reached") is False else HELLO_S
+            if told == state and time.monotonic() - when < every and w.get("sharing") is not False:
                 continue
             try:
-                hello(self.files, w, at)
+                got = hello(self.files, w, at)
             except workers.Unpaired:
                 self.files.forget(link=w["link"], tell=False)
             except workers.PairError:  # off, asleep, or an older Rushes now
@@ -567,6 +595,9 @@ class Keeper:
             else:
                 self.said[w["link"]] = (state, time.monotonic())
                 self.after.pop(w["link"], None)
+                ok = got.get("reached")
+                if at and isinstance(ok, bool) and self.files.reached(w["id"], ok):
+                    self.on_reach(named(w), ok)
                 if w.get("sharing") is False:  # it answers here, so it is shared
                     self.files.edit(w["id"], sharing=True)
 

@@ -216,6 +216,39 @@ def test_linux(monkeypatch, tmp_path):
     assert fw.linux(HOST, PORT).state == "open"
     fw.UFW.write_text("# x\nENABLED=yes\n")
     assert fw.linux("fd12::3", PORT).command == "sudo ufw allow proto tcp from fc00::/7 to any port 8792"
+    assert fw.linux("fd12::3", PORT).undo == "sudo ufw delete allow proto tcp from fc00::/7 to any port 8792"
+
+
+def test_linux_rules_somebody_wrote_are_not_taken_for_none(monkeypatch, tmp_path):
+    monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
+    _commands(monkeypatch, {"nftables": 0})
+    a = fw.linux(HOST, PORT)
+    assert a.state == "check" and "nftables" in a.text and "8792" in a.steps[0] and not a.command
+    _commands(monkeypatch, {"nftables": 3, "iptables": 3, "netfilter": 3})
+    assert fw.linux(HOST, PORT).state == "open"
+
+
+def test_the_permission_of_linux_can_be_taken_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
+    _commands(monkeypatch, {"--state": 0, "--query": 1})
+    a = fw.linux(HOST, PORT)
+    assert a.undo == a.command.replace("--add-", "--remove-") != a.command and a.public()["undo"] == a.undo
+    _commands(monkeypatch, {"--state": 0, "--query-port": 1, "--query-rich": 0})  # the command was run
+    assert fw.linux(HOST, PORT).state == "open" and fw.linux(HOST, PORT).undo == a.undo
+    _commands(monkeypatch, {"--state": 0, "--query-port": 0})  # open for something else: not Rushes' to close
+    assert fw.linux(HOST, PORT).undo == ""
+
+
+def test_the_terminal_says_when_a_device_is_kept_out(monkeypatch, capsys):
+    monkeypatch.setattr(fw, "check", lambda host, port: fw.Answer("check", "ufw is on.", ("Run this:",), "sudo ufw allow x"))
+    worker._say_reach("tower", False, HOST, PORT)
+    said = capsys.readouterr().out
+    assert "tower gets no answer from this device. ufw is on." in said and "  sudo ufw allow x" in said
+    monkeypatch.setattr(fw, "check", lambda host, port: fw.Answer("open", "Off."))
+    worker._say_reach("tower", False, HOST, PORT)
+    assert "same network" in capsys.readouterr().out
+    worker._say_reach("tower", True, HOST, PORT)
+    assert "tower reaches this device now" in capsys.readouterr().out
 
 
 def test_the_other_computer_says_where_to_look(monkeypatch):

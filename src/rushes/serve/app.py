@@ -2162,10 +2162,10 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "Sharing is off.", fix="Switch on Others may use this device first.")
         parts = sharing.worker.preparation
         if set(body) == {"automatic"} and isinstance(body["automatic"], bool):
-            with parts.lock:
-                parts.automatic = body["automatic"]
-                if not parts.automatic and parts.job.get("state") == "downloading":
-                    parts.cancel()
+            try:
+                await anyio.to_thread.run_sync(parts.allow_all, body["automatic"])
+            except ValueError as e:
+                raise RushesError("bad_input", str(e), fix="Free some disk space, then switch it again.") from e
         elif set(body) == {"key", "allow"} and isinstance(body["allow"], bool):
             try:
                 await anyio.to_thread.run_sync(parts.decide, body["key"], body["allow"])
@@ -2395,23 +2395,36 @@ def build_app(cfg: Config) -> Starlette:
         from .. import firewall  # noqa: PLC0415
 
         answer, at = shared.get("firewall") or (None, 0.0)
-        reached = bool(getattr(s, "reached", False))
-        if s is not None and answer is not None and not reached and time.monotonic() - at > FIREWALL_AGAIN_S:
+        out = kept_out() if s is not None else []
+        # who once got in proves nothing about a network that is public now, or about a device that gets no answer today
+        reached = bool(getattr(s, "reached", False)) and not out and not (answer is not None and answer.stops)
+        every = FIREWALL_LATER_S if reached else FIREWALL_AGAIN_S
+        if s is not None and answer is not None and time.monotonic() - at > every:
             shared["firewall"] = (answer, time.monotonic())  # one look at a time, behind this answer
 
             def look() -> None:
                 found = firewall.check(shared["host"], cfg.share_port)
                 if shared.get("on") is s:
                     shared["firewall"] = (found, time.monotonic())
+                    if found.state != answer.state:
+                        keeper.nudge()  # the paired devices try to get through now
 
             threading.Thread(target=look, daemon=True, name="rushes-firewall").start()
         asks = answer is not None and answer.state == "ask" and sys.platform == "win32"
         return {
-            **(answer.public() if answer is not None else {"state": None, "text": "", "steps": [], "command": ""}),
+            **(answer.public() if answer is not None else {"state": None, "text": "", "steps": [], "command": "", "undo": ""}),
             "scope": firewall.scope(cfg.share_port) if asks else "",
             "reached": reached,
+            "kept_out": out,
             "permission": firewall.permitted(),
+            **({"undo": shared["undo"]} if s is None and shared.get("undo") else {}),
         }
+
+    def kept_out() -> list[str]:
+        try:
+            return keeper.files.kept_out()
+        except OSError:  # it cannot be read now: the next look
+            return []
 
     def forget_permission() -> dict:
         from .. import firewall  # noqa: PLC0415
@@ -2483,7 +2496,8 @@ def build_app(cfg: Config) -> Starlette:
                 shared.pop("waiting", None)
                 if s := shared.pop("on", None):
                     s.stop()
-                shared.pop("firewall", None)
+                if before := shared.pop("firewall", None):
+                    shared["undo"] = before[0].undo  # how to take back a permission the person gave in a terminal
             try:
                 if s := shared.get("on"):
                     share_again.remember(share_folder(), s.server.server_address[0])
@@ -3308,7 +3322,8 @@ async def _body(request: Request) -> dict:
     return _parse(await request.body())
 
 
-FIREWALL_AGAIN_S = 30.0  # while no other computer has connected, the firewall is read again this often
+FIREWALL_AGAIN_S = 30.0  # while no other computer gets in, the firewall is read again this often
+FIREWALL_LATER_S = 300.0  # ... and this often once one did: the network may be another one, or public, by now
 SMALL_BODY = 64 << 10  # a JSON body of the new-project endpoints: names and flags only
 
 

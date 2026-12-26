@@ -9,7 +9,8 @@ Cancel there stores nothing. macOS has no such rule by port, so its own question
 asks; the command that opens the port is shown.
 
 A computer cannot test from the inside whether others reach it. `check` says what the firewall is set to; the proof is
-another computer that connected (`rushes.worker.Sharing.reached`).
+another computer that connected (`rushes.worker.Sharing.reached`), and a paired one that tries on request and gets no
+answer proves the opposite (`rushes.mesh.Files.kept_out`).
 
 Invariants:
 - Reading changes nothing, and a firewall that cannot be read never stops sharing. Test: tests/test_firewall.py::test_a_firewall_that_cannot_be_read_does_not_stop_sharing
@@ -46,6 +47,7 @@ class Answer:
     text: str
     steps: tuple[str, ...] = ()
     command: str = ""  # for a terminal (Linux)
+    undo: str = ""  # the command that takes the permission of ``command`` back
     announce: bool = True  # announcing this computer would raise no question of its own
     remove: tuple[str, ...] = field(default=(), repr=False)  # the question's stored blocks that `allow` removes
     profile: str = "Private"
@@ -55,7 +57,7 @@ class Answer:
         return self.state in ("ask", "blocked")
 
     def public(self) -> dict[str, Any]:
-        return {"state": self.state, "text": self.text, "steps": list(self.steps), "command": self.command}
+        return {"state": self.state, "text": self.text, "steps": list(self.steps), "command": self.command, "undo": self.undo}
 
 
 def program() -> str:
@@ -495,6 +497,17 @@ _BLOCKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "1
 UFW = Path("/etc/ufw/ufw.conf")
 
 
+def _own_rules() -> str:
+    """A service that loads firewall rules somebody wrote for this device, when one is active."""
+    for name in ("nftables", "iptables", "netfilter-persistent"):
+        try:
+            if _run(["systemctl", "is-active", "--quiet", name]).returncode == 0:
+                return name
+        except (OSError, subprocess.TimeoutExpired):  # another way to start services
+            return ""
+    return ""
+
+
 def linux(host: str, port: int) -> Answer:
     """Nothing asks on Linux. Only an administrator reads the rules, so Rushes says what it can see and the command."""
     ip = ipaddress.ip_address(host)
@@ -513,19 +526,31 @@ def linux(host: str, port: int) -> Answer:
             "The firewall ufw is on. Rushes may not read its rules, so it cannot say if other devices get in.",
             terminal,
             f"sudo ufw allow proto tcp from {near} to any port {port}",
+            f"sudo ufw delete allow proto tcp from {near} to any port {port}",
         )
     try:
         on = _run(["firewall-cmd", "--state"]).returncode == 0
     except OSError:  # not installed
         on = False
     if not on:
+        if name := _own_rules():
+            return Answer(
+                "check",
+                f"This device has firewall rules of its own ({name}). Only an administrator can read them, so Rushes cannot "
+                "say if other devices get in.",
+                (f"If another device gets no answer, allow TCP port {port} from {near} in those rules.",),
+            )
         return Answer("open", "Rushes found no firewall on this device that keeps others out.")
     rule = f'rule family="ipv{ip.version}" source address="{near}" port port="{port}" protocol="tcp" accept'
-    if any(_run(["firewall-cmd", q]).returncode == 0 for q in (f"--query-port={port}/tcp", f"--query-rich-rule={rule}")):
+    undo = f"sudo firewall-cmd --remove-rich-rule='{rule}'"
+    if _run(["firewall-cmd", f"--query-port={port}/tcp"]).returncode == 0:
         return Answer("open", "The firewall on this device lets others reach Rushes.")
+    if _run(["firewall-cmd", f"--query-rich-rule={rule}"]).returncode == 0:
+        return Answer("open", "The firewall on this device lets others reach Rushes.", undo=undo)
     return Answer(
         "check",
         "The firewall firewalld is on and does not list the port Rushes shares on, so other devices may not get in.",
         terminal,
         f"sudo firewall-cmd --add-rich-rule='{rule}'",
+        undo,
     )

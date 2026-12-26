@@ -807,3 +807,53 @@ def test_two_real_processes_pair_both_ways(tmp_path):
         for p in procs.values():
             p.kill()
             p.wait(20)
+
+
+def test_both_devices_know_when_one_is_kept_out(two, monkeypatch):
+    """No device can test its own firewall from the inside: the paired one tries, and says whether it got through."""
+    desk, tower = two
+    desk.pair(tower)
+    monkeypatch.setattr(lan, "REACH_EVERY_S", 0.0)
+    real, tries, out = lan.peer_fingerprint, [], [False]
+
+    def peer(url, timeout=10.0):  # noqa: ANN001, ANN202
+        if timeout == lan.REACH_S and desk.host in url:
+            tries.append(url)
+            if out[0]:
+                raise TimeoutError("dropped")
+        return real(url, timeout)
+
+    monkeypatch.setattr(lan, "peer_fingerprint", peer)
+    news = []
+    desk.keeper.on_reach = lambda name, ok: news.append((name, ok))
+    desk.tick()
+    assert desk.files.kept_out() == [] and tries == [desk.sharing.url] and news == []
+    out[0] = True  # the network of the desk is a public one now, for example
+    desk.tick()
+    desk.tick()
+    assert desk.files.kept_out() == ["tower"] and news == [("tower", False)], "said once"
+    out[0] = False
+    desk.tick()
+    assert desk.files.kept_out() == [] and news[-1] == ("tower", True)
+    monkeypatch.setattr(lan, "REACH_EVERY_S", 60.0)
+    before = len(tries)
+    out[0] = True
+    desk.tick()
+    desk.tick()
+    assert len(tries) == before and desk.files.kept_out() == []  # not tried again so soon, and nothing is made up
+
+
+def test_a_device_is_tried_only_where_it_calls_from(two, monkeypatch):
+    """A paired device names a port, never an address: this one tries no third computer for it."""
+    desk, tower = two
+    desk.pair(tower)
+    monkeypatch.setattr(lan, "REACH_EVERY_S", 0.0)
+    tried = []
+    monkeypatch.setattr(lan, "peer_fingerprint", lambda url, timeout: tried.append(url) or "0" * 64)
+    (w,) = desk.uses()
+    body = {"link": w["link"], "port": 9, "sharing": True, "name": "x", "url": "https://192.0.2.7:9", "address": "192.0.2.7"}
+    got = workers._post(w["url"], "/v1/pair/here", body, w["pin"], w["token"], source=desk.host)
+    assert tried == [f"https://{desk.host}:9"] and got["reached"] is False  # another certificate is not that device
+    body["sharing"] = False
+    assert "reached" not in workers._post(w["url"], "/v1/pair/here", body, w["pin"], w["token"], source=desk.host)
+    assert len(tried) == 1

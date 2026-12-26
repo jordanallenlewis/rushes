@@ -69,7 +69,8 @@ CODE_S = 120.0  # how long an opened code may be typed
 MAX_TRIES = 3  # exchanges (guesses) one code takes
 CERT_DAYS = 3650
 SHARE_PORT = 8792
-REACH_S = 3.0  # a new pair: how long this device tries to reach the other one before it says it cannot
+REACH_S = 3.0  # how long this device tries to reach a paired one before it says it cannot
+REACH_EVERY_S = 15.0  # ... and at most this often for each
 USED_EVERY_S = 60.0  # a pair's "last used" is written at most this often
 
 # SPAKE2 identities and the two confirmation labels. The worker's identity carries its certificate's sha256, so the
@@ -437,6 +438,7 @@ class Pairing:
         self._written_used: dict[str, float] = {}
         self._asked: dict[str, dict[str, Any]] = {}  # pair id -> what it asks (`ask`)
         self._not_now: dict[str, tuple[str, float]] = {}  # pair id -> (the link refused, when)
+        self._tried: dict[str, float] = {}  # link -> when this device last tried to reach that one
 
     # ---- pairs
     def _entries(self) -> list[dict[str, Any]]:
@@ -507,18 +509,28 @@ class Pairing:
 
     # ---- a paired device about itself
     def here(self, token: str, address: str, body: dict[str, Any]) -> dict[str, Any]:
-        """``POST /v1/pair/here``: `rushes.mesh.Files.here`, and for a new pair whether this device reaches that one."""
+        """``POST /v1/pair/here``: `rushes.mesh.Files.here`, and whether this device reaches that one (``reached``): no
+        device can test from the inside whether its firewall lets others in, so a paired one tries. Only the address the
+        call came from is tried, and only the certificate pinned for it counts."""
         answer, new = self.files.here(token, address, body)
-        if new is None:
-            return answer
-        if (c := self.code) is not None:
+        if new is not None and (c := self.code) is not None:
             c.done.clear()  # the client has its token: nothing here keeps it any longer
-        w = self.files.read().reach(new["link"])
-        if w is not None and w.get("sharing"):
+        link = str(answer.get("link") or "")
+        w = self.files.read().reach(link)
+        now = self.clock()
+        if (
+            w is not None
+            and w.get("sharing")
+            and body.get("link") == link
+            and (new is not None or now - self._tried.get(link, float("-inf")) >= REACH_EVERY_S)
+        ):
+            self._tried[link] = now
             try:
                 answer["reached"] = peer_fingerprint(w["url"], REACH_S) == w["pin"]
             except (OSError, ValueError):
                 answer["reached"] = False
+        if new is None:
+            return answer
         self.on_pair(self._row(new) | {"reached": answer.get("reached")})
         return answer
 
