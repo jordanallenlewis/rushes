@@ -258,6 +258,8 @@ def test_the_light_step_says_it_and_how_to_leave_the_part_out(tmp_path, ctx_fact
         ctx.w("analysis.json").touch()
         said = []
         monkeypatch.setattr(ctx.events, "notice", lambda kind, message, said=said, **k: said.append((kind, message, k["fix"])))
+        logged = []
+        monkeypatch.setattr("rushes.stages.picture.log", lambda line, logged=logged: logged.append(line))
         picture(ctx)
         steps = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]["steps"]
         assert bool(steps) == bool(said) == named
@@ -265,6 +267,8 @@ def test_the_light_step_says_it_and_how_to_leave_the_part_out(tmp_path, ctx_fact
             kind, message, fix = said[0]
             assert kind == "warning" and "From 0:00 to 0:06" in message
             assert fix.endswith("rushes edits leave-out <take> 0:00-0:06")
+            assert [line for line in logged if message in line and fix[1:] in line], "a terminal shows it too"
+        assert len(logged) == 1 + named
 
 
 def test_a_window_without_a_twin_does_not_brighten_the_room():

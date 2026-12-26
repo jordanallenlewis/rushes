@@ -87,16 +87,14 @@ def _say_steps(ctx: Ctx, steps: list[dict], fps: float) -> None:
     longest = sorted(steps, key=lambda s: s["src0"] - s["src1"])[:STEPS_SAID]
     for step in sorted(longest, key=lambda s: s["src0"]):
         more = len(steps) - len(longest) if step is longest[0] else 0
-        ctx.events.notice(
-            "warning",
-            f"{step_text(step)}. Where the two meet in the video, the change shows."
-            + (
-                f" {more} shorter part{'s' if more > 1 else ''} of the recording also differ{'s' if more == 1 else ''}."
-                if more
-                else ""
-            ),
-            fix=f"to leave that part out: rushes edits leave-out <take> {clock_span(step['src0'], step['src1'], fps)}",
+        message = f"{step_text(step)}. Where the two meet in the video, the change shows." + (
+            f" {more} shorter part{'s' if more > 1 else ''} of the recording also differ{'s' if more == 1 else ''}."
+            if more
+            else ""
         )
+        fix = f"to leave that part out: rushes edits leave-out <take> {clock_span(step['src0'], step['src1'], fps)}"
+        log(f"WARNING: picture: {message} {fix[0].upper()}{fix[1:]}")
+        ctx.events.notice("warning", message, fix=fix)
 
 
 @stage(
