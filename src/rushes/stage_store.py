@@ -341,7 +341,8 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                     h.close()
                 shutil.rmtree(tmp_path, ignore_errors=True)
                 shutil.rmtree(bak_path, ignore_errors=True)
-            (d / MANIFEST).touch()  # most recently used
+            with contextlib.suppress(OSError):
+                (d / MANIFEST).touch()  # most recently used
             return dict(man.get("record") or {})
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not isinstance(e, FileNotFoundError):

@@ -230,6 +230,13 @@ def _say(ctx: Ctx, name: str, record: dict | None, *, whole: bool = False) -> di
     return was
 
 
+def _untouched(ctx: Ctx, name: str, record: dict | None) -> bool:
+    """Whether every file of the result ``record`` stands for is still the one its step wrote."""
+    p, key = _pipeline(), (record or {}).get("key")
+    files = p.load_state(ctx).get("files") or {}
+    return all(p._file_id(ctx.outdir / r) == f["id"] for r, f in files.items() if f["stage"] == name and f["key"] == key)
+
+
 def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     p = _pipeline()
     man = _found(ctx, st, key)
@@ -241,7 +248,7 @@ def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     try:
         record = stage_store.restore(ctx, st.name, man["key"], home=ctx.outdir)
     finally:
-        if record is None:  # nothing was moved
+        if record is None and _untouched(ctx, st.name, was):  # nothing was moved, or all of it is back
             _say(ctx, st.name, was, whole=True)
     if record is None:
         return False

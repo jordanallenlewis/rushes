@@ -218,6 +218,49 @@ def test_an_undo_stopped_after_every_file_step(tmp_path, monkeypatch, capsys):
     assert said == {"running", "done"} and record["key"] == "key 0" and all(goes)
 
 
+@pytest.mark.parametrize("fails", ["at its cleaning up", "with a note it cannot touch", "and cannot take it back"])
+@needs_ffmpeg
+def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path, monkeypatch):
+    """Ctrl-C or a bad disk after the files moved: the step may say it is done only where all of them are the ones it made."""
+    from rushes import kept, stage_store
+
+    monkeypatch.setattr(kept, "FREE_GB", 0)
+    ctx, truth = _two_results(tmp_path, monkeypatch, lambda ctx, n: kept._keep(ctx, "shorts", f"key {n - 1}"))
+    if fails == "at its cleaning up":
+        real, said = stage_store.shutil.rmtree, []
+
+        def stops(path, **k):  # noqa: ANN001, ANN003, ANN202
+            if ".store-" in str(path) and not said:
+                said.append(path)
+                raise KeyboardInterrupt
+            real(path, **k)
+
+        monkeypatch.setattr(stage_store.shutil, "rmtree", stops)
+    elif fails == "with a note it cannot touch":
+        real_touch = Path.touch
+        no = lambda p, *a, **k: (_ for _ in ()).throw(PermissionError()) if p.name == "manifest.json" else real_touch(p, *a, **k)  # noqa: E731
+        monkeypatch.setattr(Path, "touch", no)
+    else:
+        move, count = stage_store._move, []
+
+        def breaks(*a):  # noqa: ANN002, ANN202
+            count.append(a)
+            if len(count) > 6:
+                raise OSError(5, "Input/output error")
+            move(*a)
+
+        monkeypatch.setattr(stage_store, "_move", breaks)
+    try:
+        kept.bring_one(ctx, load_stages()["shorts"], "key 0")
+    except KeyboardInterrupt:
+        pass
+    record = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))["stages"]["shorts"]
+    if fails == "with a note it cannot touch":
+        assert (record["status"], record["key"]) == ("done", "key 0") and not _is_true(ctx, truth)
+    else:
+        assert record["status"] == "running"
+
+
 @needs_fork
 @needs_ffmpeg
 def test_going_back_to_a_version_stopped_after_every_file_step(tmp_path, monkeypatch, capsys):
@@ -354,6 +397,32 @@ def test_a_wall_stopped_after_every_file_step(old, new, tmp_path):
     assert sorted(p.name for p in out.parent.iterdir()) == sorted(
         ["wall.mp4", "wall.json", *(["wall.credits.txt"] if WALLS[new].get("owes") else [])]
     )
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("generated", [True, False])
+def test_a_reel_and_a_copy_say_whether_they_were_generated(generated, tmp_path, monkeypatch, capsys):
+    from rushes import project_desk
+
+    from .test_credit_everywhere import _reel
+
+    ctx, build = _all_at_once(tmp_path, generated=generated), ["1st"]
+    _quick(monkeypatch, build)
+    _choose(ctx, (0, 1))
+    load_stages()["shorts"].fn(ctx)
+    _package(ctx), _pass(ctx)
+    master = ctx.o("master.mp4")
+    made = {"file": str(master), "runtime": 10.0, "width": 960, "height": 540, "captions_burned": True, "pieces": 1}
+    facts = made_facts.Facts({"a": "picture"} if generated else {}).record(master)
+    write_artifact(ctx.o("master.json"), "master", made | {"shown": owed.of_run(ctx.outdir, ctx.p), "generated": facts})
+    _reel(ctx, capsys, monkeypatch)
+    assert made_facts.look(ctx.take.parent / "reel.mp4").generated is generated
+    other = tmp_path / "other"
+    other.mkdir()
+    for file in (ctx.o("short_1.mp4"), ctx.take.parent / "reel.mp4"):
+        project_desk.add(other, [str(file)])
+        assert made_facts.look(other / file.name).generated is generated
+        assert "Jane Doe" in owed.block(owed.of_file(other / file.name))
 
 
 @pytest.mark.parametrize("stops", ["before", "after"])
