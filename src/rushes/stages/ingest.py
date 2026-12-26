@@ -862,7 +862,7 @@ def sound_holes(src: Path, track: int) -> list[tuple[float, float]]:
     if shake >= 0.002:
         rise[-48:] = 0  # too close to the end to tell
     found, filled = [], 0.0
-    for k in np.flatnonzero(rise >= max(HOLE_S, 2 * shake)):
+    for k in np.flatnonzero(rise >= max(HOLE_S, 2 * shake)).tolist():
         found.append((float(played[k + 1]) + filled, float(rise[k])))
         filled += float(rise[k])
     return found
