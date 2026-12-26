@@ -507,14 +507,15 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
     return st
 
 
-def birefnet_model(accel: str = "auto", model: str = "auto") -> str:
-    """Use the same memory thresholds as the matte engine, including General Lite on CPU."""
+def birefnet_model(accel: str = "auto", model: str = "auto", *, downloaded: bool = False) -> str:
+    """Use the same memory thresholds as the matte engine, including General Lite on CPU. ``downloaded``: the one a run
+    takes now, which may be a smaller one that is there."""
     from . import hardware  # noqa: PLC0415
-    from .engines.matte_birefnet import MODELS, auto_model  # noqa: PLC0415
+    from .engines.matte_birefnet import MODELS, auto_model, downloaded_model  # noqa: PLC0415
 
     if accel == "auto":
         accel = next((b for b in ("cuda", "rocm") if hardware.gpu_vram_gb(b)), "cpu")
-    return MODELS[model if model in MODELS else auto_model(accel)[0]]
+    return MODELS[model if model in MODELS else (downloaded_model if downloaded else auto_model)(accel)[0]]
 
 
 def best_plan() -> dict:

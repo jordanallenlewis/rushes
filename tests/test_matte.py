@@ -1002,7 +1002,7 @@ def test_end_of_rush_decoders_hold_for_picture_delay(tmp_path, fps, rate, delay_
 
     assert len(_render_means(rush, start, frames, fps, tail_clone)) == frames
     assert len(list(decode_range(rush, start, start + frames, fps, tail_clone=tail_clone))) == frames
-    assert f"tpad=stop_mode=clone:stop={tail_clone}" in _vf(fps, start, start + frames, "null", tail_clone=tail_clone)[1]
+    assert f"tpad=stop_mode=clone:stop={tail_clone}" in _vf(rush, fps, start, start + frames, "null", tail_clone=tail_clone)[1]
     vs = video_stream(probe(rush))
     lay = layout(planar_fmt(str(vs["pix_fmt"])))
     size = (int(vs["width"]), int(vs["height"]))

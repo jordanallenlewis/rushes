@@ -90,6 +90,7 @@ const RULES: Rule[] = [
   // the time in the text is the processor's, whatever does the work
   { on: /^Running the matte locally on cpu\. .+? is ([\d.]+) (min|hours)\./, say: (m) => `This computer cuts you out of the background itself. That takes about ${m[2] === 'min' ? many(m[1], 'minute') : many(m[1], 'hour')}.` },
   { on: /^Running the matte locally on /, say: 'This computer cuts you out of the background itself.' },
+  { on: /^The person is cut out with the \S+ model\. The better /, say: 'A better model for cutting you out fits your graphics card, but it isn’t downloaded yet. A smaller one is used.' },
   { on: /^matte on the remote GPU/, say: 'Cutting you out of the background takes longer, because the other computer is short of graphics memory.' },
 
   // the words
@@ -131,6 +132,10 @@ const RULES: Rule[] = [
   { on: /^There is no sentence (\d+) in this recording/, say: (m) => `I couldn’t make one of the Shorts you chose, because sentence ${m[1]} is not in this recording.` },
   { on: /^The Short cannot be made: sentence (\d+) .*is not in the finished video/, say: (m) => `I couldn’t make one of the Shorts you chose, because sentence ${m[1]} is not in the finished video.` },
   { on: /^The Short cannot be made: in the finished video sentence (\d+) .*comes after sentence (\d+)/, say: (m) => `I couldn’t make one of the Shorts you chose, because sentence ${m[1]} comes after sentence ${m[2]} in the finished video.` },
+  { on: /^the last picture of ([^"“]+) comes at [\d.]+ s; the edit needs it for longer/, say: (m) => `The picture of ${m[1]} ends early, so its last picture stays on screen until the sound ends.` },
+  { on: /^(?!expected feature )([^"“]+) was cut without encoding it again, so it is read from its start/, say: (m) => `${m[1]} was trimmed in a way that makes this step slower. Export it once from a video program, and it goes faster.` },
+  { on: /^the (main|cam) picture ends ([\d.]+)s before the take's sound/, say: (m) => `The ${m[1] === 'cam' ? 'camera picture' : 'picture of your recording'} ends ${many(Number(m[2]), 'second')} before ${m[1] === 'cam' ? 'the' : 'its'} sound. If those words stay in, the last picture stands still.` },
+  { on: /^This run is likely to need about ([\d.]+) (GB|MB) of working space, and ([\d.]+) (GB|MB) are free/, say: (m) => `Your disk may be too full for this video: it needs about ${Math.round(Number(m[1]))} ${m[2]} and ${Math.round(Number(m[3]))} ${m[4]} are free. Please make some room.` },
   { on: /^short (\d+): layout checks failed/, say: (m) => `Some graphics may be hard to see in short ${m[1]}.` },
   { on: /^short .*layout checks failed/, say: 'Some graphics may be hard to see in the short video.' },
   { on: /^short (\d+): .+; the Short is built from the source pieces/, say: (m) => `Short ${m[1]} may look different from the video, because I made it from the original recording.` },

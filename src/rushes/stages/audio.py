@@ -39,7 +39,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
+from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
 from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -204,7 +204,9 @@ def splice(
     first_onset: float | None = None,
     prohibited: list[tuple[float, float]] | None = None,
 ) -> None:
-    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
+    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``), each as long as it is heard (``split``,
+    ``rushes.timeline``). Untimed fades use the v0.1 ffmpeg splice."""
+    pieces = heard_pieces(pieces)
     tight_head = first_onset is not None and pieces and first_onset - pieces[0]["src0"] < fade_ms / 1000
     if joins == "fade" and not words and not tight_head:
         graph = splice_graph(pieces, fade_ms)
@@ -761,7 +763,7 @@ def _unended(facts: dict) -> list[str]:
 @stage(
     "audio",
     pins=["audio"],
-    version=7,
+    version=8,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),

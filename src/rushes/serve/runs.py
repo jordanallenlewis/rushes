@@ -1,7 +1,7 @@
 """Run control for ``rushes serve``: each run is ``rushes run ... --json --events fd:N`` in its own process group.
 
 The server reads the event pipe and stdout continuously (a pipe that is not read blocks the run), keeps the last event
-and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels (SIGTERM, then SIGKILL) the whole group.
+and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels it (SIGTERM to the run, then SIGKILL to the whole group).
 Windows has no process groups: there a run is in a Job Object of its own (`rushes.procs`), and cancelling ends
 everything in it.
 """
@@ -382,13 +382,13 @@ class Runs:
             run.state = "cancelled" if run.cancelled else ("done" if rc == 0 else "failed")
             run.done.set()
 
-    def _signal(self, run: Run, sig: int) -> None:
-        """Signal the run's process group; the caller holds ``run.lock``. Never once the leader is reaped (the group id
+    def _signal(self, run: Run, sig: int, *, whole: bool = True) -> None:
+        """Signal the run's process group, or the run alone; the caller holds ``run.lock``. Never once the leader is reaped (the group id
         could then be reused)."""
         if run.reaped:
             return
         try:
-            os.killpg(run.proc.pid, sig)
+            (os.killpg if whole else os.kill)(run.proc.pid, sig)
         except ProcessLookupError:
             pass
 
@@ -403,7 +403,7 @@ class Runs:
             if os.name != "posix":
                 procs.terminate_job(run.proc._rushes_job)  # type: ignore[attr-defined] (the run and all it started)
             else:
-                self._signal(run, signal.SIGTERM)
+                self._signal(run, signal.SIGTERM, whole=False)  # the run ends its programs: one that stops first is a failed step
                 if run.state == "paused":
                     self._signal(run, signal.SIGCONT)  # a stopped process cannot handle SIGTERM
 

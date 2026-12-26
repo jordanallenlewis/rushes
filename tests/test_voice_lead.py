@@ -216,7 +216,10 @@ def test_nothing_is_judged_when_the_key_is_off(tmp_path):
 
 
 @ffmpeg_only
-def test_broll_stage_and_render_keep_the_lead(tmp_path):
+@pytest.mark.parametrize(
+    ("key", "lead"), [({"cut.voice_lead_frames": 5}, 5), ({"cut.split_edits": "subtle"}, 6)], ids=["own", "split"]
+)
+def test_broll_stage_and_render_keep_the_lead(tmp_path, key, lead):
     """The real stages: a take with known onsets, a b-roll clip, the rendered master measured by the gate."""
     import soundfile as sf
 
@@ -243,7 +246,7 @@ def test_broll_stage_and_render_keep_the_lead(tmp_path):
         "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", take / "take.mp4")  # fmt: skip
     _screen(take / "map.mp4", 6.0)
     prof = load("talking-head", hardware="cpu", overrides=["render.width=320", "render.height=180"])
-    prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False, "cut.voice_lead_frames": 5})
+    prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False, **key})
     prof.values["broll.inserts"] = {"map": {"file": "map*", "kind": "footage", "phrases": ["storms"], "min_s": 2.0, "max_s": 4.0}}
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     ing = {"main": str(take / "take.mp4"), "cam": None, "duration": 12.0, "fps": FPS, "offsets": {}, "warnings": []}
@@ -270,11 +273,13 @@ def test_broll_stage_and_render_keep_the_lead(tmp_path):
     ctx.stage = "broll"
     broll_stage(ctx)
     (span,) = read_artifact(ctx.w("broll.json"), "broll")["spans"]
-    assert span["voice"]["lead"] == 5
+    assert span["voice"]["lead"] == lead and ("voice_out" in span) == ("cut.split_edits" in key)
     ctx.stage = "render"
     render(ctx)
     r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
     qa.voice_lead_gate(r)
     assert r.gates == {"voice_lead": True}, r.info
-    (m,) = r.info["voice_lead"]["changes"]
-    assert m["measured_frames"] == pytest.approx(5, abs=2.5)  # an eased fade shows a frame or two after it starts
+    changes = r.info["voice_lead"]["changes"]
+    assert len(changes) == (2 if "voice_out" in span else 1)  # into the picture, and with split edits back out of it
+    for m in changes:
+        assert m["measured_frames"] == pytest.approx(lead, abs=2.5)  # an eased fade shows a frame or two after it starts

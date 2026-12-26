@@ -132,7 +132,7 @@ def _read_json(f: Path) -> Any:
 
     try:
         return json.loads(read_text_shared(f, encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # nested without end: damaged like any other
         return None
 
 
@@ -145,7 +145,7 @@ def read_doc(f: Path) -> dict[str, Any]:
         doc = json.loads(read_text_shared(f, encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return doc if isinstance(doc, dict) else {}
 

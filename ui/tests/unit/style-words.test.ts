@@ -1,8 +1,11 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../src/lib/api';
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
-import { problemsOf, sayChanges, sayCopy, sayFacts, sayValue, styleName, trouble, when } from '../../src/lib/styleWords';
-import type { Envelope } from '../../src/lib/types';
+import { problemsOf, sayChanges, sayCopy, sayFacts, sayMeasured, sayValue, sayWhat, sentence, styleName, styleOfLink, trouble, when } from '../../src/lib/styleWords';
+import { KEYS, saidBy, saySettings } from '../../src/lib/styleSettings';
+import type { Envelope, StyleFacts } from '../../src/lib/types';
 
 const facts = { 'cut.max_pause': 0.3, 'captions.burn': true, 'captions.size': 0.11, 'moves.style': 'energetic', 'sound.music': 'none', 'render.width': 1920, 'render.height': 1080 };
 const error = (code: string, status = 409, message = 'the hub said no', more = {}) => new ApiError(status, { rushes_json: 1, command: 'x', ok: false, data: { code, ...more }, error: { kind: 'usage', message, fix: 'rushes profile sign-in' }, warnings: [] } as unknown as Envelope);
@@ -82,5 +85,101 @@ describe('addresses', () => {
     expect(parseHash('#/styles/@sam').section).toBe('@sam');
     expect(parseHash('#/profiles/my-show/share')).toMatchObject({ view: 'styles', section: 'share:my-show' });
     expect(parseHash('#/profiles/my-show').view).toBe('profiles');
+  });
+});
+
+describe('everything a style sets, in words', () => {
+  const row = (key: string, value: unknown, label = 'Name: of it', about = 'What it is for') => ({ key, label, about, value, usual: null });
+  it('groups what people notice first and never shows a code in it', () => {
+    const { groups, fine } = saySettings([
+      row('sound.music_under_db', 26), row('cut.max_pause', 0.25), row('captions.size', 0.085), row('render.width', 1080), row('render.height', 1920),
+      row('platforms', ['shorts', 'tiktok', 'reels']), row('picture.eq', 'contrast=1.18:saturation=1.22:gamma=0.92:gamma_r=1.06:gamma_b=0.94'), row('brand_values.accent_color', '#ff7a1a'),
+      row('captions.mode', 'off'), row('graphics.end_card', { template: '' }), row('transitions.broll_in', { style: 'dissolve', duration_s: 0.8 }), row('audio.duck_hold', 3),
+    ]);
+    expect(groups.map((g) => g.name)).toEqual(['Pace', 'Captions', 'Picture', 'Extras', 'Sound', 'Format', 'Colours and letters']);
+    const said = Object.fromEntries(groups.flatMap((g) => g.rows).map((r) => [r.key, r.value]));
+    expect(said).toEqual({
+      'cut.max_pause': 'up to 0.25 s', 'captions.mode': 'none', 'captions.size': 'big', 'picture.eq': 'more contrast, stronger colours, a little darker, warmer', 'transitions.broll_in': 'a soft change, 0.8 s',
+      'graphics.end_card': 'none', 'sound.music_under_db': 'very quiet', shape: 'upright, 1080 by 1920', platforms: 'short upright videos', 'brand_values.accent_color': '#FF7A1A',
+    });
+    expect(fine).toEqual([{ key: 'audio.duck_hold', what: 'Name: of it', about: 'What it is for', value: '3' }]);
+  });
+  it('has words for every choice Rushes offers, and for no other', () => {
+    interface Node { type?: string; enum?: string[]; items?: { enum?: string[] }; properties?: Record<string, Node> }
+    const schema = JSON.parse(readFileSync(join(process.cwd(), '../src/rushes/data/schema/profile.schema.json'), 'utf8')) as Node;
+    const at = (key: string) => key.split('.').reduce<Node | undefined>((n, k) => n?.properties?.[k], schema);
+    const never = new Set(['cut.engine=auto-editor', 'audio.denoise=deepfilternet']); // a style cannot start these programs
+    let seen = 0;
+    for (const key of KEYS.filter((k) => k !== 'shape')) {
+      const node = at(key);
+      expect(node, `${key} is a setting`).toBeDefined();
+      for (const v of node!.enum ?? []) {
+        if (never.has(`${key}=${v}`)) continue;
+        const said = saidBy(key, v); seen++;
+        expect(said, `${key} = ${v}`).toBeTruthy();
+        if (v !== 'cut') expect(said, `${key} = ${v}`).not.toMatch(/_|^(true|false|on|auto)$/);
+      }
+      for (const v of node!.items?.enum ?? []) expect(saidBy(key, [v]), `${key} = [${v}]`).not.toBeNull();
+      for (const v of node!.properties?.style?.enum ?? []) expect(saidBy(key, { style: v }), `${key}.style = ${v}`).toBeTruthy();
+      if (node!.enum) expect(saidBy(key, 'nothing-like-it'), `${key} makes words up`).toBeNull();
+    }
+    expect(seen).toBeGreaterThan(70);
+  });
+  it('drops nothing: a value it has no words for is listed by name', () => {
+    const rows = [row('sound.sfx', 'thunder'), row('picture.eq', 'hue=3'), row('moves.max_per_min', 'x'), row('brand_values.text_color', 'javascript:1'), row('new.key', [1, 2]), row('render.width', 1920)];
+    const { groups, fine } = saySettings(rows, { 'render.height': 1080 });
+    expect(groups.flatMap((g) => g.rows).map((r) => r.value)).toEqual(['wide, 1920 by 1080']);
+    expect(fine.map((r) => r.key)).toEqual(['sound.sfx', 'picture.eq', 'moves.max_per_min', 'brand_values.text_color', 'new.key']);
+  });
+  it('says nothing about captions that are off, by either switch', () => {
+    for (const off of [{ 'captions.burn': false }, { 'captions.burn': true, 'captions.mode': 'off' }]) {
+      const f = { ...facts, ...off } as StyleFacts;
+      expect(sayWhat(f).filter((r) => r.what.startsWith('Caption'))).toEqual([{ key: 'captions.burn', what: 'Captions', value: 'none' }]);
+      expect(sayFacts(f)).toContain('no captions');
+    }
+  });
+  it('says only what was measured', () => {
+    expect(sayMeasured({ cuts_per_min: 19, words_per_caption: 3.5, runtime_s: 12 })).toEqual(['19 cuts a minute', '3.5 words in a caption']);
+    expect(sayMeasured({ cuts_per_min: 12.4, mean_piece_s: 4.84, caption_words_per_cue: 3 })).toEqual(['12 cuts a minute', '4.8 seconds between cuts', '3 words in a caption']);
+    for (const m of [undefined, {}, { cuts_per_min: NaN }, { cuts_per_min: -1 }] as (Record<string, number> | undefined)[]) expect(sayMeasured(m)).toEqual([]);
+  });
+});
+
+describe('the link of a style', () => {
+  const site = 'https://rushes.example';
+  it('names one style, in the form of the app and of the page on the site', () => {
+    for (const text of ['rushes://style/paper-boat/quick-cuts', ' rushes:style/paper-boat/quick-cuts/ ', 'https://rushes.example/styles/paper-boat/quick-cuts', 'https://rushes.example/styles/paper-boat/quick-cuts/?a=b#c'])
+      expect(styleOfLink(text, site), text).toBe('paper-boat/quick-cuts');
+  });
+  it('is nothing else: no other site, no other page, no name that is none', () => {
+    for (const text of [
+      'quick cuts', 'paper-boat/quick-cuts', 'https://elsewhere.example/styles/a-b/c', 'http://rushes.example/styles/paper-boat/x', 'https://rushes.example.evil.example/styles/paper-boat/x', 'https://rushes.example@example.com/styles/paper-boat/x',
+      'rushes://style/paper-boat', 'rushes://style/paper-boat/../x', 'rushes://style/paper-boat/a%2Fb', 'rushes://style/paper-boat/x/get', 'rushes://take/a/b', 'rushes://style/ab/x', `rushes://style/abc/${'a'.repeat(61)}`, "rushes://style/paper-boat/x');alert(1)", 'rushes://style/-a/b', 'javascript://style/abc/x', '',
+    ]) expect(styleOfLink(text, site), text).toBe('');
+    expect(styleOfLink('https://rushes.example/styles/abc/x', '')).toBe('');
+  });
+});
+
+describe('one word for it', () => {
+  it('the pages of the shared styles say "style", never "profile"', () => {
+    const src = join(process.cwd(), 'src');
+    const names = [...['components/styles', 'views/styles'].flatMap((d) => readdirSync(join(src, d)).map((f) => `${d}/${f}`)), 'views/Styles.svelte', 'lib/styleWords.ts', 'lib/styleSettings.ts', 'lib/hub.svelte.ts'];
+    const files = Object.fromEntries(names.map((f) => [f, readFileSync(join(src, f), 'utf8')]));
+    expect(Object.keys(files).length).toBeGreaterThan(18);
+    const found: string[] = [];
+    const look = (file: string, said: string) => { if (/\bprofiles?\b/i.test(said) && !/^(#\/profiles.*|api\/.*|profiles?|new|\.\.\/.*)$/i.test(said.trim())) found.push(`${file}: ${said.trim().slice(0, 80)}`); };
+    for (const [file, text] of Object.entries(files)) {
+      // what a person reads: the texts in quotes, and the text between tags once what is computed is out of it
+      const code = text.replace(/<style>[\s\S]*<\/style>/, '').replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, '').replace(/^\s*import .*$/gm, '');
+      for (const said of code.matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g)) look(file, (said[1] ?? said[2] ?? said[3] ?? '').replace(/\$?\{[^}]*\}/g, ''));
+      let page = code.split('</script>')[1] ?? '';
+      for (let was = ''; was !== page;) { was = page; page = page.replace(/\{[^{}]*\}/g, ''); }
+      for (const said of page.matchAll(/>([^<>]*)</g)) look(file, said[1]);
+    }
+    expect(found).toEqual([]);
+  });
+  it('what the server says is said in the same word', () => {
+    expect(sentence('you have a profile quick already')).toBe('You have a style quick already.');
+    expect(trouble(error('odd', 400, 'yours are: 2 profiles')).text).toBe('Yours are: 2 styles.');
   });
 });
