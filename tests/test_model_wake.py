@@ -13,6 +13,7 @@ from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
 from tests.fake_llm import FakeLLM, closed_port_url
 
+REAL_QUIET_S = wake.QUIET_S  # the tests wait a tenth of a second; how long a refusal takes is the system's own
 PLAN = json.dumps(
     {
         "topic": "How stations track temperature anomalies",
@@ -220,7 +221,8 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
     assert project.ran == [], "nothing is left to repeat"
 
 
-def test_nothing_answers_is_said_at_once(project):
+def test_nothing_answers_is_said_at_once(project, monkeypatch):
+    monkeypatch.setattr(wake, "QUIET_S", REAL_QUIET_S)
     t0 = time.monotonic()
     ctx, plan, events = project(closed_port_url())()
     assert time.monotonic() - t0 < 5
