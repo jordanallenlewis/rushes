@@ -229,7 +229,8 @@ In a conversation about a take every message is one complete request: the skills
 are ever shortened, from the oldest on. A program that keeps its own conversation gets the same things again with every
 tool result ([how-to/mcp.md](how-to/mcp.md)).
 
-In Studio, open **Outputs → Editing skills by job** to see who did each job, the form and the start of each source hash.
+In Studio, open **Outputs → Editing skills by job** to see who did each job, the form and the first eight
+characters of the hash for that form. Older reports may have only the source hash.
 The job report includes the complete hashes, also of the house rules (`house`). When an agent program made the edit over
 MCP, the report has a row `agent` with every skill it read in its session. The rows of a step are also kept in its record
 (`state.json`), so a run that was stopped and taken up again still proves who did it. If a bundled file is missing or stale, restore the skills
@@ -251,7 +252,8 @@ answer gets no score. `--jobs` and `--forms` measure a part, which helps with a 
 Rushes keeps its full assignment. The normal disclosure gate still applies.
 The command writes the date, versions, scores and
 recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
-`--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
+`--profile` to rank by the fraction of submitted proposals that passed validation. Ranking reports and
+running offline checks both keep the skill exclusions already in the output file. Use `--output FILE` to
 inspect a result without changing the order used by this checkout.
 
 Rushes ships without measured scores, so until you run the profile benchmark your own order applies.

@@ -175,15 +175,18 @@ def test_the_face_landmarker_that_cannot_open_is_named(monkeypatch):
         skin._NewLandmarker(Path("m"))()
 
 
-def test_an_encoder_that_breaks_is_told_and_never_fails_the_edit(ctx_factory):
+@pytest.mark.parametrize("ready", [True, False])
+def test_a_broken_encoder_keeps_its_preflight_readiness(ctx_factory, ready):
     ctx = ctx_factory()
     encoder = {"accel": "cpu", "encoder": "libx264", "failed": ["h264_nvenc"], "version": "7.1"}
     ctx.o("master.json").parent.mkdir(parents=True, exist_ok=True)
     ctx.o("master.json").write_text(json.dumps({"encoder": encoder}))
-    r = _gate(ctx)
+    r = _gate(ctx, ready)
     row = next(t for t in r.info["tools"] if t["job"] == "video export")
-    assert (row["used"], row["status"], row["version"], row["ready"]) == ("libx264", "fallback", "7.1", False)
-    assert r.gates["first_choice"] and any("h264_nvenc" in n for n in r.notices)
+    assert (row["used"], row["status"], row["version"], row["ready"]) == ("libx264", "fallback", "7.1", ready)
+    assert r.gates["first_choice"] is not ready and any("h264_nvenc" in n for n in r.notices)
+    if ready:
+        assert "video export" in r.info["first_choice"]["jobs"] and r.info["first_choice"]["fix"]
 
 
 def test_an_error_is_told_in_one_line():

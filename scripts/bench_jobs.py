@@ -242,7 +242,13 @@ def compare(records: list[dict], result: dict, live: bool) -> None:
             for form in forms:
                 if live and row["without"] - row[form] >= LEAST_GAIN:
                     result["regressions"].append(
-                        {"job": job, "service": service, "form": form, "without": "all skills", "questions": row["without"] - row[form]}
+                        {
+                            "job": job,
+                            "service": service,
+                            "form": form,
+                            "without": "all skills",
+                            "questions": row["without"] - row[form],
+                        }
                     )
                     print(f"{service}: this job does better with no skills at all ({form}). Look at its skills: a job keeps one.")
         for form in forms:
@@ -285,6 +291,17 @@ def main():
         compare(records, result, bool(args.profile))
     if not result["order"]:
         parser.error("No measured jobs. Enable routing and check the available services.")
+    if args.reports or not args.profile:
+        try:
+            previous = json.loads(args.output.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            previous = {}
+        except (OSError, ValueError):
+            previous = None
+        if not isinstance(previous, dict) or not isinstance(previous.get("excluded", {}), dict):
+            parser.error("Rushes could not read the saved skill choices, so it left the file unchanged.")
+        if "excluded" in previous:
+            result["excluded"] = previous["excluded"]
     result["source"] = source
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if args.reports:

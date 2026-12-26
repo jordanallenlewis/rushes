@@ -293,7 +293,8 @@ Each row names the first-choice tool (`best`), what ran (`used`), `status` (`bes
 
 A tool that is called and breaks stops its step. The message names the job, the tool, what it said and what to do, such as
 the missing system library. DeepFilterNet, ffmpeg-normalize and the word aligner also count as broken when they return
-nothing. A video encoder is the exception: the next one writes the same picture, so the edit goes on and says so.
+nothing. If an encoder fails, the next one can still write the video. QA fails the first-choice check if the chosen
+encoder was ready before the edit.
 
 What is missing is said before the edit starts, in the log and in the `run_start` event (`missing_tools`), with one
 command for everything this computer can run: `rushes tools install best`. A job that command does not cover, such as a

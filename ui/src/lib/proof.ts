@@ -2,7 +2,7 @@
 // out/qa.json ``ai_jobs`` in, rows out.
 
 export interface ToolRow { job: string; best: string; used: string | null; status: string; why: string; fix: string; ready: boolean; version?: string | null; chosen?: boolean }
-export interface Skill { name: string; form: string; reason?: string; sha256: string }
+export interface Skill { name: string; form: string; reason?: string; sha256: string; short_sha256?: string; full_sha256?: string }
 export interface JobAttempt { job: string; service?: string; model?: string | null; version?: string | null; outcome?: string; skills?: Skill[] }
 
 export type Tone = 'first' | 'chosen' | 'second' | 'none';
@@ -56,7 +56,10 @@ export function skillJobs(rows: JobAttempt[] = []): SkillJob[] {
       job: JOB_NAMES[row.job] ?? upper(row.job),
       by: row.outcome === 'fallback' ? '' : [row.model || row.service, row.model && row.service !== row.model ? row.service : ''].filter(Boolean).join(', '),
       form: given.some((k) => k.form === 'short') ? 'short form' : given.length ? 'in full' : '',
-      skills: given.map((k) => ({ name: k.name.replaceAll('-', ' '), version: k.sha256.slice(0, 8) })),
+      skills: given.map((k) => {
+        const hash = k.form === 'short' ? k.short_sha256 : k.form === 'full' ? k.full_sha256 : undefined;
+        return { name: k.name.replaceAll('-', ' '), version: (hash || k.sha256).slice(0, 8) };
+      }),
       stopped: row.outcome !== 'fallback' && !given.length,
       rules: row.outcome === 'fallback',
     };

@@ -52,6 +52,13 @@ describe('which editing skills each AI job had', () => {
       { job: 'Content plan', by: 'demo, local', form: 'short form', skills: [{ name: 'hook writing', version: 'abcdef01' }], stopped: false, rules: false },
     ]);
   });
+  it('shows the hash of the form each skill used', () => {
+    const versions = { ...skill, short_sha256: '123456789', full_sha256: 'fedcba987' };
+    for (const short_sha256 of ['123456789', '987654321']) {
+      const skills = [{ ...versions, short_sha256 }, { ...versions, name: 'video-use', form: 'full' }];
+      expect(skillJobs([attempt({ skills })])[0].skills.map((s) => s.version)).toEqual([short_sha256.slice(0, 8), 'fedcba98']);
+    }
+  });
   it('a service that had no room does not hide the one that did the job', () => {
     const none = attempt({ outcome: 'no room', skills: [{ ...skill, form: 'none' }] });
     expect(skillJobs([none, attempt({ service: 'cli:codex', model: null, skills: [{ ...skill, form: 'full' }] })])[0]).toMatchObject({ by: 'cli:codex', form: 'in full', stopped: false });

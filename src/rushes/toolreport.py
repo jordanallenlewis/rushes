@@ -572,18 +572,26 @@ def _speaker(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         return _row(job, best, None, "off", "matte.enabled = false")
     doc = _load(outdir, "work/matte.json")
     pieces = list((doc.get("pieces") or {}).values())
-    if not any(p.get("frames") and not p.get("skipped") for p in pieces):
+    made = [p for p in pieces if p.get("frames") and not p.get("skipped")]
+    if not made:
         why = doc.get("reason") or next((p["skipped"] for p in pieces if p.get("skipped")), "no part of the video needed one")
         return _row(job, best, None, "idle", str(why))
     camera = _load(outdir, "work/camoverlay.json")
     shown = _load(outdir, "out/master.json").get("overlay_ids")
     cut = [o.get("id") for o in camera.get("overlays") or [] if o.get("style") == "cutout"]
-    if cut and shown is not None and not set(cut) <= set(shown):
-        return _row(job, best, None, "fallback", "the cut-out camera did not reach the master", "re-run camoverlay and render")
     bokeh = _load(outdir, "work/bokeh.json")
     blurred = cfg("bokeh.enabled", False) and any(
         p.get("frames") and not p.get("skipped") for p in (bokeh.get("pieces") or {}).values()
     )
+    consumers = {name for p in made for name in p.get("consumers") or []}
+    missing = shown is not None and not set(cut) <= set(shown)
+    if not cut and "camoverlay" in consumers and not ("bokeh" in consumers and blurred):
+        missing = "spokentype" not in consumers or not any(
+            scene.get("cut_out") and scene.get("id") in (shown or [])
+            for scene in _load(outdir, "work/type.json").get("scenes") or []
+        )
+    if missing:
+        return _row(job, best, None, "fallback", "the cut-out camera did not reach the master", "re-run camoverlay and render")
     if blurred and not cut and not _blur_delivered(outdir, bokeh):
         return _row(job, best, None, "fallback", "nothing cut out reached the master", "re-run bokeh and render")
     engine = doc.get("engine")
@@ -686,7 +694,6 @@ def _people(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
 
 
 def _export(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
-    """The encoder. One that breaks hands over to the next: the picture is the same, so it is told and never a failure."""
     job, best = "video export", "the chosen encoder"
     encoder = _load(outdir, "out/master.json").get("encoder") or {}
     if not encoder.get("encoder"):
@@ -698,7 +705,7 @@ def _export(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         encoder["encoder"],
         "fallback" if failed else "best",
         f"{', '.join(failed)} stopped with an error on this computer" if failed else "",
-    ) | {"version": encoder.get("version"), **({"ready": False} if failed else {})}
+    ) | {"version": encoder.get("version")}
 
 
 def cutout_row(outdir: Path, cfg: Cfg, ready: Ready) -> dict:

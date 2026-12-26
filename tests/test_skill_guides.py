@@ -345,6 +345,43 @@ def test_direct_job_audit(tmp_path, monkeypatch):
     assert ctx._shared["ai_jobs"][0]["skills"][0]["name"] == "video-use"
 
 
+@pytest.mark.parametrize("source", ["reports", "offline"])
+def test_ranking_services_keeps_skill_exclusions(tmp_path, monkeypatch, source):
+    import sys
+
+    from rushes import job_report
+    from scripts import bench_jobs
+
+    path = tmp_path / "order.json"
+    excluded = {"storyboard": {"short": {"hook-writing": skill_guides.short_form("hook-writing")[1]["short_sha256"]}}}
+    path.write_text(json.dumps({"excluded": excluded}))
+    monkeypatch.setattr(job_report, "BENCHMARK", path)
+    report = tmp_path / "qa.json"
+    report.write_text(json.dumps({"ai_jobs": [{"job": "plan", "service": "local", "outcome": "accepted"}]}))
+    monkeypatch.setattr(sys, "argv", ["bench_jobs.py", str(report)] if source == "reports" else ["bench_jobs.py"])
+    bench_jobs.main()
+    assert job_report.measurements()["order"]
+    assert job_report.measurements()["excluded"] == excluded
+    assert "hook-writing" not in skill_guides.assigned("storyboard", "short")
+
+
+@pytest.mark.parametrize("old", ["{", "[]", '{"excluded": null}'])
+def test_ranking_leaves_unreadable_measurements_alone(tmp_path, monkeypatch, capsys, old):
+    import sys
+
+    from scripts import bench_jobs
+
+    path = tmp_path / "order.json"
+    path.write_text(old)
+    report = tmp_path / "qa.json"
+    report.write_text(json.dumps({"ai_jobs": [{"job": "plan", "service": "local", "outcome": "accepted"}]}))
+    monkeypatch.setattr(sys, "argv", ["bench_jobs.py", str(report), "--output", str(path)])
+    with pytest.raises(SystemExit):
+        bench_jobs.main()
+    assert path.read_text() == old
+    assert "unchanged" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("gain", [1, 2])
 def test_benchmark_drops_only_measured_regression(tmp_path, monkeypatch, gain):
     """A skill goes only when leaving it out answers two more questions, each in both places. One alone is chance."""

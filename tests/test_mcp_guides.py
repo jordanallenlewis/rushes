@@ -252,6 +252,16 @@ def test_the_reminder_is_the_short_form_of_every_named_job():
     assert set(standing.JOBS) <= {t["name"] for t in tool_table()}
 
 
+@pytest.mark.parametrize("tool", ["rushes_storyboard_make", "rushes_storyboard_edit"])
+def test_storyboard_reminders_follow_measured_assignments(tool):
+    from rushes.agent import standing
+
+    text = standing.text(tool, {}, {})
+    assigned = skill_guides.assigned("storyboard", "short")
+    for name in skill_guides.JOBS["storyboard"]:
+        assert (skill_guides.short_form(name)[0] in text) == (name in assigned)
+
+
 def test_project_content_is_quoted(tmp_path):
     from rushes.agent import standing
     from tests.test_feedback import _doc, _synthetic_run

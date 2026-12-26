@@ -1,0 +1,1 @@
+QA flags a ready encoder that failed and a speaker cut-out discarded before export. Service rankings and editing reminders respect measured skill exclusions, and Studio shows the version of the form used.

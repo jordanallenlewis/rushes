@@ -653,6 +653,28 @@ def test_generator_version_is_not_the_model(tmp_path):
         assert rows[name]["version"] == "1.30"
 
 
+@pytest.mark.parametrize("other", ["bokeh", "spokentype"])
+def test_discarded_camera_matte_needs_another_use(tmp_path, other):
+    piece = {"frames": 8, "consumers": ["camoverlay", other]}
+    _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": piece}})
+    _put(tmp_path, "work/camoverlay.json", {"overlays": []})
+    _put(tmp_path, "out/master.json", {"overlay_ids": []})
+
+    def speaker():
+        return _rows(tmp_path, ALL, matte__enabled=True, bokeh__enabled=other == "bokeh")["speaker cut-out"]
+
+    assert speaker()["used"] is None
+    if other == "bokeh":
+        _put(tmp_path, "work/bokeh.json", {"pieces": {"0": {"frames": 8}}})
+        _put(tmp_path, "work/mezz.json", {"writer": "bokeh", "pieces": {"0": {"file": "a", "frames": 8}}})
+        _put(tmp_path, "out/master.json", {"overlay_ids": [], "mezzanine_writer": "bokeh", "mezzanine_pieces": 1})
+    else:
+        _put(tmp_path, "work/type.json", {"scenes": [{"id": "words", "cut_out": True}]})
+        assert speaker()["used"] is None
+        _put(tmp_path, "out/master.json", {"overlay_ids": ["words"]})
+    assert speaker()["status"] == "best"
+
+
 def test_blurred_camera_needs_the_matching_layout_overlay(tmp_path):
     _put(tmp_path, "work/bokeh.json", {"role": "cam", "pieces": {"0000": {"frames": 8, "output": [[1, 7]]}}})
     _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet"})
@@ -698,11 +720,21 @@ MORE_JOBS = [
     (
         "speaker cut-out",
         "BiRefNet cut-out",
-        {"matte.enabled": True},
-        {"work/matte.json": {"engine": "matte/birefnet", "version": "9", "pieces": {"0": {"frames": 3}}}},
+        {"matte.enabled": True, "camoverlay.enabled": True, "camoverlay.style": "cutout", "bokeh.enabled": False},
+        {
+            "work/matte.json": {
+                "engine": "matte/birefnet",
+                "version": "9",
+                "pieces": {"0": {"frames": 60, "consumers": ["camoverlay"]}},
+            },
+            "work/camoverlay.json": {"overlays": [{"id": "cam", "style": "cutout"}]},
+            "out/master.json": {"overlay_ids": ["cam"]},
+        },
         [
             {"work/matte.json": {"engine": "matte/mediapipe", "pieces": {"0": {"frames": 3}}}},
-            {"work/camoverlay.json": {"overlays": [{"id": "cam", "style": "cutout"}]}, "out/master.json": {"overlay_ids": []}},
+            {"out/master.json": {"overlay_ids": []}},
+            {"work/camoverlay.json": {"overlays": []}, "out/master.json": {"overlay_ids": []}},
+            {"work/camoverlay.json": {"overlays": [{"id": "cam", "style": "rounded"}]}},
         ],
     ),
     (

@@ -195,7 +195,7 @@ def guidance(job: str, form: str = "short", *, omit: str | None = None) -> tuple
 
 def reminder(jobs: tuple[str, ...]) -> str:
     """The short form of these jobs' skills, for an agent program that keeps its own conversation."""
-    names = dict.fromkeys(name for job in jobs for name in JOBS[job])
+    names = dict.fromkeys(name for job in jobs for name in assigned(job, "short"))
     head = "Editing skills. They hold for every step from here on, also when earlier messages were shortened:"
     return "\n\n".join([head, *(short_form(name)[0] for name in names), house()])
 
