@@ -47,6 +47,27 @@ describe('playing', () => {
     expect(shot.voice?.source).toBe('harbour.mov');
     expect(got.shots.at(-1)!.picture.source).toBe('harbour.mov');
   });
+  it('never flashes the speaker up between two clips, also over the start of a part', () => {
+    const own = board.beats.find((b) => b.id === C)!;
+    const start = words[C].words[0][1];
+    const lay = (first: Partial<sb.Seen>, gap: number) => {
+      const seen = { kind: 'clip' as const, file: 'low-water.mp4', from: 0, hold: 0.6, otherwise: { kind: 'speaker' as const }, ...first };
+      const next = { kind: 'clip' as const, file: 'harbour.mov', from: 0, hold: 0.6, start: { word: 'x', t: start + 0.6 + gap } };
+      const doc = { ...board, beats: board.beats.map((b) => (b === own ? { ...b, seen: { ...seen, more: [next] } } : b)) };
+      const now = sb.resolve(doc, words, {});
+      const from = now.parts.find((p) => p.id === C)!.from;
+      const shots = sb.playBoard(doc, now, { files, captions: {} }, media).shots.filter((s) => s.at >= from - 0.001);
+      return shots.filter((s) => !s.speaker).map((s) => [s.picture.source, +(s.at - from).toFixed(1), +(s.at + s.dur - from).toFixed(1)]);
+    };
+    const kinds = (rows: unknown[][]) => rows.map((r) => r[0]);
+    const near = lay({}, 0.5);
+    expect(near[0][0]).toBe('low-water.mp4');
+    const until = near.filter((r) => r[0] === 'low-water.mp4').at(-1)![2] as number;
+    expect(until).toBeGreaterThan(1); // it ran on instead of stopping after 0.6 s
+    expect(kinds(near)).toContain('harbour.mov');
+    const short = lay({ from: files['low-water.mp4'].duration - 0.6 }, 0.5); // its file ends: the next one starts early
+    expect(short.filter((r) => r[0] === 'low-water.mp4').at(-1)![2]).toBeCloseTo(0.6, 1);
+  });
   it('lays a missing shot over the speaker, who stays visible', () => {
     const { got } = play();
     expect(got.inserts).toHaveLength(1);

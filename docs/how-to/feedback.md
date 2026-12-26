@@ -41,6 +41,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `card:` (a source card) | hides it (`cards` `{url, t, hide}`) | not supported |
 | `layout:` (the presenter shown large) | stays on the screen there (`layout` `{t, hide}`) | `move`: `{"out0": s, "out1": s}`, output seconds: the veto, plus a pin at the new place |
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
+| `split:` (a join where the sound leads or trails the picture, `cut.split_edits`) | a straight cut there: `profile` `"cut.straight_joins"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
 
