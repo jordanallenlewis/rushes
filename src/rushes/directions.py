@@ -66,6 +66,7 @@ _PLACE = r"(?P<where>top|middle|centre|center|bottom)"
 _QUOTED = r"(?:the |a |one )?(?:(?:word )?[\"“'](?P<word>[^\s\"“”]+?)[,.]?[\"”']|word (?P<named>[^\s\"“”]+))"
 _BARE = r"(?:the |a |one )?(?P<word>[^\W\d_][\w'-]*)"
 _AT = r" (?:at|around|near) (?P<when>\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?))"
+WORD_TIME = re.compile(_AT + "$", re.I)
 WORD_NEAR_S = 1.5  # s: a word said to be at 1:44 may be this far from it
 _CAPTION = re.compile(
     r"""(?:please )?(?:change|correct|fix) (?:this|the|that) caption(?: ["“](?P<old>.+?)["”])? to ["“](?P<new>.+?)["”][.!]?""",
@@ -356,7 +357,9 @@ def _word(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
     if at is None and len(found) > 1:
         places = ", ".join(_fmt(f[1]) for f in found[:6])
         return f"“{said}” {state} {len(found)} times ({places}): say which, as in “take out “{said}” at {_fmt(found[0][1])}”"
-    _, t, e, w = min(found, key=lambda f: f[0])
+    distance, t, e, w = min(found, key=lambda f: f[0])
+    if back and when and any(math.isclose(d, distance, abs_tol=1e-6) and other["ref"] != w["ref"] for d, _, _, other in found):
+        return f"More than one “{said}” was taken out at that time, so nothing changed."
     entry = {"id": e["id"], "rev": e["rev"], "action": "change", "words": {"back" if back else "out": [w["ref"]]}}
     return [_change(entry, "cuts", f"{'Put back' if back else 'Take out'} “{w['text']}” at {_fmt(t)}", t, e)]
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import review_pack
+from . import review_pack, why_cut
 
 
 def say(ctx: Any, only: set[int] | None = None) -> None:
@@ -18,4 +18,8 @@ def say(ctx: Any, only: set[int] | None = None) -> None:
         if only is not None and e.get("sid") not in only:
             continue
         at = f" at {joins[e['id']]:.2f} s" if e["id"] in joins else ""
-        ctx.events.decided(f"cut{at}", e["says"], chosen=e["text"] or "a part without words", decision_id=e["id"])
+        # The scan runs later. Only the shared reasons are safe to send, never speech or free-form notes.
+        reasons = e.get("reasons") or [e.get("why") or e.get("reason")]
+        why = e["says"] if all(why_cut.kind(r) in why_cut.CUT for r in reasons) else why_cut.cut([])
+        chosen = "a sentence" if "sid" in e else "some words" if "ref" in e else "a part without words"
+        ctx.events.decided(f"cut{at}", why, chosen=chosen, decision_id=e["id"])

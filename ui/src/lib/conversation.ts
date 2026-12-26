@@ -251,7 +251,11 @@ const reasons: [RegExp, string][] = [
 
 export function spoken(d: Choice): { did: string; why: string } {
   // something that was cut: its reason is a whole sentence already, the one every place shows (src/rushes/why_cut.py)
-  if (isCut(d)) return { did: `I took out “${d.choice.replace(/^cut(?: at [\d.]+ s)?: /, '').replace(/[\s,.;:]+$/, '')}”${moment(d)}.`, why: `${d.why}.` };
+  if (isCut(d)) {
+    const part = d.choice.replace(/^cut(?: at [\d.]+ s)?: /, '').replace(/[\s,.;:]+$/, '');
+    const what = ['a sentence', 'some words', 'a part without words', 'a private sentence'].includes(part) ? part : `“${part}”`;
+    return { did: `I took out ${what}${moment(d)}.`, why: `${d.why}.` };
+  }
   const did = action(d);
   const reason = reasons.find(([pattern]) => pattern.test(d.why.trim()))?.[1];
   if (/keeps breaths/i.test(d.why)) return { did: sentence(did), why: 'I left room for natural breaths.' };

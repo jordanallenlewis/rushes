@@ -1,1 +1,1 @@
-“Why this cut?” now restores all the words you accept, limits named suggestions to the words they match, and hides sentences the privacy scan removed. A false start can link to the next try even when the speaker drops an opening word.
+“Why this cut?” restores all the words you accept and recognises a word named with its time. The Agent panel explains cuts without quoting speech before the privacy scan. A false start can link to the next try even when the speaker drops an opening word or adds a word in the middle.

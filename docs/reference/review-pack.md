@@ -101,7 +101,9 @@ Where the entries come from:
 `why` stay the codes for programs. A run made before the reason was stored gets it from the kind.
 
 `stays` is there for a repeat, a false start or another take when the words that stayed are clear: `text`, their place in the
-recording (`src0`, `src1`) and when they are said in the edit (`out0`). Without a clear match there is none.
+recording (`src0`, `src1`) and when they are said in the edit (`out0`). A restart can drop an opening word or add a word
+in the middle. For example, “and we are seeing the impacts” can link to “we’re now seeing impacts”.
+Without a clear match there is no link.
 
 `gaps` lists every stretch of the recording between two parts of the edit, before the first and after the last: `rush`, `src0`,
 `src1`, `out0` (where the edit jumps over it), `says`, `stays` and `of`, the `removed:` and `trim:` ids that lie in it. A wait has

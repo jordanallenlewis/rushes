@@ -71,8 +71,9 @@ def about_the_cut(text: str, section: str | None) -> bool:
 
 def _restorations(words: str, found: About) -> list[dict] | None:
     """The restorations requested, [] for an unclear target, None for a different kind of request."""
-    m = _BACK.fullmatch(_ROUND.sub("", " ".join(words.split()).rstrip(".! ")))
-    if not m:
+    request = _ROUND.sub("", " ".join(words.split()).rstrip(".! "))
+    m = _BACK.fullmatch(request)
+    if not m or directions.WORD_TIME.search(request):
         return None
     back = [c for c in found.offer if c["decision"]["id"].startswith("removed:") or "back" in c["decision"].get("words", {})]
     what = (m["a"] or m["b"] or m["c"] or "it").strip()

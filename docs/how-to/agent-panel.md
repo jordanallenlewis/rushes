@@ -48,7 +48,11 @@ names them and gives their time. A connected service or a model on your computer
 The answer can offer one change, such as putting the words back. **Do it** makes the change like any other, with **Undo**.
 **Leave it** keeps the edit as it is, and the same change is not offered again. Nothing changes before you choose.
 If a suggestion names one sentence at a cut, only that sentence comes back. If the same words appear twice there,
-select the sentence you mean. The panel gives the reason for a privacy cut without quoting the sentence or offering to restore it.
+select the sentence you mean. A suggestion can also name a word and its time, like “Put back the um at 0:01”.
+If the time fits two copies equally well, the panel offers no change.
+
+Before the privacy scan, the panel describes cuts without quoting the recording. If the scan removes a sentence,
+the panel gives the reason without offering to restore it.
 
 In Review, selecting an item takes priority over an open question. Check **About** above the box
 for the item and time. Remove the reference to stop pointing at that item.

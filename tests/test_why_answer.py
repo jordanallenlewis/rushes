@@ -185,6 +185,33 @@ def test_only_the_sentence_named_in_a_join_comes_back(tmp_path, monkeypatch):
     assert edits["keep"] == [1] and edits["cut"] == [2, 3]
 
 
+@pytest.mark.parametrize("change", ["Put back the um at 0:01", "Restore “um” near 0:01.5", "Bring the um back around 1 second"])
+def test_a_timed_word_comes_back_when_accepted(tmp_path, monkeypatch, change):
+    from rushes.stages.cut import build_edl
+
+    ctx = _spoken(tmp_path, monkeypatch, "I went um to the store and saw my friend.", change=change)
+    said = _ask_at_join(ctx)
+    assert said["offer"]["say"].startswith("Put back “um” at ")
+    assert not (ctx.take / "feedback.json").exists()
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "applied" and not build_edl(ctx).get("trimmed_words")
+
+
+@pytest.mark.parametrize("change", ["Put back the um at 1:00", "Put back the uh at 0:01", "Restore “um” at 0:01 or later"])
+def test_an_unclear_timed_word_changes_nothing(tmp_path, monkeypatch, change):
+    ctx = _spoken(tmp_path, monkeypatch, "I went um to the store and saw my friend.", change=change)
+    said = _ask_at_join(ctx)
+    assert "offer" not in said and "nothing changed" in said["text"].lower()
+    assert not (ctx.take / "feedback.json").exists()
+
+
+def test_a_clock_time_cannot_distinguish_two_copies_at_the_same_join(tmp_path, monkeypatch):
+    ctx = _spoken(tmp_path, monkeypatch, "I went um um to the store and saw my friend.", change="Put back the um at 0:01")
+    said = _ask_at_join(ctx)
+    assert "offer" not in said and "nothing changed" in said["text"].lower()
+    assert not (ctx.take / "feedback.json").exists()
+
+
 def test_a_repeated_name_at_a_join_is_ambiguous(tmp_path, monkeypatch):
     ctx = _spoken(tmp_path, monkeypatch, "Here we go. Um. Um. Now we can start.", cut=[1, 2], change="Restore “um”")
     said = _ask_at_join(ctx)

@@ -296,18 +296,39 @@ def _sidecar(tmp_path, spec, edits=None, **profile):
     return ctx
 
 
-def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path):
+@pytest.mark.parametrize("retry", ["seeing those", "now seeing", "also seeing", "still seeing"])
+def test_a_restart_after_an_opener_links_to_the_words_that_play(tmp_path, retry):
     from .test_trims import RAN_ON
 
-    ctx = _sidecar(tmp_path, RAN_ON, **{"cut.false_starts": "remove"})
+    spec = list(RAN_ON)
+    for k, word in enumerate(retry.split(), 9):
+        spec[k] = (word, *spec[k][1:])
+    ctx = _sidecar(tmp_path, spec, **{"cut.false_starts": "remove"})
     pack = rp.build(ctx.outdir, take=ctx.take)
     trim = next(t for t in pack["trims"] if t["reason"] == "false_start")
     assert trim["text"].startswith("and we are") and trim["action"] == "cut"
     stays = trim["stays"]
-    assert stays["text"].startswith("We're seeing") and stays["src0"] == 3.34
+    assert stays["text"].startswith(f"We're {retry}") and stays["src0"] == 3.34
     piece = next(p for p in pack["cuts"] if p["src0"] <= 3.41 < p["src1"])
     assert stays["out0"] == pytest.approx(piece["out0"] + max(0, 3.34 - piece["src0"]), abs=1e-3)
     assert next(g for g in pack["gaps"] if trim["id"] in g["of"])["stays"] == stays
+
+
+@pytest.mark.parametrize(
+    ("next_line", "expected"),
+    [
+        ("And we're now seeing impacts.", "And we're now seeing impacts"),
+        ("And we're now planting trees.", None),
+        ("We're packing and leaving.", None),
+        ("We're done. Seeing impacts here.", None),
+    ],
+)
+def test_a_shared_opener_alone_does_not_prove_a_restart(next_line, expected):
+    words = _w(f"And we are seeing the impacts. {next_line}", 1.0)
+    pieces = rp.from_dicts(place([{"src0": words[6]["t0"], "src1": 6.0, "sids": [1]}], 30.0))
+    stayed = rp.Stayed(words, {}, pieces, set(range(6)))
+    link = stayed.trim({"action": "cut", "reason": "false_start", "w0": 0, "w1": 5})
+    assert (link and link["text"]) == expected
 
 
 def test_every_place_says_the_same_sentence(tmp_path):
@@ -418,11 +439,12 @@ def test_the_cut_stores_a_reason_on_every_trim_and_tells_the_agent_panel(tmp_pat
     assert cut["false_start"]["why"] == "false_start" and cut["false_start"]["says"] == FALSE_START
     assert cut["filler"]["why"] == "filler" and cut["filler"]["says"] == "Cut: filler word"
     assert all(i["why"] and i["says"].startswith(("Cut: ", "Kept: ")) for i in items)
-    told = {chosen: (message, reason) for message, reason, chosen, _ in heard.said if message.startswith("cut")}
-    assert told["And we are seeing the,"][1] == FALSE_START and re.match(
-        r"cut at \d+\.\d\d s$", told["And we are seeing the,"][0]
-    )
-    assert told["um"][1] == "Cut: filler word" and told["Not this."][1] == "Cut: you took it out"
+    told = {key: (message, reason) for message, reason, _, key in heard.said if message.startswith("cut")}
+    start = told[cut["false_start"]["id"]]
+    assert start[1] == FALSE_START and re.match(r"cut at \d+\.\d\d s$", start[0])
+    assert told[cut["filler"]["id"]][1] == "Cut: filler word"
+    assert next(reason for key, (_, reason) in told.items() if key.startswith("removed:")) == "Cut: you took it out"
+    assert all(text not in str(heard.said) for text in ("seeing", "um", "Not this."))
 
 
 def test_a_word_a_person_took_out_and_a_broken_word_are_stored_as_such(tmp_path):
@@ -522,6 +544,55 @@ def test_the_scan_tells_the_agent_panel_what_it_took_out(tmp_path, monkeypatch):
     heard.said.clear()
     cut_events.say(ctx)
     assert {e[3] for e in heard.said} == {e["id"] for e in [*p["removed"], *p["trims"]]}  # the page finds the cut by its id
+
+
+@pytest.mark.parametrize(
+    ("line", "edits", "reason"),
+    [
+        ("The project is Bluebird.", {"cut": [1]}, "you took it out"),
+        ("The project is Bluebird Bluebird today.", {}, "says it twice"),
+        ("The project is Bluebird.", {}, "chosen"),
+    ],
+)
+def test_cut_decisions_never_quote_speech_before_the_scan(tmp_path, monkeypatch, line, edits, reason):
+    from rushes.stages import cut, scan
+
+    from .test_edges import _cut_ctx
+
+    words = _w(f"Here we go. {line} Thanks for watching.", 1.0, 0.6)
+    spec = [(w["w"], w["t0"], w["t1"]) for w in words]
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], 12.0, edits=edits)
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "timing": "sidecar", "language": "en"})
+    ctx.profile.values.update({"scan.words": ["Bluebird"], "scan.on_hit": "cut", "cut.repeats": "remove"})
+    if reason == "chosen":
+        ctx.profile.values["cut.cold_open"] = "Bluebird"
+    heard = _Heard()
+    monkeypatch.setattr(ctx, "events", heard)
+    cut.cut(ctx)
+    assert any(reason in e[1] for e in heard.said)
+    scan.scan(ctx)
+    assert any(why_cut.CUT["scan"] in e[1] for e in heard.said)
+    assert "Bluebird" not in str(heard.said) and "project" not in str(heard.said)
+    if ctx.w("decisions.json").exists():
+        assert "Bluebird" not in ctx.w("decisions.json").read_text()
+
+
+def test_decisions_about_a_word_over_a_scene_cut_leave_out_the_word(tmp_path, monkeypatch):
+    from rushes.stages import cut
+
+    from .test_edges import _cut_ctx
+    from .test_word_over_scene import SAID, SCENE, VOICE
+
+    spec = [("Bluebird." if w == "there." else w, a, b) for w, a, b in SAID]
+    ctx = _cut_ctx(tmp_path, spec, VOICE, 10.0, scenes=[SCENE])
+    logged = []
+    monkeypatch.setattr(cut, "log", logged.append)
+    heard = _Heard()
+    monkeypatch.setattr(ctx, "events", heard)
+    cut.build_edl(ctx)
+    assert any(e[0] == "word end" for e in heard.said)
+    assert "Bluebird" not in str(logged)
+    assert "Bluebird" not in str(heard.said) and "Bluebird" not in ctx.w("decisions.json").read_text()
 
 
 @pytest.mark.parametrize("already_cut", [False, True])

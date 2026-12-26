@@ -50,6 +50,10 @@ describe('why something is cut (#1107)', () => {
     expect(spoken(d)).toEqual({ did: 'I took out “and we are seeing the” at 0:04.', why: 'Cut: starts the sentence again.' });
     expect(groupDecisions([d])[0]).toMatchObject({ id: 'cuts', name: 'Cuts', count: 1 });
   });
+  it.each(['a sentence', 'some words', 'a part without words'])('does not quote the description of a cut as speech: %s', (part) => {
+    const d = { choice: `cut at 4.20 s: ${part}`, why: 'Cut: you took it out', rejected: [], decision: 'removed:0000000000' };
+    expect(spoken(d)).toEqual({ did: `I took out ${part} at 0:04.`, why: 'Cut: you took it out.' });
+  });
   it('the agent panel lists the cuts in the order of the video, not in the order they came in', () => {
     const d = (id: string, video_t: number) => ({ choice: `cut at ${video_t} s: x`, why: 'Cut: filler word', rejected: [], decision: `trim:${id}`, stage: 'cut', id, confidence: null, t: 1, video_t });
     expect(groupDecisions([d('c', 9), d('b', 5), d('a', 2)])[0].items.map((x) => x.id)).toEqual(['a', 'b', 'c']);
