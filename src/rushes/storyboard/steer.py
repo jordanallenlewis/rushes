@@ -24,7 +24,8 @@ from uuid import uuid4
 from .. import edit_log, origin
 from ..broll import norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, offers, strategy
+from . import approve, edits, offers, run_on, strategy
+from .run_on import played
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
@@ -220,17 +221,12 @@ class Table:
         raise _no(f"{phrase!r} is said {len(found)} times in this part.", "name it with the words next to it")
 
 
-def _before(spans: list[list[float]], t: float) -> float:
-    """How much of these stretches has played when second ``t`` of the recording is heard."""
-    return sum(max(0.0, min(b, t) - a) for a, b in spans)
-
-
 def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
     """The pictures over a part as the video will show them: where each lands, how long, and what does not fit."""
     from .bind import _shown  # noqa: PLC0415 - the same pictures the build is asked for
 
     shown, out = _shown({"seen": b.get("seen") or {"kind": "speaker"}}), []
-    starts = [_before(row["spans"], s["start"]["t"]) if s.get("start") else 0.0 for s in shown]
+    starts = [played(row["spans"], s["start"]["t"]) if s.get("start") else 0.0 for s in shown]
     for k, (s, at) in enumerate(zip(shown, starts)):
         room = max(0.0, min([row["s"], *starts[k + 1 : k + 2]]) - at)
         wanted = min(float(s.get("hold") or row["s"]), room)
@@ -271,13 +267,23 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
             out["camera"] = camera
         if large := t.said[row["id"]].get("type"):
             out["large_words"] = [
-                {"text": g["text"], "at": edits.r3(row["from"] + _before(row["spans"], g["t"])), "seconds": g["dur"], "place": g["place"],
+                {"text": g["text"], "at": edits.r3(row["from"] + played(row["spans"], g["t"])), "seconds": g["dur"], "place": g["place"],
                  **({"changed": True} if g.get("edit") else {})}
                 for g in large
             ]  # fmt: skip
     if row["cut"]:
         out["shortened"] = True
     return out
+
+
+def _no_flash(pics: list[dict], length: dict[str, float]) -> None:
+    """The pictures as the build shows them: the speaker never flashes up between two of them."""
+    pics = [p for p in pics if p["seconds"] >= PICTURE_MIN_S]
+    rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in pics]
+    for pic, was, now in zip(pics, [dict(r) for r in rows], run_on.close(rows, length)):
+        if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
+            pic |= {"at": edits.r3(now["at"]), "seconds": edits.r3(now["end"] - now["at"])}
+            pic["note"] = "it runs up to the picture next to it: less than a second of the speaker would show between them"
 
 
 def _question(r: dict) -> dict:
@@ -300,6 +306,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
+    _no_flash([pic for p in parts for pic in p.get("pictures", [])], length)
     used: dict[str, list[int]] = {}
     for p in parts:
         for s in p.get("pictures", []):
@@ -439,7 +446,7 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     elif k is not None and old.get("start"):
         seen["start"] = old["start"]
     if "start" in seen:
-        left -= _before(row["spans"], seen["start"]["t"])
+        left -= played(row["spans"], seen["start"]["t"])
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         left = min(left, clip["seconds"] - seen["from"])
