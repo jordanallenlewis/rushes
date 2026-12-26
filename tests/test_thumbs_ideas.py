@@ -205,3 +205,9 @@ def test_eight_ideas_that_can_be_drawn():
 def test_a_whole_sentence_keeps_its_article():
     assert "an ice age is only 10° colder" in lines(found("An ice age is only 10 degrees colder than today."), "number")
     assert "hydrogen at −423°" in lines(found("The fuel is hydrogen at minus 423 degrees."), "number")
+
+
+def test_a_figure_alone_is_no_idea():
+    """ "40%" or "$900" without a word beside it: of what?"""
+    for text in ("We missed our goal by 40 percent.", "They were there with 900 dollars."):
+        assert not [row for row in found(text) if len(row["words"]) == 1], text

@@ -268,8 +268,8 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
                     continue
                 if len(after) > 1 and before and len(parts) > 5:
                     continue
-                if not before and not after and not re.search(r"[$€£%×°]", q["figure"]):
-                    continue  # "3 banks": and what of them?
+                if not before and not after:
+                    continue  # "3 banks", "40%": and what of them?
                 if turned(sentence["words"], parts, q["start"], q["end"]):
                     continue
                 best = before, after, parts
