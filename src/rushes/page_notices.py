@@ -254,12 +254,13 @@ rows => {
     '\\bcookies?\\b.{0,20}\\b(help|helps|let|lets|allow|allows|enable|enables) us\\b|\\bcookies\\b.{0,40}\\b(used|set|stored|placed|needed|necessary|required) (by|on|to|for|so)\\b',
     '\\b(agree|consent|accept|okay|ok|happy)\\w*\\b.{0,60}\\bcookies\\b|\\b(your|with) (consent|permission|choice).{0,60}\\bcookies\\b|\\bcookies\\b.{0,60}\\b(your (consent|permission|choice)|you (agree|accept))\\b',
   ].join('|'), 'i');
+  const does = /\b(us(e|es|ing|ed)|sets?|stor(e|es|ed|ing)|plac(e|es|ed|ing)|need(s|ed)?|necessary|required|rel(y|ies)|runs?|works?|helps?|lets?|allows?|enables?|agree|consent|accept(s|ing)?|ok(ay)?|happy|permission|choice)\b/i;
   const english = t => /\b(the|our|your|you|this|with|from|that|uses|cookies help)\b|\bwe (use|need|store|set|place|want|and|would|may|also|only|rely)\b/i.test(t);
   // it says that cookies are used: ``rest`` is the sentence without its links, "How we use cookies" is a heading
   const states = (t, rest = t) => {
     if (say.denies.test(t) || (say.asks.test(t.trim()) && !say.may_we.test(t))) return false;
     if (!say.cookie.test(t)) return (say.consent.test(t) && say.track.test(t)) || partners(t);
-    if (english(t)) return uses_.test(t) && (/\p{L}{3}/u.test(rest.replace(/cookies?/gi, '')));
+    if (english(t)) return uses_.test(t) && does.test(rest);  // what it does with them does not stand in a link
     return !say.food.test(t) && (say.use.test(rest) || say.answer.test(rest) || say.may_we.test(rest));
   };
   const numbers = t => /\d/.test(t.replace(new RegExp(say.counts.source, 'giu'), ' '));
@@ -292,7 +293,8 @@ rows => {
 
   // a link that closes a notice, as its button would; "Read more" does not
   const closing = /^[^\p{L}]*(ok(ay|é|ej|ei)?|x|got it|i understand|understood|sounds good|fine( by me| with me)?|that'?s (fine|ok|okay)|that works( for me)?|ok for me|ok pour moi|continue|close|dismiss|verstanden|alles klar|schließen|(yes,? )?i'm happy( with (that|this))?|(save|confirm)( my)? (choices|selection|settings|preferences)|(auswahl|einstellungen) (speichern|bestätigen)|(j'ai )?compris|fermer|entendido|vale|cerrar|(ho )?capito|chiudi|entendi|percebi|fechar|begrepen|sluiten|stäng|jag förstår|lukk?|forstått|forstået|selvä|sulje|rozumiem|zamknij|rozumím|zavřít|rendben|értem|bezár|tamam|anladım|kapat|понятно|хорошо|закрыть|зрозуміло|закрити|εντάξει|κλείσιμο|了解|閉じる|知道了|我知道了|关闭|關閉|확인|닫기|إغلاق|הבנתי|סגור)[^\p{L}]*$/iu;
-  const closes = t => t.length < 60 && t.split(/[,;]|\s(?:and|&|und|et|y|e|en|och|og|i|a|и|та)\s/iu).some(x => closing.test(x) || /^\s*[×✕✖✗]\s*$/.test(x));
+  const least = /necess|essen[tz]i|require|notwendig|erforderlich|nécess|técnic|tecnic|noodzak|nödvänd|nødvend|välttämät|niezbędn|nezbytn|szükség|gerekli|zorunlu|необходим|необхідн|απαραίτητ|必要|必須|필수|ضروري|הכרחי/iu;  // "Essential cookies only"
+  const closes = t => t.length < 60 && t.split(/[,;]|\s(?:and|&|und|et|y|e|en|och|og|i|a|и|та)\s/iu).some(x => closing.test(x) || /^\s*[×✕✖✗]\s*$/.test(x) || (say.cookie.test(x) && least.test(x)));
 
   // ---- what a box holds: null when anything in it is not the notice's own, else {states, answers, links, size}
   const other = 'main, article, nav, video, audio, iframe, object, embed, canvas, textarea, select, [contenteditable]';
