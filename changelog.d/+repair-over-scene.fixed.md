@@ -1,0 +1,1 @@
+Where a repair of a cut-off word runs over a cut in the recording, the last picture is held, so the next shot does not flash up; and a word that was said twice and taken out once no longer counts as cut off.

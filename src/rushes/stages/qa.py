@@ -519,6 +519,7 @@ def words_cut_off(r: QARun) -> list[dict]:
     env, by_hand = voice_envelope(voice), r.art("work/trims.json", "trims", {}) or {}
     taken = [(float(x["cut0"]), float(x["cut1"])) for x in by_hand.get("hand") or [] if "cut0" in x]
     taken += cut_spans.seconds(r.ctx.edits(), "cut_spans")  # a person took that sound out
+    taken += [(float(m["out"][0]), float(m["out"][1])) for m in r.edl.get("moved_cuts") or [] if "out" in m]  # or a repair
     return word_over_scene.lost(
         r.edl["pieces"], words, lambda w: of.get(int(w["i"])) in kept and int(w["i"]) not in gone, env,
         edgelib.speech_relative_floor(env), scenes, float(r.edl.get("fps") or r.fps), float(r.edl.get("source_duration") or 1e9),

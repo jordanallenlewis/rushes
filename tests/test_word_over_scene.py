@@ -63,6 +63,34 @@ def test_a_word_that_passes_a_scene_cut_by_0_2_s_keeps_its_end(tmp_path):
     assert words_cut_off(final_check(ctx)) == []
 
 
+def test_what_a_repair_took_out_is_no_end_of_the_word(tmp_path):
+    """ "there." was said twice without a pause, over a cut in the recording. The check that listens again took the second one
+    out (``rushes.moved_cuts``): the word is whole, so it neither comes back nor counts as cut off."""
+    ctx, _ = mended(tmp_path, voiced=[(1.0, 2.8), (6.0, 7.2)], scenes=(2.55,))
+    fix = {"kind": "twice", "t": 1.7, "words": "there.", "out": [2.42, 2.84], "between": [2.4, 6.0]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    edl = build_edl(ctx)
+    ctx.w("edl.json").write_text(json.dumps(edl))
+    assert len(edl["moved_cuts"]) == 1 and timeline.heard_pieces(edl["pieces"])[0]["src1"] <= 2.46
+    assert words_cut_off(final_check(ctx)) == []
+    del edl["moved_cuts"]
+    ctx.w("edl.json").write_text(json.dumps(edl))
+    assert [x["word"] for x in words_cut_off(final_check(ctx))] == ["there."], "without the repair it would be"
+
+
+def test_a_moved_cut_holds_the_picture_over_a_cut_in_the_recording(tmp_path):
+    """A repair that gives a word its end back shows nothing of the next shot, as every other way to do that."""
+    ctx, before = mended(tmp_path, voiced=[(1.0, 3.4), (6.0, 7.2)])  # it sounds on for too long to be sure of
+    end = before["pieces"][0]["src1"]
+    assert end <= SCENE + 0.01 and not before["pieces"][0].get("hold")
+    fix = {"kind": "cut_off", "t": 1.7, "words": "there.", "side": "end", "move": [end, 2.8]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    p = build_edl(ctx)["pieces"][0]
+    assert p["src1"] >= 2.79 and "over" not in p
+    (k0, k1) = p["hold"][-1]
+    assert k1 == p["f1"] - p["f0"] and p["src0"] + (k0 - 1) / FPS < SCENE <= p["src0"] + k0 / FPS  # from the first frame of it
+
+
 def test_the_sound_runs_on_under_the_next_picture(tmp_path):
     """No length changes, the next word stays where it was, and the word is as long in the captions as it sounds."""
     ctx, edl = mended(tmp_path)

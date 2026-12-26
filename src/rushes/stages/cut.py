@@ -2511,6 +2511,7 @@ def build_edl(
             [*frame_drops, *avoid, *by_person],
             lambda ps: refused(ps) <= before,
             spanlib.seconds(ed, "keep_spans"),  # what a person put back in Review stays in
+            scene_starts(ctx),
         )
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     ends = {

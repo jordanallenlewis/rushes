@@ -106,10 +106,12 @@ def apply(
     avoid: Sequence[Span],
     ok: Callable[[list[dict]], bool],
     hold: Sequence[Span] = (),
+    scenes: Sequence[float] = (),
 ) -> tuple[list[dict], list[dict]]:
     """``pieces`` (playing order) with the cuts moved, on whole frames, and the fixes that were made. A fix whose cut is
     no longer there, that would play a stretch of ``avoid``, take out some of ``hold``, or that the cut's own rules refuse
-    (``ok``) is left out."""
+    (``ok``) is left out. A piece that now runs over one of the recording's own cuts (``scenes``) says so (``over``), and its
+    picture is held there (``rushes.holds``)."""
     made = []
     for fix in fixes:
         new = [dict(p) for p in pieces]
@@ -128,6 +130,8 @@ def apply(
             lo, hi = sorted((float(new[i][key]), float(to)))
             if any(a < hi and lo < b for a, b in avoid):
                 continue
+            if crossed := [c for c in scenes if lo - 1 / fps - 1e-6 <= c < hi and (key == "src1" or c > lo)]:
+                new[i]["over"] = [min(crossed), hi] if key == "src1" else [lo, max(crossed)]
             new[i][key] = round(float(to), 4)
         else:
             a, b = np.ceil(fix["out"][0] * fps - 1e-6) / fps, np.floor(fix["out"][1] * fps + 1e-6) / fps
