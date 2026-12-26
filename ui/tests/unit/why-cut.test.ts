@@ -50,6 +50,10 @@ describe('why something is cut (#1107)', () => {
     expect(spoken(d)).toEqual({ did: 'I took out “and we are seeing the” at 0:04.', why: 'Cut: starts the sentence again.' });
     expect(groupDecisions([d])[0]).toMatchObject({ id: 'cuts', name: 'Cuts', count: 1 });
   });
+  it('the agent panel lists the cuts in the order of the video, not in the order they came in', () => {
+    const d = (id: string, video_t: number) => ({ choice: `cut at ${video_t} s: x`, why: 'Cut: filler word', rejected: [], decision: `trim:${id}`, stage: 'cut', id, confidence: null, t: 1, video_t });
+    expect(groupDecisions([d('c', 9), d('b', 5), d('a', 2)])[0].items.map((x) => x.id)).toEqual(['a', 'b', 'c']);
+  });
   it('the timeline says it for every stretch that is not in the video', () => {
     const piece = (src0: number, src1: number, out0: number): EdlPiece => ({ src0, src1, out0, out1: out0 + src1 - src0, f0: 0, f1: 0, rush: 'main' });
     const L = sourceLayout([piece(0, 1, 0), piece(2, 3, 1)], [{ rush: 'main', src0: 1, src1: 2, out0: 1, says: 'Cut: starts the sentence again', stays, of: [] }], 3)!;

@@ -63,7 +63,7 @@ export function groupDecisions(decisions: Decided[]): DecisionGroup[] {
 
 function kindGroups(decisions: Decided[]): DecisionGroup[] {
   return DEFINITIONS.filter((definition) => definition.id !== 'other').flatMap((definition) => {
-    const items = decisions.filter((decision) => kind(decision) === definition.id).sort((a, b) => a.t - b.t);
+    const items = decisions.filter((decision) => kind(decision) === definition.id).sort((a, b) => a.t - b.t || (a.video_t ?? 0) - (b.video_t ?? 0));
     return items.length
       ? [{ ...definition, count: items.length, unsure: items.filter((item) => item.confidence != null && item.confidence < 0.7).length, items }]
       : [];
