@@ -694,6 +694,19 @@ def test_a_choice_saved_while_a_message_is_written_is_not_written_over(root, mon
     assert {d["id"] for d in there} == {a["id"], b["id"]} and box.edits()["captions"][0]["text"] == "Said"
 
 
+def test_a_message_said_again_after_a_change_by_hand_counts_again(root):
+    """The log has the message as done, and the hand changed that since."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    say(box, "remove this", c["id"])
+    during(box, hand(c, text="Typed"))
+    say(box, "remove this", c["id"])
+    save(box)  # and nothing of it is in the list any more
+    finished(box)
+    assert box.edits()["captions"][0]["hide"]
+
+
 def test_a_value_set_back_by_hand_after_a_message_counts(root):
     """The edit has it already, but the message that waits asks for something else, and the hand came last."""
     box = Box(root, [["transcribe"], []])

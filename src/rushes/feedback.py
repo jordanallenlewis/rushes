@@ -1735,6 +1735,9 @@ def apply_to_run(
                     continue
                 doc["decisions"].append(decision)
         seen, gone = log, []
+        if direction is not None and not dry_run:  # who says a thing twice means it twice: the edit can have changed between
+            asked = {entry_fp(d) for d in doc.get("decisions") or []}
+            seen = log | {"applied": [{**r, "left": True} if r["entry"] in asked else r for r in log["applied"]]}
         if sent:  # what left the file only after Apply was pressed was not asked for anew
             again = {entry_fp(d) for d in sent.doc.get("decisions") or []} if sent.anew else set()
             rows: list[dict] = [{**r, "left": r["entry"] in sent.left} for r in log["applied"] if r["entry"] not in again]
