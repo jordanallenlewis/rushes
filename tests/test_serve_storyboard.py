@@ -239,6 +239,8 @@ if "fail" in sys.argv[1]:
     print(json.dumps({"ok": False, "error": {"message": "nothing to build from"}})); sys.exit(2)
 if "slow" in sys.argv[1]: time.sleep(60)
 tell(step="improved", fault={}, board={})
+tell(step="doing", say="Round 2: reading it with fresh eyes", round=2)
+if "wait" in sys.argv[1]: time.sleep(60)
 tell(step="done", board={})
 print(json.dumps({"ok": True, "data": {}}))
 """
@@ -444,3 +446,45 @@ def test_the_page_shows_the_notes_of_its_own_style(take, client):
     _edges(take, "aaaaaaaa", 2.0)
     os.utime(_edges(take, "bbbbbbbb", 2.4), (time.time() + 60,) * 2)
     assert show(client)["words"][A]["no_start"] == [[2.0, "runs_on"]]
+
+
+def test_a_new_answer_while_it_is_made_starts_it_again(client, tmp_path):
+    """The answer waited for the next time somebody pressed the button."""
+    made(client, tmp_path, "slow")
+    until(client, lambda m: m["step"] == "sketch-pictures")
+    started = show(client)["making"]["started"]
+    send(client, {"op": "why", "say": "What it is for", "set": [{"entry": "brief", "to": "For my sister"}]})
+    made(client, tmp_path, "slow")
+    got = until(client, lambda m: m["started"] != started)
+    assert got["state"] == "running"
+    made(client, tmp_path, "slow")  # nothing new was said: the same one
+    assert show(client)["making"]["started"] == got["started"]
+    client.post(f"{URL}/make", json={"profile": "talking-head", "stop": True})
+
+
+def test_the_page_is_told_what_is_being_improved(client, tmp_path):
+    made(client, tmp_path, "wait")
+    got = until(client, lambda m: m["doing"])
+    assert got["doing"] == "Round 2: reading it with fresh eyes" and got["round"] == 2 and got["state"] == "running"
+    client.post(f"{URL}/make", json={"profile": "talking-head", "stop": True})
+    assert until(client, lambda m: m["state"] != "running")["doing"] == ""
+
+
+def test_every_version_can_be_opened_again(client, take):
+    from rushes.artifacts import write_artifact
+    from rushes.storyboard import best
+
+    folder = take / "_rushes/talking-head/work/storyboard"
+    best.keep(folder, "The first version")
+    first = show(client)
+    better = json.loads(json.dumps(DATA["board"])) | {"title": "Another title"}
+    write_artifact(folder / "proposal.json", "storyboard", better)
+    best.keep(folder, "Another title")
+    got = show(client, stamp=first["stamp"])
+    assert [v["say"] for v in got["versions"]] == ["Another title", "The first version"]
+    assert got["versions"][0]["rev"] == got["newest"] and got["versions"][1]["rev"] == first["rev"]
+    assert got["versions"][1].keys() == {"rev", "at", "title", "seconds", "parts", "say"}
+    assert send(client, change("s", "storyboard/talking-head", {"rev": first["rev"]})).status_code == 200
+    assert show(client)["board"]["title"] == DATA["board"]["title"]
+    assert send(client, {"op": "u", "undo": "s"}).status_code == 200
+    assert show(client)["board"]["title"] == "Another title"

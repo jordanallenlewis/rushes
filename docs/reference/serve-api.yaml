@@ -1779,7 +1779,10 @@ paths:
         /media/{take}/@light/{key}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
-        pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|profile,
+        pictures}], improved, doing, round, problems, error}. doing: one line on what is being done to it now, "" when
+        nothing is. versions: every storyboard that was the best so far at its time, newest first, [{rev, at, title,
+        seconds, parts, say}]; opening one is the edit storyboard/<profile> {rev}. board.weak: [{check, beat, what}], what
+        is still weak when the time or the rounds were used up. approval: {state: none|approved|changed, seen, at, by: person|profile,
         changes: [{id, n, title, what: changed|added|removed|unsupported, why?}]}; unsupported: the full words of the
         recording do not say what the part says, with why. seen is the version shown, for POST .../approve.
         strategy: {decisions, ask: {hands-off, guided, hands-on: [decision id]}, rest, again, unfit}: what is decided for
@@ -1851,7 +1854,10 @@ paths:
     post:
       tags: [serve]
       summary: "rushes storyboard make in the background: {making} (202); stop: true ends it"
-      description: One per take and profile at a time; asked again while one is going, the answer is that one. Nothing is rendered.
+      description: |
+        One per take and profile at a time; asked again while one is going, the answer is that one, unless something else was
+        said meanwhile about what the video is for (the entry brief): then it starts again with that, and the best version
+        so far stays. Nothing is rendered.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         content:

@@ -28,7 +28,7 @@ from .. import edit_log, hearing, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, films, large_type, offers, read, strategy
+from ..storyboard import approve, best, drawn, edits, films, large_type, offers, read, strategy
 from ..util import jsonable, log, now
 from . import guard
 
@@ -249,7 +249,12 @@ def _shown(seen: dict) -> list[dict]:
 
 def _log_stamp(take: Path, run: Path) -> list:
     out = []
-    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE, run / "work/storyboard" / large_type.FILE):
+    for path in (
+        take / edit_log.LOG,
+        take / "edits.json",
+        run / approve.FILE,
+        *(run / "work/storyboard" / n for n in (large_type.FILE, best.FILE)),
+    ):
         try:
             st = path.stat()
             out.append([st.st_mtime_ns, st.st_size])
@@ -295,6 +300,7 @@ def view(
         "making": making,
         "rev": shown,
         "newest": newest,
+        "versions": [{k: v for k, v in r.items() if k != "video"} for r in best.versions(run / "work" / "storyboard")],
         "board": doc,
         "words": said,
         **({"type": large} if large else {}),
@@ -447,6 +453,9 @@ class Making:
     step: str = "files"
     files: list[dict] = field(default_factory=list)
     improved: int = 0
+    doing: str = ""  # one line on what is being done to it now
+    round: int = 0
+    asked: str = ""  # what the video is for, as it was when this began
     problems: list[str] = field(default_factory=list)
     error: str = ""
     stopped: bool = False
@@ -456,7 +465,7 @@ class Making:
         state = "running" if not self.over else "stopped" if self.stopped else "failed" if self.error else "done"
         return {
             "state": state, "step": self.step, "started": round(self.started, 2), "files": self.files, "improved": self.improved,
-            "problems": self.problems, "error": self.error,
+            "problems": self.problems, "error": self.error, "doing": "" if self.over else self.doing, "round": self.round,
         }  # fmt: skip
 
     def hear(self, ev: dict) -> None:
@@ -474,6 +483,8 @@ class Making:
             self.problems.append(str(ev["message"]))
         elif step == "improved":
             self.improved += 1
+        elif step == "doing":
+            self.doing, self.round = str(ev["say"]), int(ev.get("round") or 0)
         if step in ("file", "words", "copy", "pictures"):
             self.step = "reading" if self.step == "files" else self.step
         elif step in ("read", "sketch", "story", "done"):
@@ -498,18 +509,42 @@ class Makers:
             return sum(not made.over for made in self._all.values())
 
     def start(self, take: str, prof: str, flags: list[str]) -> dict:
+        """Make one. Pressed twice it is the same one, unless something else was said about what the video is for: then it
+        starts again with that, and the best version so far stays on the page meanwhile."""
+        asked = self._purpose(take)
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:
-                return old.view()  # pressed twice: the same one
+                if old.asked == asked:
+                    return old.view()
+                old.stopped = True
+                self._end(old)
             argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
             proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                 argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 start_new_session=os.name == "posix", creationflags=procs.start_flags(),
             )  # fmt: skip
             procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
-            made = self._all[(take, prof)] = Making(proc)
+            made = self._all[(take, prof)] = Making(proc, asked=asked)
         threading.Thread(target=self._follow, args=(made,), daemon=True).start()
         return made.view()
+
+    def _purpose(self, take: str) -> str:
+        """What the maker said the video is for, as a storyboard that starts now will read it."""
+        folder = self.cwd / take
+        try:
+            return str(edit_log.snapshot(folder)["brief"]) if (folder / edit_log.LOG).is_file() else ""
+        except (KeyError, OSError, RushesError):
+            return ""
+
+    def _end(self, made: Making) -> None:
+        """End it and wait until it is gone: two of them would write over each other."""
+        for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", 15)):
+            self._signal(made, sig)
+            try:
+                made.proc.wait(timeout=3)
+                return
+            except subprocess.TimeoutExpired:
+                continue
 
     @staticmethod
     def _follow(made: Making) -> None:
