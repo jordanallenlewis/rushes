@@ -2903,11 +2903,14 @@ def build_edl(
         elif not use_selector:
             # Each retry removes at least one whole sentence and preserves explicit keeps and scan drops.
             gone = {sid: f"{CUT_REPAIR}dropped sentence {sid}: {reason}" for sid, reason in conflicts if sid not in keep_ids}
-            # a lone "uh" beside a line that is out stays, but not when the cut fails on its trim
+            # a lone "uh" beside a line that is out stays, but not when the cut fails on its trim or in the middle of it
             with_words = {sent_of[i] for i in sent_of.keys() - removed}
+            at = [t for p in pieces for t in (p["src0"], p["src1"])]
+            halved = {sent_of.get(w["i"]) for w in words if any(w["t0"] + 0.03 < t < w["t1"] - 0.03 for t in at)}
+            only_uh = {s["id"] for s in sents if all(trimlib.is_filler(w["w"], lang) for w in words[s["w0"] : s["w1"] + 1])}
             gone |= {
                 sid: f"{CUT_REPAIR}dropped sentence {sid}: there is no clean cut around its only word"
-                for sid in kept - with_words - keep_ids
+                for sid in ((kept - with_words) | (kept & halved & only_uh)) - keep_ids
             }
             if not_said and board is None and not kept & with_words and not sids <= (extra_cut or set()):
                 return build_edl(ctx, set(sids), _degraded, _selector, prohibit, extra_why)  # nothing said plays
