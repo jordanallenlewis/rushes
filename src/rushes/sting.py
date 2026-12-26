@@ -22,12 +22,13 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .cache import discard
 from .contract import RushesError
 from .ffpipe import Pipe
 from .fonts import BOLD
 from .made_facts import Facts, look, mark, safely
 from .templates.lint import MIN_CONTRAST, surface_contrast
-from .util import put_in_place
+from .util import pipe_ended, put_in_place
 
 SURFACE = "#111419"  # without a card or outline colour
 ARRIVE_S = 0.7  # each element's arrival (power4.out)
@@ -145,12 +146,11 @@ def render(brand: dict, out: Path, *, width: int, height: int, fps: float = 30.0
     try:
         for k in range(n):
             enc.stdin.write(_frame(bg, layers, k / fps, H, arrive, stagger).convert("RGB").tobytes())
-    except BrokenPipeError:
-        pass  # ffmpeg stopped early: finish() has its code and message
-    except BaseException:
-        enc.abort()
-        tmp.unlink(missing_ok=True)
-        raise
+    except BaseException as e:
+        if not (isinstance(e, OSError) and pipe_ended(e)):  # it ended early: its own words say why
+            enc.abort()
+            discard(tmp)
+            raise
     code, err = enc.finish()
     if code != 0:
         tmp.unlink(missing_ok=True)

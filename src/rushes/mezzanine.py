@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .artifacts import chosen_shorts, read_artifact, write_artifact
+from .cache import discard
 from .contract import RushesError
 from .media import count_frames, fps_of, fps_rational, probe, video_stream
 from .util import put_in_place
@@ -123,7 +124,7 @@ def write_manifest(ctx: "Ctx", out_fps: float, pieces: dict[str, dict]) -> None:
     if d.is_dir():
         for f in d.glob("*.mkv"):
             if f.name not in keep:
-                f.unlink()
+                discard(f)
     r = fps_rational(out_fps)
     write_artifact(ctx.w(MANIFEST), "mezz", {"writer": writer, "rate": f"{r.numerator}/{r.denominator}", "pieces": pieces})
 

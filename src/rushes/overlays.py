@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact, write_artifact
+from .cache import remove_shared
 from .contract import RushesError
 
 if TYPE_CHECKING:
@@ -78,7 +79,7 @@ def load(ctx: "Ctx", owners: set[str] | frozenset[str] | None = None) -> list[di
 
 def clear(ctx: "Ctx", owner: str) -> None:
     """Drop every overlay ``owner`` registered (the pipeline calls this when the stage starts or is skipped)."""
-    _file(ctx, owner).unlink(missing_ok=True)
+    remove_shared(_file(ctx, owner))  # the studio reads it while a run goes on
 
 
 def register(

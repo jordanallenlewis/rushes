@@ -52,6 +52,7 @@ from .. import exposure_match, made_facts, mezzanine, roles, shorts_choice
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..cache import remove_shared
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
@@ -395,7 +396,7 @@ def _drop_after(ctx: Ctx, made: int) -> None:
     """The clips of an earlier choice with a higher number than this run made: left there they would pass for one of it."""
     for f in ctx.o("shorts.json").parent.glob("short_*.mp4"):
         if (m := re.fullmatch(r"short_(\d+)\.mp4", f.name)) and int(m[1]) > made:
-            f.unlink(missing_ok=True)
+            remove_shared(f)
 
 
 def _generated(ctx: Ctx, edl: dict, item: dict, f0: int, f1: int) -> made_facts.Facts:

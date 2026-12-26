@@ -66,7 +66,7 @@ import numpy as np
 
 from .. import join_style as J
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, read_text_shared, rush_hash
+from ..cache import discard, hashes_memo, read_text_shared, remove_shared, rush_hash
 from ..engines import BoundEngine, EngineError
 from ..engines.lanes import ARRIVED, Outlook
 from ..engines.matte import (
@@ -531,7 +531,7 @@ def _repair_dropouts(path: Path, repairs: dict[int, np.ndarray], fps: float, exp
             )
         put_in_place(tmp, path)
     finally:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
 
 
 def _foreground_sample_plan(work: list[tuple]) -> dict[str, set[int]]:
@@ -1128,7 +1128,7 @@ def matte(ctx: Ctx) -> None:
     scopes = _scope_ranges(ctx, role, placed, out_fps, rush)
     if not scopes:
         for old in out_dir.glob("*.mkv"):
-            old.unlink(missing_ok=True)
+            remove_shared(old)
         doc = {
             "rush": rush_path.name,
             "role": role,
@@ -1398,7 +1398,7 @@ def matte(ctx: Ctx) -> None:
                 scope = {"piece": piece, "out": [p.f0, p.f1], "consumers": consumers, "stride": stride}
                 if reason:
                     drain()
-                    dst.unlink(missing_ok=True)
+                    remove_shared(dst)
                     recs[key] = {
                         "engine": None,
                         "backend": None,
@@ -1583,7 +1583,7 @@ def matte(ctx: Ctx) -> None:
         if f.stem == "foreground" and foreground_record is not None:
             continue
         if f.stem not in recs or recs[f.stem].get("skipped"):
-            f.unlink(missing_ok=True)
+            discard(f)
     doc = {
         "rush": rush_path.name,
         "role": role,

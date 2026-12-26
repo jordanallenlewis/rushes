@@ -41,6 +41,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import exposure_match, redact
+from ..cache import discard
 from ..ffpipe import Pipe
 from ..util import put_in_place
 
@@ -1027,7 +1028,7 @@ def render_run(run: dict, cfg: dict, dst: Path) -> dict | None:
             k += 1
     except BaseException:
         enc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     code, err = enc.finish()
     if code != 0:
@@ -1135,7 +1136,7 @@ def render_morph(run: dict, dst: Path) -> None:
                 k += 1
     except BaseException:
         enc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     code, err = enc.finish()
     if code != 0:

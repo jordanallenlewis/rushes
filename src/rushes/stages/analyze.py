@@ -43,7 +43,7 @@ import numpy as np
 
 from .. import damage, ffprogress
 from ..artifacts import read_artifact, write_artifact
-from ..cache import code_fingerprint, hashes_memo, read_text_shared, rush_hash
+from ..cache import code_fingerprint, discard, hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_size, unavailable_reason
 from ..events import relay
@@ -789,9 +789,9 @@ def analyze_rush(
         )
         reach = 0.5 / min(fps, 5)
         light = [s for s in light if not damage.hits(damage.take_spans({"damaged": spans}), s[0] - reach, s[0] + reach)]
-    finally:
-        proxy.unlink(missing_ok=True)
-        grey_file(proxy).unlink(missing_ok=True)
+    finally:  # after an error something may still read them: the error is what counts, and the step's end takes the folder
+        discard(proxy)
+        discard(grey_file(proxy))
     stats = face_stats(rows, track)
     fr = [s for s in track if s["box"]]
     seen = [i for i in cuts if i not in known]

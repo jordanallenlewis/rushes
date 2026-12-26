@@ -65,7 +65,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, copies, discovery, firewall, lan, mesh
-from .cache import replace_shared
+from .cache import discard, replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
@@ -1234,7 +1234,7 @@ class Worker:
             child.conn.close()
         with contextlib.suppress(Exception):
             process.close()
-        child.stderr_path.unlink(missing_ok=True)
+        discard(child.stderr_path)
         with self._warm_lock:
             same_key_resident = any(item.key == child.key and item.process.is_alive() for item in self._warm_children)
         with self.sessions.cv:
@@ -1684,7 +1684,8 @@ class Worker:
             wire = encode_value(res, {}, files_root=out)
             if getattr(eng, "keep_results", False):
                 self._keep_results(out)
-            _rmtree(inputs)
+            with contextlib.suppress(OSError):  # another job may read the same recording; the job's end takes the folder
+                _rmtree(inputs)
             return {"ok": True, "job": control.jid, "res": wire, "vram": vram}
         except BaseException as e:
             with contextlib.suppress(OSError):
@@ -2099,7 +2100,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                     with worker.active_lock:
                         worker.owners.pop(jid, None)
 
-    srv: ThreadingHTTPServer = (_SharedServer if shared else ThreadingHTTPServer)((host, port), Handler)
+    srv: ThreadingHTTPServer = (_SharedServer if shared else _Server)((host, port), Handler)
     srv.daemon_threads = True
     if tls is not None:
         srv.socket = tls.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
@@ -2113,14 +2114,16 @@ class _Conn:
     pair: str | None = None
 
 
-class _SharedServer(ThreadingHTTPServer):
+class _Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"  # on Windows it would let two programs listen on one port
+
+
+class _SharedServer(_Server):
     """A shared computer's server. A connection has `UNAUTHENTICATED_S` in all to show a token, however slowly it sends,
     and is closed otherwise. At most `MAX_CONNECTIONS` are open, `MAX_CONNECTIONS_PER_ADDRESS` from one address (more are
     closed at once); the last `RESERVED_CONNECTIONS` are only for addresses a pair has used, so a stranger cannot keep the
     paired computers out. Each connection is tagged with the pair whose token it showed, so removing a pair or switching
     sharing off closes its connections (`close_connections`). IPv6 when the address is one."""
-
-    allow_reuse_address = os.name != "nt"  # on Windows it would let two programs listen on one port
 
     def __init__(self, addr: tuple[str, int], handler: Any):
         if ":" in addr[0]:

@@ -38,6 +38,7 @@ from scipy import ndimage as ndi
 from ..contract import RushesError
 from ..engines.matte import MatteReq, read_alpha
 from ..engines.ports import BoundEngine, EngineCtx, EngineError
+from ..folders import SHORT_WAIT_S, remove_folder
 from ..hardware import workers_for
 from ..picture.alpha import feather
 from ..util import log
@@ -501,7 +502,7 @@ def cutouts(
     if len(set(sizes)) != 1:
         raise EngineError("bad_input", "thumbnail cut-out batch frames have different sizes")
     scratch = frames[0].with_name(frames[0].stem + ".cutout-batch.d")
-    shutil.rmtree(scratch, ignore_errors=True)
+    remove_folder(scratch, seconds=SHORT_WAIT_S)
     scratch.mkdir(parents=True)
     used = matte
     engine_params = {b: dict(p) for b, p in (engine_params or {}).items()}  # `_run_matte` notes what really ran

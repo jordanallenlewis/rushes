@@ -37,6 +37,7 @@ from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
+from ..folders import SHORT_WAIT_S, remove_folder
 from ..hardware import mezzanine_encoder
 from ..media import (
     cfr_filter,
@@ -405,7 +406,7 @@ def bake_seams(clip: Path, n: int, fps: float, rate: str, colour, head: Iterable
     import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
 
     work = clip.with_name(clip.stem + ".seams")
-    shutil.rmtree(work, ignore_errors=True)
+    remove_folder(work, seconds=SHORT_WAIT_S)
     work.mkdir(parents=True)
     inputs = ["-i", str(clip)]
     g, labels = [], []

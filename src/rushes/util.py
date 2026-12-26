@@ -286,6 +286,12 @@ def mmss(t: float) -> str:
     return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
+def pipe_ended(e: OSError) -> bool:
+    """Whether a write failed because the program that reads the pipe has ended: its own words then say why. Windows calls
+    that an invalid argument about as often as a broken pipe."""
+    return isinstance(e, BrokenPipeError) or (os.name == "nt" and e.errno == errno.EINVAL)
+
+
 def open_shared(path: Path) -> int:
     """A descriptor for reading ``path`` that does not stop anyone from replacing or removing the file meanwhile.
 

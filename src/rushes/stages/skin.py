@@ -50,7 +50,7 @@ from scipy import ndimage as ndi
 
 from .. import mezzanine
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, read_text_shared, rush_hash
+from ..cache import discard, hashes_memo, read_text_shared, remove_shared, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
 from ..engines.ports import device_label
 from ..events import tick
@@ -80,7 +80,7 @@ from ..picture.skin import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import fhash, link_into_place, log, put_in_place
+from ..util import fhash, link_into_place, log, pipe_ended, put_in_place
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
@@ -951,13 +951,15 @@ def _retouch_piece(
                 try:
                     for pl in planes:
                         proc.stdin.write(np.ascontiguousarray(pl).tobytes())
-                except BrokenPipeError:
+                except OSError as e:
+                    if not pipe_ended(e):
+                        raise
                     break
                 n += 1
         except BaseException:
             proc.kill()
             proc.wait()
-            tmp.unlink(missing_ok=True)
+            discard(tmp)
             raise
         finally:
             landmarker.close()
@@ -1152,7 +1154,9 @@ def _retouch_piece_torch(
         try:
             for pl in planes:
                 stdin.write(np.ascontiguousarray(pl).data)
-        except BrokenPipeError:  # the encoder stopped: its own error is reported below
+        except OSError as e:  # the encoder stopped: its own error is reported below
+            if not pipe_ended(e):
+                raise
             broken.append(True)
 
     # one CUDA stream per piece: the pieces retouched at once queue their kernels side by side, and a host read of one
@@ -1180,7 +1184,7 @@ def _retouch_piece_torch(
             writer.abandon()
             proc.kill()
             proc.wait()
-            tmp.unlink(missing_ok=True)
+            discard(tmp)
             raise
         finally:
             items.close()
@@ -2138,7 +2142,7 @@ def skin(ctx: Ctx) -> None:
             for k, (strength, why) in changes.items():
                 job = plan[k]
                 # A destination can be a hard link to a cached candidate. Never overwrite it in place.
-                job["dst"].unlink(missing_ok=True)
+                remove_shared(job["dst"])
                 job["adjustment"] = why
                 job["rec"] = {"frames": job["p"].frames, "src": [job["s0"], job["s1"]], "strength": strength}
                 if strength <= 0 or job.get("retries", 0) >= 2:
@@ -2165,7 +2169,7 @@ def skin(ctx: Ctx) -> None:
         if reason is None and rec["face_frames"] == 0:
             reason = "no face landmarks on any frame of the piece"
         if reason:
-            dst.unlink(missing_ok=True)
+            remove_shared(dst)
             recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason, "strength": 0.0}
             if job.get("adjustment"):
                 recs[key]["adjustment"] = job["adjustment"]
@@ -2199,7 +2203,7 @@ def skin(ctx: Ctx) -> None:
         ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
     for f in out_dir.rglob("*.mkv"):
         if f.stem not in recs or recs[f.stem].get("skipped"):
-            f.unlink(missing_ok=True)
+            discard(f)
     made_on = {str(r.get("frames_on")) for r in recs.values() if not r.get("skipped") and r.get("frames_on")}
     lanes_used = [n for n in dict.fromkeys((there_name, here_name)) if n in made_on]
     doc = {

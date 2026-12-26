@@ -51,9 +51,10 @@ import numpy as np
 from PIL import Image
 
 from . import made_facts
+from .cache import discard
 from .contract import RushesError
 from .ffpipe import Pipe
-from .util import put_in_place, restore_replaced
+from .util import pipe_ended, put_in_place, restore_replaced
 
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
 CLIPS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -649,12 +650,11 @@ def _encode(plan: Plan, pictures, n: int, out: Path, tags: Sequence[str] = ()) -
             if k >= n:
                 break
             enc.stdin.write(pic)
-    except BrokenPipeError:
-        pass
-    except BaseException:
-        enc.abort()
-        out.unlink(missing_ok=True)
-        raise
+    except BaseException as e:
+        if not (isinstance(e, OSError) and pipe_ended(e)):  # it ended early: its own words say why
+            enc.abort()
+            discard(out)
+            raise
     code, err = enc.finish()
     if code != 0:
         out.unlink(missing_ok=True)

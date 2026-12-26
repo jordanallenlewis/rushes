@@ -116,13 +116,14 @@ from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
-from ..cache import read_text_shared
+from ..cache import discard, read_text_shared
 from ..caption_band import Band
 from ..contract import RushesError
 from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
+from ..folders import SHORT_WAIT_S, remove_folder
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
@@ -638,7 +639,7 @@ def sound_gates(r: QARun) -> None:
     delivery_audio_gates(r, wav, env)
     cuts_on_beat_gate(r, wav)
     sting_clear_of_speech_gate(r, env)
-    wav.unlink()
+    discard(wav)
     target = float(ctx.p("audio.target_lufs"))
     r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "crest", "crest_med", "floor_pause", "clipped")} | {
         "target": target
@@ -2228,7 +2229,7 @@ def privacy_reocr_gate(r: QARun) -> None:
     from ..thumbs.pick import _ppm_frames  # noqa: PLC0415
 
     d = r.ctx.w("qa_reocr")
-    shutil.rmtree(d, ignore_errors=True)
+    remove_folder(d, seconds=SHORT_WAIT_S)
     d.mkdir(parents=True)
     scan_args = (bool(P("scan.secrets")), bool(P("scan.pii")), P("scan.words"))
     hits = []
@@ -2286,7 +2287,7 @@ def privacy_reocr_gate(r: QARun) -> None:
             return
         hits.extend(reocr_hits(eng, [(r.duration, last)], scan_args, allowed))
     finally:
-        shutil.rmtree(d)
+        shutil.rmtree(d, ignore_errors=True)
     r.gates["privacy_reocr"] = not hits
     r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": count + 1, "hits": hits[:50]}
 

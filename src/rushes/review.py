@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .artifacts import read_artifact
 from .contract import RushesError
+from .folders import SHORT_WAIT_S, remove_folder
 from .media import probe
 from .timeline import from_dicts, master_offset_s, output_fps
 from .util import log
@@ -208,8 +209,7 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
     intro_frames = int(mj.get("intro_frames") or 0)
     dur = float(probe(master)["format"]["duration"])
     dest = outdir / "out" / "review"
-    if dest.exists():
-        shutil.rmtree(dest)
+    remove_folder(dest, seconds=SHORT_WAIT_S)
     dest.mkdir(parents=True)
     wo_p = outdir / "work" / "words_out.json"
     words_out = read_artifact(wo_p, "words_out") if wo_p.exists() else []

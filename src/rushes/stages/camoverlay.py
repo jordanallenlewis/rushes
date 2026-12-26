@@ -666,7 +666,7 @@ def camoverlay(ctx: Ctx) -> None:
 
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
-    out_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # Windows: the studio may still read a clip of the last run
     morph = [x for x in beats if x.get("transition") == "camoverlay"]
     starts, ends = {f0 for f0, _ in faces}, {f1 for _, f1 in faces}
     ovs = []
@@ -1164,7 +1164,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
                     rec["style"], rec["fallback"] = "rounded", fallback
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
-    out_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # Windows: the studio may still read a clip of the last run
     ovs, all_groups = [], []
     for n, (g, c, s, srcs, src_ranges) in enumerate(zip(groups, corners, styles, sources, source_ranges, strict=True)):
         if c != "hidden" and s == "cutout":

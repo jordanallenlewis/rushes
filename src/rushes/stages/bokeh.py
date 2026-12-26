@@ -65,7 +65,7 @@ import numpy as np
 
 from .. import hardware, mezzanine
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, read_text_shared, rush_hash
+from ..cache import discard, hashes_memo, read_text_shared, remove_shared, rush_hash
 from ..contract import RushesError
 from ..damage import frame_ranges, piece_offsets
 from ..engines.depth import DepthReq, read_depth, release_models
@@ -114,7 +114,7 @@ from ..picture.yuv import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import log, put_in_place
+from ..util import log, pipe_ended, put_in_place
 from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
@@ -734,13 +734,15 @@ def _bokeh_piece(
             )
             try:
                 proc.stdin.write(join_planes(*planes))
-            except BrokenPipeError:
+            except OSError as e:
+                if not pipe_ended(e):
+                    raise
                 break
             n += 1
     except BaseException:
         measure.shutdown(wait=False, cancel_futures=True)
         proc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     flicker = plate_flicker.value(), src_flicker.value()
     measure.shutdown()
@@ -883,7 +885,7 @@ def _bokeh_piece_torch(
             sums.append(digest)
     except BaseException:
         proc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     _close_piece(proc, tmp, dst, len(sums), frames)
     if kind != "ffv1":  # `_subject_changed`: not checked, near-lossless by design
@@ -1367,7 +1369,7 @@ def bokeh(ctx: Ctx) -> None:
                         detail="The outline of the subject needs to be created again.",
                     )
             if reason:
-                dst.unlink(missing_ok=True)
+                remove_shared(dst)
                 recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason}
                 if writer and role == "main" and skin_file is not None:
                     material = {"passthrough": "skin", "skin": _sha(skin_file)}
@@ -1450,7 +1452,7 @@ def bokeh(ctx: Ctx) -> None:
     recs, mezz = dict(sorted(recs.items())), dict(sorted(mezz.items()))  # skipped pieces passed the ones at the worker
     for f in out_dir.rglob("*.mkv"):
         if f.stem not in recs or recs[f.stem].get("skipped"):
-            f.unlink(missing_ok=True)
+            discard(f)
     doc_reason = global_reason if global_reason and "needs matte" in global_reason else None
     doc = {
         "rush": rush_path.name,

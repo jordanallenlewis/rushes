@@ -221,7 +221,7 @@ class SubprocessEngine:
                 try:
                     proc.stdin.write(json.dumps({"rushes_engine": PROTOCOL, **msg}) + "\n")
                     proc.stdin.close()
-                except BrokenPipeError as e:
+                except OSError as e:  # Windows does not always call it a broken pipe
                     raise EngineError("protocol", f"{name}: closed stdin before reading the request{tail()}") from e
                 for line in proc.stdout:
                     last[0] = time.monotonic()

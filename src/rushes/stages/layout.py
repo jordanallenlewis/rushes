@@ -422,7 +422,7 @@ def layout(ctx: Ctx) -> None:
     total = round(runtime * fps)
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
-    out_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # Windows: the studio may still read a clip of the last run
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     exposure = grade(plan, "cam")
     boxes = redact.load(ctx)

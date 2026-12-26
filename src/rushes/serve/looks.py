@@ -30,6 +30,7 @@ from typing import Any
 from .. import procs
 from ..contract import RushesError
 from ..draft import SHARED_STAGES, SUBTREE_STAGES
+from ..folders import SHORT_WAIT_S, remove_folder
 from ..hub import HubError
 from ..media import AUDIO_EXT, VIDEO_EXT, probe
 from ..util import jload, log, user_cache_dir
@@ -295,7 +296,7 @@ class Looks:
             stamp = json.dumps([[f.name, f.stat().st_size, f.stat().st_mtime_ns, n] for f, n in files])
             note = look.dir / "of.json"
             if not note.is_file() or note.read_text(encoding="utf-8") != stamp:
-                shutil.rmtree(place, ignore_errors=True)
+                remove_folder(place, seconds=SHORT_WAIT_S)
                 note.unlink(missing_ok=True)
                 place.mkdir(parents=True)
                 for f, n in files:

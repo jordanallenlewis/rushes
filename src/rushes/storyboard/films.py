@@ -21,7 +21,7 @@ from ..ffpipe import Pipe
 from ..media import fps_rational
 from ..scenes import say as Y
 from ..source_tags import DROP
-from ..util import log
+from ..util import log, pipe_ended
 from .read import LOOK_DIR
 
 RECIPE = 2
@@ -175,11 +175,10 @@ def paint(
         try:
             for f in range(made.f1 - made.f0):
                 proc.stdin.write(made.film.frame(f).tobytes())  # type: ignore[union-attr]
-        except BrokenPipeError:  # it ended early: its own words say why
-            pass
-        except BaseException:
-            proc.abort()
-            raise
+        except BaseException as e:
+            if not (isinstance(e, OSError) and pipe_ended(e)):  # it ended early: its own words say why
+                proc.abort()
+                raise
         code, err = proc.finish()
         if code:
             raise RuntimeError(err[-200:] or f"ffmpeg ended with {code}")

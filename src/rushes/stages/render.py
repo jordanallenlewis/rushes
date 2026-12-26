@@ -26,8 +26,10 @@ from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..cache import remove_shared
 from ..contract import RushesError
 from ..failed_checks import failed_checks
+from ..folders import SHORT_WAIT_S, remove_folder
 from ..fonts import BOLD, BUNDLED, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import (
@@ -86,8 +88,7 @@ def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
     if brand == INTER_DIR or not brand.is_dir():
         return str(INTER_DIR)
     folder = folder or ctx.w(RENDER_DIR) / "fonts"
-    if folder.exists():
-        shutil.rmtree(folder)
+    remove_folder(folder, seconds=SHORT_WAIT_S)
     folder.mkdir(parents=True)
     for face in brand.iterdir():
         if face.is_file() and face.suffix.lower() in {".ttf", ".otf", ".ttc"}:
@@ -416,7 +417,7 @@ def window_path(
         *rd.glob("audio*"),
         *rd.glob("tail_pad*"),
     ]:
-        old.unlink()
+        remove_shared(old)
     boxes = redact_mod.load(ctx)
     sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)  # decoded (rotated) size, like OCR's
     if cam and any(b.get("rush") == "cam" for b in boxes):
@@ -791,7 +792,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 )
 def render(ctx: Ctx) -> None:
     """Render the master: kept pieces frame-exact, picture plan, overlays, captions last, one delivery encode."""
-    ctx.o("qa.json").unlink(missing_ok=True)  # a new master has not been gated: no older verdict may stand for it
+    remove_shared(ctx.o("qa.json"))  # a new master has not been gated: no older verdict may stand for it
     ing, edl, plan = (
         read_artifact(ctx.w("ingest.json"), "ingest"),
         read_artifact(ctx.w("edl.json"), "edl"),

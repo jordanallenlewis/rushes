@@ -29,6 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import overlays
 from .artifacts import read_artifact, write_artifact
+from .cache import remove_shared
 from .caption_band import reserved
 from .contract import ERROR_KINDS, RushesError
 from .draft_held import DIR, HELD, draft_dir
@@ -373,7 +374,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
     # an interrupted _run's straggling threads keep the run locks until they end; edits.json is held shared throughout
     with run_lock(ctx.outdir, sctx, dctx), _edits_lock(ctx):
         for stale in (VIDEO, RECORD, "qa.json"):  # a failed draft leaves no older proxy (or its record) behind as if current
-            (dctx.outdir / stale).unlink(missing_ok=True)
+            remove_shared(dctx.outdir / stale)
         t, c = time.perf_counter(), cpu_seconds()
         ok = _run(sctx, None, None, force, list(SHARED_STAGES))
         ctx.failed = sctx.failed

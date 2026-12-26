@@ -51,6 +51,7 @@ from typing import ClassVar
 
 import numpy as np
 
+from ..cache import discard
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, conformed_read, fps_rational, probe_media, video_stream
@@ -58,6 +59,7 @@ from ..picture.alpha import TEMPORAL_VERSION
 from ..picture.dropout import DROPOUT_VERSION, recovered
 from ..picture.strands import STRAND_VERSION, drop_strands
 from ..timeline import TAIL_CLONE
+from ..util import pipe_ended
 from .face import display_size
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
@@ -353,7 +355,9 @@ def write_alpha(
                 raise EngineError("failed", f"alpha frame is {q.shape[1]}x{q.shape[0]}, the file is {w}x{h}")
             try:
                 proc.stdin.write(q.tobytes())
-            except BrokenPipeError:
+            except OSError as e:
+                if not pipe_ended(e):
+                    raise
                 break  # ffmpeg stopped: _finish reports why
             n += 1
     except BaseException:
@@ -1217,7 +1221,9 @@ def write_rgb(path: Path, frames: Iterable[np.ndarray], fps: float, threads_: in
                 raise EngineError("failed", f"proxy frame is {f.shape[1]}x{f.shape[0]}, the file is {w}x{h}")
             try:
                 proc.stdin.write(np.ascontiguousarray(f, np.uint8).tobytes())
-            except BrokenPipeError:
+            except OSError as e:
+                if not pipe_ended(e):
+                    raise
                 break
             n += 1
     except BaseException:
@@ -1675,7 +1681,7 @@ def _run_matte_low_many(
             results.append(MatteLowRes(alpha=out, frames=wrote))
     finally:
         alphas.close()
-        combined.unlink(missing_ok=True)
+        discard(combined)
     return results
 
 

@@ -40,6 +40,7 @@ from ..bigtype import place as P
 from ..bigtype import words as W
 from ..bigtype.saved import is_on
 from ..broll import opaque_frames
+from ..cache import discard
 from ..caption_scrim import contrast
 from ..engines.face import FaceReq
 from ..engines.matte import MatteReq, decode_range, display_size, read_alpha
@@ -546,6 +547,11 @@ def quick_people(ctx: Ctx, under: Under, sc: Scene) -> list[np.ndarray] | None:
     try:
         for _, rgb in under.colours(sc.f0, sc.f1, size):
             proc.stdin.write(rgb.tobytes())  # type: ignore[union-attr]
+    except BaseException:
+        proc.abort()  # it still writes the clip, which could then not be removed
+        discard(clip)
+        raise
+    try:
         if proc.finish()[0] != 0:
             return None
         alpha = quick_cut(ctx, clip, n, under.fps)
@@ -553,7 +559,7 @@ def quick_people(ctx: Ctx, under: Under, sc: Scene) -> list[np.ndarray] | None:
         got = [cv2.resize(a, small, interpolation=cv2.INTER_AREA) for a in read_alpha(alpha)] if alpha else []
         return got[:n] if len(got) >= n else None
     finally:
-        clip.unlink(missing_ok=True)
+        discard(clip)
 
 
 def burned_text(
@@ -1576,7 +1582,7 @@ def draw_scene(
                 proc.stdin.write(waiting.popleft().result())  # type: ignore[union-attr]
     except BaseException:
         proc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     code, err = proc.finish()
     if code != 0 or count_frames(tmp) != n:

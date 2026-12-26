@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import closed
+from ..cache import discard
 from ..contract import RushesError
 from ..folders import replace_folder
 from ..util import log, put_in_place, user_cache_dir
@@ -287,7 +288,7 @@ def loop(
         got = _run(job | {"out": str(part)}, float(settings.get("timeout_s") or DEFAULT_TIMEOUT_S))
         put_in_place(part, clip)
     finally:
-        part.unlink(missing_ok=True)
+        discard(part)
     meta = {
         "schema": "rushes.generated-asset/1",
         "generated": True,

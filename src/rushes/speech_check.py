@@ -157,6 +157,7 @@ def speech_engine(ctx) -> str | None:  # noqa: ANN001
 def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | None = None) -> list[list]:  # noqa: ANN001
     """The master's speech as ``[[t0, t1, w]]`` in master time, from its own audio (16 kHz mono). ``span``: only these
     seconds of it."""
+    from .cache import discard  # noqa: PLC0415
     from .stages import transcribe as T  # noqa: PLC0415
     from .util import run  # noqa: PLC0415
 
@@ -171,5 +172,5 @@ def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | N
         else:
             words = T.join_words(T.faster_whisper(ctx, wav, prompt, context=context))
     finally:
-        wav.unlink(missing_ok=True)
+        discard(wav)
     return [[float(w["t0"]) + start, float(w["t1"]) + start, str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]
