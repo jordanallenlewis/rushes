@@ -34,6 +34,8 @@ Invariants:
   Test: tests/test_a_no_takes_one_line.py::test_no_finished_sentence_goes_with_the_first_or_the_last_line
 - No chapter is named after a sentence that does not play. Test: tests/test_titles_that_play.py::test_a_chapter_is_named_after_what_plays_of_it
 - A "no" to every line does not leave an empty edit. Test: tests/test_loud_moments.py::test_no_to_every_line_of_a_clip_that_is_loud_all_over_keeps_its_sound
+- A vote leaves approved action in place. Test: tests/test_one_speech_rule.py::test_rejecting_the_last_approved_line_keeps_both_action_parts
+- The picture stays visible while the action continues. Test: tests/test_one_speech_rule.py::test_the_picture_does_not_fade_during_action_under_the_last_line
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
@@ -102,7 +104,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import NOBODY, beside, made_up, speech_spans, voice_envelope, voice_of
+from ..voice_activity import NOBODY, Voice, beside, made_up, speech_spans, voice_envelope, voice_of
 from ..voice_activity import near as with_a_voice
 
 CUT_REPAIR = "Cut repair: "
@@ -347,18 +349,30 @@ BY_HAND = "you put it in or changed its length"
 NEAR_PRIVATE_S = 1.0  # a loud stretch this close to a sentence with something private may still belong to it
 
 
-def sound_spans(wav: Path, duration: float, sents: list[dict], get: Callable) -> list[tuple[float, float]]:
-    """The cut by sound when there is no voice to measure the action against."""
+def sound_spans(wav: Path, duration: float, get: Callable) -> list[tuple[float, float]]:
+    """Keep the cut by sound where the sound itself lasts a second, including time under doubtful words."""
     settings = {k: float(get(f"cut.{k}", v)) for k, v in (("pre_roll", 0.35), ("post_roll", 0.45), ("max_pause", 0.9))}
-    spans = silence_pieces(wav, duration, settings, float(get("cut.silence_db", -35)))
-    lines = [(ms(s["t0"]), ms(s["t1"])) for s in sents]
+    db = float(get("cut.silence_db", -35))
+    level = trimlib.envelope_file(wav, edgelib.HOP)
     out = []
-    for p in spans:
-        start = ms(p["src0"] + settings["pre_roll"]) if p["src0"] > 0 else 0
-        end = ms(p["src1"] - settings["post_roll"]) if p["src1"] < duration else ms(duration)
-        if any(b - a >= ms(loud_moments.LEAST_S) for a, b in spanlib.minus([(start, end)], lines)):
-            out.append((p["src0"], p["src1"]))
+    for p in silence_pieces(wav, duration, settings, db):
+        a, b = p["src0"], p["src1"]
+        loud = level[round(a / edgelib.HOP) : round(b / edgelib.HOP)] >= db
+        quiet = np.flatnonzero(~loud)
+        if (np.diff(quiet, prepend=-1, append=len(loud)).max() - 1) * edgelib.HOP >= loud_moments.LEAST_S:
+            out.append((a, b))
     return out
+
+
+def lines_over_noise(
+    words: list[dict], sents: list[dict], voice: Voice, moments: list[loud_moments.Moment], lang: str, get: Callable
+) -> tuple[set[int], dict[int, str], set[int]]:
+    """The recogniser's hint, lines to ask about and lines that would bring black footage back."""
+    out, doubted = made_up(words, sents, voice.words, [m.span for m in moments], lang)
+    out |= voice.nobody & voice.hint
+    doubted |= {sid: NOBODY for sid in sorted(voice.nobody - out - doubted.keys())}
+    dark = loud_moments.over_black(sents, doubted, moments, voice.words, get) if get("cut.loud_moments", True) else set()
+    return out, doubted, dark
 
 
 def add_loud_moments(
@@ -409,8 +423,11 @@ def add_loud_moments(
                 f0 = ends
             if starts is not None and starts - f1 < near and spanlib.minus([(f1, starts)], shut) == [(f1, starts)]:
                 f1 = starts
-            if f1 - f0 >= near:
-                new = {"src0": round(f0 / fps, 4), "src1": round(f1 / fps, 4), "sids": [], "loud": True}
+            t0, t1 = round(f0 / fps, 4), round(f1 / fps, 4)
+            if f1 - f0 < near:
+                spanlib.join_short(out, t0, t1)
+            else:
+                new = {"src0": t0, "src1": t1, "sids": [], "loud": True}
                 spanlib.insert(out, new | {"reason": loud_moments.WHY}, fps)
         rows += [{"src0": round(r0, 3), "src1": round(r1, 3), "why": why} for r0, r1, why in rest]
     return out, rows, notes
@@ -2263,6 +2280,7 @@ def build_edl(
     _selector: bool = True,
     prohibit: set[int] | None = None,
     extra_why: dict[str, set[int]] | None = None,
+    _skip_votes: set[int] | None = None,
 ) -> dict:
     """The EDL. An approved storyboard (``work/pins/cut.json``) decides what plays and in which order; without one the
     flags, the edits, the selection and the script do. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
@@ -2289,21 +2307,19 @@ def build_edl(
     # Words made up over an engine or a crowd would hide the loud moment they lie on, and are nothing anybody said.
     lang = str(ctx.p("transcribe.language", "en"))
     hear_loud = eng == "words" and ctx.w("voice.wav").exists() and bool(ctx.p("cut.loud_moments", True))
-    heard_words: list[dict] = []
-    no_voice_at_all: set[int] = set()  # all sentences of a take that is loud under each of them, with nobody heard
-    hint: set[int] = set()
+    detected = Voice([], set(), set())
     nobody: set[int] = set()  # words to leave out even when their sound plays
     if hear_loud:
         heard_words = with_a_voice(words, speech_spans(ctx.w("voice.wav")))
         if own_transcript(ctx):
-            heard_words = heard_words or words
+            detected = Voice(heard_words or words, set(), set())
         else:
-            heard_words, no_voice_at_all, hint = voice_of(ctx.w("voice.wav"), words, sents, heard_words, lang)
-            if hint and no_voice_at_all == hint and not pins.asks(ctx, "cut"):
+            detected = voice_of(ctx.w("voice.wav"), words, sents, heard_words, lang)
+            if detected.hint and detected.nobody == detected.hint and not pins.asks(ctx, "cut"):
                 log(
                     "cut: every word is the hint the speech recogniser was given, and no voice is heard; using the silence engine"
                 )
-                eng, hear_loud, nobody = "silence", False, hint - keep_ids
+                eng, hear_loud, nobody = "silence", False, detected.hint - keep_ids
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = voice_envelope(ctx.w("voice.wav"))
@@ -2331,19 +2347,17 @@ def build_edl(
     # where it is loud without words, whoever chose the parts: the sound fades there, and none of it is a wait or room tone
     moments = []
     if hear_loud and voice is not None:
-        sound = sound_spans(ctx.w("voice.wav"), ing["duration"], sents, ctx.p) if no_voice_at_all else None
+        sound = sound_spans(ctx.w("voice.wav"), ing["duration"], ctx.p) if detected.nobody else None
         moments = loud_moments.moments(
-            *voice, heard_words, float(ctx.p("cut.loud_max_s", 8.0)), lambda a, b: black_picture(ctx, ing, a, b), sound=sound
+            *voice, detected.words, float(ctx.p("cut.loud_max_s", 8.0)), lambda a, b: black_picture(ctx, ing, a, b), sound=sound
         )
     loud_at = [m.span for m in moments]
     unsaid: set[int] = set()
     doubted: dict[int, str] = {}
+    on_black: set[int] = set()
     if hear_loud and not own_transcript(ctx):
-        unsaid, doubted = made_up(words, sents, heard_words, loud_at, lang)
-        unsaid |= no_voice_at_all & hint
-        doubted |= {sid: NOBODY for sid in sorted(no_voice_at_all - unsaid - doubted.keys())}
-    on_black = loud_moments.over_black(sents, doubted, moments, heard_words)
-    unsaid |= on_black
+        unsaid, doubted, on_black = lines_over_noise(words, sents, detected, moments, lang, ctx.p)
+        unsaid |= on_black
     ask = doubted
     if (
         words
@@ -2364,7 +2378,7 @@ def build_edl(
     by_word, no_word = words_out_by_hand(ctx, ed, words)
     asked_out = {k for ks in by_word.values() for k in ks}
     said_out = {s["id"]: s["text"] for s in sents if set(range(s["w0"], s["w1"] + 1)) <= asked_out} if asked_out else {}
-    by_person = {int(x) for x in ed.get("cut", [])} - keep_ids
+    by_person = {int(x) for x in ed.get("cut", [])} - keep_ids - (_skip_votes or set())
     # "no, nobody said this": like made-up words the cut takes out itself, it leaves everything beside it as it was
     turned_down = doubted.keys() & (by_person | said_out.keys())
     hand_words = asked_out | {i for s in sents if s["id"] in by_person for i in range(s["w0"], s["w1"] + 1)}
@@ -2413,7 +2427,7 @@ def build_edl(
             )
         cut |= on_damage
         for sid in sorted(on_black - keep_ids - cut - prohibit):
-            warn_edges.append(f"Left out sentence {sid} because the picture is black there and no voice can be heard.")
+            warn_edges.append(f"Left out sentence {sid} because it would bring back black video and no voice can be heard.")
         for sid in sorted(unsaid - on_black - keep_ids - cut - prohibit):
             warn_edges.append(
                 f"dropped sentence {sid} (no_voice): {quotes.sentence(sid)} is the hint the speech recogniser was given, over "
@@ -2549,7 +2563,7 @@ def build_edl(
             board.rows = sents
     else:
         ended_by_hand, at_the_ends = False, set()
-    excluded = prohibit if eng == "words" else prohibit | by_person
+    excluded = prohibit if board is not None or eng == "words" else prohibit | by_person
     drops = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in excluded]
     not_said = unsaid | turned_down
     if eng == "words" and board is None and not_said and sids <= cut:
@@ -2590,7 +2604,7 @@ def build_edl(
         pieces = []
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
-        if no_voice_at_all and on_black:
+        if detected.nobody and on_black:
             visible = {m.span: m.kept for m in moments}
             for p in pieces:
                 span = (p["src0"], p["src1"])
@@ -2794,7 +2808,7 @@ def build_edl(
         fps = float(ing["fps"])
         if hear_loud and voice is not None:
             pieces, loud_out, notes = add_loud_moments(
-                pieces, voice, heard_words, stood_there, frame_drops, avoid, fps, moments,
+                pieces, voice, detected.words, stood_there, frame_drops, avoid, fps, moments,
                 around=[w for s in every if s["id"] not in unsaid for w in words[s["w0"] : s["w1"] + 1]],
                 gone=gone_spans(every, words, does_not_play),
             )  # fmt: skip
@@ -2895,6 +2909,9 @@ def build_edl(
             current = set(transcript_hits(ctx, sents)) if cutting else set()
             if current != prohibit:
                 return build_edl(ctx, extra_cut, _degraded, _selector, current, extra_why)
+        if board is not None and (votes := turned_down & by_person):
+            note = "Kept the approved edit because removing those words would leave nothing to play."
+            return build_edl(ctx, extra_cut, (*_degraded, note), _selector, prohibit, extra_why, votes)
         if eng == "words" and board is None and not_said and not sids <= (extra_cut or set()):
             # all that is left are hesitations, which the cut takes out: nothing said plays
             return build_edl(ctx, set(sids), _degraded, _selector, prohibit, extra_why)
@@ -3162,7 +3179,7 @@ def build_edl(
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit
         # a picture that goes black while the loud thing still goes on looks like a fault: the sound alone fades there
         ends_loud, stops = bool(pieces[-1].get("loud")), float(pieces[-1]["src1"])
-        goes_on = ends_loud and any(x < stops < y - loud_moments.LEAST_S for x, y in loud_at)
+        goes_on = any(x < stops < y for x, y in loud_at)
         fades = fade and (short_tail or ends_loud) and not (tail_pad or goes_on)  # a tail pad holds the picture
         edl["fade_out_s"] = fade if fades else 0.0
         edl["master_tail_s"] = round(outro_s + tail_pad, 4)  # everything the master carries after the edit
@@ -3372,7 +3389,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 @stage(
     "cut",
     edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact?"),
-    version=13,
+    version=14,
     reads=[
         "cut",
         "scan.enabled",

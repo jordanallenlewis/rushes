@@ -171,6 +171,19 @@ def beside_words(
     return left, list(dict.fromkeys(notes)), added
 
 
+def join_short(pieces: list[dict], a: float, b: float) -> None:
+    """Keep a stretch too short to play alone when it runs straight into a piece with words."""
+    for p in pieces:
+        if not p["sids"]:
+            continue
+        if p["src1"] == a:
+            p["src1"] = b
+            return
+        if p["src0"] == b:
+            p["src0"] = a
+            return
+
+
 def insert(pieces: list[dict], piece: dict, fps: float) -> int:
     """Put ``piece`` after the one that ends last before it in the recording (in place). Returns its index."""
     f = lambda t: round(float(t) * fps)  # noqa: E731

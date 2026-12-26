@@ -90,6 +90,17 @@ def test_a_few_words_beside_a_long_roar_leave_a_quiet_start():
     assert edges.edge_fragments(said, sents, clean, 60.0, floor) == {"start": None, "end": None}
 
 
+def test_a_short_roar_in_a_long_recording_is_not_the_voice(monkeypatch):
+    env = np.full(round(60 / HOP), -65.0)
+    env[round(14 / HOP) : round(17 / HOP)] = -12.0
+    monkeypatch.setattr(voice_activity, "envelope_file", lambda *_: env)
+    words = [{"w": "Jump!", "t0": 15.0, "t1": 15.5}]
+    sents = [{"id": 0, "w0": 0, "w1": 0}]
+    assert voice_activity.voice_of(None, words, sents, [], "en").nobody == {0}
+    env[:] = -65.0
+    assert voice_activity.voice_of(None, words, sents, [], "en").words == words
+
+
 def test_a_voice_under_one_word_keeps_the_sentence():
     text = "So, uh, we use the, uh, data, and, uh, it's basically, uh, the same."
     words = [{"i": i, "w": w, "t0": 20 + 0.3 * i, "t1": 20.02 + 0.3 * i} for i, w in enumerate(text.split())]

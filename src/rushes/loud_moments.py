@@ -12,6 +12,7 @@ Invariants:
 - A picture that is black for ``BLACK_S`` or longer is never in what is kept while there is anything to see; a short fade in
   the footage may stay. Test: tests/test_loud_moments.py::test_what_is_kept_has_a_picture
 - A doubtful line cannot put a black picture back. Test: tests/test_one_speech_rule.py::test_a_doubtful_line_does_not_bring_back_black_video
+- The footage around doubtful words counts too. Test: tests/test_one_speech_rule.py::test_the_room_around_a_doubtful_line_stays_out_of_black_video
 
 Pure functions, numpy only.
 """
@@ -24,6 +25,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .cut_spans import minus
+from .edges import room_of
 
 OVER_DB = 8.0  # measured on 11 takes with speech: at most +4 dB between their words; engines lighting: +29 dB
 OVER_QUIET_DB = 20.0  # a room, a street or a hum all through a recording stays under this
@@ -196,16 +198,19 @@ def moments(
     return out
 
 
-def over_black(sents: list[dict], doubted: Collection[int], parts: list[Moment], heard: list[dict]) -> set[int]:
+def over_black(sents: list[dict], doubted: Collection[int], parts: list[Moment], heard: list[dict], get: Callable) -> set[int]:
     """Doubtful lines that would put a long stretch of black picture back into the edit."""
     dark = [(a, b) for m in parts for a, b, why in m.rest if why == BLACK]
     if not dark or not doubted:
         return set()
+    room = room_of(get)
+    lead = max(room["lead_in"], float(get("cut.pre_roll", 0.35)))
+    tail = max(room["tail"], room["post_roll"])
     known = {w["i"] for w in heard}
     return {
         s["id"]
         for s in sents
         if s["id"] in doubted
-        and any(s["t0"] < b and s["t1"] > a for a, b in dark)
+        and any(s["t0"] - lead < b and s["t1"] + tail > a for a, b in dark)
         and known.isdisjoint(range(s["w0"], s["w1"] + 1))
     }

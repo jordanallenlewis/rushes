@@ -13,6 +13,7 @@ Invariants:
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Words nobody is heard saying at a loud moment are judged as the cut judges them. Test: tests/test_one_speech_rule.py::test_the_storyboard_shows_a_doubtful_line_and_the_moment_around_it
+- A line can fill a loud moment without hiding it. Test: tests/test_one_speech_rule.py::test_a_doubtful_line_never_shortens_the_action
 - The hint follows the requested language. Test: tests/test_one_speech_rule.py::test_automatic_language_detection_gives_no_hint
 - Words are never taken from sound in which nobody speaks and nothing loud can hide a voice. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
@@ -189,9 +190,9 @@ def loud_parts(row: dict, most: float, gap: float = 1.6, get: Callable | None = 
     from .. import loud_moments  # noqa: PLC0415
     from ..cut_spans import minus  # noqa: PLC0415
     from ..media import black_runs  # noqa: PLC0415
-    from ..stages.cut import sound_spans  # noqa: PLC0415
+    from ..stages.cut import lines_over_noise, sound_spans  # noqa: PLC0415
     from ..stages.transcribe import sentences_from_words  # noqa: PLC0415
-    from ..voice_activity import made_up, voice_of  # noqa: PLC0415
+    from ..voice_activity import voice_of  # noqa: PLC0415
 
     wav = voice_files(row)[1]
     y, rate = sf.read(str(wav), dtype="float32")
@@ -203,19 +204,15 @@ def loud_parts(row: dict, most: float, gap: float = 1.6, get: Callable | None = 
     sents = sentences_from_words(words, gap, None, lang) if silent else []
     voice = voice_of(wav, words, sents, heard, lang)
     heard = voice.words
-    sound = sound_spans(wav, len(y) / rate, sents, get) if voice.nobody else None
+    sound = sound_spans(wav, len(y) / rate, get) if voice.nobody else None
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     moments = loud_moments.moments(y, rate, heard, most, black, sound=sound)
     if silent:
-        out, doubted = made_up(words, sents, heard, [m.span for m in moments], lang)
-        out |= set() if heard else voice.hint  # nothing but the hint: the cut then goes by the sound alone
-        doubted = (doubted.keys() | voice.nobody) - out
+        out, doubted, dark = lines_over_noise(words, sents, voice, moments, lang, get)
         row["made_up"] = [i for s in sents if s["id"] in out for i in range(s["w0"], s["w1"] + 1)]
-        dark = loud_moments.over_black(sents, doubted, moments, heard) if get("cut.loud_moments", True) else set()
         row["on_black"] = [i for s in sents if s["id"] in dark for i in range(s["w0"], s["w1"] + 1)]
-        doubted -= dark
         out |= dark
-        row["doubted"] = [round(words[s["w0"]]["t0"], 2) for s in sents if s["id"] in doubted]
+        row["doubted"] = [round(words[s["w0"]]["t0"], 2) for s in sents if s["id"] in doubted and s["id"] not in dark]
         known = {w["i"] for w in heard}
         clear = loud_moments.CLEAR_S
         for s in sents:  # also a sentence of which the noise hides only some words
@@ -622,7 +619,7 @@ def give_roles(rows: list[dict]) -> None:
             r["role"] = "unreadable"
         elif r["kind"] == "still":
             r["role"] = "still"
-        elif r.get("loud") and (r.get("doubted") or r.get("on_black")) and len(r["unvoiced"]) == len(r["words"]):
+        elif (r.get("doubted") or r.get("on_black")) and len(r["unvoiced"]) == len(r["words"]):
             r["role"] = "talk"
         elif r["kind"] == "sound":
             r["role"] = "talk" if len(words) >= 8 else "sound"

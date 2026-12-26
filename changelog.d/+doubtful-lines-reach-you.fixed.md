@@ -1,1 +1,1 @@
-A line the speech detector misses under an engine or a crowd stays in the transcript. If the line would bring back a long stretch of black picture, the edit leaves it out and says why. You can bring it back. When no voice can be heard, doubtful lines no longer shorten the action around them.
+A doubtful line no longer hides loud action or makes the picture fade while the action continues. Both edits leave the line out if keeping it would bring back black footage, even just after the words. You can bring it back. Rejecting the last line in Review keeps the action you approved.

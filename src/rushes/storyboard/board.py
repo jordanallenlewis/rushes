@@ -255,11 +255,7 @@ def nobody_heard(r: dict, most: int = 3) -> str:
     at = [clock_text(a) for a in r.get("doubted") or []]
     more = f" and {len(at) - most} more" if len(at) > most else ""
     where = f"in {r['name']} at {', '.join(at[:most])}{more}"
-    return (
-        f"No voice can be heard under the words {where}, only something loud. If nobody says them, leave that part out."
-        if at
-        else ""
-    )
+    return f"No voice can be heard over the noise {where}, so the words stay for you to check." if at else ""
 
 
 def _looks(look: dict, prof: Any) -> list[dict]:
@@ -792,7 +788,7 @@ FLAG_WHY = {
     "around": loud_moments.AROUND_OUT,
     "more": loud_moments.MORE,
     "black": loud_moments.BLACK,
-    "on_black": "the picture is black here and no voice can be heard",
+    "on_black": "keeping these words would bring back black video and no voice can be heard",
 }
 LOUD_TITLE = "The loud moment"
 UNCLEAR_TITLE = "Speech not understood"

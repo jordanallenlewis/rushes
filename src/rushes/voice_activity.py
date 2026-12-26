@@ -17,6 +17,7 @@ Invariants:
 - A sentence over loud sound is made up only when no voice is heard and it is the recogniser's own hint written back
   (``rushes.primers``). Anything less is doubted, never taken out. Test: tests/test_loud_moments.py::test_real_words_over_loud_sound_stay_and_are_listed
 - Doubtful lines alone set no voice level. Test: tests/test_one_speech_rule.py::test_a_doubtful_line_alone_does_not_shorten_the_action
+- Quiet footage around a short roar does not make it speech. Test: tests/test_voice_activity.py::test_a_short_roar_in_a_long_recording_is_not_the_voice
 - No detector is not the same as nobody heard. Test: tests/test_loud_moments.py::test_without_a_detector_nothing_is_left_out
 """
 
@@ -31,6 +32,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import edges
+from .loud_moments import LEAST_S, OVER_QUIET_DB
 from .primers import written_back
 from .trims import envelope_file
 
@@ -120,7 +122,10 @@ def over_noise(path: Path, words: list[dict], sents: list[dict]) -> set[int]:
     env = envelope_file(path, edges.HOP)
     top = float(np.percentile(env, 90)) if len(env) else -120.0
     if top <= QUIET_DB:
-        return set()
+        loud = env[env > max(QUIET_DB, top + OVER_QUIET_DB)]
+        if len(loud) * edges.HOP < LEAST_S:
+            return set()
+        top = float(np.percentile(loud, 90))
     out = set()
     for s in sents:
         ws = words[s["w0"] : s["w1"] + 1]

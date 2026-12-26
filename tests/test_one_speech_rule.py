@@ -5,10 +5,14 @@ The recogniser, the aligner and the detector are stood in for; the sound, the lo
 import json
 import sys
 import types
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pytest
 import soundfile as sf
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from rushes import loud_moments
 from rushes.artifacts import read_artifact, write_artifact
@@ -19,7 +23,7 @@ from rushes.storyboard import approve, bind, board, edits, pins, propose, read
 
 from .storyboard_look import profile, row, shot
 from .test_edges import _cut_ctx
-from .test_loud_moments import COUNT, HINT, RATE, _noise, _played, _said, _silent
+from .test_loud_moments import COUNT, HINT, RATE, _apply, _noise, _played, _said, _silent
 
 COUNTDOWN = COUNT[:3]
 VOICE = [(a, b) for _, a, b in COUNTDOWN]
@@ -38,7 +42,7 @@ def heard(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "align_mode", lambda ctx, engine, exact=False: ("none", "not in this test"))
     monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "aligned"))
 
-    def make(extra, spans=VOICE, loud=ROAR, edits=None, count=COUNTDOWN, lang="en"):
+    def make(extra, spans=VOICE, loud=ROAR, edits=None, count=COUNTDOWN, lang="en", folder=tmp_path):
         written = sorted([*count, *extra], key=lambda w: w[1])
         said = lambda *_: asr.AsrRes([{"w": w, "t0": a, "t1": b} for w, a, b in written], "en", version="1")  # noqa: E731
         monkeypatch.setattr(
@@ -50,7 +54,7 @@ def heard(tmp_path, monkeypatch):
             "rushes.stages.cut.speech_spans",
         ):
             monkeypatch.setattr(where, lambda _wav: spans)
-        ctx = _cut_ctx(tmp_path, COUNTDOWN, [], SECONDS, edits=edits)
+        ctx = _cut_ctx(folder, COUNTDOWN, [], SECONDS, edits=edits)
         ctx.profile.values.update({"cut.end_complete_within_s": 0.0, "transcribe.language": lang})
         for name in ("voice.wav", "voice16.wav"):
             sf.write(ctx.w(name), _noise(loud, SECONDS, [(a, b) for _, a, b in count]), RATE)
@@ -195,6 +199,49 @@ def test_a_doubtful_line_alone_does_not_shorten_the_action(tmp_path, heard):
     assert approved["kept_sentences"] == [0]
 
 
+def test_rejecting_the_last_approved_line_keeps_both_action_parts(tmp_path, heard):
+    line = _said("Look out, there's another bike.", 12.0, 0.45, 0.4)
+    ctx, _ = heard(line, spans=[], count=[], loud=[(10.0, 25.0)])
+    approved = _approved(ctx, *_storyboard(tmp_path, ctx, "video"))
+    vote = _apply(ctx, approved, lambda pack: {"id": next(c["id"] for c in pack["cuts"] if c.get("text")), "action": "reject"})
+    assert vote["edits"] == {"cut": [0]}
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", **vote["edits"]}))
+    after = build_edl(ctx)
+    assert after["kept_sentences"] == [] and _played(after, 12.0, 14.2) == 0
+    assert len(_silent(after)) == 2
+    for p in _silent(approved):
+        assert _played(after, p["src0"], p["src1"]) == pytest.approx(p["src1"] - p["src0"], abs=0.04)
+
+
+def test_a_vote_that_would_remove_the_only_approved_part_changes_nothing(tmp_path, heard):
+    ctx, _ = heard(REAL, spans=[], count=[])
+    r, doc = _storyboard(tmp_path, ctx, "video")
+    only = {f"beats/{b['id']}/keep": {"keep": False} for b in doc["beats"] if not b["heard"]["text"]}
+    before = _approved(ctx, r, doc, only)
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [0]}))
+    after = build_edl(ctx)
+    assert after["pieces"] == before["pieces"]
+    assert any("nothing to play" in w for w in after["warnings"])
+
+
+def test_a_doubtful_line_never_shortens_the_action(tmp_path, heard):
+    @settings(max_examples=20, deadline=None, derandomize=True)
+    @example(before=50, after=85, step=50)
+    @given(before=st.integers(0, 150), after=st.integers(0, 150), step=st.integers(25, 60))
+    def check(before, after, step):
+        line = _said("We have to go now.", 14 + before / 100, step / 100, (step - 5) / 100)
+        end = line[-1][2] + after / 100
+        with TemporaryDirectory(dir=tmp_path) as folder:
+            ctx, _ = heard(line, spans=[], count=[], loud=[(14.0, end)], folder=Path(folder))
+            ordinary = build_edl(ctx)
+            approved = _approved(ctx, *_storyboard(ctx.take, ctx, "video"))
+        for cut in (ordinary, approved):
+            assert _played(cut, 14.0, end) == pytest.approx(end - 14.0, abs=0.04)
+            assert cut["kept_sentences"] == [0]
+
+    check()
+
+
 READY = _said("Get ready for the big jump. Three. Two. One.", 1.0, 0.65, 0.5)
 READY_VOICE = [(a, b) for _, a, b in READY]
 
@@ -207,6 +254,32 @@ def test_automatic_language_detection_gives_no_hint(tmp_path, heard):
     assert r["language"] == "en" and not r["made_up"]
     assert doc["problems"] and edl["unsure"]
     assert _played(_approved(ctx, r, doc), 23.0, 26.9) == pytest.approx(_played(edl, 23.0, 26.9))
+
+
+def test_the_picture_does_not_fade_during_action_under_the_last_line(tmp_path, heard):
+    line = _said("Today we're here, and I'll show you what we do.", 23.0, 0.35, 0.30)
+    ctx, _ = heard(line, count=READY, spans=READY_VOICE, loud=[(10.0, 32.0)], lang="auto")
+    ordinary = build_edl(ctx)
+    for cut in (ordinary, _approved(ctx, *_storyboard(tmp_path, ctx, "video"))):
+        assert _played(cut, 23.0, 26.45) == pytest.approx(3.45, abs=0.04)
+        assert not cut.get("fade_out_s")
+
+
+@pytest.mark.parametrize(("start", "post"), [(11.1, 0.45), (11.1, 1.5), (10.2, 0.45), (10.2, 1.5), (10.39, 0.45)])
+def test_the_room_around_a_doubtful_line_stays_out_of_black_video(tmp_path, heard, monkeypatch, start, post):
+    line = _said("It's coming!", start, 0.45, 0.35)
+    ctx, _ = heard(line, count=READY, spans=READY_VOICE, loud=[(10.0, 32.0)])
+    ctx.profile.values["cut.post_roll"] = post
+    for module in ("rushes.media", "rushes.stages.cut"):
+        monkeypatch.setattr(module + ".black_runs", lambda *_: [(12.0, 15.0)])
+    ordinary = build_edl(ctx)
+    r, doc = _storyboard(tmp_path, ctx, "video")
+    if start + 0.8 + max(post, 0.7) > 12.0:
+        assert any("black" in w for w in ordinary["warnings"])
+        assert any("coming" in b["heard"]["text"] and "black" in b["why"] for b in doc["left_out"])
+    for cut in (ordinary, _approved(ctx, r, doc)):
+        assert _played(cut, 12.0, 15.0) == 0
+        assert _played(cut, 10.0, 11.95) == pytest.approx(1.95, abs=0.04)
 
 
 @pytest.mark.parametrize("count", [READY, []], ids=["countdown", "action-only"])

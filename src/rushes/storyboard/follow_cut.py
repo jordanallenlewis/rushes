@@ -104,9 +104,12 @@ class Board:
         for k, a in self.silent:
             for t0, t1 in a["spans"]:
                 new = without([{"src0": t0, "src1": t1, "sids": [], "reason": PLANNED}], sorted([*avoid, *taken]))
-                new = [p for p in new if p["src1"] - p["src0"] >= 0.12]
-                placed += [(k, p) for p in new]
-                taken += [(p["src0"], p["src1"]) for p in new]
+                for p in new:
+                    if p["src1"] - p["src0"] < cut_spans.SHORTEST_S:
+                        cut_spans.join_short(pieces, p["src0"], p["src1"])
+                    else:
+                        placed.append((k, p))
+                    taken.append((p["src0"], p["src1"]))
         return [p for _, p in sorted(placed, key=lambda x: x[0])]
 
     def by_hand(
