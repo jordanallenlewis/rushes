@@ -809,6 +809,9 @@ def test_a_name_without_a_value_is_not_left_out_without_a_word(last):
         ("rain,windSpeed (km/h)", "The wind in Bergen", "windSpeed (km/h)"), ("rain,temp in the city", "Temp in the garden", "temp in the city"),
         ("deaths,death rate", "Deaths", "deaths"), ("births,number of deaths", "The number of people", "births"), ("births,total cost", "In total", "births"),
         ("births per 1000,deaths per 1000", "Births and deaths", "births per 1000"), ("rain,wind speed at noon,wind gusts at noon", "Wind gusts in May", "wind gusts at noon"),
+        ("anomaly,is estimate", "The world is getting warmer", "anomaly"), ("arrivals,on time", "Trains on the rise", "arrivals"),
+        ("price,for export", "Coffee for everyone", "price"), ("co2,year over year change", "Year after year it climbs", "co2"),
+        ("revenue,top 10 share", "The top of the hill", "revenue"), ("price,not sold", "It is not over", "price"),
         ("rain,windmills built", "The wind in Bergen", "rain"), ("births,deaths per 1000", "A town", "births"),
     ],
 )  # fmt: skip
@@ -852,7 +855,22 @@ def test_years_in_a_column_called_time_are_years(name):
 
 
 def test_hours_of_the_evening_are_no_years():
-    assert "which came first" in numbers_of("time,v\n2000,1\n2100,2\n1800,3\n1930,4\n")[0]
+    for name, times in (
+        ("time", "2000 2100 1800 1930"),
+        ("Time", "1807 1932 2115 1010 1122"),
+        ("TIME", "1800 1930 2100 1000 1130"),
+    ):
+        raw = f"{name},v\n" + "".join(f"{t},{k}\n" for k, t in enumerate(times.split()))
+        assert "which came first" in numbers_of(raw)[0], name
+
+
+def test_a_title_that_says_a_year_chooses_no_column():
+    raw = "year,revenue,2020 budget\n2019,5,3\n2020,6,4\n"
+    assert numbers_of(raw, title="What happened after 2020")[1].y == ["revenue"]
+
+
+def test_a_kept_picture_reads_its_header_as_it_did():
+    assert saved("region,Year_,v\nNorth,2001,5\nSouth,2002,6\n", "Regions")[1].y == ["Year_"]
 
 
 def test_the_years_of_a_table_of_the_statistics_office_order_its_rows():

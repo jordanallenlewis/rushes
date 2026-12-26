@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
 
+from ...phrases import is_function
 from .. import say as Y
 from .table import (
     MONTHS,
@@ -195,7 +196,7 @@ def _default(doc: dict, table: Table, skip: Iterable[str], orders: Sequence[str]
     if ranks and kinds[first] == "number" and texts and "x" not in doc and doc["kind"] not in PLACES:
         doc = {**doc, "x": texts[0]}  # who is on a rank is what a bar is called
     x = doc.get("x") or next(
-        (c for c in table.columns if " ".join(c.lower().replace("_", " ").split()) in orders),
+        (c for c in table.columns if c.strip().lower() in orders),
         next((c for c, k in kinds.items() if k == "date"), next(iter(texts), first) if first in skip else first),
     )
     if doc["kind"] in PLACES:
@@ -207,7 +208,7 @@ def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
     """The columns that order the rows and that are drawn. `unsure` says when somebody has to name them."""
     if "sha256" in doc:  # a picture that was kept draws what it drew
         return _kept(doc, table) or _drew(doc, table)[0]
-    x, y = _default(doc, table, places_of(table)[0], (*_ORDERS, "time period"))
+    x, y = _default(doc, table, places_of(table)[0], (*_ORDERS, "time_period", "time period", "timeperiod"))
     if "y" not in doc and y and doc["kind"] not in PLACES and y[0] not in (begun := _begun(doc, table, x)) and len(begun) == 1:
         y = list(begun)
     return x, y
@@ -280,7 +281,7 @@ def _named(doc: dict, table: Table, x: str) -> set[str]:
 
 
 _COUNTS = set(  # a name that begins with one of these does not say yet what it is of
-    "a an the of in number numbers count total totals sum share rate ratio percent percentage average mean median value values amount level change "
+    "a an the of in top bottom net gross other first last year month week day quarter hour time date season number numbers count total totals sum share rate ratio percent percentage average mean median value values amount level change "
     "max min maximum minimum highest lowest new all no per".split()
 )
 
@@ -291,13 +292,20 @@ def _begun(doc: dict, table: Table, x: str) -> dict[str, str]:
     if _named(doc, table, x):
         return {}
     title, out, most = _words_of(str(doc.get("title", ""))), {}, 0
+    small = _COUNTS | {w.lower() for name in (x, *map(str, MONTHS)) for w in _words_of(name).split()}
+
+    def says(w: str) -> bool:
+        """Whether a word names a thing: "is", "on", "not", a year or what the rows are called do not."""
+        b = w.lower()
+        return len(w) > 1 and not w[0].isdigit() and not {b, b.rstrip("s"), f"{b}s"} & small and not is_function(b)
+
     for c in table.columns:
         if c == x or table.kind(c) != "number" or any(c in cs for cs in places_of(table)):
             continue
         words = _words_of(_BRACKETS.sub("", c)).split()
         for k in range(len(words) - 1, 0, -1):
             said = " ".join(words[:k])
-            if any(len(w) > 1 and w.lower() not in _COUNTS for w in words[:k]) and _said_at(said, title, True):
+            if any(map(says, words[:k])) and _said_at(said, title, True):
                 out[c], most = said, max(most, k)
                 break
     return {c: said for c, said in out.items() if len(said.split()) == most}

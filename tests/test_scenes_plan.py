@@ -45,5 +45,11 @@ def test_planned_scenes_keep_clear_and_apart():
 def test_a_value_below_zero_is_no_column():
     text = "In 2010, solar was {}. In 2018 it was {}. By 2025 it hit sixty two percent."
     assert [x["do"] for x in plan.choose(timed(text.format("four percent", "nine percent")))[0].doc["steps"]] == ["bar"] * 3
-    for a, b in (("minus four percent", "nine percent"), ("four percent", "-9%"), ("four percent", "negative nine percent")):
+    for a, b in (
+        ("minus four percent", "nine percent"),
+        ("four percent", "-9%"),
+        ("four percent", "negative nine percent"),
+        ("four percent", "$-9"),
+        ("four percent", "minus one in ten"),
+    ):
         assert not any(x["do"] == "bar" for s in plan.choose(timed(text.format(a, b))) for x in s.doc["steps"])

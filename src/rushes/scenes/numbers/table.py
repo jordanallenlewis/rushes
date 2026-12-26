@@ -539,15 +539,16 @@ _PERIOD = re.compile(r"time(?: ?period)?", re.IGNORECASE)  # what statistics off
 
 def _years(name: str, at: Sequence[float]) -> bool:
     """Whether the numbers of a column are years, by its name: in a year's own, and in one called TIME or TIME_PERIOD. A small
-    "time" can hold the hours of a clock: full and half ones that go over more than one hour (2000, 2100, 1930) are no years."""
+    "time" can hold the times of a clock: when all of them can be read so and go over more than one hour (2000, 2115, 1930), it is
+    not sure that they are years."""
     called = _spaced(name)
     if not all(v == int(v) and 1000 <= v <= 2500 for v in at):
         return False
     if _YEARS_CALLED.search(called):
         return True
-    if not _PERIOD.fullmatch(called) or max(at) >= 2200:
+    if not _PERIOD.fullmatch(called) or min(at) < 1500 or max(at) >= 2200:
         return False
-    hours = called.lower() == "time" and called != "TIME" and all(v % 100 in (0, 15, 30, 45) for v in at)
+    hours = called.lower() == "time" and called != "TIME" and _clock(name, at)
     return not hours or len({v // 100 for v in at}) == 1
 
 

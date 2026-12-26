@@ -9,6 +9,7 @@ import re
 
 import numpy as np
 
+from .. import shapes as S
 from ..build import disc
 from ..play import digits
 from .base import AXIS, NAME, NOTE, SETTLE_S, SMALLEST, Box, Page, column_shape
@@ -376,13 +377,18 @@ def record(p: Page) -> None:
     fmt = p.format()
     em = max(p.wide(p.write(values[k]), 1.0, True) for k in shown)
     size = min(200.0, (words[2] - words[0]) / em)
-    low = words[3] - 104.0
+    deep = max(
+        (v for k in shown for c in p.write(values[k]) if c.strip() for q in S.glyph(p.face(True), c) for v in q[1::2]),
+        default=0.0,
+    )
+    under = max(84.0, deep * size + 0.80 * 56.0 + 14.0)  # a g or a p of its unit stands clear of the year under it
+    low = words[3] - 20.0 - under
     said = p.text("Highest so far", NAME, words[0], low - 0.74 * size - 0.75 * NAME, "quiet")
     number = p.number(
         [[f, values[k], "hold"] for f, k in zip(steps, shown)], fmt, size, words[0], low, [values[k] for k in shown]
     )
     p.stands_for(number, "counter", 0, rows=[s.rows[k] for k in shown], frames=steps)
-    p.ticker([s.names[k] for k in shown], steps, 56.0, words[0] + 4, low + 84.0, 0.0)
+    p.ticker([s.names[k] for k in shown], steps, 56.0, words[0] + 4, low + under, 0.0)
     if said["y"][0][1] - NAME < words[1]:
         raise ValueError("the title and the note leave no room for the counter. Make them shorter")
     p.happens("start", f0)

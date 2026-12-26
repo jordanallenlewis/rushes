@@ -153,7 +153,23 @@ def test_a_number_nobody_said_needs_its_source_and_shows_it():
 
 
 @pytest.mark.parametrize(
-    "third", ["negative seventeen percent", "minus seventeen percent", "minus about seventeen percent", "-17%", "\u221217%"]
+    "third",
+    [
+        "negative seventeen percent",
+        "minus seventeen percent",
+        "minus about seventeen percent",
+        "-17%",
+        "\u221217%",
+        "\u201217%",
+        "\uff0d17%",
+        "minus exactly seventeen percent",
+        "minus just seventeen percent",
+        "minus more than seventeen percent",
+        "minus a full seventeen percent",
+        "minus something like seventeen percent",
+        "seventeen percent under zero",
+        "seventeen percent negative",
+    ],  # fmt: skip
 )
 def test_a_value_below_zero_is_never_a_column_above_it(third):
     for text in (f"In 2010, solar was four percent. In 2018 it was {third}. By 2025 it hit sixty two percent.",):
@@ -169,15 +185,31 @@ def test_a_value_below_zero_is_never_a_column_above_it(third):
         assert "below zero" in D.problems(doc, words)[0]
 
 
-def test_a_thousand_is_written_alike(tmp_path):
+def test_a_year_among_the_values_keeps_its_shape(tmp_path):
     folder = number_scenes.folder(tmp_path)
-    (folder / "data" / "sales.csv").write_text("year,sales\n2001,4500\n2002,9500\n2003,7200\n", encoding="utf-8")
-    score = number_scenes.made(
-        folder, "bars", file="sales.csv", unit=None, note=None, title="Sales", marks=[{"x": 2002, "word": "2024"}]
-    ).score
-    assert "9,500" in [n.get("_text") for n in score["nodes"]]
-    words = timed("In 2002 the shop sold 9500 tickets.")
-    assert next(a for i in range(len(words)) if (a := Y.amount(words, i)) and a.value == 9500).format["group"]
+    (folder / "data" / "peaks.csv").write_text("country,peak year\nSpain,2007\nPeru,2013\nChile,2010\n", encoding="utf-8")
+    score = number_scenes.made(folder, "bars", file="peaks.csv", unit=None, note=None, title="Peak", marks=None).score
+    assert {"2007", "2013", "2010"} <= {n.get("_text") for n in score["nodes"]}
+
+
+@pytest.mark.parametrize("unit", ["ppm", "kg", "Mbps", "days", "years", ""])
+@pytest.mark.parametrize("size", SIZES.values(), ids=SIZES)
+@pytest.mark.parametrize("material", sorted(LOOKS))
+def test_the_counter_stands_clear_of_its_year_with_any_unit(tmp_path, material, size, unit):
+    folder = number_scenes.folder(tmp_path)
+    head = f"speed ({unit})" if unit else "speed"
+    (folder / "data" / "r.csv").write_text(f"year,{head}\n2001,30\n2002,45\n2003,60\n", encoding="utf-8")
+    floor = 0.8 if size[0] > size[1] else 0.65
+    number_scenes.made(
+        folder,
+        "record",
+        size=size,
+        floor=floor,
+        file="r.csv",
+        note=None,
+        unit=f" {unit}" if unit else None,
+        style={"style": material},
+    )
 
 
 def test_the_build_takes_the_colours_of_the_profile(take):  # noqa: F811

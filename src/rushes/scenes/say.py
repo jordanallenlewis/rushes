@@ -30,6 +30,8 @@ _CENTS = {"cents", "cent"}
 _MONEY = {"dollar": "$", "dollars": "$", "bucks": "$", "euro": "€", "euros": "€", "pounds": "£"}
 _MORE = {"over", "than"}  # "more than", "over"
 _LESS = {"about", "around", "nearly", "almost", "roughly", "approximately", "some"}
+_MINUS = {"minus", "negative"}
+_DASH = "\\-\u2010-\u2013\u2212\ufe63\uff0d"  # everything that is written for a minus
 _NOT = {"not", "no", "never", "isn't", "wasn't", "aren't", "without", "don't", "didn't", "doesn't"}
 _PARTS = {"third": 3, "thirds": 3, "quarter": 4, "quarters": 4, "fifth": 5, "fifths": 5, "tenth": 10, "tenths": 10}
 _THE = {"the", "those", "these", "our", "my", "all"}
@@ -280,6 +282,8 @@ def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str,
     """The number that starts at word ``i``: (last word, value shown, size, before, after, decimals)."""
     n = len(words)
     b = bare(words[i].text)
+    if re.match(r"[^\w$\u00a3\u20ac]*[$\u00a3\u20ac]?[^\w.]?\.\d", words[i].text):  # .5% is a half
+        b = re.sub(r"^([$\u00a3\u20ac]?)\.?", r"\g<1>0.", b)
     before, after, decimals = "", "", 0
     if m := _DIGITS.match(b):
         value = float(m[2].replace(",", "") + (m[3] or ""))
@@ -577,19 +581,21 @@ def _one(t: Thing | None) -> Thing | None:
 
 def _below(words: Sequence[Word], i: int, k: int) -> bool:
     """Whether the number on words ``i..k`` is said to be below zero: minus five, -5%, five degrees below zero."""
-    if re.match(r"[(\"'\u201c]*[-\u2212\u2013][$\u00a3\u20ac]?\d|[$\u00a3\u20ac][-\u2212]\d", words[i].text):
+    if re.match(rf"[(\"'\u201c]*(?:[{_DASH}]\s*[$\u00a3\u20ac]?|[$\u00a3\u20ac][{_DASH}])\.?\d", words[i].text):
         return True
-    q = i - 1
-    while q >= 0 and bare(words[q].text) in _LESS and not ends(words[q].text):  # "minus about five"
-        q -= 1
-    if q >= 0 and not ends(words[q].text) and (bare(words[q].text) in ("minus", "negative") or words[q].text in ("-", "\u2212")):
-        return True
-    after = []
-    for w in words[k : k + 4]:
-        after.append(bare(w.text))
-        if ends(w.text):
+    for w in reversed(words[max(0, i - 5) : i]):  # "minus about five", "minus something like five"
+        if ends(w.text) or (b := bare(w.text)) in _ONES or b in _TENS or b in ("and", "but") or any(c.isdigit() for c in b):
             break
-    return any(a == "below" and b in ("zero", "freezing") for a, b in zip(after, after[1:]))
+        if b in _MINUS or re.fullmatch(rf"[{_DASH}]", w.text):
+            return True
+    after = []
+    for w in words[k : k + 8]:
+        after.append(bare(w.text))
+        if ends(w.text) or (len(after) > 1 and after[-1] in _BREAK):
+            break
+    if after[1:2] == ["negative"]:
+        return True
+    return any(a in ("below", "under") and b in ("zero", "freezing", "nought") for a, b in zip(after, after[1:]))
 
 
 def amount(words: Sequence[Word], i: int) -> Amount | None:

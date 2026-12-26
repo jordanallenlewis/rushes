@@ -35,6 +35,15 @@ def test_a_verb_is_not_a_thing():
     assert [x.icon for x in say.found(timed("The heart pumps it round.")) if isinstance(x, say.Thing)] == ["heart"]
 
 
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [("It was .5% then.", 0.5), ("It cost $.75 then.", 0.75), ("It was -.5% then.", 0.5), ("It was 0.5% then.", 0.5)],
+)
+def test_a_figure_that_begins_with_its_point_is_a_part_of_one(text, value):
+    words = timed(text)
+    assert next(a for i in range(len(words)) if (a := say.amount(words, i))).value == value
+
+
 def test_a_label_is_the_speakers_noun_phrase():
     words = timed("It makes up only two percent of your weight.")
     a = next(x for x in say.found(words) if isinstance(x, say.Amount))
@@ -61,7 +70,7 @@ def test_a_counted_thing_keeps_both_its_words():
     [
         ("It fell to minus five percent.", True), ("It was negative 12 degrees.", True), ("It is -12% now.", True), ("It was \u221212% then.", True),
         ("It was 5 degrees below zero.", True), ("It was five degrees below freezing.", True), ("We lost -$40 there.", True), ("It was minus about 5 percent.", True),
-        ("It was 5 percent, below zero was last year.", False), ("It fell below 5 percent.", False), ("He was negative, 12 people left.", False), ("It has 24 eggs.", False),
+        ("It was twenty degrees Celsius below zero.", True), ("It was 5 percent, below zero was last year.", False), ("It fell below 5 percent.", False), ("He was negative, 12 people left.", False), ("It has 24 eggs.", False),
     ],
 )  # fmt: skip
 def test_a_number_below_zero_is_said_to_be_one(text, below):

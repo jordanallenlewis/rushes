@@ -404,7 +404,7 @@ class Page:
         before, after = (col.before, col.unit) if given is None else ("", given)  # else as the file writes it
         return {
             "before": before, "after": after, "decimals": self.s.decimals(column),
-            "group": max(map(abs, have)) >= 1000,  # as a number that was said
+            "group": max(map(abs, have)) >= 10_000,  # 2007 can be a year
             "sign": min(have) < 0 < max(have),
         }  # fmt: skip
 

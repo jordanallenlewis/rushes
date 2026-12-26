@@ -40,14 +40,14 @@ A table in plain text (`.csv` or `.tsv`): the first line names the columns, ever
 bars work between the cells, and so does what a spreadsheet saves on Windows in another language (when a name can be read in two ways, Rushes asks; "CSV UTF-8" is always sure). At most 2 MB, 20,000 rows and 60 columns.
 
 - **Numbers** may have a decimal point or a decimal comma, thousands with a comma, a point, a space or an apostrophe, an exponent
-  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown. From 1,000 on a value is written with commas, like a number Rushes draws from what you say.
+  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown.
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
   week in a column that is called week, and `2021-W05` everywhere. Lines need rows in their order: months by the alphabet are asked about, and so are dates like `03/04/2021`,
   unless they stand in even steps. Weeks, months, days or hours that are written as numbers (up to 366, or as times of a clock) without their year and go up and down (51, 52, 1, 2, or by the clock 2200, 2300, 0, 100) are asked about in
   every kind. So are the numbers of any other column that look like one run cut in two, with two rows and more on either side (30, 40, 10, 20, or from high to low 20, 10, 40, 30). Three rows and more that only fall count as from new to old and are
-  turned round. Other whole numbers are sorted, also the years of a column that is called year, `TIME` or `TIME_PERIOD` (in one called "time", 1800, 1930, 2100 can be hours: Rushes asks); ones with decimals that go up and down are asked about, but for maps, since 30.11 can be a day. Names and times like `22:00` stay as they stand in the file; `lines`, `record` and `averages` ask when those are not in their order.
+  turned round. Other whole numbers are sorted, also the years of a column that is called year, `TIME` or `TIME_PERIOD` (in one called "time", 1800, 1930, 2115 can be read on a clock: Rushes asks); ones with decimals that go up and down are asked about, but for maps, since 30.11 can be a day. Names and times like `22:00` stay as they stand in the file; `lines`, `record` and `averages` ask when those are not in their order.
 - **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. Small letters (`25.1n` beside `78.6w`) are read when both columns have them;
   in a column that stands alone they are asked about. A short name like `long` is a place only beside its partner (`lat`) and with values on the globe: "Long" beside "Short" is none.
   Rows that have no place, no reach or no value for the size of their dot are refused with their lines, and so are ones whose dot would be too small to be seen beside the largest, also

@@ -215,7 +215,7 @@ def _map(words: Sequence[Y.Word], seen: list, places: list[Y.Place]) -> tuple[di
 
 def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]] | None:
     rows: list[tuple[Y.Year, Y.Amount]] = []
-    if any(isinstance(x, Y.Amount) and x.below for x in seen):
+    if any(isinstance(x, Y.Amount) and x.below for x in seen) or _hidden(words, seen):
         return None  # its columns stand on zero, and a chart without that value would hide it
     year = None
     for x in seen:
@@ -235,6 +235,16 @@ def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]
     if len({y.value for y, _ in rows}) != len(rows) or len(rows) > 6 or max(a.size for _, a in rows) <= 0:
         return None
     return rows
+
+
+def _hidden(words: Sequence[Y.Word], seen: list) -> bool:
+    """Whether a value below zero was said that is read as no plain number: "$-17", "minus one in ten"."""
+    read = {i for x in seen if isinstance(x, Y.Amount) for i in range(x.i0, x.i1 + 1)}
+    return any(
+        Y._below(words, i, i)
+        for i, w in enumerate(words)
+        if i not in read and (Y._share(words, i) or any(c.isdigit() for c in w.text))
+    )
 
 
 def unit(a: Y.Amount) -> str:
