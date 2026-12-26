@@ -72,8 +72,13 @@ def test_the_quiet_at_a_sentence_taken_out_is_that_of_every_other_cut(tmp_path, 
 @pytest.mark.parametrize("engine", ["silence", "auto-editor", "highlights", "none"])
 def test_the_first_and_the_last_sentence_leave_no_wait_behind(tmp_path, monkeypatch, engine):
     edl, _ = _edl(tmp_path, monkeypatch, engine, (0, 4))
-    assert edl["pieces"][0]["src0"] == pytest.approx(7.0 - 0.05 - PRE, abs=0.04)
-    assert edl["pieces"][-1]["src1"] == pytest.approx(19.0 + 0.1 + POST, abs=0.04)
+    first, last = edl["pieces"][0], edl["pieces"][-1]
+    if engine in ("highlights", "none"):  # what is seen before the first and after the last sound is no wait
+        assert (first["src0"], first["src1"]) == pytest.approx((0.0, 2.85), abs=0.04)
+        assert (last["src0"], last["src1"]) == pytest.approx((24.2, 27.0), abs=0.04)
+        first, last = edl["pieces"][1], edl["pieces"][-2]
+    assert first["src0"] == pytest.approx(7.0 - 0.05 - PRE, abs=0.04)
+    assert last["src1"] == pytest.approx(19.0 + 0.1 + POST, abs=0.04)
 
 
 @pytest.mark.parametrize("engine", ["silence", "none"])
@@ -110,11 +115,15 @@ def test_the_stretch_never_reaches_into_what_stays():
 
 def test_quiet_footage_is_no_pause():
     """An edit by picture, or without cuts, shows what is quiet: a demo without a word stays when a line beside it goes."""
-    gone = lambda drops, stays: sorted((round(x, 2), round(y, 2)) for x, y in with_quiet(drops, stays, [], 0.2, 0.3, 60.0, True))  # noqa: E731
-    assert gone([(10, 12)], []) == [(9.9, 10), (10, 12), (12, 12.1)]  # the only sentence of the take: the rest is footage
-    assert gone([(10, 12)], [(7, 9), (50, 52)]) == [(9.3, 10), (10, 12), (12, 12.1)]  # a pause before it, a demo after it
-    two = gone([(10, 12), (13, 14)], [(7, 9)])  # two in a row take the pause between them along
-    assert set(two) == {(9.3, 10), (10, 12), (12, 13), (13, 14), (14, 14.1)}
+
+    def gone(drops, stays, joins=()):
+        return [(round(x, 2), round(y, 2)) for x, y in with_quiet(drops, stays, [], 0.2, 0.3, 60.0, joins)]
+
+    assert gone([(10, 12)], []) == [(9.9, 12.1)]  # the only sentence of the take
+    assert gone([(4, 6)], [(10, 12)]) == [(3.9, 9.8)]  # what is seen before the first sound stays, the wait goes
+    assert gone([(10, 12)], [(7, 9), (50, 52)]) == [(9.3, 12.1)]  # a wait before it, a demo after it
+    assert gone([(10, 12), (13, 14)], [(7, 9), (17, 19)]) == [(9.3, 13), (12, 16.8)]  # two in a row take their wait along
+    assert gone([(10, 12)], [(7, 9), (15, 17)], [9.5, 14.0]) == [(9.9, 12.1)]  # the quiet of three recordings
 
 
 @pytest.mark.parametrize("engine", ["highlights", "none"])

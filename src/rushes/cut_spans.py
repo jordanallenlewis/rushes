@@ -107,14 +107,14 @@ def with_quiet(
     pre: float,
     post: float,
     duration: float,
-    footage: bool = False,
+    footage: Sequence[float] | None = None,
 ) -> list[tuple[float, float]]:
     """The sentences ``drops`` that leave the edit, each with the quiet around it (#953): what stays is ``post`` seconds
     after the sound before it and ``pre`` seconds before the sound after it, as at a pause an engine closes. Without this
     the wait before it and the one after it would follow each other. ``stays``: the other sentences. ``sound``: where
     something can be heard; sound that is no part of a dropped sentence stays, and so does its room. ``footage``: the
-    engine shows what is quiet too (``highlights``, ``none``), so a quiet stretch that would lose more than ``FOOTAGE_S``
-    stays whole."""
+    engine shows what is quiet too (``highlights``, ``none``), so only a wait between two sounds of one recording goes: not
+    quiet of more than ``FOOTAGE_S``, nor what reaches to the start or the end or over one of these joins of two recordings."""
 
     def own(a: float, b: float) -> tuple[float, float]:
         """The sentence as it is heard: never into another sentence, nor along a sound that goes on around it."""
@@ -136,12 +136,19 @@ def with_quiet(
         lo = 0.0 if before is None else min(a, before + post)
         hi = duration if after is None else max(b, after - pre)
         out.append((lo, hi))
-    if footage:
-        quiet = [q for lo, hi in out for q in minus([(lo, hi)], gone)]
-        beside = [q for a, b in quiet for q in ([(a, b)] if b - a <= FOOTAGE_S else [(a, a + BREATH_S), (b - BREATH_S, b)])]
-        starts, ends = {a for a, _ in gone}, {b for _, b in gone}
-        return [*gone, *((a, b) for a, b in beside if b - a > BREATH_S + 1e-6 or a in ends or b in starts)]
-    return out
+    if footage is None:
+        return out
+    walls = [0.0, *footage, duration]
+    waits = []
+    for (a, b), (lo, hi) in zip(gone, out):
+        lo = max([lo, *(y for _, y in gone if lo < y <= a)])  # up to another sentence that goes, which has its own turn
+        hi = min([hi, *(x for x, _ in gone if b <= x < hi)])
+        if a - lo > FOOTAGE_S or any(lo - 1e-6 <= t <= a for t in walls):
+            lo = max(lo, a - BREATH_S)
+        if hi - b > FOOTAGE_S or any(b <= t <= hi + 1e-6 for t in walls):
+            hi = min(hi, b + BREATH_S)
+        waits.append((lo, hi))
+    return waits
 
 
 def apply(pieces: Sequence[dict], edits: dict, fps: float, duration: float, rush: str = "main") -> list[dict]:

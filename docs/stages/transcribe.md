@@ -99,8 +99,10 @@ they are and after a nearer voice, 35,910 words in all. Words of real speech lef
 | beside one 5 dB louder than the voice | 1312 | 256 |
 
 Of 46 made-up words at an ordinary pace over 20 s of engine, fan, crowd, music, roar or launch, each louder than the voice,
-none stayed. Two limits: without the aligner, made-up words over a sound that swells and stays quieter than the voice are kept,
-because a far-away voice looks the same; and under noise much louder than the voice some real words still go.
+none stayed. Not every real word is safe: 379 of the 35,910 are lost
+(6,138 by the detector alone), most of them under noise louder than the voice, and none that the detector alone kept. And
+without the aligner, made-up words over a sound that is no louder than the voice are mostly kept, because a far-away voice
+looks the same to the detector; before, they were left out. With the aligner (`rushes models fetch --core`) they go.
 
 Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,

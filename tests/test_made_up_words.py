@@ -107,6 +107,21 @@ def test_a_click_that_sounds_like_a_voice_saves_no_line_said_in_no_time(tmp_path
     assert len(Ear(tmp_path / "a.wav", [(1.0, 3.0), (4.8, 6.0)]).spoken(words)) == 6  # said, only badly timed
 
 
+def test_an_invented_line_after_one_with_letters_goes_only_over_a_roar(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
+    more = _rows([("Use", 7.6, 7.8), ("the", 7.9, 8.0), ("data", 8.1, 8.4), ("here.", 8.5, 8.8)], aligned=False)
+    words = _rows([("One.", 1.0, 3.0)]) + _rows(LINE, aligned=True) + more
+    assert Ear(_sound(tmp_path / "a.wav", _around(0.4)), [(1.0, 3.0)]).spoken(words) == words[:6]
+    assert Ear(_sound(tmp_path / "b.wav", _around(0.005)), [(1.0, 3.0)]).spoken(words) == words
+
+
+def test_a_line_in_no_time_does_not_borrow_the_voice_of_the_sentence_beside_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
+    said = _rows([("One", 1.0, 1.6), ("two", 1.7, 2.3), ("three.", 2.4, 3.0)])
+    invented = _rows([(w, 3.3 + 0.02 * k, 3.32 + 0.02 * k) for k, (w, _, _) in enumerate(LINE)])
+    assert Ear(_sound(tmp_path / "a.wav", _around(0.4)), [(1.0, 3.0)]).spoken(said + invented) == said
+
+
 def test_a_real_sentence_written_into_one_instant_beside_its_voice_stays(tmp_path, monkeypatch):
     monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
     late = _rows([(w, 3.1 + 0.02 * k, 3.12 + 0.02 * k) for k, (w, _, _) in enumerate(LINE)])  # said from 1 to 3 s
@@ -204,6 +219,7 @@ def take(tmp_path, monkeypatch):
     installed = types.ModuleType("faster_whisper")  # not in every install; ``Ear`` then hears nobody a second time either
     installed.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", None)
     monkeypatch.setitem(sys.modules, "faster_whisper", installed)
+    monkeypatch.setattr(voice_activity, "has_detector", lambda: True)
     monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: Fake(), raising=False)
     monkeypatch.setattr(T, "asr_engine", lambda ctx, sidecar=True: "faster-whisper")
     monkeypatch.setattr(T, "align_mode", lambda ctx, engine, exact=False: ("none", "not in this test"))
@@ -230,7 +246,7 @@ def roar_at(take):
     return change
 
 
-@pytest.mark.parametrize("db", [3.0, 10.0])
+@pytest.mark.parametrize("db", [2.0, 3.0, 10.0])
 def test_none_stay_over_sound_a_little_louder_than_the_voice(roar_at, db):
     edl = _edit(roar_at(db))
     assert all(p["src1"] < ROAR[0] or p["src0"] > ROAR[1] for p in edl["pieces"] if p["sids"])
@@ -278,7 +294,19 @@ def test_the_same_parts_of_the_roar_play_with_and_without_a_storyboard(take, mon
     doc = board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
     parts = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["beats"] if not b["heard"]["text"]]
     assert len(parts) == 1 + real
-    # beside a line the cut leaves the word its room, up to a few frames more than the storyboard says
-    assert parts == [pytest.approx((x["src0"], x["src1"]), abs=0.4) for x in moments]
+    near = 0.4 if real else 0.1  # beside a line the cut leaves the word its room, a few frames more than the storyboard says
+    assert parts == [pytest.approx((x["src0"], x["src1"]), abs=near) for x in moments]
     rest = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["left_out"] if not b["heard"]["text"]]
-    assert rest == [pytest.approx((x["src0"], x["src1"]), abs=0.4) for x in edl["left_out"]]
+    assert rest == [pytest.approx((x["src0"], x["src1"]), abs=near) for x in edl["left_out"]]
+
+
+def test_the_storyboard_measures_the_voice_by_the_words_it_is_heard_in(take, monkeypatch):
+    """Words written into the quiet say nothing about how loud the voice is: with them, any sound would be a loud moment."""
+    y = _noise([], 44.0, [(1.0, 6.6)])
+    y[20 * RATE : 25 * RATE] += (0.04 * np.random.default_rng(4).standard_normal(5 * RATE)).astype(np.float32)
+    sf.write(take.take / "a.wav", y, RATE)
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda wav: [(1.0, 6.6)])
+    folder = take.take / "_rushes"
+    r = read.look_at_file(take.take / "a.wav", take.take, folder / "hashes.json", folder / read.LOOK_DIR)
+    quiet = [(f"w{k}", 28.0 + k, 28.6 + k) for k in range(12)]
+    assert read.loud_parts(r | {"words": _rows([*SAID[:8], *quiet])}, 8.0) == []

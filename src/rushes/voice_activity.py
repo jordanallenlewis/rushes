@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import numpy as np
 
 from . import edges
+from .cut_spans import minus
 from .trims import envelope_file
 
 SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
@@ -72,6 +73,14 @@ def speech_spans(path: Path) -> list[tuple[float, float]] | None:
     return [(s["start"] / RATE, s["end"] / RATE) for s in get_speech_timestamps(_samples(path), opts)]
 
 
+def has_detector() -> bool:
+    try:
+        import faster_whisper.vad  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True
+
+
 def near(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
     """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
     if spans is None:
@@ -93,21 +102,26 @@ def _found(line: list[dict]) -> bool:
 def spoken(
     words: list[dict],
     spans: list[tuple[float, float]] | None,
-    stays: Callable[[list[list[dict]]], list[bool]] | None = None,
+    stays: Callable[[list[list[dict]], set[int]], list[bool]] | None = None,
 ) -> list[dict]:
     """``words`` without what a recogniser made up where nobody speaks. That is a line of its own ("Look at that."). One or
     two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause. So was
     a line in which the aligner found the letters of most words: the voice was only too quiet for the detector.
-    ``stays``: which of the lines without a voice were said all the same (``Ear.stays``); without it none was."""
+    ``stays``: which of the lines without a voice were said all the same (``Ear.stays``); without it none was. It is asked
+    about lines without letters that stand among lines with letters too: their places are in the second argument."""
     if spans is None:
         return words
     there = {id(w) for w in near(words, spans)}
     if stays is not None:
         there -= {
-            id(w) for line in lines(words) if in_no_time(line) and voice_beside(line, spans) < LEAST_S * len(line) for w in line
+            id(w)
+            for line in lines(words)
+            if in_no_time(line) and voice_beside(line, spans, words) < LEAST_S * len(line)
+            for w in line
         }
     out: list[list[dict]] = []
     lost: list[int] = []  # the places in ``out`` that hold a line without a voice
+    doubt: set[int] = set()  # those of them in a stretch in which the aligner found most words
     k = 0
     while k < len(words):
         n = k
@@ -115,14 +129,20 @@ def spoken(
             n += 1
         run = words[k:n]
         goes_on = (k > 0 and not _ends(words[k - 1])) or (n < len(words) and not _ends(run[-1]))
-        if id(run[0]) in there or _found(run) or (len(run) <= 2 and goes_on):
+        if id(run[0]) in there or (stays is None and _found(run)) or (len(run) <= 2 and goes_on):
             out.append(run)
         else:
             parts = lines(run)
+            if _found(run):
+                doubt |= {len(out) + j for j in range(len(parts))}
             lost += [len(out) + j for j, line in enumerate(parts) if stays is None or not _found(line)]
             out += parts
         k = n
-    said = stays([out[j] for j in lost]) if stays is not None and lost else [False] * len(lost)
+    said = (
+        stays([out[j] for j in lost], {n for n, j in enumerate(lost) if j in doubt})
+        if stays is not None and lost
+        else [False] * len(lost)
+    )
     gone = {j for j, yes in zip(lost, said) if not yes}
     return [w for j, line in enumerate(out) if j not in gone for w in line]
 
@@ -152,10 +172,13 @@ def over_and_over(line: list[dict]) -> bool:
     )
 
 
-def voice_beside(line: list[dict], spans: list[tuple[float, float]], pad: float = 0.4) -> float:
-    """How long the voice is that touches a line: all of it, since a sentence written into one instant was said around it."""
+def voice_beside(line: list[dict], spans: list[tuple[float, float]], words: list[dict], pad: float = 0.4) -> float:
+    """How long the voice is that touches a line and has no other words: all of it, since a sentence written into one instant
+    was said around it. The times of ``words`` are taken a little wide: a voice sounds on between two of them."""
     a, b = line[0]["t0"] - pad, max(w["t1"] for w in line) + pad
-    return sum(y - x for x, y in spans if x < b and a < y)
+    own = {id(w) for w in line}
+    others = [(w["t0"] - 0.15, w["t1"] + 0.15) for w in words if id(w) not in own]
+    return sum(y - x for x, y in minus([s for s in spans if s[0] < b and a < s[1]], others))
 
 
 class Ear:
@@ -219,12 +242,19 @@ class Ear:
             best = max(best, float((sure[i : j + 1] > LOOK_SURE).sum()) * frame / RATE)
         return best
 
-    def stays(self, found: list[list[dict]]) -> list[bool]:
-        """Which of these lines without a voice were said all the same."""
+    def stays(self, found: list[list[dict]], doubt: Collection[int] = ()) -> list[bool]:
+        """Which of these lines without a voice were said all the same. ``doubt``: the places of those that stand among lines
+        the aligner found: a voice too quiet for the detector is there, so only sound louder than the voice takes them out."""
         heard = [self.heard(line[0]["t0"], max(w["t1"] for w in line)) for line in found]
         nobody = not self.spans and max(heard, default=0.0) < LOOK_S
         long = [s >= max(LOOK_S, LEAST_S * len(line)) for s, line in zip(heard, found)]  # long enough for its words
-        return [yes or not (nobody or self._made_up(line)) for yes, line in zip(long, found)]
+        loud = [self._level(line) >= self.voice() + LOUDER_DB for line in found]
+        gone = [loud[n] if n in doubt else nobody or self._made_up(line) for n, line in enumerate(found)]
+        return [yes or not out for yes, out in zip(long, gone)]
+
+    def _level(self, line: list[dict]) -> float:
+        level = self._levels(line[0]["t0"], max(w["t1"] for w in line))
+        return float(np.median(level)) if len(level) else -np.inf
 
     def _made_up(self, line: list[dict]) -> bool:
         """What says of a line without a voice that nobody said it."""
