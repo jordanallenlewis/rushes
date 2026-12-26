@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from . import outside, sharding
-from .once import once
 from .programs import without_agent_programs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -382,6 +381,8 @@ def _sample_run_base(tmp_path_factory) -> Path:
     root = tmp_path_factory.getbasetemp()
     if os.environ.get("PYTEST_XDIST_WORKER"):
         root = root.parent  # shared by every worker of this session
+
+    from .once import once
 
     def build(base: Path) -> None:
         _build_sample_run(base)
