@@ -1,1 +1,1 @@
-For developers: `scripts/taste_bench.py` compares the storyboards or thumbnails of two versions of Rushes blind, on ten free recordings, with judges that are checked themselves and a page to vote on.
+For developers: `scripts/taste_bench.py` compares the storyboards or thumbnails of two versions of Rushes blind, on ten free recordings, with judges that have to prove first that they do not just prefer the brighter or the longer one, and a page to vote on. What crashed or was not answered never counts as a win, and pictures go to a judge only when you allow it.

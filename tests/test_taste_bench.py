@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import taste_bench as bench  # noqa: E402
-from taste import count, judge, made, page, recordings, versions, views  # noqa: E402
+from taste import count, judge, made, page, plain, recordings, versions, views  # noqa: E402
 
 from rushes import llm  # noqa: E402
 
@@ -60,11 +60,11 @@ class Fake(judge.Judge):
 
 
 def by_quality(p, q):
-    """Knows the good lines and their order: a stand-in for good taste."""
+    """Knows the good lines, how long they take and their order: a stand-in for good taste."""
 
     def score(text):
-        heard = re.findall(r'heard: "(.*?)"', text)
-        at = [GOOD.index(h) for h in heard if h in GOOD]
+        heard = re.findall(r'(\d+) s\n   heard: "(.*?)"', text)
+        at = [GOOD.index(h) for s, h in heard if h in GOOD and s == "4"]
         return len(set(at)) - (len(heard) - len(set(at))) * 4 - sum(b < a for a, b in zip(at, at[1:], strict=False)) * 2
 
     return "same" if score(p) == score(q) else "P" if score(p) > score(q) else "Q"
@@ -168,12 +168,13 @@ def stand_in(folder: Path, lines) -> Path:
 
 @pytest.fixture
 def take(tmp_path):
-    folder = tmp_path / "own"
-    folder.mkdir()
-    (folder / "take.mp4").write_bytes(b"not really a film")
+    for k in range(5):
+        folder = tmp_path / ("own" if k == 0 else f"own{k}")
+        folder.mkdir()
+        (folder / "take.mp4").write_bytes(b"not really a film" + b"!" * k)
     listed = tmp_path / "own.toml"
     rows = [
-        f'[[recording]]\nid = "r{k}"\nkind = "talk"\nprofile = "talking-head"\nabout = "A bridge."\nfolder = "own"\n'
+        f'[[recording]]\nid = "r{k}"\nkind = "talk"\nprofile = "talking-head"\nabout = "A bridge {k}."\nfolder = "own{k or ""}"\n'
         for k in range(5)
     ]
     listed.write_text("\n".join(rows))
@@ -214,18 +215,17 @@ def test_a_version_works_alone_and_is_asked_once(tmp_path, monkeypatch, take):
     assert not (tmp_path / "own" / "_rushes").exists()
 
 
-def test_a_version_that_breaks_loses_and_the_reason_is_told(tmp_path):
+def test_a_version_that_breaks_is_not_measured_and_the_reason_is_told(tmp_path):
     version = versions.freeze(str(stand_in(tmp_path / "v", "crash")), tmp_path / "w", lambda _t: None)
     (tmp_path / "own").mkdir()
     (tmp_path / "own" / "take.mp4").write_bytes(b"x")
     broken = versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1)
     assert not broken["ok"] and broken["error"] == "it broke in the middle"
-    assert broken["lost"]
-    whole = {"ok": True, "lost": False, "seconds": 1.0, "by": "rules", "error": None, "folder": str(tmp_path), "files": ["t.png"]}
+    whole = {"ok": True, "seconds": 1.0, "by": "rules", "error": None, "folder": str(tmp_path), "files": ["t.png"]}
     Image.new("RGB", (32, 18)).save(tmp_path / "t.png")
     rec = SimpleNamespace(id="r", kind="talk", about="A.", credit="")
     (row,) = bench.real_pairs("thumbnails", [{"recording": rec, "take": tmp_path, "old": whole, "new": broken}], tmp_path)
-    assert row["outcome"] == "old" and "it broke in the middle" in row["why"]
+    assert row["outcome"] is None and row["missing"] == "new" and "it broke in the middle" in row["why"]
 
 
 # ------------------------------------------------------------------------------------------------------------ the judge
@@ -274,6 +274,7 @@ def test_known_pairs_a_good_judge_is_trusted_and_a_bad_one_is_not(tmp_path):
 def test_known_worse_copies_are_other_storyboards_and_never_shorter_than_one_part(lines):
     for spoil in views.WORSE["storyboards"].values():
         worse = spoil(board(lines))
+        assert all(p.seconds > 0 for p in worse.parts)
         assert worse.parts and not views.same(worse, board(lines)) and worse.text() != board(lines).text()
 
 
@@ -285,6 +286,9 @@ def test_known_worse_thumbnails_are_worse_in_numbers():
     assert dark.mean[0] < before.mean[0] * 0.6 and dark.stddev[0] < before.stddev[0] * 0.4
     assert (255, 40, 40) not in {c for _, c in get("a corner without a subject").getcolors(1 << 20)}
     assert (128, 128, 128) in {c for _, c in get("words nobody can read").getcolors(1 << 20)}
+    pale = ImageStat.Stat(get("washed out").convert("L"))
+    assert pale.mean[0] > before.mean[0] + 60 and pale.stddev[0] < before.stddev[0] * 0.4
+    assert sorted(get("cut into pieces").convert("L").tobytes()) == sorted(im.convert("L").tobytes())  # the same light
 
 
 @pytest.mark.parametrize(("why", "fine"), [
@@ -374,6 +378,7 @@ def server(monkeypatch):
         "base_url": f"http://127.0.0.1:{http.server_port}/v1",
         "model": "eyes",
         "api_key_env": "",
+        "frames": True,
     }
     http.shutdown()
 
@@ -397,7 +402,7 @@ def test_a_hosted_model_gets_both_pictures_and_never_your_own_recordings(provide
         return '{"why": "it works well", "better": "same"}'
 
     monkeypatch.setattr(llm.Provider, "complete", complete)
-    cfg = {"provider": provider, "model": "m", "api_key_env": "X"}
+    cfg = {"provider": provider, "model": "m", "api_key_env": "X", "frames": True}
     judge.Judge(cfg, tmp_path)._raw("s", "u", [b"one", b"two"], judge.ANSWER)
     assert sent[0]["images"] == [base64.b64encode(b).decode() for b in (b"one", b"two")] and sent[0]["frames"]
     with pytest.raises(judge.NoJudge, match="your own recordings are judged here only"):
@@ -418,7 +423,9 @@ def test_a_signed_in_program_gets_both_pictures(service, tmp_path, monkeypatch):
     monkeypatch.setattr(judge.shutil, "which", lambda exe: f"/bin/{exe}")
     monkeypatch.setattr(judge.detect, "off", lambda: None)
     monkeypatch.setattr(judge.procs, "run_group", run_group)
-    got = judge.Judge({"provider": service, "model": "m"}, tmp_path)._raw("s", "u", [b"one", b"two"], judge.ANSWER)
+    got = judge.Judge({"provider": service, "model": "m", "frames": True}, tmp_path)._raw(
+        "s", "u", [b"one", b"two"], judge.ANSWER
+    )
     (cmd, text, files) = calls[0]
     assert json.loads(got)["better"] == "same" and "m" in cmd
     assert files == [b"one", b"two"] or all(base64.b64encode(b).decode() in text for b in (b"one", b"two"))
@@ -459,6 +466,11 @@ def test_fewer_than_three_thumbnails_are_fine():
 
 
 # ----------------------------------------------------------------------------------------------- the page and the whole
+def without_pictures(doc):
+    """What a page says in words: the letters of a picture mean nothing."""
+    return json.loads(re.sub(r"data:image/jpeg;base64,[^\"]*", "", json.dumps(doc["pairs"])))
+
+
 def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
     pairs = [pair(board([f"NEW {k}", *GOOD]), board([f"OLD {k}", *GOOD]), f"r{k}") for k in range(5)]
     pairs += bench.known_pairs("storyboards", pairs, 5)
@@ -474,11 +486,10 @@ def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
         "judges",
     }
     assert not re.search(
-        r"r\d|known|sides|expect", " ".join(json.dumps(p["left"])[:0] + p["judges"] + p["kind"] for p in doc["pairs"])
+        r"r\d|known|sides|expect",
+        " ".join(json.dumps(p["left"]) + json.dumps(p["right"]) + p["judges"] + p["kind"] for p in without_pictures(doc)),
     )
-    votes = "".join(
-        "l" if "NEW" in p["left"]["parts"][0]["heard"] + p["left"]["parts"][-1]["heard"] else "r" for p in doc["pairs"]
-    )
+    votes = "".join("l" if any("NEW" in x["heard"] for x in p["left"]["parts"]) else "r" for p in doc["pairs"])
     got = page.read(f" {key['id'].upper()}-{votes}\n", key)
     assert [got[f"r{k}"] for k in range(5)] == ["new"] * 5
     assert {tuple(r["sides"]) for r in key["pairs"]} == {("new", "old"), ("old", "new")}
@@ -486,7 +497,7 @@ def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
     for line, why in (
         (f"000000-{votes}", "another page"),
         (f"{key['id']}-ll", "not complete"),
-        (f"{key['id']}-{'x' * 7}", "not complete"),
+        (f"{key['id']}-{'x' * len(votes)}", "not complete"),
     ):
         with pytest.raises(SystemExit, match=why):
             page.read(line, key)
@@ -523,6 +534,10 @@ def run(tmp_path, monkeypatch, take):
     return go
 
 
+def votes_for(key, side):
+    return "".join("lr"[r["sides"].index(side)] for r in key["pairs"])
+
+
 def test_the_whole_comparison(run, tmp_path, monkeypatch, capsys):
     fake = Fake(tmp_path / "answers", by_quality)
     monkeypatch.setattr(judge, "find", lambda *_a: fake)
@@ -533,7 +548,7 @@ def test_the_whole_comparison(run, tmp_path, monkeypatch, capsys):
     assert "SECRET" not in (tmp_path / "out" / "page.html").read_text()
     assert all(a["why"] for p in doc["pairs"] for x in p["looks"] for a in x["answers"])
     key = json.loads((tmp_path / "out" / "key.json").read_text())
-    votes = "".join("l" if r["sides"][0] == "new" else "r" for r in key["pairs"])
+    votes = votes_for(key, "new")
     assert bench.main(["count", str(tmp_path / "out"), f"{key['id']}-{votes}"]) == 0
     assert "5 wins" in capsys.readouterr().out and "## Votes from the page" in (tmp_path / "out" / "report.md").read_text()
     asked = fake.asked
@@ -617,7 +632,6 @@ def made_by(folder, by="rules", lines=GOOD, change=None):
     (folder / "storyboard.json").write_text(json.dumps({"beats": beats}))
     return {
         "ok": True,
-        "lost": False,
         "seconds": 1.0,
         "by": by,
         "error": None,
@@ -658,7 +672,7 @@ def test_an_unknown_format_or_place_is_not_a_loss(tmp_path):
     (tmp_path / "own" / "take.mp4").write_bytes(b"x")
     version = versions.freeze(str(moved), tmp_path / "w", lambda _t: None)
     got = versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1)
-    assert not got["ok"] and not got["lost"] and "proposal.json" in got["error"]
+    assert not got["ok"] and "proposal.json" in got["error"]
     assert settled(tmp_path, got, good)["outcome"] is None
 
 
@@ -739,9 +753,9 @@ def test_local_only_stays_local(monkeypatch):
 def test_a_worse_copy_is_always_another_one():
     silent = views.Storyboard(tuple(views.Part(3.0, "", f"view {k}") for k in range(4)))
     for side in (silent, board(GOOD), board(["One."])):
-        for n in range(8):
-            name, copy = views.worse("storyboards", side, n)
-            assert name in views.WORSE["storyboards"] and not views.same(copy, side)
+        for n in range(10):
+            name, good, copy = views.worse("storyboards", side, n)
+            assert name in views.WORSE["storyboards"] and good is side and not views.same(copy, side)
 
 
 def test_words_cannot_look_like_the_frame_around_them(tmp_path):
@@ -767,11 +781,13 @@ def test_what_is_on_the_page_says_nothing_about_the_version(tmp_path, monkeypatc
     monkeypatch.setattr(page, "_side", lambda _s: {})
     pairs = [pair(board([f"NEW {k}"]), board([f"OLD {k}"]), f"r{k}") for k in range(5)]
     shown = []
+    monkeypatch.setattr(plain, "measure", lambda _s: {})  # which takes long, and is the same for these
     for seed in range(600):
-        known = {p["id"]: p["new"].parts[0].heard[:3] for p in bench.known_pairs("storyboards", pairs, seed)}
-        key = page.write("storyboards", pairs + bench.known_pairs("storyboards", pairs, seed), seed, tmp_path / "p.html")
-        shown += [known["known-1"] for r in key["pairs"] if r["pair"] == "known-1"]
-    assert len(shown) > 150 and 0.38 < shown.count("NEW") / len(shown) < 0.62
+        rows = bench.known_pairs("storyboards", pairs, seed)
+        known = {p["id"]: p["new"].parts[0].heard[:3] for p in rows if p["expect"] == "new"}
+        key = page.write("storyboards", pairs + rows, seed, tmp_path / "p.html")
+        shown += [known[r["pair"]] for r in key["pairs"] if r["pair"] in known]
+    assert len(shown) == 600 * page.KNOWN_ON_PAGE and 0.38 < shown.count("NEW") / len(shown) < 0.62
 
 
 def test_no_folder_of_this_computer_is_in_the_page(run, tmp_path):
@@ -801,15 +817,15 @@ def test_when_judges_are_trusted(right, wrong, twice, trusted):
 
 
 def test_thumbnails_of_two_versions_under_the_same_conditions(run, tmp_path):
-    """Both are asked in the same words (once: the five takes are one file here), the first three pictures count, and the page has them."""
+    """Both are asked in the same words, the first three pictures count, and the page has them."""
     _, doc, _ = run("thumbnails", "--no-judge", "--set", "thumbnails.count=3", "--hardware", "cpu")
     assert all(
         p[f"made_{k}"]["ok"] and p[f"made_{k}"]["by"] == "rules" for p in doc["pairs"] if not p["known"] for k in ("old", "new")
     )
     asked = (tmp_path / "w" / "made" / "asked.txt").read_text().splitlines()
-    assert len(asked) == 2 and set(asked) == {"-p talking-head --json --set thumbnails.count=3 --hardware cpu --to thumbnails"}
+    assert len(asked) == 10 and set(asked) == {"-p talking-head --json --set thumbnails.count=3 --hardware cpu --to thumbnails"}
     kept = list((tmp_path / "w" / "made").glob("*/thumbnail-*.jpg"))
-    assert len(kept) == 6 and (tmp_path / "out" / "page.html").is_file()
+    assert len(kept) == 30 and (tmp_path / "out" / "page.html").is_file()
 
 
 def test_one_version_twice_is_made_twice(tmp_path, monkeypatch, take):
@@ -889,7 +905,7 @@ def test_a_service_that_refuses_everything_stops_the_run(tmp_path):
     assert run("HTTP Error 400: your credit balance is too low") == 1
     assert run("HTTP Error 400: Bad Request") <= 28  # three pairs, and what was on its way
     refused = {"expect": "same", "outcome": None, "refused": True, "looks": [{"answers": [{"place": "same"}], "agreed": True}]}
-    assert bench.check_of([refused])["twice"] == 0
+    assert not bench.check_of([refused])["twice_same"]
 
 
 def test_who_waits_for_another_start_says_so(tmp_path, capsys):

@@ -4,8 +4,9 @@ Every question is a request of its own: nothing is remembered from another one, 
 and which one is called P changes. A judge has an opinion only when it is the same in both orders. Several judges, each
 with another way of looking, decide a pair by majority.
 
-Any model Rushes can be connected to may judge. Whether it sees pictures is tried out, not believed: it has to read two
-random numbers from two pictures (``Judge.sees``).
+Any model Rushes can be connected to may judge. It is shown pictures only when the person allows that (``llm.frames``, or
+``frames=true`` for the judge alone), and whether it sees them is tried out, not believed: it has to read two random
+numbers from two pictures (``Judge.sees``). What was refused, unusable or never asked is no opinion, and no tie either.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import shutil
 import tempfile
 import threading
 import time
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,7 @@ from rushes import llm, procs
 from rushes.agent import claude_code, codex, detect
 from rushes.util import extract_json, is_loopback
 
+from .clean import cleaner
 from .pool import Stopped, workers
 from .recordings import load, store
 from .views import Side, Storyboard, _font, jpeg
@@ -80,6 +83,8 @@ EYE_TEST = {
 }
 TIMEOUT_S = 180.0
 WHY_MOST = 320
+NO_PICTURES = "llm.frames is off in your settings, so it is shown no pictures; --judge frames=true allows it for the judge"
+WORDS_ONLY = "Rushes sends a signed-in program words only; --judge frames=true allows pictures for the judge"
 GONE = re.compile(r"limit|credit|quota|billing", re.I)
 REFUSED = re.compile(r"HTTP Error (400|413|422)|declined the request")
 
@@ -109,6 +114,8 @@ def _through_program(cfg: dict, system: str, user: str, pictures: list[bytes]) -
         raise llm.ProviderUnavailable(reason)
     if not (exe := shutil.which(cli.exe)):
         raise llm.ProviderUnavailable(f"{cli.exe} is not installed")
+    if pictures and not cfg.get("frames"):
+        raise llm.LLMError("frames not allowed")
     exe, model = str(Path(exe).absolute()), cfg.get("model") or ""
     prompt = f"{system}\n\n{user}"
     with tempfile.TemporaryDirectory(prefix="taste-judge-") as temp:  # an empty folder: there is nothing to look around in
@@ -161,7 +168,7 @@ def _result_of(stream: str) -> str:
 def _through_rushes(cfg: dict, system: str, user: str, pictures: list[bytes], schema: dict) -> str:
     """One question through Rushes' own model layer. ``take_free``: the material is made or public (see ``Judge.may_see``)."""
     images = [base64.b64encode(p).decode() for p in pictures]
-    provider = llm.Provider({**cfg, "images": images, "frames": True} if images else cfg)
+    provider = llm.Provider({**cfg, "images": images} if images else cfg)  # which refuses pictures without llm.frames
     return provider.complete(system, user, schema, take_free=True)
 
 
@@ -178,6 +185,8 @@ class Judge:
         self.name = f"{cfg['model']} ({where})" if cfg.get("model") else where
         self.at_once = at_once or (1 if self.here else 4)
         self.pictures = False  # whether it is shown pictures: only after it has proved that it sees them
+        self.notes: list[str] = []  # what the report has to say about it
+        self.clean = cleaner(cfg)  # no password of the address in anything that is told or written
         self.asked = self.reused = self.unusable = 0
         self._lock = threading.Lock()
 
@@ -193,6 +202,8 @@ class Judge:
 
     def sees(self) -> str | None:
         """None when it can see two pictures and tell them apart, else why not."""
+        if not self.cfg.get("frames"):
+            return WORDS_ONLY if self.cfg["provider"] in detect.TEXT_PROGRAMS else NO_PICTURES
         why = "it could not read two numbers from two pictures"
         for _ in range(2):
             numbers = [str(secrets.randbelow(900) + 100) for _ in range(2)]
@@ -201,7 +212,7 @@ class Judge:
                 got = extract_json(self._raw(system, "Which number is in the first picture, which one in the second?",
                                              [_number(n) for n in numbers], EYE_TEST))  # fmt: skip
             except (llm.LLMError, ValueError, OSError) as e:
-                why = " ".join(str(e).split())[:200]
+                why = self.said(e, 200)
                 continue
             if isinstance(got, dict) and [str(got.get(k)).strip() for k in ("first", "second")] == numbers:
                 return None
@@ -215,7 +226,10 @@ class Judge:
             )
             return None if isinstance(got, dict) and got.get("better") == "same" else "it does not answer in the shape asked for"
         except (llm.LLMError, ValueError, OSError) as e:
-            return " ".join(str(e).split())[:200]
+            return self.said(e, 200)
+
+    def said(self, e: BaseException, most: int) -> str:
+        return " ".join(self.clean(str(e)).split())[:most]
 
     def ask(self, system: str, user: str, pictures: list[bytes], number: int, turn: int = 0) -> dict:
         """``{better, why}``. Kept, so that a start after a stop reads it back; ``turn`` keeps the two questions of a
@@ -223,7 +237,7 @@ class Judge:
         who = {k: self.cfg.get(k) for k in ("provider", "base_url", "model", "seed", "thinking", "max_tokens")}
         shown = [digest(p) for p in pictures]
         file = self.kept / f"{digest(json.dumps([who, system, user, shown, ANSWER, number, turn]).encode())}.json"
-        if (old := load(file)) is not None:
+        if not llm.schema_problems(old := load(file), ANSWER):
             with self._lock:
                 self.reused += 1
             return old
@@ -237,11 +251,11 @@ class Judge:
                 if REFUSED.search(str(e)) and not gone:  # this one question, not the service: the next start asks it again
                     return {
                         "better": "same",
-                        "why": f"The service refused the question: {' '.join(str(e).split())[:160]}",
+                        "why": f"The service refused the question: {self.said(e, 160)}",
                         "refused": True,
                     }
                 if failed > 1 or gone:
-                    raise Stopped(" ".join(str(e).split())[:240]) from e
+                    raise Stopped(self.said(e, 240)) from e
                 time.sleep(2)
                 continue
             with self._lock:
@@ -293,7 +307,7 @@ def question(what: str, about: str, p: Side, q: Side, number: int, pictures: boo
 
 
 def look(judge: Judge, what: str, about: str, new: Side, old: Side, number: int, pictures: bool) -> dict:
-    """One fresh judge on one pair, in both orders: ``{vote, answers}``."""
+    """One fresh judge on one pair, in both orders: ``{vote, answers}``. ``vote`` is None without two usable answers."""
     answers = []
     for turn, (p, q, order) in enumerate(((new, old, ("new", "old")), (old, new, ("old", "new")))):
         got = judge.ask(*question(what, about, p, q, number, pictures), number, turn)
@@ -303,13 +317,18 @@ def look(judge: Judge, what: str, about: str, new: Side, old: Side, number: int,
             {"better": means[got["better"]], "place": got["better"], "why": why}
             | {k: True for k in ("unusable", "refused") if got.get(k)}
         )
-    agreed = answers[0]["better"] == answers[1]["better"]
-    return {"judge": number + 1, "vote": answers[0]["better"] if agreed else "same", "agreed": agreed, "answers": answers}
+    whole = not any(a.get("unusable") or a.get("refused") for a in answers)
+    agreed = whole and answers[0]["better"] == answers[1]["better"]
+    vote = answers[0]["better"] if agreed else "same" if whole else None
+    return {"judge": number + 1, "vote": vote, "agreed": agreed, "answers": answers}
 
 
-def decide(looks: list[dict]) -> tuple[str, str]:
-    """(outcome, the reason in one sentence) of all judges of a pair."""
+def decide(looks: list[dict]) -> tuple[str | None, str]:
+    """(outcome, the reason in one sentence) of all judges of a pair; None when no more than half of them answered."""
     votes = [x["vote"] for x in looks]
+    if votes.count(None) * 2 >= len(votes):
+        lost = next((a["why"] for x in looks for a in x["answers"] if a.get("unusable")), "no judge answered.")
+        return None, f"Not measured: {votes.count(None)} of {len(votes)} judges gave no usable answers. {lost}"
     new, old = votes.count("new"), votes.count("old")
     outcome = "new" if new * 2 > len(votes) else "old" if old * 2 > len(votes) else "same"
     answers = [a for x in looks if x["vote"] == outcome for a in x["answers"] if a["better"] == outcome]
@@ -340,7 +359,7 @@ def compare(judge: Judge, what: str, pairs: list[dict], judges: int, pictures: b
             pair["looks"] = looks
             pair["outcome"], pair["why"] = decide(looks)
             if said := next((a["why"] for x in looks for a in x["answers"] if a.get("refused")), None):
-                pair |= {"outcome": None, "why": f"Not counted. {said}", "refused": True}
+                pair |= {"outcome": None, "why": f"Not measured. {said}", "refused": True}
                 if sum(bool(p.get("refused")) for p in pairs) > max(2, len(pairs) // 5):
                     stop.set()
                     raise Stopped(said)
@@ -352,33 +371,71 @@ def compare(judge: Judge, what: str, pairs: list[dict], judges: int, pictures: b
 
 
 # ----------------------------------------------------------------------------------------------------- finding a judge
+def named(cfg: dict[str, Any], usual: dict[str, Any], given: list[str]) -> dict[str, Any]:
+    """The settings of the judge: the ``llm`` section ``cfg``, which already holds what was ``given`` as KEY=VALUE for the
+    judge alone. Whoever names a judge gets that one or none; a key and a model belong to the service of ``usual``, the
+    settings without that, and never go to another one."""
+    keys = {g.split("=")[0].strip() for g in given}
+    out = {**cfg, "programs_see": "frames" in keys and bool(cfg.get("frames"))}
+    if not keys & {"provider", "base_url", "model", "local_model"}:
+        return out
+    out["named"] = True
+    if "base_url" in keys:
+        out["local_urls"] = []
+        if "provider" not in keys:
+            out["provider"] = "openai-compatible"
+        elif out["provider"] not in ("auto", "openai-compatible"):
+            raise SystemExit(f"--judge base_url belongs to provider=openai-compatible, not to {out['provider']}")
+    if out["provider"] != usual.get("provider") or "base_url" in keys and out["base_url"] != usual.get("base_url"):
+        out |= {k: "" for k in ("api_key_env", "model", "local_model") if k not in keys}
+    if "model" in keys:
+        out["local_model"] = out["model"]
+    return out
+
+
 def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
     """(settings of every connected model, one service each, in the order Rushes would ask them; why there is none)."""
-    plain = {k: v for k, v in cfg.items() if k not in ("routing", "services", "pins", "job", "images", "frames")}
+    skip = ("routing", "services", "pins", "job", "images", "named", "programs_see")
+    plain = {k: v for k, v in cfg.items() if k not in skip}
     provider, out, why = str(cfg.get("provider") or "auto"), [], ""
     if provider == "none":
         return [], "no model is connected (llm.provider = none)"
-    if provider != "openai-compatible":
+    if provider == "auto" or provider != "openai-compatible" and not cfg.get("named"):
         url, model, why = llm.detect_local(cfg, announce=False)
         if url:
             out.append({**llm.local_cfg(plain, url, model)})
     if provider != "auto":
         out.append({**plain, "provider": provider})
-    if cfg.get("routing") in ("first", "best"):  # programs the person allowed in the settings
+    if cfg.get("routing") in ("first", "best") and not cfg.get("named"):  # programs the person allowed in the settings
         names = [s for s in cfg.get("services") or [] if s in detect.TEXT_PROGRAMS and s != provider]
         out += [{**plain, "provider": s, "model": "", "base_url": "", "api_key_env": ""} for s in names]
     if cfg.get("routing") == "local":  # the person's rule: nothing leaves this computer
-        out = [c for c in out if c["provider"] == "openai-compatible" and is_loopback(str(c.get("base_url") or ""))]
-        why = why or "llm.routing = local, and no model is on this computer"
-    if provider != "auto":  # named by the person: it goes first
+        here = [c for c in out if c["provider"] == "openai-compatible" and is_loopback(str(c.get("base_url") or ""))]
+        if len(here) < len(out) or not out:
+            why = "llm.routing = local: nothing leaves this computer, and no model that may judge is on it"
+        out = here
+    for row in out:  # to a program Rushes sends words only, whatever the settings say about pictures
+        if row["provider"] in detect.TEXT_PROGRAMS:
+            row["frames"] = bool(cfg.get("programs_see"))
+    if provider != "auto":  # chosen by the person: it goes first
         out.sort(key=lambda c: c["provider"] != provider)
     return out, f"no model is connected ({why})" if why else "no model is connected"
+
+
+def _models(row: dict[str, Any]) -> list[str]:
+    """What a server on this computer says it has; nothing when it does not say."""
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"{str(row['base_url']).rstrip('/')}/models", timeout=3) as r:
+            return [str(m["id"]) for m in json.loads(r.read(1_000_000))["data"]]
+    except Exception:  # noqa: BLE001 - only a hint: a server without a list is fine
+        return []
 
 
 def find(cfg: dict[str, Any], kept: Path, own: bool, pictures: bool, at_once: int, tell: Callable[[str], None]) -> Judge:
     """The first connected model that can do it. ``pictures``: it has to see. Raises ``NoJudge`` with every reason."""
     rows, nobody = services(cfg)
-    reasons = []
+    reasons: list[str] = []
     for row in rows:
         judge = Judge(row, kept, at_once)
         if not judge.may_see(own):
@@ -387,6 +444,11 @@ def find(cfg: dict[str, Any], kept: Path, own: bool, pictures: bool, at_once: in
         problem = judge.sees() if pictures else judge.answers()
         if problem is None:
             judge.pictures = pictures
+            if reasons:
+                judge.notes.append(f"{judge.name} judged, because another one could not: {'; '.join(reasons)}.")
+            if cfg.get("named") and judge.here and (there := _models(row)) and row.get("model") not in there:
+                judge.notes.append(f"The server on this computer does not list {row.get('model') or 'a model'}, only {', '.join(there[:5])}: "
+                                   "it may have answered with another model than the one you named.")  # fmt: skip
             tell(f"judge: {judge.name}" + (", and it can see pictures" if pictures else ""))
             return judge
         reasons.append(f"{judge.name}: {problem}")

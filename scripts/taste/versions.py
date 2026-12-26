@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 from collections.abc import Callable
@@ -28,12 +29,13 @@ from rushes import procs, settings
 from rushes.cache import file_lock
 
 from . import views
+from .clean import Clean
 from .recordings import digest, load, store
 
 HERE = Path(__file__).resolve().parents[2]
 PARTS = ("src/rushes", "skills", "components", "pyproject.toml", "uv.lock")  # what running a version needs
 SKIP = {"__pycache__", "node_modules", ".git"}
-RECIPE = 1  # raise it when what is kept of a result changes
+RECIPE = 2  # raise it when what is kept of a result changes
 WHAT = ("storyboards", "thumbnails")
 
 
@@ -151,13 +153,9 @@ def freeze(given: str, work: Path, tell: Callable[[str], None] = print, repo: Pa
     finally:
         shutil.rmtree(part, ignore_errors=True)
     version = Version(given, name, folder, key, _python(folder, work, tell))
-    r = subprocess.run(
-        [version.python, "-c", "import rushes.cli; print(rushes.__file__)"],
-        env=_env(version, work / "config"),
-        cwd=work,
-        capture_output=True,
-        text=True,
-    )
+    with tempfile.TemporaryDirectory(dir=root) as config:
+        cmd = [version.python, "-c", "import rushes.cli; print(rushes.__file__)"]
+        r = subprocess.run(cmd, env=_env(version, Path(config)), cwd=work, capture_output=True, text=True)
     if r.returncode or not Path(r.stdout.strip()).is_relative_to(folder):
         raise SystemExit(f"{name} does not start: {(r.stderr.strip() or r.stdout.strip())[-400:]}")
     return version
@@ -168,7 +166,7 @@ def _env(version: Version, config: Path) -> dict[str, str]:
     config.mkdir(parents=True, exist_ok=True)
     kept = config / "settings.toml"
     if settings.exists():
-        shutil.copyfile(settings.path(), kept)
+        shutil.copy(settings.path(), kept)  # with its rights: it may hold the address of a service
     else:
         kept.unlink(missing_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")}
@@ -199,7 +197,9 @@ def _command(what: str, version: Version, take: Path, run: Path, profile: str, o
         return [*head, "storyboard", "make", *tail]
     sets = [v for k, v in zip(options, options[1:], strict=False) if k == "--set"]
     cmd = [version.python, "-P", "-c", STAGES, profile, *sets]
-    said = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    said = subprocess.run(
+        cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     steps = said.stdout.split() if said.returncode == 0 else []
     return [*head, "run", *tail, *(["--only", *steps] if "thumbnails" in steps else ["--to", "thumbnails"])]
 
@@ -213,9 +213,12 @@ def _own_pictures(beats: Any, run: Path) -> dict[str, Path]:
         return {}
     inside = run.resolve()
     for base in (run, run / "work" / "storyboard", run / "work", run / "out"):
-        path = (base / beats).resolve()  # an absolute path stays what it is
-        if path.is_file() and path.is_relative_to(inside):
-            return {beats: path}
+        try:
+            path = (base / beats).resolve()  # an absolute path stays what it is
+            if path.is_file() and path.is_relative_to(inside):
+                return {beats: path}
+        except (OSError, ValueError):  # a name no file can have
+            return {}
     return {}
 
 
@@ -227,10 +230,16 @@ def _kept_storyboard(run: Path, folder: Path) -> dict:
     for name, path in _own_pictures(doc["beats"], run).items():
         (folder / "shown").mkdir(exist_ok=True)
         shutil.copyfile(path, folder / "shown" / views.own_name(name))
-    return {
-        "files": ["storyboard.json"],
-        "by": str((doc["made"].get("by") if isinstance(doc.get("made"), dict) else None) or "rules"),
-    }
+    by = doc["made"].get("by") if isinstance(doc.get("made"), dict) else None
+    return {"files": ["storyboard.json"], "by": str(by or "rules")}
+
+
+def _who(creative: Any) -> str:
+    """The model that wrote a thumbnail, or "rules". A signed-in program answers without naming its model."""
+    if not isinstance(creative, dict):
+        return "rules"
+    tries = [a for a in creative.get("attempts") or [] if isinstance(a, dict) and a.get("ok")]
+    return str(creative.get("model") or (tries and creative.get("tier")) or "rules")
 
 
 def _kept_thumbnails(run: Path, folder: Path) -> dict:
@@ -242,18 +251,28 @@ def _kept_thumbnails(run: Path, folder: Path) -> dict:
         if src.is_file() and len(files) < 3:  # the three a person is shown
             files.append(f"thumbnail-{len(files) + 1}{src.suffix.lower()}")
             shutil.copyfile(src, folder / files[-1])
-            by.add(str((item["creative"].get("model") if isinstance(item.get("creative"), dict) else None) or "rules"))
+            by.add(_who(item.get("creative")))
     return {"files": files, "by": ", ".join(sorted(by))} if files else {}
+
+
+def _error(r: subprocess.CompletedProcess) -> dict:
+    """What a version said about its failure: ``{kind, message}``."""
+    try:
+        said = json.loads(r.stdout[r.stdout.index("{") :])["error"]
+        return said if isinstance(said, dict) else {"message": said}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return {}
 
 
 def _why(r: subprocess.CompletedProcess) -> str:
     """The reason a version gave for making nothing, in one line."""
-    try:
-        said = json.loads(r.stdout[r.stdout.index("{") :])["error"]
-        said = said.get("message") if isinstance(said, dict) else said
-    except (ValueError, KeyError, TypeError):
-        said = (r.stderr.strip() or r.stdout.strip() or "it said nothing").splitlines()[-1]
+    if r.returncode < 0 or r.returncode in (128 + 9, 128 + 15) or r.returncode >= 0xC0000000:
+        return f"this computer stopped it (code {r.returncode}); often there was too little memory: try --jobs 1"
+    said = _error(r).get("message") or (r.stderr.strip() or r.stdout.strip() or "it said nothing").splitlines()[-1]
     return " ".join(str(said).split())[:240]
+
+
+REFUSES = 2  # the exit code for a call or a setting that a version does not know: asking again changes nothing
 
 
 def make(
@@ -266,12 +285,15 @@ def make(
     minutes: float,
     model: bool = False,
     twin: str = "",
+    clean: Clean = str,
 ) -> dict:
-    """``{ok, files, folder, seconds, by, error, lost}`` of one version on one recording. Made once, then reused.
+    """``{ok, files, folder, seconds, by, error}`` of one version on one recording. Made once, then reused.
 
-    ``lost``: the version itself failed. A result that was not found, or one that took too long on this computer, says
-    nothing about taste. ``model``: a model is connected; what was made without it is not remembered, so that the next
-    start tries again. ``twin``: keeps two results of the same code apart."""
+    A version that ended with an error is asked once more. After that there is no result: a crash, too little memory, a
+    setting it does not know or a time limit say nothing about taste, so nobody wins by them. What it had written until
+    then is not used, it may be half done. ``model``: a model is connected; what was made without it is not remembered,
+    so that the next start tries again. ``twin``: keeps two results of the same code apart. ``clean`` takes passwords
+    out of what is kept of its words."""
     given = [RECIPE, what, version.key, version.python, digest(take), profile, options, twin]
     given.append(settings.path().read_text(encoding="utf-8") if settings.exists() else "")
     key = hashlib.sha256(json.dumps(given).encode()).hexdigest()[:20]
@@ -281,28 +303,41 @@ def make(
         old = load(folder / "made.json")
         if old and all((folder / f).is_file() for f in old["files"]) and not (model and old["by"] == "rules"):
             return {**old, "folder": str(folder)}
-        shutil.rmtree(folder, ignore_errors=True)
-        copy, run = folder / "work" / "recording", folder / "work" / "run"
-        copy.mkdir(parents=True)
-        for p in take.iterdir():
-            if p.is_file():
-                shutil.copyfile(p, copy / p.name)
-        env = _env(version, folder / "work" / "config")
-        cmd = _command(what, version, copy, run, profile, options, env)
-        started = time.monotonic()
-        try:
-            r = procs.run_group(cmd, timeout=minutes * 60, env=env, cwd=str(folder), encoding="utf-8", errors="replace")
-        except subprocess.TimeoutExpired:
-            return {**nothing, "lost": False, "error": f"it was not done after {minutes:g} minutes (--minutes)"}
-        seconds = round(time.monotonic() - started, 1)
-        kept = (_kept_storyboard if what == "storyboards" else _kept_thumbnails)(run, folder)
-        if not kept:  # not remembered: the next start tries again
-            (folder / "output.txt").write_text(f"{r.stdout}\n{r.stderr}", encoding="utf-8")
-            if r.returncode:
-                return {**nothing, "lost": True, "seconds": seconds, "error": _why(r)}
+        for last in (False, True):
+            shutil.rmtree(folder, ignore_errors=True)
+            try:
+                r, kept, seconds = _once(what, version, take, profile, options, folder, minutes)
+            except subprocess.TimeoutExpired:
+                return {**nothing, "error": f"it was not done after {minutes:g} minutes (--minutes)"}
+            finally:  # the copy of the settings may hold the address of a service
+                shutil.rmtree(folder / "work" / "config", ignore_errors=True)
+            whole = r.returncode == 0 or _error(r).get("kind") == "gate_failed"  # a check it did not pass: all is made
+            if whole and kept:
+                doc = {"ok": True, "seconds": seconds, "error": None, **kept}
+                shutil.rmtree(folder / "work", ignore_errors=True)  # the edit itself is not needed any more
+                store(folder / "made.json", doc)
+                return {**doc, "folder": str(folder)}
+            (folder / "output.txt").write_text(clean(f"{r.stdout}\n{r.stderr}"), encoding="utf-8")
+            if whole or last or r.returncode == REFUSES:
+                break
+        if whole:
             where = "work/storyboard/proposal.json" if what == "storyboards" else "out/thumbnails.json"
-            return {**nothing, "lost": False, "seconds": seconds, "error": f"it ended well, but its result is not in {where}"}
-        doc = {"ok": True, "seconds": seconds, "error": None, "lost": False, **kept}
-        shutil.rmtree(folder / "work", ignore_errors=True)  # the edit itself is not needed any more
-        store(folder / "made.json", doc)
-        return {**doc, "folder": str(folder)}
+            return {**nothing, "seconds": seconds, "error": f"it ended well, but its result is not in {where}"}
+        return {**nothing, "seconds": seconds, "error": clean(_why(r))}  # not remembered: the next start tries again
+
+
+def _once(
+    what: str, version: Version, take: Path, profile: str, options: list[str], folder: Path, minutes: float
+) -> tuple[subprocess.CompletedProcess, dict, float]:
+    """(how the version ended, what is kept of its result, its seconds) for one try in a folder of its own."""
+    copy, run = folder / "work" / "recording", folder / "work" / "run"
+    copy.mkdir(parents=True)
+    for p in take.iterdir():
+        if p.is_file():
+            shutil.copyfile(p, copy / p.name)
+    env = _env(version, folder / "work" / "config")
+    cmd = _command(what, version, copy, run, profile, options, env)
+    started = time.monotonic()
+    r = procs.run_group(cmd, timeout=minutes * 60, env=env, cwd=str(folder), encoding="utf-8", errors="replace")
+    seconds = round(time.monotonic() - started, 1)
+    return r, (_kept_storyboard if what == "storyboards" else _kept_thumbnails)(run, folder), seconds

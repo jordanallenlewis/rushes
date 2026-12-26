@@ -15,10 +15,11 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import plain
 from .views import Side, Storyboard, _clock, _fit, _no_picture, jpeg
 
 VOTES = {"l": 0, "r": 1, "s": None}
-KNOWN_ON_PAGE = 2  # a person is checked too, with little extra work
+KNOWN_ON_PAGE, KNOWN_MOST = 4, 6  # a person is checked too, with little extra work
 ASK = {"storyboards": "Which video would you rather watch?", "thumbnails": "Which set would you rather click?"}
 
 
@@ -41,9 +42,25 @@ def _side(s: Side) -> dict:
 def _judges(pair: dict, sides: tuple[str, str]) -> str:
     if not pair.get("looks"):
         return ""
+    if pair["outcome"] is None:
+        return "The judges gave no opinion on this pair."
     names = {sides[0]: "the left one", sides[1]: "the right one"}
     why = re.sub(r"\{(new|old)\}", lambda m: names[m[1]], pair["why"])
     return f"The judges chose {names.get(pair['outcome'], 'neither')}. {why[:1].upper()}{why[1:]}"
+
+
+def _checks(known: list[dict], needed: set[str], rng: random.Random) -> list[dict]:
+    """The few known pairs a person sees: as few as leave no plain thing (``plain.py``) by which all of them are found."""
+    best, left = [], len(needed) + 1
+    for count in range(min(KNOWN_ON_PAGE, len(known)), min(KNOWN_MOST, len(known)) + 1):
+        for _ in range(400):
+            some = rng.sample(known, count)
+            open_ = len(needed.difference(*(p.get("traps", ()) for p in some)))
+            if open_ < left:
+                best, left = some, open_
+            if not left:
+                return best
+    return best
 
 
 def write(what: str, pairs: list[dict], seed: int, dst: Path) -> dict:
@@ -51,7 +68,7 @@ def write(what: str, pairs: list[dict], seed: int, dst: Path) -> dict:
     rng = random.Random(f"page {seed}")  # draws of its own: the known pairs use the bare seed
     real = [p for p in pairs if not p["known"] and not p["settled"]]
     known = [p for p in pairs if p["known"] and p["expect"] != "same"]
-    shown = real + rng.sample(known, min(KNOWN_ON_PAGE, len(known))) if real else []
+    shown = real + _checks(known, plain.needed(pairs), rng) if real else []
     rng.shuffle(shown)
     key, rows = [], []
     for p in shown:

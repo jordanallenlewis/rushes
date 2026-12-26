@@ -31,7 +31,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from taste import count, page, pool, recordings, versions, views
+from taste import clean, count, page, plain, pool, recordings, versions, views
 from taste import judge as judging
 
 from rushes import examples, profiles
@@ -39,7 +39,7 @@ from rushes.cache import atomic_write, file_lock
 from rushes.contract import RushesError
 from rushes.util import user_cache_dir
 
-KNOWN_LEAST = 5  # pairs with a known answer, however few recordings there are
+KNOWN_LEAST = 10  # every way to spoil something once: pairs with a known answer, however few recordings there are
 TWICE = 2  # pairs of one thing with itself: nobody may win
 RIGHT_LEAST = 0.8  # of the worse sides a judge has to find, and it may never prefer one
 NO_VERDICT = 3  # exit code: everything was made, but nobody able to judge was there
@@ -69,7 +69,8 @@ def alone(folder: Path) -> Generator[None]:
 
 # --------------------------------------------------------------------------------------------------------------- pairs
 def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
-    """One pair per recording. ``settled``: there is nothing to look at, and why."""
+    """One pair per recording. ``settled``: there is nothing to look at, and why. ``missing``: the version that made nothing
+    that can be shown. Nobody wins by that, but ``verdict`` does not forget it."""
     pairs = []
     for row in made:
         rec = row["recording"]
@@ -82,9 +83,10 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
             "known": None,
             "expect": None,
             "settled": None,
+            "missing": None,
         }
         pair |= {f"made_{k}": {x: row[k].get(x) for x in ("ok", "seconds", "by", "error")} for k in ("new", "old")}
-        broken = {k: (row[k]["error"], row[k]["lost"]) for k in ("new", "old") if not row[k]["ok"]}
+        broken = {k: row[k]["error"] for k in ("new", "old") if not row[k]["ok"]}
         sides: dict[str, views.Side] = {}
         for k in ("new", "old"):
             try:
@@ -92,22 +94,23 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
                 if row[k]["ok"]:
                     pair[k] = sides[k] = views.side(what, row[k], row["take"], kept)
             except views.Unknown as e:
-                pair[k], broken[k] = None, (str(e), False)
+                pair[k], broken[k] = None, str(e)
         by = {k: row[k]["by"] for k in ("new", "old")}
         if len(broken) == 2:
-            pair |= {"settled": f"neither made something that can be shown: {broken['new'][0]}", "outcome": None}
-        elif broken:
-            ((k, (error, lost)),) = broken.items()
-            other = "old" if k == "new" else "new"
-            if lost:
-                pair |= {"settled": f"{{{k}}} made nothing: {error}", "outcome": other}
-            else:  # that is about this command or this computer, not about taste
-                pair |= {"settled": f"not counted, {{{k}}} could not be shown: {error}", "outcome": None}
-        elif what == "storyboards" and by["new"] != by["old"] and "rules" in by.values():
+            pair |= {"settled": f"not measured, neither made something that can be shown: {broken['new']}", "outcome": None}
+        elif broken:  # a crash, a limit of this computer, an unknown shape: none of them says anything about taste
+            ((k, error),) = broken.items()
+            pair |= {"settled": f"not measured, {{{k}}} made nothing that can be shown: {error}", "outcome": None, "missing": k}
+        elif by["new"] != by["old"] and "rules" in by.values():
             k = "new" if by["new"] == "rules" else "old"
-            pair |= {"settled": f"not counted, {{{k}}} was made without the model; start again when it is there", "outcome": None}
+            pair |= {
+                "settled": f"not measured, {{{k}}} was made without the model; start again when it is there",
+                "outcome": None,
+            }
         elif views.same(sides["new"], sides["old"]):
             pair |= {"settled": "both made exactly the same", "outcome": "same"}
+        if not pair["settled"]:
+            pair["differ"] = plain.differ(plain.measure(sides["new"]), plain.measure(sides["old"]), 0.25)
         if pair["settled"]:
             pair["why"] = pair["settled"][:1].upper() + pair["settled"][1:] + "."
         pairs.append(pair)
@@ -116,35 +119,70 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
 
 def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
     """Pairs whose answer is known: something a version made beside a spoiled copy, and beside itself. Which version is
-    left to chance: two of them are on the page, and a side seen twice must not tell which one it is."""
+    left to chance: some of them are on the page, and a side seen twice must not tell which one it is.
+
+    Every way to spoil something is there at least once. When a plain thing in which the real pairs differ (``plain``) is
+    not yet covered in both directions, more pairs are added until it is."""
     rng = random.Random(seed)
     there = [(p, rng.choice([k for k in ("new", "old") if p[k]])) for p in pairs if p["old"] or p["new"]]
     ways, out = views.WORSE[what], []
-    for n in range(min(max(KNOWN_LEAST, len(there)), len(there) * len(ways))):
-        pair, k = there[n % len(there)]
-        name, spoiled = views.worse(what, pair[k], n % len(there) + n // len(there))  # another way for each recording
-        out.append({"id": f"known-{n + 1}", "kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "known": name,
-                    "expect": "new", "settled": None, "new": pair[k], "old": spoiled, "from": pair["id"]})  # fmt: skip
-    for n, (pair, k) in enumerate(there[:TWICE]):
+
+    def spoiled(pair: dict, k: str, way: int) -> dict:
+        name, good, copy = views.worse(what, pair[k], way)
+        traps = plain.differ(plain.measure(copy), plain.measure(good))
+        return {"kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "known": name, "expect": "new",
+                "settled": None, "new": good, "old": copy, "from": pair["id"], "traps": traps}  # fmt: skip
+
+    for n in range(max(KNOWN_LEAST, len(ways), len(there)) if there else 0):
+        out.append(spoiled(*there[n % len(there)], n % len(there) + n // len(there)))  # another way for each recording
+    open_ = {s: plain.TRAPS - sum(s in p["traps"] for p in out) for s in plain.needed(pairs)}
+    more = [(p, k, w) for p, _ in there for k in ("new", "old") if p[k] for w in range(len(ways))]
+    for choice in rng.sample(more, min(len(more), 60)) if any(n > 0 for n in open_.values()) else ():
+        row = spoiled(*choice)
+        if any(open_.get(s, 0) > 0 for s in row["traps"]):
+            out.append(row)
+            open_ = {s: n - (s in row["traps"]) for s, n in open_.items()}
+        if not any(n > 0 for n in open_.values()):
+            break
+    out = [{"id": f"known-{n}", **p} for n, p in enumerate(out, 1)]
+    both = there + [(p, "old" if k == "new" else "new") for p, k in there if p["old"] and p["new"]]
+    for n, (pair, k) in enumerate(both[:TWICE]):
         out.append({"id": f"twice-{n + 1}", "kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "from": pair["id"],
                     "known": "the same thing twice", "expect": "same", "settled": None, "new": pair[k], "old": pair[k]})  # fmt: skip
     return out
 
 
-def check_of(pairs: list[dict]) -> dict:
-    """How the judges did on the pairs whose answer is known, and whether they can be trusted."""
-    done = [p for p in pairs if p.get("looks") and not p.get("refused")]
-    worse, twice = ([p for p in done if p["expect"] == k] for k in ("new", "same"))
-    looks = [x for p in done if p["expect"] != "same" for x in p["looks"]]
+def check_of(pairs: list[dict], pictures: bool = True) -> dict:
+    """How the judges did on the pairs whose answer is known, and whether they can be trusted. A known pair without an
+    answer is one they did not find. ``open``: the plain things they may still go by, see ``plain.unproven``."""
+    worse, twice = ([p for p in pairs if p["expect"] == k] for k in ("new", "same"))
+    looks = [x for p in worse for x in p.get("looks", ()) if x.get("vote", "") is not None]
     picked = [a["place"] for x in looks for a in x["answers"] if a["place"] != "same"]
-    right, wrong = (sum(p["outcome"] == k for p in worse) for k in ("new", "old"))
+    right, wrong = (sum(p.get("outcome") == k for p in worse) for k in ("new", "old"))
+    twice_same, open_ = sum(p.get("outcome") == "same" for p in twice), plain.unproven(pairs, pictures)
+    found = bool(worse) and not wrong and right >= RIGHT_LEAST * len(worse) and bool(twice) and twice_same == len(twice)
     return {
-        "worse": len(worse), "right": right, "wrong": wrong,
-        "twice": len(twice), "twice_same": sum(p["outcome"] == "same" for p in twice),
-        "agreed": sum(x["agreed"] for x in looks), "looks": len(looks),
-        "first_place": picked.count("P"), "picked": len(picked),
-        "trusted": bool(worse) and not wrong and right >= RIGHT_LEAST * len(worse) and all(p["outcome"] == "same" for p in twice),
+        "worse": len(worse), "right": right, "wrong": wrong, "twice": len(twice), "twice_same": twice_same,
+        "agreed": sum(x["agreed"] for x in looks), "looks": len(looks), "first_place": picked.count("P"), "picked": len(picked),
+        "open": [plain.told(s) for s in open_], "trusted": found and not open_,
     }  # fmt: skip
+
+
+def verdict(pairs: list[dict], outcomes: list[str]) -> dict:
+    """The count of these recordings, and its sentence. A recording on which one version made nothing is no win for the
+    other. But a version that only works on some of them is not called better either, when it would not be with the
+    others lost."""
+    t = count.tally(outcomes)
+    winner = {"better": "new", "worse": "old"}.get(t["verdict"])
+    missing = sum(p.get("missing") == winner for p in pairs) if winner else 0
+    t["summary"] = count.sentence(t)
+    if missing and count.tally([*outcomes, *[("old" if winner == "new" else "new")] * missing])["verdict"] != t["verdict"]:
+        t["verdict"] = "not clear"
+        t["summary"] = (
+            f"{count.told(t)} That is not clear: on {some(missing, 'other recording')} the {winner} version made nothing, "
+            "and with those against it the lead is too small."
+        )
+    return t
 
 
 # -------------------------------------------------------------------------------------------------------------- report
@@ -190,18 +228,25 @@ def report(doc: dict) -> str:
             "",
             f"- Pairs with a deliberately worse side: found in {check['right']} of {check['worse']}, preferred in {check['wrong']}. "
             f"At least {RIGHT_LEAST:.0%} have to be found and none preferred.",
-            f"- The same thing twice: a tie in {check['twice_same']} of {check['twice']}. All have to be.",
+            "- Whether they only go by something plain, such as brightness or length: "
+            + (
+                f"not ruled out for the side that is {', '.join(check['open'])}."
+                if check["open"]
+                else "ruled out for everything measured."
+            ),
+            f"- The same thing twice: a tie in {check['twice_same']} of {check['twice']}. All have to be, and answered.",
             f"- Same opinion in both orders: {check['agreed']} of {check['looks']}. An opinion that changed counts as a tie.",
             f"- Chose the one shown first: {check['first_place']} of {check['picked']} (about half is right).",
             "",
-            "| Known pair | Spoiled | Judges | Why |",
-            "|---|---|---|---|",
+            "| Known pair | Spoiled | The spoiled side is also | Judges | Why |",
+            "|---|---|---|---|---|",
         ]
         for p in doc["pairs"]:
             if p["known"] and p.get("looks"):
-                verdict = "right" if p["outcome"] == p["expect"] else "missed" if p["outcome"] == "same" else "wrong"
+                got = {p["expect"]: "right", None: "no answer", "same": "missed"}.get(p["outcome"], "wrong")
+                also = ", ".join(plain.told(s) for s in p.get("traps", ())) or "-"
                 why = _named(p["why"].replace("{new}", "the original").replace("{old}", "the spoiled one"))
-                lines.append(f"| {p['from']} | {p['known']} | {verdict} | {_cell(why)} |")
+                lines.append(f"| {p['from']} | {p['known']} | {also} | {got} | {_cell(why)} |")
         lines.append("")
     if votes := doc.get("votes"):
         lines += ["## Votes from the page", "", votes["summary"], ""]
@@ -210,7 +255,7 @@ def report(doc: dict) -> str:
         "",
         "Each recording counts once, whatever the number of judges. The range is the exact 90 % range of the share of decided "
         "recordings that the new version wins. Ties are not decided. The new version is clearly better only when the whole range is "
-        "above 50 %.",
+        "above 50 %. What was not measured counts for nobody: a version made nothing, an answer was missing or could not be used.",
         "",
     ]
     return "\n".join(lines)
@@ -226,7 +271,9 @@ def _plain(pair: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------------------------- run
-def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes: list[str], model: bool) -> list[dict]:
+def make_all(
+    args: argparse.Namespace, recs: list, both: dict, work: Path, notes: list[str], model: bool, tidy: clean.Clean = str
+) -> list[dict]:
     """What each version makes of each recording."""
 
     def fetch(rec: recordings.Recording) -> tuple | None:
@@ -239,6 +286,8 @@ def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes
 
     with pool.workers(args.jobs) as at_work:
         takes = [t for t in at_work.map(fetch, recs) if t]
+        if problem := recordings.twice(takes):
+            raise SystemExit(problem)
         jobs = [(rec, take, k) for n, (rec, take) in enumerate(takes) for k in (("old", "new") if n % 2 else ("new", "old"))]
         twins = both["old"].key == both["new"].key  # the same code twice: made twice all the same, to see what chance does
         done: dict[tuple[str, str], dict] = {}
@@ -246,7 +295,12 @@ def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes
         def make(job: tuple) -> None:
             rec, take, k = job
             options = [x for s in args.set for x in ("--set", s)] + (["--hardware", args.hardware] if args.hardware else [])
-            got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model, k if twins else "")
+            twin = k if twins else ""
+            try:
+                got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model, twin, tidy)
+            except Exception as e:  # noqa: BLE001 - whatever is odd about one result: the others are worth a report
+                got = {"ok": False, "files": [], "folder": "", "seconds": None, "by": None}
+                got["error"] = tidy(f"its result could not be kept ({type(e).__name__}: {' '.join(str(e).split())[:160]})")
             done[rec.id, k] = got
             told = f"{got['seconds']:.0f} s, by {got['by']}" if got["ok"] else f"nothing: {got['error']}"
             say(f"made {len(done)} of {len(jobs)}: {rec.id}, {k} version ({told})")
@@ -255,32 +309,50 @@ def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes
     return [{"recording": rec, "take": take, "old": done[rec.id, "old"], "new": done[rec.id, "new"]} for rec, take in takes]
 
 
+def _judge_settings(args: argparse.Namespace, usual: dict, sets: list[str]) -> dict:
+    """The ``llm`` section for the judge. A named judge steps past the routing of Rushes, but not past "nothing leaves
+    this computer": that takes a ``--judge routing=`` of its own."""
+    keys = {j.split("=")[0].strip() for j in args.judge}
+    if keys & {"provider", "base_url", "model", "local_model"} and "routing" not in keys and usual.get("routing") != "local":
+        sets = [*sets, "llm.routing="]
+    cfg = profiles.load("talking-head", overrides=[*sets, *(f"llm.{j}" for j in args.judge)]).section("llm")
+    return judging.named(cfg, usual, args.judge)
+
+
 def compare(args: argparse.Namespace) -> int:
     work = examples._safe_destination(args.work)
     recs = recordings.chosen(recordings.listed(args.recordings), args.only)
     own = any(r.own for r in recs)
     say(f"{some(len(recs), 'recording')} of {some(len({r.kind for r in recs}), 'kind')}")
-    both = {"old": versions.freeze(args.old, work, say), "new": versions.freeze(args.new, work, say)}
-    rules_only = profiles.load("talking-head", overrides=args.set).get("llm.provider") == "none"
-    sets = [s for s in args.set if not (rules_only and s.startswith("llm."))]  # "made by rules" does not mean "not judged"
-    if any(j.split("=")[0].strip() == "provider" for j in args.judge):  # named for this, so the routing of Rushes steps back
-        sets.append("llm.routing=")
-    prof = profiles.load("talking-head", overrides=[*sets, *(f"llm.{j}" for j in args.judge)])
     maker = profiles.load("talking-head", overrides=args.set).section("llm")
-    model = bool(judging.services(maker)[0])
+    # "made by rules" does not mean "not judged"; every other setting, such as "nothing leaves this computer", stays
+    sets = [s for s in args.set if s.split("=")[0].strip() != "llm.provider" or maker.get("provider") != "none"]
+    usual = profiles.load("talking-head", overrides=sets).section("llm")
+    cfg = _judge_settings(args, usual, sets)
+    tidy = clean.cleaner(maker, usual, cfg)
+    both = {"old": versions.freeze(args.old, work, say), "new": versions.freeze(args.new, work, say)}
+    connected = judging.services(maker)[0]
+    notes = []
+    if own and (far := [j.name for j in (judging.Judge(r, work) for r in connected) if not j.here]):
+        what = "words, and pictures," if maker.get("frames") else "words"
+        notes.append(f"Making the {args.what} sends the {what} of your own recordings to {' or '.join(far)}, as your settings allow. "
+                     "--set llm.provider=none keeps them on this computer.")  # fmt: skip
+        say(notes[-1])
     choice = json.dumps([[r.id for r in recs], args.set, args.hardware, sorted(args.judge), args.judges, args.no_judge])
     name = f"{args.what}-{both['old'].key[:8]}-{both['new'].key[:8]}-{hashlib.sha256(choice.encode()).hexdigest()[:6]}"
     out = examples._safe_destination(args.out) if args.out else work / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
     with alone(out):
-        return _compare(args, recs, own, both, prof.section("llm"), model, work, out)
+        return _compare(args, recs, own, both, cfg, bool(connected), work, out, notes, tidy)
 
 
-def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: dict, model: bool, work: Path, out: Path) -> int:
-    notes: list[str] = []
+def _compare(
+    args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: dict, model: bool, work: Path, out: Path,
+    notes: list[str], tidy: clean.Clean,
+) -> int:  # fmt: skip
     if both["old"].key == both["new"].key:
         notes.append("Both versions are the same code. Every difference is chance: what the model does another time.")
-    made = make_all(args, recs, both, work, notes, model)
+    made = make_all(args, recs, both, work, notes, model, tidy)
     if not made:
         raise SystemExit("none of the recordings could be had, so there is nothing to compare")
     if len({r.kind for r in recs}) < recordings.KINDS_LEAST or len(made) < len(recs):
@@ -288,9 +360,14 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
             f"Only {some(len(made), 'recording')} of {some(len({m['recording'].kind for m in made}), 'kind')}: a proof needs all five."
         )
     pairs = real_pairs(args.what, made, work / "stills")
-    plain = [f"{m['recording'].id} ({k})" for m in made for k in ("old", "new") if model and m[k]["by"] == "rules"]
-    if plain:
-        notes.append(f"A model is connected, but these were made by the built-in rules alone: {', '.join(plain)}.")
+    by_rules = [f"{m['recording'].id} ({k})" for m in made for k in ("old", "new") if model and m[k]["by"] == "rules"]
+    if by_rules:
+        notes.append(f"A model is connected, but these were made by the built-in rules alone: {', '.join(by_rules)}.")
+    makers = {m[k]["by"] for m in made for k in ("old", "new") if m[k]["ok"]} - {"rules"}
+    if len(makers) > 1 and any(m["old"]["by"] != m["new"]["by"] for m in made if m["old"]["ok"] and m["new"]["ok"]):
+        notes.append(
+            f"Not everything was made by the same model: {', '.join(sorted(makers))}. The table says which one made what."
+        )
     kept = recordings.load(out / "seed.json") or {"seed": secrets.randbelow(2**32)}  # the page stays the same when a run goes on
     recordings.store(out / "seed.json", kept)
     pairs += known_pairs(args.what, pairs, kept["seed"])
@@ -300,16 +377,24 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
         notes.append("No model was asked, as you wished. The page is there for your own votes.")
     elif any(not p["known"] for p in open_):
         judge = _find(args, cfg, work, own, notes)
+    if judge and not judge.pictures:
+        for p in open_:
+            if not p["known"] and p["new"].text() == p["old"].text():
+                p |= {"outcome": None, "why": "Not measured: the two differ in their pictures only, and this judge saw none."}
+        open_ = [p for p in open_ if "outcome" not in p]
     if judge:
+        notes += judge.notes
         say(f"asking {args.judges * 2 * len(open_)} short questions, {judge.at_once} at a time")
         try:
             judging.compare(judge, args.what, open_, args.judges, judge.pictures, say)
         except judging.Stopped as e:
             stopped = str(e)
 
+    for p in pairs:
+        p |= clean.everywhere({k: v for k, v in p.items() if k not in ("new", "old")}, tidy)
     quoted = subprocess.list2cmdline([str(out)]) if os.name == "nt" else shlex.quote(str(out))
     if lost := [p["id"] for p in pairs if not p["known"] and p.get("outcome", "") is None]:
-        notes.append(f"Not counted: {', '.join(lost)}. The table says why.")
+        notes.append(f"Not measured, so no win for anybody: {', '.join(lost)}. The table says why.")
     count_line = f"uv run python scripts/taste_bench.py count {quoted} LINE"
     key = page.write(args.what, pairs, kept["seed"], out / "page.html")
     recordings.store(out / "key.json", key)
@@ -320,12 +405,13 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
         "notes": notes, "pairs": [_plain(p) for p in pairs],
     }  # fmt: skip
     code = _result(doc, judge is not None, stopped, bool(open_))
+    doc = clean.everywhere(doc, tidy)
     if (old := recordings.load(out / "votes.json")) and old.get("id") == key["id"]:
         doc["votes"] = _count_votes(old["lines"], key, doc)
     recordings.store(out / "result.json", doc)
     _write(out / "report.md", report(doc))
     print(doc["summary"])
-    for n in notes:
+    for n in doc["notes"]:
         print(f"- {n}")
     print(f"\nReport: {out / 'report.md'}")
     if key["pairs"]:
@@ -340,26 +426,42 @@ def _result(doc: dict, judged: bool, stopped: str | None, open_: bool) -> int:
         doc["summary"] = f"No verdict yet: the judge stopped answering ({stopped}). Run the same command again to go on."
         return 1
     if judged:
-        doc["check"] = check_of(doc["pairs"])
+        doc["check"] = check_of(doc["pairs"], doc.get("judge_sees", True))
     if open_ and any(not p["settled"] for p in real):
         if not judged:
             doc["summary"] = "No verdict: nobody has judged yet."
             return NO_VERDICT
         if not doc["check"]["trusted"]:
-            c = doc["check"]
             doc["summary"] = (
-                f"No verdict: this judge cannot be trusted with this. Of {c['worse']} deliberately worse ones it found {c['right']} "
-                f"and preferred {c['wrong']}; of {c['twice']} pairs of the same thing twice {c['twice_same']} were ties. Use a stronger model, or vote on the page."
+                f"No verdict: this judge cannot be trusted with this. {_distrust(doc['check'])} Use a stronger model, or vote on the page."
             )
             return NO_VERDICT
-        if doc["unusable"] > 0.2 * 2 * doc["judges"] * len([p for p in doc["pairs"] if not p["settled"]]):
-            doc["notes"].append(f"{doc['unusable']} answers could not be used and count as ties: use a stronger model.")
-    if not any(p.get("outcome") for p in real):
+        if unusable := doc.get("unusable"):
+            doc["notes"].append(
+                f"{some(unusable, 'answer')} could not be used and {'says' if unusable == 1 else 'say'} nothing: a stronger model helps."
+            )
+    measured = [p["outcome"] for p in real if p.get("outcome")]
+    if not measured:
         doc["summary"] = "No verdict: no recording could be counted."
         return NO_VERDICT
-    doc["result"] = count.tally(p["outcome"] for p in real if p.get("outcome"))
-    doc["summary"] = count.sentence(doc["result"])
+    left = len(real) - len(measured)
+    result = verdict(real, measured)
+    doc["summary"] = f"{result.pop('summary')}" + (f" {some(left, 'recording')} could not be measured." if left else "")
+    doc["result"] = result | {"not_measured": left}
+    if not {"new", "old"} & set(measured) and (left or any(not p["settled"] for p in real)):
+        doc["summary"] = f"No verdict. {doc['summary']}"
+        return NO_VERDICT
     return 0
+
+
+def _distrust(c: dict) -> str:
+    """Why a judge is not believed."""
+    said = [f"Of {c['worse']} deliberately worse ones it found {c['right']} and preferred {c['wrong']}."]
+    if c["twice_same"] < c["twice"] or not c["twice"]:
+        said.append(f"Of {some(c['twice'], 'pair')} of the same thing twice {c['twice_same']} were ties.")
+    if c["open"]:
+        said.append(f"It may only go by which side is {' or '.join(c['open'][:4])}.")
+    return " ".join(said)
 
 
 def _find(args: argparse.Namespace, cfg: dict, work: Path, own: bool, notes: list[str]) -> judging.Judge | None:
@@ -367,47 +469,56 @@ def _find(args: argparse.Namespace, cfg: dict, work: Path, own: bool, notes: lis
     try:
         return judging.find(cfg, work / "answers", own, True, args.at_once, say)
     except judging.NoJudge as blind:
-        plain = f"No judge that can see pictures is there: {blind}."
+        nobody = f"No judge that can see pictures is there: {blind}."
         how = "Connect one in Rushes' settings, or name one: --judge provider=... --judge model=... (docs/how-to/taste-bench.md)."
         if args.what == "thumbnails":
-            notes.append(f"{plain} Thumbnails cannot be judged without seeing them. {how}")
+            notes.append(f"{nobody} Thumbnails cannot be judged without seeing them. {how}")
             return None
         try:
             judge = judging.find(cfg, work / "answers", own, False, args.at_once, say)
         except judging.NoJudge:
-            notes.append(f"{plain} {how}")
+            notes.append(f"{nobody} {how}")
             return None
-        notes.append(f"{plain} The storyboards were judged by their words alone. {how}")
+        notes.append(f"{nobody} The storyboards were judged by their words alone. {how}")
         return judge
 
 
 # --------------------------------------------------------------------------------------------------------------- others
 def _count_votes(lines: list[str], key: dict, doc: dict) -> dict:
-    """The votes of one or more people, counted like the judges': one outcome per recording."""
-    people = [page.read(line, key) for line in lines]
+    """The votes of one or more people, counted like the judges': one outcome per recording, by more than half of the
+    people, and only of those who found the known pairs."""
     pairs = {p["id"]: p for p in doc["pairs"]}
-    outcomes, right, known, alike, both = [], 0, 0, 0, 0
+    known = [r["pair"] for r in key["pairs"] if pairs[r["pair"]]["known"]]
+    everybody = [page.read(line, key) for line in lines]
+
+    def found(votes: dict[str, str]) -> bool:
+        got = [votes.get(k) == pairs[k]["expect"] for k in known]
+        preferred = any(votes.get(k) not in (None, "same", pairs[k]["expect"]) for k in known)
+        return bool(got) and not preferred and sum(got) >= RIGHT_LEAST * len(got)
+
+    people = [votes for votes in everybody if found(votes)]
+    outcomes, alike, both = [], 0, 0
     for row in key["pairs"]:
-        votes = [p[row["pair"]] for p in people if row["pair"] in p]
-        if not votes:
+        pair, votes = pairs[row["pair"]], [p[row["pair"]] for p in people or everybody if row["pair"] in p]
+        if pair["known"] or len(votes) * 2 <= len(people or everybody):  # not shown for that, or most people skipped it
             continue
-        pair = pairs[row["pair"]]
-        new, old = votes.count("new"), votes.count("old")
-        outcome = "new" if new > old else "old" if old > new else "same"
-        if pair["known"]:
-            known, right = known + 1, right + (outcome == pair["expect"])
-        else:
-            outcomes.append(outcome)
-            if pair.get("looks"):
-                both, alike = both + 1, alike + (outcome == pair["outcome"])
-    t = count.tally(outcomes)
-    who = "one person" if len(people) == 1 else f"{len(people)} people"
-    summary = f"By {who}: {count.sentence(t)}"
-    if known:
-        summary += f" Of {known} known pairs {right} were right."
-    if both:
-        summary += f" The judges had the same opinion on {alike} of {both} recordings."
-    return {**t, "people": len(people), "known": known, "right": right, "summary": summary}
+        outcome = next((k for k in ("new", "old") if votes.count(k) * 2 > len(people or everybody)), "same")
+        outcomes.append(outcome)
+        if pair.get("looks") and pair.get("outcome"):
+            both, alike = both + 1, alike + (outcome == pair["outcome"])
+    t = verdict(doc["pairs"], outcomes)
+    out, trick = len(everybody) - len(people), "the known pairs, in which one side is deliberately worse"
+    if not people:
+        summary = f"No verdict by the votes: {'nobody' if out > 1 else 'the one who voted has not'} found {trick}."
+    else:
+        summary = f"By {'one person' if len(people) == 1 else f'{len(people)} people'}: {t['summary']}"
+        if out:
+            summary += f" The votes of {'one more person' if out == 1 else f'{out} more people'} do not count: they did not find {trick}."
+        if both:
+            summary += f" The judges had the same opinion on {alike} of {both} recordings."
+    right = sum(sum(v.get(k) == pairs[k]["expect"] for k in known) for v in everybody)
+    return {**t, "people": len(everybody), "counted": len(people), "known": len(known) * len(everybody), "right": right,
+            "verdict": t["verdict"] if people else None, "summary": summary}  # fmt: skip
 
 
 def count_votes(args: argparse.Namespace) -> int:
@@ -427,7 +538,7 @@ def _add_votes(args: argparse.Namespace) -> int:
     recordings.store(args.run / "result.json", doc)
     _write(args.run / "report.md", report(doc))
     print(doc["votes"]["summary"])
-    return 0
+    return 0 if doc["votes"]["verdict"] and doc["votes"]["wins"] + doc["votes"]["losses"] else NO_VERDICT
 
 
 def show_recordings(args: argparse.Namespace) -> int:
@@ -470,7 +581,7 @@ def parser() -> argparse.ArgumentParser:
         )
         p.add_argument("--hardware", help="hardware preset for both versions (cpu, nvidia, ...)")
         p.add_argument("--judge", action="append", default=[], metavar="KEY=VALUE",
-                       help="an llm setting for the judge only, such as provider=openai or model=NAME (default: the connected model)")  # fmt: skip
+                       help="an llm setting for the judge only, such as provider=openai, model=NAME or frames=true (default: the connected model)")  # fmt: skip
         p.add_argument("--judges", type=_many(1), default=3, help="fresh judges for every pair (default 3)")
         p.add_argument("--at-once", type=_many(1), default=0, help="questions at the same time (default 4; 1 on this computer)")
         p.add_argument("--no-judge", action="store_true", help="ask no model; only make both sides and the page")
@@ -496,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.fn(args)
     except (RushesError, profiles.ProfileError) as e:
-        raise SystemExit(str(e)) from None
+        raise SystemExit(clean.cleaner()(str(e))) from None
     except KeyboardInterrupt:
         say("\nstopped; the same command goes on from here")
         return 130

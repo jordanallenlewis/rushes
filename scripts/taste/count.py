@@ -44,19 +44,26 @@ def _some(n: int, word: str) -> str:
     return f"{n} {word if n == 1 else {'win': 'wins', 'loss': 'losses', 'tie': 'ties'}[word]}"
 
 
-def sentence(t: dict) -> str:
-    """The result in words."""
+def told(t: dict) -> str:
+    """The numbers in words."""
     told = f"{_some(t['wins'], 'win')}, {_some(t['losses'], 'loss')}, {_some(t['ties'], 'tie')} for the new version."
     n = t["wins"] + t["losses"]
     if not n:
-        return f"{told} No recording was decided, so this says nothing about which one is better."
-    told += f" Of the {n} decided it wins {t['share']:.0%}; the true share lies between {t['low']:.0%} and {t['high']:.0%} (90 % range)."
+        return told
+    return f"{told} Of the {n} decided it wins {t['share']:.0%}; the true share lies between {t['low']:.0%} and {t['high']:.0%} (90 % range)."
+
+
+def sentence(t: dict) -> str:
+    """The result in words."""
+    said = told(t)
+    if not t["wins"] + t["losses"]:
+        return f"{said} No recording was decided, so this says nothing about which one is better."
     if t["verdict"] == "better":
-        return f"{told} The new version is clearly better."
+        return f"{said} The new version is clearly better."
     if t["verdict"] == "worse":
-        return f"{told} The new version is clearly worse."
+        return f"{said} The new version is clearly worse."
     if t["losses"] > t["wins"]:
         need = _some(wins_needed(t["wins"]), "loss")
-        return f"{told} That is not clear: beside {_some(t['wins'], 'win')} it takes at least {need} to call it worse."
+        return f"{said} That is not clear: beside {_some(t['wins'], 'win')} it takes at least {need} to call it worse."
     need = _some(wins_needed(t["losses"]), "win")
-    return f"{told} That is not clear: beside {_some(t['losses'], 'loss')} it takes at least {need} to call it better."
+    return f"{said} That is not clear: beside {_some(t['losses'], 'loss')} it takes at least {need} to call it better."

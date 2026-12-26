@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -20,6 +21,7 @@ from rushes import examples
 from rushes.cache import atomic_write, file_lock
 
 from . import made
+from .clean import cleaner
 
 DATA = Path(__file__).resolve().parents[2] / "examples" / "taste"
 LIST = DATA / "recordings.toml"
@@ -44,11 +46,17 @@ class Recording:
 
     @property
     def own(self) -> bool:
-        """Somebody's own recording: it never goes to a judge outside this computer."""
-        return "folder" in self.raw
+        """Somebody's own recording: it never goes to a judge outside this computer. An address in a list of your own is
+        yours too, unless its licence says that everybody may have it."""
+        free = self.licence.lower().startswith(("cc0", "public domain"))
+        return "folder" in self.raw or "url" in self.raw and not free
 
 
-def _row(raw: dict, base: Path) -> Recording:
+def _row(raw: Any, base: Path) -> Recording:
+    if not isinstance(raw, dict):
+        raise SystemExit("every recording in the list starts with a line [[recording]]")
+    if wrong := [k for k, v in raw.items() if not isinstance(v, str) and k not in ("size", "parts")]:
+        raise SystemExit(f"recording {raw.get('id', '?')!r}: {', '.join(wrong)} must be text in quotes")
     missing = [k for k in ("id", "kind", "profile", "about") if not str(raw.get(k) or "").strip()]
     if missing or not ("url" in raw or "folder" in raw):
         raise SystemExit(f"recording {raw.get('id', '?')!r} needs {', '.join(missing) or 'a url or a folder'}")
@@ -59,15 +67,39 @@ def _row(raw: dict, base: Path) -> Recording:
         if not folder.is_dir():
             raise SystemExit(f"recording {raw['id']!r}: there is no folder {folder}")
         raw = {**raw, "folder": str(folder)}
-    source = raw.get("page") or ("your own folder" if "folder" in raw else raw["url"])
+    elif problem := _no_download(raw):
+        raise SystemExit(f"recording {raw['id']!r} has a url, so it also needs {problem}")
+    source = raw.get("page") or ("your own folder" if "folder" in raw else cleaner()(raw["url"]))
     return Recording(
         raw["id"], raw["kind"], raw["profile"], raw["about"], source, raw.get("licence", "yours"), raw.get("credit", ""), raw
     )
 
 
+def _no_download(raw: dict) -> str | None:
+    """What is missing to fetch, check and cut the footage."""
+    size, parts, words = raw.get("size"), raw.get("parts"), str(raw.get("words") or "")
+    if not isinstance(size, int) or size <= 0:
+        return "size: the bytes of the file"
+    if not re.fullmatch(r"[0-9a-f]{64}", str(raw.get("sha256") or "")):
+        return "sha256: the checksum of the file"
+    if not isinstance(parts, list) or not parts or not all(_is_span(p) for p in parts):
+        return "parts: [[from, to]] in seconds"
+    return None if words and (DATA / words).is_file() else f"words: a file below {DATA.name}/"
+
+
+def _is_span(p: Any) -> bool:
+    return isinstance(p, list) and len(p) == 2 and all(type(x) in (int, float) for x in p) and 0 <= p[0] < p[1] < 1e6
+
+
 def listed(path: Path | None = None) -> list[Recording]:
     """The set that comes with Rushes, or the one a file of your own names."""
-    rows = [_row(raw, (path or LIST).parent) for raw in tomllib.loads((path or LIST).read_text(encoding="utf-8"))["recording"]]
+    try:
+        rows = tomllib.loads((path or LIST).read_text(encoding="utf-8")).get("recording")
+    except (OSError, ValueError) as e:  # also a file that is no text
+        raise SystemExit(f"{path}: this list of recordings cannot be read: {str(e).splitlines()[0]}") from None
+    if not isinstance(rows, list) or not rows:
+        raise SystemExit(f"{path}: this list has no [[recording]]")
+    rows = [_row(raw, (path or LIST).parent) for raw in rows]
     if path is None:
         by_script = "made by scripts/taste/made.py"
         rows += [Recording(k, m.kind, m.profile, m.about, by_script, "CC0-1.0", "", {"made": k}) for k, m in made.MADE.items()]
@@ -93,6 +125,26 @@ def digest(folder: Path) -> str:
         with p.open("rb") as f:
             h.update(hashlib.file_digest(f, "sha256").digest())
     return h.hexdigest()
+
+
+def _film(folder: Path) -> str:
+    """The checksum of the largest film of a take (or sound, or picture), whatever its name: that is the recording."""
+    beside = (".json", ".toml", ".txt", ".md", ".srt", ".vtt")
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() not in beside]
+    if not files:
+        return ""
+    pictures = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic")
+    with max(files, key=lambda p: (p.suffix.lower() not in pictures, p.stat().st_size, p.name)).open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def twice(takes: list[tuple[Recording, Path]]) -> str | None:
+    """Why these are fewer recordings than they seem: one that is counted twice would be proof out of nothing."""
+    seen: dict[str, str] = {}
+    for rec, folder in takes:
+        if (film := _film(folder)) and seen.setdefault(film, rec.id) != rec.id:
+            return f"{seen[film]} and {rec.id} are the same recording, and each one counts once: take one of them out of the list"
+    return None
 
 
 def ready(rec: Recording, work: Path, tell: Callable[[str], None] = print) -> Path:
@@ -130,7 +182,7 @@ def _fetch(rec: Recording, folder: Path) -> None:
     try:
         examples._download(raw["url"], file, source, None)
     except Exception as e:  # noqa: BLE001 - offline, moved, changed: this recording is left out and the reason is shown
-        raise Unavailable(f"the footage could not be fetched ({str(e).splitlines()[0][:160]})") from e
+        raise Unavailable(f"the footage could not be fetched ({cleaner()(' '.join(str(e).split()))[:160]})") from e
     marks = "".join(
         f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps=30,scale=1280:720,setsar=1[v{k}];[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS[a{k}];"
         for k, (a, b) in enumerate(raw["parts"])
@@ -156,5 +208,5 @@ def store(path: Path, doc: Any) -> None:
 def load(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
