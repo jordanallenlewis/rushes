@@ -1,0 +1,1 @@
+Comparing two versions of your edits names only what makes a difference. What Rushes notes by itself with a change of the storyboard (which part of a clip fits the words, who placed it, which picture you took off, which storyboard you worked on) is no longer listed, and neither is a change of the storyboard that you changed back.

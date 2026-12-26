@@ -265,6 +265,13 @@ def vhash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+def cut_mark(edl: Any) -> str:
+    """Which cut this is (``edl.json``): the same one wherever the project lies, so the folder of the recording is no part."""
+    if isinstance(edl, dict) and isinstance(edl.get("source"), str):
+        edl = {**edl, "source": re.split(r"[\\/]", edl["source"])[-1]}
+    return vhash(edl)
+
+
 def extract_json(txt: str) -> Any:
     """First JSON object/array in a model reply (tolerates ```json fences and prose)."""
     m = re.search(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", txt, re.S)

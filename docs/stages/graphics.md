@@ -33,10 +33,17 @@ browser never touches camera or screen footage (ADR 0008).
    reading time, for `card_reading_time`) and leaves in 7 frames. A phrase whose window meets another card waits for the
    section's next sentence. qa's `phrase_cards` gate checks at most 5 words, at most one accent word, and a box inside
    title-safe, off the face boxes seen while it shows and out of the caption band.
+   With `graphics.logos` a logo you supply shows beside the speaker the first time its name is said, once per logo (a name
+   of one word needs its capital letter, so an ordinary word shows none), and leaves after `graphics.logo_hold` seconds. It stands next to the face at its height, on the side with more room, clear of the
+   face, captions, credits, other cards and the text of a B-roll clip. It keeps the safe edges checked by `overlay_safe`.
+   Without room at one mention it waits for the next. The logo
+   is never recoloured, stretched or cut: it stands on a light, dark or grey plate, whichever it
+   reads on, or on its own ground when it has one. It needs no card
+   renderer. `work/graphics.json` `logos` lists each logo with its licence note, and why one did not show.
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
    another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
-   the captions keep one position for the whole video): an anchor whose box would reach into it is slid beside the
+   the strip reserved for the captions): an anchor whose box would reach into it is slid beside the
    band or lifted to sit just above it, and the move is a `decided` event. A card with no clear box is skipped with
    the reason.
 3. **Render**: the `graphics` port renders the template at the box's pixel size: ProRes 4444 with alpha holding exactly
@@ -95,19 +102,21 @@ re-renders from graphics onward and checks once more.
   Installed pinned by `rushes tools install hyperframes` from the committed lockfile
   (`rushes/data/node/hyperframes/package-lock.json`, `npm ci --ignore-scripts`) into
   `~/.cache/rushes/node/hyperframes@0.10.63`, with chrome-headless-shell 158.0.8127.107 checked against the folder
-  digests HyperFrames pins. That command is the only network use; `rushes run` never installs or downloads. Every call
+  digests HyperFrames pins. That command is the only network use of the cards: a run never installs or downloads HyperFrames. Every call
   sets `HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, no update check, no auto-install, a page without a network or your
   environment's secrets ([what a card can reach](../how-to/graphics.md#what-a-card-can-reach)), and keeps
   HyperFrames' config, history and locks inside the install folder. Rushes never runs
   `npx <pkg>@latest` or the cloud, share, auto, publish or transcribe commands. Its dependency tree is permissive except
   sharp's prebuilt libvips (LGPL-3.0), loaded only inside the HyperFrames process.
-- Needs Node 22.19 or newer: `node` on `PATH`, or `RUSHES_NODE=/path/to/node` (recorded at install).
+- Needs Node 22.19 or newer: `RUSHES_NODE=/path/to/node` (recorded at install), or `node` on `PATH`. When neither will do,
+  the install command offers to fetch a private, pinned Node (`--yes` fetches it without asking).
 
 Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (thumbnails fallback).
 
 ## Profile keys it reads
 
-`[graphics]`, `brand_values`, `render.width`, `render.height`.
+`[graphics]`, `brand_values`, `render.width`, `render.height`, `captions.max_cps`, `cut.voice_lead_frames`, `qa.card_reading_margin_s` and the keys that
+place the caption band.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -117,6 +126,9 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.lower_third` | `{ template = "", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
 | `graphics.link_cards` | `false` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
+| `graphics.logos` | `{}` | Name -> `{ file, aliases }`: your own logos ([how-to](../how-to/graphics.md#show-a-logo-when-its-name-is-said)). |
+| `graphics.logo_dir` | `""` | Their folder, relative to the profile file. |
+| `graphics.logo_hold` | `3.0` | Seconds a logo stays. |
 | `graphics.chapter_cards` | `false` | A card at each chapter after the first. |
 | `graphics.phrase_cards` | `false` | One spoken-phrase card per section, its words arriving as they are spoken. |
 | `graphics.type` | `{ entrance = "words", accent = "none" }` | With phrase cards enabled, HyperFrames draws phrases, built-in lower thirds, stats and chapters with the same entrance (`words`, `line`, `none`) and one zero-based accent index. Untimed groups arrive 0.1 s apart. |

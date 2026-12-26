@@ -185,6 +185,16 @@ def fps_rational(fps: float) -> Fraction:
     return Fraction(fps).limit_denominator(1001)
 
 
+def source_rate(fps: float) -> Fraction:
+    """Recover the recording's fraction from ffprobe without snapping it to a delivery rate."""
+    return Fraction(fps).limit_denominator(1_000_000)
+
+
+def source_frame(src0: float, offset: float, fps: float) -> int:
+    """First frame of a piece after the rush is conformed to the render rate."""
+    return max(0, round((Fraction(str(src0)) + Fraction(str(offset))) * source_rate(fps)))
+
+
 RATE_FIT = 0.01  # a clip's rate within this share of a whole step of the video's: at most one picture off in 100
 
 
@@ -212,7 +222,7 @@ def cfr_filter(fps: float) -> str:
     The rate is exact (``fps=30000/1001``), so the output timebase is one frame: after this filter a frame's PTS is
     its frame index, and ``trim=start_pts=a:end_pts=b`` cuts frames ``[a, b)`` exactly, with or without input seeking.
     """
-    r = fps_rational(fps)
+    r = source_rate(fps)
     return f"fps={r.numerator}/{r.denominator}"
 
 
@@ -436,7 +446,7 @@ def grid_start_s(frame: int, fps: float) -> float:
     """The last moment up to ``frame`` that is a whole second and a whole frame: where the conform's clock may start
     (``fps=...:start_time=``). From anywhere else it rounds a picture that lies halfway between two frames the other way
     than a decode from the file's start does."""
-    r = fps_rational(fps)
+    r = source_rate(fps)
     return float(max(0, frame) // r.numerator * r.denominator)
 
 

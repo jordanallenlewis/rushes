@@ -52,6 +52,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `sound.sfx = "energetic"` | Short sounds are part of this kind of video. |
 | `sound.sfx_on = ["moves"]` | They come with the push-ins, never by themselves. |
 | `sound.sfx_density = "lively"` | At most six a minute. |
+| `sound.sfx_family = "clean"` | The sounds belong together: a click for a jump, a sweep for a slow push. |
 | `thumbnails.width = 1080` | An upright cover. |
 | `thumbnails.height = 1920` | In the size of the video. |
 | `thumbnails.style = "band"` | A frame with one line on a band. |

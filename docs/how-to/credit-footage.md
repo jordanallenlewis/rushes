@@ -29,8 +29,8 @@ enabled = true
 credit = { text = "Footage: NASA. NASA does not endorse this video.", place = "bottom" }
 ```
 
-- `place`: `bottom` (the default) or `top`. The line sits at the right of that title-safe edge, or at the left when a
-  lower third or the camera overlay is on the right at the time. At the bottom it is lifted above the caption band.
+- `place` can be `bottom` (the default) or `top`. The line sits on the right, or on the left when another overlay
+  takes that space. It stays inside the safe edges, clear of captions and the controls on vertical videos.
 - `size`: font size in pixels at 1080 lines, scaled with the output height (default 30, the smallest size qa's
   `overlay_text_size` accepts).
 - `when`: `with_source` (the default) shows the line only while a tagged clip (or, with `main = true`, the main

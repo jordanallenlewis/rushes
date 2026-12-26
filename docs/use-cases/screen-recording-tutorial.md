@@ -6,9 +6,10 @@ corner of the screen, filler words trimmed and chapters in the description.
 ## You need
 
 - A screen recording with your voice, and optionally a camera file (any file whose name contains `cam`).
-- Rushes installed with `matte` and `ocr`: `pipx install "rushes[asr,align,face,matte,ocr]"` (set up FFmpeg first, see
+- Rushes installed with `matte` and `ocr`: `pipx install --force "rushes[asr,align,face,serve,matte,ocr]"` (set up FFmpeg first, see
   [install](../how-to/install.md)).
-- The core models downloaded once: `rushes models fetch --core` (about 400 MB; the matte and OCR steps need them).
+- The core models downloaded once: `rushes models fetch --core` (about 400 MB; word timing, face
+  finding and skin evening need them). The speech model downloads by itself at the first transcription.
 
 ## Steps
 
@@ -46,7 +47,8 @@ my-tutorial/_rushes/screen-tutorial/
 
 The profile pauses are capped at 0.9 s so viewers can read the screen, fillers and false starts are trimmed at word
 level, and the screen is padded rather than cropped so UI is never cut off. Your camera sits in a bottom corner
-(`camoverlay`, see [camera-overlay.md](../how-to/camera-overlay.md)) and appears full frame at a few moments (`[layout]`).
+(`camoverlay`, see [camera-overlay.md](../how-to/camera-overlay.md)) and fills the frame for about a third of the
+video (`[layout]`).
 
 ## Secrets on screen
 
@@ -62,7 +64,7 @@ You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../sta
 ## Steer it
 
 - Change any profile key without editing files: `--set cut.max_pause=0.7`, `--set camoverlay.style=circle`,
-  `--set captions.position=0.9`. Only the stages that read that key re-run.
+  `--set captions.position=0.9`. Only the stages that read that key and the ones that use their results re-run.
 - Pin the camera corner with `camoverlay.corner` (`bottom-left`, `bottom-right`, `top-left`, `top-right`).
 - Override single decisions in `my-tutorial/edits.json`: `{"cut": [12], "keep": [7]}` (sentence ids are in
   `work/transcript.txt`), plus `chapters` to rename chapters.
@@ -75,7 +77,8 @@ You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../sta
 - On-screen redaction needs `scan.ocr = true`; moving or scrolling text can leave a blur box between samples, and a
   secret spoken aloud is cut or fails the run (`scan.on_hit`), it is not blurred.
 - The camera overlay and the face-based framing need a face track; without a camera file the tutorial is screen only.
-- Zoom and pan on the screen is conservative by default (`moves.style = "subtle"`).
+- Rushes goes closer to the screen only when its text is too small to read (`screen.reframe`, see
+  [zooms](../how-to/zooms.md#zoom-on-a-screen-recording)).
 - Rushes is in beta: check the master and `out/qa.json` before you publish.
 
 ## Related

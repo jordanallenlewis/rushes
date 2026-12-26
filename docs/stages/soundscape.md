@@ -67,12 +67,13 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   and at lively or energetic density, `work/sfx.json` records the zero-based peak `frame`, event `ref`, `kind`,
   `reason` and `asset`. Legacy sparse runs keep their existing records. QA checks frame-tagged effects for changes
   between the pre-effects and effects mixes during words within 300 ms of a sound. In the 300–3400 Hz band,
-  changes above −60 dBFS must be at least 12 dB below the pre-effects audio for that word.
+  changes above −60 dBFS must be at least 12 dB below the pre-effects audio for that word. With a family,
+  the reference is the voice alone.
   - **Limits.** The shipped profiles allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
     graphic, then transition or content, then punch-in, then move. A plain cut never gets a sound.
     `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
-    a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. At every density a
-    sound stays off the words.
+    a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. Without a family,
+    sounds stay off the words at every density.
   - **Sounds that belong together.** `sound.sfx_family` (`off` by default) gives the edit one family of sounds: `soft`,
     `clean` or `deep`. Each kind of moment has one sound, and it comes back for the same kind of moment. The sounds are
     made for their place and replace the pack and generated ones.
@@ -81,23 +82,31 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     |---|---|---|
     | contact: a small thing appears, a punch-in, a hit | click | within 1 frame |
     | answer: a number, a punchline, a group of large words | soft pop | within 1 frame |
-    | movement: a card, the camera picture, the start of a drawn scene, a reveal | low sweep | starts 4 to 8 frames early, arrives within 2 frames |
+    | movement: a card, the camera picture, the start of a drawn scene, a reveal | low sweep | starts 4 to 8 frames early, arrives within 2 frames of the picture |
     | change: one drawn thing turns into another | growing texture | the same |
 
-    - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The smallest is 10 dB quieter than the
-      largest. The heavier moment is placed first.
+    - A movement is heard when it arrives, not when it starts. For cards, camera cards and drawn changes Rushes measures
+      that on the drawn clip: a card stands about 4 frames after its cue at 30 fps, the end card about 8. For the large
+      words and quick camera moves it is worked out from the plan.
+    - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The heavier moment is placed first.
+      A small layout sweep aims for 11 dB below the main reveal. If speech would put the gap outside 8 to 12 dB,
+      Rushes leaves out the small sweep and records the gap in `work/sfx.json`.
     - The most important sentence (highest score in `work/salience.json`) is the main message. Of the moments at it, one gets
-      the full weight. No new sound follows for 1 s after it.
-    - An important click or pop has 4 frames of quiet before it: the music goes down 12 dB. Where a word or another sound is
-      in the way, the sound is played as a small one.
-    - A list of three or more like changes in a drawn scene rises by a semitone a step. It counts as one sound for the
-      limits. Other repeats vary a little in pitch and level.
-    - Changes less than 3 frames apart are one sound. A sound that has no room between the words is left out.
-    - `scenes` and `type` in `sound.sfx_on` add the changes of the drawn scenes and the large spoken words. Most of them
-      start on a word, so only those in a pause get a sound.
+      the full weight. After it 0.6 s pass before an important change is heard, and 1.5 s before any other.
+    - An important click or pop has 4 frames of quiet before it: the music goes down 12 to 20 dB and the room stays.
+      Where a word, another sound or a loud beat is in the way, the sound is played as a small one.
+    - A list or a counter (three or more like changes in a drawn scene) rises by a semitone a step, at most 12. It
+      counts as one sound for the limits. Other repeats vary a little in pitch and level.
+    - Changes less than 3 frames apart are one sound.
+    - Speech comes first. A sound goes into a pause if there is one within its frames. Else it lies under the words, at
+      least 12 dB below each word on the voice track alone. If Rushes cannot measure the voice separately, it
+      leaves out the sound and says why. It never touches the first 2 frames
+      (60 ms) of a stressed word. A word is stressed when it is long enough and as loud as most words around it. Without
+      such a place, or under words that are too quiet, the sound is left out. Punchlines and laughter keep to a pause.
+    - `scenes` and `type` in `sound.sfx_on` add the changes of the drawn scenes and the large spoken words.
 
     `qa` measures these rules on the finished mix (`sfx_family`, with the numbers of every sound in `qa.json`
-    `info.sfx_family`). `sound.sfx = "off"` stays without any sound.
+    `info.sfx_family`). `sound.sfx = "off"` stays without any sound, and without a family nothing changes.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
@@ -178,7 +187,8 @@ How each kind of track is treated:
 Every asset used is recorded as the provenance: file, sha256, licence, source, author. The records go in
 `work/audio.json` (`sound.assets`), `work/sfx.json` (`assets`) and `out/qa.json` (`info.sound_assets`).
 
-**AI music is opt-in only.** Most open music models are non-commercial, so Rushes ships no generator. A plugin may
+**AI music is opt-in only.** Most open music models are non-commercial, so Rushes ships no music model.
+`audio.music_generate` asks a music provider you set up yourself ([generate.md](../generate.md)). A plugin may also
 write a track and its licence file into your library, with `"source": "plugin:<id>"` and the model's `terms`. Such a
 track is refused unless `<id>` is in `plugins.allow`. Its terms are then recorded with the asset.
 
@@ -201,11 +211,13 @@ They appear in the review pack's `sound` section and in the agent-mind events:
   the 60-95 range, under speech at 148 words a minute".
 
 To change a choice, set a profile key: from the command line with `--set`, or from an agent or the GUI (every `sound.*`
-key except `sound.library` is in the safe-set allowlist). Only `audio` and `sfx` read these keys, so a swap re-runs
-audio, sfx, render and what follows the master, never a picture stage.
+key except `sound.library` and `sound.sfx_source` is in the safe-set allowlist). Only `audio` and `sfx` read these keys (and the cut,
+when it is laid on the music), so a swap re-runs audio, sfx, render and what follows the master, and a picture stage only when
+the cut comes out different.
 
-Feedback on the review pack works too: `reject` on a `sfx:` id adds it to `sound.sfx_mute`, on `music:` sets
-`sound.music = "none"`, on `ambience:` sets `sound.ambience = "none"` (docs/how-to/feedback.md). Feedback writes the
+Rejecting an effect in the review pack adds its `sfx:` id to `sound.sfx_mute` and leaves its place quiet.
+Rejecting `music:` sets `sound.music = "none"` and rejecting `ambience:` sets `sound.ambience = "none"`
+([feedback](../how-to/feedback.md)). Feedback writes the
 take's `edits.json`, which every stage from `plan` on reads, so a feedback veto re-runs more than a `--set` does.
 
 ```sh
@@ -222,7 +234,7 @@ A storyboard can decide the sound of its video (`sound` in the approved storyboa
 
 - A mood picks a track as `sound.music_mood` does, and replaces a track the profile names. When no track fits it, the
   nearest one plays and the record says `adjusted`.
-- `place: up` plays the take's own room tone 10 dB louder in the gaps, at most -40 dBFS. It needs a second of it and at
+- `place: up` plays the take's own room tone 10 dB louder in the gaps, between -48 and -40 dBFS. It needs a second of it and at
   least 3 dB more than the profile's bed; otherwise the usual bed plays and the record says why. `down` plays none.
 - Where nobody speaks, `place` moves the music instead: 6 dB down to hear the place, 18 dB up to cover it.
 
@@ -244,6 +256,9 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | talking-head | auto (light bed, 24 dB under speech) | auto at -58 dBFS, ducked under speech | subtle, graphics only, max 1/min |
 | screen-tutorial | auto, focus mood, one track, 24 dB under speech (very light) | auto at -58 dBFS, ducked under speech | subtle, graphics only, max 1/min |
 | podcast-2cam | none | none | off |
+| news-explainer, gameplay | none | none | off |
+| voiceover-essay | auto, calm mood, 22 dB under speech | auto at -52 dBFS | off |
+| vlog, short-vertical | as talking-head | as talking-head | as talking-head |
 
 ## Profile keys
 
@@ -267,14 +282,16 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.sfx_density` | `"sparse"` | sparse, lively, energetic: the cap per 60 s and the minimum gap. |
 | `sound.sfx_max_per_min` | `1` | Cap per 60 s at sparse density (0 = the style's). |
 | `sound.sfx_mute` | `[]` | SFX decision ids to leave out. |
+| `sound.sfx_source` | `"auto"` | `auto`: a local sound-effect generator when one is installed, else the pack; `pack`: always the pack sounds; or a provider id. |
+| `sound.sfx_character` | `"neutral"` | The character a generated sound is asked for in. |
 
 ## Inputs and outputs
 
 - `audio`: also reads the library's files, which are hashed, so a changed track re-runs the stage (and the cut, when the
   cuts are laid on the music), and `work/music.json`. It writes the beds'
   levels, decisions and assets under `sound` in `work/audio.json`.
-- `sfx`: reads `work/mix.wav`, `work/audio.json`, `work/edl.json`, `work/graphics.json`, `work/camoverlay.json` and
-  `work/moves.json`. It writes `work/sfx.json` (`rushes.sfx/1`), plus `work/mix_sfx.wav` when it placed a sound.
+- `sfx`: reads `work/mix.wav`, `work/audio.json`, `work/words.json`, `work/edl.json`, `work/graphics.json`,
+  `work/camoverlay.json` and `work/moves.json`, and for `jokes` and `moments` the files named above. It writes `work/sfx.json` (`rushes.sfx/1`), plus `work/mix_sfx.wav` when it placed a sound.
 
 ## Why no librosa
 

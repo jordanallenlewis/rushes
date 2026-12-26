@@ -37,7 +37,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import hidden as hidden_mod
-from .. import projects
+from .. import projects, speech_model
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
@@ -50,6 +50,7 @@ from . import live_plan as live_mod
 from . import look as look_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
+from . import start as start_mod
 from . import storyboard as story_mod
 from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -329,6 +330,7 @@ def build_app(cfg: Config) -> Starlette:
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
+    speech = speech_model.Fetch()
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
 
     def on_done(run: Any, stage: str) -> None:
@@ -1154,6 +1156,8 @@ def build_app(cfg: Config) -> Starlette:
         argv = _run_argv(t, body)
         prof = argv[argv.index("--profile") + 1]
         _, outdir = run_dir(take, prof)
+        if start_mod.read(t):  # chosen on the start page, and maybe no storyboard was made yet
+            await anyio.to_thread.run_sync(lambda: start_mod.apply(t, _load_profile(prof)))
         events = "--tier" not in argv  # the draft tier takes no --events (it runs its own stage set)
         run = await anyio.to_thread.run_sync(runs.start, take, prof, outdir, argv, events)
         return _ok("serve run", run.view(), 202)
@@ -1196,7 +1200,9 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve takes")
     async def takes_ep(request: Request) -> Response:
-        return _ok("serve takes", await anyio.to_thread.run_sync(_takes, root, runs))
+        rows = await anyio.to_thread.run_sync(_takes, root, runs)
+        going = makers.going()
+        return _ok("serve takes", [r | {"making": going[r["take"]]} if r["take"] in going else r for r in rows])
 
     # -------------------------------------------------------------------------------- projects: name, delete, restore
 
@@ -1470,8 +1476,23 @@ def build_app(cfg: Config) -> Starlette:
     async def storyboard_edits_ep(request: Request) -> Response:
         take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
         t, run = run_dir(take, prof)
-        body = await _small_body(request)
-        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+        if request.query_params.get("table") == "1":
+            body = _parse(await _bounded_body(request, TABLE_BODY, "the table", 413))
+            if len(json.dumps({k: v for k, v in body.items() if k != "table"}).encode()) > SMALL_BODY:
+                raise _Answer(413, "usage", "This edit is too large.", "Send fewer changes at a time.")
+        else:
+            body = await _small_body(request)
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body, profile_dirs()))
+
+    @handle("storyboard numbers")
+    async def storyboard_numbers_ep(request: Request) -> Response:
+        """A table for the project, and how its numbers would look on a part. It writes no edit."""
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        t, run = run_dir(take, prof)
+        body = _parse(await _bounded_body(request, TABLE_BODY, "the table", 413))
+        async with heavy:
+            got = await anyio.to_thread.run_sync(story_mod.try_numbers, t, run, prof, body, profile_dirs())
+        return _ok("storyboard numbers", got)
 
     @handle("edits list")
     async def edits_ep(request: Request) -> Response:
@@ -1493,14 +1514,16 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request) if request.method == "POST" else None
         prof = profile_of(request.query_params.get("profile") or (body or {}).get("profile"))
         t, run = run_dir(request.path_params["take"], prof)
-        for name in ("work/edl.json", "work/sentences.json", "out/shorts.json"):
+        for name in ("work/edl.json", "work/sentences.json", "work/words.json", "out/shorts.json"):
             in_run(run, name)
         return _ok("edits shorts", await anyio.to_thread.run_sync(history_mod.shorts, t, run, prof, profile_dirs(), body))
 
     @handle("edits compare")
     async def edits_compare_ep(request: Request) -> Response:
         t, q = take_dir(request.path_params["take"]), request.query_params
-        return _ok("edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b")))
+        return _ok(
+            "edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b"), profile_dirs())
+        )
 
     @handle("storyboard make")
     async def storyboard_make_ep(request: Request) -> Response:
@@ -1510,7 +1533,101 @@ def build_app(cfg: Config) -> Starlette:
         run_dir(take, prof)
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
-        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+        silent = body.get("silent") is True
+        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof, silent)}, 202)
+
+    def make_board(take: str, prof: str, silent: bool) -> dict:
+        """``silent``: the person says that nobody speaks, so no speech model is fetched. Where somebody does, the
+        storyboard still says that it needs the model."""
+        t, loaded = take_dir(take), _load_profile(prof)
+        start_mod.apply(t, loaded)
+        first = (
+            None if silent or speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
+        )
+        # the download serves every storyboard that waits: it ends with the last one
+        return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop(), silent)
+
+    def _load_profile(prof: str) -> Any:
+        from ..profiles import load  # noqa: PLC0415
+
+        return load(prof, profile_dirs())
+
+    def await_speech(made: story_mod.Making, prof: Any, t: Path) -> None:
+        """The speech model is fetched before the storyboard begins, and the page sees how far it is."""
+        begun = speech.start(prof)
+        if made.stopped and not makers.waiting():
+            speech.stop()
+        while not made.stopped:
+            made.waits = begun if begun["state"] == "failed" else speech.view(prof, t)
+            if made.waits["state"] in ("ready", "none"):
+                return
+            if made.waits["state"] != "downloading":
+                raise RushesError(
+                    "missing_tool",
+                    str(made.waits.get("message") or "The download of the speech model was stopped. Your footage is safe."),
+                    fix="Try again.",
+                )
+            time.sleep(0.25)
+
+    # -------------------------------------------------------------------------------- before the first storyboard
+
+    @handle("serve start")
+    async def start_ep(request: Request) -> Response:
+        """What the start page shows of a project, and each choice as it is made (``rushes.serve.start``)."""
+        t = take_dir(request.path_params["take"])
+        if request.method == "GET":
+            return _ok("serve start", await anyio.to_thread.run_sync(start_mod.view, t))
+        body = await _small_body(request)
+        if body.get("style") is not None:
+            profile_of(body["style"] if isinstance(body["style"], str) else "?")
+        return _ok("serve start", await anyio.to_thread.run_sync(start_mod.save, t, body))
+
+    @handle("serve start")
+    async def discard_ep(request: Request) -> Response:
+        """Remove a project that never got a recording. ``mine``: the marks of files the asker itself was sending: they
+        hold nothing up."""
+        take = request.path_params["take"]
+        t = take_dir(take)
+        body = await _small_body(request)
+        mine = body.get("mine", [])
+        if set(body) - {"mine"} or not isinstance(mine, list) or not all(isinstance(m, str) for m in mine):
+            raise RushesError("usage", "removing takes the marks of your own uploads, or nothing", fix='send {"mine": []}')
+        await anyio.to_thread.run_sync(start_mod.discard, t, frozenset(mine))
+        return _ok("serve start", {"take": take, "removed": True})
+
+    @handle("serve speech")
+    async def speech_ep(request: Request) -> Response:
+        """The speech model: whether it is here, how large it is, how far its download is; POST fetches or stops it."""
+        body = await _small_body(request) if request.method == "POST" else {}
+        if set(body) - {"profile", "stop"} or not isinstance(body.get("stop", False), bool):
+            raise RushesError("usage", "speech takes a profile, or stop", fix='send {"profile": "talking-head"}')
+        prof = profile_of(body.get("profile") or request.query_params.get("profile"))
+        take = request.query_params.get("take")
+        t = take_dir(take) if take else None
+
+        def answer() -> dict:
+            loaded = _load_profile(prof)
+            if body.get("stop") is True:
+                speech.stop()
+            elif request.method == "POST":
+                speech.start(loaded)
+            result = speech.view(loaded, t) | {"tools": _tools_missing(), "transcript": ""}
+            if t is not None:
+                from ..storyboard.read import material  # noqa: PLC0415
+
+                found = material(t)
+                sides = speech_model.transcripts(t, found)
+                result["one"] = len(sides) == 1
+                own = next((t / n for n in start_mod.TRANSCRIPTS if (t / n).is_file()), None)
+                if own and own in sides.values() and all(sides.values()):
+                    result["transcript"] = own.name
+                elif own:
+                    result["transcript_problem"] = (
+                        "Rushes cannot tell which recording this transcript belongs to, so it will not use it."
+                    )
+            return result
+
+        return _ok("serve speech", await anyio.to_thread.run_sync(answer))
 
     @handle("storyboard approve")
     async def storyboard_approve_ep(request: Request) -> Response:
@@ -1519,6 +1636,33 @@ def build_app(cfg: Config) -> Starlette:
         prof = profile_of(body.get("profile"))
         t, run = run_dir(take, prof)
         return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body, profile_dirs()))
+
+    @handle("storyboard page")
+    async def storyboard_page_ep(request: Request) -> Response:
+        """Open a page at an address, or (``/shot``) cut the chosen part of it. Neither changes the storyboard."""
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        t, _ = run_dir(request.path_params["take"], prof)
+        do = story_mod.cut_page if request.url.path.endswith("/shot") else story_mod.open_page
+        return _ok("storyboard page", await anyio.to_thread.run_sync(do, t, prof, profile_dirs(), body))
+
+    @handle("storyboard page")
+    async def storyboard_own_page_ep(request: Request) -> Response:
+        """A screenshot of the person's own as the body, for a page that cannot be opened."""
+        q = request.query_params
+        prof = profile_of(q.get("profile"))
+        t, _ = run_dir(request.path_params["take"], prof)
+        raw = await _bounded_body(request, story_mod.pages.OWN_MOST, "the picture", 413)
+        own = functools.partial(story_mod.own_page, t, prof, profile_dirs(), raw, q.get("address") or "", q.get("look") or "dark")
+        return _ok("storyboard page", await anyio.to_thread.run_sync(own))
+
+    @handle("serve media")
+    async def page_picture_ep(request: Request) -> Response:
+        t, key = take_dir(request.path_params["take"]), request.path_params["key"]
+        missing = ("this page is not kept any more", "open its address again")
+        if not story_mod.pages.ID.fullmatch(key):
+            raise _NotFound(*missing, plain=True)
+        return _send_beneath(t, f"{story_mod.pages.KEPT}/{key}/page.jpg", missing, {"Cache-Control": "no-store"}, "image/jpeg")
 
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
@@ -1664,8 +1808,29 @@ def build_app(cfg: Config) -> Starlette:
 
         rows = await anyio.to_thread.run_sync(list_profiles, profile_dirs())  # the dirs a run of this server searches
         level = await anyio.to_thread.run_sync(asked_mod.levels, {n: p for n, p, _d in rows}, profile_dirs())
+        paths = {n: Path(p) for n, p, _d in rows}
         rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
-        return _ok("profile list", [r for r in rows if name_problem(r["name"]) is None])  # each one can be asked for
+        rows = [r for r in rows if name_problem(r["name"]) is None]  # each one can be asked for
+        if request.query_params.get("facts") == "1":
+            facts = await anyio.to_thread.run_sync(drawn_from, paths)
+            rows = [r | {"facts": facts.get(r["name"], {}), "length": facts.get(r["name"], {}).pop("length", 0)} for r in rows]
+        return _ok("profile list", rows)
+
+    drawn_kept: dict[str, tuple[int, dict]] = {}  # profile file -> (when it changed, what a card is drawn from)
+
+    def drawn_from(paths: dict[str, Path]) -> dict[str, dict]:
+        """The few settings a style's card is drawn from, the same as on the page of shared styles."""
+        from ..hub import DRAWN, _facts  # noqa: PLC0415
+
+        out = {}
+        for name, path in paths.items():
+            with contextlib.suppress(RushesError, ProfileError, OSError, ValueError):
+                changed = path.stat().st_mtime_ns
+                if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
+                    values = _load_profile(name).values
+                    kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | {"length": start_mod.own_length(values)})
+                out[name] = dict(kept[1])
+        return out
 
     def new_take_name(name: object) -> str:
         if not home.new_name_ok(name):
@@ -1683,9 +1848,13 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve take new")
     async def take_new_ep(request: Request) -> Response:
         body = await _small_body(request)
-        unknown = sorted(set(body) - {"name", "exist_ok"})
+        unknown = sorted(set(body) - {"name", "exist_ok", "file"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"name": "...", "exist_ok": false}')
+        if "file" in body:  # named after a recording, always a new one
+            if set(body) != {"file"} or not isinstance(body["file"], str) or len(body["file"]) > 1024:
+                raise RushesError("usage", "file is the name of one recording", fix='send {"file": "beach.mp4"}')
+            return _ok("serve take new", await anyio.to_thread.run_sync(start_mod.create, root, body["file"]), 201)
         name = new_take_name(body.get("name"))
         exist_ok = body.get("exist_ok", False)
         if not isinstance(exist_ok, bool):
@@ -1722,13 +1891,20 @@ def build_app(cfg: Config) -> Starlette:
         with open_take(take):  # a link to a folder (inside the root or not) is not listed
             pass
         files, other = [], 0
+        marks = await anyio.to_thread.run_sync(start_mod.upload_marks, t)
         for name, st in await anyio.to_thread.run_sync(guard.files_beneath, root, take):
             if not safe_name(name, spaces=True):
                 continue  # hidden (.x.part uploads), odd names: never listed or counted
             ext = Path(name).suffix.lower()
             if ext in VIDEO_EXT | AUDIO_EXT:
                 kind = "video" if ext in VIDEO_EXT else "audio"
-                files.append({"name": name, "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": kind})
+                seen = await anyio.to_thread.run_sync(_probe, t / name)
+                facts = {k: seen[k] for k in ("duration", "width", "height")}
+                if name in marks:
+                    facts["mark"] = marks[name]
+                if seen.get("broken") or not st.st_size:
+                    facts["broken"] = True  # it does not open: an unfinished copy, or no recording at all
+                files.append({"name": name, "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": kind, **facts})
             else:
                 other += 1
         return _ok("serve take files", {"take": take, "path": str(t), "files": files, "other": other})
@@ -1745,7 +1921,7 @@ def build_app(cfg: Config) -> Starlette:
             for entry in entries:
                 if not entry.name.startswith(".") or not entry.name.endswith(".resume"):
                     continue
-                name = entry.name[1:].removesuffix(".resume")
+                name = entry.name[1:].removesuffix(".resume").partition("~")[0]
                 if not home.new_name_ok(name):
                     continue
                 if (take, name) in resuming or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
@@ -1762,20 +1938,29 @@ def build_app(cfg: Config) -> Starlette:
                 fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
             )
 
+    def _mark(request: Request) -> str:
+        """``?mark=``: what tells the file being sent from another one of its name; "" when the sender does not say."""
+        mark = request.query_params.get("mark", "")
+        if mark and not start_mod.MARK.fullmatch(mark):
+            raise RushesError("usage", "this mark cannot be used", fix="send 8 to 64 of the characters 0-9 and a-f")
+        return mark
+
     @handle("serve upload")
     async def upload_status_ep(request: Request) -> Response:
         """How far a resumable upload got: ``offset`` bytes have arrived (send the rest from there); ``done`` when the
-        file is in the take already."""
+        file is in the take already, and ``there``: the name under which the very file ``mark`` stands for was sent."""
         take, name = request.path_params["take"], request.path_params["name"]
         _upload_name(name)
+        mark = _mark(request)
         with open_take(take) as folder:
             try:
                 expire_uploads(folder, take)
-                offset = folder.partial_size(name)
+                offset = folder.partial_size(name, mark)
             except Refused:
                 raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
             done = folder.regular(name)
-        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done})
+        there = {"there": start_mod.sent_before(take_dir(take), mark)} if mark else {}
+        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done} | there)
 
     async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
         """One chunk of a resumable upload (#44): ``Content-Range: bytes S-E/T`` appends bytes S..E of a T-byte file
@@ -1800,7 +1985,7 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
             )
-        key = (take, name)
+        key, mark = (take, name), _mark(request)
         if key in resuming or uploading[0] >= UPLOADS:
             raise _Answer(429, "usage", "another upload is running", "wait for it to finish, then send this chunk again")
         resuming.add(key)
@@ -1821,14 +2006,14 @@ def build_app(cfg: Config) -> Starlette:
                     reserved[dev] = reserved.get(dev, 0) + length
                 try:
                     try:
-                        temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first)
+                        temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first, mark)
                     except home.Mismatch as e:
                         raise _Answer(
                             416, "usage", f"the upload of {name} is at byte {e.have}", f"send from byte {e.have}"
                         ) from None
                     except Refused:
                         raise RushesError(
-                            "locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it"
+                            "locked", f"{home.Folder.resume_name(name, mark)} is not a plain file", fix="remove it"
                         ) from None
                     got = 0
                     try:
@@ -1858,6 +2043,7 @@ def build_app(cfg: Config) -> Starlette:
                         raise RushesError(
                             "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
                         ) from None
+                    await anyio.to_thread.run_sync(start_mod.remember, take_dir(take), name, mark)
                     return _ok("serve upload", {"take": take, "file": name, "size": total}, 201)
                 finally:
                     with admit:
@@ -1869,12 +2055,38 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve upload")
     async def upload_ep(request: Request) -> Response:
         take, name = request.path_params["take"], request.path_params["name"]
-        if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
-            raise RushesError(
-                "usage",
-                f"{name!r} is not a video or audio file name",
-                fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
-            )
+        if name in start_mod.TRANSCRIPTS:  # what was said, written down by the person: no speech model is needed
+            raw = await _bounded_body(request, start_mod.TRANSCRIPT_MOST, "the transcript", 413)
+
+            def put() -> bytes:
+                folder_path = take_dir(take)
+                files = [folder_path / n for n, _ in guard.files_beneath(root, take) if n[0] != "."]
+                sides = speech_model.transcripts(folder_path, files)
+                if len(sides) > 1:
+                    raise RushesError(
+                        "usage",
+                        "Rushes cannot tell which recording this transcript belongs to, so it kept your files as they were.",
+                    )
+                seconds = _probe(next(iter(sides)))["duration"] if sides else None
+                text = start_mod.transcript(raw, name, seconds)
+                with open_take(take) as folder:
+                    if any(folder.lexists(old) and not folder.regular(old) for old in start_mod.TRANSCRIPTS):
+                        raise RushesError("locked", "The transcript in this project is a link.", fix="Remove the link by hand.")
+                    temp, fd = folder.create_temp(name)
+                    try:
+                        home.write_all(fd, text)
+                    finally:
+                        os.close(fd)
+                    for old in start_mod.TRANSCRIPTS:  # a corrected one takes the place of the one before
+                        if folder.regular(old):
+                            folder.remove(old)
+                    folder.publish(temp, name)
+                return text
+
+            text = await anyio.to_thread.run_sync(put)
+            return _ok("serve upload", {"take": take, "file": name, "size": len(text)}, 201)
+        _upload_name(name)
+        mark = _mark(request)
         n = request.headers.get("content-length")
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
@@ -1937,6 +2149,7 @@ def build_app(cfg: Config) -> Starlette:
                         raise RushesError(
                             "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
                         ) from None
+                    await anyio.to_thread.run_sync(start_mod.remember, take_dir(take), name, mark)
                 finally:
                     with admit:
                         reserved[dev] -= length
@@ -2226,13 +2439,18 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "Sharing is off.", fix="Switch on Others may use this device first.")
         parts = sharing.worker.preparation
         if set(body) == {"automatic"} and isinstance(body["automatic"], bool):
-            with parts.lock:
-                parts.automatic = body["automatic"]
-                if not parts.automatic and parts.job.get("state") == "downloading":
-                    parts.cancel()
+            try:
+                await anyio.to_thread.run_sync(parts.allow_all, body["automatic"])
+            except ValueError as e:
+                raise RushesError("bad_input", str(e), fix="Free some disk space, then switch it again.") from e
         elif set(body) == {"key", "allow"} and isinstance(body["allow"], bool):
             try:
                 await anyio.to_thread.run_sync(parts.decide, body["key"], body["allow"])
+            except ValueError as e:
+                raise RushesError("usage", str(e), fix="Check the request again.") from e
+        elif set(body) == {"stop"}:
+            try:
+                await anyio.to_thread.run_sync(parts.stop, body["stop"])
             except ValueError as e:
                 raise RushesError("usage", str(e), fix="Check the request again.") from e
         else:
@@ -2259,27 +2477,37 @@ def build_app(cfg: Config) -> Starlette:
         await _small_body(request)
         return _ok("serve workers search", await anyio.to_thread.run_sync(discovery.search))
 
+    def firewall_answer(request: Request, body: dict, on: bool) -> str | None:
+        if ("allow" in body or "forget" in body) and not _loopback(request):
+            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
+        if "allow" not in body:
+            return None
+        shown = body.pop("allow")
+        if on is not True or not isinstance(shown, str) or not shown:
+            raise RushesError("usage", "Reload the page to see the current firewall question.")
+        return shown
+
     @handle("serve workers pair")
     async def workers_pair_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
 
         body = await _small_body(request)
-        share, allow = body.pop("share", False), body.pop("allow", False)
+        share = body.pop("share", False)
+        allow = firewall_answer(request, body, share)
         if set(body) != {"address", "code"} or not all(isinstance(body[k], str) for k in body) or not isinstance(share, bool):
             raise RushesError("usage", "send the address and the code", fix='{"address": "...", "code": "123456"}')
-        if not isinstance(allow, bool) or (allow and not share):
-            raise RushesError("usage", "allow goes with share", fix='{"share": true, "allow": true}')
-        if allow and not _loopback(request):
-            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
 
         def pair() -> dict:
-            started = share and share_for_now(allow)
-            if share and firewall_stops():  # nothing was sent: the person answers first, or pairs without sharing
-                asked = sharing_state()
-                with sharing_lock:
-                    if "on" not in shared and "waiting" not in shared:
-                        shared.pop("firewall", None)  # the question belongs to that dialog, not to the page behind it
-                return {"worker": None, "pair": None, "sharing": asked}
+            started = False
+            with sharing_lock:
+                if share and "on" not in shared:
+                    start_sharing(allow)
+                    if firewall_stops():
+                        asked = sharing_state()
+                        if "waiting" not in shared:
+                            shared.pop("firewall", None)
+                        return {"worker": None, "pair": None, "sharing": asked}
+                    started = "on" in shared
             try:
                 entry = workers.pair(body["address"], body["code"], studio=True)
             except BaseException:
@@ -2428,7 +2656,7 @@ def build_app(cfg: Config) -> Starlette:
             "paired": news,
             "asks": s.pairing.asks() if s is not None else [],
             "declined": s is None and share_again.declined(share_folder()),
-            "automatic": s.worker.preparation.automatic if s else False,
+            "automatic": s.worker.preparation.standing() if s else False,
             "preparation": s.worker.preparation.snapshot() if s else None,
             "firewall": firewall_state(s),
             "copies": share_store().usage() | {"about": ABOUT},
@@ -2459,23 +2687,40 @@ def build_app(cfg: Config) -> Starlette:
         from .. import firewall  # noqa: PLC0415
 
         answer, at = shared.get("firewall") or (None, 0.0)
-        reached = bool(getattr(s, "reached", False))
-        if s is not None and answer is not None and not reached and time.monotonic() - at > FIREWALL_AGAIN_S:
+        out = kept_out() if s is not None else []
+        # who once got in proves nothing about a network that is public now, or about a device that gets no answer today
+        reached = bool(getattr(s, "reached", False)) and not out and not (answer is not None and answer.stops)
+        every = FIREWALL_LATER_S if reached else FIREWALL_AGAIN_S
+        if s is not None and answer is not None and time.monotonic() - at > every:
             shared["firewall"] = (answer, time.monotonic())  # one look at a time, behind this answer
 
             def look() -> None:
-                found = firewall.check(shared["host"], cfg.share_port)
+                found = firewall.check(shared["host"], cfg.share_port).told()  # it is on already
                 if shared.get("on") is s:
                     shared["firewall"] = (found, time.monotonic())
+                    if found.state != answer.state:
+                        keeper.nudge()  # the paired devices try to get through now
 
             threading.Thread(target=look, daemon=True, name="rushes-firewall").start()
-        asks = answer is not None and answer.state == "ask" and sys.platform == "win32"
+        asks = answer is not None and answer.state == "ask" and not answer.unread and sys.platform == "win32"
         return {
-            **(answer.public() if answer is not None else {"state": None, "text": "", "steps": [], "command": ""}),
+            **(
+                answer.public()
+                if answer is not None
+                else {"id": "", "state": None, "text": "", "steps": [], "command": "", "undo": ""}
+            ),
             "scope": firewall.scope(cfg.share_port) if asks else "",
             "reached": reached,
+            "kept_out": out,
             "permission": firewall.permitted(),
+            **({"undo": shared["undo"]} if s is None and shared.get("undo") else {}),
         }
+
+    def kept_out() -> list[str]:
+        try:
+            return keeper.files.kept_out()
+        except OSError:  # it cannot be read now: the next look
+            return []
 
     def forget_permission() -> dict:
         from .. import firewall  # noqa: PLC0415
@@ -2486,15 +2731,6 @@ def build_app(cfg: Config) -> Starlette:
                 shared["error"] = "The Windows permission is still there. To remove it, choose Yes when Windows asks."
         return sharing_state()
 
-    def share_for_now(allow: bool) -> bool:
-        """Switch sharing on for a pair about to be made; whether this did it. Still off with `firewall_stops`: the
-        person has to answer the firewall's question first."""
-        with sharing_lock:
-            if "on" not in shared:
-                start_sharing(allow)
-                return "on" in shared
-        return False
-
     def firewall_stops() -> bool:
         return "on" not in shared and "firewall" in shared and shared["firewall"][0].stops
 
@@ -2504,9 +2740,9 @@ def build_app(cfg: Config) -> Starlette:
                 s.stop()
             shared.pop("firewall", None)
 
-    def start_sharing(allow: bool = False) -> None:
+    def start_sharing(shown: str | None = None) -> None:
         """Caller holds ``sharing_lock``. Every way to switch sharing on comes through here, so nothing listens before the
-        firewall lets others in (Windows would ask about Python). ``allow``: the person has read what the system will ask."""
+        firewall lets others in (Windows would ask about Python). ``shown`` is the question the person answered."""
         from .. import firewall, lan  # noqa: PLC0415
         from ..worker import Sharing, _share_host  # noqa: PLC0415
 
@@ -2514,7 +2750,7 @@ def build_app(cfg: Config) -> Starlette:
         try:
             lan.require_pairing()
             shared["host"] = host = _share_host(cfg.share_host)
-            answer = (firewall.allow if allow else firewall.check)(host, cfg.share_port)
+            answer = firewall.allow(host, cfg.share_port, shown) if shown else firewall.check(host, cfg.share_port)
             shared["firewall"] = (answer, time.monotonic())
             if answer.stops:
                 shared["error"] = None
@@ -2529,7 +2765,7 @@ def build_app(cfg: Config) -> Starlette:
             s.pairing.on_pair = paired_news.append
             shared["error"] = next((n for n in notes if "certificate" in n), None)
 
-    def set_sharing(on: bool, allow: bool = False) -> dict:
+    def set_sharing(on: bool, allow: str | None = None) -> dict:
         """The owner's switch: what it is set to is kept for the next start."""
         from .. import firewall  # noqa: PLC0415
         from ..worker import share_folder  # noqa: PLC0415
@@ -2542,12 +2778,14 @@ def build_app(cfg: Config) -> Starlette:
                 if "on" not in shared:
                     start_sharing(allow)
                 elif allow:
-                    shared["firewall"] = (firewall.allow(shared["host"], cfg.share_port), time.monotonic())
+                    answer = firewall.allow(shared["host"], cfg.share_port, allow, sharing=True)
+                    shared["firewall"] = (answer, time.monotonic())
             else:
                 shared.pop("waiting", None)
                 if s := shared.pop("on", None):
                     s.stop()
-                shared.pop("firewall", None)
+                if before := shared.pop("firewall", None):
+                    shared["undo"] = before[0].undo  # how to take back a permission the person gave in a terminal
             try:
                 if s := shared.get("on"):
                     share_again.remember(share_folder(), s.server.server_address[0])
@@ -2602,15 +2840,13 @@ def build_app(cfg: Config) -> Starlette:
             return _ok("serve sharing", await anyio.to_thread.run_sync(sharing_state))  # it imports the worker
         body = await _small_body(request)
         on = body.get("on")
-        # allow (with on) and forget (with off) go on to the system's own question, on this computer's screen
-        ask = body == {"on": on, "allow" if on else "forget": True}
-        if not isinstance(on, bool) or not (ask or body == {"on": on}):
+        allow = firewall_answer(request, body, on)
+        forget = on is False and body == {"on": False, "forget": True}
+        if not isinstance(on, bool) or not (forget or body == {"on": on}):
             raise RushesError("usage", "send on: true or false", fix='{"on": true}')
-        if ask and not _loopback(request):
-            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
-        if ask and not on:
+        if forget:
             return _ok("serve sharing", await anyio.to_thread.run_sync(forget_permission))
-        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, on, ask))
+        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, on, allow))
 
     @handle("serve sharing code")
     async def sharing_code_ep(request: Request) -> Response:
@@ -2764,6 +3000,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
+        Route("/api/speech", speech_ep, methods=["GET", "POST"]),
         Route("/api/profiles", profiles_ep),
         Route("/api/profiles/{profile}/explain", profile_explain_ep),
         Route("/api/profiles/{profile}/history", profile_history_ep),
@@ -2771,6 +3008,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profiles/{profile}/learn", profile_learn_ep, methods=["GET", "POST"]),
         Route("/api/profiles/{profile}/notes", profile_notes_ep, methods=["POST"]),
         Route("/api/takes/{take}/files", take_files_ep),
+        Route("/api/takes/{take}/start", start_ep, methods=["GET", "POST"]),
+        Route("/api/takes/{take}/discard", discard_ep, methods=["POST"]),
         Route("/api/takes/{take}/name", project_name_ep, methods=["POST"]),
         Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),
         Route("/api/takes/{take}/restore", project_restore_ep, methods=["POST"]),
@@ -2812,9 +3051,13 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/numbers", storyboard_numbers_ep, methods=["POST"]),
         Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/page", storyboard_page_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/page/shot", storyboard_page_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/page/own", storyboard_own_page_ep, methods=["PUT"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
@@ -2824,6 +3067,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/@sound/{name}.wav", live_sound_ep),
         Route("/media/{take}/@music/{mood}", music_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/@type/{pair}/{level}", type_font_ep, methods=["GET", "HEAD"]),
+        Route("/media/{take}/@page/{key}.jpg", page_picture_ep),
         Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
         Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),
@@ -2902,6 +3146,7 @@ def build_app(cfg: Config) -> Starlette:
         keeper.stop()
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()
+        speech.stop()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
         looks.shutdown()
 
@@ -3218,7 +3463,8 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         names = sorted(p.name for p in rr.iterdir() if name_problem(p.name) is None) if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
-        if not videos and not profiles:
+        begun = start_mod.name_of(d) if rr is not None else None
+        if not videos and not profiles and not begun:
             continue
         rows = []
         for prof, od in runs_dirs.items():
@@ -3233,6 +3479,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                     "running": live.run_id if live else None,
                     "storyboard": bool((f := _inside(od, "work/storyboard/proposal.json")) and f.is_file()),
                     "updated": _updated(od),
+                    **({"length": _probe(f)["duration"]} if (f := _inside(od, "out/master.mp4")) and f.is_file() else {}),
                     **_named(entry.name, od),
                 }
             )
@@ -3247,9 +3494,17 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 "profiles": profiles,
                 "runs": rows,
                 "hidden": str(d.resolve()) in hidden_paths,
+                **({"name": begun["name"], "name_source": begun["source"], "updated": begun["updated"]} if begun else {}),
             }
         )
     return out
+
+
+def _tools_missing() -> str:
+    """What this computer lacks so that no video can be made at all, in words; empty when nothing does."""
+    if all(shutil.which(x) for x in ("ffmpeg", "ffprobe")):
+        return ""
+    return "Rushes needs FFmpeg to read and make videos, and it is not on this computer."
 
 
 def _named(take: str, od: Path) -> dict:
@@ -3275,15 +3530,18 @@ def _probe(p: Path) -> dict:
             "duration": round(float(pr.get("format", {}).get("duration") or 0), 3) or None,
             "audio": len(audio_streams(pr)),
         }
+        size = (vs.get("width"), vs.get("height")) if vs else (None, None)
+        if vs and any(abs(int(x.get("rotation") or 0)) % 180 == 90 for x in vs.get("side_data_list") or []):
+            size = size[::-1]  # as it is shown: a phone held upright writes a lying picture and a turn
         info |= (
-            {"width": vs.get("width"), "height": vs.get("height"), "fps": round(fps_of(vs), 3)}
+            {"width": size[0], "height": size[1], "fps": round(fps_of(vs), 3)}
             if vs
             else {"width": None, "height": None, "fps": None}
         )
     except RushesError:  # too slow: listed without its numbers this time, tried again next time
         return {"duration": None, "width": None, "height": None, "fps": None, "audio": None}
     except Exception:  # noqa: BLE001 (an unreadable file is listed without its numbers)
-        info = {"duration": None, "width": None, "height": None, "fps": None, "audio": None}
+        info = {"duration": None, "width": None, "height": None, "fps": None, "audio": None, "broken": True}
     _PROBES.put(key, info)
     return info
 
@@ -3322,7 +3580,7 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
     for p in media:
         role = roles.get(p.name) or guess_role(p.name, p.suffix.lower() in VIDEO_EXT)
         row = {"file": p.name, "role": role, "size": p.stat().st_size, "from": "ingest" if p.name in roles and ingest else "name"}
-        row |= _probe(p)
+        row |= {k: v for k, v in _probe(p).items() if k != "broken"}
         if role in offsets:
             row["offset"] = offsets[role]
         if role in video_delays:
@@ -3375,8 +3633,10 @@ async def _body(request: Request) -> dict:
     return _parse(await request.body())
 
 
-FIREWALL_AGAIN_S = 30.0  # while no other computer has connected, the firewall is read again this often
+FIREWALL_AGAIN_S = 30.0  # while no other computer gets in, the firewall is read again this often
+FIREWALL_LATER_S = 300.0  # ... and this often once one did: the network may be another one, or public, by now
 SMALL_BODY = 64 << 10  # a JSON body of the new-project endpoints: names and flags only
+TABLE_BODY = 5 << 20  # a table of 2 MB as JSON text, for a picture of numbers
 
 
 async def _small_body(request: Request) -> dict:

@@ -53,18 +53,20 @@ from ..captions_place import SIDE as CAPTION_SIDE
 from ..engines.face import display_size, proxy_size
 from ..exposure_match import grade
 from ..ffpipe import Pipe
+from ..holds import held_sources
+from ..holds import split as split_holds
 from ..media import fps_rational, output_colour, probe, video_stream
 from ..picture import camoverlay as C
 from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
 from ..render.camera import cover_region
 from ..render.moves_io import load_segments, moves_input
-from ..timeline import TAIL_CLONE, load_pieces, output_fps, video_tail_clone_frames
+from ..timeline import TAIL_CLONE, Piece, load_pieces, output_fps, video_tail_clone_frames
 from ..util import log
 from .broll import broll_input, load_spans
 from .layout import layout_input
 from .layout import load as load_layout
-from .matte import _coverage, _has_face, matte_asset, rush_frames
+from .matte import _coverage, _has_face, _shows_face, matte_asset, rush_frames
 
 DIR = "camoverlay"
 SCORE_FPS = 4.0
@@ -425,12 +427,14 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
             f0, f1 = int(b["f0"]), int(b["f1"])
             spans = []
             pieces = []
-            for k, (p, _, _) in enumerate(placed):
+            faces = []
+            for k, (p, _, offset) in enumerate(placed):
                 a, z = max(f0, p.f0), min(f1, p.f1)
                 if z > a:
+                    faces.append(_shows_face(track, p, a - p.f0, z - p.f0, fps, offset))
                     spans.append((p.src0 + (a - p.f0) / fps, p.src0 + (z - p.f0) / fps))
                     pieces.append(k)
-            if track and track.get("face_engine") and not any(_has_face(track, a, z) for a, z in spans):
+            if track and track.get("face_engine") and not any(faces):
                 continue
             groups.append(
                 {
@@ -699,7 +703,6 @@ def camoverlay(ctx: Ctx) -> None:
                 src = dict(recs[f"{k:04d}"]["src"])
                 src["f0"] = int(src["f0"]) + (aa - p.f0)
                 src["frames"] = zz - aa
-                redact.camera_source(src, boxes, aa, fps, (src_w, src_h))
                 if s == "cutout":
                     alpha, alpha_f0, why = matte_asset(ctx, matte, role, k, aa, zz, p.f0, p.frames)
                     if why or alpha is None:
@@ -715,7 +718,10 @@ def camoverlay(ctx: Ctx) -> None:
                         alpha_coverage.append(float(matte_rec["foreground_coverage"]))
                     if matte_rec.get("foreground_dropout") is not None:
                         alpha_dropout.append(float(matte_rec["foreground_dropout"]))
-                sources.append(src)
+                runs_ = held_sources(src, p.hold, aa - p.f0, p.frames)
+                for run_ in runs_:  # a still shows, and hides, what its own frame does
+                    redact.camera_source(run_, boxes, aa + run_["f0"] - src["f0"], fps, (src_w, src_h))
+                sources += runs_
             enter = (sp["enter"] if a == F0 else True) and not (morph and a in ends)
             exit_ = (sp["exit"] if z == F1 else True) and not (morph and z in starts)
             run = {"style": s, "size": [W, H], "fps": fps, "box": [bx, by, bw, bh], "overlay": [x - bx, y - by, w, h]}
@@ -852,8 +858,10 @@ def _morphs(
                         "range": col.src_range,
                         "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
                     }
-                    redact.camera_source(src, boxes, aa, fps, cam_size)
-                    covered.append((aa, zz, src))
+                    for run in held_sources(src, p.hold, aa - p.f0, p.frames):
+                        redact.camera_source(run, boxes, aa + run["f0"] - src["f0"], fps, cam_size)
+                        covered.append((aa, aa + run["frames"], run))
+                        aa += run["frames"]
             # An after-hook intro is a deliberate hole between EDL pieces.  The layout solver's sentence-sized beat
             # may reach into that hole; the sting covers it, so a partial overlap can safely hold the nearest camera
             # frame while keeping the transition's output span exact.
@@ -863,6 +871,7 @@ def _morphs(
             sources = []
             cursor = a
             previous = None
+            last = lambda s: s["f0"] if s.get("hold") else s["f0"] + s["frames"] - 1  # noqa: E731
             for aa, zz, src in covered:
                 gap = aa - cursor
                 if gap > 0:
@@ -870,13 +879,13 @@ def _morphs(
                         sources.append({**src, "frames": gap, "hold": True})
                     else:  # an internal gap: each half holds its nearest camera-side frame
                         left = (gap + 1) // 2
-                        sources.append({**previous, "f0": previous["f0"] + previous["frames"] - 1, "frames": left, "hold": True})
+                        sources.append({**previous, "f0": last(previous), "frames": left, "hold": True})
                         if gap > left:
                             sources.append({**src, "frames": gap - left, "hold": True})
                 sources.append(src)
                 previous, cursor = src, zz
             if cursor < z:  # the transition ends in the gap: hold the last camera frame before it
-                sources.append({**previous, "f0": previous["f0"] + previous["frames"] - 1, "frames": z - cursor, "hold": True})
+                sources.append({**previous, "f0": last(previous), "frames": z - cursor, "hold": True})
             oid = f"morph-{i:04d}-{direction}"
             dst = out_dir / f"{oid}.mov"
             plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
@@ -1013,6 +1022,16 @@ def _card_text(bspans: list[dict], top: float) -> tuple[dict[str, list], str]:
     return {str(bspans[k]["id"]): v for k, v in got.items()}, "tesseract"
 
 
+def _held_runs(p: Piece, a: int, z: int) -> list[tuple[int, int, int, bool]]:
+    """``(offset, first frame, frames, held)`` runs of frames ``[a, z)`` of a piece (``rushes.holds.split``)."""
+    runs = []
+    for at, first, n, held in split_holds(0, p.frames, p.hold):
+        lo, hi = max(a, at), min(z, at + n)
+        if lo < hi:
+            runs.append((lo, first if held else first + lo - at, hi - lo, held))
+    return runs
+
+
 def trim_sources(srcs: list[dict], head: int, tail: int) -> list[dict]:
     """The card's source runs without their first ``head`` and last ``tail`` frames (copies): each run's start moves on
     by what is dropped from it, its matte start with it, and a run that now starts the card loses its cut-cover flag."""
@@ -1025,7 +1044,7 @@ def trim_sources(srcs: list[dict], head: int, tail: int) -> list[dict]:
             continue
         run = dict(src)
         if skip:
-            run["f0"], run["frames"] = int(src["f0"]) + skip, n - skip
+            run["f0"], run["frames"] = int(src["f0"]) + (0 if src.get("hold") else skip), n - skip
             if "alpha_f0" in src:
                 run["alpha_f0"] = int(src["alpha_f0"]) + skip
         skip = 0
@@ -1091,7 +1110,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     dissolves: list[dict] = []
     for b in bspans:
         f0, f1 = int(b["f0"]), int(b["f1"])
-        srcs, src_ranges, src_t, ks = [], [], [], []
+        srcs, src_ranges, src_t, ks, faces = [], [], [], [], []
         for k, (p, _, _) in enumerate(placed):
             a, z = max(f0, p.f0), min(f1, p.f1)
             if z <= a:
@@ -1101,23 +1120,28 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             from .skin import skinned_piece  # noqa: PLC0415
 
             retouched = skinned_piece(ctx, role, key)
-            src = {
-                "path": str(retouched or main_path),
-                "grade_offset": s0 if retouched else 0,
-                "f0": (a - p.f0) if retouched is not None else s0 + (a - p.f0),
-                "frames": z - a,
-                "matrix": col.matrix,
-                "range": col.src_range,
-                "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
-            }
-            if a in cut_cards.get(str(b["id"]), ()) and srcs:  # a covered cut: the card dissolves it like the base would
-                src["dissolve"] = True
-            srcs.append(src)
-            src_ranges.append((k, a, z, p))
+            covered = a in cut_cards.get(str(b["id"]), ()) and bool(srcs)
+            for at, k0, n, held in _held_runs(p, a - p.f0, z - p.f0):  # a held stretch shows its still, as the picture does
+                src = {
+                    "path": str(retouched or main_path),
+                    "grade_offset": s0 if retouched else 0,
+                    "f0": k0 if retouched is not None else s0 + k0,
+                    "frames": n,
+                    "matrix": col.matrix,
+                    "range": col.src_range,
+                    "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
+                }
+                if held:
+                    src["hold"] = True
+                if covered:  # a covered cut: the card dissolves it like the base would
+                    src["dissolve"], covered = True, False
+                srcs.append(src)
+                src_ranges.append((k, p.f0 + at, p.f0 + at + n, p))
             ks.append(k)
+            faces.append(_shows_face(track, p, a - p.f0, z - p.f0, fps, main_off))
             src_t.append((p.src0 + (a - p.f0) / fps, p.src0 + (z - p.f0) / fps))
         rec = {"frames": f1 - f0, "broll": b["id"]}
-        if has_track and not any(_has_face(track, x, y) for x, y in src_t):
+        if has_track and not any(faces):
             rec["skipped"] = "no face in the A-roll under this B-roll span"
             dissolves += [
                 {"f": int(f), "broll": str(b["id"]), "overlay": None, "frames": 0}
@@ -1134,7 +1158,8 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
         source_ranges.append(src_ranges)
         source_spans.append(src_t)
         joins_of.append(sorted(cut_cards.get(str(b["id"]), ())))
-        group_text.append(text.get(str(b["id"]), []))
+        line = ((b.get("picture") or {}).get("page") or {}).get("line")  # the marked line of a page stays free as well
+        group_text.append([*text.get(str(b["id"]), []), *([line] if line else [])])
         styles.append(style)
         clip = Path(str(b.get("clip") or ""))
         sc, err = group_scores(clip, 0.0, [[(0.0, (f1 - f0) / fps)]], regions) if clip.is_file() else ({}, "no B-roll clip")

@@ -74,15 +74,20 @@ def new(folder: Path, *, example: bool = False) -> dict:
 
 def add(take: Path, files: list[str]) -> dict:
     """Copy recordings into a take. All are looked at before the first one is copied."""
+    from .scenes.numbers import table as T  # noqa: PLC0415
     from .serve import home  # noqa: PLC0415
 
     take = Path(take)
     found = [Path(f).expanduser().resolve() for f in files]
     if not found:
         raise RushesError("usage", "add needs --file", fix="rushes project add <take> --file recording.mp4")
-    for p in found:
+    tables = [p for p in found if p.suffix.lower() in (".csv", ".tsv")]
+    found = [p for p in found if p not in tables]
+    for p in [*found, *tables]:
         if not p.is_file():
             raise RushesError("usage", f"{p} is not a file", fix="name one recording per --file")
+        if p in tables:  # looked at below, with every reason a table can have
+            continue
         if _kind(p) and not home.new_name_ok(p.name):
             raise RushesError(
                 "usage",
@@ -95,14 +100,36 @@ def add(take: Path, files: list[str]) -> dict:
             )
         if (take / p.name).exists():
             raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
-    if len({p.name for p in found}) < len(found):
+    if any(len({p.name.casefold() for p in some}) < len(some) for some in (found, tables)):
         raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
     if shutil.disk_usage(take).free < sum(p.stat().st_size for p in found) + ROOM_LEFT:
         raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
+    for p in tables:  # all of them are read, and have room, before one is kept
+        _table(p, take, look=True)
     with home.Folder(take.parent, take.name) as into:
+        for p in tables:
+            _table(p, take)
         for p in found:
             home.copy_new(into, p, p.name)
-    return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
+    added = [p.name for p in found] + [f"{T.FOLDER}/{p.name}" for p in tables]
+    return {"take": take.name, "added": added, "sources": sources(take)}
+
+
+def _table(p: Path, take: Path, look: bool = False) -> None:
+    """Read a table of numbers, and keep a copy in the take's ``data`` folder; ``look``: only see whether that works."""
+    from .scenes.numbers import table as T  # noqa: PLC0415
+
+    try:
+        if p.stat().st_size > T.MOST_BYTES:
+            raise T.BadTable(f"{p.name} is larger than {T.MOST_BYTES >> 20} MB")
+        raw = p.read_bytes()
+        if look:
+            T.parse(p.name, raw)
+            T.room(take, p.name, raw)
+        else:
+            T.keep(take, p.name, raw)
+    except T.BadTable as e:
+        raise RushesError("usage", f"{e}.", fix="correct the file; docs/stages/data-pictures.md says what is read") from None
 
 
 def check_restore(take: Path, trash_id: str) -> None:

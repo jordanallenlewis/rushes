@@ -1,7 +1,7 @@
 # Media generation
 
 Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
-answer. Implemented: `image` (every provider, with a deterministic fallback) and `sfx` (sound effects), and
+answer. Implemented: `image` (with a deterministic fallback) and `sfx` (sound effects), and
 `video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see
 [how-to/wangp.md](how-to/wangp.md); for `voice` also any command-line text-to-speech program, see
 [A text-to-speech program](#a-text-to-speech-program)). These three have no deterministic fallback: when no provider can make the asset,
@@ -39,7 +39,7 @@ the top-level `generate.timeout_s` remains the fallback timeout for all provider
 Clips, beds and voice lines: `video_clip(prompt, (w, h), seconds, ctx=...)`, `music(style, seconds, ctx=...)` and
 `voice(text, voice_description=..., ctx=...)` return the same `GenResult`, with `path = None` and notices when no
 provider could make the asset. Their sidecar is `<asset>.json` (`generated: true`, capability, provider, model, prompt,
-seed, duration), and they are listed in `work/decisions.json` like images.
+seed, duration, size and SHA-256), and they are listed in `work/decisions.json` like images.
 
 From Python:
 
@@ -91,7 +91,7 @@ with a notice. Ordinary phrases such as `clock face`, `image of New York City`, 
 There is no built-in list of people.
 
 CLI topics are treated as untrusted transcript data. Fixed instructions precede a `<topic>...</topic>` data block; the
-topic is limited to 300 characters after control characters and literal delimiter strings are removed. CLI providers run
+topic is limited to 900 characters after control characters and literal delimiter strings are removed. CLI providers run
 in a fresh empty temporary directory with `workspace-write` and a minimal environment containing only sign-in/runtime
 variables (`PATH`, `HOME`, `USER`, locale variables, `TMPDIR`, `XDG_*`, `CODEX_HOME`) plus names explicitly allowed by
 the provider manifest. The default CLI command does not select a model; it adds `-m` only when that provider's table sets
@@ -105,12 +105,18 @@ With a pipeline context, assets live below `work/generate`; callers can pass `ca
 not invoke the provider.
 
 [Drawn scenes](stages/scenes.md#made-pictures-or-icons) with `scenes.style = "paper"` or `"ink"` make a picture of each
-thing and keep it beside the recording in `_rushes/.scene-pictures`.
+thing that Rushes does not draw itself (it draws maps, charts, and most vehicles that travel over a map or are compared by a
+number) and keep it beside the recording in
+`_rushes/.scene-pictures`.
 
 Every PNG contains a `rushes.generate` text chunk and has a neighboring `.png.json` sidecar. Both identify the provider,
 model, prompt, seed or generation id, cache key, native size, whether resizing occurred, and `generated: true`. Asset
 paths are relative to the run or cache directory. With a pipeline context, the same provenance is listed in
 `work/decisions.json`. A metadata-write failure becomes a result notice rather than being silently ignored.
+
+A generated clip, music or voice file carries a short note inside too (`comment=rushes.generate: clip`, `music` or
+`voice`), except a clip that came with signed content credentials. From these records Rushes answers whether a video has
+[generated media](stages/package.md#generated-media).
 
 Every provider result, including the deterministic fallback, is centre cover-cropped to the requested aspect ratio and
 Lanczos-resized to the exact requested dimensions before caching.
@@ -167,13 +173,14 @@ timeout_s = 600
 - `local:lumen`: the LUMEN shader studio (above); available once `rushes tools install lumen` has run and Playwright is
   installed.
 - `local:diffusers`: optional `generate-local` extra; imports Diffusers and Torch only when used and selects the best
-  detected local device.
+  detected local device. A `model` named by its address on Hugging Face is downloaded the first time.
 - `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
   (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
-  extra, a CUDA or ROCm GPU with at least 10 GB, 3 GB of free system memory (the two halves of the model go from the files to the card one after the other)
-  and the
-  weights on disk. Rushes never downloads them: fetch them once with `hf download black-forest-labs/FLUX.2-klein-4B`
-  (the `hf` command comes with Diffusers). Until all three are there it is unavailable and says which is missing, in
+  extra, a CUDA or ROCm GPU with at least 10 GB, 8 GB of system memory with 3 GB free (the two halves of the model go from
+  the files to the card one after the other) and the weights on disk. A run never downloads them: fetch them once with
+  `hf download black-forest-labs/FLUX.2-klein-4B` (the `hf` command comes with Diffusers), or let
+  `rushes tools install best` offer them (about 20 GB) on such a GPU. Until all of these are there it is unavailable and
+  says which is missing, in
   `rushes doctor` and in the notices of every image request that tried it. `model` in its provider table may name
   another repository or a local folder with the same pipeline. The thumbnails stage tries it, like every local image
   provider, even while `generate.enabled` is false ([thumbnails](stages/thumbnails.md#staged-scenes)).

@@ -27,6 +27,7 @@ def test_a_word_is_there_on_its_first_frame_and_gone_after_its_last():
     assert D.strength(9, 10, 40, 30.0)[0] == 0 and D.strength(40, 10, 40, 30.0)[0] == 0
     assert D.strength(10, 10, 40, 30.0)[0] > 0.3 and D.strength(12, 10, 40, 30.0)[0] > 0.7
     assert D.strength(25, 10, 40, 30.0) == (1.0, 0.0)
+    assert 0.02 < D.strength(10, 10, 40, 30.0)[1] < 0.2  # out of a small blur
 
 
 @pytest.mark.parametrize("pair", sorted(D.PAIRS))
@@ -34,7 +35,9 @@ def test_every_pair_has_its_fonts(pair):
     assert (D.FONTS / D.PAIRS[pair].small).is_file() and (D.FONTS / D.PAIRS[pair].big).is_file()
     ws = [W.Word(0, 0, 1, "all", "quiet", 0), W.Word(1, 1, 2, "records", "big", 1)]
     a, b = D.lay_words(ws, pair, 50.0, (400.0, 300.0))
-    assert a["y"] < b["y"] and a["x"] + a["w"] / 2 == pytest.approx(400, abs=0.5) and b["size"] == pytest.approx(107.5)
+    assert (
+        a["y"] < b["y"] and a["x"] + a["w"] / 2 == pytest.approx(400, abs=0.5) and b["size"] == pytest.approx(50 * W.SIZES["big"])
+    )
 
 
 def test_paint_keeps_clear_of_somebody_in_front():

@@ -1,0 +1,1 @@
+The years in a map or clip that lies in your footage folder are read as well when you put it on a part of the storyboard. Before, only clips from the folder of your style and clips Rushes had chosen itself got theirs.

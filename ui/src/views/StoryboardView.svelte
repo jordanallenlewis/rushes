@@ -14,7 +14,10 @@
   import { commands } from '../lib/commands.svelte';
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
+  import OwnTranscript from '../components/start/OwnTranscript.svelte';
   import { shell } from '../lib/shell.svelte';
+  import { fmtBytes } from '../lib/home';
+  import { leftText } from '../lib/uploads.svelte';
   import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
@@ -203,17 +206,28 @@
     else if (e.key === 'Escape') { titleText = b.now?.title ?? ''; (e.currentTarget as HTMLElement).blur(); }
   }
 
-  async function make() {
+  async function make(silent = false) {
     starting = true;
-    try { await b.make(); } catch (e) { app.error(e, 'Could not start'); } finally { starting = false; }
+    try { await b.make(silent); } catch (e) { app.error(e, 'Could not start'); } finally { starting = false; }
   }
   async function stop() { try { await b.stop(); } catch (e) { app.error(e, 'Could not stop'); } }
   const STEPS: Record<string, string> = {
-    files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
+    'speech-model': 'Getting the speech model', files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
   const doing = $derived(STEPS[b.making?.step ?? 'files']);
-  $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : null; return () => { shell.doing = null; }; });
+  const needsModel = $derived(b.making?.needs === 'speech-model');
+  const asked = $derived((typeof b.entries.brief === 'string' ? b.entries.brief : (b.answer?.brief ?? '')).trim()); // what the person said the video should be
+  let askedOpen = $state(false); let askedText = $state<HTMLElement>(); let cut = $state(false);
+  $effect(() => { // whether the two lines hold all of it: only then is there nothing more to open
+    if (!askedText || !asked) return;
+    const el = askedText; const see = new ResizeObserver(() => { if (!askedOpen) cut = el.scrollHeight > el.clientHeight + 1; });
+    see.observe(el);
+    return () => see.disconnect();
+  });
+  /** How far the speech model is, while the storyboard waits for it. */
+  const fetching = $derived(b.making?.step === 'speech-model' && b.making.waits?.total ? b.making.waits : null);
+  $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : needsModel ? 'Needs the speech model' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
     const t = promise?.thumbnail;
@@ -274,6 +288,9 @@
     <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
   {/if}
 {/snippet}
+{#snippet wish()}
+  {#if asked}<div class="asked" class:whole={askedOpen}><span class="muted">You asked for</span><p data-testid="asked" bind:this={askedText}>{asked}</p>{#if askedOpen || cut}<button class="btn sm ghost" aria-expanded={askedOpen} onclick={() => (askedOpen = !askedOpen)}>{askedOpen ? 'Less' : 'All of it'}</button>{/if}{#if app.caps.start && !readOnly}<a class="btn sm ghost" href="#/new/{encodeURIComponent(take)}">Change</a>{/if}</div>{/if}
+{/snippet}
 {#snippet progress()}
   <div class="doing" role="status"><span class="spin" aria-hidden="true"></span><span>{doing}</span><button class="btn sm ghost" onclick={stop}>Stop</button></div>
 {/snippet}
@@ -287,7 +304,10 @@
   <div class="centre reading">
     <div class="read">
       <h1>{doing}</h1>
-      <p class="muted">The first parts show up here as soon as there are any.</p>
+      {#if b.making?.step === 'speech-model'}
+        <p class="muted num">{fetching ? `${fmtBytes(fetching.done ?? 0)} of ${fmtBytes(fetching.total ?? 0)}${fetching.left != null ? `, ${leftText(fetching.left)}` : ''}. ` : ''}This is needed once. The storyboard starts by itself after it. Your footage stays where it is.</p>
+        <progress max={fetching?.total ?? 1} value={fetching ? (fetching.done ?? 0) : undefined} aria-label="The speech model on its way"></progress>
+      {:else}<p class="muted">The first parts show up here as soon as there are any.</p>{/if}
       <ul>
         {#each b.making?.files ?? [] as f (f.name)}
           <li class="enter"><Icon name={f.kind === 'video' ? 'film' : f.kind === 'still' ? 'image' : 'sound'} /><span class="file">{f.name}</span>
@@ -295,17 +315,20 @@
         {/each}
       </ul>
       <button class="btn" onclick={stop}>Stop</button>
+      {@render wish()}
     </div>
     <div class="ghosts" aria-hidden="true">{#each [3, 2, 4, 2, 3, 5] as w, i (i)}<span class="skeleton" style:flex={w}></span>{/each}</div>
   </div>
 {:else if !b.doc}
   <div class="centre">
     <div class="start enter">
-      <h1>See your video before it is made</h1>
-      <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
+      <h1>{needsModel ? 'Rushes needs its speech model' : 'See your video before it is made'}</h1>
+      {#if !needsModel}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>{/if}
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
-      {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
-      <p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>
+      {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={() => make()}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
+      {#if needsModel && !readOnly && app.caps.start}<p class="ways">Or without it:{#if (b.answer?.recordings ?? 1) === 1}<OwnTranscript {take} onused={() => make()} />{/if}<button class="btn sm ghost" disabled={starting} onclick={() => make(true)}>Nobody speaks in it</button></p>{/if}
+      {@render wish()}
+      {#if !needsModel}<p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>{/if}
     </div>
   </div>
 {:else}
@@ -315,6 +338,7 @@
         <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
+        {@render wish()}
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
           {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
@@ -328,8 +352,8 @@
         {@render decision()}
         {#if b.busy}{@render progress()}
         {:else if b.newer}<div class="doing"><span>Rushes has a newer version.</span><button class="btn sm" onclick={() => b.edit('Switched to the newer version', { [`storyboard/${profile}`]: { rev: b.answer!.newest } })}>Show it</button></div>
-        {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" onclick={make}>Try again</button></div>
-        {:else if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={make}><Icon name="rerun" />Make again</button>{/if}
+        {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" onclick={() => make()}>Try again</button></div>
+        {:else if !readOnly && !shell.phone}<button class="btn ghost" data-command="board.make" title="Rushes looks at the footage again. Your changes stay." disabled={starting} onclick={() => make()}><Icon name="rerun" />Make again</button>{/if}
       </div>
     </header>
 
@@ -379,7 +403,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 
@@ -390,6 +414,8 @@
   .start p { font-size: var(--fs-lg); line-height: var(--lh-xl); color: var(--c-muted); }
   .start .faint { font-size: var(--fs-sm); color: var(--c-faint); }
   .start .btn { margin: var(--s-2) 0; }
+  .ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-4); }
+  .start .trouble span { text-align: left; }
   .trouble { display: inline-flex; align-items: center; gap: var(--s-3); color: var(--c-warning); }
   .reading { grid-template-rows: 1fr auto; align-items: end; }
   .read { display: flex; flex-direction: column; gap: var(--s-5); width: min(520px, 100%); align-self: center; align-items: flex-start; }
@@ -406,6 +432,14 @@
   .title::placeholder { color: var(--c-faint); }
   .title:hover { background: var(--c-surface); }
   .title:focus { background: var(--c-raised); outline: none; }
+  .asked { display: flex; align-items: baseline; gap: var(--s-4); max-width: 110ch; text-align: left; }
+  .asked > span { flex: none; }
+  .asked p { min-width: 0; margin: 0; overflow: hidden; color: var(--c-text); font-size: var(--fs-md); line-height: var(--lh-md); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .asked.whole p { display: block; white-space: pre-wrap; }
+  .read progress { appearance: none; width: 100%; height: 2px; border: 0; background: var(--c-line); }
+  .read progress::-webkit-progress-bar { background: var(--c-line); }
+  .read progress::-webkit-progress-value { background: var(--c-text); }
+  .read progress::-moz-progress-bar { background: var(--c-text); }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }

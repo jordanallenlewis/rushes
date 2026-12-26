@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { NewTable, NumbersTry } from './numbers';
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
@@ -81,11 +82,13 @@ import type {
   StyleUpdate,
   LookRead,
   LookSaved,
+  SpeechModel,
 } from './types';
 import type { Operation } from './editLog';
-import type { BoardAnswer, Making } from './storyboard';
+import type { BoardAnswer, Making, PageShot, WebPage } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Imports } from './imports';
+import type { StartChoices } from './start';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
 
@@ -211,6 +214,7 @@ export class Client {
       signoff: caps.signoff === true,
       new_take: caps.new_take === true,
       upload: caps.upload === true,
+      start: caps.start === true,
       upload_resume: caps.upload_resume === true,
       imports: caps.imports === true,
       doctor: caps.doctor === true,
@@ -403,8 +407,7 @@ export class Client {
   }
   /** Pair with the code read from that device's screen, so that each may use the other. `share`: switch on Others may use
    * this device as well. */
-  /** `share` also lets others use this device; `allow` goes on to the system's own question about that. */
-  pair(address: string, code: string, share = false, allow = false): Promise<PairAnswer> {
+  pair(address: string, code: string, share = false, allow?: string): Promise<PairAnswer> {
     return this.post('api/workers', { address, code, ...(share ? { share } : {}), ...(share && allow ? { allow } : {}) });
   }
   /** Offer a device this one uses to use this one too; its owner agrees there. Switches this device's sharing on.
@@ -436,15 +439,15 @@ export class Client {
   changeParts(body: { stop: true } | { remove: string }): Promise<Readiness> {
     return this.post<Readiness>('api/workers/local/readiness', body);
   }
-  decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
+  decide(body: { automatic: boolean } | { key: string; allow: boolean } | { stop: string }): Promise<Sharing> {
     return this.post<Sharing>('api/sharing/preparation', body);
   }
   sharing(): Promise<Sharing> {
     return this.get<Sharing>('api/sharing');
   }
-  /** `ask` goes on to the system's own question: allow with `on`, remove the permission without. */
-  setSharing(on: boolean, ask = false): Promise<Sharing> {
-    return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: true } : { on });
+  /** Continue sends the question id. Removing the permission sends forget: true. */
+  setSharing(on: boolean, ask: string | boolean = false): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: ask } : { on });
   }
   /** Remove the copies of footage paired devices sent here, except those in use. Only for the person at this device. */
   clearCopies(): Promise<SharingCleared> {
@@ -551,6 +554,18 @@ export class Client {
   }
   profilePreviewState(id: string): Promise<ProfilePreview> { return this.get<ProfilePreview>(`api/profile/preview/${enc(id)}`); }
   newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
+  /** A new project called after a recording, always one of its own (capabilities.start). */
+  newProject(file: string): Promise<NewTake> { return this.post<NewTake>('api/takes', { file }); }
+  start(take: string): Promise<StartChoices> { return this.get<StartChoices>(`api/takes/${enc(take)}/start`); }
+  /** Some of the choices; the others stay as they are. */
+  saveStart(take: string, some: Partial<Omit<StartChoices, 'named'>>): Promise<StartChoices> { return this.post<StartChoices>(`api/takes/${enc(take)}/start`, some); }
+  /** Remove a project that never got a recording. */
+  discard(take: string, mine: string[] = []): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`, mine.length ? { mine } : undefined); }
+  speech(profile: string, take?: string): Promise<SpeechModel> { return this.get<SpeechModel>('api/speech', { profile, take }); }
+  fetchSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile }); }
+  stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
+  /** The styles with what their cards are drawn from. */
+  stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }
   example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
   /** Name a project; null drops the manual name (the video's title shows again). */
   rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }
@@ -563,8 +578,23 @@ export class Client {
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
   storyboard(take: string, profile: string, query: { stamp?: string; rev?: string } = {}): Promise<BoardAnswer & { same?: boolean }> { return this.get(`api/takes/${enc(take)}/storyboard`, { profile, ...query }); }
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
-  storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
-  storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number, table?: NewTable): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile, table: table ? 1 : undefined }, { operations, seen, table }); }
+  /** Preview a table or its picture without saving either. */
+  storyboardNumbers(take: string, profile: string, body: Record<string, unknown>): Promise<NumbersTry> { return this.request('POST', `api/takes/${enc(take)}/storyboard/numbers`, { profile }, body); }
+  /** Open a web page to show it, or one that was opened before by its id. It changes nothing in the storyboard. */
+  pageOpen(take: string, profile: string, ask: { address: string; look: 'dark' | 'light'; fresh?: boolean } | { page: string }): Promise<WebPage> { return this.post(`api/takes/${enc(take)}/storyboard/page`, { profile, ...ask }); }
+  /** The chosen part of a page as a picture of the project. */
+  pageShot(take: string, profile: string, page: string, area: number[], line: number | null): Promise<PageShot> { return this.post(`api/takes/${enc(take)}/storyboard/page/shot`, { profile, page, area, ...(line === null ? {} : { line }) }); }
+  async pageOwn(take: string, profile: string, picture: Blob, address: string, look: 'dark' | 'light'): Promise<WebPage> {
+    const r = await fetch(this.url(`api/takes/${enc(take)}/storyboard/page/own`, { profile, look, ...(address ? { address } : {}) }), {
+      method: 'PUT', body: picture, headers: { 'Content-Type': 'application/octet-stream', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+    }).catch(() => { throw new ApiError(0, null); });
+    const env = await r.json().catch(() => null) as Envelope<WebPage> | null;
+    if (!r.ok || !env?.ok) throw new ApiError(r.status, env);
+    return env.data;
+  }
+  pagePicture(take: string, page: string): string { return this.url(`media/${enc(take)}/@page/${page}.jpg`, {}, true); }
+  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */
@@ -619,23 +649,23 @@ export class Client {
   /** The page that opens in a window of its own, where the person picks the file. */
   importUrl(take: string, place: string): string { return this.url(`api/imports/start/${enc(place)}`, { take }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
-  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
-    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);
-    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`;
+  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, /** Tells it from another file of its name (`markOf`). */ mark = ''): Promise<{ file: string; size: number }> {
+    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal, mark);
+    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`; const which = { mark: mark || undefined };
     await resumeUpload(file, {
-      status: () => this.get<{ offset: number; done: boolean }>(url),
-      send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
+      status: () => this.get<{ offset: number; done: boolean }>(url, which),
+      send: (blob, first, last, total, sent) => this.sendChunk(this.url(url, which), blob, `bytes ${first}-${last}/${total}`, sent, signal),
       stopped: () => !!signal?.aborted,
     }, onProgress);
     return { file: file.name, size: file.size };
   }
   /** Set from capabilities.upload_resume: an older serve takes whole files only. */
   resumable = false;
-  private sendChunk(path: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
+  private sendChunk(url: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new ApiError(0, null));
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', url);
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.setRequestHeader('Content-Range', range);
@@ -650,14 +680,16 @@ export class Client {
       signal?.addEventListener('abort', () => x.abort()); x.send(blob);
     });
   }
-  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
-    return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal);
+  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, mark = ''): Promise<{ file: string; size: number }> {
+    return this.put(`api/takes/${enc(take)}/upload/${enc(file.name)}`, file, onProgress, signal, { mark: mark || undefined });
   }
+  /** The name under which this very file is in the project already; '' when it is not, or the server cannot tell. */
+  async sentBefore(take: string, name: string, mark: string): Promise<string> { return (await this.get<{ there?: string }>(`api/takes/${enc(take)}/upload/${enc(name)}`, { mark })).there ?? ''; }
   /** A whole file as the body, with its progress. */
-  private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<T> {
+  private put<T>(path: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal, query: Record<string, string | undefined> = {}): Promise<T> {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', this.url(path, query));
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : file.size);

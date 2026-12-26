@@ -23,7 +23,7 @@ it('recovers progress after the worker goes offline', async () => {
   const request = vi.spyOn(app.client, 'readiness')
     .mockResolvedValueOnce({ job: { state: 'downloading', done: 12e6, total: 100e6 } })
     .mockResolvedValueOnce({ message: 'Computer offline. Reconnect and try again.' })
-    .mockResolvedValue({ tasks: [{ id: 'skin', name: 'Smooth skin', state: 'ready', missing: [] }] });
+    .mockResolvedValue({ summary: { state: 'ready', text: 'Ready to help. It can smooth skin.' }, tasks: [{ id: 'skin', name: 'Smooth skin', state: 'ready', missing: [] }] });
   render(Readiness, { id: 'one' });
   expect(await screen.findByRole('progressbar')).toHaveAttribute('value', '12000000');
   await screen.findByText(/Computer offline/, {}, { timeout: 4000 });
@@ -47,6 +47,60 @@ it('keeps the selection after a disk refusal and lets the owner retry', async ()
 const face = { id: 'mediapipe-face-landmarker', name: 'Face landmarks', size: 4e6, download: true, finish: true, licence: 'Apache-2.0' };
 const filters = { id: 'pytorch', name: 'Graphics filters', size: 2100e6, download: true, finish: true, licence: "BSD-3-Clause, with NVIDIA libraries under NVIDIA's own licence", fix: '' };
 const lacking = { parts: [face, filters], tasks: [{ id: 'skin/torch', name: 'Smooth skin', state: 'missing', missing: ['pytorch', face.id] }, { id: 'bokeh/torch', name: 'Blur the background', state: 'missing', missing: ['pytorch'] }] };
+const sound = { ...face, id: 'ced-base-onnx', name: 'Sound recognition' };
+
+it.each([false, true])('leaves unchecked models out of the graphics download and its size (retry %s)', async retry => {
+  const model = { ...face, size: 300e6 };
+  const job = retry ? { state: 'failed', ids: [face.id, filters.id], done: 0, total: 2400e6 } : undefined;
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ ...lacking, parts: [model, filters, sound], job });
+  render(Readiness, { id: 'local' });
+  await fireEvent.click(await screen.findByLabelText(/Face landmarks/));
+  const button = screen.getByRole('button', { name: retry ? /Try again/ : /Add graphics filters/ });
+  expect(button).toHaveTextContent('2.1 GB');
+  await fireEvent.click(button);
+  expect(request).toHaveBeenLastCalledWith('local', [filters.id]);
+  expect(screen.getByLabelText(/Face landmarks/)).not.toBeChecked();
+  request.mockRestore();
+});
+
+it('retries the unfinished graphics filters even when unrelated parts are missing', async () => {
+  const report = { ...lacking, parts: [...lacking.parts, sound] };
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValueOnce(report)
+    .mockResolvedValue({ ...report, parts: [filters, sound], job: { state: 'failed', ids: [filters.id], done: 4e6, total: 2104e6 } });
+  render(Readiness, { id: 'local' });
+  await fireEvent.click(await screen.findByRole('button', { name: /Add graphics filters/ }));
+  expect(request).toHaveBeenLastCalledWith('local', [face.id, filters.id]);
+  await fireEvent.click(await screen.findByRole('button', { name: /Try again/ }));
+  expect(request).toHaveBeenLastCalledWith('local', [filters.id]);
+  request.mockRestore();
+});
+
+it('keeps exclusions when reopening a failed download on Hardware', async () => {
+  const report = { parts: [face, sound] };
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValueOnce(report)
+    .mockResolvedValue({ ...report, job: { state: 'failed', ids: [sound.id], done: 0, total: 4e6 } });
+  const pairing = render(Readiness, { id: 'one' });
+  await fireEvent.click(await screen.findByLabelText(/Face landmarks/));
+  await fireEvent.click(screen.getByText(/Download what's missing/));
+  expect(request).toHaveBeenLastCalledWith('one', [sound.id]);
+  pairing.unmount();
+  render(Readiness, { id: 'one' });
+  await fireEvent.click(await screen.findByRole('button', { name: /Try again/ }));
+  expect(request).toHaveBeenLastCalledWith('one', [sound.id]);
+  expect(screen.getByLabelText(/Face landmarks/)).not.toBeChecked();
+  request.mockRestore();
+});
+
+it('does not guess which parts to retry when the previous choice is missing', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({
+    parts: [face, sound], job: { state: 'failed', done: 0, total: 4e6 }
+  });
+  render(Readiness, { id: 'one' });
+  await screen.findByLabelText(/Face landmarks/);
+  expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
+  expect(screen.getByText(/choose the parts again/i)).toBeVisible();
+  request.mockRestore();
+});
 
 it('adds the graphics filters with everything skin smoothing needs, and can stop', async () => {
   const request = vi.spyOn(app.client, 'readiness').mockResolvedValueOnce(lacking)
@@ -73,6 +127,18 @@ it('asks once before it removes the graphics filters', async () => {
   request.mockRestore(); change.mockRestore();
 });
 
+it('names a shared update once and keeps each affected step in Details', async () => {
+  const parts = ['Smooth skin', 'Blur the background', 'Export video', 'Transcribe'].map(does => ({
+    id: does, does, name: 'Rushes update', finish: true, download: false, licence: 'Apache-2.0', size: null
+  }));
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ parts });
+  render(Readiness, { id: 'one' });
+  await screen.findByText('Details');
+  expect(screen.getByRole('status').textContent?.match(/Rushes update/g)).toHaveLength(1);
+  for (const part of parts) expect(screen.getByText(part.does.toLowerCase(), { exact: false })).toBeInTheDocument();
+  request.mockRestore();
+});
+
 it('names only what can be finished, and how', async () => {
   const speech = { id: 'faster-whisper', name: 'English speech model', size: null, download: false, finish: false, licence: 'MIT', fix: 'The first transcription downloads it.' };
   const other = { ...filters, download: false, finish: false, size: null };
@@ -84,5 +150,56 @@ it('names only what can be finished, and how', async () => {
   request.mockResolvedValue({ parts: [speech, { ...other, finish: true, fix: 'Open Rushes there, then Hardware, and choose Add graphics filters.' }], tasks: [] });
   render(Readiness, { id: 'one' });
   expect(await screen.findByText(/Finish setup on the shared computer for Graphics filters. Open Rushes there/)).toBeVisible();
+  request.mockRestore();
+});
+
+const summary = { state: 'partly' as const, text: 'Partly ready. It can export video. Parts are missing to separate a person.' };
+const person = { id: 'birefnet', name: 'Person separation', does: 'Separates you from the background', size: 224e6, download: true, finish: true, licence: 'MIT' };
+
+it('says whether a computer is ready and with what, and names a part by what it does', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ summary, parts: [person], tasks: [] });
+  render(Readiness, { id: 'one' });
+  expect(await screen.findByText(summary.text)).toBeVisible();
+  expect(screen.getByLabelText(/Separates you from the background/)).toBeChecked();
+  expect(screen.getByText('Person separation · 224.0 MB · MIT')).toBeVisible();
+  request.mockRestore();
+});
+
+it('shows a paused download as waiting for space, goes on by itself, and offers another try after a failure', async () => {
+  const message = 'Paused: the disk is full. Free 160 MB more on that computer, and it goes on by itself.';
+  const report = { summary, parts: [person], tasks: [] };
+  const request = vi.spyOn(app.client, 'readiness')
+    .mockResolvedValueOnce({ ...report, job: { state: 'paused', message, done: 90e6, total: 224e6, need: 160e6 } })
+    .mockResolvedValueOnce({ ...report, job: { state: 'downloading', done: 100e6, total: 224e6 } })
+    .mockResolvedValue({ ...report, job: { state: 'failed', ids: [person.id], message: 'Download failed.', done: 100e6, total: 224e6 } });
+  render(Readiness, { id: 'one' });
+  expect(await screen.findByText(/Free 160 MB more on that computer.*What has arrived is kept/)).toBeVisible();
+  expect(screen.getByRole('progressbar')).toHaveAttribute('value', '90000000');
+  expect(screen.queryByRole('button', { name: /Download what's missing/ })).toBeNull();
+  await screen.findByText(/Downloading 100.0 MB/, {}, { timeout: 4000 });
+  const again = await screen.findByRole('button', { name: 'Try again (224.0 MB)' }, { timeout: 4000 });
+  await fireEvent.click(again);
+  expect(request).toHaveBeenLastCalledWith('one', ['birefnet']);
+  request.mockRestore();
+});
+
+it('a paused download on this computer can be stopped', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ summary, parts: [person], tasks: [], job: { state: 'paused', message: 'Paused.', done: 1, total: 2 } });
+  const change = vi.spyOn(app.client, 'changeParts').mockResolvedValue({ summary, parts: [person], tasks: [] });
+  render(Readiness, { id: 'local' });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+  expect(change).toHaveBeenCalledWith({ stop: true });
+  request.mockRestore(); change.mockRestore();
+});
+
+it('offers the update where this computer can update itself', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ message: 'Update Rushes on this computer.', step: 'Choose Check for Updates.', can_update: true });
+  const { unmount } = render(Readiness, { id: 'one' });
+  expect(await screen.findByRole('link', { name: 'Check for updates' })).toHaveAttribute('href', '#/settings/updates');
+  unmount();
+  request.mockResolvedValue({ message: 'Update Rushes on the other device.', step: 'Choose Check for Updates there.', can_update: false });
+  render(Readiness, { id: 'one' });
+  expect(await screen.findByText(/on the other device/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Check for updates' })).toBeNull();
   request.mockRestore();
 });

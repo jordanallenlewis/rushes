@@ -451,6 +451,7 @@ def _take_ctx(tmp_path: Path, fit: str = "reframe"):
     from rushes.artifacts import write_artifact
     from rushes.pipeline import Ctx
     from rushes.profiles import load
+    from rushes.stages.captions import output_words
     from rushes.stages.cut import timeline
 
     take = tmp_path / "take"
@@ -488,15 +489,13 @@ def _take_ctx(tmp_path: Path, fit: str = "reframe"):
     write_artifact(ctx.w("picture.json"), "picture", plan)
     write_artifact(ctx.w("sentences.json"), "sentences", [{"id": i, "t0": a, "t1": b, "text": t} for i, a, b, t in SENTS])
 
-    def out(t: float) -> float:
-        return t - 0.5 if t < 6.0 else t - 6.5 + 5.5
-
-    words = []
+    source = []
     for _i, a, b, text in SENTS:
         ws = text.split()
         d = (b - a) / len(ws)
-        words += [[round(out(a + k * d), 3), round(out(a + (k + 1) * d) - 0.02, 3), w] for k, w in enumerate(ws)]
-    write_artifact(ctx.w("words_out.json"), "words_out", words)
+        source += [{"t0": round(a + k * d, 3), "t1": round(a + (k + 1) * d - 0.02, 3), "w": w} for k, w in enumerate(ws)]
+    write_artifact(ctx.w("words.json"), "words", source)
+    write_artifact(ctx.w("words_out.json"), "words_out", output_words(source, pieces))
     faces = [{"t": k / 5, "box": [_face_x(k / 5) / MW, 200 / MH, FACE / MW, FACE / MH], "score": 0.9} for k in range(60)]
     for s in faces:
         s |= {"yaw": 0.0, "pitch": 0.0, "frontal": True, "n": 1}
@@ -620,9 +619,6 @@ def _add_after_hook_sting(ctx, tmp_path: Path) -> tuple[float, float]:
         }
     )
     write_artifact(ctx.w("edl.json"), "edl", edl)
-    words = read_artifact(ctx.w("words_out.json"), "words_out")
-    words = [[a + 1.5, b + 1.5, w] if a >= 5.5 else [a, b, w] for a, b, w in words]
-    write_artifact(ctx.w("words_out.json"), "words_out", words)
     sr = 48000
     t = np.arange(12 * sr) / sr
     mix = (0.03 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)

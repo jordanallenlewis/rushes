@@ -88,3 +88,117 @@ def test_halfway_never_parts_a_name():
 
 def test_a_block_ends_without_a_comma():
     assert [w.text for w in W.shown(said("we don't know,"))] == ["we", "don\u2019t", "know"]
+
+
+WHOLE = [
+    ("Dr. Smith moved to St. Louis last year.", ["Dr. Smith", "St. Louis"]),
+    ("Leonardo da Vinci never finished the Battle of Anghiari on that wall.", ["Leonardo da Vinci", "Battle of Anghiari"]),
+    ("About two thirds of the Bank of America staff said no to it.", ["two thirds", "Bank of America"]),
+    ("They moved there in nineteen ninety nine with one hundred and ten people.", ["nineteen ninety nine", "one hundred and ten"]),
+    ("On July 4 1976 the Viking 1 lander was three point five hours late.", ["July 4 1976", "Viking 1", "three point five hours"]),
+    ("The iPhone 15 Pro has version 17.2 on it and weighs 187 g.", ["iPhone 15 Pro", "version 17.2", "187 g"]),
+    ("You have fifteen minutes to get from chapter 3 to page 12.", ["fifteen minutes", "chapter 3", "page 12"]),
+    ("It costs twenty five dollars and fifty cents a month.", ["twenty five dollars", "fifty cents"]),
+    ("The U.S. Army met J. R. Miller at the University of the West Indies.", ["U.S. Army", "J. R. Miller", "University of the West Indies"]),
+    ("We grew twenty-five percent to 20-30 percent in No. 5 at 3 o'clock.", ["twenty-five percent", "20-30 percent", "No. 5", "3 o'clock"]),
+    ("It costs 3 to 4 dollars and takes two and a half times as long.", ["3 to 4 dollars", "two and a half times"]),
+    ("Das haben schon 25 Millionen Menschen in 5 Jahren zu 25 Prozent gesehen.", ["25 Millionen Menschen", "5 Jahren", "25 Prozent"]),
+    ("Hace 10 años eran cinco 20 por ciento de todos.", ["10 años", "20 por ciento"]),
+    ("The biggest storm in the twenty-first century came in 2020 an hour later.", ["twenty-first century"]),
+    ("That is what van Gogh wrote about Alexander the Great in his letters.", ["van Gogh", "Alexander the Great"]),
+]  # fmt: skip
+
+
+def blocks(text: str) -> list[list[W.Word]]:
+    ws = said(text)
+    score = W.weights(ws, [False] * (len(ws) - 1) + [True])
+    return [W.set_lines(W.levels(g, [score[w.i] for w in g]), width, (9.0, 6.0), 1.0)[0] for g in W.split_groups(ws)]
+
+
+def test_names_and_numbers_of_every_kind_stay_on_one_line():
+    for text, kept in WHOLE:
+        rows = [ln for g in blocks(text) for ln in lines(g)]
+        for name in kept:
+            assert any(name in ln for ln in rows), (name, rows)
+
+
+def test_a_name_or_a_spoken_number_has_one_size():
+    """ "New York" small beside a large "City" reads as two things. Figures may be large before their unit."""
+    for text, name in [("We look at the sky above New York City.", "New York City"), ("He was born in nineteen ninety nine.", "nineteen ninety nine"),
+                       ("We met Mary Smith.", "Mary Smith"), ("We love van Gogh.", "van Gogh"),
+                       ("It took two and a half hours.", "two and a half"), ("It grew 5 to 10 percent.", "5 to 10")]:  # fmt: skip
+        ws = [w for g in blocks(text) for w in g]
+        part = [w.level for w in ws if W.bare(w.text) in name.lower().split()]
+        assert len(part) == len(name.split()) and set(part) == {"strong"}, (text, part)
+    ws = [w for g in blocks("We raised $25 million for it.") for w in g]
+    assert [w.level for w in ws if w.text in ("$25", "million")] == ["big", "plain"]
+
+
+def test_the_big_word_is_two_to_three_times_the_rest():
+    rest = [v for k, v in W.SIZES.items() if k != "big"]
+    assert all(2 <= W.SIZES["big"] / v <= 3 for v in rest)
+
+
+def test_the_word_that_is_set_against_another_is_the_big_one():
+    for text, big in [("You can't fix what you can't see.", "see"), ("It is not about the money, it is about the people.", "people"),
+                      ("We do not need more time, we need more courage.", "courage")]:  # fmt: skip
+        ws = said(text)
+        assert W.bare(next(w.text for w in W.levels(ws, W.weights(ws)) if w.level == "big")) == big, text
+
+
+def test_a_sentence_has_one_big_word_unless_figures_ask_for_more():
+    """However many blocks it takes: the most telling word of all, not one in each (#1047)."""
+    from rushes.stages.spokentype import ALSO_BIG
+
+    for text, want in [("We visited Paris in May, and never again, because the cheapest room costs 40 dollars and nobody told us.", ["40"]),
+                       ("I think the important thing you can do is to start long before you are ready.", ["ready"])]:  # fmt: skip
+        ws = said(text)
+        score = W.weights(ws, [False] * (len(ws) - 1) + [True])
+        groups = [(g, [score[w.i] for w in g]) for g in W.split_groups(ws)]
+        top = max(W.leading(g, q) for g, q in groups)
+        big = [
+            w.text
+            for g, q in groups
+            for w in W.levels(g, q, big=W.leading(g, q) >= min(ALSO_BIG, top - 1e-9))
+            if w.level == "big"
+        ]
+        assert len(groups) >= 2 and [W.bare(b) for b in big] == want, big
+
+
+def test_a_name_has_no_middle_to_break_at():
+    ws = said("New York City Hall")
+    assert W.halfway(ws) == 0
+
+
+def test_a_block_has_at_most_four_lines():
+    for text in ["one two", "We looked at every single picture of the sky that they had ever sent us", "a b c d e f g h i j k l"]:
+        ws = said(text)
+        laid, _ = W.set_lines(W.levels(ws, W.weights(ws)), width, (2.0, 40.0), 1.0)  # narrow and high: many lines would fit
+        assert laid[-1].line + 1 <= 4
+
+
+def test_a_block_does_not_end_on_a_word_the_next_one_takes_away_at_once():
+    ws = [W.Word(i, t, t + 0.1, w) for i, (w, t) in enumerate([("we", 0.0), ("saw", 0.3), ("that", 0.6), ("it", 1.0), ("and", 1.06),
+          ("they", 1.4), ("said", 1.8), ("this", 2.2), ("was", 2.6), ("right", 3.0)])]  # fmt: skip
+    ends = [g[-1].text for g in W.split_groups(ws)[:-1]]
+    assert "it" not in ends
+
+
+def test_compound_numbers_ending_in_one_keep_their_unit():
+    for tens in "twenty thirty forty fifty sixty seventy eighty ninety".split():
+        for unit in ("miles", "years", "percent"):
+            phrase = f"{tens} one {unit}"
+            assert any(phrase in ln for g in blocks(f"We drove {phrase} today.") for ln in lines(g))
+    assert W.ties("one hundred and one miles".split()) == [True] * 4
+    assert W.ties("one point one seconds".split()) == [True] * 3
+    assert W.ties("the last one did".split()) == [False] * 3
+
+
+def test_a_repeated_name_includes_its_and():
+    for name in "Johnson Smith Brown Lee Baker Jones".split():
+        for join in ("and", "&"):
+            phrase = f"{name} {join} {name}"
+            assert any(phrase in ln for g in blocks(f"She works at {phrase}.") for ln in lines(g))
+            assert W.ties(f"{name} {join} {name}".split()) == [True, True]
+    for pair in ("Pat and Kim", "London and Paris", "Rain and rain", "Wait, and Wait", "Wait. and Wait"):
+        assert W.ties(pair.split()) == [False, False]

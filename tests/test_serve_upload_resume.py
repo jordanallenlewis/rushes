@@ -145,3 +145,42 @@ def test_startup_expires_upload_without_another_request(root):
     os.utime(partial, (1, 1))
     with make_client(root):
         assert not partial.exists()
+
+
+def test_two_files_of_one_name_are_never_joined(root):
+    """Cancelled at the half, then another file of the same name and size: each has a part of its own."""
+    c, url = make_client(root), "/api/takes/take1/upload/C0001.mp4"
+
+    def put(data, first, last, mark):
+        head = {**AUTH, "Content-Range": f"bytes {first}-{last}/{len(data)}"}
+        return c.put(f"{url}?mark={mark}", content=data[first : last + 1], headers=head)
+
+    def at(mark):
+        return c.get(f"{url}?mark={mark}", headers=AUTH).json()["data"]
+
+    one, two, a, b = b"1" * 1000, b"2" * 1000, "a" * 16, "b" * 16
+    assert put(one, 0, 599, a).status_code == 202
+    assert (at(a)["offset"], at(b)["offset"]) == (600, 0)
+    assert put(two, 600, 999, b).status_code == 416
+    assert put(two, 0, 999, b).status_code == 201
+    assert (root / "take1" / "C0001.mp4").read_bytes() == two
+    assert (at(b)["done"], at(b)["there"], at(a)["there"]) == (True, "C0001.mp4", "")  # known again after a reload
+    assert c.put(f"/api/takes/take1/upload/C0001 2.mp4?mark={a}", content=one, headers=AUTH).status_code == 201
+    assert at(a)["there"] == "C0001 2.mp4"  # under whatever name it is
+    files = c.get("/api/takes/take1/files", headers=AUTH).json()["data"]["files"]
+    assert {f["name"]: f.get("mark") for f in files if f["name"].startswith("C0001")} == {"C0001.mp4": b, "C0001 2.mp4": a}
+    (root / "take1" / "C0001.mp4").write_bytes(one)
+    assert at(b)["there"] == ""  # replaced since
+    assert c.get(f"{url}?mark=../x", headers=AUTH).status_code == 400
+    small = "/api/takes/take1/upload/small.mp4?mark=" + "c" * 16
+    assert c.put(small, content=b"x", headers=AUTH).status_code == 201
+    assert c.get(small, headers=AUTH).json()["data"]["there"] == "small.mp4"
+
+
+def test_an_old_part_with_a_mark_is_removed_too(root):
+    c = make_client(root)
+    old = root / "take1" / f".big.mp4~{'a' * 16}.resume"
+    old.write_bytes(b"x")
+    os.utime(old, (1, 1))
+    status(c)
+    assert not old.exists()

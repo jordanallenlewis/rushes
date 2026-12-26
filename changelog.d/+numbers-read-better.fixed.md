@@ -1,0 +1,1 @@
+In a table for a picture of numbers, years in a column called `TIME` or `TIME_PERIOD` are years, "by latitude" finds a column called `lat`, and a title that says how a column's name begins chooses it. A single row out of its place is sorted without a question; weeks, months and times of a clock are asked about as before

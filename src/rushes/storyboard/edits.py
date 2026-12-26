@@ -7,8 +7,9 @@ holds the examples both must agree on.
 Entries, each one small thing so that every change can be undone on its own, in any order:
 ``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
 ``beats/<id>/seen`` {seen: the picture over the part, with the ones after it as ``more``, or ``{kind: filmed}`` for none}, ``beats/<id>/type@<ms>``
-{type: a change to the large words from that word on}, ``order/<id>`` {rank}, ``title`` text,
-``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), ``offers/<id>`` {left: true} (a picture that was offered and not taken, ``rushes.storyboard.offers``), and
+{type: a change to the large words from that word on}, ``beats/<id>/fit`` {fit: per clip what decides which part of it shows}
+(written with an edit of the part, never by a person; ``rushes.storyboard.in_time``), ``order/<id>`` {rank}, ``title`` text,
+``brief`` text, ``scenes/<recording and time>`` {file, t, until, scene}: numbers shown on a part (`numbers`), ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), ``offers/<id>`` {left: true} (a picture that was offered and not taken, ``rushes.storyboard.offers``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
 
@@ -26,8 +27,11 @@ import math
 import re
 from typing import Any
 
+from ..clip_time import SENTENCE_S, times
 from ..contract import RushesError
+from ..edit_log import AUTOMATIC
 from .board import STUMBLE_GAP_S, spell
+from .run_on import played
 
 LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
 PART_MIN_S = 0.5  # a part shorter than this is no part
@@ -44,7 +48,7 @@ PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
 LARGE = "type@"  # beats/<id>/type@<ms>: a change to the words shown large
 PART_KINDS = (*PART_FIELDS, LARGE)  # everything that can be changed about one part
-SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "offers")
+SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "scenes", "offers")
 
 
 def r3(x: float) -> float:
@@ -100,11 +104,32 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
         elif join == "end" or (join == "none" and follows.get(a["id"]) != b["id"]):
             join = "cut"  # it ran straight on into a part that is not there any more
         a["join"] = join
+    _runs_on(doc, kept)
     known = {r["id"] for r in rows}
-    lost = sorted(k for k in entries if k.startswith(("beats/", "order/")) and k.split("/")[1] not in known)
+    own = (k for k in entries if k.startswith(("beats/", "order/")) and not AUTOMATIC.fullmatch(k))
+    lost = sorted(k for k in own if k.split("/")[1] not in known)
     notes = _edge_notes(doc, words, kept)
     more = {"edges": notes} if notes else {}
     return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost, **more}
+
+
+def _runs_on(doc: dict, kept: list[dict]) -> None:
+    """``on`` for a part whose last picture goes on in the next one (``run_on``): for how many seconds, over every part it
+    fills. Its clip is fitted to the words for all of that time (``in_time.fits``), so it never jumps between two parts."""
+    if not any((b.get("seen") or {}).get("runs_on") for b in doc["beats"]):
+        return
+    from .bind import _shown  # noqa: PLC0415 - it reads this module
+
+    pics = {b["id"]: _shown({"seen": b.get("seen") or {"kind": "speaker"}}) for b in [*doc["beats"], *doc["left_out"]]}
+    for a, b in reversed(list(zip(kept, kept[1:]))):
+        mine, then = pics[a["id"]], pics[b["id"]]
+        if not mine or not then or not then[0].get("runs_on") or then[0].get("start") or then[0]["file"] != mine[-1]["file"]:
+            continue
+        at = lambda r, s: played(r["spans"], s["start"]["t"]) if s.get("start") else 0.0  # noqa: E731
+        if at(a, mine[-1]) + float(mine[-1].get("hold") or a["s"]) < a["s"] - 0.05:
+            continue  # it ends before its part does
+        on = min([b["s"], float(then[0].get("hold") or b["s"]), *(at(b, s) for s in then[1:2])])
+        a["on"] = r3(on + (b.get("on", 0.0) if len(then) == 1 and on >= b["s"] - 0.05 else 0.0))
 
 
 def _why_not(said: dict | None, side: str, t: float) -> str | None:
@@ -168,16 +193,19 @@ def filmed(seen: dict | None) -> dict:
 
 
 def pictured(doc: dict, entries: dict[str, Any]) -> dict:
-    """The storyboard with the pictures somebody chose by hand in place of the proposed ones."""
+    """The storyboard with the pictures somebody chose by hand in place of the proposed ones, which stay beside them as
+    ``proposed``. Works on one that was made with other edits as well."""
+    parts = [*doc["beats"], *doc["left_out"]]
     chosen = {k.split("/")[1]: v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")}
-    if not chosen:
+    if not chosen and not any("proposed" in b for b in parts):
         return doc
 
     def part(b: dict) -> dict:
+        first = b.get("proposed", b.get("seen"))
         if (new := chosen.get(b["id"])) is None:
-            return b
-        own = filmed(b.get("seen"))
-        return {**b, "seen": own if new["kind"] == "filmed" else {**new, "otherwise": own}}
+            return {k: v for k, v in b.items() if k != "proposed"} | {"seen": first} if "proposed" in b else b
+        own = filmed(first)
+        return {**b, "seen": own if new["kind"] == "filmed" else {**new, "otherwise": own}, "proposed": first}
 
     return {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
 
@@ -223,13 +251,19 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             raise _no(f"This is longer than {BRIEF_MOST} characters.")
         if section in ("storyboard", "brief", "strategy", "sound", "offers"):
             continue
+        if section == "scenes":
+            from . import numbers  # noqa: PLC0415
+
+            if value is not None and not numbers.row_ok(value, list(parts.values())):
+                raise _no("This picture of numbers does not fit the storyboard.", "Reload the page and make it again.")
+            continue
         key, _, what = rest.partition("/")
         if key not in parts:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
             continue
         kind = LARGE if what.startswith(LARGE) and what[len(LARGE) :].isdigit() else what
-        if kind not in PART_KINDS:
+        if kind not in PART_KINDS and what != "fit":  # ``fit`` is written by Rushes, with a change
             raise _no("This change does not belong to the storyboard.")
         if kind == LARGE:
             from .large_type import check as fits  # noqa: PLC0415
@@ -237,8 +271,8 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             if value is not None and not (set(value) == {"type"} and fits(value["type"])):
                 raise _no("This change does not fit the large words.")
             continue
-        field = PART_FIELDS.get(what)
-        if field is None or (value is not None and set(value) != {field}):
+        field = PART_FIELDS.get(what, "fit")
+        if value is not None and (set(value) - ({"free"} if what == "fit" else set()) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]
         if value is not None and field in ("t0", "t1") and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:
@@ -286,9 +320,15 @@ def check_result(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> 
 
 # ------------------------------------------------------------------------------------------------- words and captions
 def words_of(doc: dict, files: dict[str, list[dict]], unclean: dict[str, dict] | None = None) -> dict[str, dict]:
-    """``words`` for ``resolve``: per part what is said in it and how close the next voice is. ``files``: file -> words;
-    ``unclean``: file -> the words without a clean start or end (``read.edge_words``)."""
-    out = {}
+    """``words`` for ``resolve``: per part what is said in it and how close the next voice is, and the ``times`` that are
+    named there (``clip_time.times``), where there are any. ``files``: file -> words; ``unclean``: file -> the words without
+    a clean start or end (``read.edge_words``)."""
+    out: dict[str, dict] = {}
+    named: dict[str, list] = {}  # file -> the times that are named in it, and whether that word plays
+    for n in {b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}:
+        parts = [(b["at"], b["heard"]["trims"]) for b in doc["beats"] if b["at"]["file"] == n]
+        marks = times([(w["w"], w["t0"]) for w in files.get(n) or []])
+        named[n] = [(m, any(_plays(m[0], at, trims) for at, trims in parts)) for m in marks]
     for b in [*doc["beats"], *doc["left_out"]]:
         at, rows = b["at"], files.get(b["at"]["file"]) or []
         mine = [k for k, w in enumerate(rows) if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
@@ -302,7 +342,20 @@ def words_of(doc: dict, files: dict[str, list[dict]], unclean: dict[str, dict] |
             "after": min((r3(w["t0"]) for w in rows if w["t0"] >= at["t1"] - 0.02), default=None),
             **{key: spots for key, spots in no.items() if spots},
         }
+        # the times that are named in its sentences, also just outside it, as long as the words are in the video
+        own = [
+            [r3(x) for x in m]
+            for m, plays in named[at["file"]]
+            if m[1] <= at["t1"] and m[2] >= at["t0"] and at["t0"] - SENTENCE_S <= m[0] <= at["t1"] + SENTENCE_S
+            and (plays or _plays(m[0], at, b["heard"]["trims"]))
+        ]  # fmt: skip
+        if own:
+            out[b["id"]]["times"] = own
     return out
+
+
+def _plays(t: float, at: dict, trims: list[list[float]]) -> bool:
+    return at["t0"] - 0.02 <= t <= at["t1"] and not any(a <= t < b for a, b in trims)
 
 
 def taken_out(t0: float, t1: float, trims: list[list[float]]) -> bool:

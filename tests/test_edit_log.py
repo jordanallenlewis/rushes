@@ -1,6 +1,7 @@
 """Shared replay contract and the take's append boundary."""
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
@@ -271,3 +272,45 @@ def test_a_changed_row_is_checked_again():
     good["at"] = "yesterday"
     with pytest.raises(RushesError):
         edit_log.add_up({}, [good])
+
+
+def test_every_list_of_edits_json_has_a_place_in_the_history(tmp_path):
+    """Drawn scenes and large words written by hand once made the whole history of a take unreadable."""
+    known = set(edit_log._validator("edits").schema["properties"]) - {"schema"}
+    assert known <= set(edit_log._PLAIN)
+    rows = {"scenes": [{"t": 1.5, "hide": True}], "type": [{"t": 2.5, "off": True}]}
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": edit_log.schema_id("edits"), **rows}))
+    start = edit_log.load(tmp_path)["start"]
+    assert start == {"scenes/1.5": rows["scenes"][0], "type/2.5": rows["type"][0]}
+    entry = edit_log._validator("edit_log").schema["$defs"]["entry"]["pattern"]
+    lists = [k for k in known if edit_log._validator("edits").schema["properties"][k].get("type") == "array"]
+    assert [k for k in lists if not re.search(entry, f"{k}/x")] == []
+
+
+HALF = "cut in two \ud83d"
+
+
+@pytest.mark.parametrize(
+    "change", [{"say": HALF}, {"set": [{"entry": "title", "to": HALF}]}, {"set": [{"entry": f"order/{HALF}", "to": {"rank": 1}}]}]
+)
+def test_half_a_character_is_refused(tmp_path, change):
+    row = dict(OPS["show"], op="half") | change
+    for add in (edit_log.append, lambda take, r: edit_log.write(take, [r])):
+        with pytest.raises(RushesError, match="half a character"):
+            add(tmp_path, row)
+    assert not (tmp_path / edit_log.LOG).exists()
+    edit_log.append(tmp_path, dict(row, say="whole 😀", set=[{"entry": "title", "to": "whole 😀"}]))
+
+
+def test_a_log_with_half_a_character_can_be_read(tmp_path):
+    """One that an earlier Rushes wrote: every answer to the page has to be text that can be sent."""
+    rows = [{"schema": edit_log.SCHEMA, "start": {}}, dict(OPS["show"], op="old", say=HALF, set=[{"entry": "title", "to": HALF}])]
+    raw = "".join(json.dumps(r) + "\n" for r in rows)
+    (tmp_path / edit_log.LOG).write_text(raw)
+    (tmp_path / "edits.json").write_text(json.dumps({"captions": [{"t": 1.0, "text": HALF}]}))
+    for _ in range(2):
+        history = edit_log.load(tmp_path)
+        json.dumps(history, ensure_ascii=False).encode()
+        assert edit_log.snapshot(tmp_path)["title"] == "cut in two \ufffd"
+    edit_log.append(tmp_path, dict(OPS["show"], op="new", set=[{"entry": "title", "to": "New"}]))
+    assert (tmp_path / edit_log.LOG).read_text().startswith(raw)  # what was recorded stays

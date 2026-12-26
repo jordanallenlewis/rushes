@@ -1,7 +1,10 @@
 # Model weights
 
 Rushes never hosts weights. `components/registry.yaml` (the `models:` list) points each model at its upstream release
-file with a sha256 and a size. Downloading is a separate, explicit step; `rushes run` never touches the network.
+file with a sha256 and a size. Downloading these is a separate, explicit step: by default
+`rushes run` downloads none of them. Two models are not in this list and come by themselves: the speech model of
+faster-whisper, from Hugging Face the first time it is used, and an image model you name for
+[`local:diffusers`](generate.md) when it is not on the computer yet.
 
 ```
 rushes models list                  # id, tier, licence, size, status (fetched | missing | unavailable)
@@ -18,12 +21,14 @@ Store: `$RUSHES_MODELS`, else `<user cache>/models/<id>/` (`$XDG_CACHE_HOME/rush
 
 A fresh install has no models. The **core set** (`core_set: true` in the registry) is the permissively licensed
 models a default run uses: face finding (`yunet`, `mediapipe-face-detector`), face landmarks
-(`mediapipe-face-landmarker`), the MediaPipe segmenters (21 MB together) and the word aligner the built-in profiles'
+(`mediapipe-face-landmarker`, `face-landmarker`), the MediaPipe segmenters (25 MB together) and the word aligner the built-in profiles'
 filler and false-start cuts need (`wav2vec2-base-960h-onnx`, 378 MB; it also needs the `align` extra). About 400 MB in
 all. `rushes models fetch --core` fetches all of them, and `rushes doctor` prints that command while any is missing
 (and whether filler cuts can run).
 
-`rushes run` still never downloads by default (runs stay offline-safe). When a stage degrades because a model is
+`rushes run` does not download any of these by default. It does fetch the speech model the first time it transcribes with
+faster-whisper; after that a run needs no network. (For a speech model Rushes does not know by name, the library asks Hugging
+Face for a newer one each time.) When a stage degrades because a model is
 missing (analyze finds no face engine; transcribe cannot align the words for filler cuts; the thumbnail cut-out has no
 BiRefNet model and no remote worker offers it),
 the run logs one `WARNING` per run naming the command, and emits a `notice` event (`kind`, `message`, `fix`,
@@ -46,6 +51,7 @@ A wrong hash or size stores nothing (`stage_failed`). A plugin-tier model is ref
 | yunet | MIT | core | 0.2 MB |
 | mediapipe-face-detector | Apache-2.0 | core | 0.2 MB |
 | mediapipe-face-landmarker | Apache-2.0 | core | 3.8 MB |
+| face-landmarker | Apache-2.0 | core | 3.8 MB |
 | birefnet-portrait | MIT | core | 973 MB |
 | birefnet-general-lite | MIT | core | 224 MB |
 | birefnet-hr-matting | MIT | core | 1.1 GB |
@@ -53,6 +59,7 @@ A wrong hash or size stores nothing (`stage_failed`). A plugin-tier model is ref
 | video-depth-anything-small | Apache-2.0 | core | 116 MB |
 | depth-anything-v2-small | Apache-2.0 | core | 99 MB |
 | wav2vec2-base-960h-onnx | Apache-2.0 | core | 378 MB |
+| ced-base-onnx | Apache-2.0 | core | 87 MB |
 
 Deliberately not registered: rembg's default `u2net` and `bria-rmbg` (non-commercial), and Video Depth Anything
 Base/Large (CC-BY-NC-4.0). Video Depth Anything publishes PyTorch weights only; Depth Anything V2 Small has an ONNX export.
@@ -73,7 +80,7 @@ propose, tier by tier, and code validates every proposal:
    counts, so another service on one of those ports is ignored. The first detection in a run logs the server's URL
    and model id, so you can see where transcripts go. In agent sessions (`RUSHES_AGENT_GUARD=1`) there is no
    detection: a local model is used only when the profile names it (`llm.provider = "openai-compatible"`). The local tier
-   uses `llm.local_model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
+   uses `llm.local_model`, else `llm.model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
    authorization header.
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment
    variable named in `llm.api_key_env`, or the SDK's own login). You can also [choose a signed-in program](agents.md#using-a-signed-in-program-for-text)
@@ -91,10 +98,13 @@ no outbound call, in any of these cases:
 - the project is restricted (a scan drop, or redaction boxes in `edits.json` or `work/scan.json`);
 - no take is bound to the call: the check fails closed. Every stage is bound, and so is `rushes feedback apply --propose`.
 
-The stage then keeps its local or rules result, and the attempt record says why. A model on loopback is not a
-disclosure and is not checked. The scan writes coverage records (source digest, member, modality, interval, detector
-and version, policy revision, state) to `work/scan.json`, also when it is disabled. Every network call in the code is
-listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not.
+The stage then keeps its local or rules result, and the attempt record says why. A model on loopback is not a disclosure
+and is not checked. The scan writes coverage records (source digest, member, modality, interval, detector and version,
+policy revision, state) to `work/scan.json`, also when it is disabled. Every network call that Rushes makes itself is
+listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not. A
+program you name with `cli:` in `[generate]` is not checked yet: it gets the wording of a picture (except for drawn
+scenes, which are checked) or the text to speak. The two model downloads that a library does (the speech model and
+`local:diffusers`) are not in that list; they carry no take data.
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
@@ -143,16 +153,16 @@ miss. The run's JSON summary carries `replay` (hits, misses, recorded).
 Open **Settings → AI services** and save a job choice. Until you save, your existing single-provider settings
 continue to apply. Choosing a single service again clears the saved job choices.
 
-* **Local only** asks only a server on this computer. If none answers, the editing rules take over.
-* **Local first, ask a service for the hard jobs** tries local first. The content plan, thumbnail concepts,
-  thumbnail judging, draft review and both co-pilot jobs can fall back to approved services. Other jobs stay local unless pinned.
+* **This computer only** asks only a server on this computer. If none answers, the editing rules take over.
+* **This computer first** tries local first. The content plan, thumbnail concepts, thumbnail judging, the
+  storyboard, draft review and both co-pilot jobs can fall back to approved services. Other jobs stay local unless pinned.
 * **Best available** follows measured job results. For unmeasured jobs the local server comes first, followed
   by the services you allowed in the order listed.
 
 Choose an API model first if you want it alongside signed-in text programs. Check each external service you allow.
 **Choose per job** lets you turn a job off, keep it on this computer (it then never goes to a service) or try one
 allowed service first. A failure, sign-out or invalid response moves on to the remaining eligible services, then to
-rules. Local only always excludes external services.
+rules. **This computer only** always excludes external services.
 Stage switches still apply. Saving job choices enables retake proposals unless you switch that job off.
 
 | Job key | Data shared with an eligible service | Result |
@@ -161,17 +171,21 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `retakes` | Sentence batches | Take labels |
 | `package` | Transcript and chapters | Titles, description and tags |
 | `shorts` | Candidate transcript excerpts | First pick among valid windows |
-| `ideas` | Kept sentences | Card and B-roll suggestions in `work/plan.json` |
-| `concept` | Title, transcript and on-screen text | Thumbnail concepts and creative direction |
-| `judge` | Headlines, scores and two frames | Pairwise thumbnail choice |
-| `copilot` | Transcript excerpts, scene times, scanned screen text, draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
+| `ideas` | Kept sentences; for drawn scenes the words of a stretch, a first plan of its drawing and, when you allow frames, the made picture of a thing that travels over a map. For [data pictures](stages/data-pictures.md), the request, spoken words, first draft, column names and kinds, and sample values from the columns used | Card and B-roll suggestions in `work/plan.json`; the drawing of a scene; the wording for charts and maps |
+| `concept` | Title, transcript, the text of your cards, and what was measured of the frame | Thumbnail concepts and creative direction |
+| `judge` | Headlines, scores and, when you allow them, two frames | Pairwise thumbnail choice |
+| `copilot` | Transcript excerpts, scene times, up to 100 lines of text read from the screen (with `scan.ocr` on), draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
-| `storyboard` | Words of the light read, clip names and lengths, and optional stills | Point, opening, cuts and pictures per beat, and the check of its own result |
+| `storyboard` | Words of the light read, clip names and lengths, what you wrote about the video, your style notes, optional stills and what a model read in them | Point, opening, cuts and pictures per beat, and the check of its own result |
+| `notes` | Your notes, rules and earlier messages, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words and, when you ask about the storyboard, its title, point, part names and reasons | Proposed decisions and settings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
-Frame jobs need **Allow frames**. No raw audio is sent. The existing disclosure checks apply to every external
-request. Sampled OCR cannot clear pictures, so a local vision model is the practical choice for frame jobs.
-Signed-in programs receive text only. A model server still needs a model that understands the requested input.
+Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. With
+**Allow frames** on, a model on this computer may look at the stills of a storyboard; what it saw and read in them is
+then text too, and can go to a service that gets no pictures. To keep both here, keep the jobs `copilot` and
+`storyboard` on this computer. No raw audio is sent. The existing disclosure checks apply to every external request in
+this table. Sampled OCR cannot clear pictures, so a local vision model is the practical choice for frame jobs. Signed-in
+programs receive text only. A model server still needs a model that understands the requested input.
 
 To try a draft review, enable frames, set **Draft review** to **Automatic**, save and render a draft.
 In Review, open **Draft suggestions**. Jump to a time, dismiss a finding, add a note, or propose a caption

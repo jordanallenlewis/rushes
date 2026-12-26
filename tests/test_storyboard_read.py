@@ -110,14 +110,18 @@ def test_a_second_read_is_a_cache_hit(tmp_path, monkeypatch, heard):
     assert json.dumps(second["files"], sort_keys=True) == json.dumps(first["files"], sort_keys=True)
 
 
-def test_no_words_without_a_voice(tmp_path, monkeypatch, heard):
+@pytest.mark.parametrize("silent", [False, True])
+def test_no_words_without_a_voice(tmp_path, monkeypatch, heard, silent):
     from rushes import voice_activity
 
-    monkeypatch.setattr(voice_activity, "speech_spans", lambda wav: [(0.2, 0.9)])
+    monkeypatch.setattr(voice_activity, "speech_spans", lambda wav: [(0.2, 0.9)] if silent else [])
     ctx = _ctx(tmp_path)
-    _clip(ctx.take / "a.mp4")
+    _clip(ctx.take / "a.mp4", extra=("-af", "volume=0") if silent else ())
     row = _reader(ctx, monkeypatch)[0].read()["files"][0]
-    assert row["words"] == [] and row["timing"] == "none" and not heard and row["role"] == "footage"
+    assert row["words"] == [] and row["role"] == "footage"
+    assert bool(heard) != silent
+    if silent:
+        assert row["timing"] == "none"
 
 
 def test_the_sketch_reads_a_recording_in_its_own_language(tmp_path, monkeypatch):
@@ -362,3 +366,35 @@ def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
     assert seeds == [42, 42]  # its random guesses are the same every time
     (load, ask), (load_all, ask_all) = seen[:2], seen[2:]
     assert ask == ask_all and load_all == load | {"cpu_threads": 1}
+
+
+def test_a_shout_in_one_of_several_clips_leaves_them_all_footage():
+    shout = {"name": "jump.mp4", "kind": "video", "duration": 12.0, "words": [{"w": "Woo!", "t0": 3.0, "t1": 3.6}], "shots": []}
+    ride = {"name": "ride.mp4", "kind": "video", "duration": 20.0, "words": [], "shots": []}
+    talk = [{"w": f"word{i}", "t0": i * 0.5, "t1": i * 0.5 + 0.4} for i in range(20)]
+    host = {"name": "host.mp4", "kind": "video", "duration": 12.0, "words": talk, "shots": []}
+    still = {"name": "map.png", "kind": "still", "duration": 0.0, "words": [], "shots": []}
+
+    def roles(*rows):
+        rows = [dict(r) for r in rows]
+        give_roles(rows)
+        return [r["role"] for r in rows]
+
+    assert roles(shout, ride) == ["footage", "footage"]
+    assert roles(shout, host) == ["footage", "talk"]
+    assert roles(shout) == ["talk"] and roles(shout, still) == ["talk", "still"]  # as the full edit takes a single recording
+
+
+def test_only_the_recording_with_sound_gets_the_transcript(tmp_path, monkeypatch, heard):
+    from rushes import speech_model
+
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "view.mp4", tone=False)
+    _clip(ctx.take / "talk.mp4")
+    (ctx.take / "transcript.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nWelcome aboard.\n")
+    assert speech_model.state(ctx.profile, ctx.take)["state"] == "ready"
+    reader, _ = _reader(ctx, monkeypatch)
+    talk, view = reader.files()
+    reader.words()
+    assert not heard and talk["timing"] == "sidecar" and not view["words"]
+    assert talk["words"][0]["w"] == "Welcome"

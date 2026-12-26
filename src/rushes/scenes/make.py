@@ -1,6 +1,7 @@
 """From the words of a video to checked scores (#1048): what the ``scenes`` stage and the storyboard have in common.
 
 Invariants:
+- Consecutive pictures share the time available to read them. Test: tests/test_numbers_storyboard.py::test_two_charts_that_fit_can_be_saved_together
 - A scene that breaks a rule raises, with the rule in words. Test: tests/test_scenes_make.py::test_a_rule_that_is_broken_is_named
 - A scene opens and ends on a picture. Test: tests/test_scenes_make.py::test_a_scene_never_opens_or_ends_on_an_empty_stage
 - The storyboard and the render get the same score for the same words. Test: tests/test_scenes_make.py::test_same_words_same_score
@@ -8,11 +9,13 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from . import build, check, plan
+from . import build, check, numbers, plan
 from . import doc as D
 from . import say as Y
 from .style import FACES, FONTS, Style, palette
@@ -40,21 +43,24 @@ class Made:
 def style_of(cfg: dict, accent: str = "") -> Style:
     """The look of the profile's ``[scenes]``; the accent is the brand's unless the profile sets its own."""
     small, big = FACES[str(cfg.get("fonts") or "clean")]
-    colours = palette(
-        str(cfg.get("paper") or "#f4efe4"), str(cfg.get("ink") or "#1b1813"), str(cfg.get("accent") or accent or ACCENT)
-    )
-    return Style(palette=colours, small=str(FONTS / small), big=str(FONTS / big))
+    own, made = str(cfg.get("accent") or accent or ""), str(cfg.get("style") or "")
+    colours = palette(str(cfg.get("paper") or "#f4efe4"), str(cfg.get("ink") or "#1b1813"), own or ACCENT)
+    return Style(colours, str(FONTS / small), str(FONTS / big), made="" if made == "icons" else made, own=own)
 
 
 def plans(
-    words: Sequence[Y.Word], took: Sequence[float], rows: Sequence[dict], busy: Sequence[tuple[float, float]], on: bool, most: int, apart: float
+    words: Sequence[Y.Word], took: Sequence[float], rows: Sequence[dict], busy: Sequence[tuple[float, float]], on: bool, most: int, apart: float,
+    take: Path | None = None,
 ) -> tuple[list[plan.Scene], list[dict]]:  # fmt: skip
     """The scenes to make in time order, and the ones left out with the reason. ``rows``: the hand's ``scenes`` of
-    edits.json; one with a ``scene`` is drawn as written, one with ``hide`` keeps the rules' scene there away."""
+    edits.json; one with a ``scene`` is drawn as written, one with ``hide`` keeps the rules' scene there away.
+    ``take``: where the tables of its data pictures are."""
     mine: list[plan.Scene] = []
     left: list[dict] = []
     for r in rows:
         if "scene" not in r:
+            continue
+        if numbers.is_one(r["scene"]):
             continue
         k = min(range(len(words)), key=lambda i: abs(took[i] - float(r["t"])), default=None)
         if k is None or abs(took[k] - float(r["t"])) > 0.25:
@@ -66,6 +72,22 @@ def plans(
             left.append({"t": r["t"], "text": " ".join(w.text for w in part)[:200], "why": "; ".join(wrong)[:400]})
             continue
         mine.append(plan.scene_of(r["scene"], words, k, j, BY_HAND))
+    # data pictures know their words by time, and may stand a little longer than these to be read
+    pictures = [(r, *numbers.place(r, words, took, take, BY_HAND, math.inf)) for r in rows if numbers.is_one(r.get("scene"))]
+    near = [*(a for a, _ in busy), *(s.t0 for s in mine), *(s.t0 for _, s, _ in pictures if s is not None)]
+    for r, got, why in sorted(pictures, key=lambda p: p[1].t0 if p[1] is not None else math.inf):
+        if got is not None:
+            stop = min((a for a in near if a > got.t0 + 0.1), default=math.inf)
+            if words[got.i1].t1 <= stop:
+                got.t1 = min(got.t1, stop)
+        if got is not None and any(got.t0 < s.t1 and s.t0 < got.t1 for s in mine):
+            got, why = None, "another scene is drawn at the same time"
+        if got is None:
+            text = " ".join(w.text for w, t in zip(words, took) if float(r["t"]) - 0.25 <= t <= float(r.get("until", r["t"])))
+            left.append({"t": r["t"], "text": text[:200], "why": why[:400], "entry": r.get("entry", "")})
+        else:
+            got.entry = r.get("entry", "")
+            mine.append(got)
     out = list(mine)
     if on and most > len(mine):
         taken = [*busy, *((s.t0 - apart, s.t1 + apart) for s in mine)]
@@ -77,11 +99,13 @@ def plans(
 
 def make(
     s: plan.Scene, words: Sequence[Y.Word], fps: float, total: float, style: Style, size: tuple[int, int],
-    floor: float | None = None, text_px: float = 30.0, cfg: dict[str, Any] | None = None,
+    floor: float | None = None, text_px: float = 30.0, cfg: dict[str, Any] | None = None, take: Path | None = None,
 ) -> Made:  # fmt: skip
     """The checked score of one scene. ``floor``: the captions' strip begins there (a share of the height); ``cfg``: the
     model to ask for a better document."""
     part = words[s.i0 : s.i1 + 1]
+    if numbers.is_one(s.doc):
+        return _numbers(s, part, fps, total, style, size, floor, text_px, take)
     if cfg is not None and s.why != BY_HAND:
         from . import write  # noqa: PLC0415
 
@@ -107,12 +131,30 @@ def _made(
     on[D.opens(s.doc, part)] = -max(1, round(AHEAD_S * fps))
     off = [min(f1 - f0, max(1, round(w.t1 * fps) - f0)) for w in part]
     doc = D.resolve(s.doc, part)
+    score = build.build(doc, build.Say(on, off, [w.text for w in part]), f1 - f0, fps, style, size, area_of(size, floor))
+    if wrong := check.problems(score, doc, on, text_px):
+        raise Refused("; ".join(wrong)[:400])
+    return Made(f0, f1, s.doc, score, writer, check.smallest(score))
+
+
+def area_of(size: tuple[int, int], floor: float | None) -> tuple[float, float, float, float]:
+    """Where a scene may write, in its own units: inside the margins and above the captions' strip."""
     tall = size[1] > size[0]
     w = 1080.0 if tall else 1920.0
     h = w * size[1] / size[0]
     mx, my = (0.075 * w, 0.07 * h) if tall else (0.06 * w, 0.08 * h)
-    foot = h - my if floor is None else min(h - my, (floor - AIR) * h)
-    score = build.build(doc, build.Say(on, off, [w.text for w in part]), f1 - f0, fps, style, size, (mx, my, w - mx, foot))
-    if wrong := check.problems(score, doc, on, text_px):
-        raise Refused("; ".join(wrong)[:400])
-    return Made(f0, f1, s.doc, score, writer, check.smallest(score))
+    return mx, my, w - mx, h - my if floor is None else min(h - my, (floor - AIR) * h)
+
+
+def _numbers(
+    s: plan.Scene, part: Sequence[Y.Word], fps: float, total: float, style: Style, size: tuple[int, int], floor: float | None,
+    text_px: float, take: Path | None,
+) -> Made:  # fmt: skip
+    f0, f1 = round(s.t0 * fps), round(min(s.t1, total) * fps)
+    if f1 - f0 < fps:
+        raise Refused("it is shorter than a second")
+    try:
+        score = numbers.build(s, part, f0, f1, fps, style, size, area_of(size, floor), text_px, take)
+    except ValueError as e:
+        raise Refused(str(e)[:400]) from None
+    return Made(f0, f1, {"data": s.doc["data"]}, score, {"by": "hand", "why": s.why}, check.smallest(score))

@@ -15,6 +15,8 @@ Invariants:
   Test: tests/test_pieces_without_words.py::test_a_drag_and_its_drag_back_leave_the_edits_as_they_were
 - Only the asked stretch changes: every other piece keeps its place.
   Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
+- A sentence taken out of an edit that does not go by words takes its quiet along, up to the usual room around a cut.
+  Test: tests/test_quiet_beside_a_cut.py::test_the_quiet_at_a_sentence_taken_out_is_that_of_every_other_cut
 
 Pure functions.
 """
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
+from typing import TypeVar
 
 FIELDS = ("cut_spans", "keep_spans")
 PATTERN = re.compile(r"^([A-Za-z0-9_-]+):(\d+)-(\d+)$")
@@ -30,6 +33,7 @@ PATTERN = re.compile(r"^([A-Za-z0-9_-]+):(\d+)-(\d+)$")
 SHORTEST_S = 0.12  # a shorter piece plays as a stutter (the cut's validator refuses it)
 
 Span = tuple[int, int]  # whole milliseconds of the recording
+T = TypeVar("T", int, float)
 
 
 def name(rush: str, a: int, b: int) -> str:
@@ -43,7 +47,7 @@ def parse(text: str) -> tuple[str, int, int]:
     return m[1], int(m[2]), int(m[3])
 
 
-def minus(spans: Iterable[Span], cut: Iterable[Span]) -> list[Span]:
+def minus(spans: Iterable[tuple[T, T]], cut: Iterable[tuple[T, T]]) -> list[tuple[T, T]]:
     out = list(spans)
     for a, b in cut:
         out = [q for s0, s1 in out for q in ((s0, min(s1, a)), (max(s0, b), s1)) if q[1] > q[0]]
@@ -89,6 +93,62 @@ def frames(edits: dict, field: str, fps: float, rush: str = "main") -> list[Span
     """The stretches of ``field`` in whole frames, in the order of the recording."""
     spans = [(round(a / 1000 * fps), round(b / 1000 * fps)) for a, b in _of(edits, field, rush)]
     return sorted((a, b) for a, b in spans if b > a)
+
+
+ATTACK_S = 0.3  # a sentence can be heard this much before and after its written times
+FOOTAGE_S = 8.0  # quiet for longer than this is no wait between two sentences: somebody shows something, or the place is seen
+BREATH_S = 0.1  # taken along on a side whose long quiet stays: the end of the last sound of the sentence
+
+
+def with_quiet(
+    drops: Sequence[tuple[float, float]],
+    stays: Sequence[tuple[float, float]],
+    sound: Sequence[tuple[float, float]],
+    pre: float,
+    post: float,
+    duration: float,
+    footage: Sequence[float] | None = None,
+) -> list[tuple[float, float]]:
+    """The sentences ``drops`` that leave the edit, each with the quiet around it (#953): what stays is ``post`` seconds
+    after the sound before it and ``pre`` seconds before the sound after it, as at a pause an engine closes. Without this
+    the wait before it and the one after it would follow each other. ``stays``: the other sentences. ``sound``: where
+    something can be heard; sound that is no part of a dropped sentence stays, and so does its room. ``footage``: the
+    engine shows what is quiet too (``highlights``, ``none``), so only a wait between two sounds of one recording goes: not
+    quiet of more than ``FOOTAGE_S``, nor what reaches to the start or the end or over one of these joins of two recordings."""
+
+    def own(a: float, b: float) -> tuple[float, float]:
+        """The sentence as it is heard: never into another sentence, nor along a sound that goes on around it."""
+        lo = min([a, *(x for x, y in sound if x < a < y and x >= a - ATTACK_S)])
+        hi = max([b, *(y for x, y in sound if x < b < y and y <= b + ATTACK_S)])
+        return max([lo, *(min(y, a) for x, y in stays if x < a)]), min([hi, *(max(x, b) for x, y in stays if y > b)])
+
+    gone = [own(a, b) for a, b in drops]
+    rest = [*stays]
+    for x, y in sound:
+        parts = [(x, y)]
+        for a, b in gone:
+            parts = [q for s0, s1 in parts for q in ((s0, min(s1, a)), (max(s0, b), s1)) if q[1] - q[0] > 1e-6]
+        rest += parts
+    out = []
+    for a, b in gone:
+        before = max((min(y, a) for x, y in rest if x < a - 1e-6), default=None)  # written times can overlap a little
+        after = min((max(x, b) for x, y in rest if y > b + 1e-6), default=None)
+        lo = 0.0 if before is None else min(a, before + post)
+        hi = duration if after is None else max(b, after - pre)
+        out.append((lo, hi))
+    if footage is None:
+        return out
+    walls = [0.0, *footage, duration]
+    waits = []
+    for (a, b), (lo, hi) in zip(gone, out):
+        lo = max([lo, *(y for _, y in gone if lo < y <= a)])  # up to another sentence that goes, which has its own turn
+        hi = min([hi, *(x for x, _ in gone if b <= x < hi)])
+        if a - lo > FOOTAGE_S or any(lo - 1e-6 <= t <= a for t in walls):
+            lo = max(lo, a - BREATH_S)
+        if hi - b > FOOTAGE_S or any(b <= t <= hi + 1e-6 for t in walls):
+            hi = min(hi, b + BREATH_S)
+        waits.append((lo, hi))
+    return waits
 
 
 def apply(pieces: Sequence[dict], edits: dict, fps: float, duration: float, rush: str = "main") -> list[dict]:

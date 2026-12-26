@@ -33,9 +33,14 @@ describe('first-run doctor', () => {
     expect(rows.filter((r) => !r.ok).map((r) => [r.id, r.fix])).toEqual([
       ['ffmpeg', 'Install ffmpeg 6+ and put it on PATH.'],
       ['encoder', 'Install ffmpeg 6 or newer and put it on PATH, then check again.'],
-      ['models', 'Run rushes models fetch --core in a terminal.'],
+      ['models', 'Get them on the Hardware page.'],
     ]);
-    expect(doctorLine(rows)).toBe('3 things to fix before a run.');
+    expect(doctorLine(rows)).toBe('2 things to fix before a run.');
+  });
+  it('raises no alarm for models a video is made without, and names no file or command', () => {
+    const rows = doctorRows({ ...good, report: { ...good.report, core_models: { missing: ['silero-vad', 'yunet'], fix: 'rushes models fetch --core' } } });
+    expect(rows.filter((r) => r.needed && !r.ok)).toEqual([]);
+    expect(rows.find((r) => r.id === 'models')).toMatchObject({ detail: '2 are not here yet (optional).', fix: 'Get them on the Hardware page.' });
   });
   it('reads a good computer as ready, optional tools apart', () => {
     const rows = doctorRows(good);
@@ -54,9 +59,9 @@ describe('first-run doctor', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(screen.getByText(/Checking ffmpeg/)).toBeInTheDocument();
     answer(bad);
-    expect(await screen.findByText('3 things to fix before a run.')).toBeInTheDocument();
+    expect(await screen.findByText('2 things to fix before a run.')).toBeInTheDocument();
     expect(screen.getAllByTestId('doctor-row')).toHaveLength(3);
-    expect(screen.getByText('Run rushes models fetch --core in a terminal.')).toBeInTheDocument();
+    expect(screen.getByText('Get them on the Hardware page.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
     expect(call).toHaveBeenCalledTimes(2);
   });

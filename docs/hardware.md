@@ -24,7 +24,7 @@ on the processor while the chosen GPU was free.
 
 | Key | Values |
 |---|---|
-| `hardware.accel` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`: where models run |
+| `hardware.accel` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`, `mps`: where models run |
 | `hardware.encode` | `auto` (default), `cpu`, `cuda`, `vaapi`, `qsv`, `amf`, `videotoolbox`: the delivery encoder, apart from `accel` |
 | `hardware.schedule` | `dag` (default: stages start as soon as their inputs exist) or `serial` |
 | `hardware.parallel` | stages at once on the CPU lane; 0 (default) = a quarter of the cores, 1 to 4 |
@@ -37,6 +37,8 @@ Hardware presets (`src/rushes/data/profiles/hardware/*.toml`): `cpu`, `nvidia`, 
 ### Models and the encoder are separate
 
 `hardware.accel` says where **models** run; `hardware.encode` says which **encoder** makes the master and the shorts.
+`accel` also decides whether an NVIDIA card decodes the recording for render (`auto` or `cuda`: yes, when its pictures are
+exactly the same).
 With `encode = "auto"` the render takes the best encoder that passed this machine's probe, whatever `accel` says (an
 encoder-only `accel` such as `vaapi`, the AMD and Intel presets, is tried first). So `accel = "cuda"`, set to send
 models to a remote worker's NVIDIA card, still encodes with VAAPI on a box whose iGPU has it, instead of asking for
@@ -88,7 +90,7 @@ A fallback is never quiet: a `WARNING` line, a warning event, and a `device_busy
 `qa.json` with the holder, the seconds waited, the frames and an estimate at the engine's DESIGN 13 budget. Skin falls
 back to its NumPy path. A result made on the CPU because the GPU was busy is keyed by what ran, so a later run redoes
 it on the GPU once it is free (while the GPU is still reserved, the CPU result stands in, as for a busy worker). CPU
-work never takes the lease, and video encoders do not either.
+work never takes the lease, and video encoders and render's video decoder do not either.
 
 The studio can keep the GPU for longer: with `hardware.reserve = "studio"` (chosen in the studio's Settings or
 `rushes setup`) it is reserved from the moment the studio opens until it closes. The studio's own runs still take turns;
@@ -131,7 +133,8 @@ itself keeps the default, `"fallback"`: the run goes on with a warning.
 | transcribe | whisper.cpp | CUDA, Vulkan, Metal, ROCm/HIP (whichever your build has), CPU |
 | transcribe | faster-whisper (CTranslate2), the `asr` engine family | a remote worker's CUDA, CUDA (float16), CPU (int8) |
 | render, shorts | ffmpeg encode | NVENC (`cuda`), VideoToolbox, QSV, VAAPI, AMF, then libx264 / libx265 / SVT-AV1 |
-| picture (plugins), thumbnails, scan OCR | ONNX Runtime execution providers | CUDA, ROCm/MIGraphX, DirectML, CoreML, OpenVINO, CPU |
+| matte, measured depth, the thumbnail cut-out, audio tagging | ONNX Runtime execution providers | CUDA, ROCm/MIGraphX, CoreML, DirectML, CPU |
+| scan OCR, face finding, matte with MediaPipe | ONNX Runtime, MediaPipe | CPU |
 | skin, bokeh (static-plate frames) | PyTorch device (`rushes[gpu]`) | CUDA, ROCm (HIP), MPS (bokeh also XPU), then each stage's NumPy CPU path |
 | picture plugins (roadmap) | PyTorch device | CUDA, ROCm (HIP), MPS, CPU |
 | audio | ffmpeg filters, DeepFilterNet | CPU (real-time on one core) |
@@ -150,7 +153,7 @@ $USER, then log out and back in`.
 |---|---|---|---|---|
 | NVIDIA | `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (RTX 40+) | faster-whisper CUDA, whisper.cpp `-DGGML_CUDA=1` | ONNX Runtime CUDA EP | `pip install "rushes[cuda]"` (CUDA 13 for ONNX Runtime, cuBLAS 12 for speech) |
 | AMD | VAAPI on Linux (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi` on RDNA3+), AMF on Windows | whisper.cpp `-DGGML_VULKAN=1` or `-DGGML_HIP=1` | ONNX Runtime ROCm / MIGraphX | `pip install "rushes[rocm]"` (wheels from AMD's index; see ONNX Runtime docs) |
-| Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | ONNX Runtime OpenVINO EP | `pip install onnxruntime-openvino` |
+| Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | CPU on Linux (no engine uses OpenVINO yet), DirectML on Windows | `pip install "rushes[directml]"` on Windows |
 | Apple | VideoToolbox | whisper.cpp (Metal by default), mlx-whisper (roadmap) | ONNX Runtime CoreML EP | `pip install "rushes[apple]"` |
 | CPU | libx264, libx265, SVT-AV1 | faster-whisper int8, whisper.cpp | ONNX Runtime CPU | `pip install "rushes[asr]"` |
 
@@ -210,9 +213,10 @@ local one a run would fall back to. `rushes doctor --json` carries the same as `
   pinned private Node (sha256-checked) into `<user data>/node/<version>`: `~/.local/share/rushes` on Linux,
   `$XDG_DATA_HOME/rushes` when that is set, or the folder `RUSHES_DATA` names. `--yes` fetches without asking.
   `RUSHES_NODE` still names any other Node. `data.graphics` (`on`, `reason`, `fix`) in `rushes doctor --json`.
-- Heavy stages are memory-bounded by design (streamed ffmpeg filters, no per-pixel Python); a 4K master renders in a few
-  GB of RAM.
-- The per-stage memory budget (`hardware.max_memory_gb`, 0 = auto) is 60 % of the RAM Rushes may use: physical RAM, or
+- Heavy stages are memory-bounded by design (streamed ffmpeg filters, no per-pixel Python): one part of a 4K
+  master takes about 2 to 4 GB of RAM. Render makes up to 8 parts at a time, as many as fit into
+  `hardware.max_memory_gb` and into the memory that is free.
+- The memory budget of the steps that run at the same time (`hardware.max_memory_gb`, 0 = auto) is 60 % of the RAM Rushes may use: physical RAM, or
   the limit of its cgroup when that is lower (a container, a systemd slice). Rushes reads its cgroup v2 path from
   `/proc/self/cgroup` and takes the lowest `memory.max` or `memory.high` at that path and every parent. `rushes doctor`
   prints the budget and where it comes from (`host RAM` or the cgroup file).

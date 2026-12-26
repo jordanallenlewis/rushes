@@ -37,17 +37,18 @@ def test_set_changes_one_value_of_a_table():
 
 
 def test_table_valued_graphics_keys_reach_the_stage_whole(tmp_path):
-    """graphics.type and graphics.quotes are read as one table (``ctx.p("graphics.quotes")``): a profile that sets
-    them must not have them split into dotted keys the stage never reads."""
+    """The stage reads each table whole, including names with dots in them."""
     p = tmp_path / "show.toml"
     p.write_text(
         'extends = "talking-head"\n[graphics]\ntype = { entrance = "line", accent = "none" }\n'
-        '[graphics.quotes]\n"keep looking" = { title = "We keep looking.", subtitle = "Mission team" }\n',
+        '[graphics.quotes]\n"keep looking" = { title = "We keep looking.", subtitle = "Mission team" }\n'
+        '[graphics.logos]\n"Dr. Paint" = { file = "paint.png", aliases = ["the paint app"] }\n',
         encoding="utf-8",
     )
     prof = P.load(str(p))
     assert prof.get("graphics.type") == {"entrance": "line", "accent": "none"}
     assert prof.get("graphics.quotes") == {"keep looking": {"title": "We keep looking.", "subtitle": "Mission team"}}
+    assert prof.get("graphics.logos") == {"Dr. Paint": {"file": "paint.png", "aliases": ["the paint app"]}}
     assert not P.validate(prof)
 
 

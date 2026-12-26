@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
@@ -575,6 +575,10 @@ class Ctx:
         c.stage = name
         return c
 
+    @property
+    def shorts_enabled(self) -> bool:
+        return self.p("shorts.enabled", True) is not False and self.p("shorts.count", 1) > 0
+
     def edits(self) -> dict:
         """Human/agent overrides in the take folder (edits.json, ``rushes.edits/2``: cut, keep, chapters, redact, overlays,
         thumbnail, shorts). v1 files are migrated; unknown fields and bad values are usage errors."""
@@ -634,8 +638,12 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
     """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
-    are Shorts that somebody chose."""
-    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
+    are scenes that somebody wrote by hand. Shorts can also be switched off by setting their count to zero."""
+    if st.name == "shorts":
+        return ctx.shorts_enabled
+    if ctx.p(f"{st.name}.enabled", True) is not False:
+        return True
+    return st.name == "scenes" and any("scene" in r for r in ctx.edits().get("scenes") or [])
 
 
 def _will_run(ctx: Ctx, st: Stage) -> bool:
@@ -836,28 +844,39 @@ def own_values(ctx: Ctx, edits: dict) -> dict:
 
 
 def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
-    """What the take's edits.json asks of ``st``, as two digests of 16 digits, one after the other. *Said*: the sections it reads, and
+    """What the take's edits.json asks of ``st``, as four digests of 16 digits, one after the other. *Said*: the sections it reads, and
     this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
-    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
+    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Then both again for what is the step's
+    own: the settings under its name, and whatever no other step up to the render reads. Recorded with a finished
     stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
     without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
-    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
     had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
     had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
     values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
     values = {k: v for k, v in values.items() if not k.startswith("review.")}
-    said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
+    video = [REGISTRY[n] for n in STAGE_NAMES[: STAGE_NAMES.index("render") + 1] if n in REGISTRY and n != st.name]
+    shared, reads = {e.rstrip("?") for s in video for e in s.edits or ()}, {r for s in video for r in s.reads}
+    mine = lambda k: k.startswith(st.name + ".") or not any(k == r or k.startswith(r + ".") for r in reads)  # noqa: E731
+    alone = lambda x: {k: v for k, v in x.items() if mine(k)}  # noqa: E731
+    edits, sections = Path(ctx.take) / "edits.json", tuple(st.edits or ())
+    whole, rest = (edits_fp(edits, s, coming) for s in (sections, tuple(e for e in sections if e.rstrip("?") not in shared)))
+    said = (
+        json.dumps(x, sort_keys=True, default=str)
+        for x in ([whole, own], [whole, values], [rest, alone(own)], [rest, alone(values)])
+    )
     return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
-def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
+def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *, alone: bool = False) -> bool:
     """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
-    then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
-    if not (then := str(record.get("edits") or "")):
+    then, and not when what they say now comes to the same (a default repeated, a value the style has too). ``alone``:
+    something of the step's own (False as well where an older Rushes did not record it)."""
+    then, at = str(record.get("edits") or ""), 32 if alone else 0
+    if len(then) <= at:
         return False
     now = edits_asked(ctx, st, coming)
-    return then[:16] != now[:16] and then[16:] != now[16:]
+    return then[at : at + 16] != now[at : at + 16] and then[at + 16 : at + 32] != now[at + 16 : at + 32]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
@@ -1121,13 +1140,15 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
-            if name in REGISTRY:
-                s["edits"] = edits_asked(ctx, REGISTRY[name])
         before = s.get("key")
         s.update(status=status, at=now(), **info)
+        if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
+            s["edits"] = edits_asked(ctx, REGISTRY[name])
         importlib.import_module(".agent_rights", __package__).note_settings(
             st, name, status, s.get("key"), before, ctx.profile.values
         )
+        if name == "render" and status == "done":
+            s["made_for"] = _made_for(ctx, st["stages"])
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )
@@ -1141,9 +1162,30 @@ def _edits_seen(ctx: Ctx, st: Stage) -> None:
     with STATE_LOCK:
         state, asked = load_state(ctx), edits_asked(ctx, st)
         record = state["stages"].get(st.name) or {}
-        if record.get("status") == "done" and record.get("edits") != asked:
-            record["edits"] = asked
+        if record.get("status") != "done":
+            return
+        new = {"edits": asked} | ({"made_for": _made_for(ctx, state["stages"])} if st.name == "render" else {})
+        if any(record.get(k) != v for k, v in new.items()):
+            record.update(new)
             write_artifact(state_path(ctx), "state", state)
+
+
+def _made_for(ctx: Ctx, records: dict) -> dict[str, str]:
+    """What the video that is made now answers: step -> the edits it was asked for, and ``storyboard/<step>`` -> what the
+    storyboard asked.
+    Their own records move on with a run that ends before the next video; ``publish`` asks what the video has."""
+    steps = STAGE_NAMES[: STAGE_NAMES.index("render") + 1]
+    edits = {n: str(r["edits"]) for n in steps if (r := finished_record(records.get(n))).get("edits")}
+    try:
+        asks = importlib.import_module("rushes.storyboard.approve").asked(ctx)
+    except (OSError, ValueError, LookupError, RushesError):  # a note for later, never a reason to fail a run
+        asks = {}
+    return edits | {f"storyboard/{n}": asked_rev(rows) for n, rows in asks.items()}
+
+
+def asked_rev(rows: Any) -> str:
+    """The version of what the storyboard asks of one step."""
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def add_note(ctx: Ctx, note: str) -> None:
@@ -1181,7 +1223,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     off (``<stage>.enabled = false``) still runs and is cached as before, but reports ``skip`` with the profile key as
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
-        cache, note = "skip", f"profile: {st.name}.enabled = false"
+        key = "shorts.count = 0" if st.name == "shorts" and ctx.p("shorts.count") == 0 else f"{st.name}.enabled = false"
+        cache, note = "skip", f"profile: {key}"
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
@@ -1471,18 +1514,24 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             if not (heal := _useful_heal(ctx, heal, ran)):
                 log("qa: no automatic repair would change this result; not rendering again")
                 return ok
-            restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
+            steps = {"edges": "cut", "audio": "audio", "overlays": "graphics", "type": "spokentype"}  # in the order they run
+            restart = next(step for what, step in steps.items() if heal.get(what))
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
-            if not heal.get("overlays") and not _repair_changes_the_edit(ctx, heal, restart):
+            had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+            if not (heal.get("overlays") or heal.get("type")) and not _repair_changes_the_edit(ctx, heal, restart):
                 log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
                 ctx.failed = "qa"
                 return False
-            if heal.get("edges") or heal.get("overlays"):
-                jsave(ctx.w("qa-heal.json"), heal)
-            log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
+            if heal.get("edges") or heal.get("overlays") or heal.get("type"):
+                kept = [x for x in had.get("type") or [] if x not in (heal.get("type") or [])]  # an earlier refusal still holds
+                before = had if heal.get("type") else {}
+                refused = {"type": kept + heal.get("type", [])} if kept or heal.get("type") else {}
+                jsave(ctx.w("qa-heal.json"), {**before, **heal, **refused})
+            parts = ", ".join("large words" if k == "type" else k for k in sorted(heal))
+            log(f"qa: repairing {parts} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
                 "notice",
-                f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
+                f"QA repaired {parts} automatically and is re-checking once",
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
@@ -1544,7 +1593,7 @@ def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:
     already made with (``work/qa-heal.json``) move nothing either."""
     out = {k: v for k, v in heal.items() if v and not (k == "audio" and "audio" in ran)}
     had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
-    bounds = {k: out[k] for k in ("edges", "overlays") if k in out}
+    bounds = {k: out[k] for k in ("edges", "overlays", "type") if k in out}
     if bounds and all(had.get(k) == v for k, v in bounds.items()):
         out = {k: v for k, v in out.items() if k not in bounds}
     return out

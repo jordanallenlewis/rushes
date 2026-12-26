@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; unclean?: Record<string, object> }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -46,14 +46,16 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
   });
   await page.route('**/api/takes/sample-take/storyboard?**', (r) => {
     const stamp = `${!!s.offer}:${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
+    if (s.deaf && s.ops.length) return; // no answer: what shows is what the page itself knows
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), captions: data.captions,
+      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), speaker: !!(s.fits ?? s.ways), captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
-      pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style' })),
+      pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
+      ...(s.pages && { pages: s.pages }),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
   });
@@ -656,6 +658,132 @@ test('every picture of a part can be changed, moved, shown longer and removed', 
   await expect(box.locator('.row')).toHaveCount(3);
 });
 
+test('a clip that runs through years shows its first and last picture, and the speaker can be hidden', async ({ page }) => {
+  const words = structuredClone(data.words);
+  words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
+  const fits = { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } };
+  const s = await open(page, { words, fits });
+  await part(page, TITLES[0]).click();
+  const box = page.getByTestId('pictures');
+  await box.getByRole('button', { name: 'Add a picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /low water/ }).click();
+  const row = box.locator('.row');
+  const shown = () => { const [x] = chosen(s) as unknown as { from: number; hold: number; layout?: string }[]; return x; };
+  await expect.poll(() => shown().from + shown().hold).toBeCloseTo(25, 1); // the end, not the beginning
+  await expect(row).toContainText('to 2023');
+  await expect(row.getByTestId('part-shown').locator('.thumb')).toHaveCount(2);
+  const at = await row.getByTestId('part-shown').locator('img').evaluateAll((all) => all.map((i) => (i as HTMLImageElement).alt));
+  expect(at[1]).toBe('Last picture, 2023');
+  // the two pictures are asked for at the first and the last moment that shows
+  const asked = await row.getByTestId('part-shown').locator('img').evaluateAll((all) => all.map((i) => Number(new URL((i as HTMLImageElement).src).searchParams.get('at'))));
+  expect(asked[0]).toBe(shown().from);
+  expect(asked[1]).toBe(25 - 0.5 / 30);
+  await row.click();
+  await box.getByRole('button', { name: 'Shorter' }).click();
+  await expect.poll(() => shown().from + shown().hold).toBeCloseTo(25, 1); // still up to the end
+  await shot(page, 'clip-years');
+  await box.getByRole('button', { name: 'Earlier part' }).click();
+  await expect(row).not.toContainText('2023');
+  const from = shown().from;
+  await box.getByRole('button', { name: 'Longer' }).click();
+  await expect.poll(() => shown().from).toBe(from); // chosen by hand: it stays
+  await expect(box.getByRole('button', { name: 'In front' })).toHaveAttribute('aria-pressed', 'true');
+  await box.getByRole('button', { name: 'Hidden' }).click();
+  await expect(row).toContainText('The speaker is hidden');
+  await expect.poll(() => shown().layout).toBe('screen');
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.getByRole('button', { name: new RegExp(TITLES[0]) }).first().click();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toHaveAttribute('aria-expanded', 'false'); // the narrow page is laid out anew
+  await row.click();
+  await box.getByRole('button', { name: 'Remove' }).scrollIntoViewIfNeeded();
+  await shot(page, 'clip-years-phone');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('a start the final check would refuse is named, and the clip there still shows the years that fit', async ({ page }) => {
+  const words = structuredClone(data.words), board = structuredClone(data.board);
+  words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
+  board.beats[0].seen = { ...over('low-water.mp4', 1, 6), from: 21.72, otherwise: { kind: 'speaker' } };
+  const s = await open(page, { board, words, fits: { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } }, unclean: { [A]: { no_start: [[said[1][1], 'runs_on']] } } });
+  await part(page, TITLES[0]).click();
+  const row = page.getByTestId('pictures').locator('.row').first(), note = page.getByText('The video cannot start here');
+  await expect(row).toContainText('to 2023');
+  await expect(note).toHaveCount(0);
+  await page.getByRole('button', { name: 'Start one word later' }).first().click();
+  await expect(note).toContainText('The nearest line that can');
+  await page.getByRole('button', { name: 'End one word earlier' }).first().click();
+  await expect(note).toHaveCount(1);
+  await expect(row).toContainText('to 2023');
+  await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['start', 'fit', 'end', 'fit']);
+  await shot(page, 'edge-and-years');
+});
+
+test('a clip still shows the years that fit after its part or the picture beside it changed', async ({ page }) => {
+  const words = structuredClone(data.words), board = structuredClone(data.board);
+  words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
+  board.beats[0].seen = { ...over('low-water.mp4', 5, 1.5), from: 23.5, otherwise: { kind: 'speaker' } };
+  const s = await open(page, { board, words, more: clips, fits: { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } } });
+  await part(page, TITLES[0]).click();
+  const box = page.getByTestId('pictures'), row = box.locator('.row').first();
+  await expect(row).toContainText('to 2023');
+  const earlier = page.getByRole('button', { name: 'End one word earlier' }).first();
+  await earlier.click();
+  await expect(row).toContainText('to 2023'); // at once, before anything is sent
+  await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['end', 'fit']); // no picture is written down
+  await expect(row).not.toContainText('Shows 2015');
+  await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0); // nobody chose another picture
+  await shot(page, 'shortened-years');
+  await row.click();
+  await box.getByRole('button', { name: 'Shorter' }).click();
+  await expect(row).toContainText('to 2023'); // still not taken for a part chosen by hand
+  await page.locator('[data-command="board.undo"]').first().click();
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(row).toContainText('1.5 s. Shows 2015 to 2023');
+  // a picture that was added before the part was shortened is taken back alone
+  const say = () => s.ops.at(-1)?.say ?? '';
+  await page.getByRole('button', { name: 'Add a picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /wall/ }).click();
+  await expect.poll(say).toContain('Added');
+  const added = s.ops.at(-1)!.op;
+  await earlier.click();
+  await expect.poll(say).toContain('Shortened');
+  const between = s.ops.filter((x) => x.set).slice(-2).map((x) => x.set!.map((c) => c.entry.split('/')[2]));
+  expect(between).toEqual([['seen', 'fit'], ['end', 'fit']]);
+  s.ops = [...s.ops, { schema: 'rushes.edit_log/1', op: 'elsewhere', by: 'person', at: '2026-01-01T10:00:00Z', undo: added } as unknown as Op];
+  await expect(box.locator('.row')).toHaveCount(1, { timeout: 15_000 }); // read again
+  await expect(row).toContainText('to 2023');
+  await expect(row).not.toContainText('Shows 2015');
+  await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0);
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(row).toContainText('1.5 s. Shows 2015 to 2023');
+  // a second picture over its end, and away again
+  await page.getByRole('button', { name: 'Add a picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /gulls/ }).click();
+  await expect(box.locator('.row')).toHaveCount(2);
+  const mine = box.locator('.row').filter({ hasText: 'low water' });
+  await expect(mine).toContainText('to 2023');
+  await expect(box.getByRole('button', { name: 'As first proposed' })).toBeVisible();
+});
+
+test('two inserts of one file each say what they show', async ({ page }) => {
+  const board = structuredClone(data.board);
+  const over = (k: number, insert: string) => ({ kind: 'clip', file: 'low-water.mp4', from: 0, hold: 0.6, insert, start: { word: said[k][0], t: said[k][1] } });
+  board.beats[0].seen = { ...over(0, 'alone'), more: [over(4, 'both')], otherwise: { kind: 'speaker' } };
+  const run = [[0, 1880], [1, 2023]];
+  await open(page, { board, ways: { 'low-water.mp4': { fit: { layout: 'screen', run }, fits: [{ insert: 'alone', phrases: [['one']], fit: { layout: 'screen', run } }, { insert: 'both', phrases: [['two']], fit: { layout: 'screen+cam' } }] } } });
+  await part(page, TITLES[0]).click();
+  const rows = page.getByTestId('pictures').locator('.row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('The speaker is hidden');
+  await expect(rows.nth(0)).toContainText('Shows 1880');
+  await expect(rows.nth(1)).not.toContainText('The speaker is hidden');
+  await expect(rows.nth(1)).not.toContainText('Shows 18');
+  await rows.nth(1).click();
+  await expect(page.getByTestId('pictures').getByRole('button', { name: 'In front' })).toHaveAttribute('aria-pressed', 'true');
+  await shot(page, 'two-inserts');
+});
+
 test('pictures of the style and new files are offered, to take or to leave', async ({ page }) => {
   const seen = (id: string, f: string) => [{ entry: `beats/${id}/seen`, to: { seen: { kind: 'clip', file: f, from: 0, hold: 1, start: { word: data.words[id].words[1][0], t: data.words[id].words[1][1] } } } }];
   const offer = (id: string, of: string, f: string, at: string | null, more = {}) => ({ id, of, file: f, kind: f.endsWith('.png') ? 'still' : 'clip', part: at, word: at ? data.words[at].words[1][0] : '', from: 0, hold: 1, seconds: 1, instead: '', set: at ? seen(at, f) : [], ...more });
@@ -682,4 +810,247 @@ test('pictures of the style and new files are offered, to take or to leave', asy
   await page.getByText('1 new file in your footage').click();
   await page.getByText('2 pictures of your style are not in this storyboard').click();
   await expect(page.getByRole('region', { name: 'From your style' })).toBeVisible();
+});
+
+const TIDES = `<body style="margin:0;font:20px/1.6 sans-serif;background:#101418;color:#eee"><main style="max-width:760px;margin:40px auto"><h1>Tides of the bay</h1><p>${'The harbour wall keeps the water out for six hours and lets it in again before the boats come home. '.repeat(4)}</p><p id="k">Low water is at half past four.</p><p>${'The harbour wall keeps the water out for six hours and lets it in again before the boats come home. '.repeat(24)}</p></main></body>`;
+/** The page as the server gives it (tests/test_storyboard_pages.py holds the real one): its picture is made here. */
+async function site(page: Page, s: Board) {
+  const own = await page.context().newPage();
+  await own.setViewportSize({ width: 1280, height: 720 });
+  await own.setContent(TIDES);
+  const picture = await own.screenshot({ fullPage: true, type: 'jpeg' });
+  const height = await own.evaluate(() => document.documentElement.scrollHeight);
+  const k = await own.locator('#k').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; });
+  await own.close();
+  const doc = { id: 'eae8022619177ffe', kind: 'page', address: 'https://notes.example.org/tides', title: 'Tides of the bay', day: '2026-01-01', look: 'dark', width: 1280, height, frame: [1280, 720], zoom: 2.5, area: [0, 0, 1280, 720], size: [1920, 1080], notices: 1, missing: 0,
+    lines: [{ text: 'Tides of the bay', box: [260, 82, 304, 44], area: [260, 0, 800, 450] }, { text: 'Low water is at half past four.', box: k, area: [222, k[1] - 220, 836, 470.25] }] };
+  const asked = Object.assign([] as Record<string, unknown>[], { k });
+  const reply = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
+  s.more = { ...s.more, 'page-a.png': { ...file('p', 0), kind: 'still' }, 'page-b.png': { ...file('p', 0), kind: 'still' } };
+  await page.route('**/api/takes/sample-take/storyboard/page', async (r) => {
+    const body = r.request().postDataJSON();
+    asked.push(body);
+    if (body.look === 'light' && s.slow) await new Promise((done) => setTimeout(done, 700));
+    if (body.look === 'light' && s.noLight) return reply(r, { ok: false, error: { kind: 'usage', message: 'The page took too long to answer.', fix: 'Use a screenshot of your own instead.' } }, 400);
+    if (body.address?.includes('192.0.2')) return reply(r, { ok: false, error: { kind: 'usage', message: 'This address is in a private network. Rushes opens public pages only.', fix: 'Use a screenshot of your own instead.' } }, 400);
+    return reply(r, { data: { ...doc, look: body.look ?? 'dark', ...s.doc } });
+  });
+  await page.route('**/api/takes/sample-take/storyboard/page/own?**', (r) => { asked.push({ own: r.request().method() });
+    if (s.noOwn) return reply(r, { ok: false, error: { kind: 'usage', message: 'This is not a picture.', fix: 'Use a PNG, JPEG or WebP file.' } }, 400);
+    const refused = r.request().url().includes('192.0.2');
+    return reply(r, { data: { ...doc, kind: 'screenshot', lines: [], notices: 0, ...(refused && { address: '', title: 'Your screenshot', note: 'The address was not kept with it: Rushes keeps only addresses of public pages, without a sign-in.' }) } }); });
+  await page.route('**/api/takes/sample-take/storyboard/page/shot', (r) => {
+    const body = r.request().postDataJSON(), name = body.line === undefined ? 'page-b.png' : 'page-a.png';
+    asked.push(body);
+    const shot = { file: name, kind: 'page', address: doc.address, title: doc.title, day: doc.day, look: 'dark', sharp: true, from: { id: doc.id, area: body.area, line: body.line ?? null } };
+    s.pages = { ...s.pages, offers: [], shots: { ...(s.pages!.shots as object), [name]: shot } };
+    return reply(r, { data: shot });
+  });
+  await page.route('**/media/sample-take/@page/**', (r) => r.fulfill({ contentType: 'image/jpeg', body: picture }));
+  return asked;
+}
+const CAN = { offers: [], can: { ok: true, why: '', fix: '' }, shots: {} };
+const boatPage = { id: 'c0ffee00', of: 'page', address: 'https://notes.example.org/tides', name: 'notes.example.org/tides', part: A, word: said[1][0], t: said[1][1], why: 'the address is said here; it may be spelled another way', heard: true, seconds: 3 };
+
+test('a page is shown on a part: its address, the line to mark, the word it lands on; removed and undone', async ({ page }) => {
+  const s = await open(page, { pages: CAN });
+  const asked = await site(page, s);
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Show a page' }).click();
+  const box = page.getByRole('dialog', { name: 'Show a page' });
+  await box.getByLabel('Address of the page').fill('http://192.0.2.4/');
+  await box.getByRole('button', { name: 'Open the page' }).click();
+  await expect(box.getByRole('alert')).toHaveText('This address is in a private network. Rushes opens public pages only. Use a screenshot of your own instead.');
+  await box.getByLabel('Address of the page').fill('notes.example.org/tides');
+  await box.getByRole('button', { name: 'Open the page' }).click();
+  await expect(box.getByRole('img', { name: 'The page Tides of the bay' })).toBeVisible();
+  await expect(box).toContainText('A cookie notice was taken off the picture; nothing was accepted');
+  expect(s.ops).toHaveLength(0);
+  // a click on the line marks it and goes there
+  const at = await box.getByRole('img').boundingBox();
+  await page.mouse.click(at!.x + at!.width * 0.3, at!.y + (at!.width / 1280) * (asked.k[1] + 8));
+  await expect(box.getByTestId('page-mark')).toBeVisible();
+  await expect(box).toContainText('Low water is at half past four.');
+  // the same by its words
+  await box.getByRole('button', { name: 'Mark nothing' }).click();
+  await expect(box.getByTestId('page-mark')).toHaveCount(0);
+  await box.getByPlaceholder('Click a line, or type its words').fill('half past');
+  await box.getByRole('list', { name: 'Lines of the page' }).getByRole('button').click();
+  await expect(box.getByTestId('page-mark')).toBeVisible();
+  await shot(page, 'page-picker');
+  await box.getByLabel('Shows when this is said').selectOption({ index: 2 });
+  await box.getByRole('button', { name: 'Show it', exact: true }).click();
+  await expect(box).toHaveCount(0);
+  const pictures = page.getByTestId('pictures').locator('.row');
+  await expect(pictures).toContainText('The page “Tides of the bay” (notes.example.org, 2026-01-01)');
+  expect(asked.at(-1)).toMatchObject({ page: 'eae8022619177ffe', line: 1 });
+  await expect.poll(() => chosen(s).map((x) => [x.file, x.start.word])).toEqual([['page-a.png', said[2][0].replace(/[.,;:!?]+$/, '')]]);
+  // the part that is shown can be changed later: it opens where it was left
+  await pictures.click();
+  await page.getByRole('button', { name: 'Change the part of the page' }).click();
+  await expect(box.getByTestId('page-mark')).toBeVisible();
+  await box.getByRole('group', { name: 'The page.' }).focus();
+  for (let k = 0; k < 6; k++) await page.keyboard.press('ArrowDown');
+  await expect(box.getByTestId('page-mark')).toHaveCount(0); // a line that is out of the part is not marked
+  await box.getByRole('button', { name: 'Show it', exact: true }).click();
+  await expect.poll(() => chosen(s).map((x) => x.file)).toEqual(['page-b.png']);
+  if ((await pictures.getAttribute('aria-expanded')) !== 'true') await pictures.click();
+  await page.getByTestId('pictures').getByRole('button', { name: 'Remove' }).click();
+  await expect(pictures).toHaveCount(0);
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(pictures).toHaveCount(1);
+});
+
+test('a page that is named is suggested, and an address that was only heard says so', async ({ page }) => {
+  const s = await open(page, { pages: { ...CAN, offers: [boatPage] } });
+  const asked = await site(page, s);
+  await part(page, TITLES[0]).click();
+  const named = page.getByRole('region', { name: 'Pages you name' });
+  await expect(named).toContainText(`When “${said[1][0]}” is said: the address is said here; it may be spelled another way`);
+  expect(asked).toHaveLength(0); // a suggestion opens nothing
+  // one that was only heard is not opened before somebody has looked at how it is spelled
+  await named.getByRole('button', { name: 'Look at notes.example.org/tides' }).click();
+  const box = page.getByRole('dialog', { name: 'Show a page' });
+  await expect(box).toContainText('Rushes heard this address. Check how it is spelled before you open it.');
+  await expect(box.getByLabel('Address of the page')).toHaveValue('https://notes.example.org/tides');
+  expect(asked).toHaveLength(0);
+  await box.getByRole('button', { name: 'Cancel' }).click();
+  await named.getByRole('button', { name: 'Leave out notes.example.org/tides' }).click();
+  await expect(named).toHaveCount(0);
+  await expect.poll(() => s.ops.at(-1)?.set?.[0].entry).toBe('offers/c0ffee00');
+});
+
+test('where an address cannot be opened a screenshot can be used, also on a phone', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true, colorScheme: 'dark', baseURL: test.info().project.use.baseURL });
+  const page = await context.newPage();
+  const s = await open(page, { pages: { ...CAN, can: { ok: false, why: 'Rushes opens a page by its address on Linux only.', fix: 'Use a screenshot of your own instead.' } } });
+  const asked = await site(page, s);
+  await page.getByRole('button', { name: new RegExp(TITLES[0]) }).first().tap();
+  await page.getByRole('button', { name: 'Show a page' }).tap();
+  const box = page.getByRole('dialog', { name: 'Show a page' });
+  await expect(box.getByRole('alert')).toContainText('on Linux only. Use a screenshot of your own instead.');
+  await expect(box.getByRole('button', { name: 'Open the page' })).toBeDisabled();
+  const chooser = page.waitForEvent('filechooser');
+  await box.getByRole('button', { name: 'Use my own screenshot' }).tap();
+  await (await chooser).setFiles({ name: 'own.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+  await expect(box).toContainText('Your screenshot');
+  await expect(box).toContainText('so it will look soft');
+  expect([...asked]).toEqual([{ own: 'PUT' }]);
+  await box.getByRole('button', { name: 'Closer' }).tap();
+  await shot(page, 'page-picker-phone');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+  expect(await faint(box)).toEqual([]);
+  for (const b of await box.getByRole('button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await box.getByRole('button', { name: 'Show it', exact: true }).tap();
+  await expect(box).toHaveCount(0);
+  await expect.poll(() => s.ops.length).toBeGreaterThan(0);
+  await expect.poll(() => chosen(s).map((x) => x.file)).toEqual(['page-b.png']);
+  await context.close();
+});
+
+test('a picture that was left out or taken is gone from the offers at once, before the server is asked again', async ({ page }) => {
+  const seen = (f: string) => [{ entry: `beats/${A}/seen`, to: { seen: { kind: 'clip', file: f, from: 0, hold: 1, start: { word: said[1][0], t: said[1][1] } } } }];
+  const offer = (id: string, f: string) => ({ id, of: 'style', file: f, kind: 'clip', part: A, word: said[1][0], from: 0, hold: 1, seconds: 1, instead: '', set: seen(f) });
+  await open(page, { more: clips, offers: [offer('a1', 'gulls.mp4'), offer('a2', 'wall.mp4')], deaf: true });
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Leave out wall' }).click();
+  await expect(page.getByRole('button', { name: 'Leave out wall' })).toHaveCount(0, { timeout: 1000 });
+  await expect(page.getByText('1 picture of your style is not in this storyboard')).toBeVisible({ timeout: 1000 });
+});
+
+test('a taken picture is gone from the offers at once', async ({ page }) => {
+  const seen = { seen: { kind: 'clip', file: 'gulls.mp4', from: 0, hold: 1, start: { word: said[1][0], t: said[1][1] } } };
+  await open(page, { more: clips, deaf: true, offers: [{ id: 'a1', of: 'style', file: 'gulls.mp4', kind: 'clip', part: A, word: said[1][0], from: 0, hold: 1, seconds: 1, instead: '', set: [{ entry: `beats/${A}/seen`, to: seen }] }] });
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Show gulls' }).click();
+  await expect(page.getByTestId('pictures').locator('.row')).toContainText('gulls');
+  await expect(page.getByRole('region', { name: 'From your style' })).toHaveCount(0, { timeout: 1000 });
+});
+
+async function picker(page: Page, o: Partial<Board> = {}) {
+  const s = await open(page, { pages: CAN, ...o });
+  const asked = await site(page, s);
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Show a page' }).click();
+  const box = page.getByRole('dialog', { name: 'Show a page' });
+  const go = async (address: string) => { await box.getByLabel('Address of the page').fill(address); await box.getByRole('button', { name: 'Open the page' }).click(); };
+  return { s, asked, box, go, dark: box.getByRole('button', { name: 'Dark' }), light: box.getByRole('button', { name: 'Light' }), show: box.getByRole('button', { name: 'Show it', exact: true }), sheet: box.getByRole('img', { name: /^The page/ }) };
+}
+
+test('the look that is pressed is the look of the page that shows', async ({ page }) => {
+  const { s, box, go, dark, light, sheet } = await picker(page, { slow: true });
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await light.click();
+  await expect(box.getByRole('status')).toHaveText('Opening the page');
+  await expect(dark).toBeDisabled(); // while it opens nothing else can be asked for
+  await expect(sheet).toBeVisible();
+  await expect(light).toHaveAttribute('aria-pressed', 'true');
+  await dark.click();
+  await expect(sheet).toBeVisible();
+  s.noLight = true;
+  await light.click();
+  await expect(box.getByRole('alert')).toContainText('The page took too long to answer.');
+  await expect(sheet).toBeVisible(); // the page as it was, and it is dark
+  await expect(dark).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('after another address was refused the first page can not be shown by mistake', async ({ page }) => {
+  const { s, box, go, show, sheet } = await picker(page);
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await go('http://192.0.2.4/');
+  await expect(box.getByRole('alert')).toContainText('private network');
+  await expect(sheet).toHaveCount(0);
+  await expect(show).toBeDisabled();
+  // the advised way out works, and says that the address was not kept
+  const own = async () => { const chooser = page.waitForEvent('filechooser'); await box.getByRole('button', { name: 'Use my own screenshot' }).click(); await (await chooser).setFiles({ name: 'own.png', mimeType: 'image/png', buffer: Buffer.from('x') }); };
+  await own();
+  await expect(sheet).toBeVisible();
+  await expect(box.getByRole('alert')).toHaveCount(0);
+  await expect(box).toContainText('The address was not kept with it');
+  await expect(show).toBeEnabled();
+  await shot(page, 'page-picker-own');
+  s.noOwn = true;
+  await own();
+  await expect(box.getByRole('alert')).toContainText('This is not a picture.');
+  await expect(show).toBeDisabled();
+});
+
+test('a notice that may remain and an end that is missing are said', async ({ page }) => {
+  const { box, go, sheet } = await picker(page, { doc: { notices: 0, notice_left: true, cut_off: true } });
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await expect(box).toContainText('A cookie notice may still be in the picture');
+  await expect(box).toContainText('The page is longer than Rushes keeps');
+  await shot(page, 'page-picker-notice');
+});
+
+test('a title with an emoji where it is cut is saved whole', async ({ page }) => {
+  const title = 'a'.repeat(59) + '😀' + 'b'.repeat(19) + '😀' + 'c';
+  const { s, go, show, sheet } = await picker(page, { doc: { title } });
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await page.route('**/storyboard/page/shot', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: { file: 'page-b.png', kind: 'page', address: 'https://notes.example.org/tides', title, day: '2026-01-01', look: 'dark', sharp: true, from: { id: 'eae8022619177ffe', area: [0, 0, 1280, 720], line: null } } }) }));
+  await show.click();
+  await expect.poll(() => s.ops.length).toBeGreaterThan(0);
+  expect(JSON.stringify(s.ops)).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i); // JSON writes half a character as an escape, a whole one as itself
+  expect(JSON.stringify(s.ops)).toContain('😀');
+});
+
+test('a page that was opened again since is not marked on its old line', async ({ page }) => {
+  const b = structuredClone(data.board);
+  b.beats[0].seen = { kind: 'still', file: 'page-a.png', from: 0, hold: 2, start: { word: said[0][0], t: said[0][1] }, otherwise: { kind: 'speaker' } };
+  const from = { id: 'eae8022619177ffe', area: [0, 0, 640, 360], line: 7, sent: 'old' };
+  const { sheet, box } = await (async () => {
+    const s = await open(page, { board: b, doc: { sent: 'new' }, pages: { ...CAN, shots: { 'page-a.png': { file: 'page-a.png', kind: 'page', address: 'https://notes.example.org/tides', title: 'Tides', day: '2026-01-01', look: 'dark', sharp: true, from } } } });
+    await site(page, s);
+    await part(page, TITLES[0]).click();
+    await page.getByTestId('pictures').locator('.row').click();
+    await page.getByRole('button', { name: 'Change the part of the page' }).click();
+    const box = page.getByRole('dialog', { name: 'Show a page' });
+    return { box, sheet: box.getByRole('img', { name: /^The page/ }) };
+  })();
+  await expect(sheet).toBeVisible();
+  await expect(box.getByTestId('page-mark')).toHaveCount(0);
 });

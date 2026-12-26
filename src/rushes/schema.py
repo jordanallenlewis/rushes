@@ -75,7 +75,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "max_memory_gb": (
             F,
-            "Peak memory budget per stage in GB; heavy engines get floor(this / their mem_gb) workers. 0 = auto: 60 % of the RAM this process may use (host RAM, or its cgroup v2 memory.max / memory.high when lower).",
+            "Memory budget in GB for all steps that run at the same time; heavy engines get floor(this / their mem_gb) workers. 0 = auto: 60 % of the RAM this process may use (host RAM, or its cgroup v2 memory.max / memory.high when lower).",
             {"minimum": 0},
         ),
         "schedule": (
@@ -455,8 +455,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (
             S,
             "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing "
-            "from the image service of [generate], kept beside the recording; icons = line icons. Without an image service, or "
-            "when a picture is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
+            "from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts, and most vehicles "
+            "that travel over a map or are compared by a number, are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole "
+            "scene is drawn with icons and work/scenes.json says why.",
             {"enum": ["paper", "ink", "icons"]},
         ),
         "llm": (
@@ -469,7 +470,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "accent": (
             S,
-            "The colour of what matters; empty: brand_values.accent_color, else a gold.",
+            "The colour of what matters, also in the charts of paper and ink; empty: brand_values.accent_color, else a gold for icons and "
+            "the red of the material.",
             {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
         ),
         "fonts": (
@@ -557,9 +559,10 @@ SPEC: dict[str, dict[str, tuple]] = {
         "split_edits": (
             S,
             "J-cuts and L-cuts: at a cut the sound may start a few frames before the picture, or run on a few frames after "
-            "it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). Only at a new "
-            "thought and between the speaker and another picture, only inside the pause, and never where the picture that "
-            "stays shows a moving mouth. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll.",
+            "it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). At a cut "
+            "of the recording: only at a new thought and between the speaker and another picture, only inside the pause, and "
+            "never where the picture that stays shows a moving mouth. B-roll and the presenter shown large come 6 (strong: 10) "
+            "frames after the voice starts. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll.",
             {"enum": ["off", "subtle", "strong"]},
         ),
         "straight_joins": (
@@ -649,7 +652,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "false_starts": (
             S,
             'False starts (an abandoned phrase restarted: "if you are, if you have", or a word broken off: "New- uh, '
-            'Washington"): keep or remove. A list of three or more items with the same opening stays.',
+            'Washington"): keep or remove. A list of three or more items with the same opening stays. With an approved '
+            "storyboard, a broken-off start it did not show goes even with keep; a broken-off 'not' stays.",
             {"enum": ["keep", "remove"]},
         ),
         "filler_words": (
@@ -1021,7 +1025,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "sfx_family": (
             S,
             "Sounds that belong together: one sound for each kind of moment, louder for what matters more, each on its "
-            "frame, with quiet around the main message (soft, clean or deep). They replace the pack and generated "
+            "frame, with quiet around the main message (soft, clean or deep). Where nobody pauses they lie under the words, "
+            "at least 12 dB below each and off the beginning of the stressed ones. They replace the pack and generated "
             "sounds. off = each sound is chosen on its own.",
             {"enum": ["off", "soft", "clean", "deep"]},
         ),
@@ -1029,7 +1034,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the "
             "presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, "
-            "reactions). Sounds stay off the words at every density.",
+            "reactions). Sounds stay off the words at every density; with sfx_family they may lie quietly under them.",
             {"enum": ["sparse", "lively", "energetic"]},
         ),
         "sfx_max_per_min": (
@@ -1342,6 +1347,23 @@ SPEC: dict[str, dict[str, tuple]] = {
                 }
             },
         ),
+        "logos": (
+            D,
+            "Logos of your own that show beside the speaker the first time their name is said, once each (a name of one word only with its capital letter): name -> { file, "
+            'aliases }, e.g. "Harbour Paint" = { file = "harbour-paint.png", aliases = ["the paint app"] }. A PNG, WebP or JPEG '
+            "in graphics.logo_dir; each file needs a note beside it that says why you may show it: <name>.licence.json (licence, "
+            "source, terms) or <name>.licence.txt. Rushes brings no logos. Needs graphics.enabled.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["file"],
+                    "properties": {"file": {"type": S}, "aliases": {"type": "array", "items": {"type": S}}},
+                }
+            },
+        ),
+        "logo_dir": (S, "Folder of the files in graphics.logos, relative to this profile file (empty = its own folder).", {}),
+        "logo_hold": (F, "Seconds a logo stays.", {"minimum": 1.2, "maximum": 10}),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
         "links": (
             D,
@@ -1452,7 +1474,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
-            "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
+            '[first, last] year the clip runs through, so a spoken year, decade or "today" picks the window; cumulative: the '
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
@@ -1944,7 +1966,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can "
             "legitimately double: sign in in Chrome). Both tokens "
             "must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut "
-            "between them. Every other word is kept. Caption text overrides stay verbatim.",
+            "between them. A restart the cut had to keep and a broken-off word are also written once. Also when off, fillers "
+            "the cut had to keep and broken-off words the approved storyboard did not show are not written. Caption text "
+            "overrides stay verbatim.",
             {},
         ),
         "style": (
@@ -2037,10 +2061,11 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "place": (
             S,
-            "band = every cue at position for the whole video and the caption band is reserved: lower thirds, "
-            "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa "
+            "band = every cue at position and the caption band is reserved: lower thirds, "
+            "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions do not; qa "
             "gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy "
-            "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved.",
+            "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved. With band and auto, cues over a B-roll clip move "
+            "clear of its text and of the drawing of a chart or map.",
             {"enum": ["band", "auto", "off"]},
         ),
         "over_faces": (
@@ -2264,7 +2289,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "caption_legible_contrast": (
             F,
             "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy "
-            "cue's box, after its scrim (captions.scrim).",
+            "cue's box, after its scrim (captions.scrim). The captions stage uses it too: a highlight under it on a busy "
+            "picture stays in the plain text colour.",
             {"minimum": 1, "maximum": 21},
         ),
         "contact_sheet": (B, "Write out/contact.jpg (one frame every few seconds) for a quick human or model glance.", {}),

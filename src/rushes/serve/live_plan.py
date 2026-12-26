@@ -38,7 +38,7 @@ from ..bigtype.saved import is_on
 from ..compute import affinity_cpus
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..media import fps_rational, probe, video_stream
+from ..media import fps_rational, probe, source_frame, video_stream
 from ..pipeline import Ctx, load_state, mezzanine_writer
 from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
@@ -468,11 +468,14 @@ class Plans:
         for k, p in enumerate(cut):
             if p.frames <= 0:
                 continue
-            start = max(0, round((p.src0 + off) * f))
+            start = source_frame(p.src0, off, fps)
             piece = {
                 "at": p.f0, "frames": p.frames, "start": start, "src0": p.src0, "src1": p.src1,
                 "runs": [[k0, a, n, held] for k0, a, n, held in holds.split(start, p.frames, p.hold)],
             }  # fmt: skip
+            if p.cam_hold:  # a flash of damage in the camera file: its corner picture stands still there
+                first = source_frame(p.src0, video_offset_s(ing, "cam"), fps)
+                piece["cam_runs"] = [[k0, a, n, held] for k0, a, n, held in holds.split(first, p.frames, p.cam_hold)]
             if p.sound0 or p.sound1:
                 piece |= {"sound0": round(p.sound0 * f), "sound1": round(p.sound1 * f)}
             order.append((start / f, (start + p.frames) / f))

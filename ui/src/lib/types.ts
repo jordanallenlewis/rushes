@@ -49,6 +49,8 @@ export interface Capabilities {
   doctor?: boolean;
   example?: boolean;
   source_media?: boolean;
+  /** The start page: projects named by the server, choices kept with them, the speech model. */
+  start?: boolean;
   /** Rename, delete (to the trash) and restore projects (#256, #257). */
   projects?: boolean;
   /** GET /api/ai and POST /api/ai/test: the AI services screen. */
@@ -174,17 +176,24 @@ export interface SharingPair { id: string; name: string; added: number | null; u
 export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
-export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string;
+export interface Part { id: string; name: string;
+  /** What it is good for, in words ("Separates you from the background"). */
+  does?: string; licence: string; size: number | null; download: boolean; fix?: string;
   /** Something can be done about it on the computer that misses it. */
   finish?: boolean; }
-export interface Preparation { state: string; message?: string; done: number; total: number; }
+/** `state`: waiting (for the owner), downloading, paused (a full disk: `need` bytes more; it goes on by itself), done, failed
+ * or declined. */
+export interface Preparation { state: string; message?: string; done: number; total: number; need?: number; ids?: string[]; }
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
+  /** Whether it is ready to help, and with what, in one or two sentences. */
+  summary?: { state: 'ready' | 'partly' | 'not' | 'none'; text: string };
   /** Parts added here that can be taken away again. */
   added?: { id: string; name: string; size: number }[];
   tasks?: { id: string; name: string; state: string; missing: string[] }[];
 }
 export interface Sharing {
+  /** The owner allowed every paired device to add missing parts; kept for the next start. */
   automatic?: boolean;
   preparation?: Preparation & { key: string; pair: string; parts: Part[] };
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
@@ -202,12 +211,13 @@ export interface Sharing {
 }
 /** POST /api/sharing/copies/clear: `said` is what was freed and what was kept because it is in use, in words. */
 export interface SharingCleared extends Sharing { cleared: { freed: number; kept: number; locked: number; said: string }; }
-/** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
- * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
- * `permission`: Rushes' Windows rule exists. */
+/** What this device's firewall does with others. `ask`: Continue sends the displayed id as allow.
+ * `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
+ * `permission`: Rushes' Windows rule exists. `kept_out`: paired devices that tried and got no answer from this one. `undo`: the
+ * command that takes back a permission given in a terminal. */
 export interface SharingFirewall {
-  state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
-  reached: boolean; permission: boolean;
+  id: string; state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
+  reached: boolean; permission: boolean; kept_out?: string[]; undo?: string;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
 /** GET/POST /api/telemetry: `collecting` is false while Rushes has no address to send usage reports to. */
@@ -226,7 +236,13 @@ export interface SetupCheck {
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
 /** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
-export interface ProfileRow { name: string; description: string; level?: string }
+export interface ProfileRow { name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
+/** GET /api/speech: the model that turns speech into words. `tools`: what is missing here altogether, in words. */
+export interface SpeechModel {
+  state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
+  name?: string; size?: number | null; done?: number; total?: number | null; left?: number | null; message?: string; reason?: string; tools?: string;
+  /** The person's own words with times, which are used instead: the file's name. */ transcript?: string; one?: boolean; transcript_problem?: string;
+}
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
   choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
@@ -238,8 +254,8 @@ export interface ProfilePreview {
   id: string; state: 'rendering' | 'done' | 'failed'; progress: number; piece: string; seconds: number | null;
   picture: { take: string; profile: string; stage: string; at: number } | null; message?: string;
 }
-export interface NewTake { take: string; path: string; created: boolean; }
-export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; }
+export interface NewTake { take: string; path: string; created: boolean; name?: string; }
+export interface TakeFile { name: string; mark?: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; /** It does not open. */ broken?: boolean; }
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 
@@ -253,7 +269,9 @@ export interface TakeRun {
   /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */
   name?: string;
   /** manual | title | take; take means no title yet (shown as untitled). Absent from older serves. */
-  name_source?: 'manual' | 'title' | 'take';
+  name_source?: 'manual' | 'title' | 'file' | 'take';
+  /** The finished video's length in seconds. */
+  length?: number | null;
   /** The finished video's title (out/meta.json), when the package stage wrote it. */
   title?: string | null;
   /** A storyboard was made (#849). */
@@ -300,6 +318,13 @@ export interface Take {
   runs: TakeRun[];
   /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
   hidden?: boolean;
+  /** What the project is called before it has a run: typed by the person (`manual`) or its recording's name (`file`). */
+  name?: string;
+  name_source?: 'manual' | 'file';
+  /** When it was last worked on, before it has a run. */
+  updated?: number | null;
+  /** The profile whose storyboard is being made now. */
+  making?: string;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';
@@ -386,10 +411,18 @@ export interface ProfileMissing {
   fix: string;
 }
 
+/** Why, as part of a sentence, the command that puts it right, and the same as a run of the studio (absent when a
+ *  setting or the storyboard is in the way). */
+export interface PublishAnswer { why: string; fix: string; run?: { only?: string[]; force?: boolean } }
 export interface Status {
   unneeded?: Record<string, string>;
   cut_mode?: string | null;
   qa_inputs_changed?: boolean;
+  /** The title, the description, the chapters, the captions or the thumbnails are not those of the finished video, so
+   *  publish refuses (#1117). */
+  publish_outdated?: PublishAnswer;
+  /** Changes of the edits that no run has made yet: publish says it and sends the video without them. */
+  publish_waits?: PublishAnswer;
   profile_missing?: ProfileMissing;
   schema: string;
   take: string;

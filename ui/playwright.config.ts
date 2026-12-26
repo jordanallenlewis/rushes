@@ -21,7 +21,7 @@ export default defineConfig<MockOptions>({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports)\.spec\.ts/, use: { mock: STUDIO } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|start)\.spec\.ts/, use: { mock: STUDIO } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -60,6 +60,8 @@ export default defineConfig<MockOptions>({
         { name: 'notices', testMatch: /notices\.spec\.ts/, use: { mock: ['--speed', '6', '--signoff'] } },
         // a server that fetches footage itself
         { name: 'imports', testMatch: /(?<![\w.-])imports\.spec\.ts/, use: { mock: ['--imports', 'google,dropbox,elsewhere', '--here'] } },
+        // the first screen and the way to the first storyboard: every test starts a server of its own
+        { name: 'start', testMatch: /(?<![\w.-])start\.spec\.ts/ },
         // the player on its own page and server (made by the spec; needs ffmpeg): no mock, and its timings are measured
         { name: 'player', testMatch: /storyboard-player\.spec\.ts/ },
       ],

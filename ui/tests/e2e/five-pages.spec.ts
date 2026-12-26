@@ -10,7 +10,7 @@ const noSideways = (page: Page) => page.evaluate(() => document.documentElement.
 const KNOWN = ['talking-head', 'screen-tutorial', 'podcast-2cam', 'news-explainer', 'gameplay', 'short-vertical', 'vlog', 'voiceover-essay',
   'action-and-sport', 'calm-and-slow', 'fast-upright-short', 'made-by-hand', 'product-demo', 'screen-lesson', 'talk-to-camera', 'travel-day'];
 async function withProfiles(page: Page, names = KNOWN) {
-  await page.route('**/api/profiles', async (r) => {
+  await page.route(/\/api\/profiles(\?|$)/, async (r) => {
     const got = await (await r.fetch()).json();
     got.data = names.map((name) => ({ name, description: `What ${name} is for, in a sentence that is long enough to need more than one line of a phone` }));
     await r.fulfill({ json: got });
@@ -78,41 +78,33 @@ test('Profiles on a phone: one picker holds every profile', async ({ page }) => 
   expect(await noSideways(page)).toBe(true);
 });
 
-test.describe('New project, Choices', () => {
+test.describe('New project, the styles', () => {
   for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
-    test(`16 profiles in named groups, without internal names, at ${width} x ${height}`, async ({ page }) => {
+    test(`16 styles in named groups, without internal names, at ${width} x ${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await withProfiles(page);
       await page.goto('#/');
       await page.goto('#/new/sample-take');
-      const cards = page.getByRole('radio');
+      const cards = page.locator('input[name="style"]');
       await expect(cards).toHaveCount(KNOWN.length);
       await expect(cards.first()).toHaveAccessibleName(/^Talking head/);
-      await expect(page.locator('.pgroup h3')).toHaveText(['Someone talking', 'A screen or a product', 'Upright, for phones', 'A voice over pictures', 'Out and about, at work or in a game']);
-      await expect(page.locator('.profile-id')).toHaveCount(0);
-      const all = await box(page.locator('.profiles'));
-      expect(all.height).toBeLessThanOrEqual(height);
-      if (width === 390) for (const c of await page.locator('.choice').all()) expect((await box(c)).height).toBeGreaterThanOrEqual(44);
-      await expect(page.getByRole('button', { name: 'Continue' })).toBeInViewport({ ratio: 1 });
-      // nothing of the page shows under the bar that stays: the panel ends with it
-      const nav = await box(page.locator('.pick .nav'));
-      const seen = await page.evaluate(([x, y]) => [4, 12, 24, 40].map((d) => document.elementFromPoint(x, y + d)).some((e) => !!e?.closest('.profile')), [nav.x + 40, nav.y + nav.height]);
-      expect(seen).toBe(false);
-      // the last card can be chosen although Continue stays on the screen
-      await page.locator('.profile').last().click();
+      await expect(page.locator('.group h3')).toHaveText(['Someone talking', 'A screen or a product', 'Upright, for phones', 'A voice over pictures', 'Out and about, at work or in a game']);
+      await expect(page.locator('.group .id')).toHaveCount(0);
+      if (width === 390) for (const c of await page.locator('.group .face').all()) expect((await box(c)).height).toBeGreaterThanOrEqual(44);
+      const button = page.getByRole('button', { name: 'Make the video' });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      // the last card can be chosen: the bar with the button never lies over it
+      await page.locator('.group .option').last().click();
       await expect(cards.last()).toBeChecked();
       expect(await noSideways(page)).toBe(true);
-      // the name for the command line is where the rest of the details are
-      await page.locator('details.advanced > summary').click();
-      await expect(page.locator('details.advanced')).toContainText('--profile gameplay');
     });
   }
 
-  test('a profile of your own comes first, and two that read the same say which is which', async ({ page }) => {
+  test('a style of your own comes first, and two that read the same say which is which', async ({ page }) => {
     await withProfiles(page, ['talking-head', 'my-show', 'my_show']);
     await page.goto('#/new/sample-take');
-    await expect(page.locator('.pgroup h3')).toHaveText(['Yours', 'Someone talking']);
-    await expect(page.locator('.profile-id')).toHaveText(['my-show', 'my_show']);
+    await expect(page.locator('.group h3')).toHaveText(['Yours', 'Someone talking']);
+    await expect(page.locator('.group .id')).toHaveText(['my-show', 'my_show']);
   });
 });
 
@@ -152,6 +144,6 @@ test('no page shows a step by the name the server uses', async ({ page }) => {
   await expect(page.locator('.outputs video')).toBeVisible();
   await clean('Outputs');
   await page.goto('#/new/sample-take');
-  await page.locator('details.advanced > summary').click();
+  await page.getByText('More', { exact: true }).click();
   await clean('New project');
 });

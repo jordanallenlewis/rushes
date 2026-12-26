@@ -26,11 +26,11 @@ Alternatives:
 
 ## Profile keys it reads
 
-The whole `[ingest]` and `[rushes]` sections.
+The whole `[ingest]` and `[rushes]` sections. When B-roll inserts are set it also reads `[generate]` and `broll.enabled`, `broll.inserts` and `broll.library`: it finds (or generates) their clips, and a B-roll file is never the main or the camera file.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ingest.main` | `""` | Glob (relative to the take folder) for the main video. Empty means the largest video file. |
+| `ingest.main` | `""` | Glob (file name in the take folder) for the main video; the largest match wins. Empty, or no match, means the largest video that is not the camera file. A file whose name starts with `program` (a finished composite) is taken only when no other video is left. |
 | `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. Clips with different numbers of audio tracks are refused, and so is a mix of HDR and standard clips. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
 | `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
@@ -70,6 +70,7 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
 - `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
 - `work/voice.wav`: the master audio, 48 kHz mono.
+- `work/clips/`: the joined recording, when `ingest.clips` matched more than one file.
 - Helper files `work/cam_audio.wav` or `work/main_audio.wav` (8 kHz copies used for sync) when extra files exist.
 
 A confidence below 1.5 prints a "weak peak" warning in the log. Check such an offset by ear before trusting it.
@@ -88,7 +89,7 @@ rushes run <take> --profile talking-head --set ingest.sync=none --only ingest
 
 A main video with no sound track, and no `ingest.audio` file, is edited as a silent video (the stage says so). Sound that never gets over -60 dBFS counts as silent: it is not transcribed, not used to line up a camera, and not raised to the loudness target.
 
-The stage fails with a clear message when there is no video file, when only the camera file matched and `ingest.cam_as_main_when_alone` is false, or when the `ingest.audio` file has no audio stream.
+The stage fails with a clear message when there is no video file, when `ingest.clips` is used together with `ingest.cam` or `ingest.audio`, when only the camera file matched and `ingest.cam_as_main_when_alone` is false, or when the `ingest.audio` file has no audio stream.
 
 ## How to update the tool
 

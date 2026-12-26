@@ -1,0 +1,1 @@
+Hardware keeps the last connection warning through a missed check and says when sharing stays on after a Windows prompt. Retrying a download keeps your choices and checks whole files already on disk. The terminal prints how to stop each download, even when it starts automatically.

@@ -6,6 +6,7 @@ comes out of the last. `choose` tries every stretch of whole sentences and keeps
 Invariants:
 - Words that name nothing to draw get no scene. Test: tests/test_scenes_plan.py::test_plain_talk_gets_no_scene
 - What the rules make always passes the check. Test: tests/test_scenes_plan.py::test_a_planned_scene_is_sound
+- A chart has no value below zero, and leaves none out. Test: tests/test_scenes_plan.py::test_a_value_below_zero_is_no_column
 - A chart is drawn at an ordinary pace of speech, not only when it is hurried.
   Test: tests/test_scenes_plan.py::test_a_chart_is_found_at_an_ordinary_pace
 """
@@ -39,6 +40,7 @@ class Scene:
     worth: float = 0.0
     why: str = ""
     notes: list[str] = field(default_factory=list)
+    entry: str = ""  # of the row it was written in, for whoever asked for it
 
 
 class _Chain:
@@ -111,6 +113,8 @@ class _Chain:
         self.bring(x.icon, x.i, Y.phrase(self.words, x))
 
     def amount(self, x: Y.Amount) -> None:
+        if x.below:
+            return  # the scene has no way to show it, and would show another number
         number, label = [x.i0, x.i1], list(x.label) if x.label else None
         if x.icon and x.size >= 2 and x.size == int(x.size):
             id_ = self.bring(x.icon, x.i0, None, alone=x.size >= MANY)
@@ -194,7 +198,13 @@ def _map(words: Sequence[Y.Word], seen: list, places: list[Y.Place]) -> tuple[di
         if isinstance(x, Y.Place) and x.name not in done and c.free(x.i):
             c.step(x.i, "map" if not done else "place", "map", 1.3, place=[x.i, x.j])
             done.add(x.name)
-        elif isinstance(x, Y.Amount) and len(done) >= 2 and (at := c.later(x.i0)) is not None and (x.label or x.format["after"]):
+        elif (
+            isinstance(x, Y.Amount)
+            and not x.below
+            and len(done) >= 2
+            and (at := c.later(x.i0)) is not None
+            and (x.label or x.format["after"])
+        ):
             done_ = [c.t(s["word"]) for s in c.steps if s["do"] == "number"]
             if not done_ or (len(done_) < 2 and c.t(at) - done_[-1] > 1.6):
                 c.step(at, "number", "map", 1.1, number=[x.i0, x.i1], label=list(x.label) if x.label else None)
@@ -205,6 +215,8 @@ def _map(words: Sequence[Y.Word], seen: list, places: list[Y.Place]) -> tuple[di
 
 def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]] | None:
     rows: list[tuple[Y.Year, Y.Amount]] = []
+    if any(isinstance(x, Y.Amount) and x.below for x in seen) or _hidden(words, seen):
+        return None  # its columns stand on zero, and a chart without that value would hide it
     year = None
     for x in seen:
         if isinstance(x, Y.Year):
@@ -223,6 +235,18 @@ def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]
     if len({y.value for y, _ in rows}) != len(rows) or len(rows) > 6 or max(a.size for _, a in rows) <= 0:
         return None
     return rows
+
+
+def _hidden(words: Sequence[Y.Word], seen: list) -> bool:
+    """Whether a value was said that no column can show: "$-17", "minus one in ten", "point five"."""
+    read = {i for x in seen if isinstance(x, Y.Amount) for i in range(x.i0, x.i1 + 1)}
+    if any(Y._of_a_point(words, i) and Y._figure(words, i) for i in range(len(words))):
+        return True
+    return any(
+        Y._below(words, i, i)
+        for i, w in enumerate(words)
+        if i not in read and (Y._share(words, i) or any(c.isdigit() for c in w.text))
+    )
 
 
 def unit(a: Y.Amount) -> str:

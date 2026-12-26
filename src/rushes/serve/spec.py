@@ -112,6 +112,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/updates/check", None),
     ("GET", "/api/takes/{take}/room", None),
     ("GET", "/api/takes/{take}/files", None),
+    ("GET", "/api/takes/{take}/start", None),
+    ("POST", "/api/takes/{take}/start", None),
+    ("POST", "/api/takes/{take}/discard", None),
+    ("GET", "/api/speech", None),
+    ("POST", "/api/speech", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
     ("POST", "/api/takes/{take}/restore", "project restore"),
@@ -147,8 +152,12 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/open", None),
     ("GET", "/api/takes/{take}/storyboard", "storyboard show"),
     ("POST", "/api/takes/{take}/storyboard/edits", None),
+    ("POST", "/api/takes/{take}/storyboard/numbers", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
     ("POST", "/api/takes/{take}/storyboard/approve", "storyboard approve"),
+    ("POST", "/api/takes/{take}/storyboard/page", "storyboard page"),
+    ("PUT", "/api/takes/{take}/storyboard/page/own", None),
+    ("POST", "/api/takes/{take}/storyboard/page/shot", None),
     ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
@@ -157,6 +166,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/media/{take}/source/{name}/poster.jpg", None),
     ("GET", "/media/{take}/@music/{mood}", None),
     ("GET", "/media/{take}/@type/{pair}/{level}", None),
+    ("GET", "/media/{take}/@page/{key}.jpg", None),
     ("GET", "/media/{take}/@light/{key}/still.jpg", None),
     ("GET", "/media/{take}/@light/{key}/{path}", None),
     ("GET", "/media/{take}/@font/{key}", None),
@@ -201,6 +211,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "signoff": True,  # run / rerun bodies take "signoff": true (hands-on: the render waits for sign-off)
         "keep": "keep" in sub.choices,  # GET/POST /api/takes/{take}/keep, its pictures, POST /api/profiles/{p}/restore
         "new_take": True,  # POST /api/takes and GET /api/takes/{take}/files
+        "start": True,  # POST /api/takes {file}, GET/POST .../start, POST .../discard, /api/speech: the start page
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
         "upload_resume": True,  # PUT with Content-Range (chunks) and GET of the same URL: how far it got (#44)
         "source_media": True,  # GET /media/{take}/source/{name} (Range) and .../poster.jpg: the take before any run
@@ -223,6 +234,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "updates": True,  # GET/POST /api/updates and POST .../check; per request: true only for a loopback client
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
+        "numbers": True,  # POST .../storyboard/numbers: a chart or a map from a table on a part (#1098)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
         # GET /api/takes/{take}/live: the planned edit, played before it is rendered; POST .../feedback/apply and .../thread
         # take "during": true, and the run picks the change up (#1050)

@@ -135,7 +135,7 @@ def column(look: Look, w: float, h: float, sheet: int, k: float, money: float = 
     seam = np.clip(1 - np.abs(up - np.round(up)) * one / max(1.0, 0.9 * k), 0, 1) * (np.round(up) > 0)
     light = light * (1 - 0.26 * seam) * (1 - 0.30 * turned)
     light = light + 0.22 * np.clip(1 - yy / (2.6 * k), 0, 1) + 0.12 * np.clip(1 - xx / (2.0 * k), 0, 1)
-    base = np.broadcast_to(rgb(look.sheets[sheet]), (high, wide, 3)).copy()
+    base = np.broadcast_to(rgb(look.mark if sheet == 1 and look.mark else look.sheets[sheet]), (high, wide, 3)).copy()
     if money:
         front, row = wide - side, np.maximum(0, np.ceil(up) - 1)
         each = front / max(1, round(front / (6.0 * one)))

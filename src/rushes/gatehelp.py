@@ -787,7 +787,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "An unexpected shot appears in the middle of a clip.",
         None,
         "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card), or over "
-        "damaged source frames, with no picture hold over it, so the master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "damaged source frames (of the main file, or of the camera file where it is shown), with no picture hold over it, so the "
+        "master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
         "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
         "edits.json, or cover the span with B-roll (broll.fit).",
         rerun_from="cut",
@@ -954,7 +955,7 @@ GATE_HELP: dict[str, GateHelp] = {
     "sfx_speech_band": GateHelp(
         "A sound effect may make a nearby word hard to hear.",
         "sound.sfx",
-        "During a word, the change in speech-band audio came within 12 dB of the original mix.",
+        "During a word, the sound changed by too much in the range where speech is clearest.",
         'Remove the nearby sound in Studio or set sound.sfx = "off" and run the sfx stage again.',
         rerun_from="sfx",
     ),
@@ -962,7 +963,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "The sound effects do not follow their own rules.",
         "sound.sfx_family",
         "The sounds of a family were measured on the finished mix and at least one rule is broken (same sound for the same "
-        "kind of moment, loudness by weight, on its frame, quiet around the main message, under the voice, mono); "
+        "kind of moment, loudness by weight, on its frame, quiet around the main message, 12 dB under every word, off the "
+        "beginning of stressed words, mono); "
         "qa.json info.sfx_family lists the broken rules with the numbers of every sound.",
         'Run the sfx stage again. If it stays, set sound.sfx_family = "off" or remove the sound in Studio.',
         rerun_from="sfx",
@@ -1087,7 +1089,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "Words shown large cannot be read, or cover a face or a hand.",
         "graphics.type",
         "A spoken word set as large type has under 4.5:1 contrast on a frame, touches a face, a hand or an arm, or is too small on a phone; "
-        "info.large_type names the word and the frame.",
+        "info.large_type names the word and the frame. A run repairs it once by itself: the sentence goes to the captions.",
         "Leave that sentence to the captions (edits.json type, off = true), move it (place), or set graphics.type.dark higher.",
         rerun_from="spokentype",
     ),

@@ -30,6 +30,7 @@
           "reason": {"type": "string", "description": "why this shot is in the edit, in plain words (cut.engine = highlights, or a part without words: of the approved storyboard, a loud moment, or put in in Review)"},
           "loud": {"const": true, "description": "kept in an edit by words because something much louder than the voice happens in it (cut.loud_moments)"},
           "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"},
+          "cam_hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "the same as hold, for the picture of the separate camera file: its damaged frames show the last good camera frame"},
           "split": {
             "type": "object",
             "required": ["kind", "frames", "s", "reason"],

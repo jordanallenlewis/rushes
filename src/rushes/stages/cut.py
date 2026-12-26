@@ -16,12 +16,15 @@ Invariants:
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
+- Hold short cards at either end of spoken pieces. Test: tests/test_held_frames.py::test_a_short_card_between_samples_is_held_and_checked
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
+- The same holds for the picture of a separate camera file. Test: tests/test_damage.py::test_a_flash_in_a_separate_camera_is_reported
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
 - Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
 - A loud moment without words stays in an edit by words, in its place, and says so. Test: tests/test_loud_moments.py::test_a_loud_moment_stays_and_quiet_waits_are_closed
+- Closing a wait keeps the other sentences and requested footage. Test: tests/test_quiet_beside_a_cut.py::test_closing_waits_keeps_every_answer_and_requested_stretch
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
@@ -179,6 +182,29 @@ def silence_pieces(wav: Path, duration: float, E: dict, db: float) -> list[dict]
             out[-1]["src1"] = b
         else:
             out.append({"src0": a, "src1": b, "sids": []})
+    return out
+
+
+DIP_S = 0.15  # speech is quiet for this long inside a word or between two; a longer dip is quiet
+
+
+def sound_spans(wav: Path, db: float) -> list[tuple[float, float]]:
+    """Where something is louder than ``db`` in ``wav`` (seconds), as the silence engine hears it, without the dips in
+    speech."""
+    import soundfile as sf  # noqa: PLC0415
+
+    n = max(1, round(sf.info(str(wav)).samplerate * edgelib.HOP))
+    tops = [np.zeros(0)]
+    for block in sf.blocks(str(wav), blocksize=n * 6000, dtype="float32", always_2d=True):
+        top = np.abs(block).max(axis=1)
+        tops.append(np.concatenate([top, np.zeros(-len(top) % n)]).reshape(-1, n).max(axis=1))
+    out: list[tuple[float, float]] = []
+    for k in np.flatnonzero(np.concatenate(tops) > 10 ** (db / 20)):
+        a, b = float(k * edgelib.HOP), float((k + 1) * edgelib.HOP)
+        if out and a - out[-1][1] < DIP_S:
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
     return out
 
 
@@ -1001,14 +1027,21 @@ def tighten_joins(
 
 
 def drop_slivers(
-    pieces: list[dict], words: list[dict], fps: float, duration: float, forbidden: list[tuple[float, float]] | None = None
+    pieces: list[dict],
+    words: list[dict],
+    fps: float,
+    duration: float,
+    forbidden: list[tuple[float, float]] | None = None,
+    include: Sequence[tuple[float, float]] = (),
 ) -> list[dict]:
-    """Drop sub-120 ms pause remnants; keep ones holding a whole word and grow them into safe adjacent gaps."""
+    """Grow words and requested footage into safe gaps. Drop other pause remnants shorter than 120 ms."""
     forbidden = forbidden or []
     out = [
         p
         for p in pieces
-        if p["src1"] - p["src0"] >= 0.12 - 1e-6 or any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
+        if p["src1"] - p["src0"] >= 0.12 - 1e-6
+        or damage.hits(include, p["src0"], p["src1"])
+        or any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
     ]
     for k, p in enumerate(out):
         short = 0.12 - (p["src1"] - p["src0"])
@@ -1706,20 +1739,40 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
         scenes = [float(x["t"]) for x in main.get("scenes") or []]
         faces, activity = list(main.get("faces") or []), list(main.get("activity") or [])
         damaged = damage.frame_ranges(main, out_fps)
+        ingest = ctx.w("ingest.json")
+        source = jload(ingest).get("main") if ingest.exists() else None
     except Exception:  # noqa: BLE001 - holds are a safeguard, never a reason to stop the cut
         return []
-    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset)
+    rush = Path(source) if source else None
+    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset, rush)
+    return _record_holds(ctx, pieces, held)
+
+
+def hold_camera_flashes(ctx: Ctx, pieces: list[dict], out_fps: float, offset: float) -> list[float]:
+    """The same over a short flash of damage in the separate camera file (#705), and the source times that no held picture
+    can cover: a piece with no good camera frame in it."""
+    cam = damaged_rushes(ctx).get("cam")
+    ranges = damage.frame_ranges(cam, out_fps)
+    _record_holds(ctx, pieces, holdslib.hold_camera(pieces, out_fps, ranges, offset), {"rush": "cam"})
+    left = holdslib.unheld_crossings(pieces, out_fps, [], [], (), ranges, offset, "cam_hold")
+    bare = [(float(pieces[x["piece"]]["src0"]), float(pieces[x["piece"]]["src1"])) for x in left]
+    return [a for a, b in damage.take_spans(cam) if any(a < y and x < b for x, y in bare)]
+
+
+def _record_holds(ctx: Ctx, pieces: list[dict], held: list[dict], of: dict | None = None) -> list[dict]:
+    """Log each hold; ``of``: what else its record says (the rush, when it is not the main one)."""
     for h in held:
         q = pieces[h["piece"]]
         where = ", ".join(f"{a:.2f}-{b:.2f}s" for a, b in h["spans"])
+        file = " in the camera file" if of else ""
         why = (
-            f"speech runs on over a picture the edit cannot show ({' and '.join(h['reasons'])}) at {where}: "
+            f"speech runs on over a picture the edit cannot show ({' and '.join(h['reasons'])}{file}) at {where}: "
             f"held the last good picture for {h['frames']} frames"
         )
-        did = decision_key("hold", [ms(float(q["src0"])), ms(float(q["src1"])), h["hold"]])
+        did = decision_key("hold", [ms(float(q["src0"])), ms(float(q["src1"])), h["hold"], *(of or {}).values()])
         decisions.record(
             ctx.work,
-            {"id": did, "stage": "cut", "kind": "hold", "reason": why, "src0": q["src0"], "src1": q["src1"], **h},
+            {"id": did, "stage": "cut", "kind": "hold", "reason": why, "src0": q["src0"], "src1": q["src1"], **h, **(of or {})},
         )
         ctx.events.decided("picture hold", why, chosen=h["hold"], decision_id=did, rejected=["show the source picture"])
     return held
@@ -1944,6 +1997,12 @@ def _copy_in_front(
 
 
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
+
+
+def _voice_checked(ctx: Ctx) -> bool:
+    """Whether transcribe left out the words that nobody said; an older or a supplied transcript was not looked through."""
+    path = ctx.w("transcribe.json")
+    return path.exists() and bool(read_artifact(path, "transcribe").get("voice_checked"))
 
 
 def check_missing_speech(
@@ -2246,6 +2305,18 @@ def build_edl(
     frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
+    include = []
+    if eng != "words" and board is None:
+        include = [(max(0.0, float(a)), min(float(b), ing["duration"])) for a, b in ctx.p("cut.include", []) or []]
+        include = [(a, b) for a, b in include if b > a]
+    stay = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] not in excluded] + include
+    quiet_drops = drops
+    if drops and eng != "words" and ctx.w("voice.wav").exists():  # with the quiet beside them, or two waits would meet
+        heard_at = sound_spans(ctx.w("voice.wav"), db)
+        rolls, end = (E["pre_roll"], E["post_roll"]), float(ing["duration"])
+        quiet_drops = spanlib.with_quiet(
+            drops, stay, heard_at, *rolls, end, footage=clip_joins(ing) if eng in ("highlights", "none") else None
+        )
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     # Keep the original spans for captions and output mapping. Only the recording itself can cap
     # a transcript timestamp here, never an arbitrary edit boundary.
@@ -2281,7 +2352,7 @@ def build_edl(
             )
     elif eng == "highlights":
         gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
-        choice = highlight_choice(ctx, ing, sents, sorted([*frame_drops, *avoid, *gone]))
+        choice = highlight_choice(ctx, ing, sents, sorted([*frame_drops, *quiet_drops, *avoid, *gone]))
         pieces = highlight_pieces(ctx, choice)
     elif eng == "auto-editor":
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
@@ -2290,7 +2361,10 @@ def build_edl(
     if eng != "words":
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
-        pieces = privacy.without_spans(pieces, drops)
+        if include:
+            missing = spanlib.minus(include, [(p["src0"], p["src1"]) for p in pieces])
+            pieces.extend(dict(src0=a, src1=b, sids=[]) for a, b in missing)
+        pieces = privacy.without_spans(pieces, quiet_drops)
         pieces.sort(key=lambda p: p["src0"])
     if avoid:
         # damage under a sentence edits.json keeps stays in its piece (a held picture covers it); the rest is cut out, with
@@ -2333,17 +2407,18 @@ def build_edl(
         edge_info = fit_edges(forbidden)
     forbidden += avoid
     if joins:  # a sentence edits.json keeps may run over a join
-        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]))
+        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]), stay)
     if eng == "highlights":  # what is left of a named moment between two exclusions may be a flash
         floor_s = min(highlights.SHORT_SHOT_S, float(ctx.p("cut.shot_min_s", 2.0))) - 1e-6
-        asked_s = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in keep_ids]
-        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or any(a < p["src1"] and p["src0"] < b for a, b in asked_s)]
+        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or damage.hits(stay, p["src0"], p["src1"])]
         pieces = long or pieces
+        if any(damage.hits(avoid, a, b) for a, b in include):
+            pieces = merge_small(pieces, {"min_piece": floor_s}, forbidden, joins)
     pieces = merge_small(pieces, E, forbidden, joins)
     snap(pieces, ing["fps"], ing["duration"])
     pieces = privacy.without_spans(pieces, frame_drops)
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
-    pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
+    pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden, include)
     if eng == "words" and env is not None and len(pieces) > 1:
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
@@ -2399,7 +2474,7 @@ def build_edl(
         changed = spanlib.apply(pieces, ed, float(ing["fps"]), float(ing["duration"]))
         changed = privacy.without_spans(changed, sorted([*frame_drops, *avoid]))
         if joins:
-            changed = highlights.split_at_joins(changed, joins, float(ing["fps"]))
+            changed = highlights.split_at_joins(changed, joins, float(ing["fps"]), stay)
         if [(p["src0"], p["src1"]) for p in changed] != [(p["src0"], p["src1"]) for p in pieces]:
             pieces = changed
             if note := off_the_beat(ctx):
@@ -2417,6 +2492,8 @@ def build_edl(
     hear_loud = eng == "words" and bool(words) and voice is not None and ctx.p("cut.loud_moments", True)
     # words made up over an engine or a crowd would hide the loud moment they lie on
     heard_words = (voiced(words, speech_spans(ctx.w("voice.wav"))) or words) if hear_loud else []
+    if hear_loud and _voice_checked(ctx):  # none of them is made up: a line in the loud part is somebody who speaks there
+        heard_words = loud_moments.measured_by(*voice, words, heard_words)
     if board is None and eng == "words" and pieces:
         fps = float(ing["fps"])
         if hear_loud:
@@ -2675,8 +2752,7 @@ def build_edl(
             [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids],
             spanlib.seconds(ed, "keep_spans"),
         )
-    flashes = [a for a, b in damage.take_spans(damaged_rushes(ctx).get("cam")) if b - a <= damage.HOLD_S + 1e-6]
-    if flashes := [t for t in flashes if any(p["src0"] <= t < p["src1"] for p in pieces)]:
+    if flashes := hold_camera_flashes(ctx, pieces, out_fps, video_offset_s(ing, "cam")):
         warn.append(
             f"the camera file has damaged frames the edit may show at {', '.join(f'{t:.2f}s' for t in flashes)}; "
             "cut the sentence there or cover it with B-roll"

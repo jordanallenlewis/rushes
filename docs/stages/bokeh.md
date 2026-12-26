@@ -121,8 +121,12 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 even in the source), `bokeh_band_range` (on every frame, measured on an at-most-960 px proxy of the stored luma against the alpha the
 composite used, after the consistency step: the output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
 outside the local [min, max] by more than 0.05 plus one stored luma code of rounding uncertainty, or be clipped:
-pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs; camera
-footroom, luma stored below code 16 that the limited-range clamp sets to black, is the source's and is not counted),
+pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs. What
+the composite itself pushed out always counts. For grain, the small picture locates possible faults. The check
+then looks at the affected pixels at full size so a bright neighbour cannot make a black pixel look grey.
+Near black or white, a pixel is skipped if its brightness matches a plain composite of the source and the blurred background, to within about 10 codes in black and 5 in
+white. So grain on a black chair is no fault, a black rim beside anything brighter is. The processor and a graphics card count
+alike),
 `bokeh_plate_flicker`
 (the blurred background flickers no more than the source's on static frames), `bokeh_subject` (0 alpha-1 samples
 changed in the delivered piece; left out when the mezzanine is ProRes, which is not checked bit-exact:

@@ -35,6 +35,10 @@
     },
     "pass": {
       "type": "boolean"
+    },
+    "cut_hash": {
+      "type": "string",
+      "description": "The cut this sound was made from. Absent in files of an older Rushes."
     }
   },
   "additionalProperties": true

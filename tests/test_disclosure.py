@@ -282,7 +282,10 @@ def _network_calls() -> set[str]:
     root = Path(rushes.__file__).parent
     programs = _agent_programs()
     assert {"claude", "codex"} <= programs
-    names = {"urlopen", "Request", "build_opener", "Anthropic", "HTTPConnection", "HTTPSConnection"}
+    names = {"urlopen", "Request", "build_opener", "Anthropic", "HTTPConnection", "HTTPSConnection"} | {
+        "snapshot_download",
+        "model_info",
+    }
     found = set(ADAPTERS.values())
     for f in root.rglob("*.py"):
         mod = "rushes." + ".".join(f.relative_to(root).with_suffix("").parts)

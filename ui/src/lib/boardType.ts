@@ -9,6 +9,8 @@ export interface TypeBlock {
   t: number; t1: number; dur: number; n: number; text: string; big: number; lines: number[]; base: number;
   box: [number, number, number, number]; place: [number, number]; words: TypeWord[];
   side: number; view: [number, number, number]; face: [number, number, number, number] | null; dark: number;
+  /** Seconds it comes later (or earlier) than its words are said, moved by a person. */
+  late?: number;
   /** What a person changed about it. */
   edit?: TypeEdit;
 }

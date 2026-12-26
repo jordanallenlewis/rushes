@@ -24,10 +24,10 @@ pip install 'rushes[serve,lan]'
 To find computers automatically when you ask, install the optional `discovery` extra on both computers
 (`pip install 'rushes[serve,lan,discovery]'`). Without it you can still type the address.
 
-You can [check for missing parts](#check-for-missing-parts) after pairing. A paired device with another Rushes
-version, or with other engine versions, is listed with the side to update ("Update the other device" or "Update this
-computer") and gets no pieces until both match. (A device that `RUSHES_REMOTE_URL` names is compared by its engine
-versions only, as [../remote-workers.md](../remote-workers.md) says.)
+You can [check for missing parts](#check-for-missing-parts) after pairing. If the Rushes versions differ, update
+the older copy before the computers can share work. Even with the same version number, the code for a step can
+differ between builds. Rushes skips that computer for that step until the code matches. A device that
+`RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md) says.
 
 ## Name your computers
 
@@ -63,27 +63,40 @@ you let others use this device: **Hardware**, or **Add device**, which asks befo
 **Windows.** Nothing is shared until you allow it. Rushes explains the question, and asks Windows when you press
 **Continue**. Windows then asks if **Windows PowerShell** may make changes to this device: choose **Yes**. Rushes uses it to
 add a firewall rule named **Rushes sharing**, for the program that shares, on TCP port 8792 and UDP port 5353 (so that
-**Find devices** sees this one), from your own private network only. If you choose No, nothing changes and you can press
-**Continue** again. If someone pressed Cancel earlier when Windows asked about Python, Windows stored that as a block.
+**Find devices** sees this one), from your own private network only. If you choose No, sharing stays off on the first
+attempt. If Windows asks again while sharing is on, choosing No leaves sharing on, but the firewall can still keep
+other devices out. You can press **Continue** again. If someone pressed Cancel earlier when Windows asked about
+Python, Windows stored that as a block.
 **Continue** removes those blocks for this one program.
 
 In **Add device** you can also choose **Pair one way** instead: this device then uses the other one, but not the other way
 round until you allow it under **Hardware**.
 
 If Windows calls your network public, Rushes does not open anything. It shows how to mark your home network as private.
+If Rushes cannot read the firewall settings, it says so first. Choose **Continue** to share all the same.
+If the question changes, Rushes explains the new one and waits for **Continue** again.
+If Windows adds the permission but Rushes cannot check it, sharing starts and Rushes says what it could not check.
 
 **macOS.** If its firewall is on, macOS asks about a program such as **python3.13**. Choose **Allow**. If you chose
 Don't Allow, open System Settings, Network, Firewall, Options, and allow it there.
 
-**Linux.** Nothing asks. If ufw or firewalld is on, Hardware shows the command that opens the port to your own network.
+**Linux.** Nothing asks. For ufw or firewalld, Hardware shows a command for the network of the shared address.
+If the network lists just this computer (`/32` or `/128`), the command covers the whole private address range
+that contains it. Rushes uses the narrower Tailscale range for Tailscale addresses.
+If Rushes cannot tell which addresses belong to that network, it leaves out the command and says why.
+If the device has nftables or iptables rules of its own, Hardware says so: only an administrator can read them.
 
 A computer cannot test from the inside whether others reach it. Hardware says what the firewall allows, and says so when
-the first other device connects. When you pair, the other device tries at once: if it gets no answer, the dialog says that
-only one direction works, and Hardware changes by itself once it gets through.
+the first other device connects. The paired devices do the test: when you pair, and every two minutes while both are on,
+the other device tries to get through. If it gets no answer, for example because Windows calls the network public now,
+Hardware names that device and shows the steps, a notice says so on the other pages, and the other device says that this
+one does not answer. If the next check cannot run, the warning stays until the device gets through.
+`rushes worker share` prints the same.
 
-Switching sharing off closes the ports. The Windows rule stays for the next time, with nothing listening behind it.
+Switching sharing off closes the ports: nothing listens, no code is open and nothing is announced. The Windows rule stays for the next time, with nothing listening behind it.
 **Remove the permission** deletes it. Uninstalling Rushes does not: remove the permission first, or delete
-**Rushes sharing** in Windows Defender Firewall with Advanced Security.
+**Rushes sharing** in Windows Defender Firewall with Advanced Security. On Linux, Hardware shows the command that closes the
+port again after you switch sharing off if it could identify the network. On macOS, remove Python from the list under Network, Firewall, Options.
 
 ### After a restart
 
@@ -165,6 +178,9 @@ is off learns it when it is back. In a terminal:
 
 ```bash
 rushes worker pairs                 # id, name, added, last used
+```
+
+```bash
 rushes worker pairs --remove ID
 ```
 
@@ -187,7 +203,13 @@ another program holds open is removed as soon as that program lets go. In a term
 
 ```bash
 rushes worker copies                # how much they take
+```
+
+```bash
 rushes worker copies --clear        # remove all that are not in use
+```
+
+```bash
 rushes worker copies --clear --json
 ```
 
@@ -197,20 +219,33 @@ run the command once.
 
 ## Check for missing parts
 
-After **Pair**, Rushes checks the shared computer. **Hardware** shows the same check under each computer.
-Open **Details** to see what can run, which parts are missing and which work needs different hardware.
+After **Pair**, Rushes says for both computers whether they are ready to help, and with what: "Partly ready. It can export
+video. Parts are missing to separate a person." **Hardware** shows the same under each computer.
+Each missing part is listed by what it does, with its size and licence. Open **Details** for every step and part.
 For example, a computer without a suitable graphics card can still finish the edges of a cutout on its processor.
 The check uses the default model choices. A project that asks for a different model still gets its own check before work starts.
 
 Clear any models you don't need. **Download what's missing** shows the combined size and asks the selected
 computer to get those files. You can close the dialog and follow progress in **Hardware**.
-If the computer goes offline, reconnect and choose **Retry** to check what finished. Free disk space on the
-computer receiving the download if needed. A retry skips verified files.
 
-**On the shared computer**, open **Hardware** and choose **Allow** or **Not now**. Requests expire after five minutes.
-If you started sharing in a terminal, type the decision and request number it prints. To allow further requests
-while the studio shares this computer, switch on **Paired devices may add missing Rushes parts**.
-It starts off each time. Turn it off to ask again, remove a pair to revoke access, or stop sharing.
+- **The disk is full:** the download pauses and says how much space to free. What has arrived is kept, and it goes on by
+  itself. Edits can run meanwhile. If there is no room from the start, nothing begins and Rushes says so.
+- **The connection breaks:** choose **Try again**. It keeps your choices even if you closed the pairing dialog and
+  skips finished files. You can uncheck more parts before trying again, including models used by the graphics filters.
+  The owner does not have to approve the same parts twice. If Rushes cannot tell which parts
+  you chose, it asks you to choose again.
+- **The computer is off:** the page asks again by itself, or choose **Retry**.
+
+**On the shared computer**, a notice says that a device asks. Open **Hardware** and choose **Allow** or **Not now**.
+Requests expire after five minutes. To allow it once and for all, switch on **Paired devices may add missing Rushes parts**.
+It stays on after a restart, until you switch it off or remove the last paired device. If you share in a terminal, type
+`allow`, `no` or `always` with the request number it prints. Only a request still waiting for approval can change that
+permission with `always`. Each download prints its own `stop` command, even when it
+starts without asking. `ask` makes it ask each time again.
+After **Not now** or **Stop** the same device can ask again after ten minutes.
+
+The two computers exchange only ids, sizes and states. What is downloaded comes from Rushes' own list, chosen by id and checked
+by its hash. A paired computer cannot name an address or a command, and none of its text about a download is shown here.
 
 Only missing, permissively licensed models with checked downloads are offered. For optional software, follow
 the instructions in **Details** on the computer that needs it. The desktop app offers **Install NVIDIA support**
@@ -226,8 +261,15 @@ rushes worker prepare ID
 rushes worker prepare local --json
 ```
 
-Preparation asks about each downloadable item. With `--json`, prompts go to standard error and the final
-report goes to standard output. Press Enter to skip an item.
+`rushes worker pair` prints right away what both computers are ready for. `prepare` lists the missing parts and asks once: `y`
+downloads all, `s` asks about each, Enter none. `--yes` takes all without a question here; the owner of a paired computer still
+decides there. With `--json`, prompts go to standard error and the final report goes to standard output. Ctrl+C stops waiting;
+run the same command again to go on.
+
+If the Rushes releases differ, the check names the computer to update. A beta counts as older than its release.
+If this computer needs the update and runs the desktop app, choose **Check for updates**. If only the code for
+a step differs, the version numbers cannot tell you which copy is older. Install the same build on both computers.
+Only that step needs the update. You can still use the other steps and download missing parts.
 
 ## 4. Choose the devices
 

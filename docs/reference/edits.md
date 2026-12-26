@@ -17,7 +17,7 @@ frames, neighbours or settings changed. Every other step makes its whole file ag
 | Keep a sentence, or bring one back | `keep` | `cut`, `scan`, `captions` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Keep a word or a pause | `keep_trims` | `cut`, `scan` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Take a word out | `cut_words` | `cut`, `scan` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
-| Take a stretch of the recording out | `cut_spans` | `cut`, `scan` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
+| Take a stretch of the recording out | `cut_spans` | `cut`, `scan`, `qa` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Put a stretch of the recording in | `keep_spans` | `cut`, `scan` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Choose the opening | `cold_open` | `cut`, `scan` | `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Choose another take of a script line | `takes` | `retakes` | `plan`, `cut`, `scan`, `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
@@ -100,5 +100,7 @@ row of its group says. The studio and `rushes edits` name the steps of the chang
 An edit of the storyboard, and its undo, reach the steps when the storyboard is approved as it is then; until then a
 run waits. A step is made again only when what is asked of it changed: the cut hears of the music only when it cuts on
 the beat, and moving a part changes the pictures and cards only where there are some. The same storyboard approved
-again, whoever approves it, makes nothing again. A project without an approved storyboard, where nobody is asked for
-one (`review.storyboard = "off"`), makes nothing for these edits.
+again makes nothing again, with one exception: when a person or an agent approves one that heard other words than the
+finished transcript, the next run takes its words, and `transcribe` and the steps after it are made again. A project
+without an approved storyboard, where nobody is asked for one (`review.storyboard = "off"`), makes nothing for these
+edits.

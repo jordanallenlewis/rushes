@@ -226,7 +226,7 @@ SILENT: dict = {"words": [], "heard": {"gaps": [], "record": {}, "ran": {}}}
 
 
 def _heard(own: Path, key: str) -> dict | None:
-    """The kept transcript the full edit can take, or None: not listened to, damaged, or too little voice in it."""
+    """The kept transcript the full edit can take, or None if missing or damaged."""
     doc = transcript(own / f"words-{key}.json")
     if doc is not None and "heard" in doc:
         return doc

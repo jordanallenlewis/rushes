@@ -1,0 +1,1 @@
+The storyboard draws a picture of numbers at the size of the film, with the smallest text of your style (`qa.min_text_px`) and above the real strip of its captions: what plays there is what the build draws. Other drawn scenes keep the same text size and strip

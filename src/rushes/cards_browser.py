@@ -121,23 +121,32 @@ def _send_fetch(request) -> dict:  # noqa: ANN001
 _send_fetch.next_id = 0
 
 
-def _guarded_goto(page, target: str, timeout_ms: int) -> None:  # noqa: ANN001
+def _guarded_goto(page, target: str, timeout_ms: int, *, page_only: bool = False) -> None:  # noqa: ANN001
+    """``page_only``: a picture or a style sheet that is refused is left out, and only the page itself has to arrive."""
     from .cards import _normalize_request_url, _sanitize_response_headers  # noqa: PLC0415
 
+    arrived: list[bool] = []
     failure: dict[str, tuple[str, str]] = {}
 
     def block_websocket(websocket) -> None:  # noqa: ANN001
         websocket.close()
 
+    def note(request, kind: str, error: str) -> None:  # noqa: ANN001
+        if not page_only or (request.is_navigation_request() and request.frame == page.main_frame):
+            failure.setdefault("error", (kind, error))
+
     def guard(route, request) -> None:  # noqa: ANN001
         try:
             _normalize_request_url(str(request.url))
+            if page_only and request.is_navigation_request() and request.frame == page.main_frame:
+                if arrived:  # the page sends its reader on: rushes.pages follows that itself, by its own rules
+                    route.abort("aborted")
+                    return
+                arrived.append(True)
             response = _send_fetch(request)
             if not response.get("ok"):
-                failure.setdefault(
-                    "error",
-                    (str(response.get("error_kind", "runtime")), str(response.get("error", "source card operation failed"))),
-                )
+                error = str(response.get("error", "source card operation failed"))
+                note(request, str(response.get("error_kind", "runtime")), error)
                 route.abort("blockedbyclient" if response.get("error_kind") == "value" else "failed")
                 return
             body_path = Path(str(response.get("body", "")))
@@ -147,10 +156,10 @@ def _guarded_goto(page, target: str, timeout_ms: int) -> None:  # noqa: ANN001
                 body=body_path.read_bytes(),
             )
         except (TypeError, ValueError) as error:
-            failure.setdefault("error", ("value", str(error)))
+            note(request, "value", str(error))
             route.abort("blockedbyclient")
         except Exception as error:  # noqa: BLE001 - Playwright exposes backend-specific failures
-            failure.setdefault("error", ("runtime", str(error)))
+            note(request, "runtime", str(error))
             route.abort("failed")
 
     page.route("**/*", guard)
@@ -240,6 +249,188 @@ def _capture(request: dict) -> dict:
             }"""
         )
         return {"boxes": boxes, "metadata": safe_card_data(metadata)}
+    finally:
+        _close_quietly(context)
+        _close_quietly(browser)
+        _stop_quietly(pw, manager)
+
+
+# The lines of text of a page that can be seen, as the browser broke them, each with its box in CSS pixels.
+_LINES_JS = r"""
+({most, height}) => {
+  const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const block = e => { while (e && e !== document.body && getComputedStyle(e).display.startsWith('inline')) e = e.parentElement; return e; };
+  // the box inside a line (a button, a tile) a text stands in: two of them are two words
+  const atom = e => { while (e && e !== document.body && getComputedStyle(e).display === 'inline') e = e.parentElement; return e; };
+  const clips = new Map();
+  // the boxes around an element that cut off what does not fit in them
+  const cut = e => {
+    if (!e || e === document.body || e === document.documentElement) return [];
+    if (!clips.has(e)) {
+      const s = getComputedStyle(e), more = cut(e.parentElement);
+      clips.set(e, s.overflowX !== 'visible' || s.overflowY !== 'visible' ? [e.getBoundingClientRect(), ...more] : more);
+    }
+    return clips.get(e);
+  };
+  const seen = (r, e) => { const x = r.x + r.width / 2, y = r.y + r.height / 2; return cut(e).every(c => x >= c.left && x <= c.right && y >= c.top && y <= c.bottom); };
+  let node, last = null, inside = null, n = 0, gap = false;
+  const put = (text, r, own) => {
+    if (r.width < 1 || r.height < 4) return;
+    const x = r.x + scrollX, y = r.y + scrollY;
+    if (y < 0 || y + r.height > height || x < 0 || x + r.width > innerWidth + 1) return;
+    const apart = last ? Math.max(x - last.x - last.w, last.x - x - r.width) : 0;
+    if (last && last.own === own && Math.abs(y + r.height / 2 - last.y - last.h / 2) < Math.max(r.height, last.h) / 2 && apart >= -2 && apart < 4 * r.height) {
+      const x1 = Math.max(last.x + last.w, x + r.width), y1 = Math.max(last.y + last.h, y + r.height);
+      last.x = Math.min(last.x, x); last.y = Math.min(last.y, y);
+      last.text += (gap ? ' ' : '') + text; last.w = x1 - last.x; last.h = y1 - last.y;
+    } else out.push(last = {own, text, x, y, w: r.width, h: r.height});
+    gap = false;
+  };
+  const range = document.createRange();
+  const box = (a, b) => { range.setStart(node, a); range.setEnd(node, b); return [...range.getClientRects()].filter(r => r.width > 0); };
+  while ((node = walk.nextNode()) && out.length < most && n < 40000) {
+    const parent = node.parentElement, value = node.nodeValue;
+    if (!parent || ['SCRIPT', 'STYLE', 'TEMPLATE'].includes(parent.tagName)) continue;
+    if (!value.trim()) { gap = true; continue; }
+    if (!parent.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+    const box_ = atom(parent);
+    if (box_ !== inside) { gap = true; inside = box_; }
+    const own = block(parent), rx = /\S+/g;
+    let m, end = 0;
+    while ((m = rx.exec(value)) && out.length < most && n++ < 40000) {
+      gap ||= m.index > end; end = m.index + m[0].length;
+      const rects = box(m.index, end);
+      if (!rects.length) continue;
+      if (rects.length === 1) { if (seen(rects[0], parent)) put(m[0], rects[0], own); continue; }
+      // a word over several lines (scripts without spaces): one piece per line
+      let text = '', from = m.index, at = m.index, row = null;
+      const done = to => { const r = box(from, to)[0]; if (text && r && seen(r, parent)) put(text, r, own); };
+      for (const c of m[0]) {
+        const r = box(at, at + c.length)[0];
+        if (r && row !== null && Math.abs(r.y - row) > r.height / 2) { done(at); text = ''; from = at; row = r.y; }
+        if (r && row === null) row = r.y;
+        text += c; at += c.length; n++;
+      }
+      done(at);
+    }
+    gap ||= end < value.length;
+  }
+  return out.map(({text, x, y, w, h}) => ({text: text.length > 400 ? [...text].slice(0, 400).join('') : text, x, y, w, h}));
+}
+"""
+
+
+# Whether the page has a form to sign in: with a password, or one that asks for the name first. "only": it is called so and
+# asks for a name or a password as such, so it is nothing else, however much small print stands below.
+_SIGN_IN_JS = r"""
+() => {
+  const word = '(sign|log)[ -]?(in|on)|anmelden|anmeldung|einloggen|inloggen|aanmelden|inici(ar|a|e) sesi[oó]n|acceder|identif[ií]cate|(se )?connecter|connexion|connectez-vous'
+    + '|identifiez-vous|accedi|accesso|iniciar sess[aã]o|entrar|fazer login|logga in|logg inn|log ind|zaloguj|logowanie|kirjaudu|přihlá(sit|šení)|bejelentkezés|autentificare'
+    + '|giriş yap|oturum aç|войти|вход|увійти|ログイン|サインイン|登录|登錄|登入|로그인';
+  const says = new RegExp(`(?<![\\p{L}\\p{N}])(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])`, 'iu');
+  const title = document.title, head = document.querySelector('h1, h2')?.innerText || '';
+  const there = [...document.querySelectorAll('input')].filter(e => e.checkVisibility());
+  const secret = there.some(e => e.type === 'password');
+  const finds = e => e.type === 'search' || [e.name, e.id].some(n => /search|query|^q$/i.test(n)) || !!e.closest('[role=search]');
+  const asks = there.some(e => e.form && ['email', 'text', 'tel'].includes(e.type) && !finds(e));
+  if (!says.test(title + ' ' + head)) return secret ? 'also' : '';
+  // called that and little more: "Sign in", "Sign in to Bay Notes", not "How to sign in without a password"
+  const called = new RegExp(`^\\W*(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])(\\s+(to|with|bei|op|en|à|a|på|til|do)\\s.*|\\s*[|·:–-].*|\\W*)$`, 'iu');
+  // an address to write to is asked for by a course and a newsletter, too: there the page says a lot before it, or asks more
+  const long = [...document.querySelectorAll('p')].filter(p => (p.innerText || '').length > 80), typed = there.filter(e => !['checkbox', 'radio', 'submit', 'button'].includes(e.type));
+  const little = e => typed.length < 4 && long.filter(p => p.compareDocumentPosition(e) & 4).length < 3;
+  const name = there.some(e => e.form && ((e.type === 'email' && little(e)) || /username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
+  const only = (called.test(head.trim()) || called.test(title.trim())) && head.length < 80 && (secret || !document.querySelector('article'));
+  return only && (secret || name) ? 'only' : secret || asks ? 'also' : '';
+}
+"""
+
+
+# Whether the page scrolls in a box of its own, which holds more than it shows: the picture has only what it shows.
+_INNER_JS = r"""
+() => {
+  const most = [innerWidth * 0.4, innerHeight * 0.7], html = getComputedStyle(document.documentElement);
+  const turns = s => /auto|scroll|overlay/.test(s.overflowY);
+  return [...document.querySelectorAll('body, body *')].slice(0, 60000).some(e => {
+    if (e.scrollHeight < e.clientHeight + 40 || e.clientWidth < most[0] || e.clientHeight < most[1] || e.matches('textarea, select, pre')) return false;
+    if (e === document.body && html.overflowY === 'visible') return false;  // the window scrolls, not the body
+    return turns(getComputedStyle(e)) && e.checkVisibility({visibilityProperty: true, opacityProperty: true});
+  });
+}
+"""
+
+
+# A body that scrolls in place of the window is drawn as far as the window goes and stays empty below: let it out.
+_UNFOLD_JS = r"""
+() => {
+  const html = document.documentElement, body = document.body;
+  if (getComputedStyle(html).overflowY === 'visible' || body.scrollHeight < body.clientHeight + 1) return;
+  for (const e of [html, body]) e.style.setProperty('overflow', 'visible', 'important');
+}
+"""
+
+
+PAGE_DENSITY = 2  # of the screen a page is laid out for, whenever it is drawn
+
+
+def _page(request: dict) -> dict:
+    """The picture of a page for the storyboard (``rushes.pages``): all of it with its lines, or only ``clip``, sharper."""
+    from .cards import safe_card_data  # noqa: PLC0415
+    from .page_notices import NOTICE_JS, words  # noqa: PLC0415
+
+    timeout_ms, width, height = (int(request[k]) for k in ("timeout_ms", "width", "height"))
+    ends = time.monotonic() + timeout_ms / 1000
+    manager = _playwright_manager()
+    pw = browser = context = None
+    try:
+        pw = manager.start()
+        browser = pw.chromium.launch(**_chromium_launch_options(timeout_ms, 9))
+        context = browser.new_context(
+            viewport={"width": width, "height": height}, device_scale_factor=PAGE_DENSITY,
+            color_scheme="light" if request["look"] == "light" else "dark", reduced_motion="reduce", locale="en-US",
+            java_script_enabled=False, storage_state=None, service_workers="block",
+        )  # fmt: skip
+        context.clear_cookies()
+        context.clear_permissions()
+        page = context.new_page()
+        page.set_default_timeout(timeout_ms)
+        _guarded_goto(page, str(request["url"]), timeout_ms, page_only=True)
+        try:  # its pictures; a slow one is left out rather than losing the page
+            page.wait_for_load_state("load", timeout=max(1, min(12_000, (ends - time.monotonic() - 8) * 1000)))
+        except Exception:  # noqa: BLE001
+            pass
+        notices = page.evaluate(NOTICE_JS, words())
+        page.evaluate(_UNFOLD_JS)
+        whole = page.evaluate("() => Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))")
+        full = max(height, min(int(whole), int(request["most"])))
+        clip = request.get("clip") or {"x": 0, "y": 0, "width": width, "height": full}
+        page.evaluate("() => document.getAnimations().forEach(a => { try { a.finish(); } catch { a.cancel(); } })")
+        # drawn larger by the camera, not by a denser screen: that would ask for other pictures than the ones that were kept,
+        # and move the lines
+        # a page written from right to left that is wider than its window goes on to the left: the camera counts from there
+        back = page.evaluate("() => { scrollTo(-1e6, 0); const x = -scrollX; scrollTo(0, 0); return x; }")
+        clip = {**clip, "x": clip["x"] + back}
+        ask = {"format": "png", "captureBeyondViewport": True, "clip": {**clip, "scale": float(request["scale"])}}
+        shot = context.new_cdp_session(page).send("Page.captureScreenshot", ask)
+        Path(request["image"]).write_bytes(base64.b64decode(shot["data"]))
+        if line := request.get("line"):
+            from .pages import plain  # noqa: PLC0415
+
+            now = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
+            if not any(plain(x["text"]) == line["text"] and abs(x["x"] - line["box"][0]) < 3
+                       and abs(x["y"] - line["box"][1]) < 3 for x in now):  # fmt: skip
+                raise RuntimeError("the page is drawn another way than before")
+        out = {
+            "notices": notices["gone"],
+            "notice_left": notices["left"],
+            "height": full,
+            "cut_off": int(whole) > full or page.evaluate(_INNER_JS),
+        }
+        if not request.get("clip"):
+            out["lines"] = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
+            out["title"] = safe_card_data(page.title())[:300]
+            out["sign_in"] = page.evaluate(_SIGN_IN_JS)
+        return out
     finally:
         _close_quietly(context)
         _close_quietly(browser)
@@ -370,6 +561,8 @@ def main() -> int:
                 value = _browser_info()
             elif request["operation"] == "capture_local":
                 value = _capture_local(request)
+            elif request["operation"] == "page":
+                value = _page(request)
             else:
                 value = _capture(request)
         result = {"ok": True, "value": value}

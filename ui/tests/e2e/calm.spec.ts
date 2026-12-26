@@ -78,69 +78,39 @@ test.describe('Review on a phone', () => {
   });
 });
 
-test.describe('New project, the last step', () => {
+test.describe('New project', () => {
   for (const [width, height] of SIZES) {
-    test(`the choices and Start are visible without scrolling at ${width} x ${height}`, async ({ browser }, info) => {
+    test(`the button is there without scrolling, and all else fits, at ${width} x ${height}`, async ({ browser }, info) => {
       const phone = width === 390;
       const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width, height }, hasTouch: phone, isMobile: phone });
       const page = await context.newPage();
       await page.goto('#/new/sample-take');
-      await page.getByRole('button', { name: 'Continue' }).click();
-      await expect(page.getByRole('heading', { name: 'Ready to start' })).toBeVisible();
-      const rows = page.locator('.summary > div');
-      await expect(rows.locator('dt')).toHaveText(['Project', 'Footage', 'Profile', 'How often to ask', 'Co-pilot']);
-      for (const row of await rows.all()) await onScreen(row);
-      await onScreen(page.getByRole('button', { name: 'Start run' }));
-      if (phone) for (const b of await page.locator('.summary button, .summary select').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
+      await onScreen(page.getByRole('button', { name: 'Make the video' }));
+      await onScreen(page.getByLabel('Project name'));
+      await page.getByText('More', { exact: true }).click();
+      await expect(page.getByText('Co-pilot', { exact: true }).first()).toBeVisible();
+      if (phone) for (const b of await page.locator('.rows button, .rows select, .rows summary').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await context.close();
     });
   }
 
-  test('with a storyboard to make, both ways to start are on the phone screen', async ({ page }) => {
+  test('with a storyboard to make, a full run without one is offered only to somebody who works hands-off', async ({ page }) => {
     await page.route('**/api/contract', async (r) => {
       const got = await (await r.fetch()).json();
       got.data.serve.capabilities.storyboard = true;
       await r.fulfill({ json: got });
     });
-    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('#/new/sample-take');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await onScreen(page.getByRole('button', { name: 'Start run' }));
     await onScreen(page.getByRole('button', { name: 'Make storyboard' }));
-  });
-
-  test('every choice can be changed from the list, and Continue comes straight back to it', async ({ page }) => {
-    await page.goto('#/new/sample-take');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    const ready = page.getByRole('heading', { name: 'Ready to start' });
-    await expect(ready).toBeVisible();
-
-    await page.getByRole('button', { name: 'Change the profile' }).click();
-    await page.getByRole('radio', { name: /Screen tutorial/ }).check();
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(ready).toBeFocused();
-    await expect(page.locator('.summary')).toContainText('Screen tutorial');
-
-    await page.getByRole('button', { name: 'Change the footage' }).click();
-    await expect(page.getByRole('heading', { name: 'Add footage' })).toBeFocused();
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(ready).toBeFocused();
-
-    await page.getByRole('button', { name: 'Change how often to ask' }).click();
-    await page.locator('summary', { hasText: 'How often to ask Guided' }).click();
+    await page.getByText('More', { exact: true }).click();
+    const run = page.getByRole('button', { name: 'Make the video now' });
+    await expect(run).toHaveCount(0);
+    await page.getByLabel(/How often to ask: Guided/).click();
     await page.getByRole('radio', { name: 'Hands-off' }).click();
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.locator('.summary')).toContainText(/How often to ask\s*Hands-off/);
-
-    await page.getByRole('button', { name: 'Change the project name' }).click();
-    await expect(page.getByRole('heading', { name: 'Name your project' })).toBeFocused();
-    await expect(page.getByLabel('Project name')).toHaveValue('sample-take');
-    await expect(page.getByText('Another name makes a new, empty folder. The footage stays in sample-take.')).toBeVisible();
-    await page.getByRole('button', { name: 'Keep this name' }).click();
-    await expect(ready).toBeFocused();
-    await expect(page.getByRole('combobox', { name: /Co-pilot/ })).toBeVisible();
+    await expect(run).toBeVisible();
+    await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
   });
 });
 
@@ -199,30 +169,25 @@ for (const [what, path, selectors] of LABELS) {
 
 test.describe('New project, a profile that asks less than usual', () => {
   for (const [width, height] of SIZES) {
-    test(`says so in the list, and one press takes the usual level, at ${width} x ${height}`, async ({ browser }, info) => {
+    test(`says so on the page, and one press takes the usual level, at ${width} x ${height}`, async ({ browser }, info) => {
       const phone = width === 390;
       const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
       const page = await context.newPage();
-      await page.route('**/api/profiles', async (r) => {
+      await page.route('**/api/profiles?**', async (r) => {
         const got = await (await r.fetch()).json();
         got.data = got.data.map((p: { name: string }) => ({ ...p, level: 'hands-off' }));
         await r.fulfill({ json: got });
       });
       await page.goto('#/new/sample-take');
-      await page.getByRole('button', { name: 'Continue' }).click();
-      const row = page.locator('.summary > div').filter({ hasText: 'How often to ask' });
-      await expect(row).toContainText('Hands-off');
-      await expect(row).toContainText('This profile starts hands-off. You usually work guided.');
-      await expect(row.getByRole('button', { name: 'Change how often to ask' })).toBeVisible();
-      for (const each of await page.locator('.summary > div').all()) await onScreen(each);
-      await onScreen(page.getByRole('button', { name: 'Start run' }));
+      const row = page.getByTestId('asks-less');
+      await expect(row).toContainText('This style starts hands-off. You usually work guided.');
+      await onScreen(page.getByRole('button', { name: 'Make the video' }));
       if (phone) for (const b of await row.getByRole('button').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(await faint(page.locator('main'))).toEqual([]);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-lowered-${width}.png` });
       await row.getByRole('button', { name: 'Work guided' }).click();
-      await expect(row).toContainText('Guided');
-      await expect(row).not.toContainText('This profile starts');
+      await expect(row).toHaveCount(0);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-${width}.png` });
       await context.close();
     });

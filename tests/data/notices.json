@@ -611,7 +611,7 @@
   ],
   "stages/graphics.py::_credit": [
    {
-    "message": "graphics: credit not shown: the credit line is 2100 px wide at 40 px, wider than the title-safe width; shorten graphics.credit.text",
+    "message": "graphics: credit not shown: The credit does not fit inside the title-safe width and height.",
     "say": "I left out the credit line, because it is too long for the screen."
    }
   ],
@@ -872,6 +872,24 @@
    {
     "message": "The person is cut out with the portrait model. The better hr-matting model fits this graphics card too, but it is not downloaded",
     "say": "A better model for cutting you out fits your graphics card, but it isn’t downloaded yet. A smaller one is used."
+   }
+  ],
+  "stages/graphics.py::_logos.leave": [
+   {
+    "message": "graphics: the logo of Acme is not shown: acme.png has no licence note",
+    "say": "I left out the logo of Acme, because nothing says yet that you may show it."
+   },
+   {
+    "message": "graphics: the logo of Acme is not shown: acme.png does not open (UnidentifiedImageError)",
+    "say": "I left out the logo of Acme, because I couldn’t open its picture."
+   },
+   {
+    "message": "graphics: the logo of Acme is not shown: acme.svg is not a PNG, WebP or JPEG picture",
+    "say": "I left out the logo of Acme, because its picture is not a PNG, WebP or JPEG."
+   },
+   {
+    "message": "graphics: the logo of Acme is not shown: acme.png is not there",
+    "say": "I left out the logo of Acme, because I couldn’t find its picture."
    }
   ]
  },

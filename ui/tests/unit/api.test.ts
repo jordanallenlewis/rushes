@@ -23,6 +23,16 @@ describe('serve client', () => {
     expect(r.calls[1].init.body).toBe('{}');
     expect(r.calls[1].url).toBe('http://10.0.0.5:8765/ui/api/runs/abc/cancel');
   });
+  it('sends the displayed firewall id with Continue and keeps forget separate', async () => {
+    const r = recorder();
+    const c = new Client({ base: 'http://127.0.0.1:8765/', fetch: r.fetch });
+    await c.setSharing(true, 'first');
+    await c.pair('tower', '123456', true, 'second');
+    await c.setSharing(false, true);
+    expect(r.calls.map(call => JSON.parse(String(call.init.body)))).toEqual([
+      { on: true, allow: 'first' }, { address: 'tower', code: '123456', share: true, allow: 'second' }, { on: false, forget: true }
+    ]);
+  });
   it('works on the cookie alone after the ?t= redirect: no token, no Authorization, no t on media', async () => {
     const r = recorder();
     const c = new Client({ base: 'http://10.0.0.5:8765/', fetch: r.fetch });
@@ -55,5 +65,15 @@ describe('autonomy dial', () => {
     expect(runRequestFor('p', 'guided')).toEqual({ profile: 'p' });
     expect(runRequestFor('p', 'hands-on')).toEqual({ profile: 'p', signoff: true });
     expect(runRequestFor('p', 'hands-on', false)).toEqual({ profile: 'p' }); // serve without capabilities.signoff
+  });
+  it('an update of what belongs to a finished video never asks for a storyboard first (#1117)', async () => {
+    // tests/test_publish_in_step.py::test_the_button_of_the_studio_on_a_real_server sends these to a real server
+    const { runRequestFor, updateRequestFor } = await import('../../src/lib/autonomy.svelte');
+    const what = { only: ['package', 'thumbnails'] };
+    expect(runRequestFor('p', 'guided', true, 'off', true)).toHaveProperty('storyboard', 'ask');
+    expect(updateRequestFor('p', what, 'guided')).toEqual({ profile: 'p', ...what });
+    expect(updateRequestFor('p', what, 'hands-off')).toEqual({ profile: 'p', no_signoff: true, ...what });
+    expect(updateRequestFor('p', { force: true }, 'hands-on')).toEqual({ profile: 'p', signoff: true, force: true });
+    expect(updateRequestFor('p', what, 'hands-on', false)).toEqual({ profile: 'p', ...what }); // an older serve
   });
 });

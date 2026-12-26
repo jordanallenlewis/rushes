@@ -414,12 +414,24 @@ def test_a_cumulative_animation_shows_its_end_by_default():
 
 def test_a_year_spoken_in_the_span_sets_the_window_end():
     ins = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
-    sp = _one(ins, "the warming since the 1950s is clear . " + " ".join(["x"] * 30) + " .")
+    sp = _one(ins, "the warming in the 1950s is clear . " + " ".join(["x"] * 30) + " .")
     n = sp["f1"] - sp["f0"]
     end = round((1959 - 1880) / (2023 - 1880) * 900)
     assert sp["clip_f0"] == end - n and sp["window"]["mode"] == "year" and "1950s" in sp["window"]["reason"]
     late = _one(ins, "the warming up to 2023 is clear . " + " ".join(["x"] * 30) + " .")
     assert late["clip_f0"] == 900 - (late["f1"] - late["f0"])
+
+
+def test_since_a_year_runs_to_the_end_of_the_clip():
+    """It is about that year and all that came after it: the clip does not stop at the year."""
+    ins = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
+    for text in (
+        "the warming since 1890 is clear",
+        "the warming since the 1950s is clear",
+        "the warming since 1950 is clear since 1950",
+    ):
+        sp = _one(ins, f"{text} . " + " ".join(["x"] * 30) + " .")
+        assert sp["clip_f1"] == 900 and sp["clip_f0"] == 900 - (sp["f1"] - sp["f0"]) and "2023" in sp["window"]["reason"]
 
 
 def test_a_time_hint_wins_and_window_start_keeps_playback():
@@ -483,11 +495,11 @@ def test_a_late_mention_reads_its_limits_in_output_time():
 
 def test_an_early_year_bounds_the_window_and_holds_there():
     ins = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
-    sp = _one(ins, "the warming since 1890 is clear . " + " ".join(["x"] * 30) + " .")
+    sp = _one(ins, "the warming in 1890 is clear . " + " ".join(["x"] * 30) + " .")
     stop = round((1890 - 1880) / (2023 - 1880) * 900)
     assert sp["clip_f0"] == 0 and sp["clip_f1"] == stop and sp["window"]["clip_f1"] == stop
     assert "holds" in sp["window"]["reason"]
-    slow = _one({**ins, "overrun": "slow"}, "the warming since 1890 is clear . " + " ".join(["x"] * 30) + " .")
+    slow = _one({**ins, "overrun": "slow"}, "the warming in 1890 is clear . " + " ".join(["x"] * 30) + " .")
     assert slow["speed"] == B.MIN_SPEED and slow["clip_f1"] == stop
 
 
@@ -580,7 +592,7 @@ def test_opaque_frames_are_fully_opaque_in_the_render(rate, ease, f0, fade):
 
 def test_a_year_said_twice_is_one_year_not_a_range():
     ins = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
-    sp = _one(ins, "the warming since 1950 is clear since 1950 . " + " ".join(["x"] * 30) + " .")
+    sp = _one(ins, "the warming in 1950 is clear in 1950 . " + " ".join(["x"] * 30) + " .")
     stop = round((1950 - 1880) / (2023 - 1880) * 900)
     n = sp["f1"] - sp["f0"]
     assert sp["clip_f1"] == stop and sp["clip_f0"] == max(0, stop - n)

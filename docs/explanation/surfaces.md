@@ -9,11 +9,11 @@ started in one can be opened in another.
 | **Command line** (`rushes run`, `--json`) | Available | Scripts, batch runs, CI, GPU machines with no screen |
 | **Studio** (`rushes serve`, in your browser) | Available | Watching a run, reviewing decisions, changing the look, signing off |
 | **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Beta | Asking an agent to make a whole video for you, or to work on it with you: [connect one](../how-to/mcp.md) |
-| **[Desktop app](../desktop.md)** | Comes with Rushes 0.4 | Editing on your own computer every day, without a terminal |
+| **[Desktop app](../desktop.md)** | In the 0.4 test versions | Editing on your own computer every day, without a terminal |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 
 The command line, the studio and the agent skill are the open-source project, free and available now. The desktop app
-is part of it too; its first installers come with Rushes 0.4, without a paid certificate, so Windows and macOS ask once
+is part of it too; its installers are in the 0.4 test versions, without a paid certificate, so Windows and macOS ask once
 at first start ([what you see](../desktop.md#the-first-time-you-open-it)). Rushes Cloud is a hosted service run on rented
 GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for the project
 ([brand rules](../assets/brand/README.md)).

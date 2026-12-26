@@ -95,12 +95,12 @@ blotches on flat dark areas.
 `before-after.webp`:
 
 1. The take folder: the interview trim as `take/cam.mp4` and the map as `take/screen-gistemp.mp4`, with the commands
-   in the README's Example section.
+   in `docs/how-to/reproduce-examples.md`.
 2. `rushes run ./take --profile nasa-interview --profile-path examples/profiles`.
 3. `python scripts/make_readme_demo.py take/_rushes/nasa-interview take/cam.mp4 docs/assets/demo --font <Inter variable
    font>` (the poster it also writes is not committed). The script reads the run's `work/edl.json` and `out/master.json`, maps every output frame
    to its source frame, and draws the labels with Inter (OFL-1.1; rendered into the pixels, the font file is not
    included).
 
-Numbers in the README come from that run: `work/edl.json` (52.3 s source, 46.1 s output, 11 pieces) and `out/qa.json`
+Numbers in the README and in `docs/how-to/reproduce-examples.md` come from that run: `work/edl.json` (52.3 s source, 46.1 s output, 11 pieces) and `out/qa.json`
 (integrated loudness -14.0 LUFS, true peak -2.8 dBTP); the raw take's -27.6 LUFS is ffmpeg's `ebur128` on `take/cam.mp4`.

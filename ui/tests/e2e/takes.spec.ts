@@ -50,7 +50,7 @@ test('bad deep links show an error instead of a fake run', async ({ page }) => {
   await page.goto('#/take/no-such-take/talking-head/run');
   await expect(page.getByRole('heading', { name: 'No project called no-such-take' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Back to projects' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
   await expect(page.getByText('Reconnecting', { exact: true })).toHaveCount(0);
 });
 

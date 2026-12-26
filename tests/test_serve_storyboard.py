@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
+from rushes import speech_model
 from rushes.cache import EditsLock, RunLock, rush_hash
 from rushes.storyboard import read
 
@@ -51,7 +53,8 @@ def take(tmp_path):
 
 
 @pytest.fixture
-def client(take):
+def client(take, monkeypatch):
+    monkeypatch.setattr(speech_model, "state", lambda prof, take=None: {"state": "ready", "size": None, "name": "m"})
     c = make_client(take.parent)
     c.headers.update(AUTH)
     return c
@@ -109,6 +112,52 @@ def test_an_edit_and_its_undo(client, take):
     assert [x["op"] for x in r.json()["data"]["operations"]] == ["a", "b", "c"]
     assert not (take / "edits.json").exists()
     assert [x["op"] for x in show(client)["log"]["operations"]] == ["a", "b", "c"]
+
+
+def test_edits_sent_one_after_the_other_never_wait_for_each_other(client, take):
+    """The clips an edit looks at are read before the log is locked: reading them settles the log, which waits for that lock."""
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    pic = {"kind": "clip", "file": "harbour.mov", "from": 0.0, "hold": 1.0, "start": {"word": "harbour", "t": 4.0}}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    show(client)
+    done = []
+
+    def both():
+        done.append(send(client, change("a", "title", "First")).status_code)
+        done.append(send(client, change("b", f"beats/{A}/end", {"t1": 5.1})).status_code)
+
+    worker = threading.Thread(target=both, daemon=True)
+    worker.start()
+    worker.join(20)
+    assert done == [200, 200]
+
+
+@pytest.mark.parametrize(("side", "to"), [("end", {"t1": 5.1}), ("start", {"t0": 4.4})])
+def test_the_page_shortens_a_part_and_its_clip_still_shows_the_years_that_fit(client, take, side, to):
+    """Over HTTP, with nothing in the page's edit but the new end or start."""
+    from rushes.storyboard import in_time
+
+    (folder,) = (d for d in (take / "_rushes" / read.LOOK_DIR).iterdir() if d.is_dir())
+    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}')
+    heard = json.loads((folder / "words-1.json").read_text())
+    next(w for w in heard["words"] if w["t0"] == 5.2)["w"] = "today."
+    (folder / "words-1.json").write_text(json.dumps(heard))
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    pic = {
+        "kind": "clip",
+        "file": "harbour.mov",
+        "from": 19.5 if side == "end" else 19.32,
+        "hold": 1.5 if side == "end" else 6.0,
+        "start": {"word": "harbour", "t": 4.0},
+    }
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    assert send(client, change("a", f"beats/{A}/{side}", to)).status_code == 200
+    seen = show(client)["board"]["beats"][0]["seen"]
+    assert 19.5 < seen["from"] < 20.5 and seen["from"] != pic["from"]
 
 
 @pytest.mark.parametrize(
@@ -222,10 +271,47 @@ def test_a_still_from_the_light_copy(client, take):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=960x540:d=2", "-pix_fmt", "yuv420p", dst], check=True
     )
-    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.04")
+    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.004")
     assert r.status_code == 200 and r.content.startswith(b"\xff\xd8")
     dst.unlink()
     assert client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.0").content == r.content  # kept
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("fps", [10, 20, 24, 25, 30, 60])
+def test_the_last_picture_decodes_to_the_year_on_the_last_frame(client, take, fps):
+    import io
+    import subprocess
+
+    import numpy as np
+    from PIL import Image
+
+    from rushes.clip_time import frame_years
+
+    key = key_of(client)
+    folder = take / "_rushes" / read.LOOK_DIR / key
+    row = json.loads((folder / "file.json").read_text())
+    (folder / "file.json").write_text(json.dumps({**row, "duration": 10, "picture_s": 10, "fps": fps}))
+    # Seven black or white bars encode the last two digits of the year.
+    years = np.arange(10 * fps) * 10 // fps
+    bars = ((years[:, None] >> np.arange(7)) & 1).astype("uint8") * 255
+    frames = np.repeat(np.repeat(bars[:, None, :], 16, axis=1), 16, axis=2)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "112x16", "-r", str(fps)]
+    movie = take / row["name"] if fps > 30 else folder / "light/000.mp4"
+    subprocess.run([*cmd, "-i", "-", "-pix_fmt", "yuv420p", movie], input=frames.tobytes(), check=True)
+    if fps > 30:
+        # The light copy skips every other frame.
+        key = f"{rush_hash(movie, take / '_rushes/hashes.json')[:20]}-r{read.RECIPE}"
+        folder.rename(folder.parent / key)
+        info = show(client)["files"][row["name"]]
+        assert info["fps"] == 30 and info["source_fps"] == fps
+    for end in (2, 4, 7, 10):
+        r = client.get(f"/media/harbour/@light/{key}/still.jpg?at={end - 0.5 / fps}")
+        assert r.status_code == 200
+        image = np.asarray(Image.open(io.BytesIO(r.content)).convert("L"))
+        digits = [np.mean(bar) > 127 for bar in np.array_split(image, 7, axis=1)]
+        decoded = 1900 + sum(int(bit) << i for i, bit in enumerate(digits))
+        assert decoded == 1900 + years[end * fps - 1] == frame_years([[0, 1900], [1, 1999]], 10, 0, end, fps)[1]
 
 
 # ------------------------------------------------------------------------------------------------------------ making

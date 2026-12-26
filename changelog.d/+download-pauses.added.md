@@ -1,0 +1,1 @@
+A download of missing parts pauses when the disk is full, says how much space to free, and goes on by itself. After a broken connection it goes on where it stopped, without asking the owner again. `rushes worker prepare` downloads everything with one answer, or `--yes`.

@@ -165,13 +165,14 @@ class Folder:
         return temp, fd
 
     @staticmethod
-    def resume_name(name: str) -> str:
-        """Where a resumable upload of ``name`` keeps what has arrived so far (hidden, never listed)."""
-        return f".{name}.resume"
+    def resume_name(name: str, mark: str = "") -> str:
+        """Where a resumable upload of ``name`` keeps what has arrived so far (hidden, never listed). ``mark`` tells one
+        file from another of the same name: each has a part of its own, so two are never joined into one."""
+        return f".{name}{'~' if mark else ''}{mark}.resume"  # no file name may hold a "~" (new_name_ok)
 
-    def partial_size(self, name: str) -> int:
+    def partial_size(self, name: str, mark: str = "") -> int:
         """Bytes of ``name``'s resumable upload that have arrived (0: none). ``Refused`` when it is not a plain file."""
-        temp = self.resume_name(name)
+        temp = self.resume_name(name, mark)
         try:
             st = os.stat(temp, dir_fd=self.fd, follow_symlinks=False) if self.fd is not None else os.lstat(self.path / temp)
         except FileNotFoundError:
@@ -180,10 +181,10 @@ class Folder:
             raise Refused(temp)
         return st.st_size
 
-    def open_resume(self, name: str, offset: int) -> tuple[str, int]:
+    def open_resume(self, name: str, offset: int, mark: str = "") -> tuple[str, int]:
         """``name``'s resumable upload opened to write at ``offset`` (made when missing, never through a link).
         ``Mismatch`` with what has arrived when that is not ``offset``: a chunk must follow the last one."""
-        temp = self.resume_name(name)
+        temp = self.resume_name(name, mark)
         flags = os.O_CREAT | os.O_WRONLY | guard._NOFOLLOW | _BINARY  # noqa: SLF001
         if self.fd is None and os.path.islink(self.path / temp):  # Windows has no O_NOFOLLOW
             raise Refused(temp)
