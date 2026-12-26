@@ -422,7 +422,8 @@ export class Session {
 
   /** After Apply: the changes it applied, or found already applied, leave the studio and the feedback file, so neither
    * a reload nor the next save brings them back (a re-run gives kept pieces new ids, so an applied `cut:` change would
-   * name a piece that no longer exists). Keep profile keys the backend skipped. Saved at
+   * name a piece that no longer exists). A reject of a transition leaves too, and so does one that an applied change took
+   * the place of: an old answer must not come back over a newer one. Keep profile keys the backend skipped. Saved at
    * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
   async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes']): Promise<boolean> {
     const done = new Set(ids);
@@ -440,8 +441,14 @@ export class Session {
       if (remaining.length === Object.keys(c.profile).length) left.push(c);
       else if (remaining.length) left.push({ ...c, profile: Object.fromEntries(remaining) });
     }
-    if (left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
+    const votes = Object.fromEntries(Object.entries(this.fb.votes).filter(([id, v]) => {
+      const over = v.action === 'reject' && done.has(id) && (id.startsWith('transition:') || (this.sent ?? this.changes).some((c) => c.id === id));
+      return !over || (!!this.sentVotes && JSON.stringify(this.sentVotes[id]) !== JSON.stringify(v)); // given while Apply was on its way: kept
+    }));
+    const same = Object.keys(votes).length === Object.keys(this.fb.votes).length;
+    if (same && left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
     this.changes = left;
+    if (!same) this.fb = { ...this.fb, votes };
     this.undoStack = [];
     this.redoStack = [];
     this.canUndo = this.canRedo = false;
@@ -450,6 +457,8 @@ export class Session {
 
   /** The changes as they were when Apply sent them. */
   sent: Change[] | null = null;
+  /** The keeps and rejects as they were then. */
+  sentVotes: FeedbackState['votes'] | null = null;
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
   async written(r: FeedbackApplied): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);

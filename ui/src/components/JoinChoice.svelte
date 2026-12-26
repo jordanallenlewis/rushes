@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { JOIN_LOOK, joinStage, joinText, longest, looks } from '../lib/joins';
+  import { vote } from '../lib/reviewModel';
   import type { Session } from '../lib/session.svelte';
   import type { ChangeFields, JoinStyle, TransitionEntry } from '../lib/types';
   import Select from './Select.svelte';
@@ -18,7 +19,7 @@
     const same = next === join.style && (next === 'none' || next === 'material' || Math.abs(long - join.duration_s) < 0.005);
     const fb: ChangeFields = next === 'none' || next === 'material' ? { style: 'none' } : { style: next, duration_s: long };
     s.edit((votes, changes) => ({
-      fb: votes,
+      fb: votes.votes?.[join.id]?.action === 'reject' ? vote(votes, join, 'reject') : votes, // a reject given before it goes
       changes: [...changes.filter((c) => c.id !== join.id), ...(same ? [] : [{ id: join.id, rev: join.rev, fb, t: join.out, stage: joinStage(join.join), label: `transition: ${joinText({ ...join, style: next, duration_s: long })}` }])],
     }));
   }

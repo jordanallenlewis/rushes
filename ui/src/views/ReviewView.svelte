@@ -472,7 +472,8 @@
   }
   function onvote(d: Decision, a: 'approve' | 'reject') {
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
-    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
+    // the last answer about a transition is the one that counts: a look chosen before it goes
+    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes: d.id.startsWith('transition:') ? changes.filter((c) => c.id !== d.id) : changes }));
   }
   async function save() {
     if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
@@ -519,6 +520,7 @@
     try {
       await asking; // it reads the same files
       s.sent = s.changes;
+      s.sentVotes = s.fb.votes;
       const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds

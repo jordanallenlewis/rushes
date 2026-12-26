@@ -109,3 +109,56 @@ it('keeps a change that was made again after it was sent to the run (#1050)', as
     save.mockRestore();
   }
 });
+
+describe('an answer about a transition leaves with the Apply that did it (#394)', () => {
+  const T = 'transition:118d81aeda';
+  const C = 'caption:0123456789';
+  const no = (id: string) => ({ id, rev: '1', action: 'reject' });
+  const dissolve = { id: T, rev: '2', label: 'Dissolve', fb: { style: 'dissolve', duration_s: 0.4 } } as never;
+  const answer = (...ids: string[]) => ({ applied: ids.map((id) => ({ id, action: 'x' })), conflicts: [], changes: [], edits_changed: true, next: null, warnings: [] }) as never;
+
+  async function open() {
+    const { app } = await import('../../src/lib/app.svelte');
+    const { Session } = await import('../../src/lib/session.svelte');
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+    const s = new Session('t', 'p');
+    const send = () => { s.sent = s.changes; s.sentVotes = s.fb.votes; return s.feedbackFile().decisions; };
+    return { s, save, send };
+  }
+  const reject = (s: { edit: (f: never) => void }, id: string) => s.edit(((fb: { votes: object }, changes: unknown[]) => ({ fb: { ...fb, votes: { ...fb.votes, [id]: { action: 'reject', rev: '1' } } }, changes })) as never);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('rejected, chosen again, then only a caption: the old reject is not sent again', async () => {
+    const { s, save, send } = await open();
+    reject(s, T);
+    expect(send()).toMatchObject([no(T)]);
+    await s.written(answer(T));
+    expect(s.feedbackFile().decisions).toEqual([]);
+    expect(save).toHaveBeenCalledTimes(1);
+    s.edit((fb, changes) => ({ fb, changes: [...changes, dissolve] }));
+    expect(send()).toMatchObject([{ id: T, action: 'change', style: 'dissolve' }]);
+    await s.written(answer(T));
+    reject(s, C);
+    expect(send()).toMatchObject([no(C)]);
+    await s.written(answer(C));
+    expect(s.feedbackFile().decisions).toMatchObject([no(C)]); // a caption's answer stays in the list, as before
+  });
+
+  it('takes out a reject that an applied change took the place of, whatever it is about', async () => {
+    const { s, send } = await open();
+    reject(s, C);
+    s.edit((fb, changes) => ({ fb, changes: [...changes, { id: C, label: 'x', fb: { text: 'New' } } as never] }));
+    send();
+    await s.written(answer(C));
+    expect(s.feedbackFile().decisions).toEqual([]);
+  });
+
+  it('keeps a reject that was given while the change before it was on its way', async () => {
+    const { s, send } = await open();
+    s.edit((fb, changes) => ({ fb, changes: [...changes, dissolve] }));
+    send();
+    reject(s, T);
+    await s.written(answer(T));
+    expect(s.feedbackFile().decisions).toMatchObject([no(T)]);
+  });
+});

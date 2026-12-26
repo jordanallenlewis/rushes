@@ -32,4 +32,9 @@ test('the look and the length of one transition are changed in Review, and saved
   await page.getByRole('button', { name: /^Save feedback/ }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0].decisions.find((d) => d.id === id)).toMatchObject({ action: 'change', style: 'whip', duration_s: 0.3 });
+  // rejected after that: the reject is the last answer, and the look chosen before it is not sent any more
+  await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].decisions.filter((d) => d.id === id)).toEqual([{ id, rev: 'r1', action: 'reject' }]);
 });

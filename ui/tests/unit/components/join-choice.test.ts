@@ -27,6 +27,14 @@ describe('JoinChoice', () => {
     await fireEvent.change(screen.getByRole('combobox'), { target: { value: 'none' } });
     expect(s.changes).toEqual([]); // what it was: no change
   });
+
+  it('takes the place of a reject that was given before it', async () => {
+    let fb = { votes: { [join.id]: { action: 'reject', rev: 'r' } } as Record<string, unknown> };
+    const s = { changes: [] as Change[], edit(fn: (f: never, c: Change[]) => { fb: never; changes: Change[] }) { ({ fb, changes: s.changes } = fn(fb as never, s.changes)); } };
+    render(JoinChoice, { s: s as never, join: { ...join, style: 'dissolve', duration_s: 0.4 } });
+    await fireEvent.change(screen.getByRole('spinbutton', { name: 'Seconds' }), { target: { value: '0.4' } });
+    expect([fb.votes, s.changes]).toEqual([{}, []]); // back to how it looks now: nothing is asked for any more
+  });
 });
 
 describe('the inspector of a decision in Review', () => {
