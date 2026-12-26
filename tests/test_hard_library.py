@@ -121,19 +121,57 @@ def test_a_broken_result_is_made_again_and_a_broken_edits_file_is_named(tmp_path
     assert e.value.kind == "usage" and "edits.json" in e.value.message
 
 
-@pytest.mark.parametrize("data", [b"", b"null", b"[]", b"\xff\xfe\x00", b"{}"])
-def test_a_broken_history_keeps_the_kept_versions_and_goes_on(tmp_path, data):
+DAMAGED = [
+    b"",
+    b"null",
+    b"[]",
+    b"\xff\xfe\x00",
+    b"{}",
+    b'{"schema": "rushes.history/1", "turns": [{"n": 1, "ru',
+    b'{"turns": [3]}',
+]
+
+
+@pytest.mark.parametrize("data", DAMAGED)
+def test_a_broken_history_loses_no_version(tmp_path, data):
+    """The list is made again from the folders of the versions, each can be gone back to, and the broken file is kept."""
     ctx = _ctx(tmp_path)
-    run = ctx.outdir
-    (run / "out").mkdir(parents=True)
-    (run / "out" / "master.mp4").write_bytes(b"one")
-    assert history.record(run, ctx.take)["n"] == 1
+    run, master = ctx.outdir, ctx.outdir / "out" / "master.mp4"
+    master.parent.mkdir(parents=True)
+    for n in range(1, 13):
+        master.write_bytes(b"film" * n)
+        assert history.record(run, ctx.take)["n"] == n
     (run / history.FILE).write_bytes(data)
-    assert history.versions(run) == []
-    (run / "out" / "master.mp4").write_bytes(b"two!")
-    turn = history.record(run, ctx.take)
-    assert turn["n"] == 2 and (run / turn["version"] / "out" / "master.mp4").read_bytes() == b"two!"
-    assert (run / "versions" / "1" / "out" / "master.mp4").read_bytes() == b"one"
+    kept = [v["n"] for v in history.versions(run)]
+    assert kept == list(range(3, 13)) and (run / history.FILE).read_bytes() == data  # to look changes nothing
+    assert all(v["at"].startswith("20") and "Version" in v["summary"] for v in history.versions(run))
+    assert history.record(run, ctx.take) is None  # nothing new was made: the last version is known again
+    master.write_bytes(b"new!!")
+    assert history.record(run, ctx.take)["n"] == 13
+    assert [p.read_bytes() for p in run.glob("history.broken-*.json")] == [data]
+    assert [v["n"] for v in history.versions(run)] == list(range(4, 14))  # ten are kept, as ever
+    assert history.revert(run, ctx.take, 5)["restored"] == "versions/5" and master.read_bytes() == b"film" * 5
+    read_artifact(run / history.FILE, "history")
+
+
+def test_a_history_of_a_newer_rushes_is_left_alone(tmp_path):
+    ctx = _ctx(tmp_path)
+    (ctx.outdir / "out").mkdir(parents=True)
+    (ctx.outdir / "out" / "master.mp4").write_bytes(b"one")
+    newer = b'{"schema": "rushes.history/9", "turns": []}'
+    (ctx.outdir / history.FILE).write_bytes(newer)
+    with pytest.raises(RushesError):
+        history.record(ctx.outdir, ctx.take)
+    assert (ctx.outdir / history.FILE).read_bytes() == newer
+
+
+@pytest.mark.parametrize("data", [b"[]", b"null", b"7"])
+def test_a_broken_sign_off_file_is_the_users_own(tmp_path, data):
+    """It is never called a bug, and nobody is told to delete it."""
+    (tmp_path / "signoff.json").write_bytes(data)
+    with pytest.raises(RushesError) as e:
+        read_artifact(tmp_path / "signoff.json", "signoff")
+    assert e.value.kind == "usage" and "signoff.json" in e.value.message and "delete" not in e.value.fix
 
 
 def test_half_written_files_of_a_killed_run_are_cleared(tmp_path, monkeypatch):

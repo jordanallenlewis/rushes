@@ -20,6 +20,7 @@ import json
 import math
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -173,25 +174,78 @@ def _dur(s: float) -> str:
 
 
 def load(run: Path) -> dict:
-    """The recorded turns; none when the record is missing or broken (the kept versions stay in their folders, and the
-    next turn is numbered after them)."""
-    from .artifacts import read_artifact  # noqa: PLC0415
-    from .contract import RushesError  # noqa: PLC0415
+    """The recorded turns. When the record is broken, they are read from the kept versions, which say what was made and
+    when, but not why; the broken record itself is kept (`_save`)."""
     from .util import log  # noqa: PLC0415
 
     p, none = Path(run) / FILE, {"schema": "rushes.history/1", "turns": []}
     if not p.is_file():
         return none
+    if (doc := _whole(p)) is not None:
+        return doc
+    turns = _from_folders(Path(run))
+    log(f"{FILE} could not be read: the list of versions is made again from the {len(turns)} versions that are kept")
+    return none | {"turns": turns}
+
+
+def _whole(p: Path) -> dict | None:
+    """The record as it was written, or None when it is damaged. One of a newer Rushes is an error: never started over."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
+
     try:
         doc = read_artifact(p, "history")
     except RushesError as e:
-        if "newer" in e.message:  # written by a newer Rushes: never started over
+        if "newer" in e.message:
             raise
-        doc = None
-    if isinstance(doc, dict) and isinstance(doc.get("turns"), list):
-        return doc
-    log(f"{FILE} could not be read: the list of versions starts again")
-    return none
+        return None
+    turns = doc.get("turns") if isinstance(doc, dict) else None
+    fits = isinstance(turns, list) and all(isinstance(t, dict) and isinstance(t.get("n"), int) and "outputs" in t for t in turns)
+    return doc if fits else None
+
+
+def _from_folders(run: Path) -> list[dict]:
+    """A turn for every kept version, from its folder alone."""
+    folder = run / VERSIONS
+    kept = [d for d in folder.iterdir() if d.name.isdigit() and d.is_dir() and not d.is_symlink()] if folder.is_dir() else []
+    turns = []
+    for d in sorted(kept, key=lambda d: int(d.name)):
+        cards = outputs(d)
+        at = max([(d / c["path"]).stat().st_mtime for c in cards] or [d.stat().st_mtime])
+        turn: dict[str, Any] = {"n": int(d.name), "run": None, "at": _iso(at), "stages": [], "decisions": [], "outputs": cards}
+        turn |= {"log_n": _applied(run)[1], "version": f"{VERSIONS}/{d.name}"}
+        turns.append(
+            turn | {"summary": f"Version {d.name}. {summary({**turn, 'stages': []}, first=False).partition('. ')[2]}".strip()}
+        )
+    return turns
+
+
+def _iso(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _save(run: Path, turns: list[dict]) -> None:
+    """Write the record. One that cannot be read is never written over: it is kept beside the new one."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+
+    p, n = run / FILE, 1
+    if p.is_file() and _whole(p) is None:
+        while (aside := p.with_name(f"history.broken-{n}.json")).exists():
+            n += 1
+        shutil.copy2(p, aside)
+    write_artifact(p, "history", {"turns": turns})
+
+
+def _applied(run: Path) -> tuple[list[dict], int]:
+    """The changes that were applied so far (``feedback_log.json``) and their number."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    lp = run / "feedback_log.json"
+    try:
+        applied = read_artifact(lp, "feedback_log").get("applied") or [] if lp.is_file() else []
+    except Exception:  # noqa: BLE001 - a broken log leaves the decisions off, never fails the run
+        applied = []
+    return applied, len(applied)
 
 
 def _next_number(run: Path, last: dict | None) -> int:
@@ -204,7 +258,6 @@ def _next_number(run: Path, last: dict | None) -> int:
 def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict | None:
     """Append the turn the last run made, when its outputs differ from the last turn's, and keep it as a version
     (``keep``) when the take folder is given. Returns the turn, else None."""
-    from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
     run = Path(run)
@@ -217,11 +270,7 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     if last and _same(last["outputs"], cards):
         return None
     run_id, ran = _events(run)
-    lp = run / "feedback_log.json"
-    try:
-        applied = read_artifact(lp, "feedback_log").get("applied") or [] if lp.is_file() else []
-    except Exception:  # noqa: BLE001 - a broken log leaves the decisions off, never fails the run
-        applied = []
+    applied, _ = _applied(run)
     since = int(last.get("log_n", 0)) if last else 0
     decisions = list(dict.fromkeys(str(a["id"]) for a in applied[since:] if ":" in str(a.get("id", ""))))
     n = _next_number(run, last)
@@ -230,7 +279,7 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:
         turn["version"] = keep(run, Path(take), n)
-    write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+    _save(run, [*turns, turn])
     if take is not None and prune:
         _prune(run, [*turns, turn])
     return turn
@@ -347,7 +396,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
     re-keys the stages the restored edits touch and makes the same outputs again."""
 
     from . import edit_history, edit_log, origin  # noqa: PLC0415
-    from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
+    from .artifacts import read_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
@@ -386,6 +435,6 @@ def revert(run: Path, take: Path, n: int) -> dict:
         turn["summary"] = (
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )
-        write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+        _save(run, [*turns, turn])
         _prune(run, [*turns, turn])
     return {"turn": public(turn), "restored": target["version"], "edits_before": str(before) if before.is_file() else None}
