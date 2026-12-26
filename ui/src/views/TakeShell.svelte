@@ -8,7 +8,7 @@
   import { commands } from '../lib/commands.svelte';
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, runRequestFor, updateRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
@@ -136,6 +136,9 @@
   // Off the list, a step says in one line what it did; the list says it itself.
   const listShown = $derived(shell.phone ? pastOpen : inspectorOpen && historyTab && shell.tab(undefined, 'agent') === 'history');
   let told = '';
+  // Outputs says which changes the video does not have: read again when the page opens and when they change.
+  const shownFor = $derived(onOutputs && !s.active ? JSON.stringify(s.edits.view?.waiting ?? null) : null);
+  $effect(() => { if (shownFor !== null) untrack(() => void s.refreshStatus()); });
   $effect(() => {
     const line = s.edits.said;
     void s.edits.view;
@@ -232,7 +235,7 @@
     busy = true;
     try {
       await autonomy.ready(app.client);
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, 'off', app.caps.storyboard_approval), ...(app.caps.stage_devices ? { set: deviceSet(take) } : {}), ...what });
+      await app.client.run(take, { ...updateRequestFor(profile, what, autonomy.level, app.caps.signoff), ...(app.caps.stage_devices ? { set: deviceSet(take) } : {}) });
       await s.refreshRun(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
@@ -360,7 +363,7 @@
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
-{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
+{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} waiting={onOutputs} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>

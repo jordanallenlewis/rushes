@@ -40,6 +40,34 @@ test('the Run and Outputs pages say what is not of the finished video, and one b
   await expect.poll(() => asked).not.toBeNull();
   expect(asked!).toMatchObject({ profile: 'talking-head', only: ['package', 'thumbnails'] });
   expect(asked!).not.toHaveProperty('copilot');
+  expect(asked!).not.toHaveProperty('storyboard'); // it would wait for an approval and update nothing
+});
+
+test('Outputs says that changes wait, also those made while the page is open', async ({ page }) => {
+  const why = 'your last changes wait for the next run, so this video goes up without them';
+  let waits = false;
+  let asked: Record<string, unknown> | null = null;
+  await page.route(/\/api\/takes\/sample-take\/status/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    if (waits && body.data) body.data.publish_waits = { why, fix: 'rushes run sample-take', run: {} };
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.route(/\/api\/takes\/sample-take\/run(\?|$)/, async (route) => {
+    asked = route.request().postDataJSON();
+    await route.fulfill({ status: 202, json: { ok: true, data: { run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running' } } });
+  });
+  const note = page.getByTestId('publish-waits');
+  await page.goto(`${RUN}/run`);
+  await expect(page.locator('.phases button').first()).toBeVisible();
+  waits = true;
+  await page.evaluate((hash) => { location.hash = hash; }, `${RUN}/outputs`);
+  await expect(note).toContainText('Your last changes wait for the next run, so this video goes up without them.');
+  await shot(page, 'waits');
+  await note.getByRole('button', { name: 'Update the video' }).click();
+  await expect.poll(() => asked).not.toBeNull();
+  expect(asked!).not.toHaveProperty('only');
+  expect(asked!).not.toHaveProperty('storyboard');
 });
 
 test('nothing is said about a video whose text is its own', async ({ page }) => {

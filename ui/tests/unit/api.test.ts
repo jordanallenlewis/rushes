@@ -56,4 +56,13 @@ describe('autonomy dial', () => {
     expect(runRequestFor('p', 'hands-on')).toEqual({ profile: 'p', signoff: true });
     expect(runRequestFor('p', 'hands-on', false)).toEqual({ profile: 'p' }); // serve without capabilities.signoff
   });
+  it('an update of what belongs to a finished video never asks for a storyboard first (#1117)', async () => {
+    // tests/test_publish_in_step.py::test_the_button_of_the_studio_on_a_real_server sends these to a real server
+    const { runRequestFor, updateRequestFor } = await import('../../src/lib/autonomy.svelte');
+    const what = { only: ['package', 'thumbnails'] };
+    expect(runRequestFor('p', 'guided', true, 'off', true)).toHaveProperty('storyboard', 'ask');
+    expect(updateRequestFor('p', what, 'guided')).toEqual({ profile: 'p', ...what });
+    expect(updateRequestFor('p', what, 'hands-off')).toEqual({ profile: 'p', no_signoff: true, ...what });
+    expect(updateRequestFor('p', { force: true }, 'hands-on')).toEqual({ profile: 'p', signoff: true, force: true });
+  });
 });

@@ -22,6 +22,20 @@ describe('PublishNote', () => {
     expect(screen.getByRole('note').textContent).toContain('To bring them up to date: rushes run t --set a=b');
   });
 
+  it('says which changes wait where it is asked to, beside a refusal or alone', () => {
+    const waits = { why: 'your last changes wait', fix: 'rushes run t', run: {} };
+    const onupdate = vi.fn();
+    const { rerender } = render(PublishNote, { status: { publish_waits: waits } as Status, live: false, onupdate });
+    expect(screen.queryByRole('note')).toBeNull();
+    void rerender({ waiting: true, status: { ...old, publish_waits: waits } as Status });
+    return vi.waitFor(() => {
+      expect(screen.getAllByRole('note').map((n) => n.textContent?.trim())).toEqual([
+        'Not ready to publish. The thumbnails are not finished. Bring them up to date', 'Your last changes wait. Update the video']);
+      screen.getByRole('button', { name: 'Update the video' }).click();
+      expect(onupdate).toHaveBeenCalledWith({});
+    });
+  });
+
   it('has no button where nothing can be run, and says nothing during a run, without a fault or with an older server', () => {
     const { unmount } = render(PublishNote, { status: old, live: false });
     expect(screen.queryByRole('button')).toBeNull();

@@ -386,14 +386,18 @@ export interface ProfileMissing {
   fix: string;
 }
 
+/** Why, as part of a sentence, the command that puts it right, and the same as a run of the studio (absent when a
+ *  setting or the storyboard is in the way). */
+export interface PublishAnswer { why: string; fix: string; run?: { only?: string[]; force?: boolean } }
 export interface Status {
   unneeded?: Record<string, string>;
   cut_mode?: string | null;
   qa_inputs_changed?: boolean;
-  /** The title, the description, the chapters or the thumbnails are not those of the finished video, so publish refuses
-   *  (#1117): why, as part of a sentence, the command that puts it right, and the
-   *  same as a run of the studio (absent when a setting is in the way). */
-  publish_outdated?: { why: string; fix: string; run?: { only?: string[]; force?: boolean } };
+  /** The title, the description, the chapters, the captions or the thumbnails are not those of the finished video, so
+   *  publish refuses (#1117). */
+  publish_outdated?: PublishAnswer;
+  /** Changes of the edits that no run has made yet: publish says it and sends the video without them. */
+  publish_waits?: PublishAnswer;
   profile_missing?: ProfileMissing;
   schema: string;
   take: string;
