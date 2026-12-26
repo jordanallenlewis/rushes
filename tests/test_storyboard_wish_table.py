@@ -10,12 +10,16 @@ from .storyboard_table import BREAKER, CHAINS, EDITOR, FAMILY, OURS
 from .test_storyboard_wish import it, over  # noqa: F401 - ``it`` is a fixture
 
 ROWS = [*OURS, *CHAINS, *FAMILY, *EDITOR, *BREAKER]
-CHECKS = {"out", "in", "count", "first", "last", "seconds", "says", "says_not"}
+CHECKS = {"out", "in", "count", "first", "last", "seconds", "says", "says_not", "tells"}
 
 
 def test_the_table_is_large():
     chains = [r for r in ROWS if "new" in r]
-    assert len(ROWS) - len(chains) >= 150 and len(chains) >= 40 and len(FAMILY) == len(EDITOR) == 50
+    assert (
+        len(ROWS) - len(chains) >= 150
+        and len([r for r in chains if len(r["say"]) >= 2]) >= 40
+        and len(FAMILY) == len(EDITOR) == 50
+    )
     assert all(1 <= len(r["say"]) <= 4 and CHECKS & r.keys() and not r.keys() - CHECKS - {"say", "new"} for r in ROWS)
     assert len({tuple(r["say"]) for r in ROWS}) == len(ROWS)
 
@@ -27,6 +31,7 @@ def test_what_is_in_the_video_after_it(it, row):  # noqa: F811
         over(it, "a", **{k: tuple(v) if isinstance(v, list) else v for k, v in row["new"].items()})
     now, titles = it.view(), it.titles()
     said = " ".join(re.findall(r"[a-z']+", " ".join(p["text"] for p in now["parts"]).lower()))
+    assert row.get("tells", "") in told[-1], told
     assert not set(row.get("out", ())) & set(titles) and set(row.get("in", ())) <= set(titles), (titles, told)
     assert len(titles) == row.get("count", len(titles)), (titles, told)
     assert (row.get("first", titles[0]), row.get("last", titles[-1])) == (titles[0], titles[-1]), told

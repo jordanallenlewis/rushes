@@ -14,12 +14,15 @@ from rushes.storyboard import steer, wish
 
 from . import storyboard_interview as interview
 from .storyboard_look import profile
-from .storyboard_rule_sentences import CITY, FATHER, HARD, OPENS, SNOW, STAYS, TRUE_ALREADY, UNSURE
+from .storyboard_rule_sentences import CITY, FATHER, HARD, OPENS, PRAISE, SNOW, STAYS, TRUE_ALREADY, UNSURE
 from .test_storyboard_wish import QUESTION, answer, build, change, it, over, reads, switch  # noqa: F401 - ``it`` is a fixture
 
 
 def test_every_rule_is_tried_with_many_sentences():
-    assert min(len({x[0] for x in HARD}), len({x[1] for x in TRUE_ALREADY}), len({x[0] for x in OPENS} | set(STAYS))) >= 60
+    assert (
+        min(len({x[0] for x in [*HARD, *PRAISE]}), len({x[1] for x in TRUE_ALREADY}), len({x[0] for x in OPENS} | set(STAYS)))
+        >= 60
+    )
 
 
 # ------------------------------------------------- what speaks for a part keeps it; what is not understood stops nothing
@@ -31,11 +34,19 @@ def test_what_is_not_understood_is_named_and_stops_nothing(it, say, names):  # n
     assert say.rstrip(".!?") in got["text"] and re.search(rf"“{names[0]}”.* (?:is|are) out: ", got["text"])
 
 
-@pytest.mark.parametrize("say, names", [x for x in UNSURE if len(x[1]) == 1])
-def test_a_part_that_is_named_goes_after_the_others(it, say, names):  # noqa: F811
-    """Nobody is sure what was asked, so a length that has a choice takes something else."""
+@pytest.mark.parametrize("say, names", [*PRAISE, *UNSURE])
+def test_a_part_that_is_named_or_praised_goes_after_the_others(it, say, names):  # noqa: F811
+    """Nobody asked for it to stay, so the length is met; but a length that has a choice takes something else first."""
     got = it.ask(f"Make it 1 minute. {say}")
-    assert it.view()["seconds"] < 75 and f"“{names[0]}” stays" in got["text"]
+    assert it.view()["seconds"] < 75 and all(f"“{n}”" in got["text"] for n in names)
+    assert len(names) > 2 or set(names) & set(it.titles()), (it.titles(), got["text"])
+
+
+@pytest.mark.parametrize("say, names", PRAISE)
+def test_praise_stops_nothing(it, say, names):  # noqa: F811
+    end = "" if say[-1] in ".!" else "."
+    got = it.ask(f"{say}{end} Leave out “{names[0]}”." if len(say) % 2 else f"Leave out “{names[0]}”. {say}")
+    assert names[0] not in it.titles() and re.search(rf"“{names[0]}”.* (?:is|are) out[:,] ", got["text"]), got["text"]
 
 
 def stays_and_is_named(it, got, names):  # noqa: F811
@@ -70,18 +81,18 @@ def test_what_somebody_speaks_for_stops_what_was_asked_to_go(it, say, names):  #
         "The penguins cannot go.", "The penguins cannot be cut.", "The penguins can't be missing.",
     ],
 )  # fmt: skip
-def test_not_understood_a_length_waits_when_what_should_stay_is_not_found(it, say):  # noqa: F811
+def test_a_length_waits_when_what_should_stay_is_not_found(it, say):  # noqa: F811
     before = it.titles()
     got = it.ask(f"Make it 1 minute. {say}")
     assert it.titles() == before and "have to stay" in got["text"]
 
 
-def test_not_understood_two_that_contradict_each_other_name_the_part_too(it):  # noqa: F811
+def test_two_that_contradict_each_other_name_the_part_too(it):  # noqa: F811
     got = it.ask("leave out the city. keep the city. Make it 1 minute")
     assert CITY in it.titles() and "“The city” stays" in got["text"] and it.view()["seconds"] < 90
 
 
-def test_not_understood_and_both_are_all_named_before(it):  # noqa: F811
+def test_both_are_all_named_before(it):  # noqa: F811
     it.ask("Leave out the city. Leave out my father. Both are a must.")
     assert {CITY, FATHER} <= set(it.titles())
 
@@ -100,7 +111,7 @@ def test_a_number_of_something_else_names_no_part(it, text):  # noqa: F811
     assert len(it.titles()) == before - (5 if "to" in text.split() else 1)
 
 
-def test_not_understood_counts_beyond_what_is_done_at_once(it):  # noqa: F811
+def test_what_is_kept_counts_beyond_what_is_done_at_once(it):  # noqa: F811
     it.ask(f"Make it 1 minute. {'Leave out part 2. ' * 15}My father is a must.")
     assert FATHER in it.titles() and it.view()["seconds"] < 90
 
@@ -116,7 +127,7 @@ def test_the_rest_of_a_request_is_still_carried_out(it):  # noqa: F811
     assert "“My father” stays" in got["text"] and "“My father is a must”" in got["text"]
 
 
-def test_what_is_not_understood_counts_on_a_new_version_too(it):  # noqa: F811
+def test_what_is_kept_counts_on_a_new_version_too(it):  # noqa: F811
     it.ask("Make it 1 minute. My father is a must.")
     over(it, "a", left=(0,))
     assert FATHER in it.titles() and it.view()["seconds"] < 90
@@ -151,17 +162,17 @@ def test_nice_what_points_back_to_a_part_names_it(it, text):  # noqa: F811
     [
         "Leave out the city and my father. Both are essential.", "Leave out the city, my father. Neither may go.", "Leave out the city and my father. We need them.",
         "Leave out the city and my father. The first of these is a must.", "Leave out the city. Leave out my father. Both must be in it.",
-        "Leave out the city. We need it.", "Leave out the city. That's the best bit!", "Leave out the city. It explains a lot.", "Leave out the city. That was a joke.",
-        "Leave out the city. Or not.", "Leave out the city. They'd kill me.", "Leave out the city. That bit is a must.", "Leave out the city. That one is great.",
-        "Leave out the city. Its charm is unmatched.", "Leave out the city. I hope we can keep it.",
+        "Leave out the city. We need it.", "Leave out the city. That was a joke.",
+        "Leave out the city. Or not.", "Leave out the city. They'd kill me.", "Leave out the city. That bit is a must.",
+        "Leave out the city. I hope we can keep it.",
     ],
 )  # fmt: skip
-def test_not_understood_and_it_or_both_names_what_was_said_before(it, text):  # noqa: F811
+def test_it_and_both_name_what_was_said_before(it, text):  # noqa: F811
     got = it.ask(text)
     assert {CITY, FATHER} <= set(it.titles()) and "city" in got["text"].lower() and not got["moved"]
 
 
-def test_not_understood_and_this_names_the_selected_part(it):  # noqa: F811
+def test_this_names_the_selected_part(it):  # noqa: F811
     it.ask("leave this out. It is needed", selected=it.id(CITY))
     assert CITY in it.titles()
 
@@ -193,13 +204,15 @@ def test_nice_a_word_taken_back_leaves_both(it, text):  # noqa: F811
     assert not it.ask(text)["moved"] and it.titles() == before
 
 
-@pytest.mark.parametrize("text", ["Leave out the city. Thanks, that would be great!", "Leave out the city. Make sure it flows.", "Leave out the city. I like the rest.",
+@pytest.mark.parametrize("text", ["Leave out the city. That's the best bit!", "Leave out the city. It explains a lot.", "Leave out the city. That one is great.",
+                                  "Leave out the city. Its charm is unmatched.", "Leave out the city. My wife loves it.", "Leave out the city, it has the best numbers.",
+                                  "Leave out the city. Thanks, that would be great!", "Leave out the city. Make sure it flows.", "Leave out the city. I like the rest.",
                                   "Leave out the city. That would help a lot.", "Leave out the city and make it more lively",
                                   "Leave out the city. Let me know when it's done.", "Leave out the city. That's all for now.", "Leave out the city. That's it!", "Leave out the city. I hope it helps.",
                                   "Leave out the city. My boss wants to see it today.", "Leave out the city. It is for a school project.",
                                   "Leave out part 12. The meeting is at 12.", "Leave out part 12. The deadline is 12 May.", "Leave out the city. We start at 5 to 12.",
                                   "Leave out the city. The seats are booked."])  # fmt: skip
-def test_a_remark_that_names_no_part_stops_nothing(it, text):  # noqa: F811
+def test_a_remark_stops_nothing(it, text):  # noqa: F811
     it.ask(text)
     assert CITY not in it.titles()
 
@@ -433,3 +446,23 @@ def test_it_in_the_next_request_is_the_part_of_the_last_one(it):  # noqa: F811
     it.by_hand("Title", title="Mine")  # something else came between
     got = it.ask("put it back")
     assert CITY not in it.titles() and "which part you mean" in got["text"]
+
+
+def test_words_that_went_out_stay_out_where_they_are_a_part_of_their_own(it):  # noqa: F811
+    """Another version may cut the recording there: what was kept is the rest of the old part, and not the new one."""
+    t = steer.Table(it.take, it.run, it.prof)
+    at = t.beats[it.id(SNOW)]["at"]
+    words = {"file": at["file"], "t0": at["t0"] + 8, "t1": at["t1"]}
+    whole = {k: at[k] for k in ("file", "t0", "t1")}
+    c = wish.Carrier(t, "person", "0" * 16)
+    c.whole.parts_in = lambda spans: ["new"] if any(s["t0"] < words["t1"] and s["t1"] > words["t0"] + 1 for s in spans) else []
+    c.hold(
+        [{"text": "out", "do": "leave_out", "words": True, "spans": [words]}, {"text": "keep", "do": "keep", "spans": [whole]}]
+    )
+    assert "new" not in c.held
+
+
+def test_what_was_kept_and_left_out_at_once_is_held_on_a_new_version(it):  # noqa: F811
+    it.ask("leave out the city. keep the city. Make it 1 minute")
+    over(it, "a", left=(0, 3, 9))
+    assert CITY in it.titles() and it.view()["seconds"] < 75

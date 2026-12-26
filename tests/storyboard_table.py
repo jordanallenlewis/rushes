@@ -3,24 +3,27 @@
 A row is what somebody says, one request after the other (``say``), the new version of the storyboard that comes after them
 (``new``: what it leaves out by itself, ``storyboard_interview.document``), and what has to be so at the end: the parts that are
 ``out`` and ``in``, how many play (``count``), the ``first`` and the ``last``, the length (``seconds``), and words that are said
-(``says``) or not (``says_not``). ``FAMILY`` and ``EDITOR`` were written by two helpers who had seen the parts of the interview
+(``says``) or not (``says_not``), and what the last answer ``tells``. ``FAMILY`` and ``EDITOR`` were written by two helpers who had seen the parts of the interview
 and the rules a request keeps to, and never the program.
 """
 
 # every kind of sentence before, after and in a clear request, with all examples of the reviews
 OURS = [
+    {"say": ["Leave out the snow. My wife loves it."], "out": ["Snow in May"], "count": 16, "tells": "though you say “My wife loves it”"},
+    {"say": ["Leave out the snow and the city. End on my father. It must stay."], "out": ["Snow in May", "The city"], "last": "My father", "count": 15},
+    {"say": ["Leave out the snow. Bring back the way home. It has to be in it."], "out": ["Snow in May"], "in": ["The way home"], "count": 17},
     {"say": ["I'd open with part 4, it is funny"], "first": "The hottest year", "count": 17},
     {"say": ["End on my father, he is the heart of it"], "last": "My father", "count": 17},
-    {"say": ["Leave out the satellites. They are boring."], "out": ["The satellites", "Old satellites"], "count": 15},
+    {"say": ["Leave out the satellites. They are boring."], "tells": "I took “They are boring” as a remark", "out": ["The satellites", "Old satellites"], "count": 15},
     {"say": ["Leave out part 5. It repeats part 6."], "out": ["Thousands of stations"], "in": ["What a normal is"], "count": 16},
     {"say": ["Leave out the satellites. End on my father. He is the heart of it."], "out": ["The satellites", "Old satellites"], "last": "My father", "count": 15},
     {"say": ["Make it 2 minutes. The second half drags."], "seconds": [102, 138]},
     {"say": ["Leave out the satellites and talk about my father"], "out": ["The satellites", "Old satellites"], "in": ["My father"], "count": 15},
     {"say": ["Leave out the city. It is too long."], "out": ["The city"], "count": 16},
     {"say": ["Leave out the 5th and 6th parts"], "out": ["Thousands of stations", "What a normal is"], "count": 15},
-    {"say": ["Just keep parts 4 to 8"], "count": 17},
+    {"say": ["Just keep parts 4 to 8"], "tells": "I took nothing else out", "count": 17},
     {"say": ["Make it 1 minute. I need 11 and 12."], "in": ["My father", "The city"], "seconds": [45, 75]},
-    {"say": ["Make it 1 minute. The city must be in it."], "in": ["The city"], "seconds": [45, 75]},
+    {"say": ["Make it 1 minute. The city must be in it."], "tells": "“The city” stays: “The city must be in it”", "in": ["The city"], "seconds": [45, 75]},
     {"say": ["Make it 1 minute. My father is a must."], "in": ["My father"], "seconds": [45, 80]},
     {"say": ["My father is a must. Make it 1 minute."], "in": ["My father"], "seconds": [45, 80]},
     {"say": ["Make it 1 minute. We can't lose my father."], "in": ["My father"], "seconds": [45, 80]},
@@ -33,7 +36,7 @@ OURS = [
     {"say": ["Part 11 is a must. Make it 1 minute."], "in": ["My father"], "seconds": [45, 80]},
     {"say": ["Make it 1 minute. The city can be shorter but it can't be missing."], "in": ["The city"], "seconds": [45, 80]},
     {"say": ["The city can be shorter but it can't be missing. Make it 1 minute."], "in": ["The city"], "seconds": [45, 80]},
-    {"say": ["Make it 1 minute. The penguins have to stay."], "count": 17},
+    {"say": ["Make it 1 minute. The penguins have to stay."], "tells": "Name the parts that have to stay", "count": 17},
     {"say": ["Leave out the city. Please don't"], "in": ["The city"], "count": 17},
     {"say": ["Leave out the city. We need it."], "in": ["The city"], "count": 17},
     {"say": ["Leave out the city. I like the rest."], "out": ["The city"], "count": 16},
@@ -96,13 +99,13 @@ OURS = [
     {"say": ["The satellites are boring so leave them out"], "out": ["The satellites", "Old satellites"], "count": 15},
     {"say": ["I love the city, but leave it out"], "out": ["The city"], "count": 16},
     {"say": ["Leave out the snow. The city is great."], "out": ["Snow in May"], "in": ["The city"], "count": 16},
-    {"say": ["Leave out the city. The sponsor paid for the city."], "out": ["The city"], "count": 16},
+    {"say": ["Leave out the city. The sponsor paid for the city."], "tells": "“The sponsor paid for the city” names it, but I am not sure", "out": ["The city"], "count": 16},
     {"say": ["Leave out the city. If the city goes, I go."], "out": ["The city"], "count": 16},
-    {"say": ["Leave out the snow. Paint it blue."], "out": ["Snow in May"], "count": 16},
+    {"say": ["Leave out the snow. Paint it blue."], "tells": "“Paint it blue”", "out": ["Snow in May"], "count": 16},
     {"say": ["Make it 2 minutes. Make the city a bit louder."], "in": ["The city"], "seconds": [102, 138]},
     {"say": ["Start with part 4. Is the city any good?"], "first": "The hottest year", "count": 17},
     {"say": ["Leave out the city and my father. Both are essential."], "in": ["The city", "My father"], "count": 17},
-    {"say": ["Leave out the city and my father. He is a must."], "out": ["The city"], "in": ["My father"], "count": 16},
+    {"say": ["Leave out the city and my father. He is a must."], "tells": "“My father” stays: “He is a must”", "out": ["The city"], "in": ["My father"], "count": 16},
     {"say": ["Leave out the satellites. The old ones have to stay."], "out": ["The satellites"], "in": ["Old satellites"], "count": 16},
     {"say": ["Leave out the snow. Make it 2 minutes. Actually, keep the snow."], "in": ["Snow in May"], "seconds": [102, 138]},
     {"say": ["Make it 2 minutes. Actually, make it 3 minutes."], "seconds": [153, 207]},
@@ -137,6 +140,7 @@ OURS = [
 
 # requests that follow each other, and a new version after them
 CHAINS = [
+    {"say": ["leave out the city", "I need it."], "new": {"left": [0]}, "in": ["The city"]},
     {"say": ["Make it 2 minutes", "cut it to 6 minutes"], "new": {"left": []}, "seconds": [102, 138]},
     {"say": ["Make it 1 minute", "extend it to 45 seconds"], "new": {"left": []}, "seconds": [50, 70]},
     {"say": ["Leave out “and the newspapers wrote that the warming was over”", "bring back the snow"], "new": {"left": [0]}, "says_not": "the warming was over", "in": ["Snow in May"]},
