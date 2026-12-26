@@ -95,7 +95,8 @@ def _is_true(ctx, truth: dict) -> list[str]:  # noqa: ANN001
     assert len(items) == len(doc["items"]) and len(set(ids)) == len(ids), f"two Shorts share an id: {ids}"
     lost = [(r["from"], r["to"]) for r in doc.get("not_made") or []]
     assert lost == [(c["from"], c["to"]) for c in doc.get("chosen") or [] if (c["from"], c["to"]) in LOST]
-    assert not lost or len(shorts_choice.to_say(ctx.o("shorts.json"))) == len(lost)
+    assert lost or not ctx.o("shorts.json").is_file(), "what could not be made is not named any more"
+    assert len(shorts_choice.to_say(ctx.o("shorts.json"))) == len(lost)
     unknown = []
     for video in sorted(ctx.o("x").parent.glob("short_*.mp4")):
         text = video.with_suffix(".txt")
@@ -218,7 +219,16 @@ def test_an_undo_stopped_after_every_file_step(tmp_path, monkeypatch, capsys):
     assert said == {"running", "done"} and record["key"] == "key 0" and all(goes)
 
 
-@pytest.mark.parametrize("fails", ["at its cleaning up", "with a note it cannot touch", "and cannot take it back"])
+@pytest.mark.parametrize(
+    "fails",
+    [
+        "before it began",
+        "at its cleaning up",
+        "at a list that has not come",
+        "with a note it cannot touch",
+        "and cannot take it back",
+    ],
+)
 @needs_ffmpeg
 def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path, monkeypatch):
     """Ctrl-C or a bad disk after the files moved: the step may say it is done only where all of them are the ones it made."""
@@ -226,7 +236,10 @@ def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path,
 
     monkeypatch.setattr(kept, "FREE_GB", 0)
     ctx, truth = _two_results(tmp_path, monkeypatch, lambda ctx, n: kept._keep(ctx, "shorts", f"key {n - 1}"))
-    if fails == "at its cleaning up":
+    if fails == "before it began":
+        (note,) = [p for p in ctx.outdir.glob(".stages/shorts/*/manifest.json") if "key 0" in str(p)]
+        (note.parent / "files/out/short_3.mp4").write_bytes(b"damaged")
+    elif fails == "at its cleaning up":
         real, said = stage_store.shutil.rmtree, []
 
         def stops(path, **k):  # noqa: ANN001, ANN003, ANN202
@@ -245,7 +258,10 @@ def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path,
 
         def breaks(*a):  # noqa: ANN002, ANN202
             count.append(a)
-            if len(count) > 6:
+            if fails == "at a list that has not come":
+                if len(count) == 3:
+                    raise OSError(5, "Input/output error")
+            elif len(count) > 6:
                 raise OSError(5, "Input/output error")
             move(*a)
 
@@ -255,7 +271,9 @@ def test_an_undo_that_fails_is_only_finished_over_its_own_files(fails, tmp_path,
     except KeyboardInterrupt:
         pass
     record = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))["stages"]["shorts"]
-    if fails == "with a note it cannot touch":
+    if fails in ("before it began", "at a list that has not come"):  # all of it is as it was
+        assert (record["status"], record["key"]) == ("done", "key 1") and not _is_true(ctx, truth)
+    elif fails == "with a note it cannot touch":
         assert (record["status"], record["key"]) == ("done", "key 0") and not _is_true(ctx, truth)
     else:
         assert record["status"] == "running"
@@ -494,3 +512,29 @@ def test_a_publish_needs_the_credit_and_the_answer(tmp_path, monkeypatch, capsys
         assert goes(*short) == "sent"
     with pytest.raises(RushesError, match="nobody knows where"):
         owed.refuse_unknown({"walk.mkv": None})
+
+
+def test_a_reel_that_is_as_long_as_the_new_one_is_not_called_what_that_is(tmp_path, monkeypatch):
+    """The size cannot tell the two apart: until the new one is there, nobody says whether it is generated."""
+    reel = tmp_path / "reel.mp4"
+    note = {"found": [], "unsure": [], "bytes": 3}
+    for name in ("walk.mkv", "boat.mkv"):
+        shown = {name: _doc(name)}
+        with owed.goes_along(reel, shown, {"file": str(reel), "sources_shown": shown, "generated": note}):
+            assert not reel.is_file() or made_facts.look(reel).generated is None
+            reel.write_bytes(name[:3].encode())
+    assert made_facts.look(reel).generated is False
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+def test_a_damaged_plan_holds_no_finished_video_back(status, tmp_path):
+    from .test_credit_everywhere import _run_with
+
+    video = _run_with(tmp_path / "run", walk=_doc("walk.mkv"))
+    (tmp_path / "run/work/broll.json").write_text("{", encoding="utf-8")
+    jsave(tmp_path / "run/state.json", {"stages": {"render": {"status": status}}})
+    if status == "done":  # the video has a note of its own
+        assert list(owed.of_file(video)) == ["walk"]
+    else:
+        with pytest.raises(RushesError):
+            owed.of_file(video)

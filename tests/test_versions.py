@@ -159,6 +159,8 @@ def _ended(run, **steps) -> None:
     ids = {n: _file_id(run / "out" / n) for n in whose if (run / "out" / n).is_file()}
     files = {f"out/{n}": {"stage": whose[n], "key": key, "id": i} for n, i in ids.items()}
     files["work/captions.json"] = {"stage": "captions", "key": key, "id": [1, 1]}
+    if (srt := run / "out" / "captions.srt").is_file():
+        files["out/captions.srt"] = {"stage": "captions", "key": key, "id": _file_id(srt)}
     stages = {n: {"status": s, "at": "2026-01-01T00:00:00Z", "key": key if s == "done" else None} for n, s in steps.items()}
     doc = {"take": "t", "created": "x", "stages": stages, "history": [], "notes": [], "files": files}
     write_artifact(run / "state.json", "state", doc)
@@ -168,8 +170,12 @@ def _steps(run) -> dict:
     return json.loads((run / "state.json").read_text())["stages"]
 
 
-@pytest.mark.parametrize("noted", [True, False], ids=["", "kept by an older Rushes"])
-def test_the_state_after_going_back_is_that_of_the_version(noted, take, capsys):
+@pytest.mark.parametrize(
+    ("noted", "other_captions"),
+    [(True, False), (False, False), (True, True)],
+    ids=["", "kept by an older Rushes", "with other captions"],
+)
+def test_the_state_after_going_back_is_that_of_the_version(noted, other_captions, take, capsys):
     """A version that was finished can be published although a later build failed, and what lies there is not taken for the
     result of the later settings."""
     from rushes import history
@@ -182,6 +188,8 @@ def test_the_state_after_going_back_is_that_of_the_version(noted, take, capsys):
         write_artifact(take / "edits.json", "edits", {"cut": cut})
         pipeline.run(None)
         (run / "out" / "qa.json").write_text(json.dumps({"pass": True, "n": n}))
+        if other_captions:
+            (run / "out" / "captions.srt").write_text(f"{n}" * n)
         _ended(run, key=f"key {n}", **ended)
         history.record(run, take)
         if not noted:
@@ -191,6 +199,9 @@ def test_the_state_after_going_back_is_that_of_the_version(noted, take, capsys):
     build(2, [4, 5], **good | {"shorts": "failed", "render": "failed", "thumbnails": "done"})
     history.revert(run, take, 1)
     now = _steps(run)
+    if other_captions:  # its work is there and finished, and the file in out/ is not the one its key made
+        assert now["captions"] == {"status": "done", "at": "2026-01-01T00:00:00Z", "key": None}
+        return
     assert now["captions"] == {"status": "done", "at": "2026-01-01T00:00:00Z", "key": "key 2"}, "its files are the same"
     if noted:
         assert {n: r["status"] for n, r in now.items()} == good  # version 1 had no thumbnails

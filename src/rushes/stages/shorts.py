@@ -416,7 +416,7 @@ def shorts(ctx: Ctx) -> None:
                 info = render_fit(ctx, k, T0, T1, aud)
             item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
             item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
-            ids.add(item["id"])
+            ids.add(str(item["id"]))
             item["generated"] = _generated(ctx, edl, item, S0, S1).record(_new(ctx, k))
             _owe(ctx, item)
             old = [_apart(o, ids) for o in old if Path(str(o.get("file"))).name != f"short_{k}.mp4"]
