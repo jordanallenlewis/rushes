@@ -14,6 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,7 +48,8 @@ class MockWanGP:
         self.ending = "done"
         self.downloads: dict[str, Path] = {}
         self.absolute_urls = False
-        self.slow: dict[str, float] = {}  # "get_job" / "download": seconds the server stalls before answering
+        self.stalls = ""  # "get_job" / "download": the server falls silent there until the test is over
+        self.over = threading.Event()
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -78,11 +80,10 @@ class MockWanGP:
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
-                if mock.slow.get("download"):  # half the body, then a stall mid-transfer
+                if mock.stalls == "download":  # half the body, then a stall mid-transfer
                     self.wfile.write(raw[: len(raw) // 2])
                     self.wfile.flush()
-                    time.sleep(mock.slow["download"])
-                    self.wfile.write(raw[len(raw) // 2 :])
+                    mock.over.wait(60)
                     return
                 self.wfile.write(raw)
 
@@ -91,6 +92,7 @@ class MockWanGP:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
+        self.over.set()
         self.server.shutdown()
 
     def tool(self, name: str, args: dict) -> dict:
@@ -104,7 +106,8 @@ class MockWanGP:
         if name == "wangp_session" and args["action"] == "get_job":
             job = args["arguments"]["job_id"]
             settings = self.generated[int(job.split("-")[1]) - 1]
-            time.sleep(self.slow.get("get_job", 0.0))
+            if self.stalls == "get_job":
+                self.over.wait(60)
             if self.ending == "running":
                 return _fixture("job-running.json") | {"job_id": job}
             done = _fixture("job-done.json") | {"job_id": job}
@@ -329,30 +332,69 @@ def test_timeout_cancels_the_job(server, tmp_path, monkeypatch):
     assert ("wangp_session", {"action": "cancel_job", "arguments": {"job_id": "job-1"}}) in server.calls
 
 
+@pytest.fixture
+def clock(monkeypatch) -> list[float]:
+    """A clock for the provider alone that stands still, so a busy computer uses up nothing of ``timeout_s``."""
+    now = [0.0]
+    monkeypatch.setattr(wangp, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: now[0]}))
+    return now
+
+
 @ffmpeg_only
-def test_a_stalled_poll_ends_at_the_timeout(server, tmp_path):
+def test_a_stalled_poll_ends_at_the_timeout(server, tmp_path, monkeypatch, clock):
     """timeout_s bounds the attempt: a get_job reply that never comes in time is cut at the deadline (it used to get
     wait_s + 60 s), then the job is cancelled."""
-    server.ending = "running"
-    server.slow["get_job"] = 6.0
-    started = time.monotonic()
-    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=1.5), cache_dir=tmp_path / "g")
-    elapsed = time.monotonic() - started
+    server.ending, server.stalls = "running", "get_job"
+    limits, real = {}, wangp._opener
+
+    class Noting:
+        def __init__(self, url):
+            self.opener = real(url)
+
+        def open(self, req, timeout):
+            action = json.loads(req.data).get("params", {}).get("arguments", {}).get("action")
+            limits.setdefault(action, []).append(timeout)
+            if action != "get_job":
+                return self.opener.open(req, timeout=timeout)
+            clock[0] += timeout  # the silence takes all the time it may take; the test sits through a little of it
+            return self.opener.open(req, timeout=0.2)
+
+    monkeypatch.setattr(wangp, "_opener", Noting)
+    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=50), cache_dir=tmp_path / "g")
     assert res.path is None and any("did not finish" in n for n in res.notices), res.notices
-    assert elapsed < 1.5 + wangp.CANCEL_GRACE_S - 1.0, elapsed
+    assert limits["get_job"] == [50] and limits["cancel_job"] == [wangp.CANCEL_GRACE_S], limits
     assert ("wangp_session", {"action": "cancel_job", "arguments": {"job_id": "job-1"}}) in server.calls
     assert wangp.WanGPProvider().available(_ctx(server.url)["generate"]["providers"]["local:wangp"])  # not "unreachable"
 
 
 @ffmpeg_only
-def test_a_stalled_download_ends_at_the_timeout(server, tmp_path):
+def test_a_stalled_download_ends_at_the_timeout(server, tmp_path, monkeypatch, clock):
     """The download gets what is left of timeout_s, not at least 30 s more, and each read is bounded by it."""
-    server.slow["download"] = 6.0
-    started = time.monotonic()
-    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=1.5), cache_dir=tmp_path / "g")
-    elapsed = time.monotonic() - started
-    assert res.path is None and any("within 2s" in n for n in res.notices), res.notices
-    assert elapsed < 3.0, elapsed
+    server.stalls = "download"
+    limits, opener, sock_timeout = [], wangp._opener, wangp._sock_timeout
+
+    class Noting:
+        def __init__(self, url):
+            self.opener = opener(url)
+
+        def open(self, req, timeout):
+            if "/download/" in req.full_url:
+                clock[0] = 20.0  # what the job took
+                limits.append(timeout)
+            return self.opener.open(req, timeout=timeout)
+
+    def reads(response, seconds):
+        if "/download/" not in response.url:
+            return sock_timeout(response, seconds)
+        limits.append(seconds)
+        clock[0] += seconds  # the silence takes all the time it may take; the test sits through a little of it
+        return sock_timeout(response, 0.2)
+
+    monkeypatch.setattr(wangp, "_opener", Noting)
+    monkeypatch.setattr(wangp, "_sock_timeout", reads)
+    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=50), cache_dir=tmp_path / "g")
+    assert res.path is None and any("within 50s" in n for n in res.notices), res.notices
+    assert limits == [50, 30]
     assert not list((tmp_path / "g").rglob("*.mp4"))
 
 
