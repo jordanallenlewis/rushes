@@ -5,11 +5,12 @@
   import { hub } from '../../lib/hub.svelte';
   import { reducedMotion } from '../../lib/motion';
   import { styleName } from '../../lib/styleWords';
-  import type { StyleCard } from '../../lib/types';
+  import type { StyleCard, StyleFacts } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import StyleDrawing from './StyleDrawing.svelte';
 
-  let { style, wanted = false, big = false }: { style: StyleCard; wanted?: boolean; big?: boolean } = $props();
+  /** `drawn`: what it is drawn from without a sample, where more is known than the card says. */
+  let { style, wanted = false, big = false, drawn }: { style: StyleCard; wanted?: boolean; big?: boolean; drawn?: StyleFacts } = $props();
   let bad = $state(false); let shown = $state(false); let failed = $state(false); let running = $state(false);
   const id = $derived(`${big ? 'page' : 'card'}:${style.id}`);
   const on = $derived(hub.playing === id);
@@ -26,10 +27,10 @@
 </script>
 
 <div class="media" class:big>
-  {#if style.poster && !bad}<img src={app.client.styleMedia(style.id, 'poster.jpg')} alt="" class:shown loading="lazy" decoding="async" onload={() => (shown = true)} onerror={() => (bad = true)} />
-  {:else}<StyleDrawing facts={style.facts} kind={style.kind} />{/if}
+  {#if style.poster && !bad}<img src={app.client.styleMedia(style.id, 'poster.jpg', style.version)} alt="" class:shown loading="lazy" decoding="async" onload={() => (shown = true)} onerror={() => (bad = true)} />
+  {:else}<StyleDrawing facts={drawn ?? style.drawn ?? style.facts} kind={style.kind} />{/if}
   {#if on && clip}
-    <video class:running src={app.client.styleMedia(style.id, 'clip.mp4')} muted loop autoplay playsinline tabindex="-1" aria-hidden="true" onplaying={() => (running = true)} onerror={() => { failed = true; hub.playing = ''; }}></video>
+    <video class:running src={app.client.styleMedia(style.id, 'clip.mp4', style.version)} muted loop autoplay playsinline tabindex="-1" aria-hidden="true" onplaying={() => (running = true)} onerror={() => { failed = true; hub.playing = ''; }}></video>
   {/if}
   {#if clip}
     <button class="play" class:on aria-label="{on ? 'Stop' : 'Play'} the sample of {styleName(style.name)}" onclick={() => (hub.playing = on ? '' : id)}><Icon name={on ? 'stop' : 'play'} size={big ? 20 : 16} /></button>

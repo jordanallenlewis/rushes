@@ -89,7 +89,7 @@
       <button class="row" aria-expanded={open === k} onclick={() => { open = open === k ? null : k; choosing = null; }}>
         {@render thumb(seen.file ?? '', seen.kind, seen.from)}
         <span class="text"><b>{seen.shows?.replace(/\.$/, '') ?? fileName(seen.file ?? '')}</b>
-          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}</small></span>
+          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : seen.runs_on ? 'Runs on from the part before' : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}</small></span>
         <Icon name={open === k ? 'chevron-down' : 'chevron-right'} size={14} />
       </button>
       {#if open === k}

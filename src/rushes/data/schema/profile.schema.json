@@ -358,6 +358,11 @@
      "type": "number",
      "description": "Size cap, in GB, of the per-piece range cache that heavy engines (matte, depth, ...) share in the user cache folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand.",
      "minimum": 0
+    },
+    "take_ranges_max_gb": {
+     "type": "number",
+     "description": "Size cap, in GB, of the matte and depth ranges one project keeps in work/ranges/. At the start of a run the ones its current settings do not use are removed past it, oldest first; those in use always stay. `rushes cache gc <take>` clears them on demand.",
+     "minimum": 0
     }
    }
   },
@@ -1007,6 +1012,23 @@
      "description": "Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and broll.join_guard_s there. 0 = off.",
      "minimum": -12,
      "maximum": 12
+    },
+    "split_edits": {
+     "type": "string",
+     "description": "J-cuts and L-cuts: at a cut the sound may start a few frames before the picture, or run on a few frames after it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). Only at a new thought and between the speaker and another picture, only inside the pause, and never where the picture that stays shows a moving mouth. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll.",
+     "enum": [
+      "off",
+      "subtle",
+      "strong"
+     ]
+    },
+    "straight_joins": {
+     "type": "array",
+     "description": "Joins that cut.split_edits leaves straight, by decision id (from the review pack, e.g. \"split:0123456789\").",
+     "items": {
+      "type": "string",
+      "pattern": "^split:[0-9a-f]{10,64}(-[0-9]+)?$"
+     }
     },
     "max_pause": {
      "type": "number",
@@ -1739,7 +1761,7 @@
         "general-lite"
        ],
        "default": "auto",
-       "description": "BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more -> portrait; 24 GB or more -> hr-matting), or one named explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>."
+       "description": "BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more -> portrait; 24 GB or more -> hr-matting; where that one is not downloaded, the next smaller one that is), or one named explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>."
       },
       "precision": {
        "type": "string",
@@ -4167,8 +4189,16 @@
      "description": "selfDeclaredMadeForKids."
     },
     "synthetic_media": {
-     "type": "boolean",
-     "description": "containsSyntheticMedia (realistic altered or generated content)."
+     "type": [
+      "boolean",
+      "string"
+     ],
+     "description": "containsSyntheticMedia (realistic altered or generated content). auto = true when the video shows a generated picture or clip or has a generated voice, or its thumbnail shows a generated picture; false when nothing in them was; when Rushes cannot tell, `rushes publish` asks. true or false is sent as it is.",
+     "enum": [
+      "auto",
+      true,
+      false
+     ]
     },
     "paid_placement": {
      "type": "boolean",

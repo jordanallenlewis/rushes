@@ -26,6 +26,7 @@ import jsonschema
 from ..contract import RushesError
 from . import procs, studio_tools, tools
 
+STOP_S = procs.GRACE_S + 4.0  # a stop answers when the run is over, so the next call finds the project free
 TIMEOUT_S = 24 * 3600.0  # a job may stand paused over night
 KEEP = 50
 
@@ -71,6 +72,8 @@ def _steps(path: Path) -> dict:
         elif kind in ("done", "error"):
             now.pop(name, None)
             over.add(name)
+        elif kind == "held":  # it waits for a person: neither under way nor over
+            now.pop(name, None)
     return {"steps_done": len(over), "steps": of, "now": list(now.values())}
 
 
@@ -119,16 +122,28 @@ class Jobs:
             "seconds": round((job.ended or time.monotonic()) - job.started, 1), **_steps(job.events),
         }  # fmt: skip
 
+    def views(self) -> list[dict]:
+        return [self.view(j) for j in list(self._jobs.values())[-KEEP:]]
+
+    def started(self, job_id: str) -> tuple[str, dict]:
+        """The tool and the arguments of a job, as the agent gave them."""
+        return self._jobs[job_id].tool, dict(self._jobs[job_id].args)
+
     def _get(self, job_id: str) -> Job:
         if job_id not in self._jobs:
-            have = ", ".join(list(self._jobs)[-5:]) or "none was started"
-            raise RushesError("usage", f"there is no job {job_id!r} in this session", fix=f"jobs: {have}")
+            have = ", ".join(list(self._jobs)[-5:])
+            fix = (
+                f"the runs of this connection are {have}"
+                if self._jobs
+                else "no run was started in this connection: start one with background"
+            )
+            raise RushesError("usage", f"there is no job {job_id[:100]!r} in this connection", fix=fix)
         return self._jobs[job_id]
 
     def progress(self, job_id: str | None = None, wait: float = 0) -> tuple[dict, str]:
         """``({jobs} or one job with its ``result`` once it ended, the text beside that result)``."""
         if job_id is None:
-            return {"jobs": [self.view(j) for j in list(self._jobs.values())[-KEEP:]]}, ""
+            return {"jobs": self.views()}, ""
         job, until = self._get(job_id), time.monotonic() + wait
         first = job.state
         while job.ended is None and time.monotonic() < until and job.state == first:
@@ -144,7 +159,9 @@ class Jobs:
         job = self._get(job_id)
         with job.lock:
             if job.ended is not None or job.state == "stopped":
-                raise RushesError("usage", f"{job_id} is {job.state}", fix="start a new run")
+                raise RushesError(
+                    "usage", f"{job_id} is over ({job.state})", fix="read its result with rushes_progress, or start a new run"
+                )
             if do == "stop":
                 job.state = "stopped"
                 if job.proc is not None:
@@ -155,6 +172,10 @@ class Jobs:
                 raise RushesError("usage", "a run cannot be paused on Windows", fix="stop it: finished steps are kept")
             else:
                 job.state = "paused" if do == "pause" else "running"
+        if do == "stop":
+            until = time.monotonic() + STOP_S
+            while job.ended is None and time.monotonic() < until:
+                time.sleep(0.1)
         return self.view(job)
 
     def call(self, tool: str, args: dict) -> tuple[dict, str]:
@@ -162,7 +183,8 @@ class Jobs:
         try:
             jsonschema.validate(args, studio_tools.SERVER_TOOLS[tool]["inputSchema"])
         except jsonschema.ValidationError as e:
-            raise RushesError("usage", f"{tool}: {e.message}", fix=f"see the input schema of {tool}") from None
+            fix = tools.takes(tool, studio_tools.SERVER_TOOLS[tool]["inputSchema"])
+            raise RushesError("usage", f"{tool}: {e.message[:400]}", fix=fix) from None
         if tool == "rushes_job":
             return self.control(args["job"], args["do"]), ""
         return self.progress(args.get("job"), float(args.get("wait", 0)))

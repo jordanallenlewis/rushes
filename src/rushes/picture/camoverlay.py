@@ -850,17 +850,15 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
         return
 
     from ..engines.matte import PREROLL_S, TAIL_CLONE  # noqa: PLC0415
-    from ..media import cfr_filter  # noqa: PLC0415
+    from ..media import conformed_read  # noqa: PLC0415
     from .skin import SWS_FLAGS  # noqa: PLC0415
 
     f0, n = int(src["f0"]), int(src["frames"])
     tail_clone = max(0, int(src.get("tail_clone", TAIL_CLONE)))
     w, h = size
     cx, cy, cw, chh = (int(v) for v in crop)
-    ss = max(0.0, f0 / fps - PREROLL_S)
-    seek = ["-ss", f"{ss:.6f}"] if ss > 0 else []
-    vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
-    vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + n},setpts=PTS-STARTPTS,"
+    seek, vf = conformed_read(src["path"], f0, fps, PREROLL_S, tail_clone)
+    vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + n},setpts=PTS-STARTPTS,"
     vf += redact.camera_filters(src, "cam")
     vf += f"crop={cw}:{chh}:{cx}:{cy},"
     if pix == "rgb24":

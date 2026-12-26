@@ -1,0 +1,1 @@
+J-cuts and L-cuts: with `cut.split_edits` set to `subtle` or `strong`, the sound starts a few frames before the picture at a cut, or runs on after it, only inside a pause and never over moving lips. Every join says why and can be taken back. Off by default.

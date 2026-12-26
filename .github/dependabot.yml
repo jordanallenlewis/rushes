@@ -22,6 +22,19 @@ updates:
     ignore:
       # mediapipe 0.10.34 and later send usage data to Google with no off switch (see pyproject.toml).
       - {dependency-name: mediapipe}
+      # cuBLAS 13.4.3.11 and cu12 12.9.3.13 exist for Linux only, and the app needs one version for Linux and Windows.
+      # Take both lines out when a newer version has a Windows file again (see pyproject.toml).
+      - {dependency-name: nvidia-cublas}
+      - {dependency-name: nvidia-cublas-cu12}
+      # torch pins these three through cuda-toolkit (2.16: 13.2.2), so they move only when torch does.
+      - {dependency-name: nvidia-cuda-nvrtc}
+      - {dependency-name: nvidia-cuda-runtime}
+      - {dependency-name: nvidia-cufft}
+      # torch 2.16 needs exactly cuBLAS 13.4.3.11 on Linux, which has no Windows file, and pyproject.toml keeps that version
+      # out. Take this line out when a torch release asks for a cuBLAS that exists for Windows too.
+      - {dependency-name: torch, versions: [">=2.16"]}
+      # Installed from its own repository at a fixed commit; "earshot" on PyPI is an unrelated library (see pyproject.toml).
+      - {dependency-name: earshot}
   - package-ecosystem: npm  # the web UI (ui/package.json + package-lock.json)
     directory: /ui
     schedule: {interval: weekly}
@@ -44,6 +57,12 @@ updates:
     groups:
       desktop-minor-patch: {update-types: [minor, patch]}
       desktop-major: {update-types: [major]}
+    ignore:
+      # zbus follows the version Tauri's own plugins use (5); zbus 6 has no zbus::blocking, which src-tauri/src/tray.rs needs.
+      - {dependency-name: zbus, versions: [">=6"]}
+      # windows 0.101 and windows-numerics 0.101 go together and break the installer's drawing code (setup/src/canvas.rs).
+      - {dependency-name: windows, versions: [">=0.63"]}
+      - {dependency-name: windows-numerics, versions: [">=0.4"]}
   - package-ecosystem: npm  # the Tauri CLI that builds it (desktop/package.json + package-lock.json)
     directory: /desktop
     schedule: {interval: weekly}

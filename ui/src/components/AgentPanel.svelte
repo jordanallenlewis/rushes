@@ -20,12 +20,13 @@
   import CopilotChoice from './CopilotChoice.svelte';
   import CopilotPanel from './CopilotPanel.svelte';
   import HealthLine from './HealthLine.svelte';
+  import { noticeEntries, type NoticeEntry } from '../lib/noticeLines';
   import { DECISION_ID } from '../lib/changes';
   import StrategyQuestion from './StrategyQuestion.svelte';
   import { upTo, TITLE_MOST, type Decision } from '../lib/storyboard';
   import { autonomy } from '../lib/autonomy.svelte';
   import { startsLower } from '../lib/autonomy-text';
-  import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
+  import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, joinRepeats, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
 
   let { s, summary, readOnly = false, onclose, tabbed = false, copilot = $bindable('off'), count = $bindable(0), blocking = $bindable(false) }: {
     s: Session; summary: RunSummary; readOnly?: boolean; onclose?: () => void; tabbed?: boolean; copilot?: CopilotLevel; count?: number; blocking?: boolean;
@@ -105,13 +106,13 @@
     return null;
   });
   const finished = $derived(app.route.view === 'run' ? [] : r.order.filter(k => r.stages[k]?.status === 'done'));
-  const notices = $derived(s.board ? [] : r.notices);
+  const notices = $derived(s.board ? [] : noticeEntries(r.notices, summary.failure?.checks));
   function activity(name: string) { return headline(name, r.cutMode); }
 
   const sentenceOf = (t: string) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
   const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
-    if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : 'Approve the storyboard to continue.', waiting: true };
+    if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : summary.needsYou.next === 'build' ? `${summary.needsYou.title}.` : 'Approve the storyboard to continue.', waiting: true };
     if (s.board?.busy) return { text: 'Making the storyboard', detail: '', waiting: false };
     if (summary.kind === 'paused') return { text: 'Paused', detail: 'Your work is saved.', waiting: true };
     if (!live) return null;
@@ -124,8 +125,8 @@
   type Row = DecisionRow
     | { key: string; time: number; kind: 'steps' }
     | { key: string; time: number; kind: 'resolved'; text: string }
-    | { key: string; time: number; kind: 'note'; notice: RunView['notices'][number] }
-    | { key: string; time: number; kind: 'op'; op: Operation & { set: unknown[]; say: string } };
+    | { key: string; time: number; kind: 'note'; text: string; notice: NoticeEntry }
+    | { key: string; time: number; kind: 'op'; text?: string; undo: boolean; op: Operation & { set: unknown[]; say: string } };
   const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
     'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
   const savedNote = 'Saved as a note. The video has not changed.';
@@ -137,8 +138,11 @@
       key: 'choice-' + u.id, time: u.t, kind: 'resolved' as const, text: given(u.id) ? savedNote : used(u),
     })),
     ...a.resolved.map((u, i) => ({ key: 'resolved-' + i, time: u.t, kind: 'resolved' as const, text: plain(u.question + ' ' + u.answer) })),
-    ...notices.map(notice => ({ key: 'note-' + notice.stage + ':' + notice.message, time: notice.t, kind: 'note' as const, notice })),
-    ...ops.map((op) => ({ key: 'op-' + op.op, time: Date.parse(op.at) / 1000 || 0, kind: 'op' as const, op })),
+    ...notices.map(notice => ({ key: 'note-' + notice.line, time: notice.t, kind: 'note' as const, text: notice.line, notice })),
+    ...ops.map((op) => {
+      const undo = !s.board?.state.undone.includes(op.op); // one that is undone is struck through: it does not read the same
+      return { key: 'op-' + op.op, time: Date.parse(op.at) / 1000 || 0, kind: 'op' as const, op, undo, text: op.say.includes('\n') ? undefined : (undo ? '' : 'undone: ') + op.say };
+    }),
   ]);
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
@@ -419,11 +423,11 @@
   {:else if item.kind === 'resolved'}<div class="msg"><small>{@render timed(item.text)}</small></div>
   {:else if item.kind === 'routine'}
     <div class="msg fold enter">
-      <button class="foldline" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{routineLine(item.group, item.items.length)}</button>
+      <button class="foldline" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{item.same ? `${item.same.replace(/\.$/, '')} (${item.items.length} times)` : routineLine(item.group, item.items.length)}</button>
       {#if open.includes(item.key)}
         <div class="folded">
           {#each item.items as d (d.id)}{@render said(d)}{/each}
-          {#if !readOnly}<div class="acts"><button class="btn sm ghost" onclick={() => (confirmReject = { id: item.group.id, name: item.group.name, count: item.items.length })}>Reject all</button></div>{/if}
+          {#if !readOnly && !item.same}<div class="acts"><button class="btn sm ghost" onclick={() => (confirmReject = { id: item.group.id, name: item.group.name, count: item.items.length })}>Reject all</button></div>{/if}
         </div>
       {/if}
     </div>
@@ -434,7 +438,7 @@
         <ul class="folded steps">{#each finished as name}<li>{activity(name)}<span class="num">{r.stages[name].cache === 'hit' ? 'Reused' : fmtTime(r.stages[name].secs ?? 0)}</span></li>{/each}</ul>
       {/if}
     </div>
-  {:else if item.kind === 'note'}<HealthLine notice={item.notice} {show} />
+  {:else if item.kind === 'note'}<HealthLine entry={item.notice} {show} />
   {:else if item.kind === 'op'}
     {@const off = s.board?.state.undone.includes(item.op.op)}
     {@const lines = item.op.say.split('\n')}
@@ -603,7 +607,7 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
