@@ -87,7 +87,7 @@ Talking-head, screen tutorial and the review loop work end to end on every suppo
 
 ### 0.4: Steer the edit
 
-165 of 174 done
+170 of 177 done
 
 The web studio lets you steer the edit by conversation or notes, see real progress, open result cards and move between versions.
 
@@ -95,11 +95,9 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [ ] [#815](https://github.com/jordanallenlewis/rushes/issues/815) The bundled editing skills guide every AI job, loaded by Rushes itself (P0)
 - [ ] [#816](https://github.com/jordanallenlewis/rushes/issues/816) A finished edit proves that the best tools were used, or says why not (P0)
 - [ ] [#1034](https://github.com/jordanallenlewis/rushes/issues/1034) Storyboard: a request in words changes the board (today: "There is no cut to edit") (P0)
-- [ ] [#1025](https://github.com/jordanallenlewis/rushes/issues/1025) Review: let people correct the words of a caption (P1)
-- [ ] [#1030](https://github.com/jordanallenlewis/rushes/issues/1030) Profiles: choosing how much it asks at first shows an error although it is saved (P1)
 - [ ] [#1031](https://github.com/jordanallenlewis/rushes/issues/1031) Profiles: allow an AI service for one profile only, from the studio (P1)
-- [ ] [#1032](https://github.com/jordanallenlewis/rushes/issues/1032) Desktop app: offer the graphics filters, so skin and blur run on the computer's own card (P1)
-- [ ] [#1033](https://github.com/jordanallenlewis/rushes/issues/1033) MCP: an agent can do the whole edit, from a new project to a signed-off result (P1)
+- [ ] [#1115](https://github.com/jordanallenlewis/rushes/issues/1115) Publishing can upload a Short that is older than the edit (P1)
+- [ ] [#1119](https://github.com/jordanallenlewis/rushes/issues/1119) An agent can switch off "ask me about the storyboard" (P2)
 - [x] [#40](https://github.com/jordanallenlewis/rushes/issues/40) Web studio: steer the edit by conversation or notes
 - [x] [#41](https://github.com/jordanallenlewis/rushes/issues/41) Web studio: live progress checklist with measured figures
 - [x] [#42](https://github.com/jordanallenlewis/rushes/issues/42) Web studio: result cards for each turn
@@ -265,10 +263,15 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#882](https://github.com/jordanallenlewis/rushes/issues/882) Captions: a word after a pause lights up when its sound starts
 - [x] [#883](https://github.com/jordanallenlewis/rushes/issues/883) Moves: no 4 % framing jump at a chapter start
 - [x] [#894](https://github.com/jordanallenlewis/rushes/issues/894) Captions show "Uh," from a dropped sentence that starts in the kept tail
+- [x] [#1025](https://github.com/jordanallenlewis/rushes/issues/1025) Review: let people correct the words of a caption
+- [x] [#1030](https://github.com/jordanallenlewis/rushes/issues/1030) Profiles: choosing how much it asks at first shows an error although it is saved
+- [x] [#1032](https://github.com/jordanallenlewis/rushes/issues/1032) Desktop app: offer the graphics filters, so skin and blur run on the computer's own card
+- [x] [#1033](https://github.com/jordanallenlewis/rushes/issues/1033) MCP: an agent can do the whole edit, from a new project to a signed-off result
+- [x] [#1117](https://github.com/jordanallenlewis/rushes/issues/1117) publish: an old description can go out with a sentence that was cut
 
 ### 0.4.5: Shared styles
 
-26 of 77 done
+54 of 107 done
 
 Browse styles other people made and use, look at examples, get one with a click, and rate or comment on it. Free, with no account needed to browse or download. Ships before the announcement.
 
@@ -283,46 +286,48 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [ ] [#1047](https://github.com/jordanallenlewis/rushes/issues/1047) Spoken words as large type beside the speaker (P0)
 - [ ] [#1048](https://github.com/jordanallenlewis/rushes/issues/1048) Explainer scenes drawn for the video, each picture growing out of the last (P0)
 - [ ] [#1049](https://github.com/jordanallenlewis/rushes/issues/1049) Copy the look of a video you like, not only its rhythm (P0)
+- [ ] [#1099](https://github.com/jordanallenlewis/rushes/issues/1099) Make a clip or a picture for a storyboard part, inside the studio (P0)
+- [ ] [#1100](https://github.com/jordanallenlewis/rushes/issues/1100) Find free footage for a storyboard part, with its source and terms kept (P0)
+- [ ] [#1142](https://github.com/jordanallenlewis/rushes/issues/1142) Storyboard: several ideas, compared and improved over rounds until it is strong, before anyone is asked (P0)
+- [ ] [#1143](https://github.com/jordanallenlewis/rushes/issues/1143) Thumbnails: many ideas, looked at and improved over rounds, only strong ones shown (P0)
+- [ ] [#1146](https://github.com/jordanallenlewis/rushes/issues/1146) The whole studio works like the Storyboard: one plan from four design reviews (P0)
+- [ ] [#1147](https://github.com/jordanallenlewis/rushes/issues/1147) Studio 1: a change does exactly what was asked, and the result is what was approved (P0)
+- [ ] [#1148](https://github.com/jordanallenlewis/rushes/issues/1148) Studio 2: everything is saved at once, and one line says what is happening (P0)
 - [ ] [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down (P1)
 - [ ] [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent (P1)
 - [ ] [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage (P1)
 - [ ] [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run (P1)
-- [ ] [#895](https://github.com/jordanallenlewis/rushes/issues/895) Pairing: say what a computer is missing, and download it with one approval (P1)
 - [ ] [#903](https://github.com/jordanallenlewis/rushes/issues/903) Device mesh: share every heavy step between all paired devices, the hardest work on the strongest (P1)
 - [ ] [#904](https://github.com/jordanallenlewis/rushes/issues/904) Make a whole video from an idea: a director agent on top, one maker per piece (P1)
 - [ ] [#905](https://github.com/jordanallenlewis/rushes/issues/905) Anonymous usage and speed reports, on by default, easy to see and switch off (P1)
-- [ ] [#908](https://github.com/jordanallenlewis/rushes/issues/908) Sharing on Windows: say what the firewall question is, and when it blocks the other computer (P1)
 - [ ] [#910](https://github.com/jordanallenlewis/rushes/issues/910) Device mesh: pairing works in both directions (P1)
-- [ ] [#987](https://github.com/jordanallenlewis/rushes/issues/987) studio: agent messages that only say "I found something worth checking" (P1)
-- [ ] [#993](https://github.com/jordanallenlewis/rushes/issues/993) Storyboard: an opening line without quiet before it is only noticed by the final check (P1)
 - [ ] [#997](https://github.com/jordanallenlewis/rushes/issues/997) A broken-off sentence start stays in the video although the storyboard shows it clean (P1)
-- [ ] [#1016](https://github.com/jordanallenlewis/rushes/issues/1016) Storyboard: speech is missed, and the same recording gives different words each time (P1)
 - [ ] [#1019](https://github.com/jordanallenlewis/rushes/issues/1019) Storyboard: the loud moment nobody talks over is left out and cannot be brought back (P1)
-- [ ] [#1061](https://github.com/jordanallenlewis/rushes/issues/1061) Review: cut a single word by clicking it (P1)
 - [ ] [#1062](https://github.com/jordanallenlewis/rushes/issues/1062) Hands-on: ask for the cut before the slow steps, with a picture to judge it (P1)
-- [ ] [#1063](https://github.com/jordanallenlewis/rushes/issues/1063) Mark a video as containing generated pictures by itself (P1)
 - [ ] [#1069](https://github.com/jordanallenlewis/rushes/issues/1069) Live player: chat changes, camera moves, captions, and edits planned outside the studio (P1)
-- [ ] [#1070](https://github.com/jordanallenlewis/rushes/issues/1070) The bundled sample fails two final checks with the default settings (P1)
 - [ ] [#1073](https://github.com/jordanallenlewis/rushes/issues/1073) Thumbnails: never build one on a broken frame or on a moment the edit left out (P1)
-- [ ] [#1074](https://github.com/jordanallenlewis/rushes/issues/1074) The Short you choose in edits.json is ignored (P1)
-- [ ] [#1077](https://github.com/jordanallenlewis/rushes/issues/1077) A small change waits for all thumbnails before the video renders (P1)
-- [ ] [#1080](https://github.com/jordanallenlewis/rushes/issues/1080) Generated music with long silent parts is used as it is, so the music stops before the end (P1)
+- [ ] [#1101](https://github.com/jordanallenlewis/rushes/issues/1101) Light matching turns bright windows cyan and shifts a shirt's colour (P1)
+- [ ] [#1104](https://github.com/jordanallenlewis/rushes/issues/1104) Live player: a part that was brought back plays without captions and framing until the update (P1)
+- [ ] [#1107](https://github.com/jordanallenlewis/rushes/issues/1107) Every cut says why in one plain sentence, everywhere the same (P1)
+- [ ] [#1150](https://github.com/jordanallenlewis/rushes/issues/1150) Studio 4: one look, with a clear start on every page (P1)
+- [ ] [#1151](https://github.com/jordanallenlewis/rushes/issues/1151) Studio 5: one Edit page and one Export page (P1)
+- [ ] [#1152](https://github.com/jordanallenlewis/rushes/issues/1152) Words and captions: the small faults left after #1144 (P1)
+- [ ] [#1154](https://github.com/jordanallenlewis/rushes/issues/1154) The mark for generated media: a yes in meta.json must reach the upload, and other small faults (P1)
+- [ ] [#1156](https://github.com/jordanallenlewis/rushes/issues/1156) Whole edit through an assistant: hidden words that are patterns still show, and other small faults (P1)
 - [ ] [#979](https://github.com/jordanallenlewis/rushes/issues/979) A run that waits for its storyboard is shown as failed (P2)
 - [ ] [#988](https://github.com/jordanallenlewis/rushes/issues/988) studio: a failed final check is called "failed" and "ready" on the same page (P2)
-- [ ] [#991](https://github.com/jordanallenlewis/rushes/issues/991) Background blur: bokeh_band_range fails on near-black pixels nobody can see (P2)
-- [ ] [#992](https://github.com/jordanallenlewis/rushes/issues/992) A piece that starts one frame inside a title card gets its cut-out from the card (P2)
-- [ ] [#994](https://github.com/jordanallenlewis/rushes/issues/994) Storyboard: two clips close together leave a flash of the speaker between them (P2)
 - [ ] [#995](https://github.com/jordanallenlewis/rushes/issues/995) A word that sounds on over a scene cut in the recording loses its end (P2)
 - [ ] [#996](https://github.com/jordanallenlewis/rushes/issues/996) Light matching leaves a visible step between two differently graded stretches and does not say so (P2)
-- [ ] [#998](https://github.com/jordanallenlewis/rushes/issues/998) Captions: the highlighted word can be unreadable over a chart of the same colour (P2)
-- [ ] [#999](https://github.com/jordanallenlewis/rushes/issues/999) Clips that run through years start at the beginning, so the dates contradict the words (P2)
-- [ ] [#1000](https://github.com/jordanallenlewis/rushes/issues/1000) A blended cut shows moving hands twice (P2)
-- [ ] [#1003](https://github.com/jordanallenlewis/rushes/issues/1003) A clip's own layout in the profile is ignored once a storyboard is approved (P2)
 - [ ] [#1018](https://github.com/jordanallenlewis/rushes/issues/1018) Phone: a long project name breaks into one word per line and runs under the status label (P2)
-- [ ] [#1064](https://github.com/jordanallenlewis/rushes/issues/1064) A misheard "false start" is written into the captions (P2)
 - [ ] [#1075](https://github.com/jordanallenlewis/rushes/issues/1075) Thumbnails: change the words and the frame of each one in the studio (P2)
-- [ ] [#1076](https://github.com/jordanallenlewis/rushes/issues/1076) A build that waits for a sign-off reports an internal error (P2)
+- [ ] [#1126](https://github.com/jordanallenlewis/rushes/issues/1126) Tests: whole-video tests should share one finished sample edit (3.7x the computing time since 21 December) (P2)
+- [ ] [#1128](https://github.com/jordanallenlewis/rushes/issues/1128) Render: one repeated picture in the crossfade from the intro (FFmpeg 6.1) (P2)
+- [ ] [#1153](https://github.com/jordanallenlewis/rushes/issues/1153) Model server, styles and agent panel: the small faults left after #1144 (P2)
+- [ ] [#1157](https://github.com/jordanallenlewis/rushes/issues/1157) Copy a look: vertical captions are missed, and other small faults (P2)
 - [ ] [#969](https://github.com/jordanallenlewis/rushes/issues/969) Device mesh: every device sees the same devices and projects
+- [ ] [#1121](https://github.com/jordanallenlewis/rushes/issues/1121) Say "style" everywhere people read "profile"
+- [ ] [#1159](https://github.com/jordanallenlewis/rushes/issues/1159) Run the page picture tests with a real browser in CI
+- [ ] [#1162](https://github.com/jordanallenlewis/rushes/issues/1162) Publish, sound, picture and docs: the small faults left after #1161
 - [x] [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect YouTube in the studio, publish and schedule from there
 - [x] [#832](https://github.com/jordanallenlewis/rushes/issues/832) feat(publish): publish to Instagram, TikTok and other platforms from the studio
 - [x] [#865](https://github.com/jordanallenlewis/rushes/issues/865) feat(ui): name each computer and list its parts under it
@@ -330,6 +335,7 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [x] [#869](https://github.com/jordanallenlewis/rushes/issues/869) feat(captions): one line, the spoken word highlighted, and no cards by default
 - [x] [#877](https://github.com/jordanallenlewis/rushes/issues/877) Moves: a slow zoom must not hurry back and turn round
 - [x] [#893](https://github.com/jordanallenlewis/rushes/issues/893) studio: the Run page shows the video first and only the steps this edit needs
+- [x] [#895](https://github.com/jordanallenlewis/rushes/issues/895) Pairing: say what a computer is missing, and download it with one approval
 - [x] [#896](https://github.com/jordanallenlewis/rushes/issues/896) Desktop: keep running in the background when the window is closed
 - [x] [#898](https://github.com/jordanallenlewis/rushes/issues/898) Highlights: a long recording's shots can all come from one part of it
 - [x] [#900](https://github.com/jordanallenlewis/rushes/issues/900) Covers: footage without a face gets an empty background instead of its best frame
@@ -337,6 +343,7 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [x] [#902](https://github.com/jordanallenlewis/rushes/issues/902) The start check calls faint room sound speech and refuses a good edit
 - [x] [#906](https://github.com/jordanallenlewis/rushes/issues/906) Keep the choices from a finished video as my style
 - [x] [#907](https://github.com/jordanallenlewis/rushes/issues/907) Screen recordings: no small zooms and shifts at every cut
+- [x] [#908](https://github.com/jordanallenlewis/rushes/issues/908) Sharing on Windows: say what the firewall question is, and when it blocks the other computer
 - [x] [#909](https://github.com/jordanallenlewis/rushes/issues/909) Windows: one MSI installer that looks like Rushes
 - [x] [#921](https://github.com/jordanallenlewis/rushes/issues/921) A helping device keeps copies of footage until its disk is full
 - [x] [#922](https://github.com/jordanallenlewis/rushes/issues/922) Covers: offer fewer rather than a weak one
@@ -345,10 +352,36 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [x] [#974](https://github.com/jordanallenlewis/rushes/issues/974) A local model that is still loading costs five minutes and then counts as missing
 - [x] [#975](https://github.com/jordanallenlewis/rushes/issues/975) Thumbnails for a video without a face: same line three times, weak frames
 - [x] [#983](https://github.com/jordanallenlewis/rushes/issues/983) A recording whose sound track is silent is cut to its last half second, then the run stops
+- [x] [#987](https://github.com/jordanallenlewis/rushes/issues/987) studio: agent messages that only say "I found something worth checking"
 - [x] [#989](https://github.com/jordanallenlewis/rushes/issues/989) Captions moved to a named place can cover the speaker's face, and no check says so
+- [x] [#991](https://github.com/jordanallenlewis/rushes/issues/991) Background blur: bokeh_band_range fails on near-black pixels nobody can see
+- [x] [#992](https://github.com/jordanallenlewis/rushes/issues/992) A piece that starts one frame inside a title card gets its cut-out from the card
+- [x] [#993](https://github.com/jordanallenlewis/rushes/issues/993) Storyboard: an opening line without quiet before it is only noticed by the final check
+- [x] [#994](https://github.com/jordanallenlewis/rushes/issues/994) Storyboard: two clips close together leave a flash of the speaker between them
+- [x] [#998](https://github.com/jordanallenlewis/rushes/issues/998) Captions: the highlighted word can be unreadable over a chart of the same colour
+- [x] [#999](https://github.com/jordanallenlewis/rushes/issues/999) Clips that run through years start at the beginning, so the dates contradict the words
+- [x] [#1000](https://github.com/jordanallenlewis/rushes/issues/1000) A blended cut shows moving hands twice
+- [x] [#1003](https://github.com/jordanallenlewis/rushes/issues/1003) A clip's own layout in the profile is ignored once a storyboard is approved
+- [x] [#1016](https://github.com/jordanallenlewis/rushes/issues/1016) Storyboard: speech is missed, and the same recording gives different words each time
 - [x] [#1017](https://github.com/jordanallenlewis/rushes/issues/1017) Sound: peaky speech misses the loudness target, and the voice's volume wanders
 - [x] [#1043](https://github.com/jordanallenlewis/rushes/issues/1043) Moves: a style can't cut to a closer framing, two limits rule each other out
 - [x] [#1050](https://github.com/jordanallenlewis/rushes/issues/1050) Play and change the finished edit at once, before the full render
+- [x] [#1061](https://github.com/jordanallenlewis/rushes/issues/1061) Review: cut a single word by clicking it
+- [x] [#1063](https://github.com/jordanallenlewis/rushes/issues/1063) Mark a video as containing generated pictures by itself
+- [x] [#1064](https://github.com/jordanallenlewis/rushes/issues/1064) A misheard "false start" is written into the captions
+- [x] [#1070](https://github.com/jordanallenlewis/rushes/issues/1070) The bundled sample fails two final checks with the default settings
+- [x] [#1074](https://github.com/jordanallenlewis/rushes/issues/1074) The Short you choose in edits.json is ignored
+- [x] [#1076](https://github.com/jordanallenlewis/rushes/issues/1076) A build that waits for a sign-off reports an internal error
+- [x] [#1077](https://github.com/jordanallenlewis/rushes/issues/1077) A small change waits for all thumbnails before the video renders
+- [x] [#1080](https://github.com/jordanallenlewis/rushes/issues/1080) Generated music with long silent parts is used as it is, so the music stops before the end
+- [x] [#1082](https://github.com/jordanallenlewis/rushes/issues/1082) Generated clips stutter: made at 24 frames per second, shown in a 30 fps film
+- [x] [#1086](https://github.com/jordanallenlewis/rushes/issues/1086) Background blur runs mostly on the processor even with a graphics card
+- [x] [#1088](https://github.com/jordanallenlewis/rushes/issues/1088) Pictures added to a style after the storyboard is approved never show, and nothing says so
+- [x] [#1089](https://github.com/jordanallenlewis/rushes/issues/1089) Your own music track: choose where it starts, or let its ending meet the end of the video
+- [x] [#1098](https://github.com/jordanallenlewis/rushes/issues/1098) Charts and maps from a data file, drawn by Rushes and timed to the words
+- [x] [#1102](https://github.com/jordanallenlewis/rushes/issues/1102) Show the real page when you name it: from the storyboard, on the word
+- [x] [#1108](https://github.com/jordanallenlewis/rushes/issues/1108) Making a picture with the local scene model fills the computer's memory
+- [x] [#1149](https://github.com/jordanallenlewis/rushes/issues/1149) Studio 3: from an empty start to a storyboard in two clicks
 
 ### 0.5: Short-form action reels
 
@@ -390,7 +423,7 @@ Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights
 
 ### 0.6: Edit anything
 
-0 of 27 done
+0 of 28 done
 
 Every AI decision is an editable object on a timeline; manual edits are locked and survive re-runs.
 
@@ -411,6 +444,7 @@ Every AI decision is an editable object on a timeline; manual edits are locked a
 - [ ] [#397](https://github.com/jordanallenlewis/rushes/issues/397) feat(ui): a style panel with progressive disclosure (P2)
 - [ ] [#541](https://github.com/jordanallenlewis/rushes/issues/541) Narration-led shot list: map each script sentence to its proof region and let that drive the take build (P2)
 - [ ] [#813](https://github.com/jordanallenlewis/rushes/issues/813) Ask "why this cut?" while editing and get an answer from the edit's own reasons (P2)
+- [ ] [#1112](https://github.com/jordanallenlewis/rushes/issues/1112) Explainer maps: calmer arrival, a living sea while the camera rises, and the ink style (P2)
 - [ ] [#87](https://github.com/jordanallenlewis/rushes/issues/87) feat(ui): right-click context menus in the studio (P3)
 - [ ] [#164](https://github.com/jordanallenlewis/rushes/issues/164) Object showcase: cut-out objects on a brand backdrop, one per spoken name (P3)
 - [ ] [#165](https://github.com/jordanallenlewis/rushes/issues/165) Conversation scene: rebuild a chat and follow it message by message (P3)
@@ -515,39 +549,33 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#462](https://github.com/jordanallenlewis/rushes/issues/462) feat(llm): release a local model's memory after the run's last LLM stage (P1)
 - [ ] [#1020](https://github.com/jordanallenlewis/rushes/issues/1020) matte: a dark gap between arm and body stays half see-through for a few frames and fails the final check (P1)
 - [ ] [#1027](https://github.com/jordanallenlewis/rushes/issues/1027) perf(render): put the pieces of a long video together several at a time (P1)
-- [ ] [#1029](https://github.com/jordanallenlewis/rushes/issues/1029) cut: a recording that stops inside its last word keeps that word and fails the final check (P1)
 - [ ] [#1046](https://github.com/jordanallenlewis/rushes/issues/1046) Thumbnail words are scraps of the transcript that mean nothing alone (P1)
 - [ ] [#1056](https://github.com/jordanallenlewis/rushes/issues/1056) Sound effects that belong together: one family per style, louder for big moments, silence on purpose (P1)
 - [ ] [#368](https://github.com/jordanallenlewis/rushes/issues/368) Install from git fails without Node: the UI build needs node at install time (P2)
 - [ ] [#372](https://github.com/jordanallenlewis/rushes/issues/372) ui: an internal stage error shows the raw Python traceback full-screen on phones (cut off sideways) (P2)
-- [ ] [#433](https://github.com/jordanallenlewis/rushes/issues/433) Captions: a lifted cue can land on other text inside the B-roll it avoids (P2)
 - [ ] [#447](https://github.com/jordanallenlewis/rushes/issues/447) bug(utilization): remote GPU busy reads 0% while the worker is inferring (P2)
 - [ ] [#636](https://github.com/jordanallenlewis/rushes/issues/636) Working files of stopped and older runs are never removed (P2)
 - [ ] [#652](https://github.com/jordanallenlewis/rushes/issues/652) Thumbnail formats: three candidates use three different proven layouts (P2)
-- [ ] [#705](https://github.com/jordanallenlewis/rushes/issues/705) cut: hold the last good picture over a short flash of damage in a separate camera file (P2)
-- [ ] [#961](https://github.com/jordanallenlewis/rushes/issues/961) Trimming one cut can regroup captions elsewhere by a rounding of 1 ms (P2)
+- [ ] [#1090](https://github.com/jordanallenlewis/rushes/issues/1090) Name a style with # in the message box (P2)
 - [ ] [#227](https://github.com/jordanallenlewis/rushes/issues/227) Gyro-based stabilisation and horizon lock (P3)
 - [ ] [#233](https://github.com/jordanallenlewis/rushes/issues/233) 360 footage: auto-reframe to flat (P3)
 - [ ] [#234](https://github.com/jordanallenlewis/rushes/issues/234) Semantic highlight scoring and learned feedback (P3)
-- [ ] [#643](https://github.com/jordanallenlewis/rushes/issues/643) Layout: two text overlays that ask for the same place can stay on top of each other (P3)
-- [ ] [#803](https://github.com/jordanallenlewis/rushes/issues/803) test(ui): style-offer browser test sometimes clicks Apply without effect (P3)
-- [ ] [#401](https://github.com/jordanallenlewis/rushes/issues/401) serve: a profile whose name contains a dot validates and lists, but runs started from the web API refuse it
+- [ ] [#1094](https://github.com/jordanallenlewis/rushes/issues/1094) Browser test: a project line on Home moved by 1 px while the page loaded, once (P3)
+- [ ] [#1116](https://github.com/jordanallenlewis/rushes/issues/1116) Studio on a server without updates or devices: small leftovers (P3)
+- [ ] [#1127](https://github.com/jordanallenlewis/rushes/issues/1127) Desktop: move to windows 0.101 and zbus 6 (P3)
 - [ ] [#950](https://github.com/jordanallenlewis/rushes/issues/950) Storyboard player: after a jump the picture sometimes does not arrive
-- [ ] [#953](https://github.com/jordanallenlewis/rushes/issues/953) Cut: a sentence removed by hand leaves its quiet twice
 - [ ] [#954](https://github.com/jordanallenlewis/rushes/issues/954) Tests: the shared sample run has no lock on Windows
 - [ ] [#955](https://github.com/jordanallenlewis/rushes/issues/955) Skills: an install that is interrupted can leave half a skill
 - [ ] [#956](https://github.com/jordanallenlewis/rushes/issues/956) Desktop app: writing its files should wait when Windows has one in use
-- [ ] [#1005](https://github.com/jordanallenlewis/rushes/issues/1005) matte: on a card with 24 GB or more the run stops because the automatic model is not downloaded, although a smaller one is
 - [ ] [#1006](https://github.com/jordanallenlewis/rushes/issues/1006) HDR recordings: the video is 8-bit but still marked HDR, thumbnails are not converted
 - [ ] [#1007](https://github.com/jordanallenlewis/rushes/issues/1007) A clean recording with one short sentence fails the final check for harshness
 - [ ] [#1008](https://github.com/jordanallenlewis/rushes/issues/1008) H.264 in AVI: double frame rate, picture late, and a cut-off file is refused
 - [ ] [#1009](https://github.com/jordanallenlewis/rushes/issues/1009) An upright, square or very wide recording is cropped to 16:9 without a word
 - [ ] [#1010](https://github.com/jordanallenlewis/rushes/issues/1010) run: the time plan stops with KeyError 'graphics' when graphics are left out
-- [ ] [#1022](https://github.com/jordanallenlewis/rushes/issues/1022) Agent gate: a hash in state.json can read as a phone number
 - [ ] [#1024](https://github.com/jordanallenlewis/rushes/issues/1024) Transcript: words made up over loud sound are played as speech
 - [ ] [#1038](https://github.com/jordanallenlewis/rushes/issues/1038) Windows suite fails now and then on slow runners: three tests depend on wall-clock time
-- [ ] [#1054](https://github.com/jordanallenlewis/rushes/issues/1054) A cut next to a source card can jump by 8 to 10 %
 - [ ] [#1055](https://github.com/jordanallenlewis/rushes/issues/1055) Six small faults an agent meets when it makes a video over MCP
+- [ ] [#1145](https://github.com/jordanallenlewis/rushes/issues/1145) Difficult recordings: damaged files, full disks and late sound must end in a clear sentence, never a wrong film
 
 <!-- roadmap:end -->
 
