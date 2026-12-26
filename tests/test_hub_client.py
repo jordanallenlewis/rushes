@@ -406,7 +406,8 @@ def test_a_damaged_list_of_saved_styles_is_empty(fake_hub):
     f = hub_kept._file()
     f.parent.mkdir(parents=True, exist_ok=True)
     good = hub.search()["styles"][0]
-    for text in ("", "[]", "{", '{"x": 1}', json.dumps({hub.address(): {"saved": [1], "tried": {"example/a": {"version": "x"}}}}),
+    hub.draw([good])
+    for text in ("", "[]", "{", '{"x": 1}', "[" * 100_000, '{"a":' * 100_000, json.dumps({hub.address(): {"saved": [1], "tried": {"example/a": {"version": "x"}}}}),
                  json.dumps({hub.address(): {"saved": {"../x": {"card": good}, "example/a": {"card": 5}, "example/b": 7}}})):  # fmt: skip
         f.write_text(text)
         assert hub_kept.saved() == [] and hub_kept.tried("example/a") == 0, text
@@ -469,3 +470,17 @@ def test_a_hub_that_does_not_say_what_it_takes_is_waited_for_once(fake_hub):
     assert hub.takes() == hub.TAKES_NOTHING_NEW and len(fake_hub.asked) == n
     fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1, "videos": True}, None)  # back again
     assert hub.takes(again=True)["videos"] and hub.takes()["videos"]
+
+
+def test_a_file_nested_without_end_is_a_damaged_one_everywhere(fake_hub):
+    """What this computer notes of the hub: the lists it saw, who is signed in, what was shared, where a style is from."""
+    from rushes import hub_styles
+
+    hub_styles.bring("example/quick-cuts")
+    deep = "[" * 100_000
+    for f in (hub._seen_file(), hub._account_file(), hub_styles._shares(), hub_styles._receipt("example/quick-cuts@1")):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(deep)
+    assert hub._seen() == {} and hub.account() == "" and hub_styles.shared() == {} and hub.owes() is False
+    assert hub_styles._origin("example/quick-cuts@1")[0] == "" and hub_styles.bring("example/quick-cuts").name
+    assert hub_styles.overview() == []
