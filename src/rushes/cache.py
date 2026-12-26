@@ -406,6 +406,9 @@ def _inherited_lock(path: Path) -> int | None:
     return fd
 
 
+LOOK_S = 0.05  # longer than anybody holds a run lock only to look at it
+
+
 class RunLock:
     """Advisory exclusive lock on ``<outdir>/.lock``; a second holder gets ``RushesError("locked")``.
 
@@ -443,12 +446,12 @@ class RunLock:
         fd = _inherited_lock(self.path) if fcntl is not None else None
         if fd is None:
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            if fcntl is not None:  # on an inherited descriptor that holds the lock this succeeds at once
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            else:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError:
+        # on an inherited descriptor that holds the lock this succeeds at once
+        got = _try_lock(fd)
+        if not got:  # somebody who only looks whether a run works here (the project list) holds it for an instant
+            time.sleep(LOOK_S)
+            got = _try_lock(fd)
+        if not got:
             os.close(fd)
             raise RushesError(
                 "locked",

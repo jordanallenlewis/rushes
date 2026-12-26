@@ -8,6 +8,7 @@ no text of the recordings.
 Invariants:
 - Footage is copied, never moved, and never replaces a file. Test: tests/test_project_desk.py::test_footage_is_copied_and_never_replaces
 - A new project never uses a folder that is there already. Test: tests/test_project_desk.py::test_new_and_example
+- Whether the finished video is the approved one is told by what it was made for; no draft, edit or undo changes that. Test: tests/test_done_or_ready.py::test_a_project_stands_as_what_happened_says
 """
 
 from __future__ import annotations
@@ -163,31 +164,29 @@ def _approved(run: Path, take: Path) -> bool:
 
 
 def _follows(stages: dict[str, Any], run: Path) -> bool | None:
-    """Whether the finished video follows the storyboard as it is approved: every step up to the render is finished (a
-    held one: before it was held) and answered this approval (``board``). None: the render does not say, it was made by a
-    version of before or without a storyboard."""
-    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+    """Whether the finished video is the one of the storyboard as it is approved: the approval it was made for against the
+    one that stands. The steps before it are not asked: a draft or a build of a part makes them again and leaves the video
+    as it is. None: nobody can say; a version of before made the video, or the approval cannot be read."""
+    from .pipeline import finished_record  # noqa: PLC0415
     from .storyboard import approve  # noqa: PLC0415
 
-    late = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]  # made beside the video, not in it
-    boards = {}
-    for n, s in stages.items():
-        if s.get("status") == "held":
-            s = s["before"] if isinstance(s.get("before"), dict) else {}  # noqa: PLW2901
-        if s.get("status") == "skipped" or n in approve.LIGHT or n not in STAGE_NAMES:
-            continue
-        if s.get("status") != "done":
-            return False
-        if n not in late:
-            boards[n] = s.get("board")
-    if not isinstance(boards.get("render"), str):
-        return None
-    if not (run / "out/master.mp4").is_file():
+    if (stages.get("render") or {}).get("status") == "skipped":
+        return None  # the profile makes no video
+    render = finished_record(stages.get("render"))
+    if not render or not (run / "out/master.mp4").is_file():
         return False
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
-        now = approve.said_rev(approve.load(run) or {})
-        return all(b == now for b in boards.values())
-    return False
+        approved = approve.load(run) or {}
+        if isinstance(made_for := render.get("board"), str):
+            return made_for == approve.said_rev(approved)
+        # Rushes up to 0.4 did not say it. The final check did, when it passed: it compares the video with the storyboard
+        at, qa = str(render.get("at") or ""), finished_record(stages.get("qa"))
+        checked = (qa.get("inputs") or {}).get(approve.FILE)
+        if checked and str(qa.get("at") or "") >= at:
+            return checked == f"{approve.FILE}:{approve.said_rev(approved)}"
+        if str(approved.get("at") or "") > at:  # approved after the video was made
+            return False
+    return None
 
 
 def _signed(stages: dict[str, Any], run: Path) -> bool:
@@ -206,10 +205,9 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
         # some steps were made on their own since: what was approved is made only once the held ones are done as well
         if run is None:
             return None, False
-        follows = _follows(stages, run)
-        rest = _held(stages, still=True) and not follows
+        rest = _follows(stages, run) is False
         # or none is held any more, but the video was made for another approval than the one that stands
-        rest = rest or (follows is False and not failed_steps(stages) and "render" in stages)
+        rest = rest and (_held(stages, still=True) is not None or (not failed_steps(stages) and "render" in stages))
         return ("storyboard", True) if rest and _approved(run, take or run.parent.parent) else (None, False)
     name = held[1]
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):
@@ -217,7 +215,7 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
     if run is None or not _approved(run, take or run.parent.parent):
         return "storyboard", False
     # a change that was made and taken back: nothing waits, and there is nothing to make either
-    return (None, False) if _follows(stages, run) else ("storyboard", True)
+    return ("storyboard", True) if _follows(stages, run) is False else (None, False)
 
 
 def waits_for(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> str | None:
@@ -315,6 +313,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     there = "at" in out["storyboard"]
     if not there and _approved(run, take):  # the proposal was cleaned away: what was approved still stands
         out["storyboard"] = {"state": "approved"}
+    if out["running"]:  # what it could go on with is being made
+        out["ready"] = None
     out["storyboard"] = {**out["storyboard"], "made": there or out["storyboard"]["state"] == "approved"}
     if (run / "out").is_dir():
         out["outputs"] = [

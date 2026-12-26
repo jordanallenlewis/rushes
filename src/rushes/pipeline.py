@@ -1097,7 +1097,6 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
-            _board_stale(ctx, st["stages"], name)
             if name in REGISTRY:
                 s["edits"] = edits_asked(ctx, REGISTRY[name])
         s.update(status=status, at=now(), **info)
@@ -1109,32 +1108,57 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         write_artifact(state_path(ctx), "state", st)
 
 
-def _board_stale(ctx: Ctx, records: dict, made: str) -> None:
-    """``made`` has a new result: what was made from the one before follows no approval until a run makes or reuses it
-    (``_board_seen``)."""
-    rows = {n: [r, b] if isinstance(b := r.get("before"), dict) else [r] for n, r in records.items() if n != made}
-    if not any(r.get("board") for both in rows.values() for r in both):
-        return
-    deps, reached = stage_graph(ctx.profile), {made}
-    for n in STAGE_NAMES:  # in this order every step comes after the ones it reads
-        if reached & deps.get(n, set()):
-            reached.add(n)
-            for r in rows.get(n, []):
-                if r.get("board"):
-                    r["board"] = ""  # not taken away: that would read as a record of a version that says nothing
-
-
-def _board_seen(ctx: Ctx, name: str) -> None:
-    """A step that was made or reused is the answer to the storyboard this run follows (``board``, the version of its
-    approval): the project list compares it with the one that is approved (``project_desk``)."""
-    if not (rev := getattr(ctx._shared.get("storyboard"), "follows", None)):
-        return
+def _render_follows(ctx: Ctx, made: bool) -> None:
+    """The render's record says which approved storyboard its video was made for (``board``, the version of the approval;
+    "" for none, or for steps of several), and the project list compares that with the one that stands (``project_desk``).
+    It is a fact about the file, so nothing but the render changes it: not a draft, not a step made again on its own.
+    ``made``: the video is new; one that was reused keeps what it says, unless the storyboard of this run asks for the
+    same video. Nothing is said where the records of an older version do not tell."""
+    gate = ctx._shared.get("storyboard")
+    if (rev := getattr(gate, "follows", None)) is None:
+        if gate is not None or not made:
+            return
+        says: str | None = ""  # nobody was asked, and nothing was approved
+    else:
+        asked = _asked_the_same(ctx)
+        if asked is not True and not made:
+            return
+        says = rev if asked else "" if asked is False else None
     with STATE_LOCK:
         state = load_state(ctx)
-        record = state["stages"].get(name) or {}
-        if record.get("status") == "done" and record.get("board") != rev:
-            record["board"] = rev
+        record = state["stages"].get("render") or {}
+        if says is not None and record.get("status") == "done" and record.get("board") != says:
+            record["board"] = says
             write_artifact(state_path(ctx), "state", state)
+
+
+def _asked_the_same(ctx: Ctx) -> bool | None:
+    """Whether every step the render depends on was made for the storyboard this run follows, and from what is there now:
+    it was among the finished steps of this run, or its record names the same files as inputs, what the storyboard asks of
+    it among them. None: a record does not say what it was made from."""
+    graph, records = stage_graph(ctx.profile), load_state(ctx)["stages"]
+    before, todo = set(), {"render"}
+    while todo:
+        todo = set().union(*(graph.get(n, set()) for n in todo)) - before
+        before |= todo
+    said: bool | None = True
+    for n in before - ctx._shared.get("stood", set()):
+        record = records.get(n) or {}
+        if record.get("status") == "skipped":
+            continue
+        if record.get("status") != "done":
+            return False
+        if not isinstance(had := record.get("inputs"), dict):
+            said = None
+            continue
+        now_ = _run_inputs(ctx, REGISTRY[n])
+        # a file that only one side has says nothing (the runner removes large ones it needs no more, and another version
+        # may read more of them); a request of the storyboard that only one side has does
+        if any(had.get(r) != now_.get(r) for r in {*had, *now_} if r in had and r in now_ or r.startswith("work/pins/")):
+            return False
+        if now_.keys() - had.keys():
+            said = None
+    return said
 
 
 def _edits_seen(ctx: Ctx, st: Stage) -> None:
@@ -1180,9 +1204,11 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     """The ``done`` event of a stage that finished, ran (``miss``) or was reused (``hit``). A stage the profile switches
     off (``<stage>.enabled = false``) still runs and is cached as before, but reports ``skip`` with the profile key as
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
+    ctx._shared.setdefault("stood", set()).add(st.name)
+    if st.name == "render":
+        _render_follows(ctx, made=cache == "miss")
     if not stage_enabled(ctx, st):
         cache, note = "skip", f"profile: {st.name}.enabled = false"
-    _board_seen(ctx, st.name)
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
@@ -2085,7 +2111,7 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
-    ctx.failed, ctx._shared["began"] = None, now()
+    ctx.failed, ctx._shared["began"], ctx._shared["stood"] = None, now(), set()
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
     ctx._shared.pop("cancel_hooks", None)

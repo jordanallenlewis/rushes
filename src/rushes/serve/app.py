@@ -3158,6 +3158,9 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         for prof, od in runs_dirs.items():
             live = runs.live_for(od)
             standing = _standing(od)
+            elsewhere = live is None and runs.lock_held(prof, entry.name)
+            if live or elsewhere:  # it is being made now
+                standing.pop("ready", None)
             rows.append(
                 {
                     "profile": prof,
@@ -3166,6 +3169,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                     "master": bool((f := _inside(od, "out/master.mp4")) and f.is_file()),
                     "draft": bool((f := _inside(od, "work/draft/draft.mp4")) and f.is_file()),
                     "running": live.run_id if live else None,
+                    **({"elsewhere": True} if elsewhere else {}),
                     "storyboard": bool((f := _inside(od, "work/storyboard/proposal.json")) and f.is_file()),
                     "updated": _updated(od),
                     **_named(entry.name, od),

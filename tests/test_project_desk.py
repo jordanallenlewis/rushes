@@ -242,14 +242,14 @@ def test_a_state_file_nested_without_end_is_no_state(tmp_path):
     assert _state(tmp_path) == {}
 
 
-def test_a_video_is_done_when_every_step_followed_the_approved_storyboard(tmp_path):
+def test_a_video_is_done_when_it_was_made_for_the_approved_storyboard(tmp_path):
     from rushes.project_desk import hold
     from rushes.storyboard.approve import said_rev
 
     rev = said_rev(json.loads(APPROVED))
-    at = lambda minute, board=rev: {"status": "done", "at": f"2026-01-01T10:{minute:02}:00Z", "board": board}  # noqa: E731
+    at = lambda minute, **more: {"status": "done", "at": f"2026-01-01T10:{minute:02}:00Z", **more}  # noqa: E731
     held = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "The storyboard changed after you approved it: part 1."}
-    made = {"ingest": at(1, None), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9), "qa": at(10)}
+    made = {"ingest": at(1), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9, board=rev), "qa": at(10)}
     nothing, ready = (None, False), ("storyboard", True)
     (tmp_path / "storyboard.json").write_text(APPROVED)
     assert hold(made, tmp_path) == ready, "there is no video"
@@ -257,30 +257,59 @@ def test_a_video_is_done_when_every_step_followed_the_approved_storyboard(tmp_pa
     (tmp_path / "out/master.mp4").write_bytes(b"x")
     assert hold(made, tmp_path) == nothing, "a change that was made and taken back"
     for other in (
-        {"plan": held},  # it was never finished
-        {"cut": at(3, "another")},  # the video is made of steps of two storyboards
-        {"cut": at(3, None)},
-        {"render": at(9, "another")},
-        {"render": at(9, None)},  # made by a version that did not say it
-        {"render": at(9, 3)},
+        {"render": at(9, board="another")},
+        {"render": at(9, board="")},  # made without a storyboard, or of steps of two
         {"render": {**held, "before": None}},
-        {"plan": {**held, "before": 3}},
+        {"render": {"status": "running", "at": "2026-01-01T10:09:00Z"}},  # its process ended in the middle of it
     ):
         assert hold(made | other, tmp_path) == ready, other
-    assert hold(made | {"broll": {"status": "skipped"}, "thumbnails": at(40, None)}, tmp_path) == nothing
-    assert hold(made | {"gone": at(1, None)}, tmp_path) == nothing, "a step this version does not know"
+    # the steps before the video are no part of the question: a draft makes them again, and the video is what it was
+    for other in ({"cut": at(50)}, {"plan": held}, {"cut": {"status": "running", "at": "2026-01-01T10:50:00Z"}}):
+        assert hold(made | other, tmp_path) == nothing, other
+    failed = {"status": "failed", "at": "2026-01-01T10:10:00Z", "failed_checks": [{"id": "pauses"}]}
+    assert hold(made | {"qa": failed}, tmp_path) == nothing, "the check of this very video failed: that is the news"
+    assert hold(made | {"render": {"status": "skipped"}}, tmp_path) == nothing, "the profile makes no video"
+    assert hold(made | {"gone": at(1)}, tmp_path) == nothing, "a step this version does not know"
     # no step is held any more
     done = made | {"plan": at(2)}
     assert hold(done, tmp_path) == nothing
-    assert hold(done | {"cut": at(3, "another")}, tmp_path) == ready
-    assert hold(done | {"render": at(9, None)}, tmp_path) == nothing, "nobody can say that it is another one"
+    assert hold(done | {"render": at(9, board="another")}, tmp_path) == ready
     broke = {"thumbnails": {"status": "failed", "at": "2026-01-01T10:50:00Z"}}
-    assert hold(done | {"cut": at(3, "another")} | broke, tmp_path) == nothing, "a failure counts for more"
-    # a step made again on its own after the approval ends no hold while others are still held
-    alone = {"plan": held, "render": {**at(9, None), "at": "2026-01-01T11:30:00Z"}}
+    assert hold(done | {"render": at(9, board="another")} | broke, tmp_path) == nothing, "a failure counts for more"
+    # a video made on its own, by somebody who was not asked, ends no hold while others are still held
+    alone = {"plan": held, "render": at(9, board="") | {"at": "2026-01-01T11:30:00Z"}}
     assert hold(alone, tmp_path) == ready
     (tmp_path / "storyboard.json").unlink()
     assert hold(alone, tmp_path) == nothing, "it was made without asking for a storyboard"
+
+
+def test_a_video_of_a_version_that_did_not_say_it(tmp_path):
+    from rushes.project_desk import hold
+    from rushes.storyboard.approve import said_rev
+
+    approved = json.loads(APPROVED) | {"at": "2026-01-01T09:00:00Z"}
+    rev, nothing, ready = said_rev(approved), (None, False), ("storyboard", True)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out/master.mp4").write_bytes(b"x")
+    held = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "The storyboard is waiting for your approval."}
+    render = {"status": "done", "at": "2026-01-01T10:00:00Z"}
+    check = lambda of, at="2026-01-01T10:01:00Z": {"status": "done", "at": at, "inputs": {"storyboard.json": of}}  # noqa: E731
+
+    def stands(when="2026-01-01T09:00:00Z", **stages):
+        (tmp_path / "storyboard.json").write_text(json.dumps(approved | {"at": when}))
+        both = {hold({"render": render, **stages, **more}, tmp_path) for more in ({}, {"plan": held})}
+        assert len(both) == 1, "held for a change that was taken back, or not held at all: the same"
+        return both.pop()
+
+    late = "2026-01-01T10:30:00Z"
+    assert stands() == nothing, "nobody can say that it is another one"
+    assert stands(late) == ready, "approved after the video was made"
+    assert stands(late, qa=check(f"storyboard.json:{rev}")) == nothing, "approved again as it was: the check compared them"
+    assert stands(qa=check("storyboard.json:another")) == ready
+    assert stands(qa=check("storyboard.json:another", at="2026-01-01T09:30:00Z")) == nothing, "a check of the video before"
+    assert stands(render={**render, "board": 3}) == nothing, "a damaged record"
+    for odd in (3, [], None):
+        assert stands(qa={**check(""), "inputs": odd}) == nothing
 
 
 def test_the_next_step_is_to_make_a_storyboard_that_is_not_there():

@@ -2523,12 +2523,13 @@ components:
               outdir: {type: string}
               status: {type: string, description: "done | failed | waiting | partial | none: from state.json. A step that failed in the last run counts for more than one that waits for a person"}
               waits_for: {enum: [storyboard, signoff], description: "with status waiting: what a person has to look at first"}
-              ready: {enum: [storyboard, signoff], description: "a person has approved the storyboard, or signed every part, and the video does not follow it yet: it can be made. Not there when the finished video already is the approved one"}
+              ready: {enum: [storyboard, signoff], description: "a person has approved the storyboard, or signed every part, and the video does not follow it yet: it can be made. Not there when the finished video already is the approved one, whatever a draft made since, and not while a run works on it"}
               interrupted: {type: boolean, description: "with status failed: the last step that did not finish was cancelled or cut short"}
               checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
               master: {type: boolean}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
+              elsewhere: {type: boolean, description: "true while a run that this server did not start works on it (a terminal, another program); it cannot be stopped from here"}
               updated: {type: [number, "null"], description: when the run folder last changed (epoch seconds)}
               name: {type: string, description: "the project's display name: the manual name, else the video's title, else the take's name"}
               name_source: {enum: [manual, title, take], description: "take: no title yet (the studio shows it as untitled)"}
