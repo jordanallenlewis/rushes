@@ -1254,7 +1254,9 @@ beam is cracked." Do not tell the line again: say what it is good for here.
 - picture: beat 1 opens the video, so it gets the strongest real picture that belongs to its words, and the last beat ends on \
 a real picture too. "filmed" when the recording itself shows the right thing: a face when a person tells something, the place when \
 the camera shows it. Another picture (its code) only if it shows exactly what is being said. Never a picture that is only \
-roughly about the subject: then the face is better.
+roughly about the subject: then the face is better. But where somebody points at something ("this is the plan", "here you \
+see", "they come in here"), what he points at has to be seen, or nobody can follow: the slide, the drawing, the screen. Also \
+when only its name says what it is; numbered slides come in the order in which they are talked about.
 - from_word: the word of the beat where the other picture comes in, copied exactly, or "" for the start.
 - move_in: true for the one or two moments where the picture should slowly move closer to the face."""
 

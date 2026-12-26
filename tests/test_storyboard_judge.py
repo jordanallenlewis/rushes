@@ -157,7 +157,9 @@ def test_without_eyes_a_clip_is_found_by_its_name_and_nothing_is_called_good(tmp
         "from": 0.0,
         "hold": 2.0,
     }
-    assert judge.unshown(st, laid(st, plan)) == {}
+    assert judge.named(st, laid(st, plan)) == []  # it is seen there already
+    beat = 1
+    assert [f["beat"] for f in judge.named(st, laid(st, plan))] == [1]  # and may come back over another part
 
 
 def test_a_reader_who_did_not_answer_leaves_the_bar_open(two, monkeypatch):

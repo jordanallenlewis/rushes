@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 FIRST_S = 15.0  # what the stranger gets
 MATTERS = 0.8  # the weight from which on a fault that code can prove counts (``review.faults``)
 FINDINGS_MOST = 4  # of one reader
+NAMED_MOST = 3  # pictures somebody who only knows their names asks for in one round
 WINDOW = 6  # beats a small model reads at a time
 AROUND = 3  # recorded parts on each side of a beat that it is held against
 
@@ -115,8 +116,8 @@ VIDEO 2
 {b}
 {facts}
 Which one would you rather have watched to its end? Go through what happened to you while watching: the first seconds, whether \
-each sentence follows from the one before, whether anything came out of nowhere, was said twice or dragged, and whether the \
-end closes it. Longer is not better, and neither is shorter. A bold start that the rest does not follow up is worse than a \
+each sentence follows from the one before, whether anything came out of nowhere, was said twice or dragged, whether you saw what they \
+pointed at, whether a turn the story builds up to was given away before it came, and whether the end closes it. Longer is not better, and neither is shorter. A bold start that the rest does not follow up is worse than a \
 plain one.
 - difference: one short sentence naming the words or pictures that made the difference to you.
 - better: "1", "2", or "same" when you would not notice."""
@@ -195,7 +196,7 @@ name what cannot be helped with these recordings, such as a missing picture."""
 
 EDITOR_CHECKS = {
     "one point": "a part that belongs to another story, or a point that never comes",
-    "order": "something used before it is explained, an answer before its question, a \"that\" or \"he\" for something not yet named, a jump nobody can follow",
+    "order": "something used before it is explained, an answer before its question, a \"that\" or \"he\" for something not yet named, a jump nobody can follow, a turn given away before the story comes to it",
     "repeats": "something said twice",
     "earns its place": "a part that drags, adds nothing, or is over before it is understood",
     "ending": "an end that does not close: it just stops, or goes on after the last thought",
@@ -423,29 +424,28 @@ def pictures(story: Story, doc: dict, most_at_once: int = DESCRIBE_MOST) -> list
 NAMED_TASK = """You cannot see the pictures of this video, only what they are called. The video, beat by beat:
 {video}
 
-These were filmed as well and could be shown while the voice goes on:
+These are there as well and could be shown while the voice goes on:
 {other}
 
-Is there a beat where somebody would clearly want to see one of these, because it shows the very thing that is told there? Name at most {most}, the clearest first. Not where it is only roughly about it, and not where a face tells something that moves people.
+First look for beats where somebody points at something ("this is the plan", "here you see", "they come in here") and only the speaker is seen: what he points at has to be there, also a second time. Numbered slides come in the order in which they are talked about, and a slide whose content nobody confirmed is still the best guess. Then for a beat where somebody would clearly want to see one of these, because it shows the very thing that is told there. Name at most {most}, the clearest first. Not where it is only roughly about it, and not where a face tells something that moves people.
 For each: beat = its number, better = the code of the picture, what = what is told there and not seen, in at most 20 plain words. An empty list is a good answer."""
 
 
-def unshown(story: Story, doc: dict) -> dict[str, dict]:
-    """The pictures there are of which the video shows nothing."""
-    shown = {s.get("file") for b in doc["beats"] for s in (b["seen"], *b["seen"].get("more", []))}
-    return {k: v for k, v in story.options().items() if v["file"] not in shown}
+def _files(beat: dict) -> set[str | None]:
+    """What is seen over a beat."""
+    return {s.get("file") for s in (beat["seen"], *beat["seen"].get("more", []))}
 
 
 def named(story: Story, doc: dict) -> list[dict] | None:
-    """Without eyes: a clip that by its name shows what a beat only tells."""
-    options = unshown(story, doc)
+    """Without eyes: a picture that by its name shows what a beat only tells, or what somebody points at there."""
+    options = story.options()
     row = _obj(
         beat={"type": "integer", "minimum": 1, "maximum": len(doc["beats"])}, better={"enum": list(options)}, what=_text(200)
     )
     other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s, {v['file']})" for k, v in options.items())
-    user = NAMED_TASK.format(video=numbered(doc), other=other, most=2)
+    user = NAMED_TASK.format(video=numbered(doc), other=other, most=NAMED_MOST)
     got = story.ask(
-        "pictures by name", user, _obj(faults={"type": "array", "maxItems": 2, "items": row}), most=300, system=WATCHER
+        "pictures by name", user, _obj(faults={"type": "array", "maxItems": NAMED_MOST, "items": row}), most=400, system=WATCHER
     )
     if got is None:
         return None
@@ -453,6 +453,7 @@ def named(story: Story, doc: dict) -> list[dict] | None:
         {"lens": "pictures", "check": "pictures", "beat": r["beat"], "what": no_numbers(" ".join(r["what"].split()).rstrip(".")) or OTHER_PICTURE,
          "words": "", "better": r["better"], "matters": True, "by": "model"}
         for r in got["faults"]
+        if options[r["better"]]["file"] not in _files(doc["beats"][r["beat"] - 1])
     ]  # fmt: skip
 
 
@@ -486,7 +487,7 @@ def look(together: Callable, story: Story, plan: Plan, doc: dict, *, sees: bool,
         jobs.append(("facts", lambda st, w=w: facts(st, doc, w)))
     if sees:
         jobs.append(("pictures", lambda st: pictures(st, doc, 4 if small else DESCRIBE_MOST)))
-    elif story.speech and unshown(story, doc):
+    elif story.speech and story.options():
         jobs.append(("names", lambda st: named(st, doc)))
     out, silent = Look(faults=provable(story, plan)), set()
     for (lens, _), got in zip(jobs, together(story, [job for _, job in jobs])):
