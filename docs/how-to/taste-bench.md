@@ -104,14 +104,15 @@ uv run python scripts/taste_bench.py count FOLDER a1b2c3-lrslrrlrllsr
 ```
 
 Several people can vote: give all their lines at once. A recording is won by more than half of them. Four to nine of the
-known pairs are on the page as well. Who prefers a spoiled copy, or misses more than one in five of them, is not counted.
-Without anybody left there is no verdict, and the command ends with 3. After your last vote you can look at what the judges
-said.
+known pairs are on the page as well. Who prefers a spoiled copy, or misses more than one in five of them, is not
+counted. What lies where in a picture is checked for models only. Without anybody left there is no verdict, and the
+command ends with 3. After your last vote you can look at what the judges said.
 
 ## Your own recordings
 
-`--recordings FILE` takes a list like [`examples/taste/recordings.toml`](../../examples/taste/recordings.toml), with `folder`
-instead of `url`. Each has to be another recording: two that are the same film, whatever its name, are refused. A jingle in both is fine.
+`--recordings FILE` takes a list like [`examples/taste/recordings.toml`](../../examples/taste/recordings.toml), with
+`folder` instead of `url`. Each has to be another recording: two that hold the same film, whatever its name, are
+refused. A jingle in both is fine.
 
 Your own recordings are **judged** only by a model on this computer, never by a service. **Making** the storyboards or
 thumbnails is something else: that is done by the model your Rushes is connected to, as always. If that is a service, it

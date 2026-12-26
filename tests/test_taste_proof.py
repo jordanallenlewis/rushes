@@ -961,7 +961,7 @@ def test_one_recording_under_two_names_is_refused(run, tmp_path):
     (tmp_path / "own1" / "take.json").write_text("{}")
     (tmp_path / "own1" / "beside.mp4").write_bytes(b"something larger that is not the recording")
     (tmp_path / "own1" / "notes.pdf").write_bytes(b"larger still" * 99)
-    with pytest.raises(SystemExit, match="r0 and r1 hold the same recording"):
+    with pytest.raises(SystemExit, match=r"r0 and r1 hold the same film \(other.mp4\)"):
         run("storyboards", "--no-judge")
     for k, name in ((2, "a.mxf"), (3, "b.mxf")):
         folder = tmp_path / f"own{k}"
@@ -971,6 +971,9 @@ def test_one_recording_under_two_names_is_refused(run, tmp_path):
         (tmp_path / f"own{k + 1 if k == 3 else 1}" / "jingle.mp3").write_bytes(b"la")
     rows = {r.id: Path(r.raw["folder"]) for r in recordings.listed(tmp_path / "own.toml")}
     pick = lambda *ids: [(SimpleNamespace(id=i), rows[i]) for i in ids]  # noqa: E731
+    for k in (0, 1):  # a larger film beside it hides nothing
+        (rows[f"r{k}"] / "broll.mp4").write_bytes(bytes([k]) * 9999)
+    assert "r0 and r1" in recordings.twice(pick("r0", "r1"))
     assert "r2 and r3" in recordings.twice(pick("r2", "r3")) and recordings.twice(pick("r1", "r4")) is None
 
 

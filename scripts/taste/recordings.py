@@ -146,25 +146,28 @@ BESIDE = {
 }
 
 
-def _films(folder: Path) -> dict[str, int]:
-    """{checksum: bytes} of what was filmed or recorded in a take, whatever the files are called."""
+SOUNDS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff"}
+
+
+def _films(folder: Path) -> dict[str, str]:
+    """{checksum: name} of every film of a take, whatever the files are called; of its sounds when there is no film."""
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() not in BESIDE]
     out = {}
-    for p in folder.iterdir():
-        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() not in BESIDE:
-            with p.open("rb") as f:
-                out[hashlib.file_digest(f, "sha256").hexdigest()] = p.stat().st_size
+    for p in [p for p in files if p.suffix.lower() not in SOUNDS] or files:
+        with p.open("rb") as f:
+            out[hashlib.file_digest(f, "sha256").hexdigest()] = p.name
     return out
 
 
 def twice(takes: list[tuple[Recording, Path]]) -> str | None:
-    """Why these are fewer recordings than they seem: one that is counted twice would be proof out of nothing. A jingle or
-    a short clip in both of them is fine; half of the smaller one is not."""
-    films = [(rec.id, _films(folder)) for rec, folder in takes]
-    for k, (a, ones) in enumerate(films):
-        for b, others in films[k + 1 :]:
-            shared = sum(size for film, size in ones.items() if film in others)
-            if shared and shared * 2 >= min(sum(ones.values()), sum(others.values())):
-                return f"{a} and {b} hold the same recording, and each one counts once: take one of them out of the list"
+    """Why these are fewer recordings than they seem: one that is counted twice would be proof out of nothing. Which film
+    of a folder is the recording nobody can tell for sure, so no film may be in two of them. A jingle may."""
+    seen: dict[str, str] = {}
+    for rec, folder in takes:
+        for film, name in _films(folder).items():
+            if seen.setdefault(film, rec.id) != rec.id:
+                return (f"{seen[film]} and {rec.id} hold the same film ({name}), and a recording counts once: take one of them out of "
+                        "the list, or the film out of one folder")  # fmt: skip
     return None
 
 
