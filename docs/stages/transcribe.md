@@ -70,10 +70,34 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody are left out, in the
-storyboard and here, unless the aligner found their letters; one or two words of a spoken sentence always stay. A notice and
-`no_voice` in `transcribe.json` name what the first listening left out for this: a voice far below the noise can be among it. Without the detector
+A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody can be left out, in the
+storyboard and here; one or two words of a spoken sentence always stay. The detector alone misses a quiet or far-away voice,
+so a line goes only when all of this is true:
+
+- the aligner did not find the letters of most of its words;
+- the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
+  long enough for these words (0.06 s for each);
+- one thing more says that it is made up: the aligner looked and found nothing, most words last 0.04 s or less, it is the
+  same few words over and over, the sound there is 2 dB or more over the voice of the recording, nothing moves in it (an
+  empty room), or nobody is heard in the whole recording.
+
+Words with impossible times also go where the detector took a crack in the noise for a short voice. A notice and `no_voice`
+in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
 (it comes with faster-whisper) everything stays.
+
+Measured without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
+they are and after a nearer voice, 35,910 words in all. Words of real speech left out:
+
+| Version | By the detector alone | Now |
+|---|---|---|
+| as recorded | 16 | 3 |
+| 20 to 45 dB quieter | 1059 | 22 |
+| 55 dB quieter | 1420 | 25 |
+| far away in a hard room, and with a fan in it | 1253 | 37 |
+| beside an engine, a fan or a roar up to as loud as the voice | 1078 | 36 |
+| beside one 5 dB louder than the voice | 1312 | 256 |
+
+Of 46 made-up words at an ordinary pace over 20 s of engine, fan, crowd, music, roar or launch, none stayed.
 
 Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,

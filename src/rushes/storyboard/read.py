@@ -183,14 +183,17 @@ def loud_parts(row: dict, most: float) -> list[dict]:
 
     from .. import loud_moments  # noqa: PLC0415
     from ..media import black_runs  # noqa: PLC0415
+    from ..voice_activity import speech_spans, voiced  # noqa: PLC0415
 
-    y, rate = sf.read(str(voice_files(row)[1]), dtype="float32")
+    wav = voice_files(row)[1]
+    y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
-    return [
-        {"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]}
-        for m in loud_moments.moments(y, rate, row["words"], most, black)
-    ]
+    words = voiced(row["words"], speech_spans(wav)) or row["words"]  # as the cut measures the voice, with the words it is sure of
+    found = loud_moments.moments(y, rate, words, most, black)
+    if any(w["t0"] < m.span[1] and m.span[0] < w["t1"] for m in found for w in row["words"]):
+        found = loud_moments.moments(y, rate, row["words"], most, black)  # a line in the loud part is a part of its own here
+    return [{"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]} for m in found]
 
 
 def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:

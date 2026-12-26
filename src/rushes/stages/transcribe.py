@@ -791,6 +791,7 @@ def _check_transcript(
     speech = speech_spans(wav)
     duration = sf.info(wav).duration
     here: dict[str, Any] = {"local": True} if local else {}
+    ear = voice_activity.Ear(wav, voice)
 
     def decode(around: tuple[float, float], start: float, end: float) -> list[dict]:
         log(f"transcribe: checking speech again from {start:.2f}s to {end:.2f}s")
@@ -816,7 +817,7 @@ def _check_transcript(
             for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
                 if key in word:
                     word[key] += first
-        new = voice_activity.spoken(new, voice)
+        new = ear.spoken(new)
         middle = [(w["t0"] + w["t1"]) / 2 for w in new]  # only what lies in the stretch itself; a word at its edge ends there
         lead = [w for w, m in zip(new, middle) if m < start]
         trail = [w for w, m in zip(new, middle) if m > end]
@@ -839,7 +840,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 2  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 3  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -898,7 +899,7 @@ def _hear(
         words = _in_time(words, sf.info(wav16).duration)
     if amode == "ctc" and words:
         words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
-    said = voice_activity.spoken(words, spans)  # after the aligner, which hears a voice too quiet for the detector
+    said = voice_activity.Ear(wav16, spans).spoken(words)  # after the aligner, which hears a voice too quiet for the detector
     left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
     words, gaps = said, []
     if wav16.is_file():

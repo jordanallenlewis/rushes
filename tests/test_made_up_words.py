@@ -1,0 +1,247 @@
+"""Words a recogniser makes up over loud sound are nowhere in an edit, and a quiet or far-away voice keeps every word (#1024).
+Made-up sound and words, and the sample take's own voice."""
+
+import importlib.machinery
+import json
+import re
+import sys
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from rushes import voice_activity
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.engines import asr
+from rushes.stages import transcribe as T
+from rushes.stages.captions import captions
+from rushes.stages.cut import build_edl
+from rushes.stages.package import package
+from rushes.stages.plan import plan
+from rushes.storyboard import board, propose, read
+from rushes.voice_activity import Ear, in_no_time, over_and_over, speech_spans, spoken
+
+from .storyboard_look import profile, row, shot
+from .test_loud_moments import _noise
+from .test_plan_package_text import _ctx
+
+RATE = 16000
+SAID = [
+    *(("Three", 1.0, 1.4), ("bridges", 1.5, 1.9), ("were", 2.0, 2.2), ("closed.", 2.3, 2.9)),
+    *(("Nobody", 5.0, 5.4), ("could", 5.5, 5.7), ("say", 5.8, 6.0), ("why.", 6.1, 6.6)),
+    *(("Now", 40.0, 40.3), ("the", 40.4, 40.5), ("harbour", 40.6, 41.0), ("is", 41.1, 41.2), ("open.", 41.3, 41.9)),
+]
+ROAR = (12.0, 36.0)
+# As a real recogniser wrote them over an engine: a line at an ordinary pace, one in no time at all, one over and over.
+INVENTED = [
+    *((w, 14.0 + 0.4 * k, 14.3 + 0.4 * k) for k, w in enumerate("So uh we use the data from the satellite.".split())),
+    *((w, 22.0 + 0.02 * k, 22.02 + 0.02 * k) for k, w in enumerate("Use the data that we use for the data here.".split())),
+    *((w, 26.0 + 0.4 * k, 26.3 + 0.4 * k) for k, w in enumerate([*["the", "data"] * 6, "data."])),
+]
+
+
+def _rows(spec, **more):
+    return [{"w": w, "t0": round(a, 3), "t1": round(b, 3), **more} for w, a, b in spec]
+
+
+def _sound(path, y):
+    sf.write(path, y, RATE, subtype="PCM_16")
+    return path
+
+
+# ------------------------------------------------------------------------------------------------ what makes a line go
+LINE = [("We", 5.0, 5.3), ("measured", 5.4, 5.8), ("it", 5.9, 6.0), ("last", 6.1, 6.4), ("spring.", 6.5, 7.0)]
+AT_ONCE = [(w, 5.0 + 0.02 * k, 5.02 + 0.02 * k) for k, (w, _, _) in enumerate(LINE)]
+AGAIN = [(w, 5.0 + 0.4 * k, 5.3 + 0.4 * k) for k, w in enumerate(["the", "data"] * 5)]
+
+
+def _around(level, even=False):
+    """A voice from 1 to 3 s at 0.05, and something at ``level`` from 4.5 to 9.5 s that goes up and down like speech."""
+    t = np.arange(10 * RATE) / RATE
+    noise = np.random.default_rng(2).standard_normal(len(t))
+    y = 0.05 * np.sin(2 * np.pi * 150 * t) * ((t > 1) & (t < 3))
+    sway = 1.0 if even else 0.1 + np.sin(2 * np.pi * 2 * t) ** 2
+    return y + level * noise * sway * ((t > 4.5) & (t < 9.5))
+
+
+@pytest.mark.parametrize(
+    ("line", "level", "more", "stays"),
+    [
+        (LINE, 0.005, {}, True),  # quieter than the voice and alive: somebody far away, whom only the recogniser hears
+        (LINE, 0.4, {}, False),  # a roar
+        (LINE, 0.0, {}, False),  # no sound at all
+        (AT_ONCE, 0.005, {}, False),  # nobody says five words in a tenth of a second
+        (AGAIN, 0.005, {}, False),
+        (LINE, 0.005, {"aligned": False}, False),  # the aligner looked for the letters and found none
+        (LINE, 0.4, {"aligned": True}, True),
+    ],
+    ids=["far away", "loud", "nothing", "no time", "again and again", "not aligned", "aligned"],
+)
+def test_a_line_goes_only_for_a_second_reason(tmp_path, monkeypatch, line, level, more, stays):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
+    words = _rows([("One.", 1.0, 3.0)]) + _rows(line, **more)
+    ear = Ear(_sound(tmp_path / "a.wav", _around(level)), [(1.0, 3.0)])
+    assert ear.spoken(words) == (words if stays else words[:1])
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 1.0)
+    assert ear.spoken(words) == words  # a voice is heard at a usual level: nothing else is asked
+
+
+def test_an_empty_room_says_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
+    words = _rows([("One.", 1.0, 3.0), *LINE])
+    assert len(Ear(_sound(tmp_path / "a.wav", _around(0.001, even=True)), [(1.0, 3.0)]).spoken(words)) == 1
+
+
+def test_where_nobody_is_heard_at_all_no_line_stays(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
+    assert Ear(_sound(tmp_path / "a.wav", _around(0.005)), []).spoken(_rows(LINE)) == []
+
+
+def test_a_click_that_sounds_like_a_voice_saves_no_line_said_in_no_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.2)
+    spans = [(1.0, 3.0), (5.02, 5.15)]
+    words = _rows([("One.", 1.0, 3.0), *AT_ONCE])
+    assert len(Ear(_sound(tmp_path / "a.wav", _around(0.4)), spans).spoken(words)) == 1
+    assert len(Ear(tmp_path / "a.wav", [(1.0, 3.0), (4.8, 6.0)]).spoken(words)) == 6  # said, only badly timed
+
+
+def test_one_line_that_is_heard_does_not_save_the_next(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 1.0 if a > 7.5 else 0.0)
+    words = _rows([("One.", 1.0, 3.0), *LINE, ("We", 8.0, 8.2), ("met", 8.3, 8.6), ("there.", 8.7, 9.1)])
+    said = Ear(_sound(tmp_path / "a.wav", _around(0.4)), [(1.0, 3.0)]).spoken(words)
+    assert " ".join(w["w"] for w in said) == "One. We met there."
+
+
+def test_ordinary_repeats_and_short_words_are_no_sign():
+    said = lambda text: _rows([(w, 0.3 * k, 0.3 * k + 0.2) for k, w in enumerate(text.split())])  # noqa: E731
+    assert not over_and_over(said("No, no, no, no."))
+    assert not over_and_over(said("We go up and we go down and we go home again."))
+    assert over_and_over(said("the data, the data, the data, the data, the data,"))
+    assert not in_no_time(said("I am a man of few words."))
+
+
+# ------------------------------------------------------------------------------------------------ real speech
+def _voices():
+    """The sample take's voice as it is, and as a deeper and a higher one that speak slower and faster."""
+    from scipy.signal import resample_poly
+
+    root = Path(__file__).parents[1] / "examples" / "sample-take"
+    import subprocess
+
+    cmd = ["ffmpeg", "-v", "error", "-i", str(root / "take.mp4"), "-ar", str(RATE), "-ac", "1", "-f", "f32le", "-"]
+    x = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, np.float32)
+    words = json.loads((root / "transcript.json").read_text(encoding="utf-8"))["words"]
+    for name, up, down in (("as recorded", 1, 1), ("deeper", 7, 6), ("higher", 5, 6)):
+        k = up / down
+        yield name, resample_poly(x, up, down), [{"w": w["w"], "t0": w["t0"] * k, "t1": w["t1"] * k} for w in words]
+
+
+def _far(x):
+    """The voice from across a hard room: mostly echo, no treble, and very quiet."""
+    from scipy.signal import butter, fftconvolve, sosfilt
+
+    n = int(0.8 * RATE)
+    echo = np.random.default_rng(7).standard_normal(n) * np.exp(-np.arange(n) / RATE / 0.18)
+    echo = 1.2 * echo / np.sqrt(np.sum(echo**2))
+    echo[0] = 0.35
+    return 0.03 * sosfilt(butter(2, 3500, fs=RATE, output="sos"), fftconvolve(x, echo)[: len(x)])
+
+
+def test_a_quiet_or_far_voice_keeps_every_word(tmp_path):
+    pytest.importorskip("faster_whisper")
+    lost_before = 0
+    for name, x, words in _voices():
+        fan = np.convolve(np.random.default_rng(3).standard_normal(len(x)), np.ones(6) / 6, "same")
+        loud = float(np.sqrt(np.mean(x[np.abs(x) > 0.05] ** 2)))
+        for how, y in {
+            "50 dB quieter": x * 10 ** (-50 / 20),
+            "far away": _far(x),
+            "beside a fan as loud as the voice": x + fan * loud / fan.std(),
+        }.items():
+            wav = _sound(tmp_path / "a.wav", y / max(1.0, float(np.abs(y).max())))
+            spans = speech_spans(wav)
+            lost_before += len(words) - len(spoken(words, spans))
+            assert Ear(wav, spans).spoken(words) == words, (name, how)
+    assert lost_before > 100  # by the detector alone these were taken for made-up words
+
+
+def test_the_detector_does_not_take_a_machine_for_a_voice(tmp_path):
+    pytest.importorskip("faster_whisper")
+    t = np.arange(20 * RATE) / RATE
+    noise = np.random.default_rng(5).standard_normal(len(t))
+    engine = np.convolve(noise, np.ones(40) / 40, "same") + 0.1 * sum(np.sin(2 * np.pi * f * t) for f in (55, 110, 165))
+    for y in (0.3 * noise, engine, 0.3 * noise * (0.3 + np.abs(np.sin(t)))):
+        for level in (1.0, 0.01):
+            wav = _sound(tmp_path / "a.wav", level * y / np.abs(y).max())
+            assert Ear(wav, []).heard(5.0, 15.0) < voice_activity.LOOK_S
+
+
+# ------------------------------------------------------------------------------------------------ the whole edit
+@pytest.fixture
+def take(tmp_path, monkeypatch):
+    """A take with speech, 24 s of roar and speech again, and a recogniser that writes ``INVENTED`` over the roar. The
+    detector takes a crack in the roar for a voice."""
+    ctx = _ctx(tmp_path, **{"package.llm": False, "plan.llm": False, "cut.loud_max_s": 8.0, "graphics.enabled": False})
+    y = _noise([ROAR], 44.0, [(a, b) for _, a, b in SAID])
+    spans = [(1.0, 2.9), (5.0, 6.6), (22.1, 22.3), (40.0, 41.9)]
+    sf.write(ctx.take / "a.wav", y, RATE)
+    sf.write(ctx.w("voice.wav"), y, RATE)
+    write_artifact(ctx.w("ingest.json"), "ingest", {"main": str(ctx.take / "a.wav"), "duration": 44.0, "width": 1280,
+                                                    "height": 720, "fps": 30.0})  # fmt: skip
+
+    class Fake:
+        def run(self, req, ctx):
+            return asr.AsrRes(sorted(_rows([*SAID, *INVENTED]), key=lambda w: w["t0"]), "en", version="1")
+
+    installed = types.ModuleType("faster_whisper")  # not in every install; ``Ear`` then hears nobody a second time either
+    installed.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", None)
+    monkeypatch.setitem(sys.modules, "faster_whisper", installed)
+    monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: Fake(), raising=False)
+    monkeypatch.setattr(T, "asr_engine", lambda ctx, sidecar=True: "faster-whisper")
+    monkeypatch.setattr(T, "align_mode", lambda ctx, engine, exact=False: ("none", "not in this test"))
+    monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "aligned"))
+    for name in ("rushes.voice_activity", "rushes.stages.cut", "rushes.transcript_fit"):
+        monkeypatch.setattr(f"{name}.speech_spans", lambda wav: spans)
+    monkeypatch.setattr("rushes.stages.cut.black_picture", lambda *a: [])
+    return ctx
+
+
+def _edit(ctx):
+    T.transcribe(ctx.for_stage("transcribe"))
+    plan(ctx.for_stage("plan"))
+    return build_edl(ctx.for_stage("cut"))
+
+
+def test_an_edit_plays_writes_and_names_none_of_them(take):
+    edl = _edit(take)
+    spoken_parts = [p for p in edl["pieces"] if p["sids"]]
+    assert spoken_parts and all(p["src1"] < ROAR[0] or p["src0"] > ROAR[1] for p in spoken_parts)
+    captions(take.for_stage("captions"))
+    package(take.for_stage("package"))
+    written = [w[2].strip(".,").lower() for w in read_artifact(take.w("words_out.json"), "words_out")]
+    assert written == [w.strip(".").lower() for w, _, _ in SAID]
+    named = json.dumps([json.loads(take.w(f).read_text(encoding="utf-8")) for f in ("titles.json", "plan.json", "copy.json")])
+    named += take.o("description.txt").read_text(encoding="utf-8")
+    assert "harbour" in named.lower() and not re.search(r"\b(data|satellite)\b", named, re.I)
+    record = read_artifact(take.w("transcribe.json"), "transcribe")
+    assert len(record["no_voice"]) == len(INVENTED)  # and it says so
+
+
+def test_the_same_parts_of_the_roar_play_with_and_without_a_storyboard(take):
+    edl = _edit(take)
+    (moment,) = [p for p in edl["pieces"] if p.get("loud")]
+    folder = take.take / "_rushes"
+    r = read.look_at_file(take.take / "a.wav", take.take, folder / "hashes.json", folder / read.LOOK_DIR)
+    words = read.hear_words(r, take.for_stage("storyboard"), 1)["words"]
+    assert [w["w"] for w in words] == [w for w, _, _ in SAID]
+    r |= {"words": [dict(w, i=i) for i, w in enumerate(words)]}
+    talk = row("a.wav", "talk", r["words"], [shot(0.0, 44.0, 0.0)], 44.0, kind="sound", loud=read.loud_parts(r, 8.0))
+    look, prof = {"files": [talk], "library": []}, profile()
+    units = board.units_of(look, prof)
+    doc = board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+    (part,) = [b for b in doc["beats"] if not b["heard"]["text"]]
+    assert (part["at"]["t0"], part["at"]["t1"]) == pytest.approx((moment["src0"], moment["src1"]), abs=0.1)
+    rest = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["left_out"] if not b["heard"]["text"]]
+    assert rest == [pytest.approx((x["src0"], x["src1"]), abs=0.1) for x in edl["left_out"]]
