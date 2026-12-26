@@ -840,14 +840,14 @@ def _has_face(rush: dict | None, t0: float, t1: float) -> bool | None:
 
 def _still_has_face(rush: dict | None, still: _Shown, fps: float, offset: float) -> bool:
     """Whether the face track has a face next to the few frames a held piece shows, in the same shot: they can lie between two
-    samples, and the ones in the piece are the held shot's."""
+    samples, and the ones in the piece are the held shot's. Those just before a cut say nothing, so it looks past them."""
     scenes = [float(s["t"]) for s in (rush or {}).get("scenes") or []]
     t0, t1 = still.first / fps - offset, still.end / fps - offset
     slack = 0.5 / fps
     since = max((s for s in scenes if s <= t0 + slack), default=-math.inf)
     until = min((s for s in scenes if s >= t1 - slack), default=math.inf)
     near = [s for s in (rush or {}).get("faces") or [] if since - 1e-6 <= float(s["t"]) <= until - holds.EARLY_S]
-    return any(s["box"] is not None for s in near if t0 - FACE_STEP_S <= float(s["t"]) < t1 + FACE_STEP_S)
+    return any(s["box"] is not None for s in near if t0 - FACE_STEP_S - holds.EARLY_S <= float(s["t"]) < t1 + FACE_STEP_S)
 
 
 def _shows_face(rush: dict | None, piece: Piece, a: int, z: int, fps: float, offset: float) -> bool | None:
@@ -1247,9 +1247,9 @@ def matte(ctx: Ctx) -> None:
         # the render holds only the main picture
         if role == "main" and raw0 >= 0 and (still := _Shown.of(original, rel0, rel1, raw0)) is not None:
             held[key] = still
-        if reason is None and _has_face(rush, p.src0, p.src1) is False:
-            if key not in held or not _still_has_face(rush, held[key], out_fps, offset):  # as `_shows_face`
-                reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
+        face = _shows_face(rush, original, rel0, rel1, out_fps, offset) if role == "main" else _has_face(rush, p.src0, p.src1)
+        if reason is None and face is False:
+            reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         stride = resolve_stride(ctx.p("matte.stride", "auto"), rush, p.src0, p.src1)
         work.append((ordinal, key, k, p, raw0, s0, s1, reason, before, scope["consumers"], stride))
         before += p.frames

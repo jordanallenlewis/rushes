@@ -183,6 +183,26 @@ def test_every_stage_asks_the_same_about_a_face_in_a_held_piece(ctx_factory, tmp
     assert _shows_face(None, piece, 0, 5, FPS, offset) is None
 
 
+@pytest.mark.parametrize("fps", [25.0, 30.0, 50.0, 60.0])
+@pytest.mark.parametrize("own", [2, 3, 5])
+def test_the_person_before_a_card_is_found_wherever_the_samples_lie(fps, own):
+    """A few frames of the person, then the card: every sample of the person has a face, and one of them is always near enough."""
+    from rushes.stages.matte import _shows_face
+    from rushes.timeline import from_dicts
+
+    for cut in 5 + np.arange(200) * 0.00173:
+        first = int(np.ceil(cut * fps)) - own
+        track = {
+            "face_engine": "x",
+            "scenes": [{"t": float(cut)}],
+            "faces": [{"t": t / 5, "box": [0.4, 0.1, 0.2, 0.3] if t / 5 < cut else None} for t in range(40)],
+        }
+        frames = own + 7
+        piece = {"src0": first / fps, "src1": (first + frames) / fps, "out0": 0.0, "out1": frames / fps, "f0": 0, "f1": frames}
+        p = from_dicts([piece | {"hold": [[own, frames]]}])[0]
+        assert _shows_face(track, p, 0, frames, fps, 0.0), cut
+
+
 @pytest.mark.parametrize("held", [True, False])
 def test_the_card_over_b_roll_is_drawn_from_a_short_held_piece(ctx_factory, tmp_path, asked, monkeypatch, held):
     """The person is in the picture the piece shows, though the only face sample inside it is the title card's."""
