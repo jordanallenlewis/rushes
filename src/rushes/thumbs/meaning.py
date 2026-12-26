@@ -128,7 +128,8 @@ def turned(words: list[str], line: list[str], first: int, last: int) -> str | No
 
 def _order_with_a_catch(plain: list[str], line: list[str], last: int) -> bool:
     """ "Drink it | and you will die": an order that is followed by what comes of it."""
-    return bare(line[0]) in _BARE and last < len(plain) and plain[last] in ("and", "or")
+    starts = next((word for word in plain if word not in CLAUSE), "")  # "it cost 60 dollars and": no order
+    return bare(line[0]) in _BARE and bare(line[0]) == starts and last < len(plain) and plain[last] in ("and", "or")
 
 
 def _other_number(part: list[str], kept: set[str], line: str) -> str | None:

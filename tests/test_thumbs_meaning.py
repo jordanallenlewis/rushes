@@ -106,6 +106,7 @@ def test_a_number_that_is_corrected_goes():
     [
         ("I saved 4,000 dollars in one year.", "saved $4,000"),
         ("The rain never stops.", "rain never stops"),
+        ("It cost 60 dollars and one afternoon.", "cost $60"),
         ("You only turn on the cache.", "turn on the cache"),
         ("Check your bank account tonight.", "check your bank account"),
         ("The fuel is hydrogen at minus 423 degrees.", "hydrogen at −423°"),
