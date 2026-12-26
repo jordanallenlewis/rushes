@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from . import llm, net
+from .artifacts import chosen_shorts
 from .job_report import STAGE_JOBS
 from .util import is_loopback, log
 
@@ -237,7 +238,7 @@ def asks(ctx: Ctx, stage: str) -> bool:
         parts = ("thumbnails.creative.provider", "thumbnails.judge.provider")
         return ctx.p("thumbnails.count", 0) != 0 and any(ctx.p(k) == "auto" for k in parts)
     if stage == "shorts":
-        return routing and ctx.p("shorts.count", 0) != 0
+        return routing and ctx.p("shorts.count", 0) != 0 and not chosen_shorts(ctx.take)  # chosen: nobody is asked
     return stage in STAGE_JOBS and bool(ctx.p(f"{stage}.llm") or (routing and stage == "retakes"))
 
 

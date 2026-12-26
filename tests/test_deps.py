@@ -272,3 +272,23 @@ def test_nightly_install_line_prints_nothing_for_a_set_without_pypi_pins():
     assert run("") == ""
     out = run(f"{pypi['id']}=9.9.9 {not_pypi['id']}=1.0")
     assert out.endswith("\n") and out.count("\n") == 1 and "==9.9.9" in out
+
+
+def test_every_workflow_that_runs_the_suite_installs_the_studio_server():
+    """The suite starts the real studio server, which needs the `serve` extra (websockets). A `uv sync` without it before
+    pytest fails three tests on every run: the component updates were red each day from 12-21 to 12-25 that way."""
+    import re
+
+    import yaml
+
+    checked = []
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+            runs = "\n".join(step.get("run") or "" for step in job.get("steps") or [])
+            syncs = re.findall(r"^\s*uv sync\b.*$", runs, re.M)
+            if not syncs or not re.search(r"\buv run\b.*\bpytest\b", runs):
+                continue
+            checked.append(f"{path.name}:{name}")
+            for line in syncs:
+                assert "--extra serve" in line, f"{path.name}, job {name}: `{line.strip()}` needs --extra serve"
+    assert {"ci.yml", "deps-nightly.yml", "nightly.yml"} <= {c.split(":")[0] for c in checked}, checked
