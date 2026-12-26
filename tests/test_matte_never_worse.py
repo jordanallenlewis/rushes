@@ -140,6 +140,11 @@ def _opening(**kw):
     return _widths([0] * 12 + [8, 16, 24, 32] + [40] * 14, said, **kw)
 
 
+def _moving_arm(backwards, **kw):
+    s = _opening(**kw)
+    return Scene(*(part[::-1] for part in (s.pictures, s.model, s.truth, s.place))) if backwards else s
+
+
 def _shaking(what, said):
     """The camera shakes by some pixels in front of a patterned background; the gap is open all the time."""
     s = _widths([40] * 30, [said if i > 11 else None for i in range(30)], room=WALL)
@@ -254,6 +259,14 @@ SCENES = {
     },
     **{f"print passes {c} {s}": lambda c=c, s=s: _print_passes(c, s) for c in (WALL, (250, 220, 20)) for s in (0.85, 0.6, 0.3)},
     **{f"opening, room {r}": lambda r=r: _opening(room=r) for r in (CHAIR, WALL, (180, 125, 100))},
+    **{
+        f"{way}, {what} {much}": lambda what=what, much=much, back=back: _moving_arm(back, shade=(what, much))
+        for way, back in (("opening", False), ("closing", True))
+        for what, much in (("folds", 0), ("folds", 12), ("curve", 25))
+    },
+    "opens and shuts beside a dark shirt": lambda: _widths(
+        [0] * 12 + [16, 24, 24, 16] + [0] * 14, [None] * 12 + [0.6] * 4 + [None] * 14, shirt=CHAIR
+    ),
     "opening, dark sleeve": lambda: _opening(sleeve=(52, 48, 50)),
     "opening, doubted for long": lambda: _widths(
         [0] * 12 + [8, 16, 24, 32] + [40] * 24, [None] * 12 + [*tp.HALF] + [0.6] * 19 + [None] * 4

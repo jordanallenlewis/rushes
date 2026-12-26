@@ -19,7 +19,12 @@ SKIN, SHIRT, CHAIR, WALL = (200, 140, 110), (70, 90, 150), (28, 24, 22), (175, 1
 HALF = (0.68, 0.65, 0.39, 0.65, 0.52)  # what the model answered in the patch, frame by frame (from the issue)
 
 
-def _shot(widths, room=CHAIR, sleeve=SKIN, noise=2.0):
+def _light(at, what, much):
+    """Light and shade on the sleeve, in codes, by the place ``at`` on it (px from its middle): it moves with the arm."""
+    return much * {"folds": np.sin(at / 4.0), "curve": np.clip(at / 22.0, -1.0, 1.0)}[what]
+
+
+def _shot(widths, room=CHAIR, sleeve=SKIN, noise=2.0, shade=("folds", 0.0), shirt=SHIRT):
     """Pictures, true mattes and each frame's gap. A seated body and a bent arm that closes a loop with it; the gap
     between them is ``widths[i]`` px wide and shows ``room`` (a chair); the wall is behind everything else."""
     y, x = np.mgrid[:H, :W]
@@ -32,20 +37,23 @@ def _shot(widths, room=CHAIR, sleeve=SKIN, noise=2.0):
         gap = (x > 270) & (x <= 270 + wide) & (y > 105) & (y < 185)
         arm = (x > 270) & (x <= 270 + wide + 45) & (y > 75) & (y < 215) & ~gap
         picture = behind.copy()
-        picture[body] = SHIRT
+        picture[body] = shirt
         picture[arm] = sleeve
+        picture[arm] += _light(x - 292.0 - wide, *shade)[arm][:, None]
         pictures.append(np.clip(picture + rng.normal(0, noise, picture.shape), 0, 255).astype(np.uint8))
         mattes.append((body | arm).astype(np.float32))
         gaps.append(gap)
     return pictures, mattes, gaps
 
 
-def _opening(**kw):
-    """The gap opens by 8 px a frame on `OPENING`; before that the arm lies on the body."""
+def _opening(backwards=False, **kw):
+    """The gap opens by 8 px a frame on `OPENING`; before that the arm lies on the body. ``backwards``: it closes."""
     widths = [0 if i < OPENING.start else 8 * min(i - OPENING.start + 1, len(OPENING)) for i in range(N)]
     pictures, mattes, gaps = _shot(widths, **kw)
     unsure = gaps[-1]  # the whole place the gap will take
     model = [np.where(unsure, HALF[i - OPENING.start], m).astype(np.float32) if i in OPENING else m for i, m in enumerate(mattes)]
+    if backwards:
+        return pictures[::-1], mattes[::-1], gaps[::-1], model[::-1]
     return pictures, mattes, gaps, model
 
 
@@ -70,12 +78,15 @@ def _untouched(model, pictures) -> bool:
 
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
-def test_an_opening_gap_is_never_half_see_through(tmp_path, stride):
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("shade", [("folds", 0), ("folds", 6), ("curve", 12), ("folds", 25)])
+def test_an_opening_or_closing_gap_is_never_half_see_through(tmp_path, stride, backwards, shade):
     if stride > 1:
         pytest.importorskip("cv2")
     from rushes.engines import EngineCtx
 
-    pictures, mattes, gaps, model = _opening()
+    pictures, mattes, gaps, model = _opening(backwards, shade=shade)
+    unsure = gaps[0] if backwards else gaps[-1]
     clip = tmp_path / "arm.mkv"
     write_rgb(clip, pictures, FPS)
     decoded = list(decode_range(clip, 0, N, FPS))
@@ -92,14 +103,26 @@ def test_an_opening_gap_is_never_half_see_through(tmp_path, stride):
     for i, a in enumerate(out):
         assert _half(a) == 0, i
         assert interior_dips(a)["dip_fraction"] <= DIP_FRACTION_LIMIT, i
-        if i > OPENING.start:  # and the right answer, at the latest one frame after the first sliver of the chair
-            assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * gaps[-1].sum() + 40, i
+        if backwards or i > OPENING.start:  # and the right answer, at the latest one frame after the first sliver of the chair
+            assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * unsure.sum() + 40, i
 
 
 def test_a_gap_that_closes_and_opens_again_in_doubt_is_left_to_the_model():
     """Doubted on every frame of the move, and the picture changes all the time: only colours could tell, and they can lie."""
     pictures, mattes, gaps = _shot([40] * 8 + [24, 8, 0, 0, 0, 0, 16, 32] + [40] * 2, noise=3.0)
     assert _untouched([np.where(gaps[0], 0.6, m).astype(np.float32) if i >= 8 else m for i, m in enumerate(mattes)], pictures)
+
+
+@pytest.mark.parametrize("shirt", [SHIRT, CHAIR])
+@pytest.mark.parametrize("much", [0, 12])
+@pytest.mark.parametrize("wide", [12, 24])
+def test_a_gap_that_opens_and_shuts_in_doubt_is_not_filled_in_silence(shirt, much, wide):
+    """The sleeve is surely there before and after, and what shows in between looks like a dark shirt near by: no proof."""
+    pictures, mattes, gaps = _shot([0] * 12 + [wide - 4, wide, wide, wide - 4] + [0] * 14, shirt=shirt, shade=("folds", much))
+    model = [np.where(gaps[13], 0.6, m).astype(np.float32) if 12 <= i < 16 else m for i, m in enumerate(mattes)]
+    for i, a in enumerate(_settled(model, pictures)):
+        assert a[ndi.binary_erosion(gaps[i], iterations=3)].max(initial=0.0) <= 0.61, i
+        assert interior_dips(a)["dip_fraction"] > DIP_FRACTION_LIMIT or not (12 <= i < 16), i
 
 
 def test_an_open_gap_does_not_flicker_either():
@@ -408,9 +431,77 @@ def test_the_answer_does_not_flicker_while_the_picture_stands_still():
     assert [round(float(a[spot].mean()), 1) for a in out] == [1.0] * len(said)
 
 
+@pytest.mark.parametrize("speed", [1, 3, 6])
+def test_a_folded_sleeve_that_slides_under_a_doubt_stays_whole(speed):
+    """No gap at all: the model doubts a part of the sleeve while its folds move, and is sure of it before and after."""
+    pictures, mattes, _ = _shot([0] * 30, noise=0.0)
+    y, x = np.mgrid[:H, :W]
+    arm, spot = (x > 270) & (x <= 315) & (y > 75) & (y < 215), (np.abs(x - 290) < 12) & (np.abs(y - 140) < 25)
+    model = [np.where(spot, 0.6, m).astype(np.float32) if 12 <= i < 16 else m for i, m in enumerate(mattes)]
+    for i, p in enumerate(pictures):
+        folds = np.where(arm, 12 * np.sin((y - speed * i) / 5.0 + x / 9.0), 0)[..., None]
+        pictures[i] = np.clip(p + folds + np.random.default_rng(i).normal(0, 2, p.shape), 0, 255).astype(np.uint8)
+    assert min(float(a[spot].min()) for a in _settled(model, pictures)) > 0.95
+
+
 def test_a_dark_sleeve_over_a_dark_chair_settles_too():
     pictures, _, _, model = _opening(sleeve=(52, 48, 50))
     assert max(_half(a) for a in _settled(model, pictures)) == 0
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("what", ["smeared", "turning", "compressed"])
+def test_a_gap_beside_an_arm_that_moves_as_arms_do_settles_too(what, backwards):
+    """The edge smeared by the movement, an arm that also turns, and a recording that was compressed (block by block)."""
+    y, x = np.mgrid[:H, :W]
+    body, pictures, mattes, places = (np.abs(x - 190) <= 80) & (y >= 40), [], [], []
+    for i in range(N):
+        many = []
+        for part in range(4 if what == "smeared" else 1):  # the shutter is open for half a frame
+            wide = min(40.0, 8 * max(0.0, i - OPENING.start + part / 8))
+            edge = 270 + np.maximum(0, wide + (0.15 * (y - 145) * wide / 40 if what == "turning" else 0))
+            gap = (x > 270) & (x <= edge) & (y > 105) & (y < 185)
+            arm = (x > 270) & (x <= 315 + wide) & (y > 75) & (y < 215) & ~gap
+            p = np.full((H, W, 3), WALL, float)
+            p[70:240, 230:400], p[body] = CHAIR, SHIRT
+            p[arm] = (np.array(SKIN) + 12 * np.sin((x - edge) / 5.0)[..., None])[arm]
+            many.append((p, (body | arm).astype(np.float32), gap))
+        p = np.mean([one[0] for one in many], axis=0) + np.random.default_rng(i).normal(0, 2, (H, W, 3))
+        if what == "compressed":  # an even error for each block, another one on each frame
+            p += np.kron(np.random.default_rng(100 + i).normal(0, 0.8, (H // 5, W // 5, 3)), np.ones((5, 5, 1)))
+        pictures.append(np.clip(p, 0, 255).astype(np.uint8))
+        mattes.append(np.mean([one[1] for one in many], axis=0))
+        places.append(many[-1][2])
+    place = np.any(places, axis=0)
+    model = [np.where(place, 0.6, m).astype(np.float32) if i in OPENING else m for i, m in enumerate(mattes)]
+    if backwards:
+        pictures, mattes, model = pictures[::-1], mattes[::-1], model[::-1]
+    for i, (a, m) in enumerate(zip(_settled(model, pictures), mattes)):
+        assert interior_dips(a)["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+        assert not ndi.binary_opening((np.abs(a - m) > 0.6) & place, iterations=2).any(), i
+
+
+@pytest.mark.parametrize("noise", [1.0, 2.0, 8.0])
+@pytest.mark.parametrize("then", ["ends", "hand"])
+@pytest.mark.parametrize("covered", [0.4, 1.0])
+@pytest.mark.parametrize("off", [2, 3, 4, 6])
+def test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole(off, covered, then, noise):
+    """The chair is known, then a sleeve that is hardly brighter lies over it and the model doubts that. Then the piece ends, or
+    a hand lies there: what the picture surely showed is the chair, and only over the whole area is it another one."""
+    x = np.mgrid[:H, :W][1]
+    pictures, mattes, gaps = _shot([40] * (17 if then == "ends" else 29), noise=0.0)
+    gap, rng = gaps[0], np.random.default_rng(0)
+    sleeve = gap & (x > 270 + 40 * (1 - covered))
+    model = []
+    for i, (p, m) in enumerate(zip(pictures, mattes)):
+        p = p.astype(float)
+        if i >= 12:
+            p[sleeve] = np.array(CHAIR) + off
+        if i >= 17:
+            p[gap] = SKIN
+        pictures[i] = np.clip(p + rng.normal(0, noise, p.shape), 0, 255).astype(np.uint8)
+        model.append(np.where(gap, 0.0 if i < 12 else 0.6 if i < 17 else 1.0, m).astype(np.float32))
+    assert _untouched(model, pictures)
 
 
 def test_a_clean_matte_is_left_alone():
