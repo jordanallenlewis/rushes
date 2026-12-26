@@ -80,7 +80,8 @@ def means_of(story: Story) -> Means:
         window = skill_guides.context({**cfg, "provider": "openai-compatible", "base_url": url, "model": model or ""})
         slots = (reply_cache._props(url, detect_timeout(cfg)) or {}).get("total_slots")
         slots = slots if type(slots) is int and slots > 0 else 1
-    small = window is not None and window < ROOM
+    text = sum(len(u["text"]) for u in story.units)  # a question about two storyboards says all of it some six times
+    small = window is not None and window < max(ROOM, 4000 + 1.6 * text)
     return Means(small, min(slots, SIDE_BY_SIDE), ROUNDS_SMALL if small else ROUNDS, 1 if small else 2, sees)
 
 
@@ -128,6 +129,7 @@ class Work:
     best: Version = field(default_factory=lambda: Version(Plan(), {}, stuck=True))
     found: list[dict] = field(default_factory=list)
     compared: list[dict] = field(default_factory=list)  # the ideas, and which one won
+    pairs: int = 0  # of them, those somebody answered about
     rounds: int = 0
     ended: str = ""
     seen: judge.Look = field(default_factory=judge.Look)
@@ -266,6 +268,7 @@ class Work:
             for (a, b), got in zip(pairs, self.together([self._pair(rows[a].doc, rows[b].doc) for a, b in pairs])):
                 wins[a] += got == -1
                 wins[b] += got == 1
+                self.pairs += got is not None
                 if a == 0 and got == 1:
                     better.add(b)
         faults = [0.0 if v.stuck else review.weight(story, v.plan) for v in rows]
@@ -301,12 +304,34 @@ class Work:
                 if v.doc["title"].casefold() not in known and not promise.mismatch(story, dressed, v.doc["title"]):
                     dressed.alternative_titles.append(v.doc["title"])
         good = self.version(dressed, won.way)
-        if won.old:
-            self.best = Version(dressed, good.doc, won.way) if self._same_video(good.doc, won.doc) else won
+        if self._same_video(good.doc, won.doc):
+            if won.old:
+                self.best = Version(dressed, good.doc, won.way)
+            else:
+                self.write(good)
+        elif won.old:
+            self.best = won
         else:
-            self.write(good)
+            self.write(good if self._pictures_fit(won.doc, good.doc) else self._bare(won, dressed))
         if more and more[0] is not None:
             self._duel([more[0]], [], "with what the others do better")
+
+    def _pictures_fit(self, won: dict, good: dict) -> bool:
+        """The winner won with its words. With the pictures over them it must still beat the storyboard from before, and without
+        one it must be no worse than its words alone."""
+        self.timed(self.story)
+        if self.old is not None:
+            return self.beats(self.old, good, run=together(self.means.at_once)) == 1
+        return self.beats(won, good, run=together(self.means.at_once)) != -1
+
+    def _bare(self, won: Version, dressed: Plan) -> Version:
+        """The winner as it was compared, with the titles and reasons that were written since."""
+        log("storyboard: the pictures chosen for it made it worse, so it shows what was filmed")
+        plan = won.plan.copy()
+        for g in board.group(self.story.by_n, plan):
+            new = dressed.notes.get(g[0], {})
+            plan.notes[g[0]] = {**plan.notes.get(g[0], {}), **{k: new[k] for k in ("title", "why") if new.get(k)}}
+        return self.version(plan, won.way)
 
     @staticmethod
     def _same_video(a: dict, b: dict) -> bool:
@@ -348,6 +373,7 @@ class Work:
         log(f"storyboard: round {self.rounds}: {len(seen.open)} faults that matter, {len(seen.faults) - len(seen.open)} more, "
             f"read by {', '.join(sorted(seen.answered)) or 'nobody'} in {time.monotonic() - t:.0f} s")  # fmt: skip
         if not seen.answered:
+            self.rounds -= 1  # nobody read it
             return False
         for f in seen.open:  # that very picture was tried there, and nobody liked the video better with it
             if f["lens"] == "pictures" and self._spot(f) in self.lost:
@@ -601,9 +627,9 @@ class Work:
             weak = [
                 {k: f[k] for k in ("check", "beat", "what")} for f in judge.provable(self.story, self.best.plan) if f["matters"]
             ]
-        doc["weak"] = weak[:WEAK_MOST]
+        doc["weak"] = weak[:WEAK_MOST] if seen or not self.best.stuck else doc.get("weak") or []
         doc["made"].pop("note", None)  # of a time when no model answered
-        doc["made"] = {**doc["made"], "ideas": self.compared, "rounds": self.rounds, "bar": judge.bar(seen), "ended": self.ended,
+        doc["made"] = {**doc["made"], "ideas": self.compared, "pairs": self.pairs, "rounds": self.rounds, "bar": judge.bar(seen), "ended": self.ended,
                        "small": self.means.small, "saw_pictures": bool(seen and "pictures" in seen.answered)}  # fmt: skip
         return doc
 
@@ -663,6 +689,7 @@ def strongest(maker: Maker, story: Story, plan: Plan, document: Callable[..., di
     if old:
         maker.known.add(best.rev(old))
     work = Work(maker, story, document, means_of(story), started + 60 * minutes, old)
+    maker.other = work.other
     if not work.ideas(plan):
         story.until = None
         return None
@@ -698,7 +725,9 @@ def told(doc: dict) -> list[str]:
         return rows
     n = len(made["ideas"])
     won = next((i for i in made["ideas"] if i["won"]), None)
-    if n > 1:
+    if n > 1 and not made.get("pairs", 1):
+        rows.append(f"{n} versions were made, but they could not be compared: the model did not answer about them in time.")
+    elif n > 1:
         rows.append(
             f"{n} versions were compared without knowing which is which" + (f"; this one won: {won['way']}." if won else ".")
         )
@@ -709,7 +738,7 @@ def told(doc: dict) -> list[str]:
             f"Read anew in {made['rounds']} round{'s' if made['rounds'] > 1 else ''}. {ENDED.get(made['ended'], '')}".strip()
         )
     else:
-        rows.append(ENDED.get(made["ended"], ""))
+        rows.append(f"Nobody read it anew. {ENDED.get(made['ended'], '')}".strip() if made["ended"] != "kept" else ENDED["kept"])
     if made.get("small"):
         rows.append("The model is a small one: it was asked about a few parts at a time. A larger one can find more.")
     if not made.get("saw_pictures"):

@@ -25,9 +25,9 @@ or another order, and it handed over whatever was left. Making it again put the 
 - **A bar in plain words** (`judge.BAR`). It ends when a full round finds nothing that matters. When the time, the rounds or
   the ideas are used up first, the storyboard says what is still weak and asks at most two questions.
 - **Never worse.** `proposal.json` is the best version so far at every moment. Only a version that wins takes its place, also
-  against the storyboard from before and against one another session made meanwhile (`best.py`). The winner of the ideas is
-  then finished without another comparison: its beats get pictures, titles and reasons, and a beat too short to be heard joins
-  its neighbour. Another purpose, style or
+  against the storyboard from before and against one another session made meanwhile (`best.py`). The winner of the ideas
+  then gets its pictures, titles and reasons, and is compared once more: finished, it must beat the storyboard from before, and
+  where there was none it must be no worse than its words alone. Otherwise it goes on without the new pictures. Another purpose, style or
   recording is another question and starts anew.
 - **The model decides how it is asked.** One with little room gets one idea, one fault and a few parts at a time. What was not
   done is written down.

@@ -6,7 +6,7 @@ import time
 import pytest
 
 from rushes.storyboard import best, board, ideas, judge, rounds
-from tests.storyboard_look import spoken
+from tests.storyboard_look import row, shot, spoken
 from tests.test_storyboard_best import again, on_disk  # noqa: F401 - a fixture
 from tests.test_storyboard_ideas import CRANE, LETTER, LONG, SISTER, run
 from tests.test_storyboard_propose import answers, understood
@@ -289,7 +289,7 @@ def test_what_the_model_can_do_decides_how_it_is_asked(make, monkeypatch):
 
     prof = profile(**{"llm.frames": True})
     real = rounds.__dict__["means_of"]
-    story = lambda *at: SimpleNamespace(at=at, prof=prof)  # noqa: E731
+    story = lambda *at: SimpleNamespace(at=at, prof=prof, units=[])  # noqa: E731
     monkeypatch.setattr(reply_cache, "_props", lambda url, t: {"total_slots": 3})
     monkeypatch.setattr(skill_guides, "context", lambda cfg: 8192)
     small = real(story("local", "openai-compatible", "http://127.0.0.1:1/v1", "m"))
@@ -655,3 +655,162 @@ def test_a_small_repair_that_does_not_win_is_not_kept(make):
     assert first_line(doc).startswith("Hello") and not any(
         r["kept"] for r in doc["review"] if r["what"].startswith("The greeting")
     )
+
+
+# ---- what a second pair of fresh eyes broke
+
+
+def with_clip():
+    return spoken(LONG, [row("crane.mp4", "footage", shots=[shot(0, 8, None)], duration=8.0)])
+
+
+def videos(user):
+    return user.split("VIDEO 1")[1].split("Which one would you rather")[0].split("VIDEO 2")
+
+
+def by_score(score):
+    def judged(req):
+        a, b = (score(v) for v in videos(req["user"]))
+        return {"difference": "d", "better": "same" if a == b else "1" if a > b else "2"}
+
+    return judged
+
+
+def test_pictures_that_spoil_the_winner_do_not_replace_the_storyboard_from_before(again, monkeypatch):  # noqa: F811
+    """The new idea wins with its words alone; with the pictures laid over it, it is worse than what there was."""
+    monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
+    score = lambda v: ('0:00  heard: "Nobody in the harbour' in v) - 5 * v.count("crane (crane.mp4)")  # noqa: E731
+
+    def pictures(req):
+        got = Model()(req | {"label": "storyboard reasons"})
+        names = req["schema"]["properties"]["beats"]["items"]["properties"]["picture"]["enum"]
+        return {"beats": [b | {"picture": next(x for x in names if x not in ("filmed", "missing"))} for b in got["beats"]]}
+
+    def made(**more):
+        m, _ = again(with_clip(), **{"retakes.enabled": False})
+        answers(monkeypatch, *[Model(comparison=by_score(score), **{"pictures by name": {"faults": []}}, **more)] * 600)
+        m.make()
+        return judge.watched(on_disk(m))
+
+    before, after = made(ideas=None), made(beats=pictures)
+    assert score(before) == 0 and score(after) == 1
+
+
+def test_a_small_model_changes_the_title_only_when_the_new_one_wins(make):
+    asked = []
+
+    def title(req):
+        asked.append(1)
+        return {"titles": ["The crane that broke" if len(asked) <= 3 else "Eleven years under water"], "best": 1}
+
+    likes = by_score(lambda v: "Title: The crane that broke" in v)
+    _, _, _, doc = make(Model(finds=[[fault()]], title=title, comparison=likes, **{"second look": None}), SMALL)
+    assert len(asked) > 3 and doc["title"] == "The crane that broke"
+
+
+def test_one_finished_while_the_scenes_were_drawn_is_not_written_over(make, monkeypatch):
+    m, _, _, theirs = make(Model(likes=HARBOUR))
+    text, real = gone_from(m), type(m)._scenes
+
+    def drawing(self, doc, look):
+        (self.dir / "proposal.json").write_text(text)
+        return real(self, doc, look)
+
+    monkeypatch.setattr(type(m), "_scenes", drawing)
+    make(Model(likes=HARBOUR, ideas=None))
+    assert on_disk(m)["beats"] == theirs["beats"]
+
+
+def test_an_old_storyboard_that_stays_keeps_what_is_weak_in_it(make):
+    model = Model(likes=HARBOUR, finds=[[fault()]])
+    m, _, _, one = make(model)
+    assert one["weak"]
+    doc = on_disk(m)
+    doc["beats"][1]["at"]["t0"] = round(doc["beats"][1]["at"]["t0"] - 0.3, 2)  # the parts fall in another way now
+    (m.dir / "proposal.json").write_text(json.dumps(doc))
+    _, _, _, two = make(model)
+    assert two["made"]["ended"] == "kept" and two["weak"] == one["weak"]
+
+
+def test_it_never_says_compared_when_nothing_was(make):
+    _, _, _, doc = make(Model(comparison=None))
+    told = " ".join(rounds.told(doc))
+    assert "were compared" not in told and "could not be compared" in told
+    _, _, _, doc = make(Model(stranger=None, editor=None, facts=None, **{"pictures by name": None}))
+    assert doc["made"]["rounds"] == 0
+    assert "Nobody read it anew" in " ".join(rounds.told(doc))
+
+
+def test_a_picture_finding_without_words_ends_nothing(make, again, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
+    m, _ = again(with_clip(), **{"retakes.enabled": False})
+    bare = lambda r: {"faults": [{"beat": 2, "better": r["schema"]["properties"]["faults"]["items"]["properties"]["better"]["enum"][0], "what": ""}]}  # noqa: E731  # fmt: skip
+    asked = answers(monkeypatch, *[Model(**{"pictures by name": bare})] * 600)
+    doc = m.make()
+    assert any(r["label"].endswith("pictures by name") for r in asked)
+    assert doc["made"]["ended"] and all(r["what"] for r in doc["review"])
+
+
+def test_a_model_with_little_room_for_a_long_recording_is_a_small_one(monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import reply_cache, skill_guides
+    from tests.storyboard_look import profile
+
+    monkeypatch.setattr(reply_cache, "_props", lambda url, t: {})
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 32768)
+    at = ("local", "openai-compatible", "http://127.0.0.1:1/v1", "m")
+    of = lambda chars: rounds.means_of(SimpleNamespace(at=at, prof=profile(), units=[{"text": "x" * chars}]))  # noqa: E731
+    assert not of(3000).small and of(22000).small
+
+
+@pytest.fixture
+def mute(again, monkeypatch):  # noqa: F811
+    """Clips without speech and a model that cannot see them. ``stop``: the kind of question at which it is killed."""
+    from tests.storyboard_look import silent
+
+    class Killed(BaseException):
+        pass
+
+    def go(about, point="It floats.", order=(1, 2, 4), stop=None, reasons=True):
+        m, _ = again(silent())
+        m.prof.values["style.notes"], m.prof.source["style.notes"] = about, "--set"
+        none = {"check": "order", "beat": 0, "what": "", "fix": "none", "first": 0, "last": 0, "after": 0, "picture": "", "from_word": "", "say": ""}  # noqa: E501  # fmt: skip
+        model = Model(story=understood(ending=4, ideas=[{"first": n, "title": "The boat"} for n in order], point=point),
+                      **{"second look": none} | ({} if reasons else {"beats": None, "reasons": None}))  # fmt: skip
+
+        def answer(req):
+            if stop and req["label"].endswith(stop):
+                raise Killed
+            return model(req)
+
+        asked = answers(monkeypatch, *[answer] * 300)
+        try:
+            m.make()
+        except Killed:
+            pass
+        return on_disk(m), asked
+
+    return go
+
+
+def test_silent_clips_stopped_half_way_are_finished_the_next_time(mute):
+    from tests.test_storyboard_propose import ABOUT
+
+    one, _ = mute(ABOUT, stop="second look", reasons=False)
+    assert not all(b["why"] for b in one["beats"])
+    two, _ = mute(ABOUT)
+    assert all(b["why"] for b in two["beats"]) and [b["at"] for b in two["beats"]] == [b["at"] for b in one["beats"]]
+    _, asked = mute(ABOUT)
+    assert not asked  # it is finished: another order would only be a guess
+
+
+def test_silent_clips_of_an_old_project_follow_what_the_maker_says_now(mute, tmp_path):
+    from tests.test_storyboard_propose import ABOUT
+
+    one, _ = mute(ABOUT)
+    path = tmp_path / "run/work/storyboard/proposal.json"
+    one["made"].pop("task")
+    path.write_text(json.dumps(one))
+    two, _ = mute("A sad film about the harbour that is closing, told from the end.", "The harbour closes.", (4, 2, 1))
+    assert two["point"] == "The harbour closes."

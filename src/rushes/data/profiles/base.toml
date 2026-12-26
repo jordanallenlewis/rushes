@@ -613,7 +613,7 @@ proper = {}
 [review]
 signoff = false  # opt-in: hold the render until cut, look and package are signed off (rushes signoff)
 storyboard = "off"  # ask | auto | off: approve the storyboard before anything heavy starts (rushes storyboard)
-storyboard_minutes = 6.0  # the most a model works on a storyboard; it ends earlier when a fresh look finds nothing more
+storyboard_minutes = 6.0  # how long a model compares and improves storyboards; it ends earlier when a fresh look finds nothing more
 level = ""  # how much the studio asks at first: hands-off | guided | hands-on; empty = as you chose last. Never shared.
 
 [generate]

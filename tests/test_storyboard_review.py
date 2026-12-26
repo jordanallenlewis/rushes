@@ -266,3 +266,11 @@ def test_a_long_view_gets_a_slow_move(tmp_path):
     st.prof.values["moves.enabled"] = True
     review.vary(st, plan)
     assert not long() and 0 < sum(bool(n.get("push")) for n in plan.notes.values()) < len(board.group(st.by_n, plan))
+
+
+def test_a_part_that_is_brought_back_may_be_named_from_nought(tmp_path):
+    st, plan = story(tmp_path, spoken(), **{"retakes.enabled": False})
+    st.settle(plan)
+    plan.drop[2] = "x"
+    new, did = review.repair(st, plan, fault(fix="restore", first=0, last=2))
+    assert new is not None and 2 not in new.drop and did.startswith("brought back")

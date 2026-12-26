@@ -385,6 +385,9 @@ def _still(story: Story, seen: dict) -> str | None:
     return next((s["still"] for s in shots if s["n"] == seen.get("shot")), None)
 
 
+OTHER_PICTURE = "Another picture shows better what is told here"
+
+
 def pictures(story: Story, doc: dict, most_at_once: int = DESCRIBE_MOST) -> list[dict] | None:
     """The pictures themselves, beside the words that are heard over them."""
     rows = []
@@ -410,7 +413,7 @@ def pictures(story: Story, doc: dict, most_at_once: int = DESCRIBE_MOST) -> list
             continue
         answered = True
         for r in got["faults"]:
-            what = no_numbers(" ".join(r["what"].split()).rstrip("."))
+            what = no_numbers(" ".join(r["what"].split()).rstrip(".")) or OTHER_PICTURE
             out.append({"lens": "pictures", "check": "pictures", "beat": r["beat"], "what": what, "words": "", "better": r["better"],
                         "matters": bool(r["matters"]), "by": "model"})  # fmt: skip
     return out if answered else None
@@ -446,8 +449,8 @@ def named(story: Story, doc: dict) -> list[dict] | None:
     if got is None:
         return None
     return [
-        {"lens": "pictures", "check": "pictures", "beat": r["beat"], "what": no_numbers(" ".join(r["what"].split()).rstrip(".")), "words": "",
-         "better": r["better"], "matters": True, "by": "model"}
+        {"lens": "pictures", "check": "pictures", "beat": r["beat"], "what": no_numbers(" ".join(r["what"].split()).rstrip(".")) or OTHER_PICTURE,
+         "words": "", "better": r["better"], "matters": True, "by": "model"}
         for r in got["faults"]
     ]  # fmt: skip
 

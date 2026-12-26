@@ -262,7 +262,7 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
         back = [n for n in span if n in new.drop and by_n[n]["flag"] is None]
         if not back:
             return None, "those parts are in already, or cannot be used"
-        if by_n[first]["text"] and min(back) < (plan.opening or 0) and not by_n[kept[0]].get("again"):
+        if by_n[span[0]]["text"] and min(back) < (plan.opening or 0) and not by_n[kept[0]].get("again"):
             return None, "the video starts after that on purpose"
         for n in back:
             if not by_n[n]["text"]:
@@ -579,6 +579,7 @@ def improve(
     """Look, repair, compare, keep the better one; every kept repair is an event with the new document. This is the round of a
     small model (``rounds``): one fault and one repair in each question. ``hint``: what its readers found; ``wins``: whether
     the second plan is the better one, when somebody else than ``prefers`` is to say it."""
+    named = wins or (lambda old, new: True)  # a title that does not fit is a fault code can prove
     wins = wins or (lambda old, new: prefers(story, old, new) is True)
     if plan.waiting:
         return document(plan)
@@ -639,7 +640,7 @@ def improve(
             closed.add(got["check"])
             maker.tell("checked", fault=row)
     plan = _reasons(story, _reasons(story, story.apply_house(plan)))  # what is still bare gets one more try
-    plan = _pair(story, plan, found)
+    plan = _pair(story, plan, found, named)
     found += [dict(f, kept=False, by="rules", did="still open") for f in faults(story, plan)]
     maker.seconds["improving"] = round(time.monotonic() - started, 2)
     found[:] = _once(found)
@@ -652,14 +653,14 @@ def _once(found: list[dict]) -> list[dict]:
     return [f for f in found if any(f is x for x in last.values())]
 
 
-def _pair(story: Story, plan: Plan, found: list[dict]) -> Plan:
+def _pair(story: Story, plan: Plan, found: list[dict], wins: Callable[[Plan, Plan], bool]) -> Plan:
     """The title and the opening still do not fit: another title for the video as it is now, if that mends it."""
     problem = promise.mismatch(story, plan)
     if not problem:
         return plan
     new = plan.copy()
     promise.name(story, new, {"what": plan.promise or plan.point})
-    better = not promise.mismatch(story, new)
+    better = not promise.mismatch(story, new) and wins(plan, new)
     found.append({"check": "promise", "beat": 1, "what": problem, "by": "rules", "kept": better,
                   "did": f'called "{new.title}"' if better else "no other title fits better"})  # fmt: skip
     return new if better else plan

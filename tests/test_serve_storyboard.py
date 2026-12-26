@@ -489,3 +489,31 @@ def test_every_version_can_be_opened_again(client, take):
     assert show(client)["board"]["title"] == DATA["board"]["title"]
     assert send(client, {"op": "u", "undo": "s"}).status_code == 200
     assert show(client)["board"]["title"] == "Another title"
+
+
+def test_the_page_hears_that_no_model_answered(client, take):
+    """The storyboard is the same one, only how it was made changed: an open page did not learn it."""
+    from rushes.artifacts import write_artifact
+
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    show(client)
+    one = show(client)
+    doc = json.loads(path.read_text())
+    doc["made"]["note"] = "No model answered this time, so this is the storyboard from before."
+    write_artifact(path, "storyboard", doc)
+    two = show(client, stamp=one["stamp"])
+    assert not two.get("same") and doc["made"]["note"] in two["how"]
+
+
+def test_make_again_right_after_stop_starts_a_new_one(client, tmp_path):
+    slow = "import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *a: (time.sleep(1.0), sys.exit(1)))\n"
+    (tmp_path / "maker.py").write_text(slow + MAKER, encoding="utf-8")
+    client.app.state.makers.prefix = [sys.executable, str(tmp_path / "maker.py"), "slow"]
+    post = lambda **more: client.post(f"{URL}/make", json={"profile": "talking-head", **more})  # noqa: E731
+    post()
+    until(client, lambda m: m["step"] == "sketch-pictures")
+    first = show(client)["making"]["started"]
+    post(stop=True)
+    post()
+    got = show(client)["making"]
+    assert got["state"] == "running" and got["started"] != first

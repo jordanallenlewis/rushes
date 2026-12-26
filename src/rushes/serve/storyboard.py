@@ -279,7 +279,8 @@ def view(
     p = _profile(prof, dirs)
     have = boards.pictures(take, run, p, files)
     style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style])
+    how = rounds.told(new[0])  # the same storyboard can have been made again, without a model this time
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style, how])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
@@ -295,7 +296,7 @@ def view(
     return {
         "state": "ready",
         "stamp": rev_of(
-            [new[1], rev, _log_stamp(take, run), files, painted, measured, style]
+            [new[1], rev, _log_stamp(take, run), files, painted, measured, style, how]
         ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
@@ -514,7 +515,7 @@ class Makers:
         starts again with that, and the best version so far stays on the page meanwhile."""
         asked = self._purpose(take)
         while (old := self._going(take, prof)) is not None:
-            if old.asked == asked:
+            if old.asked == asked and not old.stopped:
                 return old.view()
             old.stopped = True
             self._end(old)  # without the lock: it can take some seconds

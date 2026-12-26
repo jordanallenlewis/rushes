@@ -2781,8 +2781,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "storyboard_minutes": (
             F,
-            "The most minutes a model works on a storyboard before you see the finished one: it makes several, compares them "
-            "and improves the best one in rounds. It ends earlier when a fresh look finds nothing more that matters. The best "
+            "How many minutes a model compares several storyboards and improves the best one in rounds. The first one, and the "
+            "last questions, take what they take: with a slow model it can be longer. It ends earlier when a fresh look finds nothing more that matters. The best "
             "version so far shows all the time, and stopping keeps it.",
             {"minimum": 1, "maximum": 120},
         ),

@@ -1331,6 +1331,7 @@ class Maker:
         self.known: set[str] = set()  # the versions on disk that this one wrote, or was compared with
         self.anew = False  # the sketch of the rules was asked for, whatever there is
         self.kept = False  # what it ends with is one from before
+        self.other: Callable[[dict], dict | None] | None = None  # a better one made meanwhile (``rounds.Work.other``)
 
     def mark(self, name: str) -> None:
         self.seconds[name] = round(time.monotonic() - self.reader.started, 2)
@@ -1432,6 +1433,10 @@ class Maker:
         if model:
             doc = self._story(look, units, plan, story, doc, improve)
         self._scenes(doc, look)
+        if (
+            self.other is not None and not self.kept and (there := self.other(doc)) is not None
+        ):  # finished while the scenes were drawn
+            self.kept, doc = True, there
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")
         self.tell("done", board=self.write(doc))
@@ -1465,13 +1470,15 @@ class Maker:
         story.describe()
         old, compare = self.earlier(), rounds.comparable(story)
         same = old is not None and old["made"].get("task", self.task) == self.task
-        if same and not compare:
-            return stay(UNSEEN_NOTE)  # another order would only be a guess
+        half = None  # one that was stopped before every part had its reason
+        if old is not None and same and not compare and "task" in old["made"]:  # another order would only be a guess
+            if all(b["why"] for b in old["beats"]) or (half := best.plan_of(story, old)) is None:
+                return stay(UNSEEN_NOTE)
         if improve and compare and not plan.waiting:
             doc = rounds.strongest(self, story, plan, document)
             new = plan
         else:
-            doc, new = None, story.understand(plan)
+            doc, new = None, half or story.understand(plan)
         if doc is not None:
             return doc
         if new is plan and (old := self.earlier()) is not None:
@@ -1482,10 +1489,17 @@ class Maker:
             note = f"{board.RULES_NOTE} ({story.why_not})" if story.why_not else board.RULES_NOTE
             sketch["made"]["note"] = note
             return sketch
-        new = story.apply_house(story.pictures(new))
+        bare = (
+            [k for k, g in enumerate(board.group(story.by_n, half), 1) if not half.notes.get(g[0], {}).get("why")]
+            if half
+            else None
+        )
+        new = story.apply_house(story.pictures(new, bare))
+        if half and story.at[0] is None:
+            return stay(f"{KEPT_NOTE} ({story.why_not})" if story.why_not else KEPT_NOTE)
         new = story.wishes(new)
         doc = document(new)
-        if same and judge.blind(rounds.one_by_one, story, old, doc) != 1:
+        if same and compare and judge.blind(rounds.one_by_one, story, old, doc) != 1:
             return stay()
         self.mark("story")
         self.tell("story", board=self.write(doc))
