@@ -328,6 +328,7 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
     for idea, value in order:
         idea["value"] = round(value, 3)
         idea["shows"] = _main_picture(material, idea)
+        idea["speaker"] = any(rows and rows[0][0].get("kind") == "person" for rows in [options(material, idea)])
     pool = [idea for idea, _value in order]
     pool += [idea for idea in ranked if not any(idea is other for other in pool)]
     chosen = _chosen(shop, pool, count, allowed)

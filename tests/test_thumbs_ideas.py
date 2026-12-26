@@ -179,3 +179,14 @@ def test_eight_ideas_also_when_little_is_said():
     assert len(rows) >= ideas.LEAST and rows[0]["words"], "a line that says something is not lost among the pictures"
     pictures = [(row["format"], row.get("shot"), row.get("person")) for row in rows if not row["words"]]
     assert len(set(pictures)) == len(pictures), "each picture is one idea per layout"
+
+
+def test_the_speaker_without_words_gives_way_to_another_picture():
+    speaks = {**_plain("number", ["10°", "colder"]), "value": 1.0, "speaker": True}
+    face = {**_plain("cinematic", []), "person": 1, "value": 0.9, "speaker": True}
+    place = {**_plain("cinematic", []), "shot": 0, "value": 0.7}
+    assert ideas.choose([speaks, face, place], 2) == [speaks, place]
+
+
+def _plain(kind: str, words: list[str]) -> dict:
+    return {"format": kind, "words": words, "quote": ""}

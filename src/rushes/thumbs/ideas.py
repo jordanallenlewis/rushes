@@ -793,7 +793,7 @@ TOGETHER = 16  # ideas from which every set of up to four is weighed
 
 def choose(ranked: list[dict], count: int, allowed: tuple[str, ...] | None = None, taken: list[dict] | None = None) -> list[dict]:
     """The best set of ideas that differ in layout, in picture and in what they promise. ``ranked``: best first, each with a
-    ``value`` (else its place counts) and ``shows`` (its picture) when they are known. ``allowed``: only these layouts, and
+    ``value`` (else its place counts) and ``shows`` (its picture) and ``speaker`` (whether it shows the speaker) when they are known. ``allowed``: only these layouts, and
     one of each first when a person named them. ``taken``: ideas that are shown already."""
     beside = list(taken or [])
     pool = [
@@ -826,6 +826,9 @@ def choose(ranked: list[dict], count: int, allowed: tuple[str, ...] | None = Non
             value -= SAME_PICTURE * any(
                 idea.get("shows") is not None and idea.get("shows") == other.get("shows") for other in before
             )
+            # a speaker without words beside the same speaker says nothing new
+            others = [other for other in group if other is not idea]
+            value -= SAME_PICTURE * bool(not idea["words"] and idea.get("speaker") and any(o.get("speaker") for o in others))
             value -= WORDLESS * (not idea["words"] and spoken >= len(group) and idea["format"] != "before_after")
         return value
 
