@@ -327,7 +327,7 @@ def package(ctx: Ctx) -> None:
         status["publishAt"] = ctx.p("publish.publish_at")
     meta = {
         "video": str(ctx.o("master.mp4")),
-        "thumbnail": str(ctx.o("thumbnail_1.jpg")),
+        "thumbnail": None if "thumbnails" in (ctx.p("stages.skip") or []) else str(ctx.o("thumbnail_1.jpg")),
         "captions": str(ctx.o("captions.srt")),
         "snippet": {
             "title": title,
