@@ -617,17 +617,17 @@ class Makers:
                 if made.give_up:
                     made.give_up()
                 return made.view()
-            self._signal(made, signal.SIGTERM)
+            self._signal(made, signal.SIGTERM, whole=False)  # it ends its programs itself, and knows then why they ended
             threading.Timer(3.0, lambda: proc.poll() is None and self._signal(made, getattr(signal, "SIGKILL", 15))).start()
         return made.view() if made else None
 
     @staticmethod
-    def _signal(made: Making, sig: int) -> None:
+    def _signal(made: Making, sig: int, *, whole: bool = True) -> None:
         if made.proc is None:
             return
         try:
             if os.name == "posix" and made.proc.poll() is None:
-                os.killpg(made.proc.pid, sig)
+                (os.killpg if whole else os.kill)(made.proc.pid, sig)
             elif (job := getattr(made.proc, "_rushes_job", None)) is not None:
                 procs.terminate_job(job)
             elif made.proc.poll() is None:
