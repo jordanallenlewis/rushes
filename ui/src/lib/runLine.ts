@@ -42,6 +42,8 @@ export interface LineInput {
   showsBefore?: boolean;
   /** changes that Apply would send now and what they make again */
   pending: number;
+  /** Apply was pressed for them already: they follow when this run is over */
+  promised?: boolean;
   remakes: string | null;
   /** changes of the edit that the video does not show: what the next run makes; null when there are none */
   behind: string | null;
@@ -97,7 +99,7 @@ export function lineOf(i: LineInput): Line {
   if (sum.kind === 'starting' && i.mute) return line('silent', 'bad', 'The progress does not get through.', 'The video is being made all the same.', []);
   if (sum.kind === 'starting') return line('starting', 'going', 'Starting…', i.time, [], bar);
   if (sum.kind === 'running') {
-    const more = [i.time, i.pending ? `${i.pending} more wait${s(i.pending) ? '' : 's'} for Apply` : ''].filter(Boolean).join(' · ');
+    const more = [i.time, i.pending ? (i.promised ? `${i.pending} more after this run` : `${i.pending} more wait${s(i.pending) ? '' : 's'} for Apply`) : ''].filter(Boolean).join(' · ');
     return line('running', 'going', sum.headline, more, i.canPause ? [{ id: 'pause', label: 'Pause' }] : [cancel], bar);
   }
   if (sum.kind === 'paused') {
@@ -114,7 +116,7 @@ export function lineOf(i: LineInput): Line {
   if (sum.kind === 'stopped') return line('stopped', 'plain', sum.headline.replace(/^Stopped · (.*)$/, (_, step: string) => `Stopped at “${lower(step)}”`), 'Finished steps are kept.', i.readOnly ? [] : [{ id: 'resume', label: 'Resume', main: true }]);
   // the run never started, so there is no failure of its own to name
   if (i.unmade) return line('unmade', 'bad', `Your ${i.unmade === 1 ? 'change is' : 'changes are'} saved. The video was not made.`, '', i.readOnly ? [] : [{ id: 'retry', label: 'Try again', main: true }]);
-  if (i.newVideo) return line('new-video', 'good', 'New video ready', i.newVideo.changes ? changes(i.newVideo.changes) : '', [{ id: 'watch', label: 'Watch' }, ...(i.newVideo.before ? [{ id: 'compare' as const, ...(i.showsBefore ? { label: 'Show the new video', short: 'Show new' } : { label: 'Compare with before', short: 'Compare' }) }] : []), { id: 'close', label: 'Close' }]);
+  if (i.newVideo) return line('new-video', 'good', 'New video ready', [i.newVideo.changes ? changes(i.newVideo.changes) : '', i.pending ? `${i.pending} more not in it yet` : ''].filter(Boolean).join(' · '), [{ id: 'watch', label: 'Watch' }, ...(i.newVideo.before ? [{ id: 'compare' as const, ...(i.showsBefore ? { label: 'Show the new video', short: 'Show new' } : { label: 'Compare with before', short: 'Compare' }) }] : []), { id: 'close', label: 'Close' }]);
   if (i.pending) return line('pending', 'plain', `${changes(i.pending)} not in the video yet`, i.remakes ?? '');
   if (sum.kind === 'done') {
     if (i.behind !== null) return line('changed', 'plain', WORDS.changed, `Not in the video yet. ${i.behind}`.trim(), i.readOnly ? [] : [{ id: 'build', label: 'Make the video' }]);

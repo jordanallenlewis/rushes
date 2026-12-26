@@ -96,6 +96,8 @@ const parts = new Map<string, string>();
 export const partSent = {
   get(key: string): string | null { try { return localStorage.getItem(PART + key) ?? parts.get(key) ?? null; } catch { return parts.get(key) ?? null; } },
   set(key: string, own: string): void { parts.set(key, own); try { localStorage.setItem(PART + key, own); } catch { /* for this page */ } },
+  /** Files of a project that were never sent to their end, from this browser. */
+  unfinished(take: string): string[] { try { return Object.keys(localStorage).filter((k) => k.startsWith(`${PART}${take}/`)).map((k) => k.slice(PART.length + take.length + 1)); } catch { return []; } },
   drop(key: string): void { parts.delete(key); try { localStorage.removeItem(PART + key); } catch { /* none */ } },
 };
 
@@ -664,7 +666,7 @@ export class Client {
     return { file: file.name, size: file.size };
   }
   /** Forget what has arrived of a file whose upload was cancelled. An older serve has no such route: the rest expires there. */
-  dropUpload(take: string, name: string, of = partSent.get(`${take}/${name}`) ?? undefined): Promise<{ dropped: number }> { return this.request('DELETE', `api/takes/${enc(take)}/upload/${enc(name)}`, { of }); }
+  dropUpload(take: string, name: string, of = partSent.get(`${take}/${name}`) ?? undefined): Promise<{ dropped: number }> { partSent.drop(`${take}/${name}`); return this.request('DELETE', `api/takes/${enc(take)}/upload/${enc(name)}`, { of }); }
   /** Set from capabilities.upload_resume: an older serve takes whole files only. */
   resumable = false;
   private sendChunk(path: string, of: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {

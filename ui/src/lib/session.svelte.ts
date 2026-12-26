@@ -122,6 +122,8 @@ export class Session {
     const now = JSON.stringify(this.fileOf(fb, changes));
     return now !== this.savedKey || this.tried.some((t) => t.json !== now);
   }
+  /** The choices could not be read; until then nobody knows whether something waits. */
+  fbFailed = $state(false);
   fbAvailable = $state<boolean | null>(null);
   private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
   private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
@@ -132,6 +134,11 @@ export class Session {
   applying = $state.raw<Applying | null>(null);
   /** Rejects that are in the edit already. */
   private settled = $state.raw<ReadonlySet<string>>(new Set());
+  /** Kept in this browser: while a run works nobody can ask the server, and a reload must not offer them again. */
+  private settleTo(ids: Iterable<string>): void {
+    this.settled = new Set(ids);
+    this.keep('settled', this.settled.size ? [...this.settled] : null);
+  }
   /** The decisions the edit has now, once Review has read them: a reject of one that is gone asks for nothing. */
   known = $state.raw<ReadonlySet<string> | null>(null);
   /** What Apply would make again, and about how long. */
@@ -153,7 +160,7 @@ export class Session {
     const a = this.applying;
     return !a?.ids.includes(id) || a.stage === 'failed' ? null : a.stage === 'in' ? 'in' : 'next';
   }
-  private keep(field: 'applying' | 'new', value: unknown): void { keepTyped(typedKey(this.take, this.profile, field), value); }
+  private keep(field: 'applying' | 'new' | 'settled', value: unknown): void { keepTyped(typedKey(this.take, this.profile, field), value); }
   apply(next: Applying | null): void {
     this.applying = next;
     this.keep('applying', next && next.stage !== 'sending' ? next : null);
@@ -161,12 +168,13 @@ export class Session {
   /** What the server said is in the edit: those are not asked for again. */
   took(rows: { id: string; action: string }[] | undefined): void {
     const ids = (rows ?? []).filter((r) => r.action === 'reject').map((r) => r.id);
-    if (ids.some((id) => !this.settled.has(id))) this.settled = new Set([...this.settled, ...ids]);
+    if (ids.some((id) => !this.settled.has(id))) this.settleTo([...this.settled, ...ids]);
   }
   /** Ask what is in the edit already and what Apply would make again. Nothing is written. */
   async preview(): Promise<void> {
     const r = await app.client.previewFeedback(this.take, this.profile, this.feedbackFile());
-    this.took(r.already);
+    // the whole answer: what is not in the edit any more is asked for again
+    if (r.already) this.settleTo([...r.already.filter((x) => x.action === 'reject').map((x) => x.id), ...(this.applying?.stage === 'making' ? this.applying.ids : [])]);
     this.remakes = r.effect ?? null;
   }
   /** A run ended: what became of the changes, and whether there is another video now. */
@@ -220,6 +228,7 @@ export class Session {
     this.typing = readTyped<string>(typedKey(take, profile, 'message')) ?? '';
     this.applying = readTyped<Applying>(typedKey(take, profile, 'applying'));
     this.newVideo = readTyped<NewVideo>(typedKey(take, profile, 'new'));
+    this.settled = new Set([...(readTyped<string[]>(typedKey(take, profile, 'settled')) ?? []), ...(this.applying?.stage === 'making' ? this.applying.ids : [])]);
   }
 
   /** Decisions, notes and proposed changes are stored by themselves; there is no button for it. */
@@ -495,7 +504,7 @@ export class Session {
     const next = fn(this.fb, this.changes);
     // decided again: it is asked for again, and the server says whether it is in the edit
     const again = [...this.settled].filter((id) => next.fb.votes[id]?.action !== this.fb.votes[id]?.action);
-    if (again.length) this.settled = new Set([...this.settled].filter((id) => !again.includes(id)));
+    if (again.length) this.settleTo([...this.settled].filter((id) => !again.includes(id)));
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
@@ -586,6 +595,7 @@ export class Session {
       }
       this.fbAvailable = true;
     } catch (e) {
+      this.fbFailed = true;
       if (e instanceof ApiError && e.notYet) this.fbAvailable = false; // one that failed later changes nothing about what was read
     }
   }

@@ -19,6 +19,7 @@
     agent = new Map(),
     worth = new Set(),
     loading = false,
+    unread = false,
     placeOf = () => null,
     picture,
     onseek,
@@ -35,6 +36,8 @@
     worth?: Set<string>;
     /** The server has not said yet what there is. */
     loading?: boolean;
+    /** what was decided is not known yet: no count */
+    unread?: boolean;
     /** Whether a decision that was sent is on its way into the next video, or in the one that is there. */
     placeOf?: (id: string) => 'next' | 'in' | null;
     /** The address of a picture for a decision without words; null when there is none to show. */
@@ -72,11 +75,11 @@
 <section class="dl" aria-label="Decisions">
   <header>
     <h2 class="label">Decisions</h2>
-    <span class="tally num">{loading ? '' : `${counts.approved} kept · ${counts.rejected} rejected · ${counts.open} open`}</span>
+    <span class="tally num">{loading || unread ? '' : `${counts.approved} kept · ${counts.rejected} rejected · ${counts.open} open`}</span>
   </header>
   <div class="filters" role="tablist" aria-label="Which decisions to list">
     {#each FILTERS as f (f.id)}
-      <button role="tab" aria-selected={filter === f.id} tabindex={filter === f.id ? 0 : -1} data-filter={f.id} onclick={() => (filter = f.id)} onkeydown={filterKey}>{f.label}{#if badge[f.id] != null}{' '}<span class="n num">{badge[f.id]}</span>{/if}</button>
+      <button role="tab" aria-selected={filter === f.id} tabindex={filter === f.id ? 0 : -1} data-filter={f.id} onclick={() => (filter = f.id)} onkeydown={filterKey}>{f.label}{#if !loading && badge[f.id] != null}{' '}<span class="n num">{badge[f.id]}</span>{/if}</button>
     {/each}
   </div>
   {#if !list.length}

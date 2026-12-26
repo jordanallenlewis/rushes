@@ -117,6 +117,7 @@ test('after a reload the same file goes on, and another one under its name never
   await add(page, first);
   await expect.poll(() => gone(row(page)), { timeout: 20_000 }).toBeGreaterThan(9);
   await page.reload();
+  await expect(page.locator('.file-list')).toContainText('big.mp4 was not sent to its end. Add it again: it goes on where it stopped.');
   let from = ranges.length;
   await add(page, first);
   await expect.poll(() => ranges.length).toBeGreaterThan(from);

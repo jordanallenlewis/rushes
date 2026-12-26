@@ -84,6 +84,8 @@ test('when the video could not be made the change is safe, and says so', async (
   await expect(runLine(page)).toContainText('1 change');
   await runLine(page).getByRole('button', { name: 'Watch' }).click();
   await expect(page).toHaveURL(/outputs$/);
+  await expect(runLine(page).getByRole('button', { name: 'Compare with before' })).toBeVisible(); // after watching comes comparing
+  await runLine(page).getByRole('button', { name: 'Close' }).click();
   await expect(runLine(page)).toHaveAttribute('data-line', 'ready');
 });
 
@@ -121,4 +123,22 @@ test('Apply has a key of its own', async ({ page }) => {
   await reject(page, 1);
   await page.keyboard.press('Control+Enter');
   await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
+});
+
+test('what is in the video that is being made is not offered again, after a reload or from another page', async ({ page }) => {
+  await reject(page, 1);
+  await apply(page).click();
+  await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.locator('.stage .srcchip')).toHaveText('From before your changes');
+  await expect(page.locator('.stage .srcchip')).toHaveCSS('opacity', '1');
+  await reject(page, 2);
+  for (const again of [() => page.reload(), async () => { await page.goto('#/'); await page.goto('#/take/sample-take/talking-head/review'); }]) {
+    await again();
+    await expect(row(page, 2)).toHaveAttribute('data-state', 'rejected');
+    await expect(apply(page)).toHaveText('Apply 1 more');
+    await expect(runLine(page)).toContainText('1 more waits for Apply');
+  }
+  await expect(runLine(page)).toContainText('New video ready', { timeout: 40_000 });
+  await expect(runLine(page)).toContainText('1 change · 1 more not in it yet');
+  await expect(page.locator('.statusbar .state')).toContainText('Changed'); // not "Ready": something is not in it
 });

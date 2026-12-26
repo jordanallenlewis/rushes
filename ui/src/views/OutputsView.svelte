@@ -286,7 +286,7 @@
       {/if}
       {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{qa.ok && remarks.length ? toCheck(remarks) : `${passed} of ${qa.gates.length} checks passed`}</p>{/if}
     {:else}
-      <p class="dim">{s.heard ? 'Select an output to see what it is.' : ''}</p>
+      <p class="dim">{s.heard && out ? 'Select an output to see what it is.' : ''}</p>
     {/if}
   </div>
 {/snippet}
@@ -306,6 +306,7 @@
 {:else}
   <div class="outputs" aria-busy={!out}>
     <nav class="olist" aria-label="Outputs">
+      {#if !live && s.run.waitsFor?.waits_for === 'signoff' && out?.files.some((f) => f.path === 'out/master.mp4')}<p class="live">These are from the video before. The new one is made once you have answered.</p>{/if}
       {#if live}<p class="live"><i></i>{s.applying?.stage === 'making' || s.applying?.stage === 'sending' ? 'These are from before your changes. The new video is being made.' : 'Still running: showing what exists so far'}</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>

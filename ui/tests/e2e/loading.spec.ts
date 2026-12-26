@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const T = '#/take/sample-take/talking-head/';
-const EMPTY = /\b0 kept|No decisions yet|The waveform appears|No output is selected|coming soon|Nothing to review|Nothing made yet|Not started|No projects yet/;
+const EMPTY = /\b0 kept|No decisions yet|The waveform appears|No output is selected|coming soon|Nothing to review|Nothing made yet|Not started|No projects yet|too old|Select an output|No decision here|Worth a look \d|Unsure \d/;
 const hold = (page: Page) => page.route(/\/(api|media)\//, () => undefined);
 
 for (const [width, height] of [[1920, 1080], [1280, 800], [390, 844]] as const) {
@@ -48,4 +48,19 @@ test('when only the events of a run are stopped on the way, the server is not bl
   await page.goto(`${T}run`);
   await expect(page.locator('.run-line')).toContainText('The progress does not get through.', { timeout: 15_000 });
   await expect(page.locator('body')).not.toContainText('Rushes does not answer');
+});
+
+test('before the choices were read nothing is called ready, and no server is called old', async ({ page }) => {
+  await page.goto('#/');
+  await expect(page.locator('article[data-take]').first()).toBeVisible();
+  let go = () => {};
+  const held = new Promise<void>((done) => { go = done; });
+  await page.route(/\/feedback\?/, async (r) => { await held; await r.fallback(); });
+  await page.evaluate((h) => { location.hash = h; }, `${T}review`);
+  await page.waitForTimeout(1500);
+  await expect(page.locator('.run-line')).toHaveAttribute('data-line', 'blank');
+  await expect(page.locator('.statusbar')).not.toContainText('Ready');
+  await expect(page.locator('body')).not.toContainText(/too old|No decision here|0 kept/);
+  go();
+  await expect(page.locator('.run-line')).toHaveAttribute('data-line', 'ready');
 });

@@ -13,7 +13,7 @@
   import { runTime, interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize, type RemedyAction } from '../lib/runState';
-  import { withSchedStatus } from '../lib/runModel';
+  import { emptyRun, withSchedStatus } from '../lib/runModel';
   import { lineOf, type Act } from '../lib/runLine';
   import { openBoard } from '../lib/openBoard';
   import { WORDS } from '../lib/standing';
@@ -193,7 +193,10 @@
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
   const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ warned: row?.running ? undefined : row?.warned, r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  // whether something waits is not known before the choices were read: "Ready" would be a guess
+  const read = $derived(app.known && (!app.caps.feedback || s.fbAvailable !== null || s.fbFailed));
+  const asKnown = $derived(summarize({ warned: row?.running ? undefined : row?.warned, r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  const summary = $derived(asKnown.kind === 'done' && !read ? summarize({ r: emptyRun(), active: false, paused: false, lastSecs: s.lastSecs, now, signoff: null, stopped: null, heard: false }) : asKnown);
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -346,7 +349,7 @@
     lostFor: app.lost === 'away' ? app.lostFor : null, refuses: app.known && (app.lost === 'link' || app.lost === 'error') ? app.lost : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
     planning: own ? shell.doing : null, showsBefore: s.showsBefore, mute: s.mute && !app.lost, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
     newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
-    pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null,
+    pending: app.caps.feedback ? s.toApply : 0, promised: s.afterRun, remakes: s.remakes?.say ?? null,
     behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard,
   }));
   let failureOpen = $state(false);
@@ -372,7 +375,7 @@
       case 'build': case 'retry': return void startRun({ stay: true });
       case 'remedy': return void remedy(summary.failure!.remedy!.primary);
       case 'why': openRequest.why = !(onRun && failureOpen); failureOpen = false; return app.go({ view: 'run' });
-      case 'watch': s.closeNew(); return app.go({ view: 'outputs' });
+      case 'watch': return app.go({ view: 'outputs' }); // the line stays: comparing comes after watching
       case 'compare': s.comparing = s.showsBefore ? 'new' : 'before'; return app.go({ view: 'review' });
       case 'close': return s.closeNew();
       case 'checks': openRequest.checks = true; return app.go({ view: 'outputs' });
@@ -403,7 +406,7 @@
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
   // the word of the status bar and of a phone's toolbar: what was asked for since is not in the video, so it is not "Ready"
-  const altered = $derived(line.id === 'pending' || line.id === 'changed');
+  const altered = $derived(line.id === 'pending' || line.id === 'changed' || (line.id === 'new-video' && s.toApply > 0));
   // the list, the sidebar and the version switcher say the same
   $effect(() => { if (row && (altered || line.id === 'ready' || line.id === 'new-video')) { const now = row, changed = altered; untrack(() => alteredVideos.tell(now, changed)); } });
   const gone = $derived(line.id === 'lost');
@@ -466,7 +469,7 @@
   {/snippet}
 </Toolbar>
 
-{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} unsaved={onReview && !app.caps.feedback ? 'This Rushes is too old to save decisions. Update it.' : ''} plain={linePlain} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
+{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} unsaved={onReview && app.known && !app.caps.feedback ? 'This Rushes is too old to save decisions. Update it.' : ''} plain={linePlain} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The inspector's Item tab on Review: the selected decision, in order of importance. What it is and when, how sure
   // the agent was and why, what it turned down, then Keep and Reject. The edit plan's own terms sit under Details.
+  import { app } from '../lib/app.svelte';
   import type { Decided } from '../lib/agentModel';
   import { spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
@@ -43,12 +44,14 @@
       };
     });
   }
+  /** Nobody knows yet what was decided: no page says that there is nothing. */
+  const unknown = $derived(s.heard === false || (!!app.caps.feedback && s.fbAvailable === null && !s.fbFailed));
 </script>
 
 <div class="item" aria-label="Selected decision">
   {#if !d}
-    <EmptyState icon="list" title={s.heard === false ? 'Loading the project' : 'No decision here'}>
-      <p>{s.heard === false ? '' : open ? `${open} still open. Press ↓ for the next one, or pick one in the list.` : 'Pick a decision in the list to see why the agent made it.'}</p>
+    <EmptyState icon="list" title={unknown ? 'Loading the project' : 'No decision here'}>
+      <p>{unknown ? '' : open ? `${open} still open. Press ↓ for the next one, or pick one in the list.` : 'Pick a decision in the list to see why the agent made it.'}</p>
     </EmptyState>
   {:else}
     <header>

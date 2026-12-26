@@ -182,8 +182,11 @@
   let srcView = $state(false);
   const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
   // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
+  /** The new video is being made, and the one on the screen is without the changes. */
+  const fromBefore = $derived(source === 'master' && s.applying?.stage === 'making');
   const activeBoxes = $derived(boxes.filter((b) => {
     if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
+    if (source === 'master' && s.placeOf(b.id) === 'in') return false; // this video was made without it
     const at = placeNow(b, s.changes);
     return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
   }));
@@ -981,7 +984,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} loading={!pack && !packError} placeOf={(id) => s.placeOf(id)} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
+      <DecisionList unread={!!app.caps.feedback && s.fbAvailable === null && !s.fbFailed} {list} loading={!pack && !packError} placeOf={(id) => s.placeOf(id)} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">
@@ -1085,7 +1088,7 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved} class:always={source === 'was'}>{source === 'live' ? 'planned edit' : source === 'was' ? 'The video before' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved} class:always={source === 'was' || fromBefore}>{source === 'live' ? 'planned edit' : source === 'was' ? 'The video before' : fromBefore ? 'From before your changes' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
 
