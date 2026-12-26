@@ -140,7 +140,7 @@ def test_a_short_that_is_not_there_is_refused(number, why, tmp_path, monkeypatch
     out = tmp_path / "run" / "out"
     out.mkdir(parents=True)
     (out / "meta.json").write_text(json.dumps(META))
-    monkeypatch.setattr(gate, "check_publishable", lambda _: None)
+    monkeypatch.setattr(gate, "check_publishable", lambda *_: None)
     artifacts.write_artifact(out / "shorts.json", "shorts", shorts)
     code = main(["publish", str(tmp_path), "--out", str(tmp_path / "run"), "--short", number, "--dry-run", "--json"])
     said = json.loads(capsys.readouterr().out)
@@ -162,7 +162,7 @@ def test_a_missing_or_broken_shorts_list_stops_before_upload(number, contents, t
     (out / "meta.json").write_text(json.dumps(META))
     if contents is not None:
         (out / "shorts.json").write_text(contents)
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_: None)
     monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
     args = ["publish", str(tmp_path), "--out", str(tmp_path), "--short", str(number), "--json"]
     for flags in (["--dry-run"], []):
@@ -188,7 +188,7 @@ def test_no_master_title_or_old_words_when_a_short_cannot_be_verified(title, tex
     if title != "Unverified":
         row["cut_hash"] = short_cut(tmp_path / "work", ["Words."])
     write_artifact(out / "shorts.json", "shorts", [row])
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_: None)
     monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
     args = ["publish", str(tmp_path), "--out", str(tmp_path), "--short", "1", "--json", "--set", "publish.synthetic_media=false"]
     for flags in (["--dry-run"], []):

@@ -482,7 +482,9 @@ def test_a_version_kept_without_records(publish, project, versions):
     assert publish() is None
 
 
-def test_a_short_brings_its_own_words(publish, project):
+def test_a_short_brings_its_own_words(publish, project, monkeypatch):
+    """The title and the texts of the long video may be old: a Short that belongs to the cut goes up all the same."""
+    monkeypatch.setattr("rushes.shorts_choice.verified", lambda *_: True)  # its own check: tests/test_shorts_choice.py
     clip = project.run / "out/short_1.mp4"
     clip.write_bytes(b"clip")
     items = [{"file": str(clip), "title": "Clip", "text": "Words.", "t0": 0.0, "t1": 1.0, "dur": 1.0}]
@@ -491,7 +493,7 @@ def test_a_short_brings_its_own_words(publish, project):
     project.make(to="qa")
     (project.run / "out/shorts.json").write_text(json.dumps({"schema": "rushes.shorts/2", "items": items}))
     error = publish("--short", "1")
-    assert error is None or error["stage"] == "shorts"
+    assert error is None
 
 
 # ------------------------------------------------------------------------------------------ projects from before this

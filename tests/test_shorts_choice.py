@@ -244,7 +244,7 @@ def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, 
     monkeypatch.setattr(shorts.roles, "pick", pick)
     monkeypatch.setattr(shorts, "short_audio", lambda *_: {"target": -14, "gain_db": 0, "lufs": -14, "true_peak": -1})
     monkeypatch.setattr(shorts, "render_fit", lambda *_: {"file": str(clip)})
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_: None)
     monkeypatch.setattr("rushes.publish.youtube.upload", upload)
     ctx.o("meta.json").write_text(json.dumps({"snippet": {"title": "Long video"}, "status": {}}))
     args = [
@@ -285,7 +285,7 @@ def test_publish_refuses_a_different_cut_even_if_the_short_says_the_same_words(t
     [item] = _run_shorts(ctx)
     assert item["text"] == "I built a small robot."
     ctx.o("meta.json").write_text(json.dumps({"snippet": {}, "status": {}}))
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_: None)
     monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
     args = [
         "publish",
