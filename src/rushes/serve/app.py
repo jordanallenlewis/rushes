@@ -3269,8 +3269,8 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         names = sorted(p.name for p in rr.iterdir() if name_problem(p.name) is None) if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
-        started = home.started(d) is not None
-        if not videos and not profiles and not started:
+        mark = home.started(d)
+        if not videos and not profiles and mark is None:
             continue  # no footage and not made here: somebody's own folder
         rows = []
         for prof, od in runs_dirs.items():
@@ -3300,7 +3300,8 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 "profiles": profiles,
                 "runs": rows,
                 "hidden": str(d.resolve()) in hidden_paths,
-                "started": started,
+                "started": mark is not None,
+                "started_at": at if mark and isinstance(at := mark.get("at"), int | float) else None,
             }
         )
     return out

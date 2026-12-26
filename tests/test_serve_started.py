@@ -3,6 +3,7 @@
 taking such a project back never deletes a file somebody put there."""
 
 import json
+import time
 
 import pytest
 
@@ -40,7 +41,8 @@ def test_a_project_without_footage_is_listed(root):
     row = listed(make_client(root))["Shoot"]  # a new server process: the mark is on disk
     assert row["started"] is True and row["hidden"] is False
     assert row["videos"] == [] and row["sources"] == [] and row["runs"] == [] and row["profiles"] == []
-    assert listed(c)["take1"]["started"] is False
+    assert time.time() - 60 < row["started_at"] <= time.time()
+    assert listed(c)["take1"]["started"] is False and listed(c)["take1"]["started_at"] is None
 
 
 def test_folders_rushes_did_not_make_are_not_listed(root, tmp_path):

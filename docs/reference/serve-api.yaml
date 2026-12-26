@@ -867,7 +867,7 @@ paths:
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, hidden, started, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
+      summary: "Take folders under --root: [{take, path, hidden, started, started_at, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -2677,6 +2677,7 @@ components:
         path: {type: string}
         hidden: {type: boolean, description: "the card was removed from the project list (POST /hide); the take itself is untouched"}
         started: {type: boolean, description: "the folder was made (or taken) as a project here or with rushes project new: it is listed even before it has footage. Other folders without a video or a run are not"}
+        started_at: {type: [number, "null"], description: "when that was (epoch seconds)"}
         videos: {type: array, items: {type: string}}
         sources:
           type: array
