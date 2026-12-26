@@ -7,9 +7,9 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.0b2"
 licence = "CC0-1.0"
-values_sha256 = "bc4b347730d0f11f983e4950c44553a791fe45fe53fcadc02b8d4d902d3d6338"
+values_sha256 = "c4bf5514874c09560188198239069971bda3100802aa3be56595a06f9f1dcf67"
 
 [brand_values]
 accent_color = "#FFE500"
@@ -40,6 +40,7 @@ music_mood = "upbeat"
 music_under_db = 20.0
 sfx = "energetic"
 sfx_density = "lively"
+sfx_family = "clean"
 sfx_on = ["moves"]
 
 [thumbnails]

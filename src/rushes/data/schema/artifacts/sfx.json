@@ -31,10 +31,13 @@
           "M_max": {"type": "number"},
           "role": {"enum": ["contact", "answer", "sweep", "grow"], "description": "with a family: the kind of moment, which has one sound"},
           "weight": {"type": "number", "minimum": 0, "maximum": 1, "description": "with a family: how much the moment matters; 0 is 10 dB quieter than 1"},
-          "at": {"type": "number", "description": "with a family: the output time of the picture event (s); t is where the sound peaks"},
+          "at": {"type": "number", "description": "with a family: the output time the picture lands (s): a hit when it appears, a movement when it has arrived; t is where the sound peaks"},
           "semis": {"type": "number", "description": "with a family: semitones from the sound's own pitch"},
           "step": {"type": "integer", "minimum": 0, "description": "with a family: the place in a list of like changes"},
           "quiet": {"type": "array", "items": {"type": "number"}, "description": "with a family: the quiet kept before it (output s)"},
+          "under": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "with a family: the words the sound lies under (output s); without it the sound is in a pause"},
+          "stressed": {"type": "array", "items": {"type": "number"}, "description": "with a family: where the stressed words near it begin (output s)"},
+          "eased_db": {"type": "number", "minimum": 0, "description": "with a family: how much quieter it is made to stay under those words"},
           "file": {"type": "string", "description": "with a family: the sound in work/sfx/"}
         },
         "additionalProperties": true
@@ -45,6 +48,7 @@
     "family": {"type": "string", "description": "sound.sfx_family"},
     "main": {"type": ["array", "null"], "items": {"type": "number"}, "description": "with a family: when the main message is said (output s)"},
     "hushes": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "with a family: where the music goes down for the quiet before an important sound (output s)"},
+    "voice_gain": {"type": "number", "description": "with a family: how loud work/voice_bus.wav is on each side of the mix; that part stays while the music goes down"},
     "limiter_max_db": {"type": "number"},
     "ref_m": {"type": "number"},
     "under_db": {"type": "number"}

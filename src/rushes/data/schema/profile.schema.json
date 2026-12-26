@@ -1665,7 +1665,7 @@
     },
     "sfx_family": {
      "type": "string",
-     "description": "Sounds that belong together: one sound for each kind of moment, louder for what matters more, each on its frame, with quiet around the main message (soft, clean or deep). They replace the pack and generated sounds. off = each sound is chosen on its own.",
+     "description": "Sounds that belong together: one sound for each kind of moment, louder for what matters more, each on its frame, with quiet around the main message (soft, clean or deep). Where nobody pauses they lie under the words, at least 12 dB below each and off the beginning of the stressed ones. They replace the pack and generated sounds. off = each sound is chosen on its own.",
      "enum": [
       "off",
       "soft",
@@ -1675,7 +1675,7 @@
     },
     "sfx_density": {
      "type": "string",
-     "description": "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, reactions). Sounds stay off the words at every density.",
+     "description": "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, reactions). Sounds stay off the words at every density (with sfx_family: in a pause first).",
      "enum": [
       "sparse",
       "lively",

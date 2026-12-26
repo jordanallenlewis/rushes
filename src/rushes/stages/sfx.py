@@ -18,7 +18,9 @@ cache key) is recorded on the event and in ``assets``. A generator failure keeps
 
 ``sound.sfx_family`` (`rushes.audio.sfxfamily`, #1056) gives the sounds one family instead: one sound per kind of moment,
 louder for what matters more, on their frame, with planned quiet. It also reads the changes of the drawn scenes and of the
-large spoken words (``scenes`` and ``type`` in ``sound.sfx_on``). Its sounds are written to ``work/sfx/``.
+large spoken words (``scenes`` and ``type`` in ``sound.sfx_on``). Its sweeps arrive when the picture does, measured on the
+drawn clips (`rushes.audio.landing`). A moment without a pause gets its sound under the words, at least 12 dB below each and
+off the beginning of the stressed ones; punchlines and laughter keep to a pause. The sounds are written to ``work/sfx/``.
 
 ``jokes`` in ``sound.sfx_on`` adds content events: each punchline of ``work/salience.json`` at the end of the line, so
 its sound lands in the pause after it. ``sound.sfx_density`` sets the cap and the minimum gap
@@ -26,6 +28,8 @@ its sound lands in the pause after it. ``sound.sfx_density`` sets the cap and th
 
 Invariants:
 - Kept moments peak on their output frame or are dropped for speech. Test: tests/test_sfx_content.py::test_moment_peaks_follow_kept_frames_and_skip_words
+- A family's sweep arrives with its card, not when the card starts to move. Test: tests/test_sfx_family.py::test_a_sweep_arrives_when_the_drawn_card_does
+- A family's sound under words is 12 dB below each and off the first frames of a stressed one. Test: tests/test_sfx_family.py::test_a_run_puts_sounds_under_the_words_and_passes
 - A punchline's sound starts on the frame after the line, off the words. Test: tests/test_sfx_content.py::test_a_pop_lands_in_the_pause_right_after_each_punchline
 - Without a family the stage has the key, the record and the mix it had before. Test: tests/test_sfx_family.py::test_without_a_family_nothing_changes
 - The sparse density keeps the record and the mix from before the presets. Test: tests/test_sfx_content.py::test_sparse_is_the_record_from_before_the_presets
@@ -44,7 +48,7 @@ import soundfile as sf
 
 from .. import generate
 from ..artifacts import artifact_names, read_artifact, write_artifact
-from ..audio import sfxfamily, soundrun
+from ..audio import landing, sfxfamily, soundrun
 from ..audio import soundscape as ss
 from ..audio.chain import master_limit
 from ..decision_id import assign_ids, ms, rev_of
@@ -82,7 +86,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         values = {k: v for k, v in values.items() if k != "sound.sfx_family"}
         if values.get("sound.sfx_source", "auto") in ("auto", "local:earshot", "earshot"):
             return {**values, "earshot": ctx._shared.get("tool_ready", {}).get("earshot")}
-    return values
+        return values
+    return {**values, "family_version": sfxfamily.VERSION}
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -90,8 +95,20 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed += list(JOKES) if "jokes" in (ctx.p("sound.sfx_on") or []) else []
     if {"moments", "jokes"}.intersection(ctx.p("sound.sfx_on") or []):
         fixed.append("moments.json")
-    fixed += [f for f in FAMILY_FILES if f not in fixed] if _family(ctx) else []
-    return [ctx.w(f) for f in fixed] + soundrun.library_files(ctx, kinds=("sfx",))
+    own: list[Path] = []
+    if _family(ctx):
+        fixed += [f for f in (*FAMILY_FILES, "voice_bus.wav") if f not in fixed]
+        own = _clips(ctx)
+    return [ctx.w(f) for f in fixed] + own + soundrun.library_files(ctx, kinds=("sfx",))
+
+
+def _clips(ctx: Ctx) -> list[Path]:
+    """The drawn clips whose movements a family's sounds arrive with."""
+    on = set(ctx.p("sound.sfx_on") or [])
+    rows = [c for c in _opt(ctx, "graphics", "cues") if "graphics" in on and sfxfamily.graphic(c)[0] not in sfxfamily.HITS]
+    rows += _opt(ctx, "camoverlay", "overlays") if "transitions" in on else []
+    rows += _opt(ctx, "scenes", "scenes") if "scenes" in on else []
+    return [p for c in rows if c.get("clip") and (p := ctx.outdir / str(c["clip"])).is_file()]
 
 
 def _jokes(ctx: Ctx, pieces: list) -> list[dict]:
@@ -179,6 +196,10 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
             "moments.json",
             "scenes.json",
             "type.json",
+            "voice_bus.wav",
+            "graphics/**",
+            "camoverlay/**",
+            "scenes/**",
             *JOKES,
         )
     ],
@@ -305,16 +326,32 @@ def sfx(ctx: Ctx) -> None:
 
 
 def _roles(ctx: Ctx, cands: list[dict], on: set[str], fps: float) -> list[dict]:
-    """The events with the role and the weight they have in a family, and the changes of the scenes and large words."""
+    """The events with the role, the weight and the time they land in a family, and the changes of the scenes and large
+    words."""
     cues = {str(g.get("id", "")): g for g in _opt(ctx, "graphics", "cues")}
+    cams = {str(o.get("id", "")): o for o in _opt(ctx, "camoverlay", "overlays")}
+    moves = {str(m.get("id", "")): m for m in _opt(ctx, "moves", "moves")}
     out = []
     for e in cands:
-        role, weight = sfxfamily.graphic(cues.get(e["ref"], {})) if e["kind"] == "graphic" else sfxfamily.MOMENT[e["kind"]]
-        out.append({**e, "role": role, "weight": weight})
+        own = cues.get(e["ref"], {}) if e["kind"] == "graphic" else cams.get(e["ref"], {}) if e["kind"] == "transition" else {}
+        role, weight = sfxfamily.graphic(own) if e["kind"] == "graphic" else sfxfamily.MOMENT[e["kind"]]
+        e = {**e, "role": role, "weight": weight}
+        if own and role not in sfxfamily.HITS:
+            e["clip"] = str(own.get("clip") or "")
+            e["shape"] = e["kind"] == "transition"
+        elif e["kind"] in ("punch-in", "push-in", "ken-burns"):
+            e["lands"] = e["t"] + sfxfamily.zoomed(moves.get(e["ref"], {}), fps) / fps
+        out.append(e)
     if "scenes" in on:
         out += sfxfamily.scene_events(_opt(ctx, "scenes", "scenes"), fps)
     if "type" in on:
-        out += sfxfamily.type_events(_opt(ctx, "type", "groups"), fps)
+        doc = read_artifact(ctx.w("type.json"), "type") if ctx.w("type.json").exists() else {}
+        out += sfxfamily.type_events(list(doc.get("groups") or []), fps, float(doc.get("appear_s") or 0.0))
+    for e in out:
+        clip, shape, first, clear = (e.pop(k, None) for k in ("clip", "shape", "first", "clear"))
+        if clip is not None and not e.pop("opens", False) and e["role"] not in sfxfamily.HITS:
+            path = ctx.outdir / clip if clip else None
+            e["lands"] = e["t"] + landing.frames(path, fps, max(0, int(first or 0)), clear, bool(shape)) / fps
     return out
 
 
@@ -341,29 +378,38 @@ def _family_mix(
         return [{k: v for k, v in e.items() if k not in ("_ord", "rev")} for e in es]
 
     mix, sr = sf.read(str(ctx.w("mix.wav")), dtype="float32", always_2d=True)
-    words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
+    said = [(a, b) for a, b, *_ in _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))]
+    words = [(*w, s) for w, s in zip(said, sfxfamily.stressed(said, mix, sr), strict=True)]
     main = _main_message(ctx, edl)
     for e in live:
         if e["kind"] == "punchline":  # its moment is the first frame after the line
             e["t"] = np.ceil((e["t"] + sfxfamily.GUARD_S + 0.003) * fps - 1e-6).item() / fps
-    sounds, left = sfxfamily.arrange(clean(live), [(a, b) for a, b, *_ in words], fps, len(mix) / sr, cap, gap, main)
+    sounds, left = sfxfamily.arrange(clean(live), words, fps, len(mix) / sr, cap, gap, main)
     doc |= {"family": family, "main": main and [round(v, 4) for v in main]}
-    doc["skipped"] = sorted([*clean(dropped), *left], key=lambda e: e["t"])
     ctx.events.considering(
         f"sounds of the {family} family on {len(live)} event(s), at most {cap} a minute",
         [{"id": e["id"], "kind": e["kind"], "t": round(e["t"], 3)} for e in live],
-        criteria=["one sound for each kind of moment", "what matters more comes first and is louder", "never on a word"],
+        criteria=["one sound for each kind of moment", "what matters more comes first and is louder", "speech stays first"],
     )
-    if not sounds:
-        doc["reason"] = "no picture event to sound" if not live and not dropped else "no event has room for a sound"
-        write_artifact(ctx.w("sfx.json"), "sfx", doc)
-        log(f"sfx: nothing placed ({doc['reason']})")
-        return
     aj = read_artifact(ctx.w("audio.json"), "audio") if ctx.w("audio.json").exists() else {}
     ref = ((aj.get("stages") or {}).get("voice_bus") or {}).get("M_p95")
     ref = float(ref) if ref is not None else float(np.percentile(ss.momentary(mix, sr), 95))
     under = float(ss.SFX_STYLES[doc["style"]]["under_db"])
-    out, recs, hushes = sfxfamily.mix(mix, sr, sounds, family, ref, under)
+    gain, keep = None, None
+    if (bus := ctx.w("voice_bus.wav")).exists() and any("quiet" in e for e in sounds):
+        voice, vsr = sf.read(str(bus), dtype="float32", always_2d=True)
+        voice = voice.mean(1)
+        if vsr == sr and (gain := sfxfamily.voice_gain(mix, voice, said, sr)) is not None:
+            keep = np.zeros(len(mix), np.float32)
+            n = min(len(mix), len(voice))
+            keep[:n] = voice[:n] * np.float32(gain)
+    out, recs, hushes, quiet = sfxfamily.mix(mix, sr, sounds, family, ref, under, keep)
+    doc["skipped"] = sorted([*clean(dropped), *left, *quiet], key=lambda e: e["t"])
+    if not recs:
+        doc["reason"] = "no picture event to sound" if not live and not dropped else "no event has room for a sound"
+        write_artifact(ctx.w("sfx.json"), "sfx", doc)
+        log(f"sfx: nothing placed ({doc['reason']})")
+        return
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
     sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
     ctx.w(SOUNDS).mkdir(parents=True, exist_ok=True)
@@ -390,6 +436,7 @@ def _family_mix(
         "events": recs,
         "assets": [sfxfamily.record(family, role) for role in sorted({r["role"] for r in recs})],
         "hushes": hushes,
+        **({"voice_gain": round(gain, 6)} if gain is not None else {}),
         "limiter_max_db": round(float(gr.max()), 2),
         "ref_m": round(ref, 1),
         "under_db": under,

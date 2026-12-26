@@ -1,22 +1,31 @@
 """Sound effects that belong together (#1056): ``sound.sfx_family``.
 
 A family has one sound per kind of moment (its *role*): ``contact`` (a click), ``answer`` (a soft pop), ``sweep`` (a large
-movement) and ``grow`` (one thing turns into another). ``events`` gives every moment a role and a weight, ``arrange`` decides
-which ones sound, when and how loud, ``mix`` plays them, and ``check`` measures the rules on the finished mix. The sounds
-are made here for the place they go to: a sweep is as long as its pause allows and ends before the next word.
+movement) and ``grow`` (one thing turns into another). Every moment has a role, a weight and the frame it lands on;
+``arrange`` decides which ones sound and when, ``mix`` plays them, and ``check`` measures the rules on the finished mix.
+The sounds are made here for the place they go to: a sweep is as long as the words leave room.
+
+A sound goes into a pause where there is one. Where somebody speaks all the time it lies under the words: ``VOICE_DB`` below
+each of them, and never on the first frames of a stressed one.
 """
 
 from __future__ import annotations
 
+import math
 import zlib
 from collections import Counter, defaultdict
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import soundfile as sf
 from scipy import signal
 
 from .dsp import db, momentary, undb
 from .soundpack import AUTHOR, LICENCE
 
+VERSION = 2  # of the rules and the sounds: another one plays the sounds again
 ROLES = ("contact", "answer", "sweep", "grow")
 SAY = {"contact": "a click", "answer": "a soft pop", "sweep": "a sweep", "grow": "a growing texture"}
 # contact and answer: the tone (Hz); sweep and grow: where the band starts and arrives (Hz); air: how much noise is in the hits
@@ -33,10 +42,19 @@ MERGE = 3  # frames: changes closer than this are one sound
 QUIET = 4  # frames of quiet before an important small sound
 IMPORTANT = 0.6  # weight from which a small sound is important
 HUSH_DB = 12.0  # dB the music goes down for that quiet
-AFTER_MAIN_S = 1.0  # s without a new sound after the main message
-GUARD_S = 0.05  # s from every word
+DOWN_S, UP_S = 0.05, 0.08  # s on its way down, and back up
+MEET_S = 0.03  # s: a sound and a word are compared over at least this
+AFTER_MAIN_S = (0.6, 1.5)  # s without a new sound after the main message: before an important change, before any other
+VOICE_DB = 12.5  # dB: every sound lies at least this far under the voice
+UNDER_DB = 13.0  # dB: and this far under each word it meets (the check asks for 12)
+EASE_MOST = 8.0  # dB: a sound that had to give way by more is left out
+STRESS = (2, 0.06)  # frames, s: the beginning of a stressed word, which no sound touches, is at least this long
+STRESS_LONG_S = 0.13  # s: a shorter word ("the", "is") carries no stress, however loud
+NEAR = 5  # words on each side a word is compared with
+GUARD_S = 0.05  # s from the words around a pause
 TAIL_S = {"contact": 0.03, "answer": 0.09, "sweep": 0.25, "grow": 0.16}
 TAIL_MIN_S = 0.015  # a sweep into a word ends this fast
+SWELL = 1.6  # how sharply a sweep comes to its peak
 VARY = ((0.0, 0.0), (0.25, -0.8), (-0.25, 0.4), (0.12, -0.4))  # (semitones, dB) of the repeats of one sound
 STEPS_MOST = 12  # semitones a list climbs at most
 
@@ -67,6 +85,8 @@ MOMENT = {
     "reveal": ("sweep", 1.0),
     "scene-change": ("sweep", 0.4),
 }
+SLOW_S = 0.8  # s: a camera move that takes longer is a slow one
+PAUSE_ONLY = ("punchline", "laughter")  # these belong in the pause after the line
 CARD = {"link-card": "contact", "phrase-card": "answer"}  # every other card is a movement
 
 
@@ -80,122 +100,199 @@ def graphic(cue: dict) -> tuple[str, float]:
     return CARD.get(kind, "sweep"), round(float(np.clip((area - 0.05) / 0.55, least, 1.0)), 2)
 
 
+def _lists(changes: list[dict]) -> dict[int, tuple[int, int]]:
+    """``{change: (step, the change its list starts with)}``: three or more like changes in a row are a list or a counter.
+    Things that stand *beside* the first one count it too."""
+    out = {}
+    i = 0
+    while i < len(changes):
+        j = i
+        while j < len(changes) and changes[j]["do"] == changes[i]["do"]:
+            j += 1
+        start = i - (changes[i]["do"] == "beside" and i > 0 and changes[i - 1]["do"] in ("show", "fresh"))
+        if j - start >= 3 and SCENE[changes[i]["do"]][0] in HITS:
+            out |= {k: (k - start, start) for k in range(i, j)}
+        i = j
+    return out
+
+
 def scene_events(scenes: list[dict], fps: float) -> list[dict]:
-    """Every change of the drawn scenes. A run of three or more like changes is a list: its steps rise."""
+    """The start of every drawn scene, which covers the whole frame at once, and each change in it. The steps of a list rise."""
     out = []
     for sc in scenes:
         changes = [c for c in sc.get("changes") or [] if c["do"] in SCENE]
+        if not changes:
+            continue
+        f0 = int(sc.get("f0", changes[0]["f"]))
+        opens = {"kind": "scene", "t": f0 / fps, "ref": f"{sc['id']}:opens", "role": "sweep", "weight": 0.8}
+        out.append(opens | {"clip": str(sc.get("clip") or ""), "opens": True})
+        lists = _lists(changes)
         for i, c in enumerate(changes):
-            role, weight = ("sweep", 0.8) if i == 0 else SCENE[c["do"]]  # the first covers the whole frame
+            role, weight = SCENE[c["do"]]
+            after = min((x["f"] for x in changes if x["f"] > c["f"]), default=None)
             e = {
                 "kind": "scene",
                 "t": c["f"] / fps,
                 "ref": f"{sc['id']}:{c['do']}:{c.get('of') or i}",
                 "role": role,
                 "weight": weight,
+                "clip": str(sc.get("clip") or ""),
+                "first": c["f"] - f0,
+                "clear": None if after is None else after - c["f"],
             }
-            same = [k for k in range(1, len(changes)) if changes[k]["do"] == c["do"]]
-            if i in same and len(same) >= 3 and same == list(range(same[0], same[-1] + 1)) and role == "contact":
-                e["step"], e["list"] = i - same[0], f"{sc['id']}:{c['do']}"
+            if i in lists:
+                e["step"], e["list"] = lists[i][0], f"{sc['id']}:{lists[i][1]}"
             out.append(e)
     return out
 
 
-def type_events(groups: list[dict], fps: float) -> list[dict]:
-    """The large spoken words: one answer for each group that appears, a movement where a scene of them begins."""
+def type_events(groups: list[dict], fps: float, appear_s: float = 0.0) -> list[dict]:
+    """The large spoken words: one answer for each group that appears, a movement where a scene of them begins (it lands
+    when the first word stands, ``appear_s``)."""
     seen: set[str] = set()
     out = []
     for g in groups:
         new = str(g.get("scene")) not in seen
         seen.add(str(g.get("scene")))
         role, weight = ("sweep", 0.7) if new else ("answer", 0.5)
-        out.append({"kind": "type", "t": g["f0"] / fps, "ref": str(g["id"]), "role": role, "weight": weight})
+        e = {"kind": "type", "t": g["f0"] / fps, "ref": str(g["id"]), "role": role, "weight": weight}
+        out.append(e | {"lands": (g["f0"] + (round(0.54 * appear_s * fps) if new else 0)) / fps})
     return out
 
 
+def zoomed(move: dict, fps: float) -> int:
+    """How many frames after its first a camera move is there: a hold at once, a quick zoom when it has zoomed in. A slow
+    one never arrives in one place: its sound marks where it starts."""
+    path = move.get("path") or []
+    scale = [abs(float(p[1]) - float(path[0][1])) for p in path]
+    if len(scale) > 1 and max(scale) > 0:
+        there = next(k for k, v in enumerate(scale) if v >= 0.9 * max(scale))
+    elif move.get("ease") not in (None, "hold"):
+        there = round(0.8 * (int(move.get("f1", 0)) - int(move.get("f0", 0))))
+    else:
+        return 0
+    return there if there <= SLOW_S * fps else 0
+
+
 # ------------------------------------------------------------------------------------------------ which, when, how loud
-def _room(peak: float, words: list[tuple[float, float]], end: float) -> tuple[float, float] | None:
-    """The pause around ``peak``, ``GUARD_S`` away from the words."""
-    if any(a - GUARD_S < peak < b + GUARD_S for a, b in words):
+def stressed(words: Sequence[Sequence[Any]], sound: Any, sr: int) -> list[bool]:
+    """Which words are stressed: long enough to carry it, and at their loudest at least as loud as most words around them.
+    ``sound``: the mix, by samples."""
+    w = max(1, round(0.02 * sr))
+    tops = []
+    for a, b, *_ in words:
+        y = _mono(sound[max(0, round(a * sr)) : max(0, round(b * sr))])
+        k = len(y) // w
+        tops.append(float(db(np.sqrt((y[: k * w].reshape(k, w) ** 2).mean(1).max()))) if k else -120.0)
+    loud = [t > -119 and t >= float(np.median(tops[max(0, i - NEAR) : i + NEAR + 1])) for i, t in enumerate(tops)]
+    return [on and float(b) - float(a) >= STRESS_LONG_S - 1e-6 for on, (a, b, *_) in zip(loud, words, strict=True)]
+
+
+def beginning(fps: float) -> float:
+    """How long the beginning of a stressed word is (s): whole frames."""
+    return max(STRESS[0], math.ceil(STRESS[1] * fps - 1e-6)) / fps
+
+
+def _room(peak: float, taken: list[tuple[float, float]], end: float) -> tuple[float, float] | None:
+    """What is free around ``peak`` between the ``taken`` spans; None inside one."""
+    if any(a < peak < b for a, b in taken):
         return None
-    lo = max((b + GUARD_S for _a, b in words if b + GUARD_S <= peak), default=0.0)
-    return lo, min((a - GUARD_S for a, _b in words if a - GUARD_S >= peak), default=end)
+    return max((b for _a, b in taken if b <= peak), default=0.0), min((a for a, _b in taken if a >= peak), default=end)
 
 
-def place(e: dict, words: list[tuple[float, float]], fps: float, end: float) -> dict | None:
+def place(
+    e: dict, words: Sequence[Sequence[Any]], fps: float, end: float, silence: tuple[float, float] | None = None
+) -> dict | None:
     """The event with its peak ``t``, its start and end: on the frame it belongs to, or as near as its role may lie and the
-    words leave room. None without room."""
+    words leave room. A pause comes first; else the sound lies ``under`` the words, off the beginning of the stressed ones.
+    None without room. ``words``: ``(start, end, stressed)``; one that does not say counts as stressed;
+    ``silence``: nothing sounds there."""
     hit = e["role"] in HITS
     off = HIT_OFF if hit else SWEEP_OFF
     f = round(e["at"] * fps)
     lead = 0.003 * fps if hit else LEAD[0] + round((LEAD[1] - LEAD[0]) * e["weight"])
     least = lead if hit else LEAD[0]
     want = TAIL_S[e["role"]]
-    for d in sorted(range(-off, off + 1), key=lambda d: (abs(d), d)):
-        peak = (f + d) / fps
-        room = _room(peak, words, end)
-        if room is None or peak - least / fps < room[0] - 1e-6:
-            continue
-        tail = min(want, room[1] - peak)
-        if tail < (want if hit else TAIL_MIN_S) - 1e-6:
-            continue
-        before = min(lead / fps, peak - room[0])
-        if not hit:
-            before = int(before * fps + 1e-6) / fps  # whole frames
-        return {
-            **e,
-            "t": peak,
-            "frame": f + d,
-            "lead_s": before,
-            "tail_s": tail,
-            "span": [peak - before, peak + tail],
-            "room": room,
-        }
+    onsets = [float(a) for a, _b, *more in words if not more or more[0]]
+    pauses = [(a - GUARD_S, b + GUARD_S) for a, b, *_ in words]
+    starts = [(a - 1 / fps, a + beginning(fps)) for a in onsets]
+    for under, taken in ((False, pauses), (True, starts)):
+        if under and e["kind"] in PAUSE_ONLY:
+            break
+        taken = taken if silence is None else [*taken, silence]
+        for d in sorted(range(-off, off + 1), key=lambda d: (abs(d), d)):
+            peak = (f + d) / fps
+            room = _room(peak, taken, end)
+            if room is None or peak - least / fps < room[0] - 1e-6:
+                continue
+            tail = min(want, room[1] - peak)
+            if tail < (want if hit else TAIL_MIN_S) - 1e-6:
+                continue
+            before = min(lead / fps, peak - room[0])
+            if not hit:
+                before = int(before * fps + 1e-6) / fps  # whole frames
+            span = [peak - before, peak + tail]
+            got = {**e, "t": peak, "frame": f + d, "lead_s": before, "tail_s": tail, "span": span, "room": room}
+            if under:
+                got["under"] = [[float(a), float(b)] for a, b, *_ in words if a < span[1] and b > span[0]]
+            if near := [round(a, 4) for a in onsets if span[0] - 1 < a < span[1] + 1]:
+                got["stressed"] = near
+            return got
     return None
+
+
+def _touch(a: dict, b: dict) -> bool:
+    return abs(a["frame"] - b["frame"]) < MERGE or (a["span"][0] < b["span"][1] and b["span"][0] < a["span"][1])
 
 
 def arrange(
     events: list[dict],
-    words: list[tuple[float, float]],
+    words: Sequence[Sequence[Any]],
     fps: float,
     end: float,
     cap: int,
     gap: float,
     main: tuple[float, float] | None,
 ) -> tuple[list[dict], list[dict]]:
-    """``(sounds in time order, left out with the reason)``. Each event has ``t`` (its picture), ``role`` and ``weight``;
-    ``main``: when the main message is said."""
+    """``(sounds in time order, left out with the reason)``. Each event has ``t`` (its picture), ``role`` and ``weight``, and
+    ``lands`` where its picture arrives later than it starts; ``main``: when the main message is said."""
     out: list[dict] = []
     left: list[dict] = []
 
     def leave(e: dict, why: str) -> None:
         left.append({k: v for k, v in e.items() if k != "room"} | {"reason": why})
 
-    ready = [{**e, "at": e["t"]} for e in events]
+    def together(e: dict, kept: dict) -> None:
+        leave(e, f"one sound with {kept['ref'] or kept['kind']}, less than {MERGE} frames away")
+
+    ready = [{**e, "at": e.get("lands", e["t"])} for e in events]
+    for e in ready:
+        e.pop("lands", None)
     if main and (near := [e for e in ready if main[0] - 0.5 <= e["at"] <= main[1] + 0.2]):  # one sound marks it
         top = min(near, key=lambda e: (-e["weight"], e["at"]))
         top["weight"], top["main"] = 1.0, True
     # changes that come together are one sound: the one that matters most
-    together: list[list[dict]] = []
+    groups: list[list[dict]] = []
     for e in sorted(ready, key=lambda e: e["at"]):
-        if together and round(e["at"] * fps) - round(together[-1][0]["at"] * fps) < MERGE:
-            together[-1].append(e)
+        if groups and round(e["at"] * fps) - round(groups[-1][-1]["at"] * fps) < MERGE:
+            groups[-1].append(e)
         else:
-            together.append([e])
-    one = []
-    for group in together:
+            groups.append([e])
+    fit = []
+    for group in groups:
         best = max(group, key=lambda e: (e["weight"], e["role"] not in HITS))
-        one.append(best)
         for e in group:
             if e is not best:
-                leave(e, f"one sound with {best['ref'] or best['kind']}, less than {MERGE} frames away")
-    fit = []
-    for e in one:
-        if main and main[1] + 0.2 < e["at"] < main[1] + 0.2 + AFTER_MAIN_S:
-            leave(e, f"kept quiet for {AFTER_MAIN_S:g} s after the main message")
-        elif (p := place(e, words, fps, end)) is None:
-            leave(e, "no room between the words")
-        else:
+                together(e, best)
+        quiet = AFTER_MAIN_S[0] if best["weight"] >= IMPORTANT else AFTER_MAIN_S[1]
+        p = place(best, words, fps, end)
+        if p and main and not best.get("main") and p["t"] > main[1]:
+            p = place(best, words, fps, end, (main[1] - 0.1, main[1] + quiet))
+            if p is None:
+                leave(best, f"kept quiet for {quiet:g} s after the main message")
+        elif p is None:
+            leave(best, "no pause after it" if best["kind"] in PAUSE_ONLY else "no room off the beginning of the stressed words")
+        if p:
             fit.append(p)
     for e in sorted(fit, key=lambda e: (-e["weight"], e["t"])):
         listed = [k for k in out if "step" in e and k.get("list") == e.get("list")]  # the steps of one list are one event
@@ -203,6 +300,8 @@ def arrange(
         once = [k["t"] for k in others if not k.get("more")] + [e["t"]]
         if any(abs(k["t"] - e["t"]) < gap for k in others):
             leave(e, f"within {gap:g} s of a sound that matters more")
+        elif close := next((k for k in out if _touch(k, e)), None):
+            leave(e, f"it would run into {close['ref'] or close['kind']}")
         elif listed:
             out.append({**e, "more": True})
         elif any(sum(1 for t in once if s <= t < s + 60) > cap for s in once if s <= e["t"] < s + 60):
@@ -211,14 +310,18 @@ def arrange(
             out.append(e)
     out.sort(key=lambda e: e["t"])
     n: Counter[str] = Counter()
+    heard: Counter[Any] = Counter()
     for k, e in enumerate(out):
         semis, louder = VARY[n[e["role"]] % len(VARY)]
         n[e["role"]] += 1
+        if "step" in e:  # a semitone from each step that is heard to the next one that is
+            e["step"] = heard[e.get("list")]
+            heard[e.get("list")] += 1
         e["semis"] = float(min(e["step"], STEPS_MOST)) if "step" in e else semis
         e["vary_db"] = louder
         if e["role"] in HITS and e["weight"] >= IMPORTANT:
             quiet0 = e["span"][0] - QUIET / fps
-            clear = quiet0 >= e["room"][0] - 1e-6 and (k == 0 or out[k - 1]["span"][1] <= quiet0 + 1e-6)
+            clear = "under" not in e and quiet0 >= e["room"][0] - 1e-6 and (k == 0 or out[k - 1]["span"][1] <= quiet0 + 1e-6)
             if clear:
                 e["quiet"] = [quiet0, e["span"][0]]
             else:
@@ -253,11 +356,11 @@ def sound(family: str, role: str, sr: int, lead_s: float, tail_s: float, semis: 
     seed = zlib.crc32(f"{family}/{role}".encode())  # the same grain each time the sound comes back
     if role in HITS:
         t = np.arange(n) / sr
-        f = fam[role] * k
+        f, u = fam[role], t * k  # a step up is the same sound played faster, so its pitch is exact
         if role == "contact":
-            y = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.006) + 0.3 * np.sin(2 * np.pi * 2.76 * f * t) * np.exp(-t / 0.002)
+            y = np.sin(2 * np.pi * f * u) * np.exp(-u / 0.006) + 0.3 * np.sin(2 * np.pi * 2.76 * f * u) * np.exp(-u / 0.002)
         else:
-            y = np.sin(2 * np.pi * f * (t + 0.006 * (1 - np.exp(-t / 0.012)))) * np.exp(-t / 0.022)
+            y = np.sin(2 * np.pi * f * (u + 0.006 * (1 - np.exp(-u / 0.012)))) * np.exp(-u / 0.022)
         y = y + fam["air"] * np.random.default_rng(seed).standard_normal(n) * np.exp(-t / 0.002)
         env = np.minimum(1.0, t / 0.002)
     else:
@@ -266,12 +369,25 @@ def sound(family: str, role: str, sr: int, lead_s: float, tail_s: float, semis: 
         if role == "grow":  # grains that come closer together, over a tone that rises with them
             t = np.arange(n) / sr
             rate = 14 + 30 * np.clip(t / max(lead_s, 1e-6), 0, 1)
-            y = y * (0.55 + 0.45 * np.sin(2 * np.pi * np.cumsum(rate) / sr)) + 0.5 * np.sin(
+            beat = np.cumsum(rate) / sr
+            y = y * (0.55 + 0.45 * np.cos(2 * np.pi * (beat - beat[min(a, n - 1)]))) + 0.5 * np.sin(
                 2 * np.pi * np.cumsum(lo * k * (1 + t / max(lead_s, 1e-6))) / sr
             )
-        up = np.sin(np.pi / 2 * (np.arange(a) + 1) / a) ** 2
-        env = np.concatenate([up, np.cos(np.pi / 2 * np.arange(b) / b) ** 2])
+        # it swells into its peak and falls away from it: a round top would have its loudest moment anywhere near it
+        env = np.concatenate([((np.arange(a) + 1) / a) ** SWELL, (1 - np.arange(b) / b) ** SWELL])
     y = y * env
+    if role not in HITS:  # chance in the noise must not put its loudest moment elsewhere: it follows the curve
+        w = max(1, round(0.01 * sr))
+        now, curve = (np.sqrt(np.convolve(x**2, np.ones(w) / w, mode="same")) for x in (y, env))
+        top = min(a, n - 1)
+        follow = now[top] * curve / max(curve[top], 1e-9) / np.maximum(now, 1e-9)
+        y = y * (follow if role == "sweep" else np.minimum(1.0, follow))  # the grains of a texture may dip under it
+        for bump in (0.0, 0.1, 0.2, 0.35, 0.5, 0.75):  # and the landing is marked, as little as it takes
+            z = y * (1 + bump * np.exp(-(((np.arange(n) - top) / (0.006 * sr)) ** 2)))
+            loudest = int(np.argmax(np.convolve(z**2, np.ones(w) / w, mode="same")))
+            if abs(loudest - top) <= 0.004 * sr:
+                break
+        y = z
     fade = min(n, round(0.004 * sr))
     y[n - fade :] *= np.linspace(1, 0, fade)
     return (y / max(1e-9, np.abs(y).max()) * 0.7).astype(np.float32), a if role not in HITS else round(0.003 * sr)
@@ -291,47 +407,139 @@ def record(family: str, role: str) -> dict:
     }
 
 
-def hushed(x: np.ndarray, sr: int, hushes: list[list[float]], at: float = 0.0) -> np.ndarray:
-    """``x`` (which starts at ``at`` s) with the music down in each ``[from, to]``: two frames or so down, straight back up."""
-    if not hushes:
-        return x
-    t = at + np.arange(len(x)) / sr
-    down = np.zeros(len(x))
-    for a, b in hushes:
-        down = np.maximum(down, np.interp(t, [a - 0.05, a, b, b + 0.08], [0, 1, 1, 0]))
-    g = undb(-HUSH_DB * down).astype(np.float32)
-    return x * (g[:, None] if x.ndim > 1 else g)
+def hushed(x: np.ndarray, sr: int, hushes: list[list[float]], at: float = 0.0, keep: np.ndarray | None = None) -> np.ndarray:
+    """``x`` (which starts at ``at`` s) with the music down in each ``[from, to]``: two frames or so down, straight back up.
+    ``keep``: the part of ``x`` that stays, on each side: the voice with the tone of its room."""
+    out = x
+    runs: list[list[list[float]]] = []
+    for h in sorted(hushes):  # those that touch are one curve
+        if runs and h[0] - DOWN_S < max(q[1] for q in runs[-1]) + UP_S:
+            runs[-1].append(h)
+        else:
+            runs.append([h])
+    for run in runs:
+        i = max(0, round((run[0][0] - DOWN_S - at) * sr))
+        j = min(len(x), round((max(q[1] for q in run) + UP_S - at) * sr) + 1)
+        if j <= i:
+            continue
+        t = at + np.arange(i, j) / sr
+        down = np.max([np.interp(t, [a - DOWN_S, a, b, b + UP_S], [0, 1, 1, 0]) for a, b in run], axis=0)
+        g = undb(-HUSH_DB * down).astype(np.float32)
+        stay = np.zeros(j - i, np.float32)
+        if keep is not None and len(part := keep[i:j]):  # the voice may end before the music does
+            stay[: len(part)] = _mono(part)
+        if x.ndim > 1:
+            g, stay = g[:, None], stay[:, None]
+        if out is x:
+            out = x.copy()
+        out[i:j] = stay + (x[i:j] - stay) * g
+    return out
+
+
+def _mono(y: np.ndarray) -> np.ndarray:
+    return np.asarray(y, np.float64).mean(1) if np.ndim(y) > 1 else np.asarray(y, np.float64)
+
+
+def voice_gain(base: np.ndarray, voice: np.ndarray, words: Sequence[Sequence[Any]], sr: int) -> float | None:
+    """How loud the voice bus is in the mix, on each side; None when the mix is not that bus with something under it."""
+    vv = bv = bb = 0.0
+    for a, b, *_ in words:
+        v = np.asarray(voice[max(0, round(a * sr)) : max(0, round(b * sr))], np.float64)
+        y = _mono(base[max(0, round(a * sr)) : max(0, round(b * sr))])
+        n = min(len(v), len(y))
+        vv, bv, bb = vv + float(v[:n] @ v[:n]), bv + float(v[:n] @ y[:n]), bb + float(y[:n] @ y[:n])
+    if vv <= 0 or bb <= 0 or bv <= 0 or 1 - bv * bv / (vv * bb) > 0.1:
+        return None
+    return bv / vv
 
 
 def level(e: dict, under_db: float) -> float:
     """How far the sound lies under the voice (dB)."""
-    return under_db + RANGE_DB * (1 - e["weight"]) - e["vary_db"]
+    return max(under_db, VOICE_DB) + RANGE_DB * (1 - e["weight"]) - e["vary_db"]
+
+
+def against(fx: np.ndarray, base: np.ndarray, sr: int) -> float:
+    """How far a sound lies over (+) or under (-) what is said at the same time (dB): all of it, or the band speech is
+    understood by, whichever is worse."""
+    both = np.stack([np.asarray(fx, np.float64), np.asarray(base, np.float64)])
+    if len(fx) < 32 or not (both[0] ** 2).mean() > 1e-12:
+        return -120.0
+    band = signal.sosfilt(signal.butter(4, [300, 3400], btype="bandpass", fs=sr, output="sos"), both)
+    return max(float(db(np.sqrt((x[0] ** 2).mean())) - db(np.sqrt((x[1] ** 2).mean()))) for x in (both, band))
+
+
+def _meets(span: Sequence[float], word: Sequence[Any], sr: int) -> slice | None:
+    """The samples a sound shares with a word; a very short meeting is measured over ``MEET_S``."""
+    a, b = max(span[0], float(word[0])), min(span[1], float(word[1]))
+    if b <= a:
+        return None
+    more = max(0.0, MEET_S - (b - a)) / 2
+    return slice(max(0, round((a - more) * sr)), round((b + more) * sr))
 
 
 def mix(
-    base: np.ndarray, sr: int, sounds: list[dict], family: str, ref_m: float, under_db: float
-) -> tuple[np.ndarray, list[dict], list]:
-    """``(the mix with the sounds, their records, where the music goes down)``. ``ref_m``: the voice's loudness."""
-    hushes = []
-    for e in sounds:
-        if "quiet" in e:
-            a, b = (round(v * sr) for v in e["quiet"])
-            if db(np.sqrt(np.mean(base[a:b].astype(np.float64) ** 2))) > ref_m - 35:  # else it is quiet as it is
-                hushes.append([round(v, 4) for v in e["quiet"]])
-    out = hushed(base, sr, hushes).copy()
-    recs = []
+    base: np.ndarray, sr: int, sounds: list[dict], family: str, ref_m: float, under_db: float, keep: np.ndarray | None = None
+) -> tuple[np.ndarray, list[dict], list, list[dict]]:
+    """``(the mix with the sounds, their records, where the music goes down, left out with the reason)``. ``ref_m``: the
+    voice's loudness; ``keep``: the voice's part of ``base`` on each side, which does not go down with the music."""
+    recs, left, played = [], [], []
     for e in sounds:
         y, peak = sound(family, e["role"], sr, e["lead_s"], e["tail_s"], e["semis"])
         loud = float(momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr).max())
         g = ref_m - level(e, under_db) - loud
         i = round(e["t"] * sr) - peak
-        lo, hi = max(0, i), min(len(out), i + len(y))
-        out[lo:hi] += (y[lo - i : hi - i] * np.float32(undb(g) * np.sqrt(0.5)))[:, None]  # both sides alike
-        recs.append({**e, "asset": f"{family}-{e['role']}", "gain_db": round(g, 2), "M_max": round(loud + g, 1)})
-    return out, recs, hushes
+        lo, hi = max(0, i), min(len(base), i + len(y))
+        one = (y[lo - i : hi - i] * np.float32(undb(g) * np.sqrt(0.5))).astype(np.float32)
+        worst = -120.0
+        for word in e.get("under") or []:
+            if (at := _meets(e["span"], word, sr)) is not None:
+                part = np.zeros(at.stop - at.start, np.float32)
+                k0, k1 = max(lo, at.start), min(hi, at.stop)
+                if k1 > k0:
+                    part[k0 - at.start : k1 - at.start] = one[k0 - lo : k1 - lo]
+                said = _mono(base[at])
+                worst = max(worst, against(part[: len(said)], said, sr))
+        rec = {**e, "asset": f"{family}-{e['role']}"}
+        if (ease := worst + UNDER_DB) > 0:
+            if ease > EASE_MOST:
+                left.append({**e, "reason": "the words over it are too quiet"})
+                continue
+            rec["eased_db"], g = round(ease, 2), g - ease
+            one = one * np.float32(undb(-ease))
+        played.append((lo, hi, one))
+        recs.append(rec | {"gain_db": round(g, 2), "M_max": round(loud + g, 1)})
+    hushes = []
+    for e in recs:
+        if "quiet" in e:
+            a, b = (round(v * sr) for v in e["quiet"])
+            music = _mono(base[a:b]) - (0 if keep is None else _mono(keep[a:b]))
+            if db(np.sqrt(np.mean(music**2))) > ref_m - 35:  # else it is quiet as it is
+                hushes.append([round(v, 4) for v in e["quiet"]])
+    out = hushed(base, sr, hushes, keep=keep).copy()
+    for lo, hi, one in played:
+        out[lo:hi] += one[:, None]  # both sides alike
+    return out, recs, hushes, left
 
 
 # ------------------------------------------------------------------------------------------------ the finished mix
+class File:
+    """A sound file by samples, ``file[a:b]``, so a long film is never in memory whole. ``gain``: the voice bus as it is in
+    the mix."""
+
+    def __init__(self, path: Path, gain: float | None = None):
+        self.path, self.gain = path, gain
+        info = sf.info(str(path))
+        self.frames, self.rate = info.frames, info.samplerate
+
+    def __len__(self) -> int:
+        return self.frames
+
+    def __getitem__(self, at: slice) -> np.ndarray:
+        a, b = max(0, at.start or 0), min(self.frames, self.frames if at.stop is None else at.stop)
+        x = sf.read(str(self.path), start=min(a, self.frames), frames=max(0, b - a), dtype="float32", always_2d=True)[0]
+        return x if self.gain is None else x.mean(1) * np.float32(self.gain)
+
+
 def _centroid(y: np.ndarray, sr: int) -> float:
     p = np.abs(np.fft.rfft(y * np.hanning(len(y)), 1 << 15)) ** 2
     f = np.fft.rfftfreq(1 << 15, 1 / sr)
@@ -339,111 +547,162 @@ def _centroid(y: np.ndarray, sr: int) -> float:
     return float(np.exp(np.sum(p[on] * np.log(f[on])) / max(1e-20, p[on].sum())))
 
 
-def _tone(y: np.ndarray, sr: int) -> float:
-    p = np.abs(np.fft.rfft(y, 1 << 17))
-    f = np.fft.rfftfreq(1 << 17, 1 / sr)
-    p[f < 100] = 0
-    return float(f[int(p.argmax())])
+def _tone(y: np.ndarray, sr: int, role: str) -> float:
+    """The pitch of a hit in ``y`` (Hz): the one at which a hit of any family fits it best. The strongest line of the
+    spectrum is not enough: a quiet pop under a loud word lies in the trace the limiter leaves."""
+    n = round((0.003 + TAIL_S[role]) * sr)
+    size = 1 << math.ceil(math.log2(len(y) + n))
+    heard = np.fft.rfft(y, size)
+
+    def fits(family: str, semis: float) -> float:
+        one, _ = sound(family, role, sr, 0.003, TAIL_S[role], semis)
+        return float(np.fft.irfft(heard * np.conj(np.fft.rfft(one, size)), size).max() / np.sqrt(np.sum(one**2)))
+
+    best = max(((f, float(k)) for f in FAMILIES for k in np.arange(-2, STEPS_MOST + 2.5, 0.5)), key=lambda c: fits(*c))
+    fine = max(np.arange(best[1] - 0.5, best[1] + 0.51, 0.05), key=lambda k: fits(best[0], float(k)))
+    return FAMILIES[best[0]][role] * 2 ** (float(fine) / 12)
 
 
-def check(done: np.ndarray, base: np.ndarray, sr: int, doc: dict, words: list, fps: float) -> tuple[dict[str, bool], dict]:
+def _over_bed(fx: np.ndarray, bed: np.ndarray, sr: int, top: int) -> float:
+    """How far a sound stands out from what plays with it (dB), at its loudest and where its own energy lies."""
+    w = round(0.03 * sr)
+    a = max(0, min(top - w // 2, len(fx) - w))
+    p, q = (np.abs(np.fft.rfft(x[a : a + w] * np.hanning(len(x[a : a + w])))) ** 2 for x in (fx, bed))
+    own = p > p.max() / 10
+    return float(10 * np.log10(max(1e-20, p[own].sum()) / max(1e-20, q[own].sum())))
+
+
+def check(
+    done: Any, base: Any, sr: int, doc: dict, words: Sequence[Sequence[Any]], fps: float, voice: Any = None
+) -> tuple[dict[str, bool], dict]:
     """The rules measured on the finished mix: ``done`` less ``base`` (the mix before the sounds) is what was added.
-    Returns ``(rule -> kept, numbers)``."""
+    ``voice``: the voice's part of ``base`` on each side. All three by samples, an array or a `File`; only what lies
+    around the sounds is read. Returns ``(rule -> kept, numbers)``."""
     n = min(len(done), len(base))
-    under = hushed(base[:n], sr, doc.get("hushes") or [])
-    fx = done[:n].astype(np.float64) - under
-    mono = fx.mean(1)
-    rows = []
+    hushes = doc.get("hushes") or []
+
+    def pieces(a: int, b: int) -> tuple[np.ndarray, np.ndarray]:
+        """What was added on ``[a, b)``, and what it was added to."""
+        under = hushed(np.asarray(base[a:b]), sr, hushes, a / sr, None if voice is None else voice[a:b])
+        return np.asarray(done[a:b]).astype(np.float64) - under, under
+
+    def loudness(y: np.ndarray) -> float:
+        return float(db(np.sqrt(np.mean(np.asarray(y, np.float64) ** 2))))
+
+    rows, stressed_db, touched = [], [], 0
     by_role: dict[str, list[dict]] = defaultdict(list)
     w = max(1, round(0.01 * sr))
     for e in doc["events"]:
         a, b = max(0, round(e["span"][0] * sr) - w), min(n, round(e["span"][1] * sr) + w)
-        y = mono[a:b]
+        fx, under = pieces(a, b)
+        y, bed = fx.mean(1), under.mean(1)
         env = np.sqrt(np.convolve(y**2, np.ones(w) / w, mode="same"))
         top = int(env.argmax())
         heard = np.flatnonzero(env > env.max() * 0.03)  # 30 dB under its peak
-        peak, start = (a + top) / sr, (a + int(heard[0])) / sr
-        loud = float(momentary(np.pad(fx[a:b], ((0, max(0, round(0.4 * sr) - (b - a))), (0, 0))), sr).max())
-        sides = [float(np.sqrt(np.mean(fx[a:b, c] ** 2))) for c in range(fx.shape[1])]
+        peak, start = (a + top) / sr, (a + int(heard[0])) / sr if heard.size else a / sr
+        loud = float(momentary(np.pad(fx, ((0, max(0, round(0.4 * sr) - len(fx))), (0, 0))), sr).max())
+        sides = [float(np.sqrt(np.mean(fx[:, c] ** 2))) for c in range(fx.shape[1])]
         both = float(np.sqrt(np.mean(y**2)))
         row = {
             "id": e["id"],
             "role": e["role"],
             "weight": e["weight"],
+            "at": round(e["at"], 4),
             "peak_off_frames": round((peak - e["at"]) * fps, 2),
             "early_frames": round((peak - start) * fps, 1),
             "level_lufs": round(loud, 1),
+            "over_bed_db": round(_over_bed(y, bed, sr, top), 1),
             "side_db": round(float(abs(db(sides[0]) - db(sides[-1]))), 2),
             "mono_db": round(float(db(both) - db(max(sides))), 2),
             "semis": e["semis"],
             "vary_db": e["vary_db"],
-            "pitch_hz": round(_tone(y, sr) if e["role"] in HITS else _centroid(y, sr), 1),
+            "eased_db": e.get("eased_db", 0.0),
+            "pitch_hz": round(_tone(y, sr, e["role"]) if e["role"] in HITS else _centroid(y, sr), 1),
         }
+        if doc.get("ref_m") is not None:
+            row["under_voice_db"] = round(doc["ref_m"] - loud, 1)
+        met = [at for word in words if (at := _meets(e["span"], word, sr)) is not None]
+        if met:
+            row["in_words_db"] = round(max(against(*(x.mean(1) for x in pieces(at.start, min(n, at.stop))), sr) for at in met), 1)
+        for t in e.get("stressed") or []:
+            touched += e["span"][0] < t + beginning(fps) - 1e-3 and e["span"][1] > t + 1e-3
+            first = pieces(round(t * sr), min(n, round((t + beginning(fps)) * sr)))
+            if len(first[0]):
+                over = loudness(first[0].mean(1))
+                stressed_db.append(-120.0 if over < -70 else over - loudness(first[1].mean(1)))
         if "quiet" in e:
             q = [round(v * sr) for v in e["quiet"]]
-            still = float(db(np.sqrt(np.mean(done[q[0] : q[1]].astype(np.float64) ** 2))))
-            was = float(db(np.sqrt(np.mean(base[q[0] : q[1]].astype(np.float64) ** 2))))
-            # the frames before are quieter than the sound itself
-            row |= {"quiet_db": round(still, 1), "quiet_was_db": round(was, 1), "peak_db": round(float(db(env.max())), 1)}
-        rows.append(row)
-        by_role[e["role"]].append(row)
-    talk = np.zeros(n, bool)
-    for word in words:
-        talk[max(0, round(float(word[0]) * sr)) : round(float(word[1]) * sr)] = True
-    in_words = (
-        float(db(np.sqrt(np.mean(mono[talk] ** 2)))) - float(db(np.sqrt(np.mean(under[:n].mean(1)[talk] ** 2))))
-        if talk.any()
-        else -120.0
-    )
+            # the frames before are quieter than the sound itself, but the room is still there
+            still = loudness(done[q[0] : q[1]])
+            row |= {"quiet_db": round(still, 1), "quiet_was_db": round(loudness(base[q[0] : q[1]]), 1)}
+            row["peak_db"] = round(float(db(env.max())), 1)
+            row["quiet_frames"] = round((e["quiet"][1] - e["quiet"][0]) * fps, 1)
+            if voice is not None:
+                row["room_db"] = round(loudness(voice[q[0] : q[1]]), 1)
+        rows.append(row | {"start": round(start, 3), "peak": round(peak, 3)})
+        by_role[e["role"]].append(rows[-1])
+    in_words = max((r["in_words_db"] for r in rows if "in_words_db" in r), default=None)
     spread, order, rises, repeats = 0.0, 0.0, [], 0
     for rs in by_role.values():
         plain = [12 * np.log2(r["pitch_hz"]) - r["semis"] for r in rs]
         spread = max(spread, float(max(plain) - min(plain)) if rs[0]["role"] in HITS else 0.0)
-        for x in rs:
-            for y_ in rs:
-                want = RANGE_DB * (x["weight"] - y_["weight"]) + x["vary_db"] - y_["vary_db"]
-                order = max(order, abs(x["level_lufs"] - y_["level_lufs"] - want))
+        # against its weight every sound of a role is equally loud: the extremes are the largest difference
+        same = [r["level_lufs"] - RANGE_DB * r["weight"] - r["vary_db"] + r["eased_db"] for r in rs]
+        order = max(order, max(same) - min(same))
         for r0, r1, r2 in zip(rs, rs[1:], rs[2:], strict=False):
             repeats += all(
                 abs(r["pitch_hz"] / r0["pitch_hz"] - 1) < 0.003 and abs(r["level_lufs"] - r0["level_lufs"]) < 0.2
                 for r in (r1, r2)
             )
-    steps = [(e, r) for e, r in zip(doc["events"], rows, strict=True) if "step" in e]
-    for (e0, r0), (e1, r1) in zip(steps, steps[1:], strict=False):
-        if e1["step"] > e0["step"]:
-            rises.append(round(12 * float(np.log2(r1["pitch_hz"] / r0["pitch_hz"])) - (e1["semis"] - e0["semis"]), 2))
+    lists: dict[Any, list[tuple[dict, dict]]] = defaultdict(list)
+    for e, r in zip(doc["events"], rows, strict=True):
+        if "step" in e:
+            lists[e.get("list")].append((e, r))
+    for steps in lists.values():
+        for (e0, r0), (e1, r1) in zip(steps, steps[1:], strict=False):
+            up = 12 * math.log2(r1["pitch_hz"] / r0["pitch_hz"])
+            rises.append(round(up - (min(e1["step"], STEPS_MOST) - min(e0["step"], STEPS_MOST)), 2))
     times = [e["t"] for e in doc["events"]]
     nearest = min((round((b - a) * fps) for a, b in zip(times, times[1:], strict=False)), default=None)
     main = doc.get("main")
     after = [
-        r["id"]
+        round(r["start"] - main[1], 2)
         for e, r in zip(doc["events"], rows, strict=True)
-        if main and main[1] + 0.2 < e["at"] < main[1] + 0.2 + AFTER_MAIN_S
+        if main and not e.get("main") and r["peak"] > main[1]
     ]
     hits = [r for r in rows if r["role"] in HITS]
     sweeps = [r for r in rows if r["role"] not in HITS]
+    quiet = [r for r in rows if "quiet_db" in r]
+    near = 0.01 * fps  # the peak is measured over 10 ms
     kept = {
         "same_moment_same_sound": spread <= 0.5,
         "loudness_follows_weight": order <= 2.0,
-        "on_their_frame": all(abs(r["peak_off_frames"]) <= HIT_OFF + 0.5 for r in hits)
+        "on_their_frame": all(abs(r["peak_off_frames"]) <= HIT_OFF + near for r in hits)
         and all(
-            abs(r["peak_off_frames"]) <= SWEEP_OFF + 0.5 and LEAD[0] - 1 <= r["early_frames"] <= LEAD[1] + 0.5 for r in sweeps
+            abs(r["peak_off_frames"]) <= SWEEP_OFF + near and LEAD[0] - 1 <= r["early_frames"] <= LEAD[1] + 0.5 for r in sweeps
         ),
         "steps_rise": all(abs(v) <= 0.3 for v in rises),
         "repeats_vary": repeats == 0,
         "changes_are_one_sound": nearest is None or nearest >= MERGE,
-        "quiet_before": all(r["quiet_db"] <= r["peak_db"] - 6 or r["quiet_db"] <= -50 for r in rows if "quiet_db" in r),
-        "quiet_after_main": not after,
-        "under_the_voice": in_words <= -12,
+        "quiet_before": all(
+            r["quiet_frames"] >= QUIET - 0.1 and (r["quiet_db"] <= r["peak_db"] - 6 or r["quiet_db"] <= -50) for r in quiet
+        ),
+        "room_tone_stays": all(r["quiet_db"] >= r["room_db"] - 1.5 for r in quiet if "room_db" in r),
+        "quiet_after_main": not any(v < AFTER_MAIN_S[0] - 0.02 for v in after),
+        "under_the_voice": (in_words is None or in_words <= -12) and all(r.get("under_voice_db", 12) >= 12 for r in rows),
+        # the limiter may move a loud word a little (about -20 dB): that is no sound on it
+        "off_stressed_words": not touched and all(v <= -18 for v in stressed_db),
         "works_in_mono": all(r["side_db"] <= 1 and r["mono_db"] >= -1 for r in rows),
     }
     numbers = {
         "sounds": len(rows),
-        "in_words_db": round(in_words, 1),
+        "in_words_db": in_words,
+        "on_stressed_db": round(max(stressed_db), 1) if stressed_db else None,
         "pitch_spread_semitones": round(spread, 2),
         "level_error_db": round(order, 1),
         "closest_frames": nearest,
         "step_errors_semitones": rises,
+        "quiet_after_main_s": min(after, default=None),
         "rows": rows,
         "broken": [k for k, ok in kept.items() if not ok],
     }

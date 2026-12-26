@@ -614,10 +614,13 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
             r.info["accent_offsets_ms"] = "missing reference mix"
             return
         offsets = []
+        stays = _family_voice(r, doc)
         for event in doc["events"]:
             t = event["t"]
             start = max(0, round(t * sr) - sr)
-            before = sfxfamily.hushed(mono(base, start), sr, doc.get("hushes") or [], start / sr)
+            before = mono(base, start)
+            keep = None if stays is None else stays[start : start + len(before)]
+            before = sfxfamily.hushed(before, sr, doc.get("hushes") or [], start / sr, keep)
             offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr))
         r.info["accent_offsets_ms"] = offsets
         r.gates["accent_sync"] = all(v is not None and abs(v) <= 80 for v in offsets)
@@ -855,13 +858,15 @@ def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tupl
     spans = [e for e in events if e.get("span")]
     if not spans:
         return None, {}
-    on = []
+    on, measured = [], 0
     for e in spans:
         a, b = float(e["span"][0]), float(e["span"][1])
         hit = next((w for w in words if float(w[0]) < b - tol and a + tol < float(w[1])), None)
-        if hit is not None:
+        if hit is not None and e.get("under"):  # a family's sound under words: `sfx_family_gate` measures it against each
+            measured += 1
+        elif hit is not None:
             on.append({"id": e.get("id"), "ref": e.get("ref"), "span": e["span"], "word": str(hit[2]) if len(hit) > 2 else ""})
-    return not on, {"sounds": len(spans), "on_speech": on[:10]}
+    return not on, {"sounds": len(spans), "on_speech": on[:10], **({"under_words": measured} if measured else {})}
 
 
 def _sfx_band_change(ctx: Ctx, events: list[dict], words: list) -> float | None:
@@ -912,19 +917,22 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
             r.info["sfx_speech_band_db"] = round(change, 2)
 
 
+def _family_voice(r: QARun, doc: dict) -> sfxfamily.File | None:
+    """The voice as it is in the mix, which stays while the music goes down for a sound of a family."""
+    bus = r.ctx.w("voice_bus.wav")
+    return sfxfamily.File(bus, float(doc["voice_gain"])) if doc.get("voice_gain") is not None and bus.exists() else None
+
+
 def sfx_family_gate(r: QARun) -> None:
     """``sfx_family``: the rules of a sound family, measured on the finished mix (`sfxfamily.check`)."""
-    import soundfile as sf
-
     doc = r.art("work/sfx.json", "sfx", {}) or {}
     if "sfx" in (r.ctx.p("stages.skip") or []) or not doc.get("family") or not doc.get("events"):
         return
     base, mixed = r.ctx.w("mix.wav"), r.ctx.w("mix_sfx.wav")
     if not base.exists() or not mixed.exists():
         return  # accent_sync fails for a missing mix
-    done, sr = sf.read(mixed, dtype="float32", always_2d=True)
-    fps = output_fps(r.edl)
-    kept, info = sfxfamily.check(done, sf.read(base, dtype="float32", always_2d=True)[0], sr, doc, r.speech_words, fps)
+    done, before = sfxfamily.File(mixed), sfxfamily.File(base)
+    kept, info = sfxfamily.check(done, before, done.rate, doc, r.speech_words, output_fps(r.edl), _family_voice(r, doc))
     r.gates["sfx_family"] = all(kept.values())
     r.info["sfx_family"] = {"rules": kept, **info}
 
