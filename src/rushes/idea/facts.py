@@ -7,6 +7,7 @@ a sentence. It cannot tell whether a sentence is true, and a name at the very st
 
 Invariants:
 - The same number in another form is the same number. Test: tests/test_idea_facts.py::test_the_same_number_in_another_form
+- Opposite numbers need separate sources. Test: tests/test_idea_facts.py::test_opposite_numbers_need_a_source
 - A number that is ten times as much is another one. Test: tests/test_idea_facts.py::test_another_number_is_found
 """
 
@@ -82,35 +83,41 @@ def _digits(word: str) -> float:
         return float("inf")
 
 
-def numbers(text: str) -> dict[float, str]:
-    """Every number of ``text`` by its value, as it is written there. Loose amounts have values below zero."""
-    out: dict[float, str] = {}
+def numbers(text: str) -> dict[float | str, str]:
+    """Numbers by signed value and loose amounts by name, each with its spelling in the text."""
+    out: dict[float | str, str] = {}
     text = re.sub(r"([$€£]\s?\d[\d.,]*)m\b", r"\1M", text)  # "$3m" is money, "3m" a length
     text = re.sub(r"(\d)½", r"\1.5", text).replace("1/2", "½")
-    for sign, said in _PARTS.items():
-        text = text.replace(sign, said)
-    words = [m[0] for m in _WORD.finditer(text.replace("-", " "))]
+    for symbol, said in _PARTS.items():
+        text = text.replace(symbol, said)
+    matches = list(_WORD.finditer(text))
+    words = [m[0] for m in matches]
     k = 0
     while k < len(words):
         w = words[k].lower()
+        before = text[matches[k - 1].start() if k else 0 : matches[k].start()]
+        sign = re.search(r"(?<!\w)(?:[-−]|minus\b|negative\b)\s*(?:[$€£]\s*)?$", before, re.I)
+        if sign and sign[0].startswith("-") and re.search(r"\d\s+$", before[: sign.start()]):
+            sign = None  # a range such as 10 - 20
+        prefix = sign[0] if sign else ""
         if w[0].isdecimal():  # not "²", which is no number of its own
             value, j = _digits(words[k]), k + 1
             while j < len(words) and (more := _SCALE.get(words[j].lower()) or _SHORT.get(words[j])):  # "3 million", "5 bn"
                 value, j = value * more, j + 1
-            out.setdefault(value, " ".join(words[k:j]))
+            out.setdefault(-value if sign else value, prefix + " ".join(words[k:j]))
             k = j
             continue
         if w in _ONES or w in _TENS or (w == "a" and k + 1 < len(words) and words[k + 1].lower() in _SCALE):
             value, j = _spoken(words, k)
             unit = j < len(words) and _UNIT.match(words[j].lower())
-            if value not in _SMALL or (value > 1 and unit):
-                out.setdefault(value, " ".join(words[k:j]))
+            if sign or value not in _SMALL or (value > 1 and unit):
+                out.setdefault(-value if sign else value, prefix + " ".join(words[k:j]))
             k = j
             continue
         if w in _SCALE:
             out.setdefault(float(_SCALE[w]), words[k])
         elif m := _LOOSE.fullmatch(w):
-            out.setdefault(-float(sum(ord(c) * 31**n for n, c in enumerate(m[1].rstrip("s")[:6]))), words[k])
+            out.setdefault(m[1].rstrip("s"), words[k])
         k += 1
     return out
 

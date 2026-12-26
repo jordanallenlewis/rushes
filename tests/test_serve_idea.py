@@ -12,6 +12,7 @@ pytest.importorskip("httpx")
 
 from rushes.idea import script
 
+from .conftest import has_ffmpeg
 from .test_serve_api import AUTH, make_client
 
 URL = "/api/takes/boat/idea"
@@ -111,7 +112,7 @@ def test_a_sentence_becomes_a_storyboard(client, tmp_path):
     assert got["making"]["state"] == "running" and got["making"]["idea"] is True
     assert over(client)["files"][0]["name"] == "line-0100.mov"
     assert asked(tmp_path) == [
-        ["idea", "new", "boat", f"--idea={IDEA}", "--until", "storyboard", "--seconds=20", "--profile", "idea", "--json", "--events", "-"]
+        ["idea", "new", "boat", f"--idea={IDEA}", "--level", "guided", "--seconds=20", "--profile", "idea", "--json", "--events", "-"]
     ]  # fmt: skip
 
 
@@ -139,6 +140,7 @@ def test_words_that_look_like_a_flag_stay_words(client, tmp_path):
         {"idea": 7},
         {"idea": "x" * 2001},
         {"idea": "a\x00b"},
+        {"idea": "a", "level": "never"},
         {"idea": "a", "seconds": 0},
         {"idea": "a", "seconds": 181},
         {"idea": "a", "seconds": True},
@@ -237,3 +239,46 @@ def test_a_sentence_that_failed_is_tried_again(client, take, tmp_path):
     say(client.post("/api/takes/boat/storyboard/make", json={"profile": "idea"}), 202)
     over(client)
     assert asked(tmp_path)[2][:3] == ["storyboard", "make", "boat"]
+
+
+@pytest.mark.parametrize("level", ["hands-on", "guided", "hands-off"])
+def test_the_page_uses_the_chosen_level(client, monkeypatch, level):
+    args = []
+    monkeypatch.setattr(client.app.state.makers, "start", lambda name, prof, flags, what: args.extend(what))
+    say(client.post(URL, json={"idea": IDEA, "level": level}), 202)
+    assert args[args.index("--level") + 1] == level and "--until" not in args
+
+
+def test_a_script_can_be_edited_before_it_is_spoken(client, take, tmp_path):
+    written(take)
+    got = say(change(client, {"do": "say", "line": 1, "text": "The boat sank."}, make=False), 202)
+    assert got["making"] is None and not asked(tmp_path)
+    assert script.load(take)["lines"][0]["say"] == "The boat sank."
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg and ffprobe")
+def test_building_an_approved_idea_also_makes_the_still_and_vertical_cut(client, take):
+    from rushes.idea import film
+    from rushes.profiles import load
+    from rushes.storyboard import approve
+
+    from .test_serve_runs import _wait
+
+    styles = take.parent / "profiles"
+    styles.mkdir()
+    for suffix, w, h in [("", 1280, 720), ("-tall", 720, 1280)]:
+        (styles / f"boat{suffix}.toml").write_text(
+            f'extends = "idea{suffix}"\n[llm]\nprovider = "none"\n[generate]\nprovider = "none"\n'
+            f"[render]\nwidth = {w}\nheight = {h}\n"
+        )
+    written(take, ["The boat comes home."])
+    prof, run = load("boat", [str(styles)]), take / "_rushes" / "boat"
+    film.board(take, run, prof)
+    approve.approve(take, run, prof.name, profile=prof)
+    got = say(client.post("/api/takes/boat/run", json={"profile": "boat", "storyboard": "ask"}), 202)
+    done = _wait(client, got["run_id"], lambda v: v["state"] in ("done", "failed"), secs=180)
+    assert done["state"] == "done", done["stderr_tail"]
+    assert done["events_run"] and (run / "out/master.mp4").is_file()
+    assert (run / "out/still.png").is_file()
+    assert (run.parent / "boat-tall/out/master.mp4").is_file()

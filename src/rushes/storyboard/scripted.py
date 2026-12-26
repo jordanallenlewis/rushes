@@ -9,6 +9,7 @@ A line's drawing is no picture of the storyboard. Like every drawn scene it foll
 
 Invariants:
 - Every line is a part of its own, in the order of the script, with its reason. Test: tests/test_storyboard_scripted.py::test_every_line_is_a_part
+- Every part of a split line carries its mark. Test: tests/test_idea_faults.py::test_each_part_of_a_split_line_needs_approval
 - A line that changes leaves the parts, edits and approvals of the others. Test: tests/test_storyboard_scripted.py::test_another_line_keeps_its_part_its_edits_and_its_approval
 - A project without a script is read as before. Test: tests/test_storyboard_scripted.py::test_without_a_script_nothing_changes
 - A change of the script is not drawn before its storyboard was made. Test: tests/test_storyboard_scripted.py::test_a_change_waits_for_its_storyboard
@@ -110,8 +111,9 @@ def shown(take: Path | str, doc: dict, board: dict) -> bool:
     """Whether a storyboard shows this script with what lies there for its lines now. Work can stop between the two."""
     if doc != made(take) or (now := of(take)) is None:
         return False
+    expected = {script.file_of(ln): mark(ln) for ln in now["lines"]}
     there = {(b["at"]["file"], b.get("line")) for b in [*board["beats"], *board["left_out"]]}
-    return all((script.file_of(ln), mark(ln)) in there for ln in now["lines"])
+    return {(name, stamp) for name, stamp in there if name in expected} == expected.items()
 
 
 def on_ground(take: Path | str, file: str) -> bool:
@@ -181,16 +183,16 @@ def fill(plan: Plan, look: dict, units: list[dict], doc: dict) -> Plan:
         if ln is None:
             continue
         u["rank"] = round(ln["n"] + u["t0"] / 100, 4)  # its place in the script: a longer line before it changes nothing
+        plan.notes[u["n"]] = {"line": mark(ln)}
         if u["file"] in done:
             continue
         done.add(u["file"])
         plan.starts.add(u["n"])
         why = [ln.get("why") or "", f"Source: {ln['source']}." if ln.get("source") else ""]
         note: dict[str, Any] = {"title": ln.get("title") or "", "why": " ".join(w for w in why if w) or WHY}
-        note["line"] = mark(ln)
         if seen := _over(ln, rows):
             note["seen"] = seen
-        plan.notes[u["n"]] = note
+        plan.notes[u["n"]].update(note)
     plan.title, plan.point, plan.by = doc["title"], doc.get("point", ""), "script"
     return plan
 

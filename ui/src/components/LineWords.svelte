@@ -13,7 +13,7 @@
   const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
   const changed = $derived(flat(words) !== line.say || flat(source) !== (line.source ?? ''));
   /** A number or a name the idea does not hold: only the person knows where it comes from. */
-  const asks = $derived(!!line.source || line.problems.some((p) => p.includes('(source)')));
+  const asks = $derived(draft.source !== undefined || !!line.source || line.problems.some((p) => p.includes('(source)')));
   const sentence = (p: string) => (p[0].toUpperCase() + p.slice(1)).replace(' (source)', '').replace(/[^.!?]$/, '$&.');
   const type = (what: { say?: string; source?: string }) => { idea.drafts[line.n] = { ...draft, ...what }; };
 

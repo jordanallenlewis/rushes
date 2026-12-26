@@ -128,3 +128,30 @@ def test_a_script_is_read_as_it_was_saved(tmp_path):
     with pytest.raises(RushesError) as e:
         script.load(tmp_path)
     assert e.value.kind == "usage"
+
+
+def test_a_new_source_keeps_the_drawing_and_the_writer():
+    picture = {"kind": "drawn", "show": [{"icon": "dog", "at": "dog"}]}
+    doc = a_script({"say": "The dog sleeps.", "picture": picture, "source": "Park log"}, by="agent")
+    script.change(doc, [{"do": "say", "line": 1, "text": " The  dog sleeps. ", "source": "Shelter log"}])
+    line = doc["lines"][0]
+    assert line["source"] == "Shelter log" and line["picture"] == picture
+    assert script.writer(doc, line) == "agent"
+
+
+def test_other_words_keep_a_file_picture():
+    picture = {"kind": "file", "file": "dog.jpg"}
+    doc = a_script({"say": "The dog sleeps.", "picture": picture})
+    script.change(doc, [{"do": "say", "line": 1, "text": "The dog wakes up."}])
+    assert doc["lines"][0]["picture"] == picture
+
+
+def test_a_recording_is_not_requested_for_a_rejected_edit():
+    doc, imports = a_script("The dog sleeps."), []
+    with pytest.raises(RushesError, match="no line"):
+        script.change(
+            doc,
+            [{"do": "record", "line": 1, "file": "me.wav"}, {"do": "remove", "line": 2}],
+            lambda line, file: imports.append(file),
+        )
+    assert not imports

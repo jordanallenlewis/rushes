@@ -7,6 +7,7 @@ The voice is any provider of ``[generate]``. Where there is none, every line is 
 words stand on the screen. A person's own recording (``script.record``) goes through the same steps, with its own picture.
 
 Invariants:
+- A rejected batch imports no recordings. Test: tests/test_idea_film.py::test_a_rejected_batch_imports_no_recordings
 - Only a line that changed is spoken again; the files of the others stay as they are. Test: tests/test_idea_speak.py::test_only_the_changed_line_is_spoken_again
 - A line file that somebody put there by hand is never written over. Test: tests/test_idea_speak.py::test_a_file_of_the_person_stays
 - One voice for the whole film: a line that cannot be spoken stops, with the reason. Test: tests/test_idea_speak.py::test_a_line_that_fails_stops
@@ -17,11 +18,12 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import shutil
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -156,8 +158,8 @@ def still_by_hand(take: Path, numbers: list[int], wanted: list[dict]) -> list[st
     return [f"{f} was put there by hand and goes on playing. Take it away first." for f in files if ledger.theirs(Path(take) / f)]
 
 
-def own_recording(take: Path, line: dict, file: str) -> str:
-    """Copy a person's recording of one line into the project's folder; its name there."""
+def own_recording(take: Path, line: dict, file: str, copies: dict[Path, Path] | None = None) -> str:
+    """Check a recording and return its name. A batch collects the copies until all files have passed."""
     src = Path(file).expanduser()
     if not src.is_file() or src.suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
         raise RushesError(
@@ -184,11 +186,25 @@ def own_recording(take: Path, line: dict, file: str) -> str:
     name = f"own-{line['n']:04d}-{sha256_of(src)[:8]}{ext}"
     if (dst := Path(take) / OWN / name).parent.is_file():
         raise RushesError("usage", f"{OWN} is a file here, and your recordings go into a folder of that name.", fix="rename it")
-    if not dst.is_file():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_write(dst) as tmp:
-            shutil.copyfile(src, tmp)
+    if copies is None:
+        with import_recordings({dst: src}):
+            return name
+    copies[dst] = src
     return name
+
+
+@contextlib.contextmanager
+def import_recordings(copies: dict[Path, Path]) -> Iterator[None]:
+    """Keep new recordings only if every copy and the script save succeed."""
+    with contextlib.ExitStack() as undo:
+        for dst, src in copies.items():
+            if dst.is_file():
+                continue
+            with atomic_write(dst) as tmp:
+                shutil.copyfile(src, tmp)
+            undo.callback(dst.unlink, missing_ok=True)
+        yield
+        undo.pop_all()
 
 
 def _filmed(s: dict) -> bool:

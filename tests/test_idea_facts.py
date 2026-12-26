@@ -43,3 +43,29 @@ def test_a_number_is_read_once():
         150200.0: "one hundred and fifty thousand and two hundred"
     }
     assert names("Then Anna met Bob. Clara left.") == ["Anna", "Bob"]
+
+
+@pytest.mark.parametrize(
+    ("negative", "positive"),
+    [
+        ("-20", "20"),
+        ("−20", "+20"),
+        ("-2.5", "2,5"),
+        ("-12k", "12000"),
+        ("-3 million", "3000000"),
+        ("-20%", "20%"),
+        ("-20°C", "20°C"),
+        ("minus twenty", "twenty"),
+        ("negative 20", "20"),
+        ("- 20", "20"),
+    ],
+)
+def test_opposite_numbers_need_a_source(negative, positive):
+    assert unsourced(f"It reached {positive} degrees.", f"Winter temperatures reach {negative} degrees.")
+    assert unsourced(f"It reached {negative} degrees.", f"Winter temperatures reach {positive} degrees.")
+
+
+def test_a_minus_is_different_from_a_hyphen():
+    assert unsourced("minus twenty-five degrees", "−25 degrees") is None
+    assert unsourced("20 to 25 degrees", "20-25 degrees") is None
+    assert unsourced("19", "COVID-19") is None

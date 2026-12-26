@@ -5,8 +5,10 @@ Nothing here edits or renders. ``board`` brings the recordings in line with the 
 of a finished drawing.
 
 Invariants:
-- Nothing is spoken before the script is good, and nothing is rendered before the storyboard is approved.
+- No pictures or speech before the script passes its checks. Test: tests/test_idea_pictures.py::test_missing_files_stop_the_script_before_any_picture_is_made
+- Nothing is rendered before the storyboard is approved.
   Test: tests/test_idea_film.py::test_nothing_heavy_before_the_plan_is_good
+- A full studio build also makes the still and vertical cut. Test: tests/test_serve_idea.py::test_building_an_approved_idea_also_makes_the_still_and_vertical_cut
 - The vertical cut follows the storyboard that was approved, part by part, or it waits.
   Test: tests/test_idea_film.py::test_the_vertical_cut_is_what_was_approved
 - The recordings do not change under a run. Test: tests/test_idea_faults.py::test_the_lines_stay_while_a_film_is_made
@@ -74,10 +76,9 @@ def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda k
 
     doc = script.load(take)
     ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
-    script.refuse(doc, None, str(ctx.p("transcribe.language", "en")))  # its files may still be on their way
     with _nobody_films(take):
-        got = pictures.make(ctx, doc)
         script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
+        got = pictures.make(ctx, doc)
         made = speak.make(ctx, doc, tell)
         scripted.keep(take, doc)
     notices = [*got["notices"], *made["notices"]]
@@ -192,6 +193,11 @@ def film(take: Path, run: Path, prof: Any, tall: Any = None, flags: list[str] | 
     flags = flags or []
     ready(take, run, prof)
     _run(take, prof, flags)
+    return finish(take, run, prof, tall, flags)
+
+
+def finish(take: Path, run: Path, prof: Any, tall: Any, flags: list[str]) -> dict:
+    """Make the still and vertical cut after the main run succeeds."""
     out: dict[str, Any] = {"video": str(run / "out" / "master.mp4"), "vertical": None, "still": None, "notices": []}
     if (still := make_still(run)) is not None:
         out["still"] = str(still)

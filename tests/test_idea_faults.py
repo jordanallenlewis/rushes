@@ -756,3 +756,24 @@ def test_the_mark_of_a_line_looks_like_no_telephone_number():
     """An assistant approved its storyboard and got no answer: the mark held eight digits in a row."""
     marks = {scripted.mark({"say": f"Line {k}.", "picture": {"kind": "auto"}}) for k in range(300)}
     assert len(marks) == 300 and not any(c.isdigit() for m in marks for c in m)
+
+
+def test_each_part_of_a_split_line_needs_approval(take, tmp_path):
+    words = (
+        "We make a special batch of delicious homemade chocolate cookies for the neighborhood every evening "
+        "and deliver them safely to your doorstep while they're still warm from the oven."
+    )
+    prof, run = profile(tmp_path, voice=False), take / "_rushes" / "idea"
+    script.save(take, a_script(words))
+    board = film.board(take, run, prof)["board"]
+    assert len(board["beats"]) == 2
+    assert scripted.shown(take, script.load(take), board)
+    board["beats"][1].pop("line", None)
+    assert not scripted.shown(take, script.load(take), board)
+    steer.change(take, run, prof, [{"do": "leave_out", "part": 1}])
+    approve.approve(take, run, "idea", profile=prof)
+    script.save(take, a_script(words.replace("still", "never")))
+    film.board(take, run, prof)
+    assert steer.view(take, run, prof)["approval"]["state"] == "changed"
+    with pytest.raises(RushesError, match="changed after"):
+        film.ready(take, run, prof)

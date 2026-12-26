@@ -1,0 +1,1 @@
+The studio follows the chosen review level and makes the vertical cut and still. Script edits keep new drafts and drawings, changed lines need fresh approval, and Rushes checks signed numbers, missing pictures and recording changes before it starts work.

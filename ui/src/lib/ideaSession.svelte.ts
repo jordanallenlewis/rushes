@@ -27,12 +27,13 @@ export class IdeaSession {
     return this.script?.lines.find((l) => `line-${String(l.n).padStart(4, '0')}.mov` === file) ?? null;
   }
   async say(line: ScriptLine, text: string, source: string): Promise<void> {
+    const sent = this.drafts[line.n];
     this.sending = true;
     try {
-      const got = await this.b.client.ideaChange(this.b.take, this.b.profile, [{ do: 'say', line: line.line, text, ...(source ? { source } : {}) }]);
+      const got = await this.b.client.ideaChange(this.b.take, this.b.profile, [{ do: 'say', line: line.line, text, ...(source ? { source } : {}) }], this.b.answer?.state !== 'none');
       this.asked++; // an answer from before the change says the old words
       this.script = got.script;
-      delete this.drafts[line.n];
+      if (this.drafts[line.n] === sent) delete this.drafts[line.n];
       this.b.making = got.making;
       await this.b.refresh();
     } finally { this.sending = false; }

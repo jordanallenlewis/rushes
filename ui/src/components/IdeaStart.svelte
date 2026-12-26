@@ -1,17 +1,23 @@
 <script lang="ts">
   // The way in without a recording (#904): one sentence becomes a script, a voice and a storyboard.
   import { app } from '../lib/app.svelte';
+  import { autonomy } from '../lib/autonomy.svelte';
 
   let { take }: { take: string } = $props();
   let idea = $state('');
   let starting = $state(false);
   const PROFILE = 'idea';
+  const actions = {
+    'hands-on': 'Write the script',
+    guided: 'Make a storyboard from it',
+    'hands-off': 'Make the video',
+  };
 
   async function start() {
     if (!idea.trim() || starting) return;
     starting = true;
     try {
-      await app.client.ideaNew(take, idea.trim(), PROFILE);
+      await app.client.ideaNew(take, idea.trim(), PROFILE, autonomy.level);
       app.go({ view: 'storyboard', take, profile: PROFILE, section: undefined });
     } catch (e) { app.error(e, 'Could not start'); } finally { starting = false; }
   }
@@ -21,8 +27,10 @@
   <h3 id="idea-title">No footage?</h3>
   <label for="idea-text">Say in one sentence what the video should be</label>
   <textarea class="input" id="idea-text" rows="2" maxlength="2000" bind:value={idea}></textarea>
-  <div><p>Rushes speaks it and shows it, and you see a storyboard first. Without an AI service it says only your own words.</p>
-    <button class="btn" disabled={!idea.trim() || starting}>{starting ? 'Starting…' : 'Make a storyboard from it'}</button></div>
+  <div><p>{#if autonomy.level === 'hands-on'}Read and change the script before Rushes speaks it.
+    {:else if autonomy.level === 'hands-off'}Rushes makes the video without waiting for approval.
+    {:else}You can review the storyboard before Rushes makes the video.{/if}</p>
+    <button class="btn" disabled={!idea.trim() || starting}>{starting ? 'Starting…' : actions[autonomy.level]}</button></div>
 </form>
 
 <style>

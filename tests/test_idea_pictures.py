@@ -80,3 +80,15 @@ def test_a_service_that_fails_is_told(tmp_path, painter):
     painter.broken = True
     got = pictures.make(ctx(tmp_path), a_doc())
     assert got["made"] == [] and "could not be made" in got["notices"][0] and "out of paint" in got["notices"][0]
+
+
+def test_missing_files_stop_the_script_before_any_picture_is_made(tmp_path, painter):
+    from rushes.contract import RushesError
+    from rushes.idea import film
+
+    c, doc = ctx(tmp_path), a_doc()
+    doc["lines"][1]["picture"] = {"kind": "file", "file": "sunset.jpg"}
+    script.save(c.take, doc)
+    with pytest.raises(RushesError, match="sunset.jpg"):
+        film.board(c.take, c.take / "_rushes" / "idea", c.profile)
+    assert not painter.asked and not (c.take / pictures.made_file(doc["lines"][0])).exists()

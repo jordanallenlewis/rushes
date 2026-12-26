@@ -21,7 +21,9 @@ rushes idea film rain
 Leave `--script` out when an AI service or nobody writes. **With nobody, your sentence is the whole script**: one sentence gives a video
 of one line, a few seconds long. Several sentences give several lines.
 
-In the studio: **New project**, then **No footage?** in the second step.
+In the studio, choose **New project**, then **No footage?** in the second step. The [interaction level](#3-where-it-stops)
+decides where Rushes pauses. On Hands-on, save each correction with **Say this instead**, then choose **Make storyboard**
+when the script is ready. **Approve and build** makes the video, the vertical cut and the still.
 
 The results are in `rain/_rushes/idea/out/` (`master.mp4`, `still.png`) and `rain/_rushes/idea-tall/out/master.mp4`.
 The still is the last picture of a drawing, or the large words where nothing is drawn.

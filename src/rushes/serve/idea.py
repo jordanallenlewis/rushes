@@ -5,6 +5,7 @@ command (``rushes idea new`` or ``rushes idea make``), so progress, Stop and the
 A change of the script is carried out inside this process, under the lock the command takes.
 
 Invariants:
+- The level decides where an idea stops. Test: tests/test_serve_idea.py::test_the_page_uses_the_chosen_level
 - A project that holds recordings or has a script gets no new one. Test: tests/test_serve_idea.py::test_a_project_that_is_in_use_is_refused
 - No path of this computer comes in through the page. Test: tests/test_serve_idea.py::test_a_recording_by_path_is_refused
 - A change that is refused starts nothing and changes nothing. Test: tests/test_serve_idea.py::test_a_wrong_change_changes_nothing
@@ -71,11 +72,14 @@ def _free(take: str, makers: story_mod.Makers, runs: Runs) -> None:
 
 
 def new(take: Path, name: str, prof: str, flags: list[str], body: dict, makers: story_mod.Makers, runs: Runs) -> dict:
-    """Start with the person's sentence: script, voice, storyboard."""
-    from ..idea import script  # noqa: PLC0415
+    """Start with the person's sentence and stop where the chosen level says."""
+    from ..idea import film, script  # noqa: PLC0415
 
     idea, seconds = body.get("idea"), body.get("seconds")
-    if set(body) - {"idea", "seconds", "profile"} or not isinstance(idea, str) or NO_TEXT.search(idea):
+    level = body.get("level", "guided")
+    if level not in film.LEVELS:
+        raise RushesError("usage", "Choose Hands-on, Guided or Hands-off before starting the video.")
+    if set(body) - {"idea", "seconds", "profile", "level"} or not isinstance(idea, str) or NO_TEXT.search(idea):
         raise RushesError("usage", "This is not an idea in words.", fix='send {"idea": "one sentence"}')
     idea = " ".join(idea.split())
     if not idea:
@@ -93,7 +97,7 @@ def new(take: Path, name: str, prof: str, flags: list[str], body: dict, makers: 
         if why := script.in_the_way(take):
             fix = "Change it in the storyboard, or make a new project." if _has(take) else "Make a new project for the idea."
             raise RushesError("usage", f"This project {why}.", fix=fix)
-        what = ["idea", "new", name, f"--idea={idea}", "--until", "storyboard"]
+        what = ["idea", "new", name, f"--idea={idea}", "--level", level]
         what += [f"--seconds={seconds:g}"] if seconds is not None else []
         # the list of projects leaves out a folder without a recording or a run, and the page then says it is gone
         guard.confine(take, "_rushes", prof).mkdir(parents=True, exist_ok=True)
@@ -103,11 +107,12 @@ def new(take: Path, name: str, prof: str, flags: list[str], body: dict, makers: 
 def change(
     take: Path, name: str, prof: str, flags: list[str], dirs: list[str], body: dict, makers: story_mod.Makers, runs: Runs
 ) -> dict:
-    """Carry out the page's changes, all or none, and make the storyboard again."""
+    """Carry out the page's changes, all or none, and optionally make the storyboard again."""
     from ..idea import script, speak  # noqa: PLC0415
 
     wanted = body.get("changes")
-    if set(body) - {"changes", "profile"} or not isinstance(wanted, list):
+    make = body.get("make", True)
+    if set(body) - {"changes", "profile", "make"} or not isinstance(wanted, list) or not isinstance(make, bool):
         raise RushesError(
             "usage", "Send the changes of the script.", fix='{"changes": [{"do": "say", "line": 1, "text": "..."}]}'
         )
@@ -129,7 +134,7 @@ def change(
             doc = script.load(take)
             said = script.change(doc, wanted, by=origin.at_page())
             script.save(take, doc)
-        making = makers.start(name, prof, flags, ["idea", "make", name])
+        making = makers.start(name, prof, flags, ["idea", "make", name]) if make else None
     return {"changed": said, "script": show(take, prof, dirs), "making": making}
 
 

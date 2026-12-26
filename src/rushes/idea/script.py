@@ -8,6 +8,7 @@ A line's number never changes, because its recording (``line-0200.mov``) and so 
 Invariants:
 - A number or a name the person did not say needs a source. Test: tests/test_idea_script.py::test_a_fact_needs_a_source
 - A line keeps its number whatever happens to the others. Test: tests/test_idea_script.py::test_a_line_keeps_its_number
+- A new source keeps the drawing and writer. Test: tests/test_idea_script.py::test_a_new_source_keeps_the_drawing_and_the_writer
 - A call that holds one wrong change changes nothing. Test: tests/test_idea_script.py::test_one_wrong_change_changes_nothing
 """
 
@@ -342,8 +343,9 @@ def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[
             raise _no(f"This picture is not understood: {e.message[:200]}", "see docs/how-to/idea.md")
     new_, said = copy.deepcopy(doc), []
     places = [ln["n"] for ln in new_["lines"]]  # lines keep these places for the whole call
+    recordings: dict[int, tuple[dict, str]] | None = {} if own is not None else None
     for c in wanted:
-        said.append(_one(new_, c, places, own, by))
+        said.append(_one(new_, c, places, recordings, by))
     if not new_["lines"]:
         raise _no("A script needs at least one line.", "keep one")
     try:
@@ -356,6 +358,10 @@ def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[
             "and a file you put in the folder for a line by hand needs the line's new number."
         )
     _validate(new_)
+    if recordings:
+        for row, file in recordings.values():
+            row["record"] = own(row, file)
+        _validate(new_)
     doc.clear()
     doc.update(new_)
     return said
@@ -369,7 +375,7 @@ def _validate(doc: dict) -> None:
         raise _no(f"{at}: {e.message[:200]}", "see docs/how-to/idea.md")
 
 
-def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
+def _one(doc: dict, c: dict, places: list[int], recordings: dict[int, tuple[dict, str]] | None, by: str) -> str:
     do, lines, text = c["do"], doc["lines"], clean(c.get("text") or "")
     if do == "language":
         if not re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]+)*", text):
@@ -406,6 +412,8 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
     row = next((ln for ln in lines if n <= len(places) and ln.get("n") == places[n - 1]), None)
     if row is None:
         raise _no(f"There is no line {n}.", f"the script has {len(places)} lines")
+    if do in ("remove", "speak") and recordings is not None:
+        recordings.pop(n, None)
     if do == "remove":
         lines.remove(row)
         doc["gone"] = sorted({*(doc.get("gone") or []), row["n"]})
@@ -413,15 +421,17 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
     if do == "say":
         if not text:
             raise _no("say needs `text`", "to take the line out use remove")
-        row |= {"say": text, "by": by}
-        row.pop("source", None)  # it was about the words before
+        changed = row["say"] != text
+        if changed:
+            row |= {"say": text, "by": by}
+        row.pop("source", None)
         if c.get("source"):
             row["source"] = c["source"]
         told = f"Line {n} says: “{text}”"
-        if row["picture"]["kind"] == "drawn":  # it was tied to words that may be gone
+        if changed and row["picture"]["kind"] == "drawn":  # it was tied to words that may be gone
             row["picture"] = dict(AUTO)
             told += ". Its drawing follows the new words."
-        if row.get("record") and row.get("recorded") != text:
+        if (row.get("record") or (recordings and n in recordings)) and row.get("recorded") != text:
             told = told.rstrip(".") + ". It is still your recording of the words before: record it again."
         return told
     if do == "why":
@@ -436,9 +446,10 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
         row.pop("record", None)
         row.pop("recorded", None)
         return f"Line {n} is said by the made voice again."
-    if "file" not in c or own is None:
+    if "file" not in c or recordings is None:
         raise _no("record needs `file`", "name the recording of this line")
-    row |= {"record": own(row, c["file"]), "recorded": row["say"]}
+    recordings[n] = row, c["file"]
+    row["recorded"] = row["say"]
     return f"Line {n} is your own recording {Path(c['file']).name}."
 
 

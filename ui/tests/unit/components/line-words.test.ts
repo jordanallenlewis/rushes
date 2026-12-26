@@ -38,7 +38,7 @@ it('sends other words by the place of the line, and shows that it is being made'
   expect(send()).toBeDisabled();
   await fireEvent.input(box, { target: { value: 'It fell.' } });
   await fireEvent.click(send());
-  expect(change).toHaveBeenCalledExactlyOnceWith('boat', 'idea', [{ do: 'say', line: 2, text: 'It fell.' }]);
+  expect(change).toHaveBeenCalledExactlyOnceWith('boat', 'idea', [{ do: 'say', line: 2, text: 'It fell.' }], true);
   await waitFor(() => expect(b.busy).toBe(true));
   expect(idea.lineOf('line-0200.mov')?.say).toBe('It fell.');
 });
@@ -60,11 +60,26 @@ it('says what is wrong with the line and takes the source of a number', async ()
   expect(screen.getByText('The number 42 is not in your idea. Look whether it is right, or say where it comes from.')).toBeVisible();
   await fireEvent.input(screen.getByLabelText('Where it comes from'), { target: { value: 'The log' } });
   await fireEvent.click(send());
-  expect(change).toHaveBeenCalledWith('boat', 'idea', [{ do: 'say', line: 2, text: 'It fell by 42 metres.', source: 'The log' }]);
+  expect(change).toHaveBeenCalledWith('boat', 'idea', [{ do: 'say', line: 2, text: 'It fell by 42 metres.', source: 'The log' }], true);
 });
 
 it('does not offer other words for a recording of the person', () => {
   open(line({ record: 'own-0200-aa.mov' }));
   expect(screen.getByText('Your own recording plays here.')).toBeVisible();
   expect(screen.queryByRole('button')).toBeNull();
+});
+
+it.each(['Says', 'Where it comes from'])('keeps a new draft of %s typed during a save', async (label) => {
+  const { idea, change, rerender } = open(line({ source: 'The log' }));
+  let finish!: (value: unknown) => void;
+  change.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const box = screen.getByLabelText(label);
+  await fireEvent.input(box, { target: { value: label === 'Says' ? 'It fell.' : '' } });
+  await fireEvent.click(send());
+  await fireEvent.input(box, { target: { value: 'Another correction' } });
+  const saved = line({ say: label === 'Says' ? 'It fell.' : 'The water went down.' });
+  finish({ script: script(saved), making: { state: 'running' } });
+  await waitFor(() => expect(idea.sending).toBe(false));
+  await rerender({ idea, line: saved });
+  expect(screen.getByLabelText(label)).toHaveValue('Another correction');
 });

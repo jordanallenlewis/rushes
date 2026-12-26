@@ -217,7 +217,7 @@
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
   const fromIdea = $derived(!!idea.script || !!b.making?.idea);
-  const FROM_IDEA: Record<string, string> = { files: 'Writing the script and speaking it', reading: 'Listening to the lines' };
+  const FROM_IDEA: Record<string, string> = { files: 'Preparing the script', reading: 'Listening to the lines' };
   const doing = $derived((b.making?.idea && FROM_IDEA[b.making.step]) || STEPS[b.making?.step ?? 'files']);
   $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
@@ -308,11 +308,11 @@
   <div class="centre">
     <div class="start enter">
       <h1>See your video before it is made</h1>
-      {#if fromIdea}<p>Rushes speaks the script and lays its lines out as a story you can play. Change anything you like: nothing is rendered.</p>
+      {#if fromIdea}<p>Read the script and save any changes. Rushes will speak the lines when you make the storyboard.</p>
       {:else}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>{/if}
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
-      {#if idea.script && !idea.script.ready && !readOnly}<dl>{#each idea.script.lines as line (line.n)}<LineWords {idea} {line} title="Line {line.line}" />{/each}</dl>{/if}
-      {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
+      {#if idea.script && !readOnly}<dl>{#each idea.script.lines as line (line.n)}<LineWords {idea} {line} title="Line {line.line}" />{/each}</dl>{/if}
+      {#if !readOnly}<button class="btn primary" disabled={starting || idea.sending} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
       {#if !fromIdea}<p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>{/if}
     </div>
   </div>
@@ -393,7 +393,7 @@
 {/if}
 
 <style>
-  .centre { flex: 1; display: grid; place-items: center; min-height: 0; padding: var(--s-8); }
+  .centre { flex: 1; display: grid; place-items: center; overflow: auto; min-height: 0; padding: var(--s-8); }
   .start { display: flex; flex-direction: column; align-items: center; gap: var(--s-6); max-width: 520px; text-align: center; }
   h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; text-wrap: balance; }
   .start p { font-size: var(--fs-lg); line-height: var(--lh-xl); color: var(--c-muted); }

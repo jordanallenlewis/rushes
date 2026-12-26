@@ -189,6 +189,15 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof, no_signoff=args.no_signoff)
+    from .lease import STUDIO_ENV  # noqa: PLC0415
+
+    idea_build = False
+    if os.environ.get(STUDIO_ENV) and not (args.from_ or args.to or args.only or prof.name.endswith("-tall")):
+        from .idea import film, script  # noqa: PLC0415
+
+        idea_build = script.there(take) and film.joins(prof)
+        if idea_build:
+            film.ready(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
@@ -261,6 +270,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             log(f"history: not recorded ({e})")
         if turn is not None:
             summary["turn"] = history.public(turn)
+        if idea_build:
+            tall, flags = _idea_styles(args, prof.name)
+            summary["film"] = film.finish(take, outdir, prof, tall, flags)
+            warns += summary["film"].pop("notices")
         text = f"OK: {ctx.outdir}" + ran_text
         if util is not None:
             from .utilization import summary as utilization_summary  # noqa: PLC0415
@@ -2433,11 +2446,23 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def _idea_styles(args: argparse.Namespace, name: str) -> tuple[Any, list[str]]:
+    from .profiles import ProfileNotFound, load  # noqa: PLC0415
+
+    try:
+        tall = load(f"{name}-tall", args.profile_path, args.hardware, args.set)
+    except ProfileNotFound:
+        tall = None
+    flags = [x for k in ("profile_path", "set") for v in getattr(args, k) for x in (f"--{k.replace('_', '-')}", v)]
+    if args.hardware:
+        flags += ["--hardware", args.hardware]
+    return tall, flags
+
+
 def cmd_idea(args: argparse.Namespace) -> int:
     """A video from one sentence: the script, its recordings and storyboard, then the video."""
     from .cache import file_lock  # noqa: PLC0415
     from .idea import draw, film, script, speak, write  # noqa: PLC0415
-    from .profiles import ProfileNotFound, load  # noqa: PLC0415
 
     if args.action == "drawings":
         rows = draw.names(args.find or "")
@@ -2471,8 +2496,10 @@ def cmd_idea(args: argparse.Namespace) -> int:
             doc = script.load(take)
             wanted = _given_json(args.do, "--do", script.CHANGE_SCHEMA["description"])
             before = [ln["n"] for ln in doc["lines"]]
-            said = script.change(doc, wanted, lambda line, file: speak.own_recording(take, line, file), by)
-            script.save(take, doc)
+            copies: dict[Path, Path] = {}
+            said = script.change(doc, wanted, lambda line, file: speak.own_recording(take, line, file, copies), by)
+            with speak.import_recordings(copies):
+                script.save(take, doc)
         said += speak.still_by_hand(take, before, wanted)
         d = {"changed": said, **script.view(doc, take, language)}
         _out(args, d, "\n".join([*said, "", script.text_of(d), "", f"Then: rushes idea make {args.take} --profile {prof.name}"]))
@@ -2502,12 +2529,8 @@ def cmd_idea(args: argparse.Namespace) -> int:
         d |= {"storyboard": {k: v for k, v in got.items() if k != "board"}}
         lines += [f"{len(got['lines'])} lines, {got['seconds']:.0f} s. The storyboard: rushes storyboard view {where}"]
     if until == "film":
-        try:
-            tall = load(f"{prof.name}-tall", args.profile_path, args.hardware, args.set)
-        except ProfileNotFound:
-            tall = None
-        flags = [x for k in ("profile_path", "set") for v in getattr(args, k) for x in (f"--{k.replace('_', '-')}", v)]
-        made = film.film(take, run, prof, tall, [*flags, *(["--hardware", args.hardware] if args.hardware else [])])
+        tall, flags = _idea_styles(args, prof.name)
+        made = film.film(take, run, prof, tall, flags)
         warns += made.pop("notices")
         d["film"] = made
         lines += [f"{name}: {where_}" for name, where_ in made.items() if where_]

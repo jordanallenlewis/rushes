@@ -209,3 +209,41 @@ def test_the_styles_can_be_used():
     wide, tall = profiles.load("idea"), profiles.load("idea-tall")
     assert (tall.get("render.width"), tall.get("render.height")) == (1080, 1920) and wide.get("scenes.enabled")
     assert not script.there(__import__("pathlib").Path("/nowhere"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"do": "say", "line": 9, "text": "The end."},
+        {"do": "title", "text": "a" * 101},
+        {"do": "record", "line": 2, "file": "missing.wav"},
+    ],
+)
+def test_a_rejected_batch_imports_no_recordings(rushes, bad):
+    import soundfile as sf
+
+    new(rushes, "--until", "script")
+    sf.write("me.wav", np.zeros(8000), 8000)
+    take = rushes.tmp / "rain"
+    before = script.load(take)
+    changes = [{"do": "record", "line": 1, "file": "me.wav"}, bad]
+    assert not rushes("idea", "change", "rain", "--do", json.dumps(changes))["ok"]
+    assert script.load(take) == before and not (take / "recordings").exists()
+
+
+def test_a_recording_keeps_the_words_at_the_time_of_the_change(rushes):
+    import soundfile as sf
+
+    new(rushes, "--until", "script")
+    sf.write("me.wav", np.zeros(8000), 8000)
+    changes = [
+        {"do": "record", "line": 1, "file": "me.wav"},
+        {"do": "say", "line": 1, "text": "Snow falls."},
+        {"do": "record", "line": 2, "file": "me.wav"},
+        {"do": "speak", "line": 2},
+    ]
+    assert rushes("idea", "change", "rain", "--do", json.dumps(changes))["ok"]
+    take = rushes.tmp / "rain"
+    first, second, _ = script.load(take)["lines"]
+    assert first["recorded"] == LINES.splitlines()[0] and "record" not in second
+    assert [p.name for p in (take / "recordings").iterdir()] == [first["record"]]
