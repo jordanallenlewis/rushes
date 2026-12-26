@@ -822,7 +822,9 @@ class Guide:
             if times < TIRED or "ask_person" in held[0]:
                 return held
             return [
-                ask("The final video waits, and running it again changes nothing. Ask the person to look at the project."),
+                ask(
+                    "The edit waits for a sign-off, and running it again changes nothing. Ask the person to look at the project."
+                ),
                 *held,
             ]
         bad = [k for k in given if k not in args]

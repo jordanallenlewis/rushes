@@ -61,7 +61,7 @@ sign-off setting. The current run keeps the rules it started with.
 
 - **Hands-off** decides everything, writes down why, and skips sign-off.
 - **Guided** decides too, and asks only what it cannot know: on a storyboard at most two questions. The profile determines whether sign-off is required.
-- **Hands-on** decides with you, one thing at a time, and requires sign-off before the final video.
+- **Hands-on** decides with you, one thing at a time, and requires sign-off right after the cut and before the final video.
 
 You can change the level at any moment. Nothing you decided is lost.
 

@@ -120,7 +120,8 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
 - **The gate checks a step that would run, and a render that would bring back an earlier video.** A cached master is not re-checked; a render whose inputs changed is.
 - **Your changes come first.** When `edits.json` changed since the stages of a sign-off ran, those stages are listed as
   `waiting` and the sign-off (and every later one) is refused: run first, then sign the result. The studio offers the
-  build instead of the sign-off. A change that changes nothing (a default asked for again, a change taken
+  build instead of the sign-off. After a new cut the look and the package wait the same way: what is there was made for the
+  cut before. A change that changes nothing (a default asked for again, a change taken
   back before a build made it) holds up nothing; at most one build, which makes nothing again, ends the waiting. Stages finished by an older
   Rushes do not say which edits they were made with, so nothing waits for them until the next build.
 - **Style changes are not looked for.** Signing records the keys in `state.json`: the stages as they last ran. A profile
