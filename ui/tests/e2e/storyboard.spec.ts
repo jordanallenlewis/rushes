@@ -751,10 +751,10 @@ test('a clip still shows the years that fit after its part or the picture beside
   s.ops = [...s.ops, { schema: 'rushes.edit_log/1', op: 'elsewhere', by: 'person', at: '2026-01-01T10:00:00Z', undo: added } as unknown as Op];
   await expect(box.locator('.row')).toHaveCount(1, { timeout: 15_000 }); // read again
   await expect(row).toContainText('to 2023');
-  await expect(row).not.toContainText('Shows 2014');
+  await expect(row).not.toContainText('Shows 2015');
   await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0);
   await page.locator('[data-command="board.undo"]').first().click();
-  await expect(row).toContainText('1.5 s. Shows 2014 to 2023');
+  await expect(row).toContainText('1.5 s. Shows 2015 to 2023');
   // a second picture over its end, and away again
   await page.getByRole('button', { name: 'Add a picture' }).click();
   await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /gulls/ }).click();
