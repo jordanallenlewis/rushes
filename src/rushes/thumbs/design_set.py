@@ -611,7 +611,7 @@ def _one_side(pictures: list[dict], new: dict, kind: str) -> list[dict]:
 def _with_pictures(shop: Workshop, idea: dict, design: dict) -> Card:
     pictures = design["pictures"]
     if idea["format"] not in ("contrast", "before_after"):
-        pictures = pictures[:2]
+        pictures = pictures[: 2 if pictures[0].get("kind") == "person" else 1]  # a second one is only what is behind a person
     return _best_of(shop, idea, {**design, **_words_of(idea), "format": idea["format"], "pictures": pictures})
 
 

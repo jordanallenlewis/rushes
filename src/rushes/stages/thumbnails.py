@@ -2004,6 +2004,7 @@ READS = [
     "hardware.remote_families",
     "models.auto_fetch_core",
 ]
+FREE_SPACE = "free some disk space and run again"
 VERSION = 22
 
 
@@ -2056,12 +2057,17 @@ def thumbnails(ctx: Ctx) -> None:
         _clear(ctx, work)
         doc, parts = _make(ctx, edit, asked)
         _take_over(ctx, work, doc, parts, before)
-        save_set(work, ctx.outdir, key, machine, doc, parts)
+        try:
+            save_set(work, ctx.outdir, key, machine, doc, parts)
+        except OSError as error:
+            raise RushesError(
+                "stage_failed", f"the thumbnails could not be kept: {error.strerror or error}", fix=FREE_SPACE
+            ) from error
         drop(work / "before")
         kept = load_set(work, key)
         still_stands(work, key, [machine], machine, changes)
     if kept is None:
-        raise RushesError("stage_failed", "the thumbnails could not be kept", fix="free some disk space and run again")
+        raise RushesError("stage_failed", "the thumbnails could not be kept", fix=FREE_SPACE)
     for card in kept["doc"]["items"]:  # the project may have been copied or renamed since
         card.update(_placed(ctx, work, card))
     doc = _with_changes(ctx, work, key, kept, changes)
@@ -3617,6 +3623,14 @@ def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str
     end = max((b for _a, b in lent.windows), default=0.0)
     track = [sample for sample in lent.presenter.get("faces") or [] if sample.get("box")]
 
+    def usable(row: dict) -> dict | None:
+        """The same for a shot nobody needs: none where the picture ends before the sound, or is damaged."""
+        try:
+            return frame(row, "shot")
+        except RushesError as error:
+            log(f"INFO: thumbnails: a picture is left out: {error.message}")
+            return None
+
     def frame(row: dict, name: str) -> dict:
         """A frame of the recording as a shot, with its file."""
         at = float(row["t"])
@@ -3710,8 +3724,8 @@ def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str
         for a, b in lengths:
             if at < b - a:
                 row = {"t": a + at + lent.offset, "strength": 0.3}
-                if not any(x <= a + at <= y for x, y in lent.private) and not lent.fault(row):
-                    add({**frame(row, "screen"), "kind": "screen"})
+                if not any(x <= a + at <= y for x, y in lent.private) and not lent.fault(row) and (shot := usable(row)):
+                    add({**shot, "kind": "screen"})
                 break
             at -= b - a
     if lent.faceless:
@@ -3729,8 +3743,9 @@ def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str
         span = _span(t, scenes, end)
         if is_screen(t) or spans.get(span, 0) >= 2 or lent.fault(row):
             continue
-        spans[span] = spans.get(span, 0) + 1
-        add({**frame(row, "shot"), "kind": "thing"})
+        if (shot := usable(row)) is not None:
+            spans[span] = spans.get(span, 0) + 1
+            add({**shot, "kind": "thing"})
     # a camera shot whose pictures are all weak alone can still be the "before" of another one
     seen = [float(sample["t"]) for sample in track]
     for a, b in [(max(a, x), min(b, y)) for a, b in lent.windows for x, y in itertools.pairwise([0.0, *scenes, max(end, 1e9)])]:
@@ -3742,7 +3757,8 @@ def _gather(ctx: Ctx, lent: SimpleNamespace) -> tuple[formats.Material, list[str
             continue
         if any(x <= middle <= y for x, y in lent.private):
             continue
-        add({**frame(row, "shot"), "kind": "thing"})
+        if (shot := usable(row)) is not None:
+            add({**shot, "kind": "thing"})
     for row in lent.broll[:3]:
         if lent.unclean(str(row["file"]), float(row["t"])) or len(shots) >= SHOTS + 4:
             continue

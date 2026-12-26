@@ -15,10 +15,10 @@ from __future__ import annotations
 import itertools
 import re
 
-from .promise import _NUMBER
+from .promise import _BARE, _NUMBER
 
 DENIED = frozenset(
-    "never nobody nothing no none not nor neither cannot without barely hardly scarcely rarely seldom instead rather".split()
+    "never nobody nothing no none not nor zero neither cannot without barely hardly scarcely rarely seldom instead rather".split()
 )
 GUESSED = frozenset("almost nearly could would might may maybe perhaps probably supposedly allegedly pretend pretended".split())
 MEANT = frozenset(  # with "to": it was not done
@@ -31,12 +31,23 @@ CONDITION = frozenset("while when until unless if without before after because e
 HEARSAY = re.compile(
     r"\b(?:people|they|some|many|everyone|everybody|others|he|she) (?:\w+ )?(?:say|says|said|think|thinks|thought|believe|believes|"
     r"believed|claim|claims|claimed)\b|\b(?:i|we) (?:\w+ )?(?:thought|believed|expected|assumed)\b|"
-    r"\b(?:say|says|said|claim|claims|claimed) that\b|\bso-called\b"
+    r"\b(?:say|says|said|claim|claims|claimed) that\b|\bso-called\b|\bsaid (?:nobody|no one)\b"
+)
+# What limits, ends or takes back a whole sentence. A line that has these words itself may keep them
+LIMITED = re.compile(
+    r"\b(?:(?:am|is|are|was|were|be|been|'m|'re) (?:going|supposed|about|meant) to|gonna|used to|quit|stopped|prevent\w*|avoid\w*|"
+    r"no longer|all but|every\w* but|but only|according to|told|promis\w+|sorry|i mean|i meant|(?:no|oh) wait|wait no|scratch that|"
+    r"or rather|and a (?:half|quarter)|in debt|on paper|in theory|in a dream|joking|kidding|sarcas\w+)\b"
 )
 REFUSED = re.compile(
-    r"^(?:no|nope|wrong|false|nonsense|not (?:true|really|at all|quite))$|"
-    r"^(?:no|nope|wrong|false|nonsense)[,.!]|"
-    r"^(?:(?:but )?(?:that|this|it)(?:'s| is| was) (?:\w+ )?(?:wrong|false|untrue|nonsense|not true|a lie|a myth|a joke))\b"
+    r"^(?:no|nope|wrong|false|nonsense|as if|kidding|(?:just|only) (?:kidding|joking)|not (?:true|really|at all|quite|anymore))$|"
+    r"^(?:no|nope|wrong|false|nonsense|sorry|as if)[,.! ]|^(?:oh )?(?:yeah|yes|sure),? right\b|^(?:just|only) (?:kidding|joking)\b|"
+    r"^(?:i mean|i meant|or rather|scratch that|wait,? no|(?:no|oh),? wait|except)\b|"
+    r"^(?:well,? )?actually,? (?:no|not|it|that|they|we|the|he|she|i|there)\b|"
+    r"^(?:but )?(?:that|this|it|which)(?:'s| is| was|'re| are) (?:\w+ ){0,2}"
+    r"(?:wrong|false|untrue|nonsense|not true|not right|not so|not real|not correct|not how|not the case|a lie|a myth|a joke|a rumou?r)\b|"
+    r"^(?:but )?(?:that|this|it)(?:'s| is| was) what \w+(?: \w+){0,3} (?:told|said|says|say|think|thinks|thought|believed?|believes|claimed?|claims)\b|"
+    r"^(?:but )?(?:that|this|it) (?:isn't|wasn't|is not|was not) (?:\w+ )?(?:true|right|so|real|correct|how|the case)\b"
 )
 ANNOUNCED = re.compile(r"\b(?:myths?|misconceptions?|rumou?rs?|lies?)\b[^.]*$")
 CLAUSE = frozenset("and but so while because yet or".split())
@@ -95,8 +106,13 @@ def turned(words: list[str], line: list[str], first: int, last: int) -> str | No
         return f"“{lost}” is missing"
     if HEARSAY.search(whole):
         return "it is what somebody else says"
+    said = " ".join(bare(part) for word in line for part in word.split())
+    if any(found.group() not in said for found in LIMITED.finditer(whole)):
+        return "what limits it is missing"
     if words and words[-1].rstrip('"”)').endswith("?") and not any(word.endswith("?") for word in line):
         return "it was a question"
+    if _order_with_a_catch(plain, line, last):
+        return "what comes of it is missing"
     a, b = clause(words, first, last)
     part = plain[a:b]
     turns = [word for word in part if word in DENIED | GUESSED or word.endswith("n't")]
@@ -110,11 +126,18 @@ def turned(words: list[str], line: list[str], first: int, last: int) -> str | No
     return None
 
 
+def _order_with_a_catch(plain: list[str], line: list[str], last: int) -> bool:
+    """ "Drink it | and you will die": an order that is followed by what comes of it."""
+    return bare(line[0]) in _BARE and last < len(plain) and plain[last] in ("and", "or")
+
+
 def _other_number(part: list[str], kept: set[str], line: str) -> str | None:
     for k, word in enumerate(part):
         after = part[k + 1] if k + 1 < len(part) else ""
         before = part[k - 1] if k else ""
         counts = _number(after)
+        if counts and word in _NUMBER and after in _NUMBER and (word in kept) != (after in kept):
+            return "it is part of another number"  # "twenty five"
         if word in ("minus", "negative") and counts and not ("−" in line or word in kept):
             return "it is below zero"
         if word in ("over", "under", "above", "below") and counts and word not in kept:

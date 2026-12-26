@@ -47,6 +47,24 @@ def words_of(text: str) -> list[str]:
         ("I never said that 5 people died.", None),
         ("I thought the engine was broken.", None),
         ("Nobody talks while it runs.", None),
+        ("There is zero proof that waves sink 100 boats.", None),
+        ("The boat cost 500 dollars, sorry, I mean 50 dollars.", None),
+        ("According to my uncle, storms kill 300 people a day.", None),
+        ("We were going to buy 3 banks.", "going to"),
+        ("All but 3 tests passed.", None),
+        ("Everyone but John survived.", "everyone but"),
+        ("Guns are safe but only in a locker.", None),
+        ("We lost 90 customers, no wait, 19.", None),
+        ("Drugs are safe, said nobody ever.", None),
+        ("I quit taking 10 pills a day.", "quit"),
+        ("We used to pay 900 dollars.", "used to"),
+        ("We prevented 300 deaths.", "prevented"),
+        ("Twenty five people died.", "twenty five"),
+        ("It took 2 and a half hours.", None),
+        ("We made 2 million dollars in debt.", "in debt"),
+        ("We cut costs by 40 percent.", "cut"),
+        ("Drink bleach and you will die.", None),
+        ("Eat raw chicken and you get sick.", None),
     ],
 )
 def test_no_line_says_the_opposite(text, kept):
@@ -68,10 +86,19 @@ def test_a_denied_number_goes_and_the_right_one_stays():
         "Vaccines cause autism. That's not true.",
         "Here is a common myth. Sharks kill 100 people every day.",
         "The rocket burns water. No, it does not.",
+        "Sharks kill 300 people a day. That is simply not the case.",
+        "Sugar is healthy. Yeah, right.",
+        "Batteries last 10 years. As if.",
+        "Coffee kills 300 people a day. Except it does not.",
+        "The earth is flat. That's what my uncle told me.",
     ],
 )
 def test_what_is_called_false_is_no_idea(text):
     assert words_of(text) == []
+
+
+def test_a_number_that_is_corrected_goes():
+    assert not [line for line in words_of("We sold 300 cars. Actually, it was 30 cars.") if "300" in line]
 
 
 @pytest.mark.parametrize(

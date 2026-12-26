@@ -1,5 +1,6 @@
 """The designed thumbnails through the stage (#1143, #652): three ideas, three layouts, for every kind of recording."""
 
+import errno
 import json
 import subprocess
 from pathlib import Path
@@ -10,6 +11,7 @@ from PIL import Image
 
 from rushes import made_facts
 from rushes.artifacts import read_artifact, write_artifact
+from rushes.contract import RushesError
 from rushes.stages import thumbnails as stage_module
 from rushes.stages.thumbnails import thumbnails
 from rushes.thumbs import design_set, rounds
@@ -324,3 +326,28 @@ def test_named_formats_that_do_not_fit_are_said_and_others_are_made(ctx_factory,
     thumbnails(ctx)
     items = _made(ctx)["items"]
     assert len(items) == 3 and all("does not support the layout" in " ".join(item["notices"]) for item in items)
+
+
+@ffmpeg_only
+def test_a_picture_that_ends_before_the_sound_costs_no_thumbnail(ctx_factory, tmp_path, monkeypatch):
+    """The last shot of the edit has sound and no picture: the others are still there."""
+    ctx = _recording(ctx_factory, tmp_path, monkeypatch, "film")
+    whole, short = ctx.take / "take.mp4", tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(whole), "-t", "7.9", "-c", "copy", "-an", str(short)], check=True)
+    short.replace(whole)
+    thumbnails(ctx)
+    items = _made(ctx)["items"]
+    assert items and all(item["take_t"] is None or item["take_t"] < 8 for item in items)
+
+
+@ffmpeg_only
+def test_a_full_disk_is_said_in_plain_words(ctx_factory, tmp_path, monkeypatch):
+    ctx = _recording(ctx_factory, tmp_path, monkeypatch, "film", **{"thumbnails.count": 1})
+
+    def full(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(stage_module, "save_set", full)
+    with pytest.raises(RushesError, match="could not be kept: No space left") as caught:
+        thumbnails(ctx)
+    assert "free some disk space" in caught.value.fix

@@ -237,7 +237,7 @@ def _around(q: dict, title: str) -> Iterator[tuple[list[str], list[str]]]:
     if not idle:
         if len(before) > 2 and after and _bare(after[0]) in _COMPARED:
             yield before, after[:1]  # "ice age is only 10° colder": who it is about goes before what it is compared with
-        if len(before) > 3 and _bare(before[-1]) in ("at", "to", "by") and _names(_bare(before[-2])):
+        if len(before) > 3 and _bare(before[-1]) == "at" and _names(_bare(before[-2])):
             yield before[-2:], after  # "hydrogen at"
             yield before[-2:], []
         yield short, after
@@ -266,6 +266,8 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
                     continue
                 if len(after) > 1 and before and len(parts) > 5:
                     continue
+                if not before and not after and not re.search(r"[$€£%×°]", q["figure"]):
+                    continue  # "3 banks": and what of them?
                 if turned(sentence["words"], parts, q["start"], q["end"]):
                     continue
                 best = before, after, parts
@@ -286,6 +288,8 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
                 continue  # "8 minutes": of what?
             if len(short) == 1 and len(after) == 1 and q["figure"][-1] == "×":
                 short.append(after[0])
+            elif len(short) == 2 and not re.search(r"[$€£%×°]", q["figure"]):
+                continue  # "300 people": what happened to them is not said
             elif len(short) == 1 and len(before) and _bare(before[-1]) in _VERBS | {"only"}:
                 short = [before[-1], *short]  # "saved $4,000"
             if len(short) == 2 and not repeats(short, title) and not turned(sentence["words"], short, q["start"], q["end"]):

@@ -220,3 +220,13 @@ def test_another_layout_never_repeats_a_thumbnail(film):
             assert after["text"].lower() not in beside, (number, kind)
             if after["layout"] == kind and after["text"].lower() != card["text"].lower():
                 assert any("it shows another idea" in why for why in [*after["notices"], *after["needs_a_look_reasons"]]), "said"
+
+
+def test_only_a_person_keeps_a_second_picture_behind_them(monkeypatch):
+    """Own words on "two words" make a statement of the first picture: the second one is gone, also from what is noted."""
+    monkeypatch.setattr(design_set, "_best_of", lambda _shop, _idea, design: design)
+    pair = [{"kind": "thing", "path": "a"}, {"kind": "thing", "path": "b"}]
+    idea = {"format": "statement", "words": ["My", "own"]}
+    assert design_set._with_pictures(None, idea, {"pictures": pair})["pictures"] == pair[:1]
+    behind = [{"kind": "person", "path": "a"}, pair[1]]
+    assert design_set._with_pictures(None, idea, {"pictures": behind})["pictures"] == behind

@@ -184,3 +184,20 @@ def test_no_picture_leaves_without_the_setting(cfg, sees):
     assert which_is_better(image, image, "a", "b", cfg, ask=ask) is None and sees_faults([image], cfg, ask=ask) == [[]]
     assert len(asked) == (2 if sees else 0)
     assert all(FRAMES_KEY in user for _job, user in asked)
+
+
+def test_a_fault_that_no_repair_takes_away_gives_way_to_an_idea_without_one(pictures, monkeypatch):  # noqa: F811
+    """A thumbnail that passes but stays restless behind its words is not kept when a clean one is waiting."""
+    real = rounds.look
+
+    def seen(drawn, *more):  # noqa: ANN001, ANN002, ANN202
+        found = real(drawn, *more)
+        restless = "Boats" in drawn.words
+        return Look(["busy_ground"], found.marks, 0.7) if restless else Look([], found.marks, 0.8)
+
+    monkeypatch.setattr(rounds, "look", seen)
+    cards = [start(_idea(), _design(pictures), SIZE, [], _edge)]
+    waiting = [_idea(2, words=("Rain", "never", "stops"))]
+    log = improve(cards, waiting, lambda i, d: {**_design(pictures, "boat"), **d, "words": i["words"]}, size=SIZE, edge=_edge)
+    assert passes(Look(["busy_ground"], {}, 0.7)) and cards[0].idea["id"] == "i2" and not waiting
+    assert log[0]["started_again"]["because"] == [FAULTS["busy_ground"][0]]

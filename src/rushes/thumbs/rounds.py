@@ -383,8 +383,10 @@ def improve(
                 row["tried"].append({"for": said, "change": change, "score": trial.look.score, "won": won})
                 if won:
                     card = trial
-            if card.look.serious and number >= 2 or not any(try_["won"] for try_ in row["tried"]) and not passes(card.look):
-                fresh = _restart(cards, place, waiting, make, size, beside, edge, fits, rng)
+            nothing_helped = not any(try_["won"] for try_ in row["tried"])
+            if card.look.serious and number >= 2 or nothing_helped and (not passes(card.look) or card.look.faults):
+                sound = passes(card.look)  # then only an idea without any fault may take its place
+                fresh = _restart(cards, place, waiting, make, size, beside, edge, fits, rng, flawless=sound)
                 if fresh is not None:
                     row["started_again"] = {
                         "because": card.look.said() or ["it is weaker than the bar"],
@@ -411,9 +413,26 @@ def _again(card: Card, beside: list[Drawn], edge: Callable[[dict, Drawn], float 
     return Look([*now.faults, *kept], now.marks, round(now.score - sum(COST[name] for name in kept), 4)) if kept else now
 
 
-def _restart(cards, place, waiting, make, size, beside, edge, fits, rng) -> Card | None:  # noqa: ANN001
+def _flawless(card, ideas, waiting, make, size, beside, edge, rng) -> Card | None:  # noqa: ANN001
+    """The first of ``ideas`` that shows no fault at all and wins against ``card``."""
+    for idea in ideas:
+        design = make(idea, {"format": idea["format"]})
+        if design is None:
+            continue
+        fresh = start(idea, design, size, beside, edge)
+        if not fresh.look.faults and prefer(fresh.look, card.look, rng):
+            waiting.remove(idea)
+            return fresh
+    return None
+
+
+def _restart(cards, place, waiting, make, size, beside, edge, fits, rng, *, flawless=False) -> Card | None:  # noqa: ANN001
     """The first waiting idea that beats what is there. The ones that were tried are gone."""
     others = [card for index, card in enumerate(cards) if index != place]
+    if flawless:  # looked at without using them up: they may be needed for a worse thumbnail
+        return _flawless(
+            cards[place], [idea for idea in waiting if fits(idea, others)][:3], waiting, make, size, beside, edge, rng
+        )
     for tried in range(len(waiting)):
         if tried >= 5:
             break
