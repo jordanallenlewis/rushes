@@ -43,9 +43,10 @@ PARTS = {
 }
 FIRST = {"dref": 8, "meta": 4}  # what stands before the parts inside
 MOST = 100_000  # parts; a clip of ten minutes has a few thousand
-# what the program that wrote the file leaves in every one, when it is a short name and no text of its own
+# what the program that wrote the file leaves in every one: its name, a date, letters for the kind of file. A long text, an
+# address or a link is somebody's own
 USUAL = {"major_brand", "minor_version", "compatible_brands", "creation_time", "language", "handler_name", "vendor_id", "encoder"}
-SHORT_NAME = re.compile(r"[\x00-\x1f]?[A-Za-z0-9 ._,:;+()\[\]/@-]{0,80}")
+SHORT_NAME = re.compile(r"[\x00-\x1f]?[A-Za-z0-9 ._,+()\[\]-]{0,40}|[A-Za-z0-9]{0,80}|\d{4}-\d\d-\d\dT[\d:.]{8,15}Z")
 UNREADABLE = "a part that cannot be read"
 
 

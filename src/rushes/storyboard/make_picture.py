@@ -566,6 +566,8 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
                 log(f"storyboard: made picture: {note}")
             doc["problems"].append(why_not(got.notices, s))
             return
+        for note in got.notices:  # such as a signature of the service that could not be kept
+            log(f"storyboard: made picture: {note}")
         took, cut_off = time.monotonic() - started, False
         n, kept = 0, {}
         try:

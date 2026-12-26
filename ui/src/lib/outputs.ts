@@ -204,21 +204,21 @@ export function generatedNote(text: string | undefined): string {
 }
 
 /** What is known of each made picture in the video, for the list below `generatedNote`: what was asked for, and who made it.
- *  It says nothing about the mark. */
+ *  It says nothing about the mark. Two projects may both have a file of the same name. */
 export function generatedDetails(text: string | undefined): { file: string; what: string; by: string }[] {
   try {
     const rows = (JSON.parse(text ?? '{}') as { generated?: { details?: unknown } | null } | null)?.generated?.details;
     if (!Array.isArray(rows)) return [];
     const said = (v: unknown) => (typeof v === 'string' ? v : '');
-    const seen = new Map<string, { file: string; what: string; by: string }>();
+    const out: { file: string; what: string; by: string }[] = [];
     for (const row of rows as ({ file?: unknown; request?: unknown; name?: unknown; service?: unknown; seed?: unknown } | null)[]) {
       const file = said(row?.file);
       if (!file) continue;
       const service = said(row?.name) || said(row?.service);
       const by = [service === 'unknown' ? '' : service, typeof row?.seed === 'number' ? `seed ${row.seed}` : ''].filter(Boolean).join(', ');
-      seen.set(file, { file, what: said(row?.request) || file, by });
+      out.push({ file, what: said(row?.request) || file, by });
     }
-    return [...seen.values()];
+    return out;
   } catch {
     return [];
   }

@@ -46,7 +46,7 @@ describe('the outputs list', () => {
     expect(of(row)).toEqual([{ file: row.file, what: 'A pine forest', by: 'Pictures, seed 0' }]);
     expect(of({ ...row, name: null, seed: null })[0].by).toBe('local:pictures');
     expect(of({ file: row.file, kind: 'clip', request: null, service: 'unknown', seed: null })).toEqual([{ file: row.file, what: row.file, by: '' }]);
-    expect(of(row, row, null, 3, {}, { file: 5 })).toHaveLength(1); // a list with the same key twice would not show at all
+    expect(of(row, { ...row, request: 'Another project' }, null, 3, {}, { file: 5 }).map((r) => r.what)).toEqual(['A pine forest', 'Another project']);
     for (const text of [undefined, '', '{', 'null', '{}', '{"generated":null}', '{"generated":[1]}', '{"generated":{"details":"x"}}']) expect(generatedDetails(text)).toEqual([]);
   });
   it('says it when somebody changed the mark in the file by hand', () => {

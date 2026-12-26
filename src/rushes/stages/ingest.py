@@ -266,6 +266,8 @@ def fit_rate(clip: Path, video_fps: float) -> tuple[Path, dict | None]:
         return clip, None
     out = clip.with_name(f"{clip.stem}-{rate:.3f}fps.mp4")
     if not out.is_file():
+        if importlib.import_module("rushes.generate")._signed(clip):  # the generation layer is outside the static code graph
+            log("ingest: the clip lost its signed content credentials: it is played at another rate to fit this video")
         k = f"{made / rate:.9f}"
         scale = f"setts=pts=PTS*{k}:dts=DTS*{k}:duration=DURATION*{k}"  # the last picture's length too
         with atomic_write(out) as temp:

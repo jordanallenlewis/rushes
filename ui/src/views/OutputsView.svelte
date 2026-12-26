@@ -404,7 +404,7 @@
             {#if body}<div class="field"><span class="label">Description</span><p class="pre">{body}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{generated}</p>
-              {#if known.length}<ul class="made" aria-label="What is known of it">{#each known as g (g.file)}<li>{g.what}{#if g.by}<span class="dim num">{g.by}</span>{/if}</li>{/each}</ul>{/if}</div>{/if}
+              {#if known.length}<ul class="made" aria-label="What is known of it">{#each known as g, n (n)}<li>{g.what}{#if g.by}<span class="dim num">{g.by}</span>{/if}</li>{/each}</ul>{/if}</div>{/if}
           {:else}
             <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}

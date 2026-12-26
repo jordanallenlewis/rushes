@@ -208,9 +208,12 @@ def same_as(take: Path, path: Path) -> dict:
         size = path.stat().st_size
         rows = [r for p in sorted(folder(take).glob("made-*.json")) if (r := _record(p)) and r.get("bytes") == size]
         mine = file_digest(path) if rows else ""
+        rows = [r for r in rows if r.get("sha256") == mine]
+        if not rows:  # one whose record cannot be read was made all the same: its own file tells
+            alike = [p for p in folder(take).glob("made-*") if file_of(take, p.name) and p.stat().st_size == size]
+            rows = [origin_of(take, p) for p in sorted(alike) if file_digest(p) == (mine := mine or file_digest(path))]
     except OSError:
         return {}
-    rows = [r for r in rows if r.get("sha256") == mine]
     return min(rows, key=lambda r: bool(r.get("deleted")), default={})  # the same bytes twice: the one that is still there
 
 

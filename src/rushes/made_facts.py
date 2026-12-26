@@ -66,7 +66,7 @@ class Facts:
 
     def __iadd__(self, other: Facts) -> Facts:
         self.found |= other.found
-        for thing, row in other.details.items():
+        for thing, row in other.details.items():  # by the thing, not by its name: two projects may have the same names
             at = sorted({*self.details.get(thing, {}).get("at", []), *row.get("at", [])})
             self.details[thing] = {**row, **({"at": at} if at else {})}
         self.unsure += [why for why in other.unsure if why not in self.unsure]
@@ -111,14 +111,17 @@ def _detail(doc: dict, name: str) -> dict[str, Any]:
     return row | ({"at": at} if at else {})
 
 
-def _known(doc: dict, name: str, thing: str = "", *, shown: bool = True, heard: bool = False) -> Facts:
-    """A picture or clip with its details (`_detail`). ``thing``: what it counts as when its record names no file."""
-    row = _detail(doc, name)
-    thing = row["file"] if isinstance(doc.get("file"), str) else thing or name
+def _known(doc: dict, name: str, thing: str, *, shown: bool = True, heard: bool = False) -> Facts:
+    """A picture or clip with its details (`_detail`). ``thing``: what it counts as (`Facts.found`)."""
     out = _counts(_kind_of(doc, Path("clip.mp4")), name, thing, shown, heard)
     if out.found:
-        out.details[thing] = row
+        out.details[thing] = _detail(doc, name)
     return out
+
+
+def _version(take: Path, name: str) -> str:
+    """What a picture made for the storyboard of ``take`` counts as, whichever copy of it is shown."""
+    return str(Path(take).resolve() / "_rushes" / ".made" / name)
 
 
 # ------------------------------------------------------------------------------------------------------- one file
@@ -350,7 +353,7 @@ def from_record(doc: Any, file: Path | None) -> Facts:
     told = doc.get("details") if {"picture", "clip"} & {k for k in doc["found"] if isinstance(k, str)} else None
     rows = [_detail(r, name) for r in told if isinstance(r, dict)] if isinstance(told, list) else []
     out = Facts({f"{file}#{n}": k for n, k in enumerate(doc["found"]) if k in KINDS}, [str(why) for why in doc["unsure"]])
-    out.details = {r["file"]: r for r in rows}
+    out.details = {f"{file}#{n} {r['file']}": r for n, r in enumerate(rows)}
     if odd:
         out += Facts(unsure=[f"the notes on {name} cannot be read"])
     return out
@@ -404,20 +407,23 @@ def look(path: Path | str, take: Path | None = None, *, shown: bool = True, hear
         kept = {k: v for k, v in made.found.items() if (heard if v == "voice" else shown)}
         told = {k: {n: v for n, v in row.items() if n != "at"} for k, row in made.details.items()} if shown else {}
         return Facts(kept, [why for why in made.unsure if heard or why != MUSIC], told)
-    if record := _for_storyboard(file, take):
-        return _known(record, name, shown=shown, heard=heard)
+    record, home = _for_storyboard(file, take)
+    if record:
+        return _known(record, name, _version(home, record["file"]), shown=shown, heard=heard)
     return beside(file, name, shown=shown, heard=heard, filmed=filmed)
 
 
-def _for_storyboard(file: Path, take: Path | None) -> dict:
-    """What `rushes.storyboard.made` knows of ``file``: a picture made for the storyboard of ``take``, or a copy of one under
-    any name. It also knows what has no mark inside (a clip with signed content credentials) and what was deleted since."""
+def _for_storyboard(file: Path, take: Path | None) -> tuple[dict, Path]:
+    """What `rushes.storyboard.made` knows of ``file``, and the take it was made for: a picture made for the storyboard of
+    ``take`` or of the take the file lies in, or a copy of one under any name. It also knows what has no mark inside (a clip
+    with signed content credentials) and what was deleted since."""
     # kept out of the static stage-code graph: with it a change to any page of the studio would make every video again
     made = importlib.import_module("rushes.storyboard.made")
-    if file.parent.name == made.FOLDER and file.parent.parent.name == "_rushes":
-        take = file.parent.parent.parent
-    record = made.origin_of(Path(take), file) if take is not None else {}
-    return made.provenance(record) if record else {}
+    takes = [Path(take)] if take is not None else []
+    for home in dict.fromkeys([*takes, *(p for p in file.absolute().parents if p not in takes)]):
+        if made.folder(home).is_dir() and (record := made.origin_of(home, file)):
+            return made.provenance(record), home
+    return {}, file.parent
 
 
 def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = False, filmed: bool = False) -> Facts:
@@ -472,7 +478,9 @@ def of_span(span: dict, take: Path) -> Facts:
     name = file_name(span.get("file")) or str(span.get("insert") or span.get("id") or "a clip")
     if isinstance(span.get("generated"), dict):
         at = {"at": [round(float(span["out0"]), 2)]} if type(span.get("out0")) in (int, float) else {}
-        return _known(span["generated"] | at, str(span.get("insert") or name), name)
+        own = span["generated"].get("file")
+        thing = _version(take, own) if isinstance(own, str) else name
+        return _known(span["generated"] | at, str(span.get("insert") or name), thing)
     file, own = Path(str(span.get("file") or name)), Path(take) / str(span.get("insert") or "")
     if "made" in span:
         if span["made"] == UNKNOWN and file.is_file() and (why := look(file, take)).generated is None:
@@ -544,7 +552,7 @@ def _of_overlays(ctx: Ctx, overlays: Iterable[dict]) -> Facts:
     folder = str(ctx.p("brand_values.templates_dir", "") or "")
     if folder and (of("graphics") or of("cards")):
         for f in sorted(p for p in Path(folder).rglob("*") if _class(p) in ("still", "video")):
-            made = look(f)
+            made = look(f, ctx.take)
             out += Facts(unsure=[f"your card templates hold {f.name}, which was generated"] if made.found else made.unsure)
     for o in laid:
         if o.get("owner") not in DRAWN | {"broll", "scenes", "cards"} and o.get("clip"):

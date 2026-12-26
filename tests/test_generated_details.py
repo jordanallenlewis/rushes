@@ -11,9 +11,9 @@ import pytest
 
 pytest.importorskip("starlette")
 
+from rushes import generate, origin
 from rushes import generated_media as M
 from rushes import made_facts as F
-from rushes import origin
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import broll, ingest
 from rushes.storyboard import made
@@ -150,7 +150,40 @@ def test_a_made_picture_with_a_damaged_record_is_marked_and_named(tmp_path):
     a = _picture(run)
     (made.folder(run.take) / "made-001.json").write_text("{")
     said = F.look(made.file_of(run.take, a))
-    assert said.found == {a: "clip"} and said.details[a]["service"] == "unknown" and said.details[a]["request"] is None
+    (row,) = said.details.values()
+    assert list(said.found.values()) == ["clip"] and (row["file"], row["service"], row["request"]) == (a, "unknown", None)
+    copy = run.take / "my forest.mp4"  # a copy without a note inside is still known by the file itself
+    copy.write_bytes(made.file_of(run.take, a).read_bytes())
+    assert F.look(copy, run.take).found == said.found
+
+
+def test_a_copy_is_known_where_nobody_says_which_take_it_is_from(tmp_path):
+    """A montage, a source card, a narrated recording: the take is found from where the file lies."""
+    run = Run(tmp_path)
+    a = _picture(run)
+    shots = run.take / "shots"
+    shots.mkdir()
+    (shots / "x.mp4").write_bytes(made.file_of(run.take, a).read_bytes())
+    facts = F.of_files([shots / "x.mp4", made.file_of(run.take, a)])
+    assert list(facts.found.values()) == ["clip"] and [r["seed"] for r in facts.details.values()] == [7]
+    assert F.page([shots / "x.mp4"]) == "clip"
+
+
+def test_two_projects_with_the_same_names_are_not_mixed_up(tmp_path):
+    first, second = Run(tmp_path / "1"), Run(tmp_path / "2")
+    for run, said, seed in ((first, "Storm clouds", 11), (second, "Blue sky", 22)):
+        _shows(run, _picture(run, request=said, seed=seed), out0=2.0)
+        style = {"provider": "x", "prompt": f"{said} again", "asset": "a.mp4", "capability": "video-clip"}
+        run.broll(insert="sky", file=f"/{seed}/a.mp4", generated=style)
+    first.make()
+    second.files.append(first.out / "master.mp4")
+    rows = [(r["request"], r["seed"], r.get("at")) for r in second.make().meta()["generated"]["details"]]
+    assert rows == [
+        ("Blue sky", 22, [2.0]),
+        ("Blue sky again", None, None),
+        ("Storm clouds", 11, None),
+        ("Storm clouds again", None, None),
+    ]
 
 
 def test_the_broll_step_and_the_marking_say_the_same(tmp_path, monkeypatch):
@@ -180,14 +213,22 @@ def test_a_finished_video_in_another_one_brings_what_is_known_along(tmp_path):
 
 
 @ffmpeg_only
-def test_a_clip_whose_rate_was_fitted_keeps_a_mark(tmp_path):
+def test_a_clip_whose_rate_was_fitted_keeps_a_mark(tmp_path, monkeypatch):
     """A signed clip has no mark of ours; written at another rate it is not signed any more, so it gets one."""
     from .test_generate_wangp import _ff
 
+    said: list[str] = []
+    monkeypatch.setattr(ingest, "log", said.append)
     clip = tmp_path / "in.mp4"
     _ff("-f", "lavfi", "-i", "testsrc=s=64x64:r=16:d=1", clip)
     out, rate = ingest.fit_rate(clip, 30.0)
     assert rate and F._marked(out) == "clip" and F._marked(clip) is None
+    assert not said
+    out.unlink()
+    with clip.open("ab") as f:
+        f.write((24).to_bytes(4, "big") + b"uuid" + generate.C2PA)
+    ingest.fit_rate(clip, 30.0)
+    assert len(said) == 1 and "lost its signed content credentials" in said[0]
 
 
 def test_the_schemas_take_what_the_notes_hold(tmp_path):

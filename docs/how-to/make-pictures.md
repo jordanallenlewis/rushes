@@ -99,8 +99,9 @@ people who watch, where it could be taken for real.
 
 The mark follows the picture within its project. A copy you put among the recordings of this project, under any name, is
 still known as generated, also after you deleted the version, and also when you use it as a recording of its own. Rushes
-knows it by what is in the file. What it [cannot see](../stages/package.md#generated-media) is, for example, a copy that
-another program saved again without the note inside and that lies in another project. Then set
+knows it by what is in the file. A copy that was changed is known by the note Rushes leaves in a made picture. Where that note is gone
+(a picture saved as JPEG, a clip another program saved again, a piece of a signed clip), it counts as your own, also in this
+project. [What it cannot see](../stages/package.md#generated-media) lists the rest. Then set
 `publish.synthetic_media = true` yourself.
 
 ## In a terminal, and with an agent
