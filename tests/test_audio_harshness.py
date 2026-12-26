@@ -198,3 +198,60 @@ def test_noise_only_skips_tone_gates_with_confirmed_empty_transcript(ctx_factory
         assert r.info["tone"] == r.info["harshness"] == "not checked (no speech in this edit)"
     else:
         assert r.gates["harshness"] is False
+
+
+# ------------------------------------------------------------------------------- one short sentence (#1007)
+def _one_sentence(tmp_path) -> tuple[np.ndarray, list[tuple[float, float]], Path]:
+    """The sample take's first sentence as the edit cuts it: 2.7 s, clean, nothing wrong with it."""
+    from rushes.util import run
+
+    from .conftest import SAMPLE
+
+    raw, src = tmp_path / "raw.wav", tmp_path / "voice_edit.wav"
+    run(["ffmpeg", "-v", "error", "-y", "-i", SAMPLE / "take.mp4", "-ac", 1, "-ar", SR, "-c:a", "pcm_f32le", raw])
+    x = sf.read(raw, dtype="float32")[0][round(0.6 * SR) : round(3.2667 * SR)]
+    sf.write(src, x, SR, subtype="FLOAT")
+    said = [(0.9, 1.28), (1.34, 1.38), (1.44, 1.56), (1.64, 1.84), (1.94, 2.26), (2.34, 2.58)]
+    return x, [(a - 0.6, b - 0.6) for a, b in said], src
+
+
+def _over(bus: Path, x: np.ndarray) -> dict[str, float]:
+    from rushes.audiolab import tone_ratios
+
+    made, source = tone_ratios(sf.read(bus, dtype="float32")[0], SR), tone_ratios(x, SR)
+    return {k: made[k] - source[k] for k in ("hf_ratio", "sub150_ratio")}
+
+
+@pytest.mark.parametrize("air", [0.0, 2.0])
+def test_one_short_clean_sentence_is_not_made_harsh(tmp_path, air):
+    """The peaks of its vowels are caught and its bass is taken back after the brightness was matched: 1.07 dB over, 1.0 is
+    allowed."""
+    from rushes.audio.chain import finish
+
+    x, words, src = _one_sentence(tmp_path)
+    rep = finish(
+        src, words, {"target_lufs": -14.0, "true_peak": -1.5, "level_lra": 4.0, "breaths_db": 9.0, "air_db": air}, tmp_path / "w"
+    )
+    over = _over(tmp_path / "w/voice_bus.wav", x)
+    assert over["hf_ratio"] <= 0.6 and over["sub150_ratio"] <= 1.0, over
+    assert rep["stages"]["end_match"]["shelf_db"] < 0
+    assert rep["out"]["I"] == pytest.approx(-14.0, abs=0.5) and rep["out"]["crest"] > 9
+
+
+def test_the_simple_chain_leaves_one_short_sentence_neither_harsh_nor_boomy(tmp_path):
+    from rushes.stages.audio import level_voice
+
+    x, _words, src = _one_sentence(tmp_path)
+    voice = tmp_path / "voice.wav"
+    voice.write_bytes(src.read_bytes())
+    level_voice(voice, 14.91)
+    over = _over(voice, x)
+    assert over["hf_ratio"] <= 0.6 and over["sub150_ratio"] <= 1.0, over
+
+
+def test_a_voice_that_is_right_at_the_end_is_not_touched(tmp_path):
+    from rushes.audio.chain import match_at_the_end
+
+    x, _words, _src = _one_sentence(tmp_path)
+    y, info = match_at_the_end(x, SR, x, x, 14.91, -6.0)
+    assert y is x and info["shelf_db"] == 0 and info["rounds"] == []

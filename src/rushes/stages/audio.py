@@ -322,9 +322,9 @@ LIMIT_MOST = 3.0  # dB: the most the simple chain's limiter takes off a peak to 
 PEAK_MARGIN = 0.2  # dB kept free under the true-peak ceiling by the limiter
 
 
-def level_voice(path: Path, over: float) -> dict:
+def level_voice(path: Path, over: float, max_boom: float = voice_chain.BOOM_MAX) -> dict:
     """Level the voice in ``path`` in place with the voice chain's own steps: the 2:1 leveller at the working level, lone
-    peaks caught ``over`` dB over the loudness, and the treble both lift put back. The threshold follows the take's
+    peaks caught ``over`` dB over the loudness, and the treble and the bass both lift put back. The threshold follows the take's
     loudness: a fixed one squashes a hot recording and lifts its hiss."""
     import soundfile as sf  # noqa: PLC0415
 
@@ -332,11 +332,11 @@ def level_voice(path: Path, over: float) -> dict:
     loud = voice_chain.integrated_loudness(x, sr)
     if loud <= -70:
         return {"skipped": "nothing to level (silence)"}
-    bright = voice_chain.speech_hf_ratio(x, sr)
+    source = x
     x = (x * voice_chain.undb(voice_chain.WORK_LUFS - loud)).astype(np.float32)
     x, leveler = voice_chain.leveler(x, sr, voice_chain.WORK_LUFS)
     x, peaks = voice_chain.peak_catcher(x, sr, over)
-    x, tone = voice_chain.tone_match(x, sr, bright)  # last: catching the peaks of vowels lifts the treble too
+    x, tone = voice_chain.match_at_the_end(x, sr, source, source, over, max_boom, low=True)  # catching peaks lifts treble too
     sf.write(str(path), x, sr, subtype="FLOAT")
     return {"leveler": leveler, "peak_catcher": peaks, "tone_match": tone}
 
@@ -763,7 +763,7 @@ def _unended(facts: dict) -> list[str]:
 @stage(
     "audio",
     pins=["audio"],
-    version=8,
+    version=9,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -908,7 +908,7 @@ def _audio(ctx: Ctx) -> None:
     target, tp = float(A["target_lufs"]), float(A["true_peak"])
     over = min(voice_chain.PEAK_OVER, tp - 0.6 - target + voice_chain.CENTRE_DB)
     if A["compress"]:
-        rep["levelling"] = level_voice(voice, over)
+        rep["levelling"] = level_voice(voice, over, float(ctx.p("qa.max_boom", voice_chain.BOOM_MAX)))
         rep["steps"].append("levelling 2:1, brightness kept, lone peaks caught")
     mp = Path(A["music"]).expanduser() if A["music"] else None
     if mp is None and str(A.get("music_generate") or "").strip():
@@ -924,7 +924,7 @@ def _audio(ctx: Ctx) -> None:
         why = (
             f"one gain to {target:g} LUFS would push the peaks {fit['limited_db']:g} dB into the limiter (at most {LIMIT_MOST:g})"
         )
-        rep["levelling"] = level_voice(voice, over) | {"why": why}
+        rep["levelling"] = level_voice(voice, over, float(ctx.p("qa.max_boom", voice_chain.BOOM_MAX))) | {"why": why}
         rep["steps"].append(f"levelling 2:1, brightness kept, lone peaks caught: {why}")
         mixed = lay_music(ctx, A, voice, mp, words, edl, rep, start)
         fit = fit_peaks(mixed, pre, target, tp, cap=True)

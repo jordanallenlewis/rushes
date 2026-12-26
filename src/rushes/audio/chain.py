@@ -11,7 +11,9 @@ Voice bus   pre-gain to a -23 LUFS working level (so every threshold below means
             shelf above 10 kHz -> slow VAD-gated speech leveller toward ``audio.level_lra`` -> compressor (RMS 2:1 at
             the working level, 20/300 ms)
             -> tone match (a high shelf only when the voice came out brighter than its source)
-            -> peak catcher (look-ahead limiter 16 dB over the levelled loudness, or less when the true peak needs it) -> linear gain to the target.
+            -> peak catcher (look-ahead limiter 16 dB over the levelled loudness, or less when the true peak needs it)
+            -> boom match (a low shelf only when the share under 150 Hz passes the final check's limit) -> tone match once
+            more, because the last two change the brightness (``match_at_the_end``) -> linear gain to the target.
 Music bed   (``audio.music``) set ``music_duck_db - duck_db`` under the voice and ducked ``duck_db`` while the voice speaks
             (speech activity from the words, else from the voice level; pauses under ``duck_hold`` s held ducked),
             ``duck_attack`` / ``duck_release`` ballistics; with ``peak_dip`` (``sound.peak_dip_db``) it dips before
@@ -822,12 +824,18 @@ def parallel_compress(
 
 
 def tone_match(
-    x: np.ndarray, sr: int, ref: float | None, tol: float = TONE_TOL, cap: float = TONE_MAX
+    x: np.ndarray,
+    sr: int,
+    ref: float | None,
+    tol: float = TONE_TOL,
+    cap: float = TONE_MAX,
+    measure: Callable[[np.ndarray, int], float | None] = speech_hf_ratio,
 ) -> tuple[np.ndarray, dict]:
     """Put the voice's brightness back to its source's: when the speech's energy above 5 kHz relative to the whole band
     (``audiolab.hf_ratio``) is more than ``tol`` dB over the source's ``ref``, a high shelf at 5 kHz takes the excess
-    (re-measured, at most ``cap`` dB). Leveling and peak catching lift consonants against vowels; this never boosts."""
-    now = speech_hf_ratio(x, sr)
+    (re-measured, at most ``cap`` dB). Leveling and peak catching lift consonants against vowels; this never boosts.
+    ``measure``: how brightness is read, for ``ref`` and here."""
+    now = measure(x, sr)
     info: dict = {"source_hf_ratio": ref, "before_hf_ratio": now, "shelf_db": 0.0}
     if ref is None or now is None or now - ref <= tol:
         info["after_hf_ratio"] = now
@@ -836,11 +844,47 @@ def tone_match(
     for _ in range(4):
         cut = float(np.clip(cut + (now - ref) * 1.3, 0.0, cap))  # the shelf reaches a little under 5 kHz: undershoots
         y = signal.sosfilt(highshelf_sos(HF_CUT * 0.8, -cut, sr), x).astype(np.float32)
-        now = speech_hf_ratio(y, sr)
+        now = measure(y, sr)
         if now is None or now - ref <= tol / 2 or cut >= cap:
             break
     info |= {"shelf_db": round(-cut, 2), "after_hf_ratio": now}
     return y, info
+
+
+def gate_hf_ratio(x: np.ndarray, sr: int) -> float | None:
+    """Brightness as the final check reads it (``qa.max_harshness``): against the energy from 150 Hz up."""
+    return tone_ratios(x, sr).get("hf_ratio")
+
+
+END_ROUNDS = 3  # brightness and boom are put right in turn at most this often; one round is the rule
+
+
+def match_at_the_end(
+    x: np.ndarray, sr: int, source: np.ndarray, bright: np.ndarray, over: float, max_boom: float, *, low: bool = False
+) -> tuple[np.ndarray, dict]:
+    """The voice as bright as its source after the last step that changes its balance. The peak catcher takes from the vowels
+    and the boom match from under 150 Hz: in one short sentence that alone can make a voice 1.7 dB brighter that was not too
+    bright before (#1007). ``bright``: what its brightness is held against (``source``, with an air shelf that was asked for).
+    ``low``: nobody has looked at the share under 150 Hz yet, so it is looked at even when the brightness is right.
+
+    A shelf can raise a peak and shift the share under 150 Hz, so peaks are caught again after each, and both are looked at
+    until neither has anything to do."""
+    ref = gate_hf_ratio(bright, sr)
+    info: dict = {"source_hf_ratio": ref, "before_hf_ratio": gate_hf_ratio(x, sr), "rounds": []}
+    for n in range(END_ROUNDS):
+        y, tone = tone_match(x, sr, ref, measure=gate_hf_ratio)
+        if tone["shelf_db"]:
+            y, _caught = peak_catcher(y, sr, over, tolerance=0.05)
+        elif n or not low:
+            break
+        y, boom = boom_match(y, sr, source, max_boom)
+        if boom["shelf_db"]:
+            y, _caught = peak_catcher(y, sr, over, tolerance=0.05)
+        elif not tone["shelf_db"]:
+            break
+        x = y
+        info["rounds"].append({"shelf_db": tone["shelf_db"], "low_shelf_db": boom["shelf_db"]})
+    return x, info | {"shelf_db": round(sum(r["shelf_db"] for r in info["rounds"]), 2), "after_hf_ratio": gate_hf_ratio(x, sr)}
 
 
 def boom_match(x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX) -> tuple[np.ndarray, dict]:
@@ -1241,12 +1285,13 @@ def _process_voice(
         x, S["deesser"] = deesser(x, sr, where=where)
         x = _finite(x, "de-esser", S)
         steps.append(f"de-esser {S['deesser']['band'][0]}-{S['deesser']['band'][1]} Hz")
-    air_db = float(C.get("air_db", 0.0))
+    air_db, bright = float(C.get("air_db", 0.0)), x_in
     if air_db > 0:
         x, S["air"] = air_shelf(x, sr, air_db)
         x = _finite(x, "air shelf", S)
         # Tone matching still corrects accidental brightness, but treats this explicit top-octave lift as intentional.
         air_ref, _ = air_shelf(x_in, sr, air_db)
+        bright = air_ref
         tone_ref = speech_hf_ratio(air_ref, sr)
         steps.append(f"air shelf {air_db:+g} dB at {AIR_HZ / 1000:g} kHz")
     level_lra = float(C.get("level_lra", 0.0))
@@ -1313,6 +1358,12 @@ def _process_voice(
         warn.append(message)
         steps.append(f"WARNING: {message}")
         log("audio: WARNING: " + message)
+
+    if C.get("tone_match", True):
+        x, S["end_match"] = match_at_the_end(x, sr, x_in, bright, over, max_boom)
+        x = _finite(x, "end match", S)
+        if S["end_match"]["shelf_db"]:
+            steps.append(f"tone match at the end: high shelf {S['end_match']['shelf_db']:+.1f} dB, peaks caught again")
 
     return x, floor0, plan
 
