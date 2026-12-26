@@ -27,7 +27,13 @@ _ONES = (
 )
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety"
 NUMBERS = {w: n for n, w in enumerate(_ONES.split(), 1)} | {w: 10 * n for n, w in enumerate(_TENS.split(), 2)}
-PLACES = {w: n for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)}
+PLACES = {
+    w: n
+    for n, w in enumerate(
+        "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(),
+        1,
+    )
+}
 _WORD = "|".join(sorted(NUMBERS, key=len, reverse=True))
 _COUNT = rf"(?:\d{{1,6}}(?:[.,]\d{{1,3}})?|(?:{'|'.join(_TENS.split())})[- ](?:{'|'.join(_ONES.split()[:9])})|{_WORD})"
 _N = rf"(?:{_COUNT}|an?|half an?)"
@@ -768,7 +774,7 @@ _TURNS = re.compile(
 )
 # a "don't" with nothing of its own to deny takes back what was said before it
 _DENIED = {"not", "never", "don't", "dont"}
-_BARE = {*_DENIED, *"please just really rather but so do you i we to it that this yet now after all no".split()}
+_BARE = {*_DENIED, *"or please just really rather but so do you i we to it that this yet now after all no".split()}
 _FOR_SURE = re.compile(r"^(?:please|(?:can|could|would|will) (?:you|we))\b|\b(?:please|ok(?:ay)?|thanks|thank you)$", re.I)
 _LEADS = re.compile(r"^(?:can|could|would|will) (?:you|we)\b", re.I)
 
@@ -791,15 +797,37 @@ def part_numbers(what: str) -> list[int] | None:
     return list(dict.fromkeys(out)) or None
 
 
-PARTS_NAMED = re.compile(  # wherever it stands in a sentence
-    rf"\bparts?\s+(?:numbers?\s+)?#?{_COUNT}\b(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s*(?:-|–|&)\s*|\s+(?:and|or|to|through|until)\s+)(?:parts?\s+)?#?{_COUNT}\b)*",
-    re.I,
+_ORDINAL = rf"(?:\d{{1,3}}(?:st|nd|rd|th)|(?:{'|'.join(list(PLACES)[10:])}))"
+_A_NUMBER = re.compile(rf"(?<![\w:.,%])(?:#\s*)?({_ORDINAL}|{_COUNT})(?![\w%:]|[.,]\d|{_GAP}(?:{_MIN}|{_SEC}|{_HOUR})|\s+(?:percent|per cent|times|years?|days?|people)\b)", re.I)  # fmt: skip
+_UP_TO = re.compile(
+    r"\s*(?:-|–|—|\.\.+|…|\b(?:up to|to|thru|through|until|till)\b)\s*(?:and including\s+)?(?:the\s+)?(?:parts?\s+)?", re.I
 )
 
 
-def numbers_in(text: str) -> list[float]:
-    """Every whole number of a text."""
-    return [n for m in re.finditer(rf"\b{_COUNT}\b", text, re.I) if (n := number(m[0])) is not None and n == int(n)]
+def numbers_named(text: str, most: int) -> tuple[set[int], bool]:
+    """The numbers of parts a sentence could mean, up to ``most``, wherever they stand, and whether it names a run of them. A
+    small number in words counts only next to "part" or another number: "one thing", "there are two"."""
+    out: set[int] = set()
+    runs, last = False, None  # the last number and where it ends
+    text = re.sub(r"\.\.+", "…", text)
+    for m in _A_NUMBER.finditer(text):
+        word = m[1].lower()
+        n = PLACES.get(word) or number(re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", word))
+        if n is None or n != int(n) or not 1 <= n <= most:
+            continue
+        near = re.search(r"(?:\bparts?|\bnumbers?|\bno\.?|#)\W*$", text[: m.start(1)], re.I)
+        joined = last and re.fullmatch(
+            r"\s*(?:,|and|or|&|\+|/|,\s*and|,\s*or)?\s*(?:parts?\s+)?", text[last[1] : m.start(1)], re.I
+        )
+        span = last and _UP_TO.fullmatch(text[last[1] : m.start(1)])
+        if word in NUMBERS and n < 11 and not (near or joined or span):
+            continue
+        if span and last and last[0] < n:
+            out |= set(range(last[0], int(n) + 1))
+            runs = True
+        out.add(int(n))
+        last = (int(n), m.end(1))
+    return out, runs
 
 
 _BIT = r"(?:parts?|bits?|sections?|scenes?|ones?|pieces?)"

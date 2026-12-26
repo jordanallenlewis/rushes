@@ -28,6 +28,7 @@ Invariants:
 from __future__ import annotations
 
 import difflib
+import functools
 import json
 import re
 import unicodedata
@@ -157,7 +158,7 @@ _JUST_BEGINS = {
 }  # said before a line starts
 _LITTLE = {"the", "a", "an", "that"}  # may be there or not: the line stays the same
 _LONG = [(re.compile(p), x) for p, x in (
-    (r"^won't$", "will not"), (r"^(?:can't|cannot)$", "can not"), (r"^(\w+)n't$", r"\1 not"), (r"^i'm$", "i am"), (r"^(\w+)'re$", r"\1 are"),
+    (r"^won't$", "will not"), (r"^(?:can't|cannot)$", "can not"), (r"^(\w+)n't$", r"\1 not"), (r"^i'm$", "i am"), (r"^(i|we)'d$", r"\1 would"), (r"^(\w+)'re$", r"\1 are"),
     (r"^(\w+)'ve$", r"\1 have"), (r"^(\w+)'ll$", r"\1 will"), (r"^(it|that|there|here|what|who|how|where|he|she)'s$", r"\1 is"), (r"^(any|some|every)body$", r"\1one"),
 )]  # fmt: skip
 _ALIKE = [("warm", "hot"), ("warm", "hott"), ("cold", "cool"), ("fast", "quick"), ("big", "large"), ("small", "little")]
@@ -210,8 +211,11 @@ def _slip(a: str, b: str) -> bool:
     )
 
 
-def _like(a: str, b: str) -> bool:
-    """Whether two words are the same word, whatever its ending, its number style or one slip of the pen."""
+_INFLECTED = re.compile(r"(?:'s|ing|e?s|e?d|e)$")  # "measure", "measures", "measured"; never "warm" and "warmer"
+
+
+def _like(a: str, b: str, *, slips: bool = True) -> bool:
+    """Whether two words are the same word, whatever its ending, its number style or, with ``slips``, one slip of the pen."""
     if a == b:
         return True
     if (n := wish_words.number(a)) is not None or wish_words.number(b) is not None:
@@ -220,6 +224,8 @@ def _like(a: str, b: str) -> bool:
         return False
     if any({a, b} == {x + end, y + end} for x, y in _ALIKE for end in ("", "er", "est", "ly")):
         return True
+    if not slips:
+        return min(len(a), len(b)) >= 4 and _INFLECTED.sub("", a) == _INFLECTED.sub("", b)
     return (min(len(a), len(b)) >= 4 and _same_word(a, b)) or _slip(a, b)
 
 
@@ -227,7 +233,7 @@ def _runs(want: list[str], said: list[str]) -> int | None:
     """How many words of ``said`` all of ``want`` takes up, from its first on; None when something in it is not there."""
     i = j = 0
     while i < len(want):
-        if j < len(said) and _like(want[i], said[j]):
+        if j < len(said) and _like(want[i], said[j], slips=False):
             i, j = i + 1, j + 1
         elif want[i] in _LITTLE:
             i += 1
@@ -244,17 +250,21 @@ _SAYS_NO_PART = set(
     "stuff line lines sentence word words minute minutes second seconds length long longer short shorter time end start beginning "
     "like want need look looks think know say says said tell talk talking show make makes made take takes give go goes going get come "
     "see feel find use keep leave let put cut stay stays way people person good great nice bad best worst better really much many lot "
-    "please thanks thank sure work works right wrong left out else would could should must one ones whole everything nothing back again already instead together away around always never maybe still".split()
+    "please thanks thank sure work works right wrong left out else would could should must one ones whole everything nothing back again already instead together away around always never maybe still number numbers half few must".split()
 )
-_POINTS = re.compile(r"\b(?:it|this|that|them|they|those|these|he|she|him|her)\b", re.I)
-_OF_THE_VIDEO = re.compile(
-    r"(?:make|tell|give|let|have|get)\s+(?:it|this|that)\b", re.I
-)  # "leave out the city and make it lively"
-_MUST = re.compile(r"\b(?:must|should|has to|have to|needs? to|stays?|keep)\b", re.I)
+_POINTS = re.compile(  # at a part that was named before
+    r"\b(?:it|them|they|those|these|he|she|him|her|both|neither|former|latter|(?:that|this)(?:['’]s| is| was)|(?:first|second|last) (?:of (?:these|them|those)|one))\b",
+    re.I,
+)
+# "leave out the city and make it lively"
+_OF_THE_VIDEO = re.compile(r"(?:make(?: sure(?: that)?)?|tell|give|let|have|get)\s+(?:it|this|that)\b", re.I)
 _STRETCH = re.compile(  # more than what it names: "everything after the city", "the parts between the city and the snow"
     r"\b(?:everything|anything|nothing|all|whatever|what|rest|parts?|bits?|sections?|scenes?|ones?)\b[^.!?]*?\b(after|before|from|between|until|till|since|following|preceding|up to)\b(.*)",
     re.I,
 )
+
+
+_ONWARDS = re.compile(r"\b(from)\b(.*\bonwards?\b.*)", re.I)
 
 
 def is_request(row: dict) -> bool:
@@ -295,6 +305,16 @@ class Finder:
     def own(self) -> list[str]:
         """The parts, without copies of a line that plays twice."""
         return [k for k, b in self.t.beats.items() if not b.get("again")]
+
+    @functools.cached_property
+    def _vocabulary(self) -> tuple[dict[str, set[str]], dict[str, set[str]], dict[str, set[str]]]:
+        """The words of every title and of every part, and all of them by their first letter."""
+        titles = {k: set(_split(self.t.beats[k].get("title") or "")) for k in self.own()}
+        heard = {k: set(_split(board.spell(self.t.beats[k]["heard"]["text"], self.spelling))) for k in self.own()}
+        there: dict[str, set[str]] = {}
+        for x in set().union(*titles.values(), *heard.values()):
+            there.setdefault(x[0], set()).add(x)
+        return titles, heard, there
 
     def spans(self, keys: list[str]) -> list[dict]:
         return [{"file": (at := self.t.beats[k]["at"])["file"], "t0": at["t0"], "t1": at["t1"]} for k in keys]
@@ -352,9 +372,11 @@ class Finder:
 
     def said_so(self, text: str, *, start: bool = False, least: int = 4) -> dict | None:
         """Where all of ``text`` is said, ``{file, t0, t1}``, with nothing in it that is not in the line: only an article,
-        another ending or a slip of the pen may differ. ``start``: from the start of a sentence."""
+        another ending may differ: "county" for "country" could be a slip or another word. ``start``: from the start of a sentence."""
         want = [x for x, _ in _plain_words((x, None) for x in text.split())]
         kept, hits = {r["id"] for r in self.t.rows if r["keep"]}, []
+        if len(stems(text)) < 2:
+            return None  # "I would like people" names no line yet
         for file, rows in self._stream().items():
             said = _plain_words((r[4], r) for r in _once(rows))
             ends = [bool(_SENTENCE_ENDS.search(r[4])) for _, r in said]
@@ -562,24 +584,41 @@ class Finder:
             if not keys and (line := self.line(said, least=2)):
                 keys = [k for k in [self.part_at(line["file"], line["t0"])] if k]
             out |= set(keys)
-        for m in wish_words.PARTS_NAMED.finditer(text):
-            ns = wish_words.part_numbers(m[0]) or [int(x) for x in wish_words.numbers_in(m[0])]
-            out |= {self.numbers[str(n)] for n in ns if str(n) in self.numbers}
+        asked, runs = wish_words.numbers_named(text, len(order))
+        out |= {self.numbers[str(n)] for n in asked}
         words = [w for w in (norm(x) for x in re.split(r"[\s/–—-]+", text)) if w]
         for a in range(len(words)):
             for b in range(a + 1, min(len(words), a + 5) + 1):
-                at = None if b == a + 1 and words[a] in ("end", "start", "beginning") else wish_words.place(" ".join(words[a:b]))
+                at = (
+                    None
+                    if b == a + 1 and words[a] in ("end", "start", "beginning")
+                    else wish_words.place(" ".join(words[a:b]))
+                    or (wish_words.place(f"{words[a]} {words[a + 1]} parts") if b == a + 2 else None)
+                )
                 if at:
                     lo, hi = (x + len(order) if x < 0 else x for x in at)
                     out |= set(order[max(0, lo) : hi + 1])
-        own = self.own()
-        titles = {k: set(_split(self.t.beats[k].get("title") or "")) for k in own}
-        heard = {k: set(_split(board.spell(self.t.beats[k]["heard"]["text"], self.spelling))) for k in own}
-        there, many = set().union(*titles.values(), *heard.values()), set()
+        half = (len(order) + 1) // 2
+        for m in re.finditer(r"\b(first|last|second|opening|final) (half|few)\b", " ".join(words)):
+            out |= set(order[:half] if m[1] in ("first", "opening") else order[-half:])
+        if re.search(
+            r"\b(?:all|every|each|none|any)\b(?: of)?(?: the| my| these)* parts?\b(?! (?:about|on|with|of|that|where|after|before|from|between))",
+            " ".join(words),
+        ):
+            out |= set(order)
+        own, (titles, heard, there) = self.own(), self._vocabulary
+        said_all = f" {' '.join(_split(text))} "
+        out |= {
+            k for k in own if len(name := _split(self.t.beats[k].get("title") or "")) > 1 and f" {' '.join(name)} " in said_all
+        }
+        many: set[str] = set()
         for w in dict.fromkeys(words):
             if w in _SAYS_NO_PART or w in wish_words.NUMBERS or w in wish_words.PLACES or not stems(w) or w[0].isdigit():
                 continue
-            same = {x for x in there if _like(w, x)}
+            same = {x for x in there.get(w[0], ()) if _like(w, x)} | {x for a, b in _ALIKE for x in (a, b) if w in (a, b)}
+            if not same:  # a slip of the pen in a title: "the citty"
+                same = {x for t in titles.values() for x in t if min(len(w), len(x)) >= 3 and w[0] == x[0]
+                        and x not in _SAYS_NO_PART and not is_function(x) and difflib.SequenceMatcher(None, w, x).ratio() >= 0.75}  # fmt: skip
             in_title, said = ([k for k in own if same & told[k]] for told in (titles, heard))
             if in_title or len(said) <= MENTIONS:
                 out |= set(in_title or said)
@@ -589,9 +628,11 @@ class Finder:
         of_it = _POINTS.search(text) and not _OF_THE_VIDEO.match(text)
         if of_it and self.selected in self.t.beats and re.search(r"\bthis\b(?! (?:video|film|story|storyboard)\b)", text, re.I):
             out.add(self.selected)
-        if before and of_it and (joined or (not out and (denies(phrase_tokens(text)) or _MUST.search(text)))):
+        if before and (of_it or (joined and re.search(r"\b(?:this|that)\b", text, re.I) and not _OF_THE_VIDEO.match(text))):
             out = set(before) | (set() if joined else out)
-        if out and (m := _STRETCH.search(text)):  # "everything after the city" is more than the city
+        if (
+            out and not runs and (m := _STRETCH.search(text) or _ONWARDS.search(text))
+        ):  # "everything after the city" is more than the city
             at = [n for n, k in enumerate(order) if k in out]
             low, high = (
                 (0, min(at) + 1) if at and re.match(r"b(?!etw)|u|t|p", m[1], re.I) else (min(at), len(order)) if at else (0, 0)
@@ -822,6 +863,7 @@ class Carrier:
         before, look = self.t.history, self._look()
         self._now: list[dict] = []
         self._claim: Any = None
+        self._so = False  # a length that is so already, whichever it is exactly
         try:
             if w["do"] in ("open", "end", "order", "move", "swap") and any(e.startswith("order/") for e in self.fresh):
                 raise RushesError(
@@ -839,7 +881,7 @@ class Carrier:
             if e.message:  # none: it is said already
                 why = e.message if e.message.startswith("I ") else e.message[:1].lower() + e.message[1:]
                 self.left.append((w["text"], why.rstrip(".")))
-        changed = w["do"] in ("later", "keep", "length") or self._look() != look
+        changed = (w["do"] in ("later", "keep", "length") and not self._so) or self._look() != look
         op = edit_history.in_group(self.group)
         rows = list({r["entry"]: r for r in self._now}.values())
         self.t.history = before
@@ -964,6 +1006,9 @@ class Carrier:
             "keep": "you want to keep it",
             "bring_back": "you want it in",
         }
+        if w["do"] in ("move", "swap"):
+            for k in self.whole.parts_in([*w.get("spans", []), *w.get("by", [])]):
+                self.held.setdefault(k, "you said where it should come")
         if w["do"] in why:
             line = w.get("line")
             keys = (
@@ -1105,8 +1150,25 @@ class Carrier:
         said = [x[0] for x in self.whole.words(r["id"]) if r["t0"] - edits.EPS <= x[1] < r["t1"]]
         return strategy.clip(board.spell(" ".join(said), self.whole.spelling), 70) or self.name(r["id"])
 
+    def _inside(self, w: dict, side: str) -> dict | None:
+        """The place of an end that was named by its part, where another version joined that part to its neighbour."""
+        if not self.again or not w.get("spans"):
+            return None
+        s = w["spans"][0 if side == "t0" else -1]
+        key = next((k for k in self.whole.own() if self.whole.inside(k, [s]) and k in self.whole.parts_in([s])), None)
+        if (
+            key is None
+            or (at := self.t.beats[key]["at"])["t0"] > s["t0"] - 1
+            and side == "t0"
+            or at["t1"] < s["t1"] + 1
+            and side == "t1"
+        ):
+            return None
+        inner = [x for x in self.whole.words(key) if s["t0"] - 0.05 <= x[1] and x[2] <= s["t1"] + 0.05]
+        return {"file": s["file"], "t0": inner[0][1], "t1": inner[-1][2]} if inner else None
+
     def _open(self, w: dict) -> str:
-        line = w.get("line")
+        line = w.get("line") or self._inside(w, "t0")
         key = self.whole.part_at(line["file"], line["t0"]) if line else next(iter(self.whole.parts_in(w["spans"])), None)
         key = self._need([key] if key else [])[0]
         first = self.t.beats[self.kept[0]]
@@ -1123,7 +1185,7 @@ class Carrier:
         return self._says("open")
 
     def _end(self, w: dict) -> str:
-        line = w.get("line")
+        line = w.get("line") or self._inside(w, "t1")
         if line:
             a, b = (self.whole.part_at(line["file"], line[x]) for x in ("t0", "t1"))
             own = sorted(self.whole.own(), key=lambda k: self.t.beats[k]["at"]["t0"])
@@ -1216,8 +1278,12 @@ class Carrier:
                 return f"The length is right: {clock_text(int(total))}"
         # on another version the length is the goal, whichever side it comes from
         want, way = w["seconds"], "" if self.again else w.get("way", "")
-        if (way == "less" and want > total + 0.5) or (way == "more" and want < total - 0.5):
-            raise RushesError("usage", f"The video is {clock_text(int(total))} long, so it is {'shorter' if way == 'less' else 'longer'} than that already.", fix="")  # fmt: skip
+        if change is None and ((way == "less" and want > total + 0.5) or (way == "more" and want < total - 0.5)):
+            # so already: a later version keeps to that side
+            w["side"] = "most" if w.pop("way") == "less" else "least"
+            self.notes.append(f"The video is {clock_text(int(total))} long, so it is {'shorter' if way == 'less' else 'longer'} than that already.")  # fmt: skip
+            self._so = True
+            return ""
         near = min(max(NEAR_S, NEAR * want), 0.1 * want)  # of a very short video
         if change is not None:
             near = min(near, abs(change) / 3)  # ten seconds less is not "about the same"
@@ -1749,13 +1815,18 @@ def _unclear(
             told = [] if any(x["do"] == "later" for x in mine) else before  # "tell it more calmly" is about the video
             for k in f.named(w["text"], told, joined=w.get("joined", False)):
                 named.setdefault(k, w["text"])
-        before = keys or before
+        before = [*before, *(k for k in keys if k not in before)]
     out, left = [], []
     for w in ready:
         if w["do"] == "leave_out" and (hit := [k for k in named if f.inside(k, w["spans"]) > 0]):
             spans = _minus(w["spans"], f.spans(hit))
             if not f.parts_in(spans):
-                left.append((w["text"], "another sentence names this too, and I am not sure what it asks"))
+                left.append(
+                    (
+                        w["text"],
+                        "another sentence names this too, and I am not sure what it asks. If it should go, ask for that alone",
+                    )
+                )
                 continue
             w = {**w, "spans": spans}  # noqa: PLW2901
         elif w["do"] == "length" and named:
@@ -2132,7 +2203,7 @@ _KNOWS = r"(?:remember|know|learn|understand|see|hear|reali[sz]e|recall|take awa
 _HAS_TO = r"(?:should|must|needs? to|ha(?:ve|s) to|ought to|shall)"
 _MAIN = r"(?:(?:the|a|this|that|my|our|one|single|most|very|main|only|key|central|big|biggest|important|core|crucial|essential|simple|first) )*"
 _ITEM = r"(?:thing|point|question|message|line|sentence|idea|fact|lesson|takeaway|gist|essence)"
-_HINT = rf"(?:(?:that )?(?:{_WHO} )?{_HAS_TO} (?:always )?{_KNOWS}|(?:for {_WHO} )?to {_KNOWS}|(?:that )?(?:carries|holds|leads|drives) (?:it|this|everything|the (?:video|film|story))|of (?:it|it all|this|all|the video|this video|the film))"
+_HINT = rf"(?:(?:that )?(?:{_WHO} )?{_HAS_TO} (?:always )?{_KNOWS}|(?:for {_WHO} )?to {_KNOWS}|(?:that )?(?:i|we) want {_WHO} to {_KNOWS}|(?:that )?(?:carries|holds|leads|drives) (?:it|this|everything|the (?:video|film|story))|of (?:it|it all|this|all|the video|this video|the film))"
 _LEAD_IN = re.compile(
     rf"(?:please )?(?:(?:"
     rf"(?:(?:i|we) (?:want|need|would like) (?:{_WHO} )?to |(?:i|we) hope (?:that )?{_WHO} (?:will )?|(?:{_WHO} )?{_HAS_TO} (?:really |always |just )?)?{_KNOWS}(?: {_MAIN}{_ITEM})?"
@@ -2152,7 +2223,7 @@ def _line_of(f: Finder, answer: str) -> dict | None:
     """The line an answer is, and nothing but it: all of its words are said there, from the start of a sentence on, after at
     most a harmless lead-in ("people should remember that ...")."""
     plain = answer.strip()
-    if any(unicodedata.category(x) in ("So", "Sm") for x in plain):
+    if any(unicodedata.category(x) in ("So", "Sm") for x in plain) or re.search(r"[:;=]['-]?[()/\\|<>\[\]]|\([^\w)]*\)", plain):
         return None  # a face, or "≠", says something about it too
     words = plain.split()
     for k in range(min(len(words), LEAD_MOST)):
@@ -2202,4 +2273,7 @@ def own_words(boards: Any, take: Path, run: Path, prof: str, row: dict) -> dict:
     more = [x for x in made["set"] if x["entry"] not in own]
     answer = {**given["to"], "entries": [*given["to"].get("entries", []), *(x["entry"] for x in more if "to" in x)]}
     rows = [{**x, "to": answer} if x is given else x for x in row["set"]]
-    return row | {"set": [*rows, *more], "say": f"{say}. {'The video opens there already' if c.same else made['say']}"}
+    return row | {
+        "set": [*rows, *more],
+        "say": " ".join([f"{say}. {'The video opens there already' if c.same else made['say']}", *c.notes]),
+    }

@@ -160,6 +160,24 @@ def test_already_true_in_part_is_stored_for_all_of_it(it):  # noqa: F811
     assert not {"The satellites", "Old satellites"} & set(it.titles())
 
 
+def test_already_true_a_shorter_video_never_grows_over_the_length(it):  # noqa: F811
+    it.ask("make it 2 minutes")
+    got = it.ask("cut it to 3 minutes")
+    assert not got["left"] and "shorter than that already" in got["text"]
+    over(it, "a", left=())
+    assert it.view()["seconds"] <= 180.5
+
+
+@pytest.mark.parametrize(
+    "text, at, words", [("open with my father", 0, "My father kept"), ("end on the city", -1, "leave those stations out.")]
+)
+def test_an_end_named_by_its_part_holds_where_parts_are_joined(it, text, at, words):  # noqa: F811
+    it.ask(text)
+    over(it, "a", left=(), together=2)
+    part = it.view()["parts"][at]["text"]
+    assert part.startswith(words) if at == 0 else part.endswith(words), part
+
+
 def test_already_true_with_longer_parts_on_a_new_version(it):  # noqa: F811
     it.ask("cut 1 minute")
     assert CITY not in it.titles()
@@ -216,6 +234,12 @@ def test_the_first_answer_that_says_more_leaves_the_opening(it, words):  # noqa:
     answer(it, words)
     assert it.view()["parts"] == before
     assert "The opening stays as it is" in it.ops()[-1]["say"] and it.entries()["brief"] == words
+
+
+def test_the_first_answer_says_what_it_changed_of_what_was_set_by_hand(it):  # noqa: F811
+    it.by_hand("Out", **{f"beats__{it.id('Sea and land')}__keep": {"keep": False}})
+    answer(it, "Water warms more slowly than land")
+    assert it.titles()[0] == "Sea and land" and "You had set “Sea and land” yourself" in it.ops()[-1]["say"]
 
 
 @pytest.mark.parametrize("words", STAYS[:3] + STAYS[45:52])

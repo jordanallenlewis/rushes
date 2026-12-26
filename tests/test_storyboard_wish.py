@@ -498,7 +498,6 @@ def test_by_an_amount_is_not_to_an_amount(it, text, low, high):
     "text, why",
     [
         ("Cut part 5 in half", "one part"), ("Cut 10 seconds from part 5", "one part"), ("Cut 10 minutes", "only 4:48 long"),
-        ("Shorten it to 6 minutes", "shorter than that already"), ("Lengthen it to 2 minutes", "longer than that already"),
         ("Cut 4 seconds", "whole parts"), ("Leave out part -1", "I could not"), ("If it is long, leave out part 5", "condition"),
         ("Leave out the satellites or the models", "I could not"), ("Leave out everything except the city", "I could not"),
         ("Leave out the satellites. Actually, keep them.", "took something back"), ("The title should be shorter", "quotation marks"),

@@ -114,8 +114,8 @@ Nothing is rendered: you still approve the storyboard.
 
 When you answer the first question with a line that is said in the recording, the video opens there. Write the line from the
 start of its sentence. A plain start such as "people should remember that ..." may stand before it. When the answer says
-anything else, before or after the line, or in other words, the opening stays and History says so. An opening you chose
-yourself stays too.
+anything else, before or after the line, or in other words, the opening stays and History says so. An opening you set
+by hand stays too.
 
 ## Decide together what the video should be
 
