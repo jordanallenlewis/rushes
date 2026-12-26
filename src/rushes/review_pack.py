@@ -1150,7 +1150,10 @@ def made_by(take: Path) -> dict[str, str]:
 
     if not (Path(take) / edit_log.LOG).is_file():
         return {}
-    rows = edit_log._update(Path(take), read_only=True)[1]["operations"]
+    try:
+        rows = edit_log._update(Path(take), read_only=True)[1]["operations"]
+    except RushesError:  # a damaged history is said where it is shown; the review does not stop for it
+        return {}
     off = edit_history._undone(rows)
     return {c["entry"]: r["by"] for r in rows if r["op"] not in off for c in r.get("set", []) if "to" in c}
 

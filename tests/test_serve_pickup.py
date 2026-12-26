@@ -222,6 +222,32 @@ def test_a_message_during_a_run_is_picked_up(root):
     assert said["waiting"][0]["state"] == "applied"
 
 
+def test_a_question_and_its_suggestion_while_a_run_works(root, tmp_path, monkeypatch):
+    """Asking and saying no never wait for a run or stop it; the suggestion that is taken is picked up by it (#813)."""
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    box = Box(root, [["render"], []])
+    first = box.start()
+    gone = box.c.get("/api/takes/take1/review-pack").json()["data"]["removed"]
+
+    def say(**body):
+        return box.c.post("/api/takes/take1/thread", json={"text": "Why this cut?", **body})
+
+    asked = [say(mode="ask", id=r["id"]) for r in (gone[0], gone[0])]  # asked twice
+    assert [r.status_code for r in asked] == [200, 200], asked[0].text
+    one, two = (r.json()["data"]["reply"] for r in asked)
+    assert one["text"].startswith("Cut: ") and one["offer"]["state"] == "open" and not box.edits()
+    left = say(mode="leave", offer=one["id"])
+    assert left.status_code == 200 and left.json()["data"]["reply"]["offer"]["state"] == "left"
+    assert not first.cancelled and len(box.starts()) == 1 and not box.edits()
+    taken = say(mode="accept", offer=two["id"], during=True)
+    assert taken.status_code == 202, taken.text
+    box.until(lambda: len(box.starts()) == 2)
+    said = box.c.get("/api/takes/take1/thread").json()["data"]["messages"]
+    assert said[-1]["status"] == "applied" and next(m for m in said if m["id"] == two["id"])["offer"]["state"] == "taken"
+    assert box.edits()["keep"] == [gone[0]["sid"]]
+    assert say(mode="accept", offer=two["id"]).status_code == 400  # a second tab that still shows it
+
+
 @pytest.mark.parametrize(
     ("argv", "to"),
     [

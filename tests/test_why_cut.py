@@ -319,6 +319,12 @@ def test_what_an_agent_cut_is_not_said_to_be_yours(tmp_path):
     assert next(r for r in rp.build(run, take=take)["removed"] if r["sid"] == 1)["says"] == "Cut: the agent took it out"
 
 
+def test_a_damaged_history_does_not_stop_the_review(tmp_path):
+    take, run, _ = _edit(tmp_path)
+    (take / edit_log.LOG).write_text('{"schema": "rushes.edit_log/1", "start": 5}\nnothing\n', encoding="utf-8")
+    assert len(rp.build(run, take=take)["removed"]) == 2
+
+
 # ------------------------------------------------------------------------------------------------ odd stretches
 def _gaps(engine: str = "words", **more: object) -> list[str]:
     words = [w | {"i": i} for i, w in enumerate([*_w("Hello there.", 1.0), *_w("Good bye.", 9.0)])]
