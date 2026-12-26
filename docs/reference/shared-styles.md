@@ -155,6 +155,17 @@ voice.
 A lock is refused when it belongs to another version, or when it says another value than the file. Without a lock the
 import works, and says that settings the file does not name change with Rushes.
 
+You can change your mind later, for a style you imported and for one from a hub:
+
+```bash
+rushes profile update my-show --keep today   # settings the author left alone follow the installed Rushes
+rushes profile update my-show --keep made    # they are as on the day the style was made
+```
+
+It shows what changes and asks first. It needs no internet. What the author wrote and what you changed yourself stays
+either way. The choice is one line in your profile (`[share] keep = "today"`). `rushes profile validate my-show` says what
+Rushes changed under a style since it was made.
+
 ## Styles kept by version
 
 `hub:handle/name@version` names one version of a style kept on this computer:
@@ -173,7 +184,8 @@ one version looks the same with every Rushes; your own file wins over it. Rushes
 there. A run never downloads a style. The run folder of a style used directly is `_rushes/example--quick-cuts`, and
 `state.json` records the version in `shared_styles`.
 
-`rushes profile get` and `try` put styles into this folder.
+`rushes profile get` and `try` put styles into this folder. On a new computer that has your profiles but not this folder,
+or after a file in it was damaged, `rushes profile update my-cuts` fetches the same version again.
 
 ## On the internet
 
@@ -193,10 +205,10 @@ rushes profile update quick-cuts                    # shows the difference, asks
 |---|---|
 | `search [words]` | `--kind`, `--pace`, `--screen wide\|upright\|square`, `--sort best\|new\|name`, `--page` |
 | `look handle/name` | Description, versions, ratings |
-| `get handle/name[@version] [my-name]` | A thin profile of yours: `extends = "hub:handle/name@4"`. Your changes go into that file and win over the style. It never replaces a profile you have |
+| `get handle/name[@version] [my-name]` | A thin profile of yours: `extends = "hub:handle/name@4"`. Your changes go into that file and win over the style. It never replaces a profile you have. When Rushes changed something under the style since it was made, it says what; `--keep today` uses today's values ([the lock](#the-lock)) |
 | `try handle/name <take>` | A [quick draft](../how-to/draft.md) of one take |
-| `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
-| `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody |
+| `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import). A version that is missing here is fetched again. `--keep made` or `--keep today` changes [which values count](#the-lock) |
+| `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody. `--keep` as for `get` |
 | `remove my-profile` | Deletes a profile you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
 | `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you. Before anything is saved it asks whether the account is yours; no gives the sign-in back. `sign-out` ends it here and on the hub; when the hub cannot be asked, it says so and tells the hub the next time |
 | `publish my-profile` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
@@ -204,6 +216,7 @@ rushes profile update quick-cuts                    # shows the difference, asks
 | `rate handle/name --stars 4` | `--aspect pacing=well` (`well`, `so-so`, `badly`), `--good`, `--better`, `--used-for` on a hub that keeps the kind of video. Public, with your handle |
 | `report handle/name --reason spam` | `--note`. Read by the people who run the hub |
 | `hub`, `hub off`, `hub on` | The state, and the one switch for all of this (`[hub] enabled = false` in `settings.toml`) |
+| `hub copy <folder>` | The signed list and the file of all styles, for [a copy on any site](#a-copy-on-any-site) |
 
 `get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
 terminal and without `--yes` they only show. `sign-in`, `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
@@ -233,7 +246,24 @@ people wrote. It can also `get` one when you start it with `rushes mcp --shared-
 | `RUSHES_HUB_URL` | Another hub, or a mirror (`https://…`). `none` switches everything off |
 | `RUSHES_HUB_KEY` | The public key of that hub: 32 bytes in base64 |
 
-What a hub answers is described in [hub-api.yaml](hub-api.yaml). Checking the list needs the `hub`
+### A copy on any site
+
+Every night the hub makes one file with the newest version of every style and signs a list with its SHA-256. Anyone may
+copy both and offer them elsewhere:
+
+```bash
+rushes profile hub copy my-copy      # checks both, then writes my-copy/hub/v1/index.json and one file of styles
+```
+
+Put the folder on any web site as it is, the `.gz` file unpacked by nobody on the way. `RUSHES_HUB_URL` with the address of
+the folder then finds, shows and gets styles there. No key is needed for that: the copy holds the hub's own signature, so
+Rushes refuses one that somebody changed. Run the command again every day, since a list is good for a limited time. A copy
+has no ratings to add, no accounts, no previews, and of each style only the newest version.
+
+### A hub of your own
+
+What a hub answers is described in [hub-api.yaml](hub-api.yaml). `tests/test_hub_contract.py` in the repository holds any
+hub to it, and says at its top how. The program here is held to the same description. Checking the list needs the `hub`
 [extra](../how-to/install.md).
 
 ## In the studio

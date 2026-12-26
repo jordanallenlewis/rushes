@@ -23,7 +23,7 @@ ACTIONS = {
     "look": "one shared style: its versions and ratings",
     "get": "a profile of yours that builds on a shared style",
     "try": "a quick draft of one take with a shared style; installs nothing",
-    "update": "the newest version of a style you got (without a name: what is new)",
+    "update": "the newest version of a style you got (without a name: what is new); --keep: which values count",
     "fork": "copy a shared style into a profile of your own",
     "remove": "delete a profile you got",
     "publish": "share a profile of yours with everyone",
@@ -32,7 +32,7 @@ ACTIONS = {
     "report": "report a shared style",
     "sign-in": "sign in to the hub, with a code you confirm in the browser",
     "sign-out": "end the sign-in, here and on the hub",
-    "hub": "show the hub's state, or switch it on or off",
+    "hub": "show the hub's state, or switch it on or off; copy <folder>: the signed list and all styles as files",
 }
 
 
@@ -149,6 +149,13 @@ def run(args: argparse.Namespace, out: Any) -> int:
 
 def _run(args: argparse.Namespace, out: Any) -> int:
     a, more = args.action, [x for x in (args.name, args.other, *args.more) if x]
+    keep = getattr(args, "keep_chosen", None)
+    if keep and a not in ("get", "fork", "update"):
+        raise RushesError("usage", f"--keep is not for {a}", fix="it is for get, fork, update and import")
+    if a == "update" and keep:
+        if len(more) != 1:
+            raise RushesError("usage", "say which profile", fix=f"rushes profile update my-profile --keep {keep}")
+        return _go(args, out, hub_styles.choose(more[0], keep), "done")
     if a not in ("sign-out", "hub", "remove"):  # these need no hub
         hub.must_be_offered()
     if a == "search":
@@ -168,10 +175,10 @@ def _run(args: argparse.Namespace, out: Any) -> int:
     if a == "look":
         return _look(args, out, name)
     if a == "get":
-        plan = hub_styles.get(name, more[1] if len(more) > 1 else None)
+        plan = hub_styles.get(name, more[1] if len(more) > 1 else None, keep or "made")
         return _go(args, out, plan, "you have it: rushes run <take> --profile {profile}")
     if a == "fork":
-        return _go(args, out, hub_styles.fork(name, more[1]), "{profile} is yours: {file}")
+        return _go(args, out, hub_styles.fork(name, more[1], keep or "made"), "{profile} is yours: {file}")
     if a == "try":
         return _try(args, name, more[1])
     if a == "remove":
@@ -181,7 +188,8 @@ def _run(args: argparse.Namespace, out: Any) -> int:
     if a == "update":
         plan = hub_styles.update(name)
         if isinstance(plan, dict):
-            out(args, plan, f"{name}: {plan['note']} ({plan['style']}, version {plan['from']})")
+            since = hub_styles.say_since(plan["changed_since"], plan["keep"])
+            out(args, plan, "\n".join([f"{name}: {plan['note']} ({plan['style']}, version {plan['from']})", *since]))
             return 0
         return _go(args, out, plan, "updated. Back again: {back}")
     if a == "rate":
@@ -250,18 +258,24 @@ def _overview(args: argparse.Namespace, out: Any) -> int:
     rows = hub_styles.overview()
     lines = []
     for r in rows:
-        new = r["newest"]
+        new, works = r["newest"], "; yours keeps working" if r["here"] else ""
         if new is None:
-            said = "no longer on the hub; yours keeps working"
+            said = f"no longer on the hub{works}"
         elif new == 0:
             said = "the hub cannot be asked right now"
         else:
             said = "current" if new <= r["version"] else f"version {new} is there"
         if r["blocked"] is not None and new is None:
-            said = f"BLOCKED by the people who run the hub: {r['blocked']}; yours keeps working"
+            said = f"BLOCKED by the people who run the hub: {r['blocked']}{works}"
         elif r["blocked"] is not None:
             said += f"; BLOCKED by the people who run the hub: {r['blocked']}"
+        if not r["here"]:
+            said += f"; yours is missing or damaged on this computer: rushes profile update {r['profile']}"
         lines += [f"{r['profile']:<24} {r['style']}@{r['version']}  {said}"]
+        if n := len(r["changed_since"]):
+            what = f"Rushes changed {n} setting{'s' * (n != 1)} under it since it was made"
+            used = "kept as they were made" if r["keep"] == "made" else "today's values are used"
+            lines += [f"{'':<24} {what}; {used}: rushes profile update {r['profile']}"]
     lines += [f"{hub.say_old(old)}."] if rows and (old := hub.old_list()) else []
     out(args, rows, "\n".join(lines) or "none of your profiles builds on a shared style")
     return 0
@@ -365,6 +379,21 @@ def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
     return 0
 
 
+def _hub_copy(args: argparse.Namespace, out: Any, more: list[str]) -> int:
+    if len(more) != 1:
+        raise RushesError("usage", "name one folder for the copy", fix="rushes profile hub copy my-copy")
+    hub.must_be_offered()
+    d = hub.copy_to(Path(more[0]).expanduser())
+    lines = [f"This is the copy of {d['created_at'][:10]}: {d['copy_because']}."] if d["copy_because"] else []
+    lines += [
+        f"{d['styles']} style{'s' * (d['styles'] != 1)}, and the signed list of {d['created_at'][:10]}, are in {d['folder']}.",
+        "Put this folder on any web site as it is. Rushes finds and gets styles there with RUSHES_HUB_URL set to its address.",
+        f"The list is good until {d['expires_at'][:10]}: run this again every day.",
+    ]
+    out(args, d, "\n".join(lines))
+    return 0
+
+
 def state() -> dict[str, Any]:
     """Whether the hub can be used here, from local files only."""
     return {
@@ -387,6 +416,8 @@ def switch(on: bool) -> dict[str, Any]:
 
 
 def _hub(args: argparse.Namespace, out: Any, more: list[str]) -> int:
+    if more[:1] == ["copy"]:
+        return _hub_copy(args, out, more[1:])
     if more and more not in (["on"], ["off"]):
         raise RushesError("usage", "the hub is on or off", fix="rushes profile hub off")
     d = switch(more == ["on"]) if more else state()

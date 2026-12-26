@@ -56,6 +56,9 @@ class ProfileNotFound(ProfileError):
     """No profile of that name on the search path (a profile that exists but does not load is a plain ProfileError)."""
 
 
+FETCH_AGAIN = "rushes profile update <your profile that builds on it> fetches it again"
+
+
 class BrandFileMissing(ProfileError):
     """A profile that is there but whose ``brand`` line names a file that is not."""
 
@@ -267,7 +270,9 @@ def _find_hub(name: str, sub: str) -> Path:
         raise ProfileError(f"'{name}' is a shared style, not a {sub.rstrip('/')} file")
     f = _share().hub_file(name)
     if not f.is_file():
-        raise ProfileNotFound(f"the shared style {name.removeprefix(HUB)} is not on this computer (a run never downloads one)")
+        gone = ProfileNotFound(f"the shared style {name.removeprefix(HUB)} is not on this computer (a run never downloads one)")
+        gone.fix = FETCH_AGAIN
+        raise gone
     return f.resolve()
 
 
@@ -554,13 +559,22 @@ def check_base(path: Path, text: str, extra: list[str] | None = None) -> None:
             pass
 
 
+def kept_as(chain: list[Path]) -> str:
+    """What a person chose for the settings the author of their shared style left alone: ``made``, as they were on the day
+    the style was made, or ``today``, as the installed Rushes has them (``[share] keep`` in a profile of theirs)."""
+    tables = [_read(f).get("share") for f in chain if not hub_ref(f)]
+    return "today" if any(isinstance(t, dict) and t.get("keep") == "today" for t in tables) else "made"
+
+
 def load(
     name: str,
     extra: list[str] | None = None,
     hardware: str | None = None,
     overrides: list[str] | None = None,
     validate_it: bool = True,
+    keep: str | None = None,
 ) -> Profile:
+    """``keep``: ``made`` or ``today`` in place of what the profile says (``kept_as``), to compare the two."""
     path = find(name, extra)
     chain = list(links(path, extra))
     _agent_guard(chain)
@@ -571,10 +585,12 @@ def load(
     brand_file: Path | None = None
     branded = path  # the profile that names the brand file
     made: dict[str, tuple[str, str]] = {}  # key -> (file, the source below it)
+    today = (keep or kept_as(chain)) == "today"
     for f in reversed(chain):
         data, kept = _read(f), {}
         if "share" in data:
             data, kept = _share().parted(data)
+            kept = {} if today else kept
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})

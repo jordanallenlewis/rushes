@@ -761,7 +761,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         from .hub_styles import warnings as style_warnings  # noqa: PLC0415
 
         warns = [*P.warnings(prof), *style_warnings(prof)]
-        text = "\n".join(errs) if errs else "valid" + "".join(f"\nwarning: {w}" for w in warns)
+        since = [] if errs else _style_since(args, prof)
+        text = "\n".join(errs) if errs else "\n".join(["valid", *(f"warning: {w}" for w in warns), *since])
         _out(args, {"errors": errs, "warnings": warns}, text, warnings=warns)
         return EXIT["profile_invalid"] if errs else 0
     if a == "show":
@@ -795,6 +796,18 @@ def cmd_profile(args: argparse.Namespace) -> int:
         )
         return 0
     raise RushesError("usage", f"unknown profile action {a}")
+
+
+def _style_since(args: argparse.Namespace, prof) -> list[str]:  # noqa: ANN001 - rushes.profiles.Profile
+    """For a profile made from a shared style: what Rushes changed under it since then, and the choice."""
+    from . import hub_styles, share  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    keep = P.kept_as(prof.chain)
+    if keep == "made" and not prof.made:
+        return []
+    rows = [{"key": k, "made": a, "today": b} for k, a, b in share.since_made(args.name, args.profile_path)]
+    return hub_styles.say_since(rows, keep)
 
 
 def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
@@ -3176,6 +3189,14 @@ class _Parser(argparse.ArgumentParser):
         super().error(message)
 
 
+class _Chosen(argparse.Action):
+    """An option that also says whether somebody typed it: ``<name>_chosen`` has the value then."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # noqa: ANN001, ANN204
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"{self.dest}_chosen", values)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = _Parser(prog="rushes", description="The open-source AI video editor. Runs on your own machine.")
     ap.add_argument("--version", action="version", version=f"rushes {__version__}")
@@ -3385,7 +3406,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--keep",
         choices=["made", "today"],
         default="made",
-        help="import: made = write out every setting as it was made, so later versions of Rushes do not change the look "
+        action=_Chosen,
+        help=("import, get, fork, update: " if there else "import: ")
+        + "made = every setting stays as it was made, so later versions of Rushes do not change the look "
         "(default); today = settings the file does not name follow the installed Rushes",
     )
     p.add_argument("--description")

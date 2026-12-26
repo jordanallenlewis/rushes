@@ -1031,6 +1031,45 @@ def _snapshot(index: Index, *, ask: bool = True, total: float = TOTAL_S) -> list
     return _rows(_json(text), "styles", 10**5)
 
 
+def copy_to(folder: Path) -> dict[str, Any]:
+    """The hub's signed list and the file of all styles, checked, as the files of a plain web site: ``RUSHES_HUB_URL`` with
+    the address of ``folder`` finds and gets styles there. A copy needs no key: it holds the hub's own signature."""
+    from .cache import atomic_write  # noqa: PLC0415
+
+    person_only("copy the list of styles")
+    listed = index()
+    raw = _read(_copies() / "index.json", INDEX_BYTES)
+    if not listed.snapshot:
+        raise HubError("no_index", "this hub has no file of all styles, so there is nothing to copy", "try again tomorrow")
+    rows = _snapshot(listed)
+    packed = _read(_copies() / "snapshot.json.gz", SNAPSHOT_BYTES)
+    if not raw or verify(raw, _keys()).sequence != listed.sequence or share.sha256(packed) != listed.snapshot["sha256"]:
+        raise HubError("not_saved", "the list cannot be kept on this computer", f"look at the folder {user_cache_dir()}")
+    api = folder / "hub" / "v1"
+    was = _read(api / "index.json", INDEX_BYTES)
+    try:
+        (api / "snapshot").mkdir(parents=True, exist_ok=True)
+        # the styles first: whoever asks meanwhile gets the old list with its file, or the new one with its own
+        for f, data in ((api / "snapshot" / f"{listed.snapshot['sha256']}.json.gz", packed), (api / "index.json", raw)):
+            with atomic_write(f) as tmp:
+                Path(tmp).write_bytes(data)
+        for f in (api / "snapshot").glob("*.json.gz"):  # one that neither this list nor the one before names is of no use
+            name = f.name.removesuffix(".json.gz")
+            if _SHA.match(name) and not any(name.encode() in text for text in (raw, was)):
+                f.unlink()
+    except OSError as e:
+        raise RushesError("usage", f"{folder} cannot be written ({e.strerror})", fix="choose another folder") from None
+    return {
+        "folder": str(folder.resolve()),
+        "hub": listed.hub,
+        "sequence": listed.sequence,
+        "created_at": listed.created_at,
+        "expires_at": listed.expires_at,
+        "styles": len(rows),
+        "copy_because": listed.copy_because,
+    }
+
+
 def keep_copy() -> None:
     """After the hub answered: have its list and all styles here for the day it does not. Once an hour, and sooner when
     the list here names another file of all styles than the one here. Quickly, and never a reason for an error."""

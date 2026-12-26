@@ -1017,7 +1017,7 @@ paths:
   /api/profiles/{profile}/update:
     post:
       tags: [cli]
-      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer"
+      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer; fetched_again: the version was missing or damaged on this computer and is back"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1451,7 +1451,7 @@ paths:
   /api/hub/updates:
     get:
       tags: [cli]
-      summary: "rushes profile update without a name: {profiles: [{profile, style, version, newest (null: no longer on the hub, 0: cannot be told now), blocked}]}"
+      summary: "rushes profile update without a name: {profiles: [{profile, style, version, newest (null: no longer on the hub, 0: cannot be told now), blocked, here (whether that version is on this computer and whole), keep (made|today), changed_since: [{key, made, today}] (what Rushes changed under it since it was made)}]}"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

@@ -1348,6 +1348,13 @@ def check_lock(prof: P.Profile, lock: Lock) -> LockCheck:
     )
 
 
+def since_made(name: str, paths: list[str] | None = None) -> list[tuple[str, Any, Any]]:
+    """What the installed Rushes changed under a profile that builds on a shared style or holds an imported one, whichever
+    of the two the person chose: ``(key, as it was made, today)``. Empty for every other profile."""
+    then, now = (P.load(name, paths, validate_it=False, keep=k) for k in ("made", "today"))
+    return P.diff(then, now) if then.made else []
+
+
 def load_text(text: str) -> P.Profile:
     """Load a shared style's text as any profile is loaded, without installing it."""
     with tempfile.TemporaryDirectory(prefix="rushes-share-") as d:
@@ -1400,8 +1407,10 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
     flat: dict[str, Any] = {}
     made: dict[str, Any] = {}  # what the lock of a style below filled in: it goes into the new lock, not into the file
     parent = ""
+    today = P.kept_as(prof.chain) == "today"
     for f in reversed(own):
         data, kept = parted(P._read(f))
+        kept = {} if today else kept
         flat = {k: v for k, v in flat.items() if k not in kept}
         made = {k: v for k, v in made.items() if k in P.MERGED_KEYS or k not in P.flatten(data)} | kept
         table = data.get("share")
@@ -1508,7 +1517,7 @@ def store(raw: bytes, name: str, lock: bytes) -> Path:
         dest.with_suffix(".lock.json"): lock_text(made.shared, made.local).encode(),
         dest.with_suffix(".sha256"): f"{sha256(body)}\n".encode(),
     }
-    if dest.exists() and dest.read_bytes() != body:
+    if dest.exists() and dest.read_bytes() != body and _is_whole(dest):  # a damaged one is no version: it is replaced
         raise _refuse("share", f"{handle}/{slug}@{version} is already here with other values", "share.version")
     dest.parent.mkdir(parents=True, exist_ok=True)
     for f, content in reversed(files.items()):  # the style itself last: it is there only when it is complete
@@ -1520,6 +1529,14 @@ def store(raw: bytes, name: str, lock: bytes) -> Path:
             Path(tmp).write_bytes(content)  # the bytes that were hashed: no line ending of this system
         os.chmod(f, 0o444)
     return dest
+
+
+def _is_whole(dest: Path) -> bool:
+    """Whether a stored style is, byte for byte, the one that was written there."""
+    try:
+        return sha256(dest.read_bytes()) == dest.with_suffix(".sha256").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return False
 
 
 def match_lock(shared: Shared, lock: Lock) -> None:
@@ -1565,6 +1582,12 @@ def unpacked(file: Path) -> dict[str, Any]:
     return {**P.unflatten(shared.values), "share": shared.share}
 
 
+def _fetch_again(said: str) -> P.ProfileError:
+    e = P.ProfileError(said)
+    e.fix = P.FETCH_AGAIN
+    return e
+
+
 def stored(file: Path) -> dict[str, Any]:
     """The nested values of a style in the ``hub`` folder as it was made (``resolved``), checked by hash and by the rules
     on every load. What the lock filled in is in ``share.made``."""
@@ -1573,11 +1596,11 @@ def stored(file: Path) -> dict[str, Any]:
         raw = _file_bytes(file)
         want = file.with_suffix(".sha256").read_text(encoding="utf-8").strip()
         if len(raw) <= MAX_BYTES and sha256(raw) != want:
-            raise P.ProfileError(f"{ref} was changed on this computer: remove {file} and get the style again")
+            raise _fetch_again(f"{ref} was changed on this computer")
         shared = _read_once(raw, P.BUILTIN)
         made = _filled_once(raw, _file_bytes(file.with_suffix(".lock.json")), P.BUILTIN)
     except OSError as e:
-        raise P.ProfileError(f"{ref} cannot be read ({e.strerror}): get the style again") from e
+        raise _fetch_again(f"{ref} cannot be read ({e.strerror})") from e
     except ShareError as e:
-        raise P.ProfileError(f"{ref} is not a valid shared style: {e.message}") from e
+        raise _fetch_again(f"{ref} is not a valid shared style: {e.message}") from e
     return copy.deepcopy({**P.unflatten(shared.values), "share": {**shared.share, MADE: made}})

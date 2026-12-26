@@ -1,0 +1,213 @@
+"""A shared style after Rushes, or the computer, changed (#824): a changed built-in profile is noticed and the person
+chooses which values count, and a version that is missing here comes back."""
+
+import json
+import os
+import shutil
+import tomllib
+
+import pytest
+
+from rushes import hub_styles, share
+from rushes import profile_history as H
+from rushes import profiles as P
+from rushes.cli import call, main
+from rushes.contract import RushesError
+from rushes.profile_builder import user_profiles_dir
+from tests.hub_fake import start_hub  # noqa: F401 - the fake_hub fixture
+
+REF = "example/quick-cuts"
+FILLERS = "cut.fillers"  # the style says nothing about it: "remove" on the day it is made, "keep" in the later Rushes
+
+
+@pytest.fixture
+def later(tmp_path, monkeypatch):
+    """Call it, and Rushes was updated: the built-in profile the style builds on has another value."""
+
+    def go():
+        there = tmp_path / "later" / "profiles"
+        shutil.copytree(P.BUILTIN, there)
+        f = there / "talking-head.toml"
+        text = f.read_text(encoding="utf-8")
+        assert text.count('fillers = "remove"') == 1
+        f.write_text(text.replace('fillers = "remove"', 'fillers = "keep"'), encoding="utf-8")
+        monkeypatch.setattr(P, "BUILTIN", there)
+
+    return go
+
+
+def _do(*argv):
+    env, code = call(["profile", *argv])
+    assert code == 0, env["error"]
+    return env["data"]
+
+
+def _says(capsys, *argv):
+    capsys.readouterr()
+    assert main(["profile", *argv]) == 0
+    return capsys.readouterr().out
+
+
+def _file(name):
+    return user_profiles_dir() / f"{name}.toml"
+
+
+def _wipe(ref=f"{REF}@1", *endings):
+    """The style's files are gone, as on a new computer that has only the person's own profiles."""
+    f = share.hub_file(P.HUB + ref)
+    for x in [f, *(f.with_suffix(e) for e in (".lock.json", ".sha256", ".hub.json"))]:
+        if not endings or x.name.endswith(endings):
+            os.chmod(x, 0o644)
+            x.unlink()
+
+
+# ---- the choice
+def test_a_changed_built_in_is_said_before_you_get_a_style_and_you_choose(fake_hub, later, capsys):
+    later()
+    said = _says(capsys, "get", REF)
+    assert "Rushes changed 1 setting under it since it was made" in said and "--keep today" in said
+    assert "Filler words: made with remove, today keep" in said and not list(user_profiles_dir().iterdir())
+    for keep, value in (("made", "remove"), ("today", "keep")):
+        d = _do("get", REF, f"with-{keep}", "--keep", keep, "--yes")
+        assert (d["keep"], d["changed_since"]) == (keep, [{"key": FILLERS, "made": "remove", "today": "keep"}])
+        prof = P.load(f"with-{keep}")
+        assert (prof.get(FILLERS), prof.get("cut.max_pause"), prof.get("qa.max_pause")) == (value, 1.5, 1.6), keep
+        assert (FILLERS in {r["key"] for r in d["changes"]}) is (keep == "made")  # what it changes, as it will be
+    assert _do("get", REF, "usual", "--yes")["keep"] == "made" and P.load("usual").get(FILLERS) == "remove"
+
+
+def test_a_fork_follows_the_choice_too(fake_hub, later):
+    later()
+    _do("fork", REF, "then", "--yes")
+    _do("fork", REF, "now", "--keep", "today", "--yes")
+    assert [P.load(n).get(FILLERS) for n in ("then", "now")] == ["remove", "keep"]
+    assert P.load("now").get("cut.max_pause") == 1.5
+
+
+def test_the_choice_can_be_changed_at_any_time(fake_hub, later, capsys):
+    """Rushes was updated after the style was got: that is noticed, nothing changes by itself, and nobody is asked."""
+    _do("get", REF, "mine", "--yes")
+    f = _file("mine")
+    f.write_bytes(f.read_bytes() + b"\n[captions]\nsize = 0.07  # bigger\n")
+    before = f.read_bytes()
+    later()
+    assert P.load("mine").get(FILLERS) == "remove"
+    for said in (_says(capsys, "update"), _says(capsys, "update", "mine"), _says(capsys, "validate", "mine")):
+        assert "Rushes changed 1 setting under it since it was made" in said
+    fake_hub.asked.clear()
+    said = _says(capsys, "update", "mine", "--keep", "today")
+    assert "Filler words: remove -> keep" in said and "add --yes" in said and f.read_bytes() == before
+    d = _do("update", "mine", "--keep", "today", "--yes")
+    assert d["was"] == "made" and d["back"] == "rushes profile update mine --keep made"
+    prof = P.load("mine")
+    assert (prof.get(FILLERS), prof.get("cut.max_pause"), prof.get("captions.size")) == ("keep", 1.5, 0.07)
+    assert "# bigger" in f.read_text() and H.versions(f)[-1]["path"] and prof.made == {}
+    again = f.read_bytes()
+    assert _do("update", "mine", "--keep", "today", "--yes")["changes"] == [] and f.read_bytes() == again
+    _do("update", "mine", "--keep", "made", "--yes")
+    assert P.load("mine").get(FILLERS) == "remove" and P.load("mine").get("captions.size") == 0.07
+    assert fake_hub.asked == []
+
+
+def test_an_update_keeps_the_choice(fake_hub, later):
+    later()
+    _do("get", REF, "mine", "--keep", "today", "--yes")
+    fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")  # made with the later Rushes
+    d = _do("update", "mine")
+    assert d["keep"] == "today" and "share.keep" not in d["yours"] and FILLERS not in {r["key"] for r in d["changes"]}
+    _do("update", "mine", "--yes")
+    assert (P.load("mine").get(FILLERS), P.load("mine").get("cut.max_pause")) == ("keep", 1.8)
+    assert tomllib.loads(_file("mine").read_text())["share"] == {"keep": "today"}
+
+
+def test_an_imported_style_can_change_its_mind_too(fake_hub, later, tmp_path):
+    (tmp_path / "own.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
+    out = tmp_path / "show.rushes-profile.toml"
+    _do("export", str(tmp_path / "own.toml"), "-o", str(out))
+    _do("import", str(out))
+    later()
+    assert P.load("show").get(FILLERS) == "remove"
+    _do("update", "show", "--keep", "today", "--yes")
+    assert P.load("show").get(FILLERS) == "keep" and P.load("show").get("cut.max_pause") == 1.5
+    _do("update", "show", "--keep", "made", "--yes")
+    assert P.load("show").get(FILLERS) == "remove"
+
+
+def test_an_export_holds_the_look_that_was_chosen(fake_hub, later):
+    later()
+    _do("get", REF, "mine", "--keep", "today", "--yes")
+    lock = share.read_lock(share.export(P.load("mine"), names=()).lock.encode())
+    assert lock.shared[FILLERS] == "keep"
+    _do("update", "mine", "--keep", "made", "--yes")
+    lock = share.read_lock(share.export(P.load("mine"), names=()).lock.encode())
+    assert lock.shared[FILLERS] == "remove"
+
+
+def test_what_cannot_be_chosen_says_so(fake_hub):
+    _file("own").write_text('extends = "talking-head"\n')
+    for argv in (["update", "own"], ["update", "nothing"], ["update", "../own"], ["update"], ["remove", "own"], ["search", "x"]):
+        env, code = call(["profile", *argv, "--keep", "today", "--yes"])
+        assert code == 2 and env["error"]["kind"] == "usage" and env["error"]["fix"], argv
+    assert _file("own").read_text() == 'extends = "talking-head"\n'
+
+
+def test_an_agent_session_does_not_choose(fake_hub, monkeypatch):
+    _do("get", REF, "mine", "--yes")
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    env, code = call(["profile", "update", "mine", "--keep", "today", "--yes"])
+    assert code and "for the person to do" in env["error"]["message"]
+
+
+# ---- a version that is not here any more
+@pytest.mark.parametrize("gone", [(), (".lock.json",), (".sha256",), ("1.toml",)])
+def test_a_missing_or_damaged_version_is_fetched_again(fake_hub, capsys, gone):
+    _do("get", REF, "mine", "--yes")
+    before, prof = _file("mine").read_bytes(), P.load("mine")
+    _wipe(f"{REF}@1", *gone)
+    env, code = call(["profile", "validate", "mine"])
+    assert code and "rushes profile update" in env["error"]["fix"]
+    assert "missing or damaged on this computer: rushes profile update mine" in _says(capsys, "update")
+    d = _do("update", "mine")
+    assert d["fetched_again"] and "is back" in d["note"]
+    assert P.load("mine").values == prof.values and _file("mine").read_bytes() == before
+
+
+def test_a_changed_file_is_replaced_by_the_listed_one(fake_hub):
+    _do("get", REF, "mine", "--yes")
+    f = share.hub_file(f"hub:{REF}@1")
+    good = f.read_bytes()
+    os.chmod(f, 0o644)
+    f.write_bytes(good.replace(b"1.5", b"0.4"))
+    with pytest.raises(P.ProfileError, match="was changed on this computer"):
+        P.load("mine")
+    assert _do("update", "mine")["fetched_again"] and f.read_bytes() == good
+    assert P.load("mine").get("cut.max_pause") == 1.5
+
+
+def test_a_missing_version_that_was_withdrawn_or_blocked(fake_hub):
+    """Withdrawn: people who have it keep it, so it comes back. Blocked: it does not, and a newer one is the way out."""
+    _do("get", REF, "mine", "--yes")
+    _wipe()
+    fake_hub.withdrawn.add(REF)
+    assert _do("update", "mine")["fetched_again"] and P.load("mine").get("cut.max_pause") == 1.5
+    _wipe()
+    fake_hub.blocked = {share.sha256(fake_hub.styles[REF][1][0]): "loud"}
+    fake_hub.sequence += 1
+    with pytest.raises(RushesError, match="blocked") as e:
+        hub_styles.update("mine")
+    assert e.value.code == "blocked"
+    fake_hub.withdrawn.clear()
+    fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
+    plan = hub_styles.update("mine")
+    assert "compares with the built-in profile" in "\n".join(plan.lines)
+    plan.do()
+    assert P.load("mine").get("cut.max_pause") == 1.8
+
+
+def test_a_missing_version_while_the_hub_is_down(fake_hub):
+    _do("get", REF, "mine", "--yes")
+    _wipe()
+    copy = fake_hub.url
+    fake_hub.close()
+    assert copy and _do("update", "mine")["fetched_again"]  # from the file of all styles on this computer
+    assert json.dumps(P.load("mine").get("cut.max_pause")) == "1.5"

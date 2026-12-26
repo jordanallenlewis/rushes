@@ -9,7 +9,10 @@ nothing until a profile names it.
 
 - **Get** writes a thin profile of yours: ``extends = "hub:handle/name@4"`` and nothing else. Your changes go into it and
   win over the style. The style itself stays as its author made it (``rushes.share``).
-- **Update** changes the number in that line, after showing what is different. Never by itself.
+- **Update** changes the number in that line, after showing what is different. Never by itself. It also fetches a version
+  that is missing or damaged here, for example on a new computer.
+- **Keep** says which values count where a built-in profile changed after the style was made: the ones of that day
+  (``made``), or the installed Rushes' (``today``). What the author or the person set wins either way.
 - **Fork** copies every value into a profile of yours that no longer follows anyone.
 - **What was shown** is what is taken: ``newest(ref, seen)`` refuses with ``changed`` when another version is there since.
 - **Publish** sends what ``rushes profile export`` would write. ``seen`` is the hash of exactly what the person was shown:
@@ -19,6 +22,8 @@ Invariants:
 - A version that moved since it was shown is not taken: nothing is done. Test: tests/test_hub_shown.py::test_a_version_that_moved_is_not_taken
 - The settings shown are the difference the installed style really makes. Test: tests/test_hub_shown.py::test_the_settings_shown_are_the_ones_really_installed
 - A file is written only from a style that is in the signed list, is not blocked and passes every rule here. Test: tests/test_hub_styles.py::test_only_the_listed_file_is_installed
+- The person chooses what a changed built-in profile means for their style, and can change their mind. Test: tests/test_hub_keep.py::test_the_choice_can_be_changed_at_any_time
+- A stored version that is missing or damaged is fetched again, by its hash in the signed list. Test: tests/test_hub_keep.py::test_a_missing_or_damaged_version_is_fetched_again
 - An update keeps the person's own changes, and the old file is in its history. Test: tests/test_hub_styles.py::test_an_update_keeps_your_own_changes
 - Nothing is published without the hash of what was shown, nor by an agent session. Test: tests/test_hub_account.py::test_publishing_needs_what_was_shown
 - A blocked style that is here warns and keeps working. Test: tests/test_hub_styles.py::test_a_blocked_style_warns_and_keeps_working
@@ -148,12 +153,21 @@ def newest(ref: str, seen: int | None = None) -> int:
         raise
 
 
+def is_here(ref: str) -> bool:
+    """Whether one version is on this computer and whole, lock and all."""
+    try:
+        P.load(P.HUB + ref)
+    except P.ProfileError:
+        return False
+    return True
+
+
 def _wanted(text: str) -> tuple[str, list[str], hub.Index | None]:
     """The version ``text`` names, once the signed list allows it: its full name, what to say about it, and the list to
     take it from. No list: the one on this computer is the one to use."""
     ref, version = split(text)
     full = f"{ref}@{newest(ref) if version is None else version}"
-    there = share.hub_file(P.HUB + full).is_file()
+    there = is_here(full)
     try:
         listed = hub.index()
     except HubError as e:
@@ -239,13 +253,13 @@ def say(v: Any) -> str:
 NAMES = ("description", "brand")  # of a profile, not what it does
 
 
-def as_installed(shared: share.Shared, lock: share.Lock) -> P.Profile:
+def as_installed(shared: share.Shared, lock: share.Lock, keep: str = "made") -> P.Profile:
     """The style as this computer would run it: what its file and its lock say together, read by the program that loads
-    every profile. Nothing is written."""
-    return share.load_text(shared.installed(lock))
+    every profile. ``keep="today"``: without its lock. Nothing is written."""
+    return share.load_text(shared.installed(lock if keep == "made" else None))
 
 
-def in_words(shared: share.Shared, lock: share.Lock) -> list[dict[str, Any]]:
+def in_words(shared: share.Shared, lock: share.Lock, keep: str = "made") -> list[dict[str, Any]]:
     """All that the style does differently from the built-in profile it builds on, in words: also what only its lock says,
     and the checks that follow from it. A setting without a word of its own goes by its name."""
     from .style_notes import about, label  # noqa: PLC0415
@@ -253,15 +267,34 @@ def in_words(shared: share.Shared, lock: share.Lock) -> list[dict[str, Any]]:
     usual = P.load(str(shared.values["extends"]))
     return [
         {"key": k, "label": label(k), "about": about(k), "value": b, "usual": a if k in usual.values else None}
-        for k, a, b in P.diff(usual, as_installed(shared, lock))
+        for k, a, b in P.diff(usual, as_installed(shared, lock, keep))
         if k not in NAMES
     ]
 
 
-def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
+def _since(rows: list[tuple[str, Any, Any]]) -> list[dict[str, Any]]:
+    return [{"key": k, "made": a, "today": b} for k, a, b in rows]
+
+
+def say_since(rows: list[dict[str, Any]], keep: str) -> list[str]:
+    """What Rushes changed under a style since it was made, and what the person chose or can choose."""
+    from .style_notes import label  # noqa: PLC0415
+
+    if not rows:
+        return []
+    said = (
+        "It keeps them as they were made; --keep today uses today's"
+        if keep == "made"
+        else "Today's values are used; --keep made uses the ones it was made with"
+    )
+    lines = [f"Rushes changed {len(rows)} setting{'s' * (len(rows) != 1)} under it since it was made. {said}:"]
+    return lines + [f"  {label(r['key'])}: made with {say(r['made'])}, today {say(r['today'])}" for r in rows]
+
+
+def _facts(here: Here, keep: str = "made") -> tuple[dict[str, Any], list[str]]:
     """What a person should know before they use a style, as data and as lines."""
     ref, _, version = here.name.rpartition("@")
-    table, rows = here.shared.share, in_words(here.shared, here.lock)
+    table, rows = here.shared.share, in_words(here.shared, here.lock, keep)
     check = share.check_lock(share.load_text(here.shared.installed()), here.lock)
     author = ref.partition("/")[0]
     text = hub.words(here.shared.values.get("description"), share.MAX_DESCRIPTION)
@@ -278,7 +311,8 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
         "works_best_with": table.get("works_best_with", []),
         "fixed": table.get("fixed", []),
         "not_carried": check.local,
-        "changed_since": [{"key": k, "made": a, "today": b} for k, a, b in check.changed],
+        "changed_since": _since(check.changed),
+        "keep": keep,
         "gone": check.gone,
         "notes": here.notes,
     }
@@ -297,8 +331,7 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
     if check.local:
         lines += ["The author also set these, which a style never carries, so yours can look or sound different:"]
         lines += [f"  {', '.join(check.local)}"]
-    if check.changed:
-        lines += [f"Rushes changed {len(check.changed)} of its settings since then; the style keeps them as they were made."]
+    lines += say_since(data["changed_since"], keep)
     if check.gone:
         lines += [f"This Rushes no longer has: {', '.join(check.gone)}"]
     lines += here.notes
@@ -399,20 +432,20 @@ def _my_file(name: str) -> tuple[Path, str]:
 
 def _own_settings(f: Path) -> dict[str, Any]:
     own = P.flatten(tomllib.loads(f.read_text(encoding="utf-8")))
-    return {k: v for k, v in own.items() if k not in ("extends", "description", "name") and not k.startswith("provenance")}
+    return {k: v for k, v in own.items() if k.partition(".")[0] not in ("extends", "description", "name", "provenance", "share")}
 
 
-def get(text: str, name: str | None = None) -> Plan:
+def get(text: str, name: str | None = None, keep: str = "made") -> Plan:
     """A profile of yours that builds on the style."""
     hub.person_only("install a style", leave=hub.GET_LEAVE)
     f = _new_file(name or split(text)[0].partition("/")[2])
     here = bring(text)
-    data, lines = _facts(here)
+    data, lines = _facts(here, keep)
     body = (
         f"# Your changes go below and win over the shared style. New version: rushes profile update {f.stem}\n"
         f'description = "{_described(here.name)}"\n'
         f'extends = "{P.HUB}{here.name}"\n'
-    )
+    ) + ('\n[share]\nkeep = "today"\n' if keep == "today" else "")
     return Plan(
         data | {"profile": f.stem, "file": str(f), "done": False},
         [*lines, f"It becomes your profile {f.stem}. Nothing else of yours changes."],
@@ -421,14 +454,15 @@ def get(text: str, name: str | None = None) -> Plan:
     )
 
 
-def fork(text: str, name: str) -> Plan:
-    """A copy of every value in a profile of yours that follows nobody. It names what it was made from."""
+def fork(text: str, name: str, keep: str = "made") -> Plan:
+    """A copy of every value in a profile of yours that follows nobody. It names what it was made from. ``keep="today"``:
+    of the author's own values only, so the rest follows the installed Rushes."""
     hub.person_only("copy a style")
     f = _new_file(name)
     here = bring(text)
-    data, lines = _facts(here)
+    data, lines = _facts(here, keep)
     table = {**here.shared.share, "id": "", "version": 1, "parent": here.name}
-    body = share.Shared(here.shared.values, table).installed(here.lock)
+    body = share.Shared(here.shared.values, table).installed(here.lock if keep == "made" else None)
     return Plan(
         data | {"profile": f.stem, "file": str(f), "done": False},
         [*lines, f"All its settings are copied into {f.stem}, which is yours from then on: updates do not reach it."],
@@ -453,24 +487,38 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
         to = 0
     old_list = hub.refresh()
     why = _why_blocked(old)
-    base = {"profile": name, "style": ref, "from": int(had), "blocked": why}
+    whole, again = is_here(old), False
+    if not whole:  # a new computer, or a damaged file: the same version once more changes nothing of theirs
+        try:
+            bring(old)
+            whole = again = True
+        except RushesError:
+            if to <= int(had):
+                raise
+    keep = P.kept_as([f])
+    base = {"profile": name, "style": ref, "from": int(had), "blocked": why, "keep": keep, "fetched_again": again}
     if to <= int(had):
         note = "it is no longer on the hub; yours keeps working" if to == 0 else "you have the newest version"
+        note = f"version {had} was missing or damaged on this computer and is back" if again else note
         if why is not None:
             note = f"version {had} was blocked by the people who run the hub: {why}. Yours keeps working until you remove it"
-        return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": old_list}
+        since = _since(share.since_made(str(f)))
+        return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": old_list, "changed_since": since}
     here = bring(f"{ref}@{to}")
-    data, _ = _facts(here)
+    data, _ = _facts(here, keep)
     own = _own_settings(f)
-    rows = P.diff(P.load(P.HUB + old, validate_it=False), P.load(P.HUB + here.name))
+    was = P.HUB + old if whole else str(here.shared.values["extends"])
+    rows = P.diff(P.load(was, validate_it=False, keep=keep), P.load(P.HUB + here.name, keep=keep))
     rows = [(k, a, b) for k, a, b in rows if k not in ("description", "brand")]
     wins = [k for k, _a, _b in rows if k in own]
     lines = [
         f"{name}: {ref} version {had} -> {to}" + (f" (the version you have was blocked: {why})" if why is not None else ""),
         *([f"  {data['description']}"] if data["description"] else []),
+        *([] if whole else [f"Version {had} cannot be fetched any more, so this compares with the built-in profile:"]),
         f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
         *(f"  {label(k)}: {say(a)} -> {say(b)}" + (f"  (yours stays: {say(own[k])})" if k in own else "") for k, a, b in rows),
         f"Your own settings stay: {', '.join(own)}" if own else "You changed nothing yourself.",
+        *say_since(data["changed_since"], keep),
         *here.notes,
     ]
     return Plan(
@@ -484,6 +532,7 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
             "yours": own,
             "yours_win": wins,
             "file": str(f),
+            "changed_since": data["changed_since"],
             "notes": here.notes,
             "done": False,
         },
@@ -493,36 +542,86 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
     )
 
 
-def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
-    from . import profile_history as H  # noqa: PLC0415
+def choose(name: str, keep: str) -> Plan:
+    """Which values count in a profile of yours where a built-in one changed since its style was made: the ones of that day
+    (``made``) or the installed Rushes' (``today``). For a style from the hub and for an imported one. Asks nobody."""
     from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
+    from .style_notes import label  # noqa: PLC0415
 
-    before = f.read_bytes()
-    text = before.decode("utf-8")
-    was = tomllib.loads(text)
-    if was.get("extends") != P.HUB + old:
-        raise RushesError("locked", f"{f.name} was changed in the meantime", fix="look at the update again")
-    lines = _set_in_table(text.splitlines(), None, "extends", toml_value(P.HUB + new))
-    want = {**was, "extends": P.HUB + new}
-    if _OURS.match(str(was.get("description", ""))):
-        lines = _set_in_table(lines, None, "description", toml_value(_described(new)))
-        want["description"] = _described(new)
+    hub.person_only("change a style")
+    folder = user_profiles_dir()
+    f = next((f for f in folder.glob("*.toml") if f.stem == name), None) if folder.is_dir() else None  # a name, never a path
+    if f is None or not P.load(str(f), keep="made").made:
+        raise RushesError(
+            "usage", f"{share.clean(name)[:80]!r} is not a profile of yours with settings kept as they were made",
+            fix="this is for a style from the hub, or one imported with its lock; after --keep today, import or fork it again",
+        )  # fmt: skip
+    was, rows = P.kept_as([f]), share.since_made(str(f))
+    rows = rows if keep == "today" else [(k, b, a) for k, a, b in rows]
+    rows = [] if was == keep else rows
+    data = {"profile": name, "file": str(f), "keep": keep, "was": was, "done": False}
+    data["changes"] = [{"key": k, "label": label(k), "from": a, "to": b} for k, a, b in rows]
+    kept = "as they were on the day the style was made" if keep == "made" else "as the installed Rushes has them, now and later"
+    lines = [
+        f"{name}: the settings its author left alone are {kept}." + (" That is so already." if was == keep else ""),
+        f"This changes {len(rows)} setting{'s' * (len(rows) != 1)} today:" if rows else "No setting changes today.",
+        *(f"  {label(k)}: {say(a)} -> {say(b)}" for k, a, b in rows),
+    ]
+
+    def act() -> dict[str, Any]:
+        if P.kept_as([f]) == keep:
+            return {"back": ""}
+        before = f.read_bytes()
+        put = lambda lines: _set_in_table(lines, "share", "keep", toml_value(keep))  # noqa: E731
+        want = tomllib.loads(before.decode("utf-8"))
+        _change(f, before, put, {**want, "share": {**want.get("share", {}), "keep": keep}}, f"before keeping it as {keep}",
+                f'write keep = "{keep}" under [share] by hand')  # fmt: skip
+        return {"back": f"rushes profile update {name} --keep {was}"}
+
+    return Plan(data, lines, f"use them as {'they were made' if keep == 'made' else 'they are today'}?", act)
+
+
+def _change(f: Path, before: bytes, put: Callable[[list[str]], list[str]], want: dict[str, Any], why: str, by_hand: str) -> None:
+    """Change lines of a profile file: it reads back as ``want`` and loads, or it stays as it was. The old one goes into its
+    history."""
+    from . import profile_history as H  # noqa: PLC0415
+
+    lines = put(before.decode("utf-8").splitlines())
     text = ("\r\n" if b"\r\n" in before else "\n").join([*lines, ""])  # the line ends of the person's editor
     try:
         good = tomllib.loads(text) == want
     except tomllib.TOMLDecodeError:
         good = False
     if not good:
-        raise RushesError(
-            "usage", f"{f.name} is laid out in a way Rushes cannot change", fix=f'write extends = "hub:{new}" by hand'
-        )
-    H.snapshot(f, why or f"before rushes profile update to {new}")
+        raise RushesError("usage", f"{f.name} is laid out in a way Rushes cannot change", fix=by_hand)
+    H.snapshot(f, why)
     _write(f, text)
     try:
         P.load(str(f))
     except BaseException:
         _write(f, before.decode("utf-8"))
         raise
+
+
+def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
+    from . import profile_history as H  # noqa: PLC0415
+    from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
+
+    before = f.read_bytes()
+    was = tomllib.loads(before.decode("utf-8"))
+    if was.get("extends") != P.HUB + old:
+        raise RushesError("locked", f"{f.name} was changed in the meantime", fix="look at the update again")
+    say_it = {"extends": P.HUB + new}
+    if _OURS.match(str(was.get("description", ""))):
+        say_it["description"] = _described(new)
+
+    def put(lines: list[str]) -> list[str]:
+        for k, v in say_it.items():
+            lines = _set_in_table(lines, None, k, toml_value(v))
+        return lines
+
+    why = why or f"before rushes profile update to {new}"
+    _change(f, before, put, was | say_it, why, f'write extends = "hub:{new}" by hand')
     return {"back": f"rushes profile restore {f.stem}@{len(H.versions(f))}"}
 
 
@@ -555,7 +654,8 @@ def back(name: str) -> dict[str, Any]:
 
 def overview() -> list[dict[str, Any]]:
     """Each of your profiles that builds on a shared style. ``newest`` is the newest version on the hub, None when the hub
-    no longer has the style, 0 when that cannot be told right now; ``blocked`` is why yours was blocked, or None."""
+    no longer has the style, 0 when that cannot be told right now; ``blocked`` is why yours was blocked, or None; ``here``
+    whether its version is on this computer and whole; ``changed_since`` what Rushes changed under it since it was made."""
     have = mine()
     if not have:
         return []
@@ -574,6 +674,11 @@ def overview() -> list[dict[str, Any]]:
     out = []
     for name, full in have.items():
         ref, _, had = full.rpartition("@")
+        f, here = user_profiles_dir() / f"{name}.toml", is_here(full)
+        since: list[tuple[str, Any, Any]] = []
+        if here:
+            with contextlib.suppress(P.ProfileError):  # broken by something else: `rushes profile validate` says what
+                since = share.since_made(str(f))
         out.append(
             {
                 "profile": name,
@@ -581,6 +686,9 @@ def overview() -> list[dict[str, Any]]:
                 "version": int(had),
                 "newest": newest[ref],
                 "blocked": _why_blocked(full),
+                "here": here,
+                "keep": P.kept_as([f]),
+                "changed_since": _since(since),
             }
         )
     return out

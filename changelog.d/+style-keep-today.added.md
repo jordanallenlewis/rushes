@@ -1,0 +1,1 @@
+A shared style now lets you choose when Rushes changed something under it since it was made: `rushes profile get`, `fork` and `update` take `--keep made` (the look stays, as before) or `--keep today`, say what changed, and you can change your mind at any time.

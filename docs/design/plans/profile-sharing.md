@@ -1,9 +1,10 @@
 # Profile sharing: share, rate and improve editing styles
 
-Status: the file, its checks, the lock and `hub:` names are built (`P1`, `P2`, and the history of `P3`; see [shared
-styles](../../reference/shared-styles.md)). The client of the hub is built too (`P4`, `P5` and the commands of `P12`;
-[what it does](../../reference/shared-styles.md#on-the-internet)). `rushes profile migrate` and the pages of the
-studio are not. Work packages `P*` are listed with their dependencies and checks in
+Status: the file, its checks, the lock, `hub:` names and history are built (`P1` to `P3`; see [shared
+styles](../../reference/shared-styles.md)), and so are the client of the hub, its contract tests, the signed list and the
+pages of the studio (`P4` to `P6`, `P12`; [what they do](../../reference/shared-styles.md#on-the-internet)). `rushes profile
+migrate` is not: there is one version of the settings, so there is nothing to migrate from (#50). Until it exists,
+`tests/test_share_later.py` fails when a setting a style may hold goes away. Work packages `P*` are listed with their dependencies and checks in
 [onboarding-build-order.md](onboarding-build-order.md). Related issues: #388 (house style), #391 to #397, #50.
 
 In the UI a profile is a "style". Files and the CLI keep "profile".
@@ -136,8 +137,9 @@ camera delay would identify a person's setup. Its SHA-256 is `values_sha256`.
 
 On install, `share.check_lock` loads the profile with the installed Rushes and compares. If nothing differs, done. If
 something does, the page says so: "Rushes changed 3 settings this style builds on since it was made", lists them, and
-offers **Keep it as it was made** (default) or **Use today's values**. "As it was made" writes every shared key of the
-lock, also those equal to today's defaults, so that an update of Rushes after the install changes nothing. A `hub:` style
+offers **Keep it as it was made** (default) or **Use today's values**. The choice is `keep` in the `[share]` table of the
+person's own profile, so it holds for later updates and can be changed at any time. "As it was made" writes every shared
+key of the lock, also those equal to today's defaults, so that an update of Rushes after the install changes nothing. A `hub:` style
 gets the lock's values on every load. The values the author had not set stay apart from the author's own (`[share.made]`,
 `share.parted`) and count as inherited: some stages, such as the Shorts' captions, use a setting of their own unless the
 profile chose one, and a lock must not look like a choice. An export of an installed style holds the author's settings
@@ -190,7 +192,7 @@ copies the values and names its parent instead.
 | Share a file | No hub at all: send the file any way you like | `rushes profile export`, `rushes profile import` (#396) |
 | Remove | Deletes your thin file; asks first if you changed it | `rushes profile remove quick-cuts` |
 
-All commands are planned. History and restore work on your file as #396 describes (`.history/<name>/<UTC time>.toml`).
+History and restore work on your file as #396 describes (`.history/<name>/<UTC time>.toml`).
 An update is a write recorded there, so going back is one click.
 
 ### 4.3 Publishing
@@ -288,8 +290,8 @@ poster.
 
 The client and the API description live in this repository. The hub implements the API.
 
-1. **Open API.** `docs/reference/hub-api.yaml` (planned). The client reads the hub address from `RUSHES_HUB_URL`. A
-   `--hub none` setting works with files only.
+1. **Open API.** [`hub-api.yaml`](../../reference/hub-api.yaml). The client reads the hub address from `RUSHES_HUB_URL`. Set
+   to `none` it works with files only; `rushes profile hub off` does that for good.
 2. **Public snapshot.** Every night the hub publishes **one file** with the published profiles, locks and rating totals,
    at a fixed public address. Anyone may copy and republish it. If the hub is unreachable, browse and get read the
    snapshot. It is a single current file, not a history, so what people removed is gone. Comments and raters' handles are
