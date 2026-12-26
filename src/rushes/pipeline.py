@@ -1516,15 +1516,17 @@ def standing_record(record: dict | None) -> dict:
 
 
 def changed_since(stages: dict[str, dict], render: dict) -> list[str]:
-    """The steps the video of the record ``render`` was made from (``made_with``) that have another result now, or wait to
-    be made again."""
+    """The steps the video of the record ``render`` was made from (``made_with``) that have another result now, wait to be
+    made again, or failed."""
     now_ = {n: standing_record(stages.get(n)) for n in render.get("made_with") or {}}
-    return [n for n, r in now_.items() if r.get("status") == "held" or result_key(r) != render["made_with"][n]]
+    gone = ("held", "failed")
+    return [n for n, r in now_.items() if r.get("status") in gone or result_key(r) != render["made_with"][n]]
 
 
 def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
     """Whether the video on disk is still that of the edit, whatever waits, failed or was signed: the results it was made
     from are there unchanged, and what the run ``names`` was still to look at, or waited before, is as it would be made now.
+    A video that was held is looked at as a whole: the run that held it may have stopped before it came to every change.
     A change that no run has seen yet is not known here."""
     records = load_state(ctx)["stages"]
     render = finished_record(records.get("render"))
@@ -1540,7 +1542,8 @@ def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
     if changed_since(was, render):
         return False
     stages, skip = load_stages(), ctx.p("stages.skip") or []
-    look = {n for n in {*before, "render"} if n in names or (n in held and not records[n].get("stands"))}
+    unsure = {n for n in held if not records[n].get("stands")}
+    look = {*before, "render"} if "render" in unsure else unsure | ({*before, "render"} & set(names))
     for n in look & stages.keys():
         record = finished_record(records.get(n))
         if (n in skip) == bool(record) or (record and not _stands(ctx, stages[n], record)):
@@ -1572,6 +1575,8 @@ def _answered(ctx: Ctx) -> None:
             else:  # nobody has to sign a video that is already there
                 asked = n != "render" and signoff.gate(ctx, n) is not None
             if asked:
+                if r.get("waits_for") != "storyboard" and finished_record(r):
+                    r["stands"] = True  # it still waits, and the video has it as it is
                 continue
             if was := r.get("before"):
                 stages[n] = was

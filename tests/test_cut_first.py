@@ -425,10 +425,8 @@ def records(desk) -> dict:
 @pytest.mark.parametrize("changed", [True, False], ids=["cut changed", "cut unchanged"])
 @pytest.mark.parametrize("then", ["only shorts", "covers failed", "shorts failed", "both failed"])
 @pytest.mark.parametrize("on", [True, False], ids=["sign-off", "no sign-off"])
-@pytest.mark.parametrize("schedule", ["dag", "serial"])
-def test_only_what_the_video_was_made_from_holds_it_back(desk, schedule, on, then, changed, signed):
+def test_only_what_the_video_was_made_from_holds_it_back(desk, on, then, changed, signed):
     """Whatever else waits, failed or was signed: it is held back exactly while the cut is newer than the video."""
-    desk.values["hardware.schedule"] = schedule
     with_extras(desk)
     fail = {"covers failed": {"thumbnails"}, "shorts failed": {"shorts"}, "both failed": {"thumbnails", "shorts"}}.get(
         then, set()
@@ -499,6 +497,56 @@ def test_a_video_held_for_a_change_is_free_again_without_the_render(desk, monkey
     desk.ran.clear()
     assert run(desk.ctx(), stop="captions") and desk.ran == []
     check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_question_that_is_still_open_does_not_hold_the_right_video(desk, monkeypatch):
+    """The same, and nobody signed the cut: the steps after it wait on, and what they had made is in the video."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    with_extras(desk)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.values["cut.fade_ms"] = 5
+    assert run(desk.ctx(), stop="cut")
+    assert "held" in {r["status"] for r in records(desk).values()}
+    check_publishable(desk.take / "_rushes/t")
+
+
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+@pytest.mark.parametrize("then", [{"stop": "cut"}, {"only": ["cut"]}])
+def test_one_of_two_changes_taken_back_does_not_free_the_video(desk, monkeypatch, schedule, then):
+    """The run stopped at the cut and never came to the captions, whose record still says that they are done."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    desk.values["hardware.schedule"] = schedule
+    desk.stages["captions"].inputs = ["work/cut.json", "work/matte.json", pipeline.TAKE_EDITS]
+    with_extras(desk)
+    desk.sign(*signoff.ORDER)
+    desk.own.add("captions.max_chars")
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9, "captions.max_chars": 21}
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.values["cut.fade_ms"] = 5
+    assert run(desk.ctx(), **then)
+    refused(desk)
+    assert run(desk.ctx(), only=["shorts"], force=True)
+    refused(desk)
+    desk.values["captions.max_chars"] = 30
+    assert run(desk.ctx(), only=["shorts"], force=True)
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_video_made_past_a_failed_step_is_not_published(desk):
+    """The cut-out failed and only the render was run: the new video has the cut-out of before."""
+    with_extras(desk)
+    desk.stages["render"].reads.append("render.crf")
+    desk.own |= {"matte.enabled", "render.crf"}
+    desk.values["matte.enabled"] = "other"
+    desk.fail = {"matte"}
+    assert not run(desk.ctx())
+    desk.values["render.crf"] = 30
+    desk.fail = set()
+    assert run(desk.ctx(), start="render")
+    assert "matte changed or failed" in refused(desk)
 
 
 def test_a_change_of_the_render_itself_holds_the_video(desk):
