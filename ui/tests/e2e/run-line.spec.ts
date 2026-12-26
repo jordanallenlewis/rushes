@@ -13,7 +13,7 @@ for (const [width, height] of [[1920, 1080], [1280, 800], [390, 844]] as const) 
     const expected: [End, RegExp, string[]][] = [
       ['running', /^Colouring|^Grading|picture/i, ['Pause']],
       ['signoff', /^Waiting for you: is the cut right\?/, width < 600 ? ['Looks right', 'Change'] : ['Looks right, continue', 'Change something']],
-      ['stage', /^Rushes could not finish the cut/, ['Try again', 'See why']],
+      ['stage', /^Rushes could not finish the cut/, ['Try again', width < 600 ? 'Why' : 'See why']],
       ['cancelled', /^Stopped at/, ['Resume']],
       ['done', /^Ready/, []],
     ];
@@ -27,6 +27,8 @@ for (const [width, height] of [[1920, 1080], [1280, 800], [390, 844]] as const) 
           await expect(runLine(page)).toHaveCount(1);
           await expect.poll(() => words(page)).toMatch(says);
           await expect(runLine(page).getByRole('button')).toHaveText(buttons);
+          // one white button on the page; Keep belongs to the decision that is open
+          expect((await page.locator('.btn.primary:visible:not([aria-pressed])').allTextContents()).length, view).toBeLessThanOrEqual(1);
           seen.add((await words(page)).replace(/\d+:\d\d · /, ''));
           const b = (await runLine(page).boundingBox())!;
           boxes.add(`${b.y} ${b.height}`);
@@ -55,5 +57,5 @@ test('the question is answered from the storyboard too, and the page stays', asy
 test('sign-off is not offered on a finished video that nothing holds', async ({ page }) => {
   await page.goto(`${T}review`);
   await expect(page.locator('li.dec').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Signed/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Sign|Signed)\b/ })).toHaveCount(0);
 });

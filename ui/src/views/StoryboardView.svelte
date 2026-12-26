@@ -18,11 +18,13 @@
   import { shell } from '../lib/shell.svelte';
   import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
-  let { s, take, profile, readOnly = false, finished = null, title = '', onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void>;
+  let { s, take, profile, readOnly = false, finished = null, title = '', plain = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void>;
     /** when the project's finished video was made (seconds), null while it has none */
     finished?: number | null;
     /** the title the project has already */
     title?: string;
+    /** something more important asks in the line above */
+    plain?: boolean;
   } = $props();
   // svelte-ignore state_referenced_locally
   const b = new BoardSession(app.client, take, profile);
@@ -281,7 +283,7 @@
     </div>
   {:else if approval && deciding_}
     <div class="decide">
-      <button use:needsServer class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
+      <button use:needsServer class="btn" class:primary={!plain} data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
@@ -318,7 +320,7 @@
       <h1>See your video before it is made</h1>
       <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
-      {#if !readOnly}<button use:needsServer class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
+      {#if !readOnly}<button use:needsServer class="btn" class:primary={!plain} disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
       <p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>
     </div>
   </div>
@@ -354,7 +356,7 @@
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
         <div class="controls">
-          <button class="btn play" class:primary={!deciding_ || made} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
+          <button class="btn play" class:primary={!plain && (!deciding_ || made)} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
           <span class="tc num" data-testid="timecode">{clock(time)} <span>/ {clock(b.now!.seconds)}</span></span>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>

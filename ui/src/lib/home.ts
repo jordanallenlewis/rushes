@@ -1,5 +1,6 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
 import type { Pace } from './pace';
+import { altered } from './altered.svelte';
 import { runStatusText, type RunRow } from './runs';
 import { BOARD_WAITS, checkName } from './runState';
 import { toCheck, WORDS, type StandingId } from './standing';
@@ -33,7 +34,7 @@ export function projectState(files: number, run: RunRow | undefined, pace?: Pace
   const label = runStatusText(run);
   if (run.status === 'waiting') return run.waits_for === 'signoff' ? say('waiting', 'waiting', label, 'review', 'Review') : say('waiting', 'waiting', label, 'storyboard', run.storyboard === false ? 'Make storyboard' : 'Open storyboard');
   if (run.ready) return say('waiting', 'waiting', label, 'resume', 'Make the video');
-  if (run.status === 'done' && run.master) return say('done', 'ready', WORDS.ready, 'open', 'Open', { remark: toCheck((run.warned ?? []).map(checkName)) || undefined });
+  if (run.status === 'done' && run.master) return say('done', altered.has(run) ? 'changed' : 'ready', label, 'open', 'Open', { remark: toCheck((run.warned ?? []).map(checkName)) || undefined });
   // the video is there: running it again is not what comes next, seeing what the check found is
   if (run.status === 'failed' && run.checks_failed && run.master) return say('checks', 'checks', label, 'checks', 'See the checks');
   if (run.status === 'failed') return say('stopped', label === WORDS.failed ? 'failed' : 'stopped', label, 'resume', 'Resume');

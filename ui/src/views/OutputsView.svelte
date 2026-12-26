@@ -26,7 +26,7 @@
   import ShortsChooser from '../components/ShortsChooser.svelte';
   import Transport from '../components/Transport.svelte';
 
-  let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
+  let { s, runs, onrepeat, onbuild, readOnly = false, plain = false }: { /** something more important than the export asks above */ plain?: boolean; s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
@@ -360,7 +360,7 @@
         {#if more.length}<ProjectMenu label="More for {file ? fileName(file.path) : 'this output'}" items={more} down />{/if}
         {#if choices.length}
           <div class="export">
-            <button class="btn primary" bind:this={exportButton} data-command="outputs.export" aria-haspopup="menu" aria-expanded={exporting} title="Export ({exportKeys})" onclick={() => (exporting ? closeExport() : void openExport())}>Export…</button>
+            <button class="btn" class:primary={!plain} bind:this={exportButton} data-command="outputs.export" aria-haspopup="menu" aria-expanded={exporting} title="Export ({exportKeys})" onclick={() => (exporting ? closeExport() : void openExport())}>Export…</button>
             {#if exporting}
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
               <div class="menu-list emenu popover" role="menu" aria-label="Quick export" tabindex="-1" bind:this={exportMenu} onkeydown={exportKey} in:popIn out:popOut>

@@ -67,4 +67,13 @@ test('what was decided since is not in the video, so it is not called ready', as
   await page.goto(`${T}review`);
   await page.locator('li.dec').nth(1).getByRole('button', { name: /^Reject/ }).click();
   await expect(page.locator('.statusbar .state')).toHaveText('Changed · not in the video yet');
+  await expect(page.locator('.sidebar .recent a').filter({ hasText: /sample/i }).first()).toHaveAttribute('title', /· Changed$/);
+  await expect(page.locator('header.toolbar .cur')).toHaveAccessibleName(/, Changed\./);
+  await page.goto('#/');
+  await expect(page.locator('article[data-take="sample-take"]').getByTestId('project-status')).toHaveText('Changed');
+  await page.goto(`${T}review`);
+  await page.keyboard.press('Control+z'); // taken back: ready again, everywhere
+  await expect(page.locator('.statusbar .state')).toContainText('Ready');
+  await page.goto('#/');
+  await expect(page.locator('article[data-take="sample-take"]').getByTestId('project-status')).toHaveText('Ready');
 });

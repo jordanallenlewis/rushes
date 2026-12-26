@@ -199,12 +199,15 @@ function listTakes() {
           const status = !vals.length ? 'none' : vals.some((s) => s.status === 'failed') ? 'failed' : vals.length >= 20 && vals.every((s) => ['done', 'skipped'].includes(s.status)) ? 'done' : 'partial';
           const live = [...runs.values()].find((x) => x.take === d.name && x.profile === p && ['running', 'paused'].includes(x.state));
           const replayed = !!mock.replay?.[p];
+          // how the last run of this server ended, as serve reads it from the run folder
+          const ended = live ? null : [...runs.values()].findLast((x) => x.take === d.name && x.profile === p);
+          const left = ended?.state === 'waiting' ? { status: 'waiting', waits_for: 'signoff' } : ended?.state === 'failed' ? { status: 'failed', interrupted: false, checks_failed: 2 } : {};
           const ats = vals.map((s) => Date.parse(s.at ?? '')).filter((x) => !Number.isNaN(x));
           return {
             profile: p, outdir: r, status, master: exists(path.join(r, 'out', 'master.mp4')) || (!!mock.master && !replayed), draft: (!!mock.draft && !replayed) || exists(path.join(r, 'work', 'draft', 'draft.mp4')), running: live?.run_id ?? null,
             // like serve: when the run folder last changed (epoch seconds)
             ...(NO_OUTPUTS ? {} : { updated: live ? live.started : ats.length ? Math.max(...ats) / 1000 : null }),
-            ...named(d.name, p, r),
+            ...named(d.name, p, r), ...left,
           };
         }),
       };
@@ -340,7 +343,7 @@ function startRun(take, profile, argvList, filter) {
     run.last_event = out;
     run._i++;
     const next = run._evs[run._i];
-    if (!next) return finish(run, 'done', out.ok !== false);
+    if (!next) return finish(run, out.ok !== false ? 'done' : out.waits_for ? 'waiting' : 'failed', out.ok !== false);
     // _hold (fixture agent events): seconds of wall time to stay on this event, so a choice can be seen and answered.
     const dt = typeof e._hold === 'number' ? e._hold : Math.max(0, Math.min(next.t - e.t, 3)) / SPEED;
     run._timer = setTimeout(step, dt * 1000);

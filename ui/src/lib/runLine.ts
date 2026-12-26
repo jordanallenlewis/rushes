@@ -92,9 +92,9 @@ export function lineOf(i: LineInput): Line {
   if (i.planning) return line('planning', 'going', WORDS.planning, `${i.planning}…`);
   if (sum.kind === 'needs-you' && sum.needsYou) return waits(sum.needsYou, i);
   if (sum.kind === 'failed' && sum.failure) {
-    if (i.unmade) return line('unmade', 'bad', `Your ${i.unmade === 1 ? 'change is' : 'changes are'} saved. The video was not made.`, sum.failure.title, i.readOnly ? [] : [{ id: 'retry', label: 'Try again', main: true }, { id: 'why', label: 'See why' }]);
-    const fix = i.readOnly || sum.finishing ? null : sum.failure.remedy ? { id: 'remedy' as const, label: sum.failure.remedy.primary.label, main: true } : sum.failure.checks ? null : { id: 'retry' as const, label: 'Try again', main: true };
-    return line('failed', 'bad', sum.failure.title, '', [...(fix ? [fix] : []), { id: 'why', label: 'See why' }]);
+    if (i.unmade) return line('unmade', 'bad', `Your ${i.unmade === 1 ? 'change is' : 'changes are'} saved. The video was not made.`, sum.failure.title, i.readOnly ? [] : [{ id: 'retry', label: 'Try again', main: true }, { id: 'why', label: 'See why', short: 'Why' }]);
+    const fix = i.readOnly || sum.finishing ? null : sum.failure.remedy ? { id: 'remedy' as const, label: sum.failure.remedy.primary.label, short: sum.failure.remedy.primary.label.replace(/^(Re-run)\b.*/, '$1'), main: true } : sum.failure.checks ? null : { id: 'retry' as const, label: 'Try again', main: true };
+    return line('failed', 'bad', sum.failure.title, '', [...(fix ? [fix] : []), { id: 'why', label: 'See why', short: 'Why' }]);
   }
   if (sum.kind === 'stopped') return line('stopped', 'plain', sum.headline.replace(/^Stopped · (.*)$/, (_, step: string) => `Stopped at “${lower(step)}”`), 'Finished steps are kept.', i.readOnly ? [] : [{ id: 'resume', label: 'Resume', main: true }]);
   if (i.newVideo) return line('new-video', 'good', 'New video ready', i.newVideo.changes ? changes(i.newVideo.changes) : '', [{ id: 'watch', label: 'Watch' }, ...(i.newVideo.before ? [{ id: 'compare' as const, label: 'Compare with before', short: 'Compare' }] : []), { id: 'close', label: 'Close' }]);

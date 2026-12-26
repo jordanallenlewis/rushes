@@ -13,10 +13,11 @@
   import { runTime, interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize, type RemedyAction } from '../lib/runState';
-  import { overallProgress, withSchedStatus } from '../lib/runModel';
-  import { LOST_AFTER, lineOf, type Act } from '../lib/runLine';
+  import { withSchedStatus } from '../lib/runModel';
+  import { lineOf, type Act } from '../lib/runLine';
   import { openBoard } from '../lib/openBoard';
   import { WORDS } from '../lib/standing';
+  import { tasks, taskTime } from '../lib/tasks.svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import RunLine from '../components/RunLine.svelte';
   import { profileName } from '../lib/home';
@@ -32,6 +33,7 @@
   import RunSwitcher from '../components/RunSwitcher.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import { TakeRuns } from '../lib/takeRuns.svelte';
+  import { altered as alteredVideos } from '../lib/altered.svelte';
   import { projectName, tabTitle } from '../lib/projects';
   import { deleteProjects } from '../lib/projectActions';
   import DeleteDialog from '../components/DeleteDialog.svelte';
@@ -183,7 +185,7 @@
   });
   const paused = $derived(s.active?.state === 'paused');
   // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
-  const heard = $derived(s.heard && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
+  const heard = $derived(s.heard && ((!!run.run && (run.ended || s.runKnown)) || s.conn === 'norun' || (!!s.status && !Object.keys(s.status.stages ?? {}).length) || s.refused));
   const standing = $derived(row?.running ? undefined : row); // a list from while it ran says nothing of how it ended
   // only a list from after this run started can say that what it waited for is over
   const holdOver = $derived(!!row && !row.running && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
@@ -207,6 +209,7 @@
   });
   onMount(() => {
     s.open(); runs.open(); mounted = now;
+    const unlend = tasks.lend(take, profile, () => s.run);
     const timer = setInterval(() => (now = Date.now() / 1000), 1000);
     const unbind = commands.register([
       { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
@@ -224,7 +227,7 @@
       { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row, run: () => (renaming = true) },
       { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row, run: () => (deleting = true) },
     ], 'project');
-    return () => { clearInterval(timer); unbind(); s.close(); runs.close(); shell.status = null; };
+    return () => { clearInterval(timer); unbind(); unlend(); s.close(); runs.close(); shell.status = null; };
   });
 
   // a part that would make the next edit better, while none is going
@@ -301,13 +304,19 @@
   // ---- the one line under the toolbar (lib/runLine.ts)
   let mounted = $state(0); // when the page was opened: how long it has waited for the first answer
   const waited = $derived(summary.kind === 'loading' ? now - (mounted || now) : null);
-  const progress = $derived(overallProgress(run, s.lastSecs));
-  const time = $derived('');
+  // one clock for every place that shows this run (lib/pace.ts); how long it has worked stands before what is left
+  const pace = $derived(s.active ? tasks.pace(s.active, starting) : null);
+  const progress = $derived(pace?.progress ?? null);
+  const time = $derived.by(() => {
+    if (!s.active || paused) return '';
+    const worked = Math.max(0, tasks.now - (s.active.started ?? tasks.now));
+    return taskTime(worked, pace?.text ?? '');
+  });
   /** Nothing that needs the server can be done while it is gone. */
   const off = $derived(busy || app.away);
   const versions = $derived(s.status?.versions ?? []);
   const line = $derived(lineOf({
-    lostFor: app.lost === 'away' ? app.lostFor : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
+    lostFor: app.lost === 'away' ? app.lostFor : null, refuses: app.known && (app.lost === 'link' || app.lost === 'error') ? app.lost : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
     planning: own ? shell.doing : null, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
     newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
     pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null,
@@ -315,6 +324,9 @@
   }));
   let failureOpen = $state(false);
   $effect(() => { void run.run; failureOpen = false; });
+  // One white button on a page: the page's own where it is about the same thing, else the one of the line.
+  const linePlain = $derived((onReview && s.toApply > 0) || (onRun && failureOpen && !!(summary.failure?.remedy || summary.failure?.checks)));
+  const lineAsks = $derived(!linePlain && line.acts.some((a) => a.main));
   function lineAct(a: Act): void {
     if (off && a.id !== 'again') return;
     switch (a.id) {
@@ -359,13 +371,16 @@
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
   // the word of the status bar and of a phone's toolbar: what was asked for since is not in the video, so it is not "Ready"
   const altered = $derived(line.id === 'pending' || line.id === 'changed');
-  const pill = $derived.by(() => { if (own) return { main: WORDS.planning, detail: own }; if (altered) return { main: WORDS.changed, detail: 'not in the video yet' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
+  // the list, the sidebar and the version switcher say the same
+  $effect(() => { if (row && (altered || line.id === 'ready' || line.id === 'new-video')) { const now = row, changed = altered; untrack(() => alteredVideos.tell(now, changed)); } });
+  const gone = $derived(line.id === 'lost');
+  const pill = $derived.by(() => { if (gone) return { main: 'Connection lost', detail: '' }; if (own) return { main: WORDS.planning, detail: own }; if (altered) return { main: WORDS.changed, detail: 'not in the video yet' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
   const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou && ['board', 'build'].includes(summary.needsYou.next) ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : altered ? 'pencil' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const statusIcon = $derived(gone ? 'warn' : own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : altered ? 'pencil' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : altered ? 'neutral' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
     if (s.loadError) { shell.status = null; return; }
-    if (app.lost && (app.lostFor ?? 0) >= LOST_AFTER) { shell.status = { text: 'Connection lost', tone: 'danger', icon: 'warn', quiet: true }; return; }
+    if (gone) { shell.status = { text: pill.main, tone: 'danger', icon: 'warn', quiet: true }; return; }
     shell.status = { text: said ? said.text : pill.main, detail: said ? undefined : pill.detail || undefined, tone, icon: statusIcon, quiet: true };
   });
 </script>
@@ -374,7 +389,7 @@
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
-  {#snippet badge()}{#if !s.loadError}<span class="status-pill {altered ? 'neutral' : summary.pill.tone}"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
+  {#snippet badge()}{#if !s.loadError}<span class="status-pill {gone ? 'danger' : altered ? 'neutral' : summary.pill.tone}"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -418,7 +433,7 @@
   {/snippet}
 </Toolbar>
 
-{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} unsaved={onReview && !app.caps.feedback ? 'This Rushes is too old to save decisions. Update it.' : ''} plain={(onReview && s.toApply > 0) || (onRun && failureOpen && !!(summary.failure?.remedy || summary.failure?.checks))} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
+{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} unsaved={onReview && !app.caps.feedback ? 'This Rushes is too old to save decisions. Update it.' : ''} plain={linePlain} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
@@ -426,9 +441,9 @@
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} finished={row?.status === 'done' && row.master && !row.draft && !s.active ? runTime(row) : null} title={called.untitled ? '' : called.name} onbuild={() => startRun()} />
+    {:else if onBoard}<StoryboardView plain={lineAsks} {s} {take} {profile} {readOnly} finished={row?.status === 'done' && row.master && !row.draft && !s.active ? runTime(row) : null} title={called.untitled ? '' : called.name} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
-    {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
+    {:else if app.route.view === 'outputs'}<OutputsView plain={lineAsks} {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
       <RunView bind:failureOpen busy={off} {s} {summary} {startRun} onremedy={remedy} onsign={signOff} {readOnly} master={!!row?.master} />{/if}
   </div>

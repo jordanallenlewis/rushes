@@ -1,9 +1,10 @@
 // Which run of a take to lead with (#16), and how a run that stopped half-way is described (#18).
 // A take folder holds one run folder per profile (`_rushes/<profile>`); several can exist side by side.
+import { altered } from './altered.svelte';
 import { ALL_SIGNED, BOARD_WAITS } from './runState';
 import type { Status, TakeRun } from './types';
 import { checkVerdict } from './verdict';
-import { WORDS } from './standing';
+import { WORDS, type StandingId } from './standing';
 
 /** A take's run row as listed by GET /api/takes, with `updated` (serve sends it since GUI3; older servers do not). */
 export type RunRow = TakeRun & { updated?: number | null };
@@ -70,6 +71,7 @@ export function runStatusText(row: RunRow): string {
   if (row.running) return WORDS.building;
   if (row.status === 'waiting') return waitText(row.waits_for);
   if (row.ready) return READY_TEXT[row.ready];
+  if (altered.has(row)) return WORDS.changed;
   if (row.status === 'failed' && row.checks_failed) return checkVerdict({ failed: row.checks_failed, made: row.master }).short;
   if (row.status === 'failed' && row.interrupted === false) return WORDS.failed;
   return STATUS_TEXT[row.status] ?? row.status;
@@ -80,6 +82,9 @@ export function runDot(row: RunRow | undefined): 'live' | 'done' | 'warning' | '
   if (row?.ready && row.status !== 'waiting') return 'ask';
   return ({ done: 'done', failed: 'warning', waiting: 'ask', partial: 'partial' } as const)[row?.status ?? ''] ?? 'none';
 }
+
+/** The state of a run folder, for its mark. */
+export const runStanding = (row: RunRow | undefined): StandingId => altered.has(row) && !row?.ready ? 'changed' : ({ live: 'building', done: 'ready', warning: row?.checks_failed ? 'checks' : 'stopped', ask: 'waiting', partial: 'stopped', none: 'new' } as const)[runDot(row)];
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", or a date. */
 export function ago(t: number | null | undefined, now = Date.now() / 1000): string {
