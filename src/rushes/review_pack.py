@@ -36,6 +36,7 @@ import bisect
 import math
 import re
 from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Callable
 
@@ -245,6 +246,12 @@ SAME_SHARE = 0.6  # of the words of a sentence that is cut, so many are in the o
 _AGAIN = {"retake", "other_take", "false_start"}
 
 
+def _longest(a: list[str], b: list[str]) -> tuple[int, int]:
+    """The longest run of words that ``a`` and ``b`` share: where it starts in ``b`` and how long it is."""
+    m = SequenceMatcher(None, a, b, autojunk=False).find_longest_match()
+    return m.b, m.size
+
+
 class Stayed:
     """The words that stayed for a repeat, a false start or a take that is cut, and when they are said (#1107). None where
     nothing in the edit clearly says the same: a wrong link is worse than none."""
@@ -374,14 +381,15 @@ class Stayed:
             if sid == int(s["id"]):
                 continue
             row, says = self._heard(sid)
-            both = set(said) & set(says)
-            share = len(both) / len(set(said))
-            # most of it is said there, and not only words like "this is the"
-            if share < SAME_SHARE or (both <= trimlib.FUNCTION_WORDS and share < 1):
+            share = len(set(said) & set(says)) / len(set(said))
+            if share < SAME_SHARE:
                 continue
-            if share > best[0]:
-                run = self._same(said, row)
-                best = (share, run if len(run) > 1 else row)
+            k, n_ = _longest(said, says)  # only words that are said in both are named
+            if n_ < min(3, len(said)) or (set(says[k : k + n_]) <= trimlib.FUNCTION_WORDS and n_ < len(said)):
+                continue
+            if (alike := share + n_ / len(said)) > best[0]:
+                at = [i for i in row for _ in trimlib.tokens(self.words[i]["w"], self.lang)]  # each token's word
+                best = (alike, list(dict.fromkeys(at[k : k + n_])))
         return self._of(best[1])
 
 
@@ -423,11 +431,11 @@ def gaps(
                 codes += ["agent" if f"cut_words/{ref}" in by else "hand" for _, o, ref in lost if o == "hand"]
                 if any(o == "left" for *_, o, _ in lost) and (board or not codes):
                     codes.append("storyboard" if board else "unknown")
-                bad = sum(max(0.0, min(b, y) - max(a, x)) for x, y in damaged)
-                if not codes and bad > GAP_S:
-                    codes = ["damaged"] if bad >= (b - a) / 2 else ["damaged", "pause"]
             if not codes:
                 codes = [{"highlights": "not_chosen", "silence": "quiet", "auto-editor": "quiet"}.get(engine, "pause")]
+                bad = (b - a) - sum(y - x for x, y in cut_spans.minus([(a, b)], damaged)) if rush == "main" else 0.0
+                if bad > GAP_S:  # over most of it that is the reason; else the reason of the rest is said too
+                    codes = ["damaged"] if bad >= (b - a) / 2 else ["damaged", *codes]
             says = here[0]["says"] if len(here) == 1 and codes == here[0]["_codes"] else why_cut.cut(codes)
             row_ = {"rush": rush, "src0": _r(a), "src1": _r(b), "out0": _r(at), "says": says, "of": [e["id"] for e in here]}
             out.append(row_ | ({"stays": stays} if stays else {}))

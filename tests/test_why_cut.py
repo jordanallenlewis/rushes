@@ -443,6 +443,10 @@ def test_a_stretch_without_words_says_what_it_is():
     assert _gaps(damaged=[(2.0, 7.0)]) == ["Cut: the picture is damaged here"]
     assert _gaps(damaged=[(4.0, 5.0)]) == ["Cut: the picture is damaged here; nobody speaks here"]  # not all of the wait
     assert _gaps(damaged=[(8.49, 9.5)]) == ["Cut: nobody speaks here"]
+    assert _gaps(damaged=[(4.0, 6.0), (4.0, 6.0)]) == ["Cut: the picture is damaged here; nobody speaks here"]  # two cameras
+    assert _gaps("highlights", damaged=[(4.0, 5.0)]) == [
+        "Cut: the picture is damaged here; other moments had more to see or hear"
+    ]
     assert _gaps("silence") == ["Cut: quieter than this style keeps"]
     assert _gaps("highlights") == ["Cut: other moments had more to see or hear"]
     assert _gaps(cut_out=["main:3000-6000"]) == ["Cut: you took it out"]
@@ -486,6 +490,15 @@ def test_a_retake_links_to_the_sentence_that_says_the_same_or_to_none():
     assert _stays("I want to talk about brakes.", "I want to thank our sponsor.", why="false_start") is None
     assert _stays("I want to talk about", "I want to talk about brakes.") == "I want to talk about"
     assert _stays("We're seeing floods.", "We are seeing floods.") == "We are seeing floods"
+
+
+def test_only_words_that_are_said_in_both_places_are_named():
+    late = "Okay so first of all before anything else today let me show you the brakes."
+    assert _stays("Let me show you the brakes.", late) == "let me show you the brakes"
+    assert _stays("Add two spoons of sugar.", "Add two spoons of salt.") == "Add two spoons of"  # why it was taken for a retake
+    assert _stays("The first number is ten.", "The second number is ten.") == "number is ten"
+    assert _stays("Turn it on.", "Turn it off.") is None
+    assert _stays("Let me show the brakes.", "Let me quickly now show you the brakes.") is None
 
 
 def test_a_take_from_far_away_is_found():

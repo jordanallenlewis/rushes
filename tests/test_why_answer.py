@@ -156,7 +156,8 @@ def test_the_history_says_whose_idea_it_was(it):
 
 def test_a_question_about_something_else_is_not_answered_with_a_cut(it):
     near = next(g for g in it.pack["gaps"] if g["of"])["out0"] + 0.5
-    for text in ("Why is the music so quiet?", "Why is the caption yellow?", "Why does this take so long to load for me?"):
+    for text in ("Why is the music so quiet?", "Why is the caption yellow?", "Why does this take so long to load for me?", "How many cuts are there?",
+                 "Where is the next cut?", "Is anything missing in the video?", "Can I cut this shorter?", "Why so slow?"):  # fmt: skip
         said = it.turn("ask", text, at=near)
         assert "Cut:" not in said["text"] and "offer" not in said, text
     um = next(t for t in it.pack["trims"] if t["reason"] == "filler")["id"]
@@ -166,9 +167,18 @@ def test_a_question_about_something_else_is_not_answered_with_a_cut(it):
 
 
 @pytest.mark.parametrize(
-    "text", ["Explain this cut", "What was wrong with this?", "почему это вырезано?", "なぜカットした?", "Neden kesildi?"]
+    "text",
+    [
+        "Explain this cut",
+        "What was wrong with this?",
+        "почему это вырезано?",
+        "なぜカットした?",
+        "Neden kesildi?",
+        "Why can't I hear my voice here?",
+        "Why is this picture not in the video?",
+    ],
 )
-def test_a_selected_cut_is_asked_about_in_any_words(it, text):
+def test_a_selected_cut_is_asked_about_in_any_words(it, text):  # fmt: skip
     it.model({"answer": "It was boring."})
     said = it.turn("ask", text, selected=it.pack["removed"][1]["id"])["text"]
     assert said == "Cut: talks about the recording, not to the viewer. It was boring."
@@ -189,7 +199,18 @@ def test_the_opposite_of_what_a_model_says_is_never_offered(it, change):
     assert "offer" not in it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
 
 
-@pytest.mark.parametrize("change", ["put this back", "Bring it back.", "restore the sentence", "put back “We are seeing the”"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "put this back",
+        "Bring it back.",
+        "restore the sentence",
+        "Put this sentence back in the video",
+        "restore the sentence “We are seeing the”",
+        "bring this back please",
+        "put back “We are seeing the”",
+    ],
+)
 def test_the_ways_to_say_put_it_back(it, change):
     it.model({"answer": "It is short.", "change": change})
     assert it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])["offer"]["say"] == "Put back “We are seeing the”"

@@ -30,6 +30,11 @@ _CUTS = re.compile(
     r"geschnitten|schnitte?|weg|raus|coup[eé]e?s?|cort\w+|tagli\w*)\b",
     re.I,
 )
+_HERE = re.compile(r"\b(?:this|that|these|those|here|it)\b", re.I)
+_BARE = re.compile(
+    r"\W*(?:why|how come|warum|wieso|pourquoi|perch[eé]|waarom)(?: (?:this|that|here|not|so|das|hier|ça|questo))?\W*", re.I
+)
+_ASKS = re.compile(r"[?？؟]\s*$|^\W*(?:explain|describe|tell me|say why)\b", re.I)
 _COUNTS = re.compile(r"\b(?:how (?:long|many|much)|when|where)\b", re.I)
 ASKS_WHY = re.compile(
     r"\b(?:why|reasons?|how come|what for|warum|wieso|weshalb|pourquoi|por qu[eé]|perch[eé]|waarom|dlaczego|varf[öo]r)\b", re.I
@@ -40,6 +45,7 @@ _BACK = re.compile(
     r"(?:please )?(?:(?:put|bring) (?P<a>.+?) back(?: in)?|(?:put|bring) back (?P<b>.+)|restore (?P<c>.+)|undo (?:the|this) cut)",
     re.I,
 )
+_ROUND = re.compile(r"(?:,? please| (?:in|into) the (?:video|edit))+$", re.I)
 _IT = re.compile(r"(?:it|this|that|them|(?:the|this|that|these|those) (?:words?|sentence|line|part|cut))", re.I)
 
 
@@ -55,20 +61,23 @@ def about_the_cut(text: str, section: str | None) -> bool:
     playhead is there, which is always somewhere, so the words have to say that a cut is meant."""
     cut, other, why = _CUTS.search(text), _ELSE.search(text), ASKS_WHY.search(text)
     if section is None:
-        return bool(cut and not other) or bool(why and not other and len(text.split()) <= 3)
+        return bool(why and cut and not other) or bool(_BARE.fullmatch(text))
     if section in ("removed", "trims"):  # what is selected is a cut: whatever language the question is in
-        return not (other and not cut) and (bool(why) or not _COUNTS.search(text))
+        if why:
+            return bool(cut or not other or _HERE.search(text))
+        return bool(_ASKS.search(text)) and not (other or _COUNTS.search(text))
     return bool(why) and not (section == "cuts" and other and not cut)
 
 
 def _takes_back(words: str, found: About) -> bool:
     """Whether a model's words ask for the change that takes this cut back, and nothing else."""
-    m = _BACK.fullmatch(" ".join(words.split()).rstrip(".! "))
+    m = _BACK.fullmatch(_ROUND.sub("", " ".join(words.split()).rstrip(".! ")))
     if not m or not found.offer:
         return False
     what = (m["a"] or m["b"] or m["c"] or "it").strip()
     bare = lambda s: re.sub(r"\W+", " ", s).casefold().strip()  # noqa: E731
-    return bool(_IT.fullmatch(what)) or any(bare(what) == bare(c["say"].partition(" back ")[2]) for c in found.offer)
+    named = [bare(c["say"].partition(" back ")[2]) for c in found.offer]
+    return bool(_IT.fullmatch(what)) or any(bare(re.sub(r"^the (?:words?|sentence|line) ", "", what)) == n for n in named)
 
 
 def cuts_now(ctx: Any, pack: dict) -> dict:
