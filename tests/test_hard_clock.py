@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -97,6 +98,22 @@ def test_a_project_deleted_with_a_clock_years_ahead_goes_a_week_after_that_is_no
         clock.shift = day * DAY
         assert projects.purge(take)["removed"] == []
     clock.shift = 8.5 * DAY
+    assert len(projects.purge(take)["removed"]) == 1
+
+
+def test_an_old_project_deleted_while_the_clock_stood_in_the_past_keeps_its_week_too(tmp_path, clock):
+    """Its last work is two months old, and that is all the delete can be dated by."""
+    take = _project(tmp_path)
+    then = time.time() - 60 * DAY
+    for p in (take / "_rushes" / "talking-head" / "state.json", take / "_rushes" / "talking-head"):
+        os.utime(p, (then, then))
+    clock.shift = 6e8 - time.time()  # 1989
+    projects.delete(take, ["talking-head"])
+    clock.shift = 0.0
+    assert projects.purge(take)["removed"] == []
+    clock.shift = 6 * DAY
+    assert projects.purge(take)["removed"] == []
+    clock.shift = 8 * DAY
     assert len(projects.purge(take)["removed"]) == 1
 
 
@@ -233,6 +250,20 @@ def test_one_start_with_a_clock_years_ahead_does_not_keep_the_trash_for_ever(tmp
     emptied = [session(day) for day in range(2, 122)]
     assert any(emptied[:4]) and all(emptied[4:])
     assert not session(200, wrong=4 * 365 * DAY)  # and the next wrong start is noticed like the first
+
+
+def test_a_clock_that_never_agrees_with_itself_fills_no_note(tmp_path, monkeypatch):
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
+    from rushes.serve.app import ClockWatch
+
+    at = {"wall": 4e9}
+    monkeypatch.setattr(copies, "wall", lambda: at["wall"])
+    monkeypatch.setattr(copies, "steady", lambda: 0.0)
+    for _ in range(12):  # each start a year before the last one
+        ClockWatch(tmp_path).right()
+        at["wall"] -= 365 * DAY
+    assert len(json.loads(next(tmp_path.rglob("studio-clock/*.json")).read_text())[1]) == ClockWatch.CLOCKS
 
 
 def test_the_clock_watch_reads_a_note_of_any_shape(tmp_path, monkeypatch):

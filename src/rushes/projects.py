@@ -324,14 +324,21 @@ def _remove_tree(p: Path) -> None:
         shutil.rmtree(p)
 
 
-def _began(at: float, clock: object, now: float) -> float:
+def _began(at: float, record: dict, now: float) -> float:
     """When the undo week of a trashed project began, for a clock that says ``now``. ``at``: the delete, no earlier than the
     last work on the project. When that lies in the future, either the work or the clock of today is wrong: then what the
-    clock said at the delete counts (``clock``), and when that lies ahead too, the week begins now."""
+    clock said at the delete counts (``clock``), and when that lies ahead too, the week begins now. And when the clock said
+    at the delete that the last work was still to come, nobody knows when the delete was: the week begins with the first
+    look by a clock that is past that work (``seen``)."""
+    clock, seen = (
+        (float(t) if isinstance(t := record.get(k), (int, float)) and not isinstance(t, bool) else None)
+        for k in ("clock", "seen")
+    )
     if at <= now:
-        return at
-    said = isinstance(clock, (int, float)) and not isinstance(clock, bool)
-    return min(float(clock), now) if said else now
+        if clock is None or clock > at - 60:
+            return at
+        return now if seen is None or not at <= seen <= now else seen
+    return now if clock is None else min(clock, now)
 
 
 def trash_list(take: Path, now: float | None = None) -> list[dict]:
@@ -349,8 +356,7 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
             # no record (a delete from before records, or one lost by hand): never older than the delete itself, which
             # the id carries; the folder's own time is the time of its last change before the delete
             at = max(_trashed_at(d.name) or 0.0, d.stat().st_mtime)
-        clock = m.get("clock")
-        at = _began(at, clock, t)
+        at = _began(at, m, t)
         profile = m.get("profile") if isinstance(m.get("profile"), str) else d.name.split("~", 1)[0]
         expires = at + TRASH_DAYS * 86400
         out.append(
@@ -397,10 +403,12 @@ def purge(take: Path, *, days: float = TRASH_DAYS, now: float | None = None) -> 
     t = time.time() if now is None else now
     gone = []
     for e in trash_list(take, now=t):
-        if e["trashed_at"] == round(t, 3) and days > 0:  # every date of it lies ahead: its week begins now, and it stays so
-            record = Path(take) / "_rushes" / TRASH_DIR / e["trash_id"] / TRASH_FILE
+        if e["trashed_at"] == round(t, 3) and days > 0:  # its week begins now, and it stays so
+            path = Path(take) / "_rushes" / TRASH_DIR / e["trash_id"] / TRASH_FILE
+            record = _read_json(path)
+            ahead = not isinstance(record.get("clock"), (int, float)) or record["clock"] >= t
             with contextlib.suppress(OSError):
-                jsave(record, {**_read_json(record), "clock": round(t, 3)})
+                jsave(path, {**record, "clock" if ahead else "seen": round(t, 3)})
         if e["trashed_at"] + days * 86400 <= t:
             _remove_tree(Path(take) / "_rushes" / TRASH_DIR / e["trash_id"])
             gone.append(e)
