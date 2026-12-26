@@ -2433,7 +2433,11 @@ def build_edl(
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
         short_breaths: list[dict] = []
         over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
-        aside = hand_words | {i for i, sid in quotes.of_word.items() if sid in unsaid}
+        aside = {i for i, sid in quotes.of_word.items() if sid in nobody_said}
+        plays_now = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
+        for k, n in zip(plays_now, plays_now[1:]):  # and a short line cut by hand that the room around two kept words covers
+            if max(n["t0"] - E["pre_roll"], words[n["i"] - 1]["t1"] + 0.03) <= k["t1"] + E["post_roll"] + 0.02:
+                aside |= hand_words & set(range(k["i"] + 1, n["i"]))
         aside -= {i for i in aside if quotes.of_word.get(i) in prohibit}  # nothing of a private line is heard for that
         protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, aside)
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
