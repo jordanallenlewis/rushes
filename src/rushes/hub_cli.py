@@ -8,13 +8,14 @@ agent session is refused either way. ``--yes`` does not count for ``publish``: t
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import time
 import webbrowser
 from pathlib import Path
 from typing import Any
 
-from . import hub, hub_styles, settings
+from . import hub, hub_kept, hub_styles, settings
 from .contract import RushesError
 
 ACTIONS = {
@@ -62,6 +63,7 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("shared styles on the internet (docs/reference/shared-styles.md)")
     g.add_argument("--kind", choices=hub.KINDS, help="search: only this kind of video")
     g.add_argument("--pace", choices=hub.PACES, help="search: only this pace")
+    g.add_argument("--screen", choices=hub.SCREENS, help="search: only styles for this shape of picture")
     g.add_argument("--sort", choices=hub.SORTS, default="best", help="search: the order (default best)")
     g.add_argument("--page", type=int, default=1, help="search: the page of the list (default 1)")
     g.add_argument("--changes", help="publish: one line on what changed")
@@ -69,6 +71,7 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     g.add_argument("--not-for", help="publish: what it is not for")
     g.add_argument("--stars", type=int, help="rate: 1 to 5")
     g.add_argument("--aspect", action="append", default=[], help="rate: for example pacing=well, captions=so-so, sound=badly")
+    g.add_argument("--used-for", choices=hub.KINDS, help="rate: the kind of video, on a hub that keeps it")
     g.add_argument("--good", help="rate: what it does well")
     g.add_argument("--better", help="rate: what could be better")
     g.add_argument("--reason", choices=hub.REASONS, help="report: why")
@@ -183,7 +186,9 @@ def _run(args: argparse.Namespace, out: Any) -> int:
         return _go(args, out, plan, "updated. Back again: {back}")
     if a == "rate":
         pairs = [x.partition("=") for x in args.aspect]
-        plan = hub_styles.rating(name, args.stars, {k.strip(): v.strip() for k, _, v in pairs}, args.good, args.better)
+        plan = hub_styles.rating(
+            name, args.stars, {k.strip(): v.strip() for k, _, v in pairs}, args.good, args.better, args.used_for
+        )
         return _go(args, out, plan, "rated {style}: {stars} of 5, for version {version}", sends=True)
     if a == "report":
         plan = hub_styles.reporting(name, args.reason, args.note)
@@ -194,15 +199,15 @@ def _run(args: argparse.Namespace, out: Any) -> int:
 def _search(args: argparse.Namespace, out: Any, q: str) -> int:
     if not 1 <= args.page <= 50:
         raise RushesError("usage", "pages go from 1 to 50", fix="--page 2")
-    d = hub.search(q, kind=args.kind or "", pace=args.pace or "", sort=args.sort, page=args.page)
+    d = hub.search(q, kind=args.kind or "", pace=args.pace or "", sort=args.sort, page=args.page, screen=args.screen or "")
     lines = _copy_line(d)
     for c in d["styles"]:
         facts = ", ".join(x for x in (c["kind"], c["pace"], _stars(c)) if x)
         lines += [f"{c['id']:<32} {facts}", *([f"    {c['description']}"] if c["description"] else [])]
     if not d["styles"]:
-        lines += ["nothing found" if q or args.kind or args.pace else "nobody has shared a style yet"]
+        lines += ["nothing found" if q or args.kind or args.pace or args.screen else "nobody has shared a style yet"]
     else:
-        lines += [f"more: --page {args.page + 1}"] if d["more"] else []
+        lines += [f"more: --page {d['page'] + 1}"] if d["more"] else []
         lines += ["look at one: rushes profile look handle/name"]
     out(args, d, "\n".join(lines))
     return 0
@@ -272,7 +277,12 @@ def _try(args: argparse.Namespace, text: str, take: str) -> int:
     if not args.json:
         print("\n".join([f"A quick draft of {take} with {here.name}. No profile is installed.", *here.notes]), flush=True)
     args.take, args.profile, args.out, args.height, args.force = take, f"hub:{here.name}", None, None, False
-    return cmd_draft(args)
+    code = cmd_draft(args)
+    if code == 0:
+        ref, _, version = here.name.rpartition("@")
+        with contextlib.suppress(RushesError):  # it is only a note: a rating of theirs is about this version
+            hub_kept.note_tried(ref, int(version))
+    return code
 
 
 def _publish(args: argparse.Namespace, out: Any, name: str) -> int:

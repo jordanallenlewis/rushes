@@ -2768,9 +2768,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
         Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
     ]
+    from .looks import Looks  # noqa: PLC0415
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going)
+    looks = Looks(runs)
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file)
     from .updates import routes as update_routes  # noqa: PLC0415
 
     routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
@@ -2834,6 +2836,7 @@ def build_app(cfg: Config) -> Starlette:
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
+        looks.shutdown()
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.runs, app.state.makers, app.state.going, app.state.pickup = runs, makers, going, pickup
