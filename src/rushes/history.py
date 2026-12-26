@@ -73,8 +73,9 @@ def outputs(run: Path) -> list[dict]:
         cards.append({"kind": "main", "label": "Main cut", "path": "out/master.mp4", "duration_s": dur, "width": w, "height": h})
     shorts = _jload(out / "shorts.json") or {}
     for i, s in enumerate(shorts.get("items") or [] if isinstance(shorts, dict) else []):
-        f = out / str(s.get("file") or "")
-        if not s.get("file") or not f.is_file() or f.parent != out:
+        # the step writes the whole path; in a kept version, or a project that was moved, the file lies beside this list
+        f = out / Path(str(s.get("file") or "")).name
+        if f.parent != out or not f.is_file():
             continue
         size = (s.get("crop") or {}).get("size") or [None, None]
         w, h = (size + [None, None])[:2] if isinstance(size, list) else (None, None)
@@ -184,6 +185,7 @@ def load(run: Path) -> dict:
 def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict | None:
     """Append the turn the last run made, when its outputs differ from the last turn's, and keep it as a version
     (``keep``) when the take folder is given. Returns the turn, else None."""
+    from . import agent_rights  # noqa: PLC0415
     from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
@@ -207,6 +209,8 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     n = (last["n"] + 1) if last else 1
     turn = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
     turn |= {"outputs": cards, "log_n": len(applied)}
+    turn["keys"] = agent_rights.video_steps(run, take) or {}  # what a sign-off of this video covers
+    turn["cut_keys"] = agent_rights.video_steps(run, take, "vertical") or {}
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:
         turn["version"] = keep(run, Path(take), n)
@@ -219,8 +223,10 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
 def public(turn: dict) -> dict:
     """A turn as shown outside the record (run result, ``rushes status``, compare): each output's ``stamp``
     ([size, mtime_ns]) is the record's own change check, not a result, and its long digit runs read as personal data
-    to the agent gate, which would withhold the whole result."""
-    return turn | {"outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]}
+    to the agent gate, which would withhold the whole result. ``keys`` say which sign-offs cover it (``rushes version``)."""
+    return {k: v for k, v in turn.items() if k not in ("keys", "cut_keys")} | {
+        "outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]
+    }
 
 
 def _same(a: list[dict], b: list[dict]) -> bool:
@@ -321,12 +327,13 @@ def compare(run: Path, a: int, b: int) -> dict:
     return {"a": side(ta), "b": side(tb), "edits_changed": changed}
 
 
-def revert(run: Path, take: Path, n: int) -> dict:
+def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
     """Go back to version ``n``: its ``edits.json`` and its outputs replace the current ones, as a new turn that points
     at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
-    re-keys the stages the restored edits touch and makes the same outputs again."""
+    re-keys the stages the restored edits touch and makes the same outputs again. ``prof``: the style (default: the one
+    the folder is named after). An agent session goes back only to a version the person signed, where they asked to."""
 
-    from . import edit_history, edit_log, origin  # noqa: PLC0415
+    from . import agent_rights, edit_history, edit_log, origin  # noqa: PLC0415
     from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
@@ -335,6 +342,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
     edit_log.settle(take)
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
+        agent_rights.check_video(run, take, prof or run.name, agent_rights.version_steps(target), f"go back to version {n}")
         record(run, take, prune=False)  # protect the target until the restore commits
         turns = list(load(run)["turns"])
         last = turns[-1]
@@ -363,6 +371,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
             ep.unlink(missing_ok=True)
         turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
         turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
+        turn |= {k: target.get(k) or {} for k in ("keys", "cut_keys")}
         turn["summary"] = (
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )

@@ -223,7 +223,7 @@ def speech_part() -> dict:
     )
 
 
-def requirements(eid: str, backend: str, memory: dict) -> tuple[list[str], list[str]]:
+def requirements(eid: str, backend: str, memory: dict, local: bool = False) -> tuple[list[str], list[str]]:
     from .engines.ports import required_models  # noqa: PLC0415
     from .stages.skin import LANDMARKER_MODEL, SEGMENTER_MODEL  # noqa: PLC0415
     from .worker import worker_engines  # noqa: PLC0415
@@ -236,7 +236,10 @@ def requirements(eid: str, backend: str, memory: dict) -> tuple[list[str], list[
         return ["faster-whisper", "ctranslate2"], []
     if eid in ("matte/birefnet", "depth/vda-small", "audiotag/ced-base"):
         with hardware.assume_device_memory(backend, memory.get(backend)):
-            return ["onnxruntime"], list(required_models(worker_engines([eid])[eid], {}, backend))
+            engine = worker_engines([eid])[eid]
+            # this computer goes on with the models it has; a worker is asked for the one that fits its card
+            params = engine.resolve_params({}, backend)[0] if local else {}
+            return ["onnxruntime"], list(required_models(engine, params, backend))
     return [], []
 
 
@@ -285,7 +288,7 @@ def inventory(local: bool) -> dict:
         elif eid.endswith("/torch"):
             supported.discard("intel")
         possible = cpu or bool(gpu) or bool(vendors & supported)
-        packages, weights = requirements(eid, gpu or ("cuda" if not local and "nvidia" in vendors else "cpu"), memory)
+        packages, weights = requirements(eid, gpu or ("cuda" if not local and "nvidia" in vendors else "cpu"), memory, local)
         missing = []
         if possible:
             for pid in packages:
