@@ -141,14 +141,15 @@ What is asked depends on what answers:
 | anything else | an empty POST to `llm.release_url`, else the command `llm.release_cmd` | yes, once you set one of them. Rushes cannot see there who loaded the model, so set it only for a server that no other program uses | up to you |
 
 `llm.release_url` must be on this computer. `llm.release_cmd` is a list, run without a shell: `["lms", "unload", "--all"]`.
-With neither, nothing happens and the run's log says so once.
+Rushes skips the POST if it detects a tunnel at the release address. With neither setting, nothing happens and the run's log says so once.
 
 **What Rushes cannot see.** A program whose answer ends while a question of Rushes is open, within a tenth of a second or two
 after it, or just as Rushes looks who is asking, leaves no trace of its own. It waits once for the model to load again. A few milliseconds lie between the last
 look and the request: a question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
 
 **Several runs** of the same user can share a server: the last one frees the model. `rushes draft`, the co-pilot with the run
-after it and the clips of `rushes eval` load it once and free it once, after the last question. Freeing takes at most
+after it and the clips of `rushes eval` share a loaded model until the last question. A clip that does not use the model
+leaves the earlier clip's release settings in place. Freeing takes at most
 about 10 seconds, also when the server hangs. Only steps that wait for the step that asked last, or for its place on the
 processor, wait for that.
 

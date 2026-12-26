@@ -422,6 +422,19 @@ def test_steps_beside_the_edit_have_a_wait_of_their_own(sleeper):
     assert wake.settle(server.url, 30, "package") == "ready"
 
 
+@pytest.mark.parametrize("routing", ["", "local", "first", "best"])
+@pytest.mark.parametrize(
+    ("plan", "pins"), [(False, []), (False, ["ideas=off"]), (False, ["plan=off"]), (True, []), (True, ["plan=off", "ideas=off"])]
+)
+def test_the_plan_can_ask_for_ideas_without_asking_for_chapters(tmp_path, routing, plan, pins):
+    prof = load("talking-head")
+    prof.values |= {"llm.routing": routing, "llm.pins": pins, "plan.llm": plan}
+    ctx = pipeline.Ctx(take=tmp_path, outdir=tmp_path, profile=prof)
+    expected = (plan and (not routing or "plan=off" not in pins)) or (bool(routing) and "ideas=off" not in pins)
+    assert wake.asks(ctx, "plan") is expected
+    assert llm_release.asks(ctx, pipeline.load_stages(), "plan") is expected
+
+
 @pytest.mark.parametrize(
     ("concept", "judge", "routing", "asks"),
     [

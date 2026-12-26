@@ -1108,6 +1108,21 @@ def test_a_server_that_refuses_us_is_said_to(server, monkeypatch, code):
     assert str(code) in llm_release.free(_cfg(fake, release="always"))["why"]
 
 
+@pytest.mark.parametrize("listener", llm_release.TUNNELS)
+@pytest.mark.parametrize("url", ["http://localhost:9090/free", "https://[::1]/unload"])
+def test_a_custom_release_url_through_a_tunnel_is_left_alone(monkeypatch, listener, url):
+    sent = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(llm_release, "_listeners", lambda port: [] if port == 8080 else [listener])
+    monkeypatch.setattr(llm_release.Server, "ask", lambda *a, **kw: "" if kw.get("text") else {})
+    monkeypatch.setattr(llm_release, "_post", lambda url, timeout: sent.append(url))
+    cfg = {"base_url": "http://localhost:8080/v1", "model": MODEL, "release_url": url}
+    result = llm_release.free(cfg)
+    assert not sent and not result["released"] and result["why"] == llm_release.TUNNEL
+    monkeypatch.setattr(llm_release, "_listeners", lambda port: ["server"])
+    assert llm_release.free(cfg)["released"] and sent == [url]
+
+
 def test_your_own_way_leads_to_no_other_computer(server, monkeypatch):
     sent = []
     monkeypatch.setattr(llm_release, "_post", lambda url, timeout: sent.append(url))
@@ -1419,6 +1434,38 @@ def test_a_row_that_breaks_off_frees_the_model_too(server, project):
         assert fake.loaded
         raise ZeroDivisionError
     assert not fake.loaded and not llm_release._others(fake.url)
+
+
+@pytest.mark.parametrize("first", ["off", "auto", "always"])
+@pytest.mark.parametrize("last", ["off", "auto", "always"])
+@pytest.mark.parametrize("use", ["question", "wake", "defaults"])
+def test_a_clip_that_asks_nothing_cannot_change_another_clips_release(monkeypatch, first, last, use):
+    base = "http://localhost:8080/v1"
+    url = "http://localhost:9090/free"
+    a = _run_of("a", **{"llm.release": first, "llm.release_url": url}).ctx
+    b = _run_of("b", **{"llm.provider": "none", "llm.release": last, "llm.release_cmd": ["unload"]}).ctx
+    targets = []
+    monkeypatch.setattr(llm_release.Run, "_free", lambda self, stage, batch, *a, **kw: targets.extend(batch))
+    monkeypatch.setattr(llm_release.Run, "_take", lambda *a: None)
+    monkeypatch.setattr(llm_release, "_here", lambda base: False)
+    with llm_release.in_a_row() as row:
+        run = llm_release.open_run(a, ["plan"])
+        cfg = a.profile.section("llm")
+        if use == "wake":
+            model = wake.Model({}, base, None)
+            model.state, model.name = "ready", MODEL
+            monkeypatch.setitem(wake._MODELS, base, model)
+            monkeypatch.setattr(model, "begin", lambda: None)
+            wake._begin(cfg, base, None, run)
+        else:
+            with run.using(llm_release._settings(cfg if use == "question" else {}, base, MODEL)):
+                pass
+        llm_release.close_run(a)
+        row.more = False
+        llm_release.open_run(b, []).end()
+        llm_release.close_run(b)
+    (target,) = targets
+    assert target["release"] == first and target["release_url"] == url and not target["release_cmd"]
 
 
 def test_the_clips_of_an_eval_load_the_model_once(server, project, tmp_path, monkeypatch):

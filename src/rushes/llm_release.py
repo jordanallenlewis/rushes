@@ -32,6 +32,8 @@ Several Rushes processes can use one server. Each holds a lock file while it doe
 When a model is in memory changes no result, so this module re-keys no stage (``rushes.cache``).
 
 Invariants:
+- A clip that skips a model leaves its release settings alone. Test: tests/test_llm_release.py::test_a_clip_that_asks_nothing_cannot_change_another_clips_release
+- A custom release address behind a detected tunnel is never asked. Test: tests/test_llm_release.py::test_a_custom_release_url_through_a_tunnel_is_left_alone
 - The model goes after the last step that asks, before a step that waits for that one starts. Test: tests/test_llm_release.py::test_the_model_is_gone_before_the_next_step
 - With only the plan asking, the matte, skin and blur steps have the memory. Test: tests/test_llm_release.py::test_in_the_real_order_the_frame_steps_have_the_memory_when_only_the_plan_asks
 - A server on another computer is never asked. Test: tests/test_llm_release.py::test_another_computer_is_never_asked
@@ -418,6 +420,8 @@ def free(
         elif url := str(cfg.get("release_url") or ""):
             row["how"] = "url"
             why = "" if is_loopback(url) else "llm.release_url is not on this computer"
+            if not why and tunnelled(url):
+                why = TUNNEL
             why = why or (OPEN if server.requests("")[0] else "")
             if not why:
                 _post(url, server.end - time.monotonic())
@@ -854,6 +858,7 @@ class Run:
         self.ctx = ctx
         self.waiting = set(waiting)
         self.woken: Any = None  # the ``wake.Model`` this run woke: in memory, asked or not
+        self.woken_cfg: dict[str, Any] = {}
         self.busy = 0
         self.said = False
         self.closed = False
@@ -871,7 +876,7 @@ class Run:
         """A question to the server of ``cfg`` is going on."""
         with self._lock:
             self.busy += 1
-            self._used[f"{cfg['base_url']} {cfg.get('model')}"] = cfg
+            self._used[f"{cfg['base_url']} {cfg.get('model')}"] = self.own(cfg)
         try:
             self._take(cfg["base_url"], cfg, lambda: True)
             with self.question(cfg):
@@ -941,15 +946,19 @@ class Run:
                 targets = [] if self._more else self._targets()
             self._free(None, targets)
 
+    def own(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        """``cfg`` with what this run's profile says about freeing a model, as it is now."""
+        mine = {k: self.ctx.p(f"llm.{k}") for k in KEYS}
+        return cfg | {k: v for k, v in mine.items() if v is not None}
+
     def _targets(self) -> list[dict[str, Any]]:
         woken, self.woken = self.woken, None
         if woken is not None and woken.still_loading(self):
             pass  # it goes as soon as it is there (``late``)
         elif woken is not None and woken.state != "down" and woken.name:
-            cfg = _settings(woken.cfg, woken.base, woken.name)
+            cfg = _settings(self.woken_cfg or woken.cfg, woken.base, woken.name)
             self._used.setdefault(f"{woken.base} {woken.name}", cfg)
-        mine = {k: self.ctx.p(f"llm.{k}") for k in KEYS}
-        targets = [{**cfg, **{k: v for k, v in mine.items() if v is not None}} for cfg in self._used.values()]
+        targets = list(self._used.values())
         self._used.clear()
         return targets
 
@@ -960,7 +969,8 @@ class Run:
                 if self.busy or self.waiting or self._more:
                     return
                 if model.state == "ready" and model.name:
-                    self._used[f"{model.base} {model.name}"] = _settings(model.cfg, model.base, model.name)
+                    cfg = _settings(self.woken_cfg or model.cfg, model.base, model.name)
+                    self._used.setdefault(f"{model.base} {model.name}", cfg)
                 targets = self._targets() if model.state == "ready" else []
                 if not targets:
                     self._drop_holds()
@@ -1106,6 +1116,7 @@ def open_run(ctx: Ctx, waiting: Iterable[str]) -> Run:
         run.id, run._lock, run._taking, run.said = before.id, before._lock, before._taking, before.said
         run._holds, run._undo, run._used, run._asking = before._holds, before._undo, before._used, before._asking
         run.woken, before.woken = before.woken, None
+        run.woken_cfg = before.woken_cfg
     if row is not None:
         run.row, row.last = row, run
     ctx._shared.setdefault("cancel_hooks", set()).add(run.stopping)

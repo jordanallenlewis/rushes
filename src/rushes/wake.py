@@ -7,6 +7,7 @@ the run starts, beside the first steps; ``settle`` is where a question waits for
 When and whether a model is awake changes no result by itself, so this module re-keys no stage (``rushes.cache``).
 
 Invariants:
+- The plan can ask for visual ideas even with rules for chapters. Test: tests/test_model_wake.py::test_the_plan_can_ask_for_ideas_without_asking_for_chapters
 - A model that loads beside the first steps costs the plan no wait. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
 - Waking sends one short word and nothing of the recording. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
 - With ``llm.routing = "local"`` no other computer is asked. Test: tests/test_model_wake.py::test_local_only_wakes_no_other_computer
@@ -195,6 +196,7 @@ def _begin(cfg: dict[str, Any], url: str, tell: Callable[[str, float], None] | N
         model.tell, model.run = tell or model.tell, run
     if run is not None:
         run.woken = model
+        run.woken_cfg = run.own(cfg)
         with model.changed:
             model.unwanted = None  # wanted again, also when it is loading for the pass before
     model.begin()
@@ -260,6 +262,11 @@ def asks(ctx: Ctx, stage: str) -> bool:
     routing = bool(ctx.p("llm.routing"))
     if stage in (ctx.p("stages.skip") or []) or ctx.p("llm.provider", "auto") == "none":
         return False
+    if stage == "plan" and routing:
+        from .roles import order  # noqa: PLC0415
+
+        cfg = ctx.profile.section("llm")
+        return bool(order({**cfg, "job": "ideas"}) or (ctx.p("plan.llm") and order({**cfg, "job": "plan"})))
     if stage == "thumbnails":
         concept, judge = ctx.p("thumbnails.creative.provider"), ctx.p("thumbnails.judge.provider")
         concept = "auto" if routing and concept != "none" else concept  # as thumbs.creative does: the services decide
