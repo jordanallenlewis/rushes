@@ -3342,6 +3342,7 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
             video_delays = ing.get("video_delays") or {}
         except ValueError:
             pass
+    media = [p for p in media if p.is_file()]  # a line of a script may have been taken away a moment ago
     vids = [p for p in media if p.suffix.lower() in VIDEO_EXT]
     if not roles:
         rest = [p for p in vids if guess_role(p.name, True) is None]

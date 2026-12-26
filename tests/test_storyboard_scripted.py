@@ -68,6 +68,7 @@ def test_a_drawing_plays_over_its_line(project):
     project()
     scenes, doc = shown(project)
     assert [s["part"] for s in scenes] == [doc["beats"][1]["id"]]
+    assert scenes[0]["at"] <= 0.02  # from the cut on: the drawing of the line before stood there for a moment
 
 
 def test_a_picture_over_a_line_hides_its_drawing(project):

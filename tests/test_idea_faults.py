@@ -509,3 +509,17 @@ def test_the_still_is_the_finished_drawing(tmp_path):
 def test_the_style_plays_music():
     for name in ("idea", "idea-tall"):
         assert profiles.load(name).get("sound.music") == "auto"
+
+
+def test_nothing_half_done_lies_in_the_project(take, tmp_path, monkeypatch):
+    """The list of projects looked at a sound file that was gone a moment later, and failed."""
+    seen, real = set(), speak.run
+
+    def run(cmd, **k):
+        seen.update(p.name for p in take.iterdir() if p.is_file())
+        return real(cmd, **k)
+
+    monkeypatch.setattr(speak, "run", run)
+    monkeypatch.setattr(speak, "AT_ONCE", 1)
+    speak.make(ctx_of(take, profile(tmp_path)), a_script("Rain falls.", "It runs away."))
+    assert seen and all(n.startswith("line-") for n in seen)

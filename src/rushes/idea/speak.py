@@ -251,8 +251,10 @@ def _write(
     import soundfile as sf  # noqa: PLC0415
 
     w, h = size
-    wav = dst.with_name(f".{dst.stem}.wav")
-    tmp = dst.with_name(f".{dst.stem}.part.mov")
+    wav, tmp = (
+        folder(dst.parent) / f"{dst.stem}.part{e}" for e in (".wav", ".mov")
+    )  # the project's own folder is looked at all the time
+    wav.parent.mkdir(parents=True, exist_ok=True)
     try:
         sf.write(str(wav), np.clip(y, -1, 1), SR, subtype="PCM_24")
         if film is None:

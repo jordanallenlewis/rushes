@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from .board import Plan
 
 WHY = "It is a line of the script."
+EARLY_S = 0.08  # a drawing is there from the cut to its line on, a little before the first word (``edits.LEAD_S``)
 CLIP_S = 8.0  # a clip over a line shows at most this long
 NOTE = {
     "rules": "Every part is a line of the script.",
@@ -192,10 +193,11 @@ def scenes(
         while j + 1 < len(words) and files[j + 1] == files[k]:
             j += 1
         ln = lines.get(files[k])
-        until = words[j + 1].t0 if j + 1 < len(words) else end
+        until = words[j + 1].t0 - EARLY_S if j + 1 < len(words) else end
         over = any(words[k].t0 < b and a < words[j].t1 for a, b in busy)
         if ln is not None and not over and not script.filmed(ln) and ln["picture"]["kind"] in ("auto", "drawn"):
             if s := draw.scene(words, k, j, until, ln["picture"], fits, english(doc)):
+                s.t0 = max(0.0, s.t0 - EARLY_S)
                 out.append(s)
         k = j + 1
     return out
