@@ -48,6 +48,7 @@ describe('no setting is hidden', () => {
     const { groups } = saySettings([row('picture.eq', 'contrast=1.2:brightness=-0.2'), row('graphics.title_card', { template: 'clean', hold: 9 })]);
     expect(groups.flatMap((g) => g.rows).map((r) => r.value)).toEqual(['more contrast, dimmed', 'yes, 9 s']);
     const said = (eq: string) => saySettings([row('picture.eq', eq)]).groups[0].rows[0].value;
+    expect(said('contrast=1.1:gamma_r=1.4:gamma_b=1.4')).toContain('pinker'); expect(said('contrast=1.01:saturation=1.2')).toBe('stronger colours, small corrections');
     expect(said('contrast=1.2:gamma_g=1.4')).toBe('more contrast, greener'); expect(said('contrast=1.2:gamma_g=0.7:gamma_weight=0.5')).toBe('more contrast, pinker, gentler in bright parts');
   });
 });

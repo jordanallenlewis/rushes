@@ -5,6 +5,7 @@ import logging
 import os
 import stat
 import time
+import urllib.parse
 from types import SimpleNamespace
 
 import pytest
@@ -704,79 +705,89 @@ def test_the_note_of_a_report_holds_nothing_private(fake_hub):
 
 
 # ---- the address of a video holds nothing private
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://example.com?mail=bob@example.com",
-        "https://example.com/?mail=bob@example.com",
-        "https://example.com/w?u=bob%40example.com",
-        "https://example.com/w?u=bob%2540example.com",  # packed twice
-        "https://example.com/w?u=%2562ob%252540example.com",
-        "https://example.com/w#bob@example.com",
-        "https://example.com/w?u=bob%EF%BC%A0example.com",  # a wide "@"
-        "https://example.com/w?next=https://example.org/%3Fmail=bob@example.com",  # behind another address
-        "https://example.com/w?e=www.bob@example.com",
-        "https://example.com/mailto:bob@example.com",
-        "https://bob@example.com/w",
-        "https://@example.com/w",
-        "https://example.com/w?user=bob",
-        "https://example.com/w?a=1&Login=bob",
-        "https://example.com/w?access_token=abc123",
-        "https://example.com/w?key=ghp_" + "a" * 36,
-        "https://nas.local/x",
-        "https://NAS.Local/x",
-        "https://nas.lan/x",
-        "https://nas.home/x",
-        "https://nas.home.arpa/x",
-        "https://nas.internal/x",
-        "https://nas.localdomain/x",
-        "https://fritz.box/x",
-        "https://nas.fritz.box/x",
-        "https://nas.tail1a2b.ts.net/x",
-        "https://192.168.1.5.nip.io/x",
-        "https://192-168-1-5.example.com/x",
-        "https://example.com/w?u=https%3A%2F%2Fnas.local%2Fx",
-        "https://example.com/w?ip=192.168.1.5",
-        "https://example.com/w?ip=192%252e168.1.5",
-        "https://example.com/w?p=http://localhost/x",
-        "https://mias-pc.example.com/x",
-        "https://example.com/w/MIAS-PC/x",
-        "https://example.com/w?by=somebody_mias-pc",
-        "https://example.com/w?by=mias%252Dpc",
-        "https://b.example.com/v.mp4?X-Amz-Credential=ASIAQQ&x=1",
-        "https://b.example.com/v.mp4?a=1&X-Amz-Security-Token=IQoJb3",
-        "https://b.example.com/v.mp4?X-Goog-Signature=abcdef0123",
-        *(
-            f"https://example.com/w?{k}=abc"
-            for k in (
-                "client_secret",
-                "access_key",
-                "api-key",
-                "my_token",
-                "authkey",
-                "jwt",
-                "PHPSESSID",
-                "user-name",
-                "user[name]",
-                "account",
-            )
-        ),
-        "https://example.com/w?session=1b2c3d4e-aaaa-bbbb-cccc-0123456789ab",
-        *(
-            f"https://example.com/w?u={u}"
-            for u in (
-                "http://[fe80::1]/",
-                "http://[fd00::1:2]:80/",
-                "http://nas/",
-                "nas.localnet",
-                "speedport.ip",
-                "%5C%5Cnas%5Cshare",
-                "http://8.8.8.8/x",
-                "http%3A%2F%2Fnas%3A8080",
-            )
-        ),
-    ],
-)
+PRIVATE = [
+    "https://example.com?mail=bob@example.com",
+    "https://example.com/?mail=bob@example.com",
+    "https://example.com/w?u=bob%40example.com",
+    "https://example.com/w?u=bob%2540example.com",  # packed twice
+    "https://example.com/w?u=%2562ob%252540example.com",
+    "https://example.com/w#bob@example.com",
+    "https://example.com/w?u=bob%EF%BC%A0example.com",  # a wide "@"
+    "https://example.com/w?next=https://example.org/%3Fmail=bob@example.com",  # behind another address
+    "https://example.com/w?e=www.bob@example.com",
+    "https://example.com/mailto:bob@example.com",
+    "https://bob@example.com/w",
+    "https://@example.com/w",
+    "https://example.com/w?user=bob",
+    "https://example.com/w?a=1&Login=bob",
+    "https://example.com/w?access_token=abc123",
+    "https://example.com/w?key=ghp_" + "a" * 36,
+    "https://nas.local/x",
+    "https://NAS.Local/x",
+    "https://nas.lan/x",
+    "https://nas.home/x",
+    "https://nas.home.arpa/x",
+    "https://nas.internal/x",
+    "https://nas.localdomain/x",
+    "https://fritz.box/x",
+    "https://nas.fritz.box/x",
+    "https://nas.tail1a2b.ts.net/x",
+    "https://192.168.1.5.nip.io/x",
+    "https://192-168-1-5.example.com/x",
+    "https://example.com/w?u=https%3A%2F%2Fnas.local%2Fx",
+    "https://example.com/w?ip=192.168.1.5",
+    "https://example.com/w?ip=192%252e168.1.5",
+    "https://example.com/w?p=http://localhost/x",
+    "https://mias-pc.example.com/x",
+    "https://example.com/w/MIAS-PC/x",
+    "https://example.com/w?by=somebody_mias-pc",
+    "https://example.com/w?by=mias%252Dpc",
+    "https://b.example.com/v.mp4?X-Amz-Credential=ASIAQQ&x=1",
+    "https://x.example.com/v?next=https://y.example.org/w?token=abcdef",  # inside another address
+    "https://x.example.com/v?next=https%3A%2F%2Fy.example.org%2Fw%3Femail%3Dbob",
+    "https://x.example.com/v?next=https://y.example.org/w?a=b?X-Amz-Signature=abc",
+    "https://x.example.com/v?a=b=c/login=bob",
+    "https://example.com/w?q=192.168.1.5.",
+    "https://example.com/w?q=192.168.001.005",
+    "https://example.com/w?sid=1234567890123456789012",
+    "https://example.com/w?secret_key=abc",
+    "https://example.com/w?passcode=abc",
+    "https://example.com/w?u=//nas/v",
+    "https://b.example.com/v.mp4?a=1&X-Amz-Security-Token=IQoJb3",
+    "https://b.example.com/v.mp4?X-Goog-Signature=abcdef0123",
+    *(
+        f"https://example.com/w?{k}=abc"
+        for k in (
+            "client_secret",
+            "access_key",
+            "api-key",
+            "my_token",
+            "authkey",
+            "jwt",
+            "PHPSESSID",
+            "user-name",
+            "user[name]",
+            "account",
+        )
+    ),
+    "https://example.com/w?session=1b2c3d4e-aaaa-bbbb-cccc-0123456789ab",
+    *(
+        f"https://example.com/w?u={u}"
+        for u in (
+            "http://[fe80::1]/",
+            "http://[fd00::1:2]:80/",
+            "http://nas/",
+            "nas.localnet",
+            "speedport.ip",
+            "%5C%5Cnas%5Cshare",
+            "http://8.8.8.8/x",
+            "http%3A%2F%2Fnas%3A8080",
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize("url", PRIVATE)
 def test_a_video_address_that_tells_something_private_is_refused(url, monkeypatch):
     monkeypatch.setattr(share, "local_names", lambda: ("mias-pc",))
     with pytest.raises(RushesError) as e:
@@ -814,3 +825,14 @@ def test_a_link_into_a_home_network_is_shown_to_nobody(fake_hub):
         for h in ("nas.local", "router.lan", "fritz.box", "a.home.arpa", "192-168-1-1.example.org", "video.example.org")
     ]
     assert [v["site"] for v in hub._videos([{"title": "", "url": u} for u in urls])] == ["video.example.org"]
+
+
+@pytest.mark.parametrize("times", range(4))
+def test_inside_another_address_it_is_refused_too(times, monkeypatch):
+    monkeypatch.setattr(share, "local_names", lambda: ("mias-pc",))
+    for url in PRIVATE:
+        inner = url
+        for _ in range(times):
+            inner = urllib.parse.quote(inner, safe="")
+        for outer in (f"https://video.example.org/w?a=1&next={inner}", f"https://video.example.org/w/{inner}"):
+            assert share.address_problem(outer, share.local_names()) or url == "https://@example.com/w", outer

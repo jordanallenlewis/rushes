@@ -19,8 +19,10 @@ function grade(v: unknown): string | null {
   const at = Object.fromEntries(v.split(':').map((p) => p.split('=')).map(([k, x]) => [k, Number(x)]));
   const out: string[] = []; const step = (k: string, more: string, less: string, usual = 1) => { const d = (at[k] ?? usual) - usual; if (Math.abs(d) >= 0.02) out.push(`${Math.abs(d) < 0.1 ? 'a little ' : ''}${d > 0 ? more : less}`); };
   step('contrast', 'more contrast', 'less contrast'); step('saturation', 'stronger colours', 'softer colours'); step('gamma', 'brighter', 'darker'); step('brightness', 'lifted', 'dimmed', 0);
-  step('gamma_g', 'greener', 'pinker'); if ((at.gamma_weight ?? 1) < 0.98 && out.length) out.push('gentler in bright parts');
+  at.green = 1 + (at.gamma_g ?? 1) - ((at.gamma_r ?? 1) + (at.gamma_b ?? 1)) / 2; step('green', 'greener', 'pinker'); if ((at.gamma_weight ?? 1) < 0.98 && out.length) out.push('gentler in bright parts');
   const warm = (at.gamma_r ?? 1) - (at.gamma_b ?? 1); if (Math.abs(warm) >= 0.02) out.push(warm > 0 ? 'warmer' : 'cooler');
+  // what is too small for a word of its own is still said to be there
+  if (out.length && ['contrast', 'saturation', 'gamma', 'brightness'].some((k) => { const d = Math.abs((at[k] ?? (k === 'brightness' ? 0 : 1)) - (k === 'brightness' ? 0 : 1)); return d > 0 && d < 0.02; })) out.push('small corrections');
   return out.join(', ') || null;
 }
 const PLACES: Record<string, string> = { shorts: 'short upright videos', reels: 'short upright videos', tiktok: 'short upright videos', youtube: 'wide videos', vimeo: 'wide videos', linkedin: 'posts at work' };

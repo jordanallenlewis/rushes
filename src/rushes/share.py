@@ -213,15 +213,16 @@ _HOME_NET = re.compile(
     re.I,
 )
 _IPV4_IN_NAME = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[.-][0-9]{1,3}){3}(?![0-9])")  # 192-168-1-5.example
-_IPV4 = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9.])")
-_INNER_HOST = re.compile(r"://(?:[^/?#\s@]*@)?(\[[^\]]*\]|[^/?#\s:&]*)")
-_PARAMETER = re.compile(r"(?:^|[?&;#/\s])([^=?&;#/\s]{1,80})=([^&;#\s]+)")
+_IPV4 = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?!\.?[0-9])")
+_INNER_HOST = re.compile(r"[:=]//(?:[^/?#\s@]*@)?(\[[^\]]*\]|[^/?#\s:&]*)")
+# the value is only looked at, not passed over: it may be an address with parameters of its own
+_PARAMETER = re.compile(r"(?:^|[=?&;#/\s])([^=?&;#/\s]{1,80})=(?=([^?&;#\s]+))")
 _ACCOUNT = frozenset(  # what a parameter is called that says who somebody is, or lets others in, without its dashes
     "email emailaddress mail user username userid login loginname account accountname accountid auth authorization pass passwd pwd "
     "sig jwt".split()
 )
 _ACCOUNT_END = re.compile(
-    r"(?:token|secret|signature|passwords?|credentials?|apikey|accesskey|accesskeyid|authkey|privatekey|sessid)\Z"
+    r"(?:token|secret|signature|passwords?|credentials?|apikey|accesskey|accesskeyid|authkey|privatekey|secretkey|passcode|sessid)\Z"
 )
 _SESSION = re.compile(r"(?:sid|session|sessionid)\Z")
 UNPACK = 8  # how often an address may be packed into another one
@@ -235,7 +236,7 @@ def home_network(host: str) -> bool:
 def ip_address_public(text: str) -> bool:
     """Whether ``text`` may stand in a public address: no number of a private network (a version like 1.2.3.4 is fine)."""
     try:
-        ip = ipaddress.ip_address(text)
+        ip = ipaddress.ip_address(".".join(str(int(x)) for x in text.split(".")))
     except ValueError:
         return True
     return ip.is_global or ip.is_multicast
@@ -269,7 +270,7 @@ def address_problem(url: str, names: tuple[str, ...] = ()) -> tuple[str, str] | 
         return "address", "holds the address of a computer in somebody's own network"
     for name, value in _PARAMETER.findall(plain):
         what = re.sub(r"[^a-z0-9]", "", name.lower())
-        long = len(value) >= 16 and not value.isdigit()  # a session of somebody, not the number of a talk
+        long = len(value) >= 16  # a session of somebody, not the number of a talk
         if what in _ACCOUNT or _ACCOUNT_END.search(what) or (long and _SESSION.search(what)):
             return "name", "names an account or holds a key"
     if any(re.search(rf"(?<![^\W_]){re.escape(n)}(?![^\W_])", plain, re.I) for n in names):
