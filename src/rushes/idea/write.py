@@ -167,7 +167,7 @@ def sentences(text: str) -> list[str]:
     return out
 
 
-def by_rule(idea: str) -> dict:
+def by_rule(idea: str, seconds: float | None = None) -> dict:
     """The person's own words as a script: without the "make a video about", a line per sentence or clear part of one."""
     idea = script.clean(idea)
     rest = _SHOW.sub("", _ASKS.sub("", idea)) or idea
@@ -186,7 +186,8 @@ def by_rule(idea: str) -> dict:
     if (more := len(lines) - script.LINES_MOST) > 0:
         note += f" A script holds {script.LINES_MOST} lines: the last {more} of your text are not in it."
     rows: list[dict] = [{"say": ln} for ln in lines[: script.LINES_MOST]]
-    return script.complete(script.new(idea, title=title, lines=rows, by="rules", note=note))
+    more = {"seconds": seconds} if seconds else {}  # asked for: the script then says that it is shorter
+    return script.complete(script.new(idea, title=title, lines=rows, by="rules", note=note, **more))
 
 
 def _short(sentence: str) -> list[str]:
@@ -202,14 +203,14 @@ def _short(sentence: str) -> list[str]:
     return [*_short(" ".join(words[:at]).rstrip(",:")), *_short(" ".join(words[at:]))]
 
 
-def written(ctx: Any, idea: str, seconds: float, *, model: bool = True) -> dict:
-    """The script of a sentence, by the best writer there is."""
+def written(ctx: Any, idea: str, seconds: float | None = None, *, model: bool = True) -> dict:
+    """The script of a sentence, by the best writer there is. ``seconds``: how long it was asked to be."""
     if model:
-        got, why = by_model(ctx, idea, seconds)
+        got, why = by_model(ctx, idea, seconds or script.SECONDS)
         if got is not None:
             return _tongue(got)
         log(f"idea: no model wrote the script ({why}); it says the person's own words")
-    return _tongue(by_rule(idea))
+    return _tongue(by_rule(idea, seconds))
 
 
 def _tongue(doc: dict) -> dict:
@@ -224,7 +225,7 @@ def from_text(idea: str, text: str, by: str, seconds: float | None = None) -> di
     title, rows = "", []
     for raw in text.splitlines():
         ln = raw.strip()
-        if ln.startswith("#"):
+        if ln.startswith(("# ", "## ")) or ln == "#":  # "#1 rule" is a line
             title = title or ln.lstrip("# ").strip()
         elif ln:
             rows.append({"say": ln})
@@ -259,10 +260,12 @@ def from_file(idea: str, path_text: str, by: str, seconds: float | None = None) 
         or not all(isinstance(x, dict) and isinstance(x.get("say"), str) for x in doc["lines"])
     ):
         raise RushesError("usage", "a script needs `lines`, each with `say`", fix="see docs/how-to/idea.md")
+    # who wrote a line and what was recorded for it is known here, not said by the file
+    rows = [{k: v for k, v in ln.items() if k not in ("by", "record", "recorded")} for ln in doc["lines"]]
     keep = {k: doc[k] for k in ("point", "voice", "seconds", "language") if k in doc}
     if seconds:
         keep["seconds"] = seconds
-    out = script.new(idea or str(doc.get("idea") or ""), title=str(doc.get("title") or ""), lines=doc["lines"], by=by, **keep)
+    out = script.new(idea or str(doc.get("idea") or ""), title=str(doc.get("title") or ""), lines=rows, by=by, **keep)
     return _tongue(_whole(out))
 
 

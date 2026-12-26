@@ -480,6 +480,26 @@ class Guide:
             return [step("rushes_idea", {**own, "action": "change"}, why, ("changes",))]
         return self._stand(own)
 
+    def _mend(self, args: dict, said: str) -> list[dict]:
+        """After ``rushes_idea`` refused: the script that is there and is not good yet, or that another one was to replace."""
+        from ..idea import script  # noqa: PLC0415
+
+        folder, own = self._folder(args), {"profile": "idea", **self._own(args)}
+        if folder is None or not script.there(folder):
+            return []
+        change = step("rushes_idea", {**own, "action": "change"}, "Mend the lines error.message names.", ("changes",))
+        if said.startswith("The script is not ready"):
+            return [
+                change,
+                step("rushes_idea", {**own, "action": "show"}, "The whole script, with what is wrong with each line."),
+            ]
+        if args.get("action") == "new":
+            show = step(
+                "rushes_idea", {**own, "action": "show"}, "This folder has a script. Read it, then change it line by line."
+            )
+            return [show, {**change, "why": "Or change it at once."}]
+        return []
+
     def done_storyboard_make(self, args: dict, d: dict) -> list[dict]:
         return [
             step("rushes_storyboard", self._own(args), "Read the storyboard: its parts, why they are there, and its questions.")
@@ -906,6 +926,8 @@ class Guide:
                 ask("Something is missing on this computer: error.fix says what. Only the person can install or allow it."),
                 step("rushes_doctor", {}, "What this computer can do."),
             ]
+        if tool == "rushes_idea" and (steps := self._mend(args, said)):
+            return steps
         if kind == "bad_input" and not err.get("stage"):
             return [
                 ask("Something on this computer is in the way: error.message says what. Tell the person."),

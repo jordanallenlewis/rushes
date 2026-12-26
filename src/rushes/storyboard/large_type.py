@@ -195,12 +195,12 @@ def plan(  # noqa: PLR0913
 ) -> tuple[dict[str, list[dict]], dict[str, str]]:
     beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
-    told = {}
+    told, alone = {}, scripted.path(ctx.take) is not None
     for p in parts:
         trims = beats[p["id"]]["heard"]["trims"]
         words = [w for w in said[p["id"]]["words"] if p["t0"] - 0.02 <= w[1] and w[2] <= p["t1"] + 0.02]
         words = [w for w in words if not any(a <= (w[1] + w[2]) / 2 <= b for a, b in trims)]
-        told[p["id"]] = sentences(words, p["spans"], spelling)
+        told[p["id"]] = sentences(words, p["spans"], spelling, alone)
     pick = chosen(cfg["where"], [s for rows in told.values() for s in rows])
     drawn = drawings(ctx.profile, doc, said, entries, files, parts, Path(ctx.take))
     for p in parts:  # a drawn scene has the picture to itself, as in the finished video
@@ -243,7 +243,7 @@ def drawings(
     return [(start[s["part"]] + s["at"], start[s["part"]] + s["at"] + s["dur"]) for s in shown]
 
 
-def sentences(words: list[list], spans: list[list[float]], spelling: dict[str, str]) -> list[T.Said]:
+def sentences(words: list[list], spans: list[list[float]], spelling: dict[str, str], alone: bool = False) -> list[T.Said]:
     """The sentences of a part on the part's own clock, as the step hears them: without fillers and false starts."""
     from ..stages.captions import _punctuate as punctuate  # noqa: PLC0415
     from ..trims import is_filler  # noqa: PLC0415
@@ -259,7 +259,7 @@ def sentences(words: list[list], spans: list[list[float]], spelling: dict[str, s
         out[-1].words.append(W.Word(i, a, max(a + 0.02, on_clock(t1, spans)), text))
     for s in out:
         s.words = T.stutters(s.words)
-    return [s for s in out if len(s.words) > 1 or s.words and W.is_number(s.words[0].text)]
+    return [s for s in out if T.enough(s, alone)]
 
 
 def on_clock(t: float, spans: list[list[float]]) -> float:

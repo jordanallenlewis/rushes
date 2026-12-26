@@ -120,19 +120,31 @@ def own_recording(take: Path, line: dict, file: str) -> str:
         raise RushesError(
             "usage", f"{src} is not a video or a sound file.", fix="name the recording of this line. Nothing was changed."
         )
-    seconds = format_duration(probe(src), src)
+    pr = probe(src)
+    seconds = format_duration(pr, src)
     if seconds > OWN_MOST_S:
         raise RushesError(
             "usage", f"{src.name} is {seconds:.0f} s long; one line is at most {OWN_MOST_S:.0f} s.",
             fix="give only the part for this line. Nothing was changed.",
         )  # fmt: skip
-    name = f"own-{line['n']:04d}-{sha256_of(src)[:8]}{src.suffix.lower()}"
+    if not any(_filmed(s) for s in pr["streams"]):  # many phones and browsers write a sound alone into a video file
+        ext = src.suffix.lower() if src.suffix.lower() in AUDIO_EXT else ".m4a"
+    elif src.suffix.lower() in VIDEO_EXT:
+        ext = src.suffix.lower()
+    else:
+        ext = ".mov"
+    name = f"own-{line['n']:04d}-{sha256_of(src)[:8]}{ext}"
     dst = folder(take) / name
     if not dst.is_file():
         dst.parent.mkdir(parents=True, exist_ok=True)
         with atomic_write(dst) as tmp:
             shutil.copyfile(src, tmp)
     return name
+
+
+def _filmed(s: dict) -> bool:
+    """A stream with a moving picture, and not the cover of a song."""
+    return s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")
 
 
 # ---------------------------------------------------------------------------------------------------------- the sound
@@ -247,8 +259,12 @@ def _write(
             picture = ["-loop", "1", "-framerate", str(FPS), "-i", str(ground)]
             vf = "format=yuv420p"
         else:
+            from ..stages.ingest import HDR_TRANSFERS  # noqa: PLC0415
+            from ..storyboard.read import TONES  # noqa: PLC0415
+
             picture = ["-i", str(film)]
-            vf = f"fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop=-1:stop_mode=clone,format=yuv420p"
+            tones = f"{TONES}," if (video_stream(probe(film)) or {}).get("color_transfer") in HDR_TRANSFERS else ""
+            vf = f"{tones}fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop=-1:stop_mode=clone,format=yuv420p"
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *picture, "-i", str(wav), "-map", "0:v:0", "-map", "1:a", "-vf", vf]
         cmd += [
             "-frames:v",
@@ -353,6 +369,11 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
         name = script.file_of(ln)
         if ln["n"] in theirs:
             notices.append(f"{name} was put there by hand. It stays, and it has to say the words of its line.")
+            if str(ln["n"]) in ledger.rows:  # it took the place of ours: what lay beside that one says nothing about it
+                (take / f"{name}.json").unlink(missing_ok=True)
+                ledger.drop(ln["n"])
+            elif (own_words := (take / name).with_suffix(".srt")).is_file() and not (folder(take) / "lines.json").is_file():
+                put_in_place(own_words, take / _kept(own_words.name, 1))
             continue
         res = voices.get(ln["n"])
         own = folder(take) / Path(ln["record"]).name if ln.get("record") else None
@@ -399,7 +420,7 @@ def _line(ctx: Any, ln: dict, key: str, source: Any, size: tuple[int, int], grou
         facts = safely(lambda: look(own, filmed=True, heard=True))
         y = _sound(own)
         span, by = speech_span(y), "person"
-        if video_stream(probe(own)) is not None:  # as it was filmed, from its first frame on
+        if any(_filmed(s) for s in probe(own)["streams"]):  # as it was filmed, from its first frame on
             film, y = own, level(y, span)
             frames = max(FPS, int(len(y) / SR * FPS))
             y = np.pad(y, (0, SR))[: frames * SR // FPS]

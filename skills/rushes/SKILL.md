@@ -71,7 +71,7 @@ You are the director. Write the script yourself, line by line, and let Rushes sp
 
 ```bash
 rushes idea new ./rain --idea "<the person's sentence, word for word>" --script script.json --json
-rushes storyboard view ./rain -p idea --json     # look, change, then the person approves
+rushes storyboard view ./rain -p idea --json     # look, change, then ask the person to approve
 rushes idea film ./rain --json                   # the video, its vertical cut, a still
 ```
 

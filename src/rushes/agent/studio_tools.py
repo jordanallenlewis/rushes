@@ -259,6 +259,7 @@ _ALL = [
                     "title": _text("3 to 8 words.", 100),
                     "point": _text("What somebody takes away, in one sentence."),
                     "voice": _text("How the voice should sound."),
+                    "language": _text("Its code, such as de or pl, when it is not English.", 20, pattern="^[a-z]{2,3}(-[A-Za-z0-9]+)*$"),
                     "lines": {
                         "type": "array", "minItems": 1, "maxItems": 40,
                         "items": {

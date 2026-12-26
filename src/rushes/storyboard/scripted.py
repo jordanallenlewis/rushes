@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from ..artifacts import write_artifact
 from ..contract import RushesError
 from ..idea import script, speak
-from ..util import log
+from ..util import log, vhash
 
 if TYPE_CHECKING:
     from ..scenes import plan
@@ -36,8 +36,8 @@ WHY = "It is a line of the script."
 CLIP_S = 8.0  # a clip over a line shows at most this long
 NOTE = {
     "rules": "Every part is a line of the script.",
-    "model": "An AI service wrote the script. Read every line: Rushes checks the numbers and names in it, not whether it is true.",
-    "agent": "Your agent wrote the script. Read every line: Rushes checks the numbers and names in it, not whether it is true.",
+    "model": "An AI service wrote the script. Read every line: Rushes looks for numbers without a source, and in English for names, not whether it is true.",
+    "agent": "Your agent wrote the script. Read every line: Rushes looks for numbers without a source, and in English for names, not whether it is true.",
 }
 
 
@@ -92,18 +92,25 @@ def dress(look: dict, doc: dict) -> None:
         if script.filmed(ln):
             continue
         for s in r["shots"]:
-            s |= {"face": 0.0, "shows": _shows(ln)}
+            s |= {"face": 0.0, "shows": _shows(ln, doc)}
 
 
-def _shows(ln: dict) -> str:
+def _shows(ln: dict, script_: dict) -> str:
     from ..idea import draw  # noqa: PLC0415
 
     pic = ln["picture"]
     if pic["kind"] in ("auto", "drawn"):
-        doc = draw.document(draw.timed(ln["say"]), pic)
+        doc = draw.document(draw.timed(ln["say"]), pic, english(script_))
         if doc is not None:
             return "A drawing: " + _things(doc, ln["say"].split())
+    if len(ln["say"].split()) == 1 and not script.short_word(ln["say"]):
+        return "The words, as a caption on the plain ground"  # a text without spaces is not set large
     return "The words, large"
+
+
+def english(doc: dict) -> bool:
+    """Whether the rules that look for things to draw can read the script."""
+    return str(doc.get("language") or "en").split("-")[0] in ("en", "auto")
 
 
 def _things(doc: dict, words: list[str]) -> str:
@@ -136,6 +143,7 @@ def fill(plan: Plan, look: dict, units: list[dict], doc: dict) -> Plan:
         plan.starts.add(u["n"])
         why = [ln.get("why") or "", f"Source: {ln['source']}." if ln.get("source") else ""]
         note: dict[str, Any] = {"title": ln.get("title") or "", "why": " ".join(w for w in why if w) or WHY}
+        note["line"] = vhash([ln["say"], ln["picture"]])[:16]  # what was approved is this, whatever its recording is called
         if seen := _over(ln, rows):
             note["seen"] = seen
         plan.notes[u["n"]] = note
@@ -187,7 +195,7 @@ def scenes(
         until = words[j + 1].t0 if j + 1 < len(words) else end
         over = any(words[k].t0 < b and a < words[j].t1 for a, b in busy)
         if ln is not None and not over and not script.filmed(ln) and ln["picture"]["kind"] in ("auto", "drawn"):
-            if s := draw.scene(words, k, j, until, ln["picture"], fits):
+            if s := draw.scene(words, k, j, until, ln["picture"], fits, english(doc)):
                 out.append(s)
         k = j + 1
     return out

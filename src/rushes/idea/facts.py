@@ -53,7 +53,7 @@ def numbers(text: str) -> dict[float, str]:
     k = 0
     while k < len(words):
         w = words[k].lower()
-        if w[0].isdigit():
+        if w[0].isdecimal():  # not "²", which is no number of its own
             value, j = _value(w), k + 1
             while j < len(words) and words[j].lower() in _SCALE:  # "3 million"
                 value, j = value * _SCALE[words[j].lower()], j + 1

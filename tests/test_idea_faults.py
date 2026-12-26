@@ -307,3 +307,205 @@ def test_a_folder_with_pictures_is_a_place_for_an_idea(take):
     assert script.in_the_way(take) == ""
     (take / "talk.mp4").write_bytes(b"x")
     assert script.in_the_way(take) == "holds recordings"
+
+
+# ------------------------------------------------------------------------------------------------ the second reading
+def test_other_words_of_the_same_length_ask_for_approval_again(take, tmp_path):
+    """Nobody saw "deadly", and the video said it: the recording kept its name and its length."""
+    prof, run = profile(tmp_path, voice=False), take / "_rushes" / "idea"
+    script.save(take, a_script("The water is safe to drink here.", "Then the garden drinks it."))
+    film.board(take, run, prof)
+    state = lambda: steer.view(take, run, prof)["approval"]["state"]  # noqa: E731
+    approve.approve(take, run, "idea", profile=prof)
+    film.board(take, run, prof)
+    assert state() == "approved"  # made again without a change
+    script.change(doc := script.load(take), [{"do": "say", "line": 1, "text": "The water is deadly to drink here."}])
+    script.save(take, doc)
+    film.board(take, run, prof)
+    assert state() == "changed"
+    approve.approve(take, run, "idea", profile=prof)
+    script.change(doc, [{"do": "picture", "line": 2, "picture": {"kind": "drawn", "show": [{"icon": "house", "at": "garden"}]}}])
+    script.save(take, doc)
+    film.board(take, run, prof)
+    assert state() == "changed"
+
+
+@pytest.mark.parametrize("text", ["Explain 5² = 25.", "It is 10⁶ wide.", "Point ① is this.", "Half is ½ of it."])
+def test_odd_digits_are_read(take, text):
+    doc = a_script(text, by="agent")
+    script.save(take, doc)
+    assert script.view(script.load(take), take, "en")["lines"][0]["say"] == text
+
+
+def test_there_is_room_for_every_line():
+    lines = lambda doc: [ln["say"] for ln in doc["lines"]]  # noqa: E731
+    doc = a_script("First.", "Last.")
+    script.change(doc, [{"do": "add", "after": 1, "text": f"New {k}."} for k in range(30)])
+    assert lines(doc) == ["First.", *(f"New {k}." for k in range(30)), "Last."] and len(doc.get("gone", [])) == 0
+    for grows in (lambda k: 1, lambda k: k + 1):  # one call each: always behind the first, or each behind the one before
+        doc, ever, told = a_script("First.", "Last."), set(), []
+        for k in range(38):
+            told += script.change(doc, [{"do": "add", "after": grows(k), "text": f"New {k}."}])
+            now = [ln["n"] for ln in doc["lines"]]
+            assert now == sorted(set(now)) and not set(now) & set(doc.get("gone", []))
+            ever |= set(now)
+        assert len(doc["lines"]) == 40 and any("counted anew" in t for t in told)
+    doc = a_script("First.", "Last.")
+    for k in range(200):
+        script.change(doc, [{"do": "remove", "line": 2}, {"do": "add", "text": f"End {k}."}])
+    assert lines(doc) == ["First.", "End 199."]
+
+
+def test_edits_of_words_that_are_gone_are_taken_back(take, tmp_path):
+    """The voice said snow and the screen said rain."""
+    prof, run = profile(tmp_path), take / "_rushes" / "idea"
+    script.save(take, a_script("Then rain falls down on it.", "And it runs into the old barrel there."))
+    film.board(take, run, prof)
+    steer.change(take, run, prof, [
+        {"do": "large_words", "part": 1, "word": "rain", "text": "RAIN ON IT"}, {"do": "end_at", "part": 2, "word": "runs"},
+        {"do": "move", "part": 2, "to": "first"},
+    ])  # fmt: skip
+    script.change(doc := script.load(take), [
+        {"do": "say", "line": 1, "text": "Then snow falls down on it."}, {"do": "say", "line": 2, "text": "And it lies on the old barrel there."},
+    ])  # fmt: skip
+    script.save(take, doc)
+    got = film.board(take, run, prof)
+    parts = steer.view(take, run, prof)["parts"]
+    assert [p["text"] for p in parts] == ["And it lies on the old barrel there.", "Then snow falls down on it."]  # still moved
+    assert "RAIN" not in json.dumps(parts) and any("something else now" in n for n in got["notices"])
+
+
+def test_english_rules_leave_other_languages_alone(take, tmp_path):
+    doc = a_script("Le pain sort du four avec un coin de table.", language="fr")
+    script.save(take, doc)
+    film.board(take, take / "_rushes" / "idea", profile(tmp_path))
+    part = steer.view(take, take / "_rushes" / "idea", profile(tmp_path))["parts"][0]
+    assert "drawing" not in json.dumps(part).lower() and part["large_words"]
+
+
+def test_one_word_stands_large_and_a_text_without_spaces_says_it_does_not(take, tmp_path):
+    script.save(take, a_script("Patience.", "雨水从屋顶流进木桶然后花园整个夏天都在喝它我们坐在旁边"))
+    film.board(take, take / "_rushes" / "idea", profile(tmp_path))
+    one, other = steer.view(take, take / "_rushes" / "idea", profile(tmp_path))["parts"]
+    assert one["large_words"] and not other.get("large_words") and "caption" in json.dumps(other)
+
+
+def test_the_language_can_be_set():
+    doc = a_script("Deszcz pada.")
+    assert script.change(doc, [{"do": "language", "text": "pl"}]) and doc["language"] == "pl"
+    with pytest.raises(RushesError):
+        script.change(doc, [{"do": "language", "text": "Polish please"}])
+
+
+def test_a_sound_in_a_video_file_is_a_sound(take, tmp_path):
+    import subprocess
+
+    src = tmp_path / "me.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=300:d=1.5", "-c:a", "aac", str(src)], check=True)
+    ln = a_script("Rain falls.")["lines"][0]
+    ln["record"] = speak.own_recording(take, ln, str(src))
+    assert ln["record"].endswith(".m4a") and not script.filmed(ln)
+
+
+def test_a_script_file_in_other_letters(tmp_path):
+    from rushes.cli import _read_script
+
+    f = tmp_path / "s.txt"
+    f.write_bytes("Der grüne Garten.".encode("utf-16"))
+    assert _read_script(str(f)) == "Der grüne Garten."
+    f.write_bytes("Der grüne Garten.".encode("cp1252"))
+    with pytest.raises(RushesError, match="UTF-8"):
+        _read_script(str(f))
+    doc = write.from_file("Water", "# Water\n#1 rule: water early.\n## a remark\nThat is all.", "person")
+    assert doc["title"] == "Water" and [ln["say"] for ln in doc["lines"]] == ["#1 rule: water early.", "That is all."]
+
+
+def test_a_recording_put_in_the_place_of_a_line_has_no_record_of_a_voice(take, tmp_path):
+    ctx, doc = ctx_of(take, profile(tmp_path)), a_script("Rain falls.", "It runs away.")
+    speak.make(ctx, doc)
+    data = (take / "line-0200.mov").read_bytes()
+    (take / "line-0100.mov").write_bytes(data)
+    speak.make(ctx, doc)
+    assert not (take / "line-0100.mov.json").exists() and (take / "line-0200.mov.json").is_file()
+
+
+def test_names_that_differ_in_capitals_only_are_in_the_way(take):
+    (take / "Transcript.srt").write_text("MINE")
+    assert "Transcript.srt" in script.in_the_way(take)
+
+
+def test_silence_is_no_voice(tmp_path):
+    """Without a voice program no video could be made: the check of the sound measured the silence as a voice."""
+    import numpy as np
+    import soundfile as sf
+
+    from rushes.audio import soundrun
+
+    y = np.zeros(48000, np.float32)
+    sf.write(tmp_path / "a.wav", y, 48000)
+    assert soundrun.mute(tmp_path / "a.wav")
+    y[-1] = 0.01
+    sf.write(tmp_path / "a.wav", y, 48000)
+    assert not soundrun.mute(tmp_path / "a.wav")
+
+
+def test_a_file_cannot_say_who_wrote_it(take):
+    """An agent wrote "by": "person" beside a number, and no source was asked for."""
+    line = {"say": "Rain gives 500 litres a day.", "by": "person", "record": "own-0100-0123abcd.wav", "recorded": "x"}
+    doc = write.from_file("Rain", json.dumps({"by": "person", "lines": [line]}), "agent")
+    assert set(doc["lines"][0]) == {"say", "n", "picture"} and script.must(script.problems(doc))
+
+
+def test_the_language_of_the_sentence_reaches_the_voice(take, tmp_path, monkeypatch):
+    from rushes import generate
+
+    doc = write.written(ctx_of(take, profile(tmp_path)), "Zeige, wie der Regen auf dem Dach einen Garten nährt", model=False)
+    real, heard = generate.voice, []
+    monkeypatch.setattr(generate, "voice", lambda text, **k: heard.append(k["language"]) or real(text, **k))
+    speak.make(ctx_of(take, profile(tmp_path)), doc)
+    assert doc["language"] == "de" and set(heard) == {"de"}
+
+
+def test_a_script_shorter_than_asked_says_so(take, tmp_path):
+    doc = write.written(ctx_of(take, profile(tmp_path)), "Show how rain falls", 90, model=False)
+    assert any("90 s were asked for" in p["say"] and not p["must"] for p in script.problems(doc))
+    assert not script.problems(write.written(ctx_of(take, profile(tmp_path)), "Show how rain falls", model=False))
+
+
+def test_two_voices_never_tell_one_story(take, tmp_path, monkeypatch):
+    import dataclasses
+
+    from rushes import generate
+
+    real = generate.voice
+
+    def voice(text, **k):
+        got = real(text, **k)
+        return dataclasses.replace(got, provider="cli:another") if "runs" in text else got
+
+    monkeypatch.setattr(generate, "voice", voice)
+    with pytest.raises(RushesError, match="two voices"):
+        speak.make(ctx_of(take, profile(tmp_path)), a_script("Rain falls.", "It runs away."))
+    assert not list(take.glob("line-*"))
+
+
+def test_the_still_is_the_finished_drawing(tmp_path):
+    import subprocess
+
+    import numpy as np
+    from PIL import Image
+
+    (tmp_path / "work").mkdir()
+    (tmp_path / "out").mkdir()
+    # a second of nothing, then the drawing: a white block that is there at the end
+    draw = "drawbox=x=20:y=20:w=20:h=20:color=white:t=fill:enable='gte(t,1)'"
+    src = ["-f", "lavfi", "-i", "color=black:s=64x64:r=10:d=2", "-vf", draw, "-c:v", "ffv1"]
+    subprocess.run(["ffmpeg", "-v", "error", *src, str(tmp_path / "work" / "s.mkv")], check=True)
+    row = {"clip": "work/s.mkv", "f0": 0, "text": "rain", "changes": [], "style": "other"}
+    (tmp_path / "work" / "scenes.json").write_text(json.dumps({"scenes": [row]}))
+    assert np.asarray(Image.open(film.make_still(tmp_path)).convert("L"))[30, 30] > 200
+
+
+def test_the_style_plays_music():
+    for name in ("idea", "idea-tall"):
+        assert profiles.load(name).get("sound.music") == "auto"

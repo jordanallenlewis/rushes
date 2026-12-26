@@ -31,7 +31,7 @@ from ..lint import lint_text, youtube_metadata
 from ..llm import TierAnswer, ask_tiers, choice_of, halves, in_parts, local_endpoint
 from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title, sentence_case
 from ..pipeline import Ctx, StageFailed, stage
-from ..storyboard import pins
+from ..storyboard import pins, scripted
 from ..timeline import master_chapters, master_offset_s, master_runtime
 from ..util import log, mmss, norm_words
 from .captions import caption_stream
@@ -325,6 +325,7 @@ def package(ctx: Ctx) -> None:
     }
     if ctx.p("publish.publish_at"):
         status["publishAt"] = ctx.p("publish.publish_at")
+    spoken = (scripted.made(ctx.take) or {}).get("language") or P["language"]  # a script knows its own
     meta = {
         "video": str(ctx.o("master.mp4")),
         "thumbnail": None if "thumbnails" in (ctx.p("stages.skip") or []) else str(ctx.o("thumbnail_1.jpg")),
@@ -334,8 +335,8 @@ def package(ctx: Ctx) -> None:
             "description": desc,
             "tags": tags,
             "categoryId": str(P["category"]),
-            "defaultLanguage": P["language"],
-            "defaultAudioLanguage": P["language"],
+            "defaultLanguage": spoken,
+            "defaultAudioLanguage": spoken,
         },
         "status": status,
         "paidProductPlacementDetails": {"hasPaidProductPlacement": bool(ctx.p("publish.paid_placement"))},

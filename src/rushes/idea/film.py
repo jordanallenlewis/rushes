@@ -67,12 +67,13 @@ def take_level(take: Path, run: Path, prof: Any, level: str) -> None:
 def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda kind, **data: None) -> dict:
     """The recordings and the storyboard of the script as it is now."""
     from ..pipeline import Ctx  # noqa: PLC0415
-    from ..storyboard import propose, scripted  # noqa: PLC0415
+    from ..storyboard import propose, scripted, steer  # noqa: PLC0415
 
     doc = script.load(take)
     ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
     script.refuse(doc, None, str(ctx.p("transcribe.language", "en")))  # its files may still be on their way
     with _nobody_films(take):
+        was = {ln["n"]: ln["say"] for ln in (scripted.made(take) or {"lines": []})["lines"]}
         got = pictures.make(ctx, doc)
         script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
         made = speak.make(ctx, doc, tell)
@@ -83,6 +84,12 @@ def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda k
         maker.script["note"] = " ".join(filter(None, [maker.script.get("note"), *notices]))
     shown = maker.make(model=False)
     _newest(take, run, prof)
+    other = {script.file_of(ln) for ln in doc["lines"] if was.get(ln["n"], ln["say"]) != ln["say"]}
+    if other and (names := steer.forget_words(take, run, prof, other)):
+        notices.append(
+            f"{'These lines say' if len(names) > 1 else 'This line says'} something else now, so its new start, end or large words were "
+            f"taken back: {', '.join(f'“{n}”' for n in names)}."
+        )
     return {**made, "pictures": got["made"], "notices": notices, "board": shown}
 
 

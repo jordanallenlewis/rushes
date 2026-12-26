@@ -304,6 +304,9 @@ def _aligned(words: list[dict], wav16: Path, threads: int) -> tuple[list[dict], 
 
 
 # ----------------------------------------------------------------------------------------------------------- pictures
+TONES = "zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv"  # HDR shown on any screen
+
+
 def pieces_of(row: dict) -> list[tuple[int, float, float]]:
     """(number, from, to) of the light copy files of one recording."""
     end = float(row.get("picture_s") or 0.0)
@@ -325,7 +328,7 @@ def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> l
     rate = fps_rational(copy_fps(row["fps"]))
     vf = f"fps={rate.numerator}/{rate.denominator},scale={w}:{h}:flags=fast_bilinear"
     if row.get("hdr"):  # shown simply; the finished video has its own conversion
-        vf += ",zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv"
+        vf += f",{TONES}"
     return [
         *("ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", str(threads)),
         *("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),

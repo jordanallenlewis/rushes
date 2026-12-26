@@ -65,6 +65,7 @@ async def _direct(call: Client) -> None:
     lie = {**SCRIPT, "lines": [*SCRIPT["lines"], {"say": "That is 500 litres a day."}]}
     no = await call("rushes_idea", fails=True, action="new", idea="How rain keeps a garden alive", script=lie, **rain)
     assert "500" in no["error"]["message"]
+    assert (no["next"][0]["tool"], no["next"][0]["args"]["action"]) == ("rushes_idea", "change")
     fix = [{"do": "say", "line": 4, "text": "That is 500 litres a day.", "source": "the weather station's year book, page 12"}]
     assert (await call("rushes_idea", action="change", changes=fix, **rain))["ready"]
     made = await call.job("rushes_idea", action="make", **rain)

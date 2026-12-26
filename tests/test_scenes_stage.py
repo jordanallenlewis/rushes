@@ -142,3 +142,23 @@ def test_one_by_hand_with_the_rules_off(take, monkeypatch):
     stage.scenes(ctx)
     (scene,) = result(ctx)["scenes"]
     assert scene["writer"]["by"] == "hand" and overlays.live(ctx, "scenes")
+
+
+def test_the_lines_of_a_script_are_drawn_as_the_script_says(take):
+    """A video from an idea (#904): its lines ask for their drawings, and the rules for long talks do not choose."""
+    from rushes.idea import script
+
+    ctx = take()
+    said = " ".join(w.text for w in timed(TEXTS["coffee"]))
+    word = said.split()[1].strip(".,")
+    line = {
+        "say": said,
+        "picture": {"kind": "drawn", "show": [{"icon": "house", "at": word}, {"icon": "flower", "at": said.split()[-1]}]},
+    }
+    script.save(ctx.take, script.complete(script.new("Coffee", lines=[line])))
+    end = read_artifact(ctx.w("edl.json"), "edl")["runtime"]
+    joined = {"main": "joined.mov", "duration": end, "width": 320, "height": 180, "fps": 30.0}
+    write_artifact(ctx.w("ingest.json"), "ingest", {**joined, "clips": [{"file": "line-0100.mov", "t0": 0.0, "t1": end}]})
+    stage.scenes(ctx)
+    (scene,) = result(ctx)["scenes"]
+    assert [c["word"].strip(".,") for c in scene["changes"]] == [word, said.split()[-1].strip(".,")]

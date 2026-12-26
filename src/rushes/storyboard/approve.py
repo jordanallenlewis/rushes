@@ -76,6 +76,8 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
         }
+        if "line" in b:  # the file of a line keeps its name when it says something else
+            own["line"] = b["line"]
         if hand := large_type.edits_of(entries, row["id"]):  # their places follow from this and the picture
             own["large"] = hand
         text = spell(" ".join(w[0] for w in words), spelling)

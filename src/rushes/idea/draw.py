@@ -86,21 +86,21 @@ def without_labels(doc: dict) -> dict:
     return {**doc, "steps": steps}
 
 
-def document(words: Sequence[Y.Word], picture: dict) -> dict | None:
-    """The scene of one line, or None: the words then stand large."""
+def document(words: Sequence[Y.Word], picture: dict, english: bool = True) -> dict | None:
+    """The scene of one line, or None: the words then stand large. ``english``: whether the rules can read the line."""
     kind = picture["kind"]
     doc = None
     if kind == "drawn":
         doc = picture.get("scene") or _shown(words, picture.get("show") or [])
-    if doc is None and kind in ("auto", "drawn"):
+    if doc is None and english and kind in ("auto", "drawn"):
         doc = _chain(words)
     return doc if doc is not None and not D.problems(doc, words) else None
 
 
-def scene(words: Sequence[Y.Word], i0: int, i1: int, end: float, picture: dict, fits: Callable[[plan.Scene], bool]) -> plan.Scene | None:  # fmt: skip
+def scene(words: Sequence[Y.Word], i0: int, i1: int, end: float, picture: dict, fits: Callable[[plan.Scene], bool], english: bool = True) -> plan.Scene | None:  # fmt: skip
     """The scene over words ``i0..i1`` of the video, from the first of them until ``end``."""
     part = words[i0 : i1 + 1]
-    doc = document(part, picture)
+    doc = document(part, picture, english)
     for d in (doc, without_labels(doc)) if doc else ():
         if D.problems(d, part):
             continue

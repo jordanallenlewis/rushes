@@ -2481,7 +2481,7 @@ def cmd_idea(args: argparse.Namespace) -> int:
             from .pipeline import Ctx  # noqa: PLC0415
 
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
-            doc = write.written(ctx, idea, args.seconds or script.SECONDS, model=not args.no_model)
+            doc = write.written(ctx, idea, args.seconds, model=not args.no_model)
         with file_lock(speak.folder(take) / "script.lock"):
             if script.there(take):  # somebody else began here meanwhile
                 raise RushesError("usage", f"{take.name} has a script already", fix="name another folder")
@@ -2517,7 +2517,13 @@ def cmd_idea(args: argparse.Namespace) -> int:
 
 
 def _read_script(source: str) -> str:
-    return _read_bounded(source, 1 << 20).decode("utf-8-sig", "replace")
+    raw = _read_bounded(source, 1 << 20)
+    try:
+        return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise RushesError(
+            "usage", f"{source} is not saved as UTF-8, so its letters cannot be read.", fix="save it as UTF-8"
+        ) from None
 
 
 def _idea_listener(target: str | None) -> Any:

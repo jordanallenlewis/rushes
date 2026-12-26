@@ -70,6 +70,7 @@
         "t1": { "type": "number", "minimum": 0 },
         "trims": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
         "rank": { "type": "number" },
+        "line": {"type": "string", "description": "A video from an idea: the hash of the words and the picture of its line."},
         "again": { "type": "boolean", "description": "This line opens the video and plays once more in its own place." },
         "seen": { "type": "object", "required": ["kind"] },
         "cards": { "type": "array", "items": { "type": "object", "required": ["kind", "text"] } },

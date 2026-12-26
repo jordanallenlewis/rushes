@@ -45,6 +45,7 @@ from ..engines.face import FaceReq
 from ..engines.matte import MatteReq, decode_range, display_size, read_alpha
 from ..engines.ports import EngineError
 from ..ffpipe import Pipe
+from ..idea import script
 from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, StageFailed, stage
 from ..render.camera import ease, moved_box, rect, transform_at
@@ -180,10 +181,15 @@ def spoken(ctx: Ctx) -> list[Said]:
     return [s for s in out if s.words]
 
 
+def enough(s: Said, alone: bool = False) -> bool:
+    """Whether a sentence has enough words to stand large. ``alone``: a line of a script may be one short word."""
+    return len(s.words) > 1 or bool(s.words) and (W.is_number(s.words[0].text) or alone and script.short_word(s.words[0].text))
+
+
 def chosen(ctx: Ctx) -> list[Said]:
     """The sentences ``graphics.type.where`` asks for: all of them, or (``key``) the most telling third."""
     where = settings(ctx)["where"]
-    rows = [s for s in spoken(ctx) if len(s.words) > 1 or W.is_number(s.words[0].text)]
+    rows = [s for s in spoken(ctx) if enough(s, script.there(ctx.take))]
     if where != "off" and pins.asks(ctx, "spokentype"):  # the approved storyboard says which
         asked = _pinned(ctx)
         return [s for s in rows if any(w.i in asked for w in s.words)]

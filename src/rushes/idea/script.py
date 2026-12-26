@@ -37,7 +37,7 @@ LINE_WORDS = 30  # more is over 12 s: no part of a storyboard is longer
 LINES_MOST = 40
 KINDS = ("auto", "words", "drawn", "file", "make", "find")
 AUTO = {"kind": "auto"}
-CHANGES = ("say", "add", "remove", "picture", "record", "speak", "title", "point", "why", "voice")
+CHANGES = ("say", "add", "remove", "picture", "record", "speak", "title", "point", "why", "voice", "language")
 CHANGES_MOST = 40
 
 CHANGE_SCHEMA: dict[str, Any] = {
@@ -55,7 +55,8 @@ CHANGE_SCHEMA: dict[str, Any] = {
                 "description": "say: `line` and `text`, other words for a line. add: `text`, a new line `after` a line (0: first; "
                 "default: last). remove: `line`. picture: `line` and `picture`. record: `line` and `file`, the person's own "
                 "recording of it instead of the made voice; speak: `line`, back to the made voice. why: `line` and `text`, "
-                "what it has to show. title, point: `text`. voice: `text`, how the voice should sound.",
+                "what it has to show. title, point: `text`. voice: `text`, how the voice should sound. "
+                "language: `text`, the code of the language the lines are in, such as pl.",
             },
             "line": {"type": "integer", "minimum": 1, "description": "The line's place, 1 is the first, as before this call."},
             "after": {"type": "integer", "minimum": 0},
@@ -99,7 +100,7 @@ def in_the_way(take: Path) -> str:
         return "has a script already"
     if any(p.suffix.lower() in VIDEO_EXT | AUDIO_EXT and p.is_file() and p.name[0] != "." for p in take.iterdir()):
         return "holds recordings"
-    mine = re.compile(r"(line-\d{4}\..+|transcript\.(srt|vtt|json)|words\.json|script\.json)")
+    mine = re.compile(r"(line-\d{4}\..+|transcript\.(srt|vtt|json)|words\.json|script\.json)", re.I)  # Mac, Windows: one name
     names = sorted(p.name for p in take.iterdir() if mine.fullmatch(p.name))
     return f"holds {names[0]}, and Rushes writes a file of that name" if names else ""
 
@@ -142,27 +143,55 @@ def complete(doc: dict) -> dict:
     for k in ("idea", "title", "point", "voice"):
         if k in doc:
             doc[k] = clean(doc[k])
-    for k, ln in enumerate(lines):
+    _number(lines, gone)
+    for ln in lines:
         for name in ("say", "why", "source", "title"):
             if name in ln:
                 ln[name] = clean(ln[name])
-        if "n" not in ln:
-            before = lines[k - 1]["n"] if k else 0
-            ln["n"] = _between(before, next((x["n"] for x in lines[k + 1 :] if "n" in x), None), gone)
         ln.setdefault("picture", dict(AUTO))
     return doc
 
 
-def _between(before: int, after: int | None, gone: Collection[int] = ()) -> int:
-    """A number between two lines that no line ever had: the storyboard may still know what was done to an old one."""
-    if after is None:
-        n = max([before, *gone]) // STEP * STEP + STEP
-    else:
-        middle = (before + after) // 2
-        n = next((k for d in range(after - before) for k in (middle + d, middle - d) if before < k < after and k not in gone), 0)
-    if not before < n <= 9999:
-        raise _no("There is no room for another line at this place.", "change the words of a line next to it")
-    return n
+def _number(lines: list[dict], gone: Collection[int]) -> None:
+    """Give every line without a number one that no line ever had: the storyboard may still know what was done to an old one.
+    Lines that come together share the room between their neighbours evenly."""
+    k = 0
+    while k < len(lines):
+        j = k
+        while j < len(lines) and "n" not in lines[j]:
+            j += 1
+        before, after = lines[k - 1]["n"] if k else 0, lines[j]["n"] if j < len(lines) else None
+        for m in range(k, j):
+            before = lines[m]["n"] = _between(before, after, gone, j - m)
+        k = j + 1
+
+
+def _between(before: int, after: int | None, gone: Collection[int] = (), many: int = 1) -> int:
+    """A free number between two others, with room behind it for ``many - 1`` more."""
+    if after is None and (n := max([before, *gone]) // STEP * STEP + STEP) <= 9999:
+        return n
+    after = after or 10_000
+    free = [k for k in range(before + 1, after) if k not in gone]
+    if len(free) < many:
+        raise _full()
+    want = before + (after - before) // (many + 1)
+    return min(free[: len(free) - many + 1], key=lambda k: abs(k - want))
+
+
+def _full() -> RushesError:
+    return _no("There is no room for another line at this place.", "change the words of a line next to it")
+
+
+def _renumbered(doc: dict) -> None:
+    """All lines get new numbers behind every one there ever was. The storyboard takes them for new parts."""
+    old = [ln.pop("n") for ln in doc["lines"] if "n" in ln]
+    start = max([*old, *(doc.get("gone") or [])]) + 1
+    step = min(STEP, (9999 - start) // len(doc["lines"]))
+    if step < 1:
+        raise _full()
+    doc["gone"] = sorted({*(doc.get("gone") or []), *old})
+    for k, ln in enumerate(doc["lines"]):
+        ln["n"] = start + k * step
 
 
 def file_of(line: dict) -> str:
@@ -178,6 +207,11 @@ def filmed(line: dict) -> bool:
 def seconds_of(text: str) -> float:
     """About how long a voice needs for these words, with the pause around them."""
     return words_in(text) / WORDS_S + PAUSE_S
+
+
+def short_word(text: str) -> bool:
+    """Whether a line of one word can stand large: a whole sentence written without spaces cannot."""
+    return len(text) <= 24 and words_in(text) == 1
 
 
 def words_in(text: str) -> int:
@@ -307,7 +341,12 @@ def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[
         said.append(_one(new_, c, places, own, by))
     if not new_["lines"]:
         raise _no("A script needs at least one line.", "keep one")
-    complete(new_)
+    try:
+        complete(new_)
+    except RushesError:
+        _renumbered(new_)  # so many lines went in at one place that no number is left there
+        complete(new_)
+        said.append("The lines were counted anew. What was changed about them in the storyboard has to be done again.")
     _validate(new_)
     doc.clear()
     doc.update(new_)
@@ -324,6 +363,11 @@ def _validate(doc: dict) -> None:
 
 def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
     do, lines, text = c["do"], doc["lines"], clean(c.get("text") or "")
+    if do == "language":
+        if not re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]+)*", text):
+            raise _no("language needs a short code as `text`", "for example en, de, fr, pl or pt-BR")
+        doc["language"] = text
+        return f"The language is {text}."
     if do in ("title", "point", "voice"):
         if not text and do != "voice":
             raise _no(f"{do} needs `text`", "say the words")
@@ -336,12 +380,10 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
         if after > len(places):
             raise _no(f"There is no line {after}.", f"the script has {len(places)} lines")
         behind = places[after] if after < len(places) else 10_000  # also when that line went in this call
-        at = next((k for k, ln in enumerate(lines) if ln["n"] >= behind), len(lines))
+        at = next((k for k, ln in enumerate(lines) if ln.get("n", 0) >= behind), len(lines))
         if len(lines) >= LINES_MOST:
             raise _no(f"A script has at most {LINES_MOST} lines.", "take one out first")
-        before, next_ = lines[at - 1]["n"] if at else 0, lines[at]["n"] if at < len(lines) else None
-        row = {
-            "n": _between(before, next_, set(doc.get("gone") or [])),
+        row = {  # its number comes when all changes are in
             "say": text,
             "by": by,
             **{k: c[k] for k in ("why", "source", "picture") if k in c},
@@ -351,7 +393,7 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
     if "line" not in c:
         raise _no(f"{do} needs `line`", "name a line by its place; 1 is the first")
     n = int(c["line"])
-    row = next((ln for ln in lines if n <= len(places) and ln["n"] == places[n - 1]), None)
+    row = next((ln for ln in lines if n <= len(places) and ln.get("n") == places[n - 1]), None)
     if row is None:
         raise _no(f"There is no line {n}.", f"the script has {len(places)} lines")
     if do == "remove":
@@ -365,12 +407,13 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
         row.pop("source", None)  # it was about the words before
         if c.get("source"):
             row["source"] = c["source"]
+        told = f"Line {n} says: “{text}”"
         if row["picture"]["kind"] == "drawn":  # it was tied to words that may be gone
             row["picture"] = dict(AUTO)
-            return f"Line {n} says: “{text}”. Its drawing follows the new words."
+            told += ". Its drawing follows the new words."
         if row.get("record") and row.get("recorded") != text:
-            return f"Line {n} is to say: “{text}”. It is still your recording of the words before: record it again."
-        return f"Line {n} says: “{text}”"
+            told = told.rstrip(".") + ". It is still your recording of the words before: record it again."
+        return told
     if do == "why":
         row["why"] = text
         return f"Line {n} has to show: {text}"

@@ -79,6 +79,14 @@ itself, so no caption lies on it.
 
 ## What stays open
 
+- With no writer (no person, agent or AI service) one sentence is a video of one line. A few scenes need somebody who writes them.
+- An agent may approve the storyboard of a project it started, which is the rule of the agent connection. `--sign-off none` keeps it
+  with the person.
+- What a model wants to be seen over a line is used when an image service is there. Without one the line is drawn or set large, and
+  the wish is not kept.
+- Texts without spaces between the words are a caption on the plain ground.
+- When more than about seven lines go in at one place, one after the other, all lines get new numbers, and the edits made on them in
+  the storyboard start over. Rushes says so.
 - A quick preview of several voices, looks or scripts next to each other for hands-on work. The storyboard asks its own
   questions with options; for voice and look there is one choice, which can be changed.
 - Speaking lines and making pictures on paired computers. The steps of `rushes run` already go there.

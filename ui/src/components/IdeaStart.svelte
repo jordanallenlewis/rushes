@@ -21,7 +21,7 @@
   <h3 id="idea-title">No footage?</h3>
   <label for="idea-text">Say in one sentence what the video should be</label>
   <textarea class="input" id="idea-text" rows="2" maxlength="2000" bind:value={idea}></textarea>
-  <div><p>Rushes writes the script, speaks it and draws the pictures. You see a storyboard first.</p>
+  <div><p>Rushes speaks it and shows it, and you see a storyboard first. Without an AI service it says only your own words.</p>
     <button class="btn" disabled={!idea.trim() || starting}>{starting ? 'Starting…' : 'Make a storyboard from it'}</button></div>
 </form>
 

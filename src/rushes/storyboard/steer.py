@@ -597,6 +597,25 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
     return _set(t, f"storyboard/{t.prof.name}", {"rev": t.newest}), "Went on with the newest storyboard"
 
 
+def forget_words(take: Path, run: Path, prof: Any, files: set[str]) -> list[str]:
+    """Take back the edits that hang on words these recordings do not say any more: a start, an end, changed large words.
+    What was done to a whole part stays. The names of the parts."""
+    from ..serve.storyboard import edit  # noqa: PLC0415
+
+    t, rows, names = Table(take, run, prof), [], []
+    for key, b in t.beats.items():
+        head = f"beats/{key}/"
+        gone = [k for k in t.entries if k in (head + "start", head + "end") or k.startswith(head + edits.LARGE)]
+        if b["at"]["file"] in files and gone:
+            rows += [{"entry": k, "drop": True} for k in gone]
+            names.append(strategy.clip(b["heard"]["text"], 40))
+    if rows:
+        step = {"op": uuid4().hex, "say": "Took back what belonged to the old words", "set": rows}
+        with origin.acting(origin.who()):
+            edit(t.boards, t.take, t.run, prof.name, {"operations": [step], "seen": t.start})
+    return names
+
+
 def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
     """Carry out a list of changes (``SCHEMA``) as one edit: ``{changed, say, questions, seen, make_again}``."""
     import jsonschema  # noqa: PLC0415

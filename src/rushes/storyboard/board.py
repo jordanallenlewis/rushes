@@ -582,6 +582,8 @@ def lay_out(
         }
         if us[0].get("again"):
             beat["again"] = True
+        if note.get("line"):
+            beat["line"] = note["line"]
         if note.get("long"):
             beat["long"] = note["long"]
         elif length > BEAT_MAX_S:

@@ -600,6 +600,7 @@
      "type": "array",
      "maxItems": 3
     },
+    "line": { "type": "string", "description": "A video from an idea: the hash of the words and the picture of its line." },
     "again": {
      "type": "boolean",
      "description": "This line plays here and once more in its own place."
