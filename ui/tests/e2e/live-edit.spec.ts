@@ -355,7 +355,7 @@ test('a caption is moved in time by dragging and by one frame, and the picture s
   const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/feedback'));
   await page.getByRole('button', { name: /^Save feedback/ }).click();
   const doc = (await saved).request().postDataJSON() as { decisions: { id: string; time: number; text: string }[] };
-  expect(doc.decisions).toMatchObject([{ id: c.id, action: 'change', text: 'a film.', time: expect.any(Number) }]);
+  expect(doc.decisions).toMatchObject([{ id: c.id, action: 'change', text: 'a film.', time: expect.any(Number), on: { word: expect.any(Number) } }]); // it stays on its words when the cut changes
 });
 
 test('a camera move is dragged to another time, and the picture zooms there at once', async ({ page }) => {
@@ -402,6 +402,37 @@ test('a change asked for in the chat while a run works is on the picture before 
   await page.waitForTimeout(2500);
   await expect(card(page)).toHaveCount(0);
   now.waiting = [{ ...item, state: 'refused', changes: [], why: 'That card is no longer in the edit.', result: null }];
+});
+
+test('the camera picture stands in the corner that was asked for last, in the chat or with the mouse', async ({ page }) => {
+  const now = await live(page);
+  const box = { x: 0.7, y: 0.7, w: 0.25, h: 0.25 };
+  const cam = { id: 'overlay:camera:0123456789', rev: '01234567', key: ['camoverlay', 'camera', 'main', 0], anchor: 'take', owner: 'camoverlay', kind: 'camera', out0: 0, out1: 20, src0: 0, src1: 20, box, ref: 'cam', stale: false, corner: 'bottom-right' };
+  await page.route('**/api/takes/sample-take/review-pack*', async (route) => {
+    const got = await (await route.fetch()).json();
+    got.data.overlays = [cam];
+    await route.fulfill({ json: got });
+  });
+  await page.route('**/api/takes/sample-take/live*', (route) => {
+    const doc = plan(now);
+    const layer = { id: 'cam', owner: 'camoverlay', kind: 'camera', out0: 0, out1: 20, box: [box.x, box.y, box.w, box.h], z: 10, key: 'c', still: 'card.png' };
+    return route.fulfill({ json: { ok: true, command: 'live', data: { ...doc, layers: [layer] } } });
+  });
+  await page.route('**/api/runs', (route) => route.fulfill({ json: { ok: true, command: 'runs', data: [{ run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [], started: 1 }] } }));
+  await open(page);
+  const picture = page.getByTestId('live-player').locator('[data-layer]:has(img[src*="card.png"])');
+  const stands = async () => { const [p, all] = [await picture.boundingBox(), await page.getByTestId('live-player').boundingBox()]; return p && all ? [p.x < all.x + all.width / 2 ? 'left' : 'right', p.y < all.y + all.height / 2 ? 'top' : 'bottom'].join(' ') : 'nowhere'; };
+  await expect.poll(stands).toBe('right bottom');
+  now.waiting = [{ id: 'c1', kind: 'chat', say: 'move the camera to the top left', state: 'waiting', why: null, result: null, changes: [{ profile: { 'camoverlay.corner': 'top-left' }, say: 'Move the camera to the top left corner', stage: 'camoverlay', t: null }] }];
+  await expect.poll(stands, { timeout: 8000 }).toBe('left top');
+  await expect(page.getByText('This change shows after the update.')).toHaveCount(0);
+  // and back by hand to where the video has it: that is a choice now, not "no change"
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click();
+  await page.getByRole('button', { name: /^Place camera: top left/ }).focus(); // its box is where the picture is
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(stands).toBe('right bottom');
+  await expect(applyButton(page)).toHaveText('Apply 1 change');
 });
 
 test('a wish the player cannot draw is named under the picture, and one it can shows at once', async ({ page }) => {

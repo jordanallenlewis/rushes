@@ -492,7 +492,7 @@
       t,
       pieces: s.edl?.pieces ?? [],
       version: source === 'draft' && draftOk ? 'draft' : 'master',
-      boxes: activeBoxes.map((b) => ({ id: b.id, box: live[b.id] ?? b.box })),
+      boxes: activeBoxes.map((b) => ({ id: b.id, box: placed(b) })),
       onScreen: list.filter((d) => d.t0 <= t && t < d.t1).map((d) => d.id),
     };
     if (markDraft) return finishMark({ ...markDraft, shape: markShape }, c);
@@ -667,7 +667,17 @@
   const dragging = $derived(drag ? boxes.find((b) => b.id === drag!.id) ?? null : null);
   const fingers = new Map<number, { x: number; y: number }>();
   let pinch: { d0: number; box: Box } | null = null;
-  const placed = (b: Arr) => live[b.id] ?? b.box;
+  /** Where it was asked to stand, by hand or in the chat: the last of the two, as the live picture shows it. */
+  function askedBox(b: Arr): Box | null {
+    if (!b.ar) return null;
+    const fb = laid.find((c) => c.id === b.id && !c.action)?.fb;
+    const said = b.ar.kind === 'camera' ? Object.fromEntries(laid.flatMap((c) => Object.entries(c.profile ?? {}))) : {};
+    const of = (k: string) => fb?.params?.[k] ?? (said[`camoverlay.${k}`] === 'auto' ? undefined : said[`camoverlay.${k}`]);
+    const [place, size] = b.ar.kind === 'camera' ? [of('corner') as string | undefined, of('size') as number | undefined] : [fb?.place, undefined];
+    if (!place && !size) return null;
+    return placeBox(size ? resized(b.box, size) : b.box, place ?? nearest(b.box, b.ar.places, marginFor(b.ar)), marginFor(b.ar));
+  }
+  const placed = (b: Arr) => (drag?.id === b.id ? live[b.id] : askedBox(b)) ?? live[b.id] ?? b.box;
   const placeOf = (b: Arr) => (b.ar ? nearest(placed(b), b.ar.places, marginFor(b.ar)) : null);
 
   function boxDown(e: PointerEvent, b: Arr, mode: 'move' | 'size') {
@@ -774,7 +784,7 @@
   const BAND_ID = 'profile:captions.position';
   const capBase = $derived(pack ? baselineOf(pack.captions) : BASELINE_DEFAULT);
   // the master / draft chip sits top left; a box shown there (the camera in that corner) sends it top right
-  const chipMoved = $derived(activeBoxes.some((b) => { const x = live[b.id] ?? b.box; return x.x < 0.2 && x.y < 0.15; }));
+  const chipMoved = $derived(activeBoxes.some((b) => { const x = placed(b); return x.x < 0.2 && x.y < 0.15; }));
   // what the band crosses at its current height (shown; the captions stage decides where cues really land)
   const crossed = $derived.by(() => (arrange ? bandCrossing(activeBoxes.map((b) => ({ ...placed(b), label: b.label })), band - capH, band).map((b) => b.label) : []));
   let stageW = $state(0);
@@ -1097,7 +1107,7 @@
                 {/each}
               {/if}
               {#each activeBoxes as b (b.id)}
-                {@const bx = live[b.id] ?? b.box}
+                {@const bx = placed(b)}
                 {@const gone = s.fb.votes[b.id]?.action === 'reject'}
                 <!-- #456: the master shows a rejected item until the re-render lands: its box says it is rejected -->
                 <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} class:rejected={gone} data-box={b.id} data-state={gone ? 'rejected' : undefined} title={gone ? `${b.label}: rejected, gone after the re-run` : undefined} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
