@@ -880,6 +880,8 @@ export interface FeedbackApplied {
   conflicts: { id: string; message: string; fix?: string }[];
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
+  /** Of one a run picked up: the decisions and values as they were sent. */
+  sent?: Feedback;
   /** Sent while a run works: what the run picks up (null: nothing in the edit changes). */
   waiting?: { id: string } | null;
   next: string | null;

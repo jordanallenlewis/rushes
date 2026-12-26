@@ -1,0 +1,1 @@
+A change you make after Apply, while a run works, stays in your list until it is made. It used to go when the run had made the one before it: a caption place always, a text after the page was loaded again. What you ask for while a run is stopping is no longer refused.

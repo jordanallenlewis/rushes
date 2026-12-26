@@ -1557,6 +1557,19 @@ def _stands(part: dict, pack: dict, edits: dict, anchors: dict) -> bool:
     return bool(got["applied"]) and all(_in_place(c, part, edits) for c in got["changes"])
 
 
+def _open(part: dict, pack: dict, edits: dict, anchors: dict) -> bool:
+    """Whether the edit has nothing in the place of this piece of an entry: a message that took it out for a moment left
+    none, or its own turn was refused."""
+    fields = {k for f in part for k in _OWN.get(f, ())}
+    got = apply(pack, {"decisions": [part]}, edits, graphics_anchors=anchors) if fields else {"changes": []}
+    for c in got["changes"]:
+        rows = edits.get(c["path"]) or []
+        here = [r for r in rows if all(r.get(k) == v for k, v in c["value"].items() if k in _ANCHORS and k != "hide")]
+        if any(k in r for r in here for k in fields):
+            return False
+    return bool(got["changes"])
+
+
 def _turn(sent: Sent, pack: dict, edits: dict, anchors: dict, done: set[str], take: Path) -> tuple[dict, dict, list[dict]]:
     """The part of an Apply that has its turn now, as a feedback file, who made it, and the decisions that cannot be made
     because the run planned that place anew. An entry is whole only when the edit has the pieces that had their turn before:
@@ -1579,7 +1592,8 @@ def _turn(sent: Sent, pack: dict, edits: dict, anchors: dict, done: set[str], ta
             continue
         # what is changed after a message took it out comes back with all that is set for it, as the picture shows it
         back = _stands({"id": d["id"], "action": "reject"}, pack, edits, anchors) if d["action"] == "change" else False
-        has = {k: p for k, p in parts.items() if k in now or back or k in sent.before and _stands(p, pack, edits, anchors)}
+        still = lambda p: _stands(p, pack, edits, anchors) or _open(p, pack, edits, anchors)  # noqa: E731
+        has = {k: p for k, p in parts.items() if k in now or back or k in sent.before and still(p)}
         whole = d["action"] == "approve" or len(has) == len(parts)
         entry = d if whole else functools.reduce(added, has.values())
         name = by.get(entry_fp(d))
@@ -1604,8 +1618,9 @@ def together(got: list[dict], failed: set[str]) -> dict:
     out = dict(got[-1])
     for k in ("applied", "approved", "already", "conflicts", "changes", "notes", "always", "history", "warnings"):
         out[k] = [row for r in got for row in r[k]]
-    out["for_agent"] = {k: [row for r in got for row in r["for_agent"][k]] for k in ("notes", "unmapped")}
-    out["for_agent"]["text"] = next((x for r in got if (x := r["for_agent"]["text"])), None)
+    out["for_agent"] = {k: [row for r in got for row in r["for_agent"][k]] for k in ("notes", "unmapped")} | {
+        "text": next((x for r in got if (x := r["for_agent"]["text"])), None)
+    }
     out["profile_changes"] = {k: v for r in got for k, v in r["profile_changes"].items()}
     out["conflicts"] = list({c["id"]: c for c in out["conflicts"]}.values())
     told = failed | {c["id"] for c in [*out["conflicts"], *out["for_agent"]["unmapped"]]}
@@ -1722,7 +1737,7 @@ def apply_to_run(
         seen, gone = log, []
         if sent:  # what left the file only after Apply was pressed was not asked for anew
             again = {entry_fp(d) for d in sent.doc.get("decisions") or []} if sent.anew else set()
-            rows = [{**r, "left": r["entry"] in sent.left} for r in log["applied"] if r["entry"] not in again]
+            rows: list[dict] = [{**r, "left": r["entry"] in sent.left} for r in log["applied"] if r["entry"] not in again]
             seen = log | {"applied": rows}
             if not dry_run:
                 doc, by, gone = _turn(sent, pack, edits, anchors, {r["entry"] for r in rows}, take)
@@ -2056,10 +2071,10 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     rp = Path(run) / "work" / "draft" / "review.json"
     try:
         pack = read_artifact(rp, "review_pack") if doc.get("decisions") and rp.is_file() else None
-    except RushesError:
-        pack = None  # a pack from an older build is a cache: apply checks against a fresh one
-    if pack is not None:
-        index = _index(pack)
+        index = _index(pack) if pack and "cuts" in pack else None
+    except (RushesError, AttributeError, KeyError, TypeError):
+        index = None  # a pack from an older build, or a damaged one, is a cache: apply checks against a fresh one
+    if index is not None:
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
         done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
         done |= {entry_fp(d) for d in (kept or {}).get("decisions") or []}

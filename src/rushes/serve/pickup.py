@@ -24,6 +24,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from ..contract import RushesError
@@ -78,6 +79,8 @@ class PickUp:
         self._all: dict[str, list[dict]] = {}  # take -> its changes, oldest first
         self._working: set[str] = set()
         self._writing: set[str] = set()  # the takes whose changes are being written
+        self._passes: dict[str, int] = {}  # take -> how often its changes were written
+        self._run: dict[str, Run] = {}  # take -> the run its changes wait for
         self._lock = threading.Condition()
 
     def view(self, take: str, profile: str) -> list[dict]:
@@ -101,14 +104,27 @@ class PickUp:
         with self._lock:
             return self._add(run, kind, say, touches, changes, held=held, apply=apply)
 
-    def send(self, run: Run, say: str, touches: set[str], apply: Callable[[Any], dict], sent: Any, changes: bool) -> dict | None:
+    def run_of(self, outdir: Path) -> Run | None:
+        """The run whose changes are not all written: it is stopping, or goes on in a moment. What is asked for meanwhile
+        waits behind them."""
+        with self._lock:
+            return next((r for t, r in self._run.items() if t in self._working and r.outdir == outdir), None)
+
+    def passes(self, take: str) -> int:
+        """How often changes of the take were written: what was read before the last time is not true any more."""
+        with self._lock:
+            return self._passes.get(take, 0)
+
+    def send(
+        self, run: Run, say: str, touches: set[str], apply: Callable[[Any], dict], sent: Any, changes: bool, passes: int = 0
+    ) -> dict | None:
         """Take an Apply (``sent``: ``feedback.as_sent``) in place of the one that waits. ``changes``: the edit as it is now
         does not have it all; one that has can still go back on a message that waits. None when there is nothing to do.
-        ``Writing`` when the changes are being written at this moment."""
+        ``Writing`` when changes were written since ``sent`` was read (``passes``: the count before it), or are just now."""
         from .. import feedback  # noqa: PLC0415
 
         with self._lock:
-            if run.take in self._writing:
+            if run.take in self._writing or self._passes.get(run.take, 0) != passes:
                 raise Writing
             rows = self._all.setdefault(run.take, [])
             for c in [c for c in rows if c["state"] == "waiting" and c["sent"] and c["profile"] == run.profile]:
@@ -139,6 +155,7 @@ class PickUp:
         rows.append(item)
         if run.take not in self._working:
             self._working.add(run.take)
+            self._run[run.take] = run
             threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
         return _told(item)
 
@@ -189,6 +206,9 @@ class PickUp:
                     break
                 run.done.wait(LOOK_S)
             run.done.wait()
+            end = time.monotonic() + PASS_S
+            while self.runs.lock_held(run.profile, take) and time.monotonic() < end:
+                time.sleep(LOOK_S)  # somebody else is in the folder for a moment: nothing is refused for that
             by_hand = run.cancelled and not stopped
             try:
                 with self.runs.hold(take):
@@ -198,13 +218,14 @@ class PickUp:
                 if newer is None:
                     time.sleep(LOOK_S)
                 else:
-                    run = newer
+                    run = self._run[take] = newer
                 continue
             if stopped or (any(changed) and not by_hand):
-                run = self._go_on(run)
+                run = self._run[take] = self._go_on(run)
             with self._lock:
                 if not any(c["state"] == "waiting" for c in self._all.get(take, [])):
                     self._working.discard(take)
+                    del self._run[take]
                     return
 
     def _write(self, take: str) -> list[bool]:
@@ -223,13 +244,14 @@ class PickUp:
                 changed.append(self._apply(c))
                 if wrote := (c["held"] or set()) - had:  # that is older than the messages after it
                     with self._lock:
-                        for later in rows[rows.index(c) + 1 :]:
-                            if later["held"] is not None:
+                        for later in self._all[take]:
+                            if later["state"] == "waiting" and later["held"] is not None:
                                 later["held"] |= wrote
             return changed
         finally:
             with self._lock:
                 self._writing.discard(take)
+                self._passes[take] = self._passes.get(take, 0) + 1
                 self._lock.notify_all()
 
     def _part(self, c: dict, now: frozenset[str], anew: bool) -> None:
@@ -252,8 +274,17 @@ class PickUp:
         if c["rest"] or not any(c["turns"].values()):
             self._part(c, c["rest"], anew=bool(c["turns"]))
         got = c["got"]
-        result = feedback.together(got["done"], feedback.ids_of(c["sent"].doc, got["lost"])) if got["done"] else None
-        return self._settle(c, result, got["why"])
+        failed, doc = feedback.ids_of(c["sent"].doc, got["lost"]), c["sent"].doc
+        if got["done"]:  # a later turn can have made all of it
+            whole = {feedback.entry_fp(d) for d in doc["decisions"]}
+            failed -= {r["id"] for r in got["done"][-1]["applied"] if r["entry"] in whole}
+            here = [d for d in doc["decisions"] if d["id"] not in failed]
+            if got["lost"] <= feedback.choices({"decisions": here}):
+                got["why"] = []
+        result = feedback.together(got["done"], failed) if got["done"] else None
+        # the page takes off its list what was sent, and nothing that was changed since
+        told = {"sent": {k: doc[k] for k in ("decisions", "profile") if doc.get(k)}}
+        return self._settle(c, result and result | told, got["why"])
 
     def _go_on(self, run: Run) -> Run:
         """The run again, or the one somebody else started meanwhile. The page asks what a change would make again
@@ -294,6 +325,7 @@ def reasons(result: dict) -> str | None:
     """Why a change, or a part of it, is not in the edit."""
     out = [f"{c['id'].split(':', 1)[0]}: it is no longer the same since you changed it" for c in result.get("conflicts") or []]
     out += [str(u.get("reason")) for u in (result.get("for_agent") or {}).get("unmapped") or [] if u.get("reason")]
+    out += [w.split("; ")[0] for w in result.get("warnings") or [] if " is locked in the profile" in w]
     return "; ".join(dict.fromkeys(out)) or None
 
 

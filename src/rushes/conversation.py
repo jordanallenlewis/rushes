@@ -127,6 +127,9 @@ def _files(ctx: Any) -> dict:
     }
 
 
+SAVES = 5  # how often a message tries to write beside a page that saves
+
+
 def _read(path: Path, kind: str) -> dict:
     if path.exists():
         return read_artifact(path, kind)
@@ -318,9 +321,17 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped, again = thread._merge({}, parsed, note), set()
             if not pick and not unavailable and not refused:
-                waits = feedback.waits(before["feedback"], before["feedback_log"])
-                merged = thread._merge(before["feedback"], parsed, note, waits, held=held)
-                feedback.save(take, ctx.outdir, merged, profile, kept=before["feedback"])
+                for again_ in range(SAVES):  # the page can save at this moment: what it wrote is read then, not written over
+                    seen = feedback.rev(take)
+                    before["feedback"] = _read(files["feedback"], "feedback")
+                    waits = feedback.waits(before["feedback"], before["feedback_log"])
+                    merged = thread._merge(before["feedback"], parsed, note, waits, held=held)
+                    try:
+                        feedback.save(take, ctx.outdir, merged, profile, seen, kept=before["feedback"])
+                        break
+                    except feedback.Changed:
+                        if again_ == SAVES - 1:
+                            raise
                 if held is not None:  # what stays in the file beside the message was chosen after it: it is still to be done
                     said = {d["id"]: feedback.entry_fp(d) for d in scoped["decisions"]}
                     held |= feedback.choices(merged) - feedback.choices(before["feedback"])

@@ -753,7 +753,7 @@ def build_app(cfg: Config) -> Starlette:
             from .. import feedback  # noqa: PLC0415
 
             await anyio.to_thread.run_sync(pickup.written, take)  # then the file says what is still asked for
-            live = runs.live_for(run)
+            live, passes = runs.live_for(run) or pickup.run_of(run), pickup.passes(take)
             if live is None:
                 break
 
@@ -770,7 +770,7 @@ def build_app(cfg: Config) -> Starlette:
 
             try:
                 changes = got["edits_changed"] or bool(got["always"])
-                item = pickup.send(live, f"{len(got['changes'])}", touches, write, sent, changes)
+                item = pickup.send(live, f"{len(got['changes'])}", touches, write, sent, changes, passes)
             except pickup_mod.Writing:
                 continue
             return _ok("feedback apply", got | {"waiting": item}, 202 if item else 200)
@@ -865,6 +865,7 @@ def build_app(cfg: Config) -> Starlette:
             return steps(ctx, [c.get("stage") for c in got["changes"]]), got
 
         read: dict = {}
+        passes = pickup.passes(live.take)
         held = feedback.choices(feedback.read_doc(t))  # what was chosen before the message; ``pickup`` keeps it true
 
         def read_on(item: str) -> None:
@@ -892,6 +893,8 @@ def build_app(cfg: Config) -> Starlette:
         if unread:
             read["reading"] = threading.Thread(target=lambda: (begin.wait(), read_on(mine["id"])), daemon=True)
             read["reading"].start()
+        if pickup.passes(live.take) != passes:  # what the messages before this one wrote meanwhile is older too
+            held |= feedback.choices(feedback.read_doc(t))
         item = pickup.add(live, "chat", str(words or text), touches, write, (got or {}).get("changes"), held)
         mine.update(item)
         begin.set()
@@ -929,7 +932,11 @@ def build_app(cfg: Config) -> Starlette:
         from ..cli import call  # noqa: PLC0415
 
         _, folder = run_dir(take, prof)
-        if body.get("during") is True and body.get("mode") in ("change", "undo") and (live := runs.live_for(folder)) is not None:
+        if (
+            body.get("during") is True
+            and body.get("mode") in ("change", "undo")
+            and (live := runs.live_for(folder) or pickup.run_of(folder))
+        ):
             return await _say_during(t, folder, prof, live, body)
         # Questions read edit snapshots and record the conversation and model attempts.
         with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):

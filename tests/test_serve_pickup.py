@@ -58,6 +58,13 @@ def root(tmp_path, monkeypatch):
         (tmp_path / f"finish-{step}").write_text("")
 
 
+@pytest.fixture
+def patch():
+    """A patch a test can take back in the middle, without the settings of ``root``."""
+    with pytest.MonkeyPatch.context() as own:
+        yield own
+
+
 class Box:
     """A server whose runs do the steps they are told to, until they are told to finish."""
 
@@ -548,8 +555,10 @@ def test_a_changed_plan_never_loses_a_change_that_is_told_as_done(root):
     assert [a["id"] for a in w["result"]["applied"]] == [c["id"]]
 
 
-def test_a_refused_apply_is_not_told_as_done(root, monkeypatch):
-    """Whatever stops the first part of an Apply: what is not in the edit is not in the log, and can be asked for again."""
+@pytest.mark.parametrize("times", [1, 9])
+def test_a_refused_apply_is_not_told_as_done(root, patch, times):
+    """Whatever stops a part of an Apply: what is not in the edit is not in the log, and can be asked for again. What only
+    the first part was stopped for is made with the rest."""
     from rushes import feedback
 
     box = Box(root, [["transcribe"], []])
@@ -560,22 +569,33 @@ def test_a_refused_apply_is_not_told_as_done(root, monkeypatch):
     during(box, hand(c, text="Typed", hold=1.5))
     real, asked = feedback.apply_to_run, []
 
-    def once(ctx, base, **k):
+    def not_now(ctx, base, **k):
         if k.get("sent") and not k.get("dry_run"):
             asked.append(k)
-            if len(asked) == 1:
+            if len(asked) <= times:
                 raise RushesError("usage", "not now")
         return real(ctx, base, **k)
 
-    monkeypatch.setattr(feedback, "apply_to_run", once)
+    patch.setattr(feedback, "apply_to_run", not_now)
     finished(box)
-    monkeypatch.undo()
+    patch.undo()
     w = next(w for w in box.waiting() if w["kind"] == "review")
-    assert w["why"] == "not now" and c["id"] not in [a["id"] for a in (w["result"] or {}).get("applied", [])]
-    assert left_to_do(box)["edits_changed"]  # the text still waits in the file
+    made = times == 1
+    assert (w["state"], w["why"]) == (("applied", None) if made else ("refused", "not now"))
+    assert [a["id"] for a in (w["result"] or {}).get("applied", [])] == ([c["id"]] if made else [])
+    assert left_to_do(box)["edits_changed"] is not made
     box.until(lambda: box.c.post("/api/takes/take1/feedback/apply", json={}).status_code == 200)
     got = box.edits()["captions"][0]
     assert (got["text"], got["hold"]) == ("Typed", 1.5) and box.edits()["profile"]["captions.position"] == 0.2
+
+
+@pytest.mark.parametrize("held", ["[]", "3", "null", "", '{"cuts": 5}', '{"captions": [1]}', '{"a": 1}'])
+def test_a_damaged_review_never_stops_a_save(root, held):
+    box = Box(root, [])
+    c = pack_of(box)["captions"][0]
+    (box.take / "_rushes/talking-head/work/draft/review.json").write_text(held)
+    save(box, hand(c, hold=1.5))
+    assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
 
 
 def test_a_damaged_review_is_made_again_when_apply_is_pressed_during_a_run(root):
@@ -589,6 +609,89 @@ def test_a_damaged_review_is_made_again_when_apply_is_pressed_during_a_run(root)
     assert r.status_code == 202, r.text
     finished(box)
     assert box.edits()["captions"][0]["hold"] == 1.5
+
+
+def test_an_apply_that_was_read_before_a_message_is_written_is_read_again(root, patch):
+    """The text was there before the message. While the server reads the Apply, the run ends and the message is written."""
+    from rushes import feedback
+
+    box = Box(root, [["transcribe"], ["transcribe"], []])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    save(box, hand(c, text="Older"))
+    say(box, 'change this caption to "Said"', c["id"])
+    state, real = box.c.app.state, feedback.as_sent
+
+    def slow(*a):
+        got = real(*a)
+        patch.undo()
+        box.finish("transcribe")
+        box.until(lambda: box.waiting()[0]["state"] == "applied")
+        return got
+
+    patch.setattr(feedback, "as_sent", slow)
+    r = box.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+    assert r.json()["ok"], r.text
+    box.until(lambda: not state.pickup._working)
+    assert box.edits()["captions"][0]["text"] == "Said"
+
+
+def test_what_is_asked_for_while_a_run_stops_waits_like_everything_else(root, patch):
+    """The run was told to stop for the first change and is not gone yet."""
+    box = Box(root, [["render"], []])
+    c = pack_of(box)["captions"][0]
+    run = box.start()
+    state = box.c.app.state
+
+    def cancel(r):
+        r.cancelled, r.state = True, "cancelled"  # as the real one: at once, the process ends later
+
+    real = state.runs.cancel
+    patch.setattr(state.runs, "cancel", cancel)
+    during(box, hand(c, text="First"))
+    box.until(lambda: run.state == "cancelled")
+    during(box, hand(c, text="Second"))
+    say(box, "captions at the top")
+    run.state = "running"
+    patch.undo()
+    real(run)
+    box.until(lambda: not state.pickup._working)
+    assert box.edits()["captions"][0]["text"] == "Second" and box.edits()["profile"]["captions.position"] == 0.2
+
+
+def test_somebody_else_in_the_folder_for_a_moment_refuses_nothing(root, patch):
+    box = Box(root, [["transcribe"], []])
+    run = box.start()
+    say(box, "captions at the top")
+    patch.setattr(box.c.app.state.runs, "lock_held", lambda *_: True)
+    box.finish("transcribe")
+    run.done.wait(20)
+    time.sleep(2 * pickup.LOOK_S)
+    assert box.waiting()[0]["state"] == "waiting"
+    patch.undo()
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    assert box.edits()["profile"]["captions.position"] == 0.2
+
+
+def test_a_choice_saved_while_a_message_is_written_is_not_written_over(root, monkeypatch):
+    from rushes import feedback
+
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    a, b = pack_of(box)["captions"][:2]
+    say(box, 'change this caption to "Said"', a["id"])
+    real, once = feedback.save, []
+
+    def meanwhile(take, run, doc, base, *rest, **k):
+        if "kept" in k and not once:
+            once.append(1)
+            real(take, run, {"decisions": [hand(b, hold=1.5)]}, base)
+        return real(take, run, doc, base, *rest, **k)
+
+    monkeypatch.setattr(feedback, "save", meanwhile)
+    finished(box)
+    there = json.loads((box.take / "feedback.json").read_text())["decisions"]
+    assert {d["id"] for d in there} == {a["id"], b["id"]} and box.edits()["captions"][0]["text"] == "Said"
 
 
 def test_a_value_set_back_by_hand_after_a_message_counts(root):

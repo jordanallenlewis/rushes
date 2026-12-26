@@ -123,6 +123,21 @@ export function withChanges(f: Feedback, changes: Change[]): Feedback {
   return { schema: 'rushes.feedback/1', decisions, notes, ...(text.length ? { text: text.join('\n') } : {}), ...(Object.keys(profile).length ? { profile } : {}) };
 }
 
+/** Everything a change asks for is in this feedback file: each field, and each word, edge and value on its own. */
+export function within(c: Change, sent: Feedback): boolean {
+  const pieces = (d?: FeedbackDecision): string[] => {
+    if (!d) return [];
+    if (d.action !== 'change') return [d.action];
+    return Object.entries(d).filter(([k]) => !['id', 'rev', 'note', 'action'].includes(k)).flatMap(([k, v]) => {
+      if (k === 'words') return Object.entries(v as Record<string, string[]>).flatMap(([way, refs]) => refs.map((r) => `${way} ${r}`));
+      if (k === 'edges' || k === 'params') return Object.entries(v as object).map(([p, x]) => JSON.stringify([k, p, x]));
+      return [JSON.stringify([k, v])];
+    });
+  };
+  const was = new Set(pieces((sent.decisions ?? []).find((d) => d.id === c.id)));
+  return pieces(withChanges({ schema: 'rushes.feedback/1', decisions: [], notes: [] }, [c]).decisions?.[0]).every((p) => was.has(p));
+}
+
 function parse(raw: string): { label: string; set?: string[] } {
   const body = raw.slice(PROPOSED.length);
   const m = body.match(/^(.*) \[set ([^\]]+)\]$/);

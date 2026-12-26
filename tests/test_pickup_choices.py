@@ -189,13 +189,14 @@ class Person:
         return out | ({("note",): True} if profile.get("sound.music") == "none" else {})
 
     def told(self):
-        """An entry of the file that is in the log is in the edit, all of it, unless a later message says otherwise."""
+        """A choice of the person that is in the log, as the file has it, is in the edit, all of it."""
         log = self.dir / "feedback_log.json"
         done = {r["entry"] for r in json.loads(log.read_text())["applied"] if not r.get("left")} if log.exists() else set()
-        got = self.got()
+        got, mine = self.got(), self.choices()
         for d in json.loads((self.take / "feedback.json").read_text()).get("decisions", []) if done else []:
-            if feedback.entry_fp(d) in done and d["action"] == "change":
-                assert {(d["id"], k): d[k] for k in ("text", "hold") if k in d}.items() <= got.items(), (d, got)
+            asks = {(d["id"], k): d[k] for k in ("text", "hold") if k in d}
+            if feedback.entry_fp(d) in done and asks and asks.items() <= mine.items():
+                assert asks.items() <= got.items(), (self.name, d, got)
 
     def wanted(self):
         """The model: every choice of the last Apply and every message, by the time it was made."""
@@ -210,9 +211,11 @@ class Person:
                     continue
                 if key[1] == "reject":
                     out = {k: x for k, x in out.items() if k[0] != key[0]}
-                elif (key[0], "reject") in out:  # it comes back as the list has it
-                    out.pop((key[0], "reject"))
-                    out |= {k: x for (k, x), t in self.sent.items() if k[0] == key[0] and t <= at and at not in said}
+                else:
+                    out.pop((key[0], "reject"), None)
+                    if at not in said:  # with all the list has for it, unless something else was asked for since
+                        listed = {k: x for (k, x), t in self.sent.items() if k[0] == key[0] and t <= at}
+                        out = listed | out
                 out[key] = v
         return out
 

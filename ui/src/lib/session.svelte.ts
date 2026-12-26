@@ -2,7 +2,7 @@
 // draw from (status, words, EDL, peaks, the live run). Created by a view, closed when it unmounts.
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
-import { changesFrom, plainText, withChanges, type Change } from './changes';
+import { changesFrom, plainText, withChanges, within, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
@@ -112,7 +112,7 @@ export class Session {
   ) {
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
-    this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
+    this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => { this.settling = this.settling.then(() => this.pickedUp(w)).catch(() => undefined); });
     this.edits.onstep = () => void this.board?.refresh();
   }
 
@@ -435,19 +435,20 @@ export class Session {
    * a reload nor the next save brings them back (a re-run gives kept pieces new ids, so an applied `cut:` change would
    * name a piece that no longer exists). Keep profile keys the backend skipped. Saved at
    * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
-  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes']): Promise<boolean> {
+  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes'], sent?: Feedback): Promise<boolean> {
     const done = new Set(ids);
-    const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
+    const values = new Map(applied.filter((c) => c.source === 'profile').map((c) => [c.path, JSON.stringify(c.value)]));
     const left: Change[] = [];
     // changed again since it was sent: that one is not in the edit yet
-    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
+    // (what the run says it was sent counts: this page may have been loaded again, or sent another one, meanwhile)
+    const newer = (c: Change) => { if (sent) return !within(c, sent); const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
     for (const c of this.changes) {
       if (done.has(c.id) && !newer(c)) continue;
       if (!c.profile) {
         left.push(c);
         continue;
       }
-      const remaining = Object.entries(c.profile).filter(([k]) => !keys.has(`profile.${k}`));
+      const remaining = Object.entries(c.profile).filter(([k, v]) => values.get(`profile.${k}`) !== JSON.stringify(v));
       if (remaining.length === Object.keys(c.profile).length) left.push(c);
       else if (remaining.length) left.push({ ...c, profile: Object.fromEntries(remaining) });
     }
@@ -465,12 +466,17 @@ export class Session {
   async written(r: FeedbackApplied): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
     const before = this.changes;
-    await this.dropApplied(ids, r.changes ?? []);
+    await this.dropApplied(ids, r.changes ?? [], r.sent);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));
   }
+  /** One after the other: each reads and writes the same list. */
+  private settling: Promise<unknown> = Promise.resolve();
   /** A run took a change that was made while it worked, or could not. */
   private async pickedUp(w: Waiting): Promise<void> {
-    if (w.kind === 'review' && w.result) await this.written(w.result as FeedbackApplied);
+    if (w.kind === 'review' && w.result) {
+      if (this.live.waiting.some((x) => x.kind === 'chat' && x.state !== 'waiting')) await this.loadFeedback(); // a message wrote there too
+      await this.written(w.result as FeedbackApplied);
+    }
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
     void this.edits.refresh();
