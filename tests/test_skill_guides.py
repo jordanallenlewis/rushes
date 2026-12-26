@@ -250,6 +250,7 @@ style_notes:one ask_tiers cfg | style
 style_notes:_ask_model ask_json provider | style_unrouted
 serve/ai:test Provider run | forward
 serve/ai:test complete connection-test | forward
+llm_release:_free_one Provider cfg | forward
 llm:complete Provider | forward
 llm:complete complete | forward
 llm:_send complete | forward

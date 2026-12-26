@@ -65,7 +65,8 @@ class Server:
     def get(self, path: str) -> dict | list | str | None:
         router = self.kind.startswith("router")
         if path in ("/v1/models", "/models" if router else "/v1/models"):
-            return {"data": [{"id": self.model, "status": {"value": "loaded" if self.loaded else "unloaded"}}]}
+            status = {"value": "loaded" if self.loaded else "unloaded", "args": ["--port", str(40_000 + self.loads)]}
+            return {"data": [{"id": self.model, "status": status}]}
         if self.kind == "ollama":
             if path == "/api/version":
                 return {"version": "1"}
@@ -92,6 +93,7 @@ class Server:
     def _load(self) -> None:
         if not self.loaded:
             self.loaded, self.expires, self.loads = True, None, self.loads + 1
+            self.tasks, self.last_task = 0, -1  # a router starts a new program for it, at a new port, that counts anew
 
     @contextlib.contextmanager
     def request(self):

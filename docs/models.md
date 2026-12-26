@@ -143,13 +143,14 @@ What is asked depends on what answers:
 `llm.release_url` must be on this computer. `llm.release_cmd` is a list, run without a shell: `["lms", "unload", "--all"]`.
 With neither, nothing happens and the run's log says so once.
 
-**What Rushes cannot see.** A program that asked its question and got its answer while a question of Rushes was open leaves
-no trace. It waits once for the model to load again. A few milliseconds lie between the last look and the request: a
+**What Rushes cannot see.** A program whose answer ends while a question of Rushes is open, or within a tenth of a second or
+two after it, leaves no trace of its own. It waits once for the model to load again. A few milliseconds lie between the last look and the request: a
 question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
 
 **Several runs** of the same user can share a server: the last one frees the model. `rushes draft`, the co-pilot with the run
 after it and the clips of `rushes eval` load it once and free it once, after the last question. Freeing takes at most
-10 seconds, also when the server hangs, and only steps that wait for the step before it wait for that.
+about 10 seconds, also when the server hangs. Only steps that wait for the step that asked last, or for its place on the
+processor, wait for that.
 
 **A stopped run** frees the model it loaded. A run that is killed leaves it, and the next run still knows whose it is. With
 `"always"`, a sleeping server is woken when a run is stopped or paused in the studio or by an agent, also when the run has to

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -826,6 +827,9 @@ def test_your_own_way_waits_for_an_open_question(server, project, tmp_path):
     way = {"llm.release_url": fake.root + "/unload"}
     with fake.request():
         assert project(fake, **way)()[1]["models"][0]["why"] == llm_release.OPEN and fake.asked == []
+        told = tmp_path / "told"
+        cmd = {"llm.release_cmd": [sys.executable, "-c", f"open({str(told)!r}, 'w')"]}
+        assert project(fake, name="b", **cmd)()[1]["models"][0]["why"] == llm_release.OPEN and not told.exists()
 
 
 def test_a_question_outside_a_run_counts_as_ours(server, project):
@@ -851,6 +855,215 @@ def test_two_runs_that_ask_at_once_do_not_take_each_other_for_strangers(server, 
     b.after("plan")
     assert not fake.loaded
     a.close(), b.close()
+
+
+@pytest.mark.parametrize("kind", ITSELF)
+@pytest.mark.parametrize("after", [0.3, 0.7])
+def test_an_answer_that_ends_a_moment_after_ours_is_no_answer_of_ours(server, quiet_runs, kind, after):
+    """Another program asks during the run's question and has its answer a moment later."""
+    fake, run, others = server(kind), _run_of(), None
+
+    def somebody():
+        with fake.request():
+            asks.set()
+            time.sleep(after)
+
+    asks = threading.Event()
+    with run.using(llm_release._settings({}, fake.url, MODEL)):
+        assert ask_over_http(fake.url) == 200
+        others = threading.Thread(target=somebody)
+        others.start()
+        assert asks.wait(5)
+    others.join(5)
+    run.after("plan")
+    assert fake.asked == [] and fake.loaded and quiet_runs.records[-1]["models"][0]["why"] == llm_release.FOREIGN
+    run.close()
+
+
+@pytest.mark.parametrize("kind", ITSELF)
+@pytest.mark.parametrize("after", [0.3, 0.7])
+def test_an_answer_that_ends_while_the_server_is_looked_at_keeps_the_model(server, quiet_runs, kind, after):
+    fake, run, asks = server(kind), _run_of(), threading.Event()
+    _question(run, fake)
+
+    def somebody():
+        with fake.request():
+            asks.set()
+            time.sleep(after)
+
+    others = threading.Thread(target=somebody)
+    others.start()
+    assert asks.wait(5)
+    run.after("plan")
+    others.join(5)
+    assert fake.asked == [] and fake.loaded
+    run.close()
+
+
+def test_a_question_that_begins_between_the_two_looks_keeps_the_model(server, quiet_runs, monkeypatch):
+    fake, run = server("router"), _run_of()
+    _question(run, fake)
+    monkeypatch.setattr(llm_release.time, "sleep", lambda s, real=time.sleep: (fake.somebody_asks(), real(0.01)))
+    run.after("plan")
+    monkeypatch.undo()
+    assert fake.asked == [] and fake.loaded
+
+
+def test_an_open_question_before_ours_is_seen_without_slots(server, quiet_runs, monkeypatch):
+    """The counters of the page for monitoring only move later: that it is open says enough."""
+    fake, run = server("router"), _run_of()
+    get, moved = fake.get, []
+
+    def metrics(path):
+        if path.startswith("/metrics"):
+            return f"llamacpp:requests_processing {fake.open}\nllamacpp:prompt_tokens_total {len(moved)}\n"
+        return None if path.startswith("/slots") else get(path)
+
+    monkeypatch.setattr(fake, "get", metrics)
+    moved.append(1)
+    _question(run, fake)
+    with fake.request():
+        asking = llm_release.Asking(fake.url, MODEL, None)
+    moved.append(1)
+    asking.done()
+    run.after("plan")
+    assert fake.asked == [] and quiet_runs.records[-1]["models"][0]["why"] == llm_release.FOREIGN
+
+
+def test_a_server_that_says_nothing_while_it_frees_is_waited_for(server, quiet_runs, monkeypatch):
+    """Ollama answers no look until the graphics card has its memory back."""
+    fake, run = server("ollama"), _run_of()
+    monkeypatch.setattr(llm_release, "ASK_S", 0.3)
+    _question(run, fake)
+    get = fake.get
+    monkeypatch.setattr(fake, "get", lambda path: (time.sleep(0 if fake.loaded else 0.5), get(path))[1])
+    threading.Timer(1.5, lambda: monkeypatch.setattr(fake, "get", get)).start()
+    run.after("plan")
+    assert quiet_runs.records[-1]["released"] and not fake.loaded
+    run.close()
+
+
+def test_two_names_of_one_model_are_one(server, quiet_runs):
+    fake, run = server("ollama"), _run_of()
+    for name in (MODEL, f"{MODEL}:latest", MODEL.upper()):
+        with run.using(llm_release._settings({}, fake.url, name)):
+            ask_over_http(fake.url)
+    run.after("plan")
+    assert quiet_runs.records[-1]["released"] and fake.loads == 1
+    run.close()
+
+
+def test_a_model_that_gave_its_memory_back_by_itself_is_left_alone(server, project, monkeypatch):
+    fake = server("router")
+    get = fake.get
+    rows = {"data": [{"id": MODEL, "status": {"value": "sleeping"}}]}
+    monkeypatch.setattr(fake, "get", lambda path: rows if path == "/models" else get(path))
+    assert project(fake, **ALWAYS)()[1]["models"][0]["why"] == llm_release.ASLEEP and fake.asked == []
+
+
+def test_a_server_with_a_key_is_asked_with_it(server, quiet_runs, monkeypatch):
+    fake, run, seen = server("ollama"), _run_of(), []
+    monkeypatch.setenv("SOME_KEY", "word")
+    open_ = llm._DIRECT.open
+    monkeypatch.setattr(llm._DIRECT, "open", lambda r, **k: seen.append(r.get_header("Authorization")) or open_(r, **k))
+    cfg = llm_release._settings({"api_key_env": "SOME_KEY"}, fake.url, MODEL)
+    with run.using(cfg):
+        ask_over_http(fake.url)
+    run.after("plan")
+    assert not fake.loaded and seen and set(seen) == {"Bearer word"}
+    run.close()
+
+
+def test_a_server_that_drips_its_answer_does_not_get_more_time():
+    class Drips(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("content-length", "1000")
+            self.end_headers()
+            with contextlib.suppress(OSError):
+                for _ in range(1000):
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+
+        def log_message(self, *a):
+            pass
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Drips)
+    http.daemon_threads = True
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            llm_release._ask(f"http://127.0.0.1:{http.server_address[1]}/v1", "/x", timeout=0.5)
+    finally:
+        http.shutdown()
+        http.server_close()
+    assert time.monotonic() - t0 < 2
+
+
+def test_a_damaged_file_of_one_server_keeps_no_other_asleep(server):
+    fake = server("vllm", loaded=False)
+    _due(fake, {"how": "vllm", "group": 7, "base": fake.url, "key": None})
+    for i, bad in enumerate((b"[{", b"\xff", b"[" * 60_000, b"[1]", b"{}")):
+        for name in (f"llm-0{i}.lock", f"llm-z{i}.lock"):
+            (llm_release.lease.lease_dir() / name).write_bytes(b" " + bad)
+    llm_release.wake_left(7)
+    assert fake.loaded
+
+
+def test_a_slow_wake_up_does_not_hold_up_who_stops_a_run(server, monkeypatch):
+    fake, go = server("vllm", loaded=False), threading.Event()
+    _due(fake, {"how": "vllm", "group": 7, "base": fake.url, "key": None})
+    post = fake.post
+    monkeypatch.setattr(fake, "post", lambda path, body: (go.wait(20), post(path, body))[1])
+    t0 = time.monotonic()
+    llm_release.wake_left(7, wait=0.2)
+    assert time.monotonic() - t0 < 2
+    go.set()
+    assert _soon(lambda: fake.loaded)
+
+
+def test_a_run_that_stands_still_does_not_hold_up_the_questions_of_others(server, monkeypatch):
+    """Paused while it kept the lock, with nothing to wake: a question waits as long as freeing may take, no longer."""
+    fake = server("ollama")
+    monkeypatch.setattr(llm_release, "FREE_S", 0.3)
+    with llm_release._gate(fake.url):
+        t0 = time.monotonic()
+        llm_release.Hold(fake.url).drop()
+        assert time.monotonic() - t0 < 3
+
+
+def test_a_look_that_failed_before_the_question_makes_the_model_nobodys(server, quiet_runs, monkeypatch):
+    fake, run = server("ollama"), _run_of()
+    _question(run, fake)
+    look = llm_release.Server.look
+    monkeypatch.setattr(llm_release.Server, "look", lambda self, model: (_ for _ in ()).throw(TimeoutError))
+    with run.using(llm_release._settings({}, fake.url, MODEL)):
+        monkeypatch.setattr(llm_release.Server, "look", look)
+        ask_over_http(fake.url)
+    run.after("plan")
+    assert fake.asked == [] and fake.loaded
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_server_that_refuses_us_is_said_to(server, monkeypatch, code):
+    fake = server("ollama", loaded=True)
+    assert llm_release.Server(fake.url, None, 5).kind() == "ollama"
+
+    def refuse(base, path, *a, **k):
+        raise urllib.error.HTTPError(base, code, "no", None, None)
+
+    monkeypatch.setattr(llm_release, "_ask", refuse)
+    row = llm_release.free(_cfg(fake, release="always"))
+    assert not row["released"] and str(code) in row["why"]
+
+
+def test_your_own_way_leads_to_no_other_computer(server, monkeypatch):
+    sent = []
+    monkeypatch.setattr(llm_release, "_post", lambda url, timeout: sent.append(url))
+    cfg = _cfg(server("plain"))
+    assert not llm_release.free({**cfg, "release_url": "http://192.0.2.1/unload"})["released"] and sent == []
+    assert llm_release.free({**cfg, "release_url": "http://127.0.0.1:1/unload"})["released"] and len(sent) == 1
 
 
 # ------------------------------------------------------------------------------------ killed, stopped, paused
@@ -1036,6 +1249,49 @@ def test_a_stop_wakes_the_server_before_the_steps_have_ended(server, quiet_runs)
     assert fake.asked == KINDS["vllm"]
 
 
+def test_a_stopped_run_ends_when_the_server_is_awake(server, quiet_runs, monkeypatch):
+    """The wake-up began when the run was stopped. The process, and with it the request, does not end before it."""
+    fake, post = server("vllm"), None
+    ctx = _run_of(**ALWAYS).ctx
+    run = llm_release.open_run(ctx, ["plan"])
+    _question(run, fake)
+    run.after("plan")
+    post = fake.post
+    monkeypatch.setattr(fake, "post", lambda path, body: (time.sleep(1.0), post(path, body))[1])
+    pipeline.cancel_run(ctx)
+    time.sleep(0.2)
+    llm_release.close_run(ctx)
+    assert fake.loaded and fake.asked == KINDS["vllm"]
+
+
+def test_a_step_on_another_computer_can_still_be_cancelled(project, server, monkeypatch):
+    """The frames sent to a worker add their own way to stop beside the one of the model (``engines.frames.Remote``)."""
+    from types import SimpleNamespace
+
+    from rushes.engines import frames
+
+    stopped, asked = [], ask
+
+    def step(ctx):
+        frames.Remote(ctx, SimpleNamespace(engine=SimpleNamespace(cancel_all=lambda: stopped.append(1))))
+        pipeline.cancel_run(ctx)
+        ctx._shared.pop("cancelled")
+        return asked(ctx)
+
+    monkeypatch.setattr(f"{__name__}.ask", step)
+    assert project(server("ollama"), steps=("plan",))()[0] and stopped == [1]
+
+
+def test_the_key_of_the_server_wakes_it(server, monkeypatch):
+    fake, seen = server("vllm", loaded=False), []
+    monkeypatch.setenv("SOME_KEY", "word")
+    open_ = llm._DIRECT.open
+    monkeypatch.setattr(llm._DIRECT, "open", lambda r, **k: seen.append(r.get_header("Authorization")) or open_(r, **k))
+    _due(fake, {"how": "vllm", "group": 7, "base": fake.url, "key": "SOME_KEY"})
+    llm_release.wake_left(7)
+    assert fake.loaded and seen == ["Bearer word"]
+
+
 # ------------------------------------------------------------------------------ a server that hangs, takes in a row
 def test_a_server_that_hangs_holds_up_no_other_step(server, monkeypatch, quiet_runs):
     fake, run, hang = server("router"), _run_of(), threading.Event()
@@ -1149,6 +1405,25 @@ def test_a_draft_frees_the_model_once_after_its_last_question(server, tmp_path, 
     assert not llm_release._others(fake.url)
 
 
+def test_the_co_pilot_and_the_run_after_it_load_the_model_once(server, project, tmp_path, monkeypatch):
+    from rushes import cli, copilot
+
+    fake, there = server("ollama"), []
+    real = pipeline.run
+
+    def small(name: str) -> bool:
+        with monkeypatch.context() as m:
+            m.setattr(pipeline, "run", real)
+            return project(fake, name=name)()[0]
+
+    monkeypatch.setattr(copilot, "prepare", lambda ctx, *a, **k: small("draft") and there.append(fake.loaded))
+    monkeypatch.setattr(pipeline, "run", lambda ctx, *a, **k: small("whole"))
+    (tmp_path / "take").mkdir()
+    cli.main(["run", str(tmp_path / "take"), "--copilot", "advise", "--json"])
+    assert there == [True] and dict(project.saw)["bokeh"] is False, "the steps after the last question have the memory"
+    assert fake.loads == 1 and fake.order.count("free") == 1
+
+
 # ------------------------------------------------------------------------------------- a tunnel to another computer
 def test_a_tunnel_leads_to_another_computer(server, project, monkeypatch):
     fake = server("ollama")
@@ -1157,6 +1432,10 @@ def test_a_tunnel_leads_to_another_computer(server, project, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     ok, record = project(fake, **ALWAYS)()
     assert ok and fake.asked == [] and fake.loaded and record["models"][0]["why"] == llm_release.TUNNEL
+    assert {p for p, _ in fake.posts} == {"/v1/chat/completions"} and not list(llm_release.lease.lease_dir().glob("*.ask"))
+    monkeypatch.setattr(llm_release, "Asking", None)  # a question does not even look
+    with _run_of().using(llm_release._settings({}, fake.url, MODEL)):
+        pass
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")

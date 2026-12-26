@@ -2933,7 +2933,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "After the last step of a run that asks a local model, ask its server to free the model's memory for the steps that "
             "come after (Ollama, a llama.cpp router, vLLM in sleep mode, else llm.release_url or llm.release_cmd; docs/models.md). "
             "auto = only a model that Rushes loaded itself, that nobody else is seen to use and that is loaded again when "
-            "somebody asks; a run that cannot tell leaves it and says so in its log. always = the server works for Rushes alone: "
+            "somebody asks; a run that cannot tell leaves it and says so in its log. A server that you named llm.release_url or "
+            "llm.release_cmd for is asked whenever it shows no open request. always = the server works for Rushes alone: "
             "free any model that is not busy, also on a server that has to be woken afterwards (vLLM, a router with "
             "--no-models-autoload). off = never. The server is never stopped, and one on another computer is never asked.",
             {"enum": ["auto", "always", "off"]},

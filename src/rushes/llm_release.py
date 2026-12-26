@@ -12,12 +12,14 @@ Other programs use such a server too. With ``llm.release = "auto"`` a model goes
 - Nobody is asking it something now, as far as the server shows (`Server.idle`).
 - It comes back by itself when somebody asks.
 
-When one of them is not certain the model stays, and the log says why, once. ``"always"`` is for a server that works for
+When one of them is not certain the model stays, and the log says why, once. A server that none of this can be asked is
+left alone, unless ``llm.release_url`` or ``llm.release_cmd`` is set: that is the permission to free its model whenever it
+shows no open request. ``"always"`` is for a server that works for
 Rushes alone: it frees any model that is not seen to be busy, also in a server that others would have to wake. Between the
 look and the request a few milliseconds pass; no server offers both in one.
 
 What is asked depends on what answers: Ollama (``keep_alive: 0``), llama.cpp in router mode (``POST /models/unload``), vLLM
-in sleep mode (``POST /sleep``), else ``llm.release_url`` or ``llm.release_cmd``: setting one of those is the permission.
+in sleep mode (``POST /sleep``), else ``llm.release_url`` or ``llm.release_cmd``.
 
 Two of them do not take their model back by themselves: vLLM sleeps until ``/wake_up``, and a llama.cpp router started
 with ``--no-models-autoload`` until ``/models/load``. Only ``"always"`` frees those. Rushes wakes them when the run is over,
@@ -37,7 +39,7 @@ Invariants:
 - A model that another program is asking stays. Test: tests/test_llm_release.py::test_a_model_that_another_program_is_asking_stays
 - "auto" never puts to sleep what others could not wake. Test: tests/test_llm_release.py::test_auto_never_puts_a_server_to_sleep_that_others_could_not_wake
 - What was put to sleep is awake again after the run. Test: tests/test_llm_release.py::test_a_sleeping_engine_is_awake_after_the_run
-- A server that hangs holds up no step that does not wait for the freed memory. Test: tests/test_llm_release.py::test_a_server_that_hangs_holds_up_no_other_step
+- A server that hangs holds up no other step that ends meanwhile. Test: tests/test_llm_release.py::test_a_server_that_hangs_holds_up_no_other_step
 """
 
 from __future__ import annotations
@@ -70,7 +72,7 @@ if TYPE_CHECKING:
 
 ASK_S = 5.0  # for a server on this computer to say what it is
 LOOK_S = 2.0  # for it to say, before and after a question, what is in memory
-FREE_S = 10.0  # for all of it, from the first look until the model is gone: the next step may wait for that
+FREE_S = 10.0  # for all of it, from the first look until the memory is back: the next step may wait for that
 STOP_S = 3.0  # the same when the run was stopped: the studio ends a run that takes longer than 5 s
 LOAD_S = 120.0  # for a model to come back before a question
 UNDO_S = 10.0  # the same at the end of a run: it goes on without us
@@ -78,6 +80,7 @@ GATE_S = 60.0  # to wait for another Rushes process that is freeing or waking th
 SETTLE_S = 5.0  # for the freed memory to show; no longer than it keeps growing
 AGAIN_S = 60.0  # after one wait in vain, how long nobody in this process waits again for the same server
 QUIET_S = 0.3  # between the two looks that find nobody asking
+OWN_S = 0.15  # for a server to count a request of ours as over: what ends later is somebody else's
 KNOWN_S = 60.0  # how long the kind of a server is not asked again
 KEYS = ("release", "release_url", "release_cmd")  # profile keys of [llm]
 HELP = "docs/models.md#give-the-memory-back"
@@ -90,7 +93,7 @@ GONE = "the server does not answer"
 LATE = "the server did not answer in time"
 FAR = "the model is on another computer"
 TUNNEL = "its address leads through a tunnel to another computer"
-FOREIGN = "it was there before Rushes asked, or another program used it since"
+FOREIGN = "it may not be Rushes' own: it was there before the first question, or it was used or put to sleep since"
 OPEN = "another program is asking it something"
 UNSURE = "the server does not show whether another program uses it"
 NO_WAKE = "other programs could not wake this server again (llm.release = always allows it)"
@@ -117,8 +120,12 @@ def _ask(
     headers = {"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})}
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(root_of(base_url) + path, data=data, headers=headers)
+    end, raw = time.monotonic() + timeout, b""
     with _DIRECT.open(request, timeout=timeout) as r:
-        raw = r.read(1 << 22)
+        while (part := r.read1(1 << 16)) and len(raw) < 1 << 22:
+            raw += part
+            if time.monotonic() > end:  # the limit of a connection is for each part of an answer
+                raise TimeoutError
     if text:
         return raw.decode(errors="replace")
     try:
@@ -156,7 +163,7 @@ _KINDS: dict[str, tuple[float, str | None]] = {}  # base URL -> until when it is
 
 
 class Server:
-    """A model server on this computer. Every answer is there by ``end`` (of ``time.monotonic``) or not at all."""
+    """A model server on this computer, asked until ``end`` (of ``time.monotonic``)."""
 
     def __init__(self, base: str, key: str | None, seconds: float):
         self.base, self.key, self.end = base, key, time.monotonic() + seconds
@@ -165,11 +172,13 @@ class Server:
         left = self.end - time.monotonic()
         return _ask(self.base, path, body, key=self.key, timeout=left if body is not None else min(left, ASK_S), text=text)
 
-    def doc(self, path: str) -> dict:
-        """GET ``path``, {} when the server does not know it."""
+    def doc(self, path: str, *, sure: bool = False) -> dict:
+        """GET ``path``, {} when the server does not know it. ``sure``: a server that refuses us (a wrong key) is an error."""
         try:
             doc = self.ask(path)
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as e:
+            if sure and e.code in (401, 403):
+                raise
             return {}
         return doc if isinstance(doc, dict) else {}
 
@@ -194,7 +203,7 @@ class Server:
         return {"ollama": self._look_ollama, "llama.cpp": self._look_router, "vllm": self._look_vllm}[self.kind() or ""](model)
 
     def _look_ollama(self, model: str) -> Look:
-        rows = self.doc("/api/ps").get("models")
+        rows = self.doc("/api/ps", sure=True).get("models")
         if not isinstance(rows, list):
             return Look()
         for row in rows:
@@ -209,10 +218,10 @@ class Server:
         return self._router_row(model)[0]
 
     def _router_row(self, model: str) -> tuple[str | None, str]:
-        for row in self.doc("/models").get("data") or []:
+        for row in self.doc("/models", sure=True).get("data") or []:
             if isinstance(row, dict) and (row.get("id") == model or model in (row.get("aliases") or ())):
                 status = row.get("status")
-                status = status if isinstance(status, dict) else {}
+                status = status if isinstance(status, dict) else {}  # its arguments hold a new port after every load
                 return str(status.get("value") or ""), json.dumps(status.get("args"))
         return None, ""
 
@@ -257,7 +266,7 @@ class Server:
                 at = self.look(model)
                 return bool(at.loaded) and at.stamp != seen.stamp and self.look(model).stamp == at.stamp
 
-            return None if seen.stamp is None else _until(moved, min(self.end, time.monotonic() + 1.0), 0.03)
+            return None if seen.stamp is None else _until(moved, min(self.end, time.monotonic() + OWN_S), 0.01)
         if seen.open is None:
             return None
         time.sleep(QUIET_S)
@@ -281,7 +290,16 @@ class Server:
         else:
             note({"how": "vllm"})
             self.ask("/sleep?level=1", {})
-        return "" if _until(lambda: self.look(model).loaded is False, self.end) else STILL
+
+        def gone() -> bool:
+            try:
+                return self.look(model).loaded is False
+            except (TimeoutError, urllib.error.URLError) as e:  # Ollama answers nothing until the card has its memory back
+                if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+                    return False
+                raise
+
+        return "" if _until(gone, self.end) else STILL
 
     def wake(self, undo: dict) -> bool | None:
         """Undo what freeing the model did. True when nothing is left to undo, False when the server said no, None when
@@ -352,7 +370,13 @@ def _listeners(port: int, proc: Path = Path("/proc")) -> list[str]:
 
 def _listeners_lsof(port: int) -> list[str]:
     said = subprocess.run(
-        ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fc"], capture_output=True, text=True, timeout=ASK_S, check=False
+        ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fc"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=ASK_S,
+        check=False,
     )
     return [line[1:] for line in said.stdout.splitlines() if line.startswith("c")]
 
@@ -479,11 +503,25 @@ def _rows(fd: int) -> list[dict]:
     """``{how, ...}``: to be undone. ``{mine, stamp}``: a model that Rushes loaded, and what the server showed after the
     last question of Rushes."""
     os.lseek(fd, 1, 0)  # byte 0 is the Windows lock region
+    return _parsed(os.read(fd, 1 << 16))
+
+
+def _parsed(text: bytes) -> list[dict]:
     try:
-        rows = json.loads(os.read(fd, 1 << 16) or b"[]")
-    except ValueError:
+        rows = json.loads(text or b"[]")
+    except (ValueError, RecursionError):  # damaged: nobody knows any more what was due
         return []
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _unlocked(path: Path) -> list[dict]:
+    """The same without the lock, for a look."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(1)
+            return _parsed(f.read(1 << 16))
+    except OSError:
+        return []
 
 
 def _write(fd: int, rows: list[dict]) -> None:
@@ -491,6 +529,11 @@ def _write(fd: int, rows: list[dict]) -> None:
     if rows:
         os.lseek(fd, 1, 0)
         os.write(fd, json.dumps(rows).encode())
+
+
+def _one_name(base_url: str, model: str) -> str:
+    """The name a model is noted by: two names of one model are one to Ollama."""
+    return _ollama_name(model) if _KINDS.get(base_url, (0.0, None))[1] == "ollama" else model
 
 
 def _mine(fd: int, model: str) -> str | None:
@@ -553,7 +596,9 @@ class Hold:
     def __init__(self, base_url: str, key: str | None = None):
         self.fd: int | None = None
         self.path = _file(base_url, f".{os.getpid()}-{secrets.token_hex(4)}.use")
-        with _gate(base_url) as gate:
+        # a wake-up is worth a long wait. Freeing never takes longer than its limit, unless that run was paused meanwhile
+        due = any("how" in r for r in _unlocked(_file(base_url, ".lock")))
+        with _gate(base_url, None if due else min(GATE_S, FREE_S + 2.0)) as gate:
             if gate is None:
                 return
             self.fd = _lock_file(self.path)
@@ -591,78 +636,95 @@ class Asking:
 
     def __init__(self, base_url: str, model: str, key: str | None):
         self.base, self.model, self.key = base_url, model, key
-        self.any = f"-{hashlib.sha256(model.encode()).hexdigest()[:8]}.*.ask"
-        self.path = _file(base_url, self.any.replace("*", f"{os.getpid()}-{secrets.token_hex(4)}"))
         self.fd: int | None = None
         self.before: str | None = None
+        self.looked = False
         from .llm import is_down  # noqa: PLC0415
 
         with contextlib.suppress(Exception), _gate(base_url, ASK_S) as gate:  # the question itself will tell what is wrong
             if gate is None:
                 return
-            self.fd = _lock_file(self.path)
             if is_down(base_url):  # nobody was there a moment ago. Should the question be answered, nobody saw what was there
-                _set_mine(gate, model, None)
+                _set_mine(gate, _one_name(base_url, model), None)
                 return
             server = Server(base_url, key, LOOK_S)
             if server.kind() not in ("ollama", "llama.cpp"):  # vLLM has its model from the start: never Rushes' own
                 return
+            self.model = model = _one_name(base_url, model)
+            self.any = f"-{hashlib.sha256(model.encode()).hexdigest()[:8]}.*.ask"
+            self.path = _file(base_url, self.any.replace("*", f"{os.getpid()}-{secrets.token_hex(4)}"))
+            self.fd = _lock_file(self.path)
             seen = server.look(model)
             others = _others(base_url, self.any, self.path)  # their questions count as ours, and the last one looks
             if seen.loaded is False:
                 _set_mine(gate, model, "")  # loaded by this question
-            elif not others and (seen.stamp is None or _mine(gate, model) != seen.stamp):
+            elif not others and (seen.open or seen.stamp is None or _mine(gate, model) != seen.stamp):
                 _set_mine(gate, model, None)
-            self.before = seen.stamp
+            self.before, self.looked = seen.stamp, True
 
     def done(self) -> None:
+        if self.fd is None:
+            return
+        stamp = None
         with contextlib.suppress(Exception):
-            self._look()
+            stamp = self._stamp() if self.looked else None
+        with contextlib.suppress(Exception), _gate(self.base, ASK_S) as gate:
+            if gate is not None:
+                if not _others(self.base, self.any, self.path) and _mine(gate, self.model) is not None:
+                    _set_mine(gate, self.model, stamp)
+                self._drop()  # behind the gate: of two that end at once, the second one is the last
+        self._drop()
+
+    def _drop(self) -> None:
         fd, self.fd = self.fd, None
         _drop_file(fd, self.path)
 
-    def _look(self) -> None:
-        with _gate(self.base, ASK_S) as gate:
-            if gate is None or self.fd is None or _mine(gate, self.model) is None:
-                return
+    def _stamp(self) -> str | None:
+        """What the server shows once our question is over; None when somebody else's is still open, or was a moment ago."""
+        if not any(r.get("mine") == self.model for r in _unlocked(_file(self.base, ".lock"))):
+            return None  # not our model: nothing to keep
         server = Server(self.base, self.key, LOOK_S)
-        seen, stamp = Look(), None
-        end = time.monotonic() + 1.0  # a server ends a request a moment after its answer
+        seen = Look()
+        end = time.monotonic() + OWN_S  # a server ends a request a moment after its answer
         while True:
             last, seen = seen, server.look(self.model)
             if seen.loaded is False:
-                break
+                return None
             if seen.stamp not in (None, self.before) and seen.stamp == last.stamp and not seen.open:
-                stamp = seen.stamp
-                break
+                return seen.stamp
             unknown = seen.stamp is None and seen.open is None  # it never shows it
             if unknown or time.monotonic() >= end:  # our question changed nothing (it was refused), or another one is still open
-                stamp = seen.stamp if seen.stamp == self.before and not seen.open else None
-                break
-            time.sleep(0.02)
-        with _gate(self.base, ASK_S) as gate:
-            if gate is not None and not _others(self.base, self.any, self.path):
-                _set_mine(gate, self.model, stamp)
+                return seen.stamp if seen.stamp == self.before and not seen.open else None
+            time.sleep(0.01)
 
 
-def wake_left(group: int) -> None:
+def wake_left(group: int, wait: float = 2.0) -> None:
     """Wake what a run put to sleep, for the program that paused or ended it (``group``: its process group). A run that is
-    killed or paused cannot do it, and other programs would find the server asleep. Never raises."""
-    with contextlib.suppress(Exception):
+    killed or paused cannot do it, and other programs would find the server asleep. The request is out when this returns,
+    or ``wait`` seconds are over; the server may take longer to load its model. Never raises."""
+    due: dict[tuple[str, str], list[dict]] = {}
+    with contextlib.suppress(OSError):
         for path in lease.lease_dir().glob("llm-*.lock"):
-            with open(path, "rb") as f:
-                f.seek(1)
-                text = f.read(1 << 16)
-            rows = json.loads(text or b"[]")
-            of = [r for r in rows if "how" in r and r.get("group") == group]
-            for base, env in {(str(r.get("base")), str(r.get("key") or "")) for r in of}:
-                key = os.environ.get(env) if env else None
-                with _gate(base, 2.0) as gate:
-                    if gate is not None:
-                        _awake(gate, base, key, LOAD_S, lambda r: r.get("group") == group)
-                    else:  # paused while it held the gate: what is due stays on file, and waking twice does no harm
-                        for r in of:
-                            Server(base, key, LOAD_S).wake(r)
+            for r in _unlocked(path):
+                if "how" in r and r.get("group") == group:
+                    due.setdefault((str(r.get("base")), str(r.get("key") or "")), []).append(r)
+
+    def wake(base: str, env: str, rows: list[dict]) -> None:
+        with contextlib.suppress(Exception):
+            key = os.environ.get(env) if env else None
+            with _gate(base, 1.0) as gate:
+                if gate is not None:
+                    _awake(gate, base, key, LOAD_S, lambda r: r.get("group") == group)
+                else:  # paused while it held the gate: what is due stays on file, and waking twice does no harm
+                    for r in rows:
+                        Server(base, key, LOAD_S).wake(r)
+
+    threads = [threading.Thread(target=wake, args=(*k, rows), name="rushes-llm-wake", daemon=True) for k, rows in due.items()]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + wait
+    for t in threads:
+        t.join(max(0.0, end - time.monotonic()))
 
 
 # ------------------------------------------------------------------------------------------------------ a run
@@ -679,12 +741,12 @@ def available_mib() -> int | None:
     return None
 
 
-def _settled() -> int | None:
-    """The available memory once it no longer grows: a server answers before all of it is back."""
+def _settled(until: float) -> int | None:
+    """The available memory once it no longer grows, at the latest ``until``: a server answers before all of it is back."""
     best = available_mib()
     if best is None:
         return None
-    end = time.monotonic() + SETTLE_S
+    end = min(until, time.monotonic() + SETTLE_S)
     quiet = time.monotonic() + 0.5
     while time.monotonic() < min(end, quiet):
         time.sleep(0.1)
@@ -900,9 +962,10 @@ class Run:
         if not targets:
             return
         t0, before = time.monotonic(), available_mib()
-        rows = [self._free_one(cfg, t0 + (FREE_S if seconds is None else seconds), last) for cfg in targets]
+        end = t0 + (FREE_S if seconds is None else seconds)
+        rows = [self._free_one(cfg, end, last) for cfg in targets]
         done = [r for r in rows if r["released"]]
-        after = _settled() if done and not last else available_mib() if done else before
+        after = _settled(end) if done else before
         doc = {"at": now(), "after": stage, "released": bool(done), "secs": round(time.monotonic() - t0, 1), "models": rows}
         freed = None if before is None or after is None else after - before
         doc |= {"before_mib": before, "after_mib": after, "freed_mib": freed}
@@ -940,9 +1003,10 @@ class Run:
                 due = {**undo, "by": self.id, "group": _group(), "base": base, "key": cfg.get("api_key_env")}
                 _write(gate, [*_rows(gate), due])
 
-            row = provider.release(note, mine=_mine(gate, model), seconds=end - time.monotonic(), last=last)
+            own = _one_name(base, model)
+            row = provider.release(note, mine=_mine(gate, own), seconds=end - time.monotonic(), last=last)
             if row["released"]:
-                _set_mine(gate, model, None)
+                _set_mine(gate, own, None)
             return row
 
     def stopping(self) -> None:
@@ -1028,7 +1092,7 @@ def open_run(ctx: Ctx, waiting: Iterable[str]) -> Run:
         run.woken, before.woken = before.woken, None
     if row is not None:
         run.row, row.last = row, run
-    ctx._shared.setdefault("cancel_hooks", []).append(run.stopping)
+    ctx._shared.setdefault("cancel_hooks", set()).add(run.stopping)
     return run
 
 
