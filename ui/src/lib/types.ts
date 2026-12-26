@@ -808,6 +808,9 @@ export interface ChangeFields {
   /** How one transition looks and how long it lasts, seconds (transition: ids). */
   style?: Exclude<JoinStyle, 'material'>;
   duration_s?: number;
+  /** Where a full-frame beat should be, output seconds (layout: ids); the sentence the video opens on (cold_open: ids). */
+  move?: { out0: number; out1: number };
+  sid?: number;
   /** A graphic's or a B-roll span's start, output seconds. */
   time?: number;
 }

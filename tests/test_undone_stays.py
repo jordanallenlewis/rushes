@@ -367,6 +367,23 @@ def test_a_log_from_before_still_knows_what_was_applied(project: Project) -> Non
     assert not p.edits()
 
 
+def test_a_message_from_before_can_still_be_taken_back(project: Project) -> None:
+    """Its row had the old name when the message was sent, and an Apply since gave it the new one."""
+    p = project
+    said = p.chat("clip length")
+    entry = p.entries["clip length"]
+    old = review_pack.digest(entry | {"hold": 2})[:16]
+    log = json.loads((p.run / feedback.LOG_FILE).read_text())
+    receipts = list((p.take.parent / "thread-undo").glob("*.json"))
+    assert len(receipts) == 1
+    for path in (p.run / feedback.LOG_FILE, *receipts):
+        path.write_text(path.read_text().replace(log["applied"][-1]["entry"], old))
+    p.page(p.other)
+    p.apply()
+    p.unchat(said)
+    assert "broll" not in p.edits()
+
+
 def test_a_suggestion_that_was_taken_back_is_not_put_in_by_the_next_run(project: Project) -> None:
     p, cut = project, project.entries["piece"]
     put = lambda **k: feedback.apply_to_run(p.ctx, p.profile, decisions=[dict(cut)], **k)["edits_changed"]  # noqa: E731

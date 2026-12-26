@@ -218,8 +218,14 @@ def setting_fp(key: str, value: object) -> str:
 
 def _old_names(*docs: dict) -> dict[str, str]:
     """The keys the entries of these files had before a key went by what is asked for alone, each with its key now: a
-    log or a list of authors from before still knows them."""
-    was = {digest(d)[:16]: entry_fp(d) for doc in docs for d in doc.get("decisions") or []}
+    log or a list of authors from before still knows them, also when a page added a note to the entry since."""
+    left_out: tuple[tuple[str, ...], ...] = ((), ("note",), ("key",), ("note", "key"))
+    was = {
+        digest({k: v for k, v in d.items() if k not in less})[:16]: entry_fp(d)
+        for doc in docs
+        for d in doc.get("decisions") or []
+        for less in left_out
+    }
     values = [(k, v) for doc in docs for k, v in (doc.get("profile") or {}).items()]
     was |= {f"profile.{k}:" + digest(v)[:16]: setting_fp(k, v) for k, v in values}
     return {old: new for old, new in was.items() if old != new}
@@ -250,8 +256,8 @@ def _authors(doc: dict, old: dict, known: dict[str, str]) -> dict[str, str]:
     now."""
     from . import origin  # noqa: PLC0415
 
-    had, now_by, before = _entry_keys(old), origin.who(), {new: was for was, new in _old_names(old).items()}
-    known = {**{k: known[was] for k, was in before.items() if was in known}, **known}
+    had, now_by = _entry_keys(old), origin.who()
+    known = {new: known[was] for was, new in _old_names(old).items() if was in known} | known
     return {k: by for k in sorted(_entry_keys(doc)) if (by := known.get(k) if k in had else now_by)}
 
 

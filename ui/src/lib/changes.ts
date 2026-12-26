@@ -56,6 +56,8 @@ const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
   cut: ['edges', 'words'],
   broll: ['hold', 'time'],
   transition: ['style', 'duration_s'],
+  layout: ['move'],
+  cold_open: ['sid'],
 };
 /** The stage a change of a decision re-runs from, for one read back from the file (which does not say it). An overlay's
  * is its owner, which its id does not name. */
@@ -120,7 +122,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     if (d.action === 'reject' && d.note?.startsWith(PROPOSED)) out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), action: 'reject', label: d.note.slice(PROPOSED.length) });
     if (d.action !== 'change') continue;
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time', 'style', 'duration_s'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time', 'style', 'duration_s', 'move', 'sid'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
@@ -154,7 +156,7 @@ export function fromDirection(a: DirectionAnswer): Change[] {
     const rev = d.rev ? { rev: d.rev } : {};
     if (d.action === 'reject') return { id: d.id, ...rev, action: 'reject' as const, ...base };
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time', 'style', 'duration_s'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time', 'style', 'duration_s', 'move', 'sid'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     return { id: d.id, ...rev, fb, ...base };
   });
 }

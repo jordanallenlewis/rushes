@@ -55,3 +55,12 @@ it('saves a draft caption suggestion as a revision-checked feedback change', asy
   expect(change && withChanges(base,[change]).decisions).toEqual([{...d,note:'Missing letter'}]);
   expect(draftCorrection({kind:'cut',time:1,reason:'Abrupt join'})).toBeNull();
 });
+
+it('every change an agent can write into the file is the same change after a page saved it', () => {
+  const decisions = [
+    { id: 'layout:0123456789', rev: '0011aabb', action: 'change' as const, move: { out0: 1, out1: 3 }, note: 'x' },
+    { id: 'cold_open:0123456789', rev: '0011aabb', action: 'change' as const, sid: 4, note: 'x' },
+  ];
+  const file = { schema: 'rushes.feedback/1' as const, decisions, notes: [] };
+  expect(withChanges({ ...file, decisions: [] }, changesFrom(file))).toEqual(file);
+});

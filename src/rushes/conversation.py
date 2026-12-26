@@ -148,8 +148,9 @@ def _delta(before: dict, after: dict) -> dict:
 
 
 def _unmarked(row: dict) -> dict:
-    """A row of the applied log without the marks of its entry leaving or entering the feedback file: those change later."""
-    return {k: v for k, v in row.items() if k not in ("left", "given")}
+    """A row of the applied log without what can change later: the marks of its entry leaving or entering the feedback file,
+    and the name of an entry from before (``feedback._renamed``)."""
+    return {k: v for k, v in row.items() if k not in ("left", "given", "entry")}
 
 
 def _restore(doc: dict, delta: dict) -> None:
