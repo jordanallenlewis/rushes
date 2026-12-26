@@ -71,9 +71,11 @@ test('before Apply, the page says what is made again and about how long', async 
   await page.locator('.dl li').first().waitFor();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('r');
-  await expect(page.getByText(/^Apply: makes \d+ steps again\. Time: about/)).toBeVisible();
+  const line = page.locator('.run-line');
+  await expect(line).toContainText(/1 change not in the video yet\s*Makes \d+ steps again\. Time: about/);
   await page.keyboard.press('Control+z'); // the decision goes first, the applied changes stay
-  await expect(page.getByText(/^Apply: makes/)).toHaveCount(0);
+  await expect(line).toHaveAttribute('data-line', 'changed');
+  await expect(line).not.toContainText('1 change');
   await page.getByRole('tab', { name: 'History' }).click();
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
 });

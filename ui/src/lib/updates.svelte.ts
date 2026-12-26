@@ -141,6 +141,8 @@ export class Updates {
     if (!this.queue.includes(what)) this.queue.push(what);
     if (this.asking) return;
     const next = () => {
+      // going to an address while the page is still loading would end the loading
+      if (document.readyState !== 'complete') return void (this.asking = setTimeout(next, GAP_MS));
       const one = this.queue.shift();
       const key = bridge().__RUSHES_UPDATES__;
       if (!one || !key) return void (this.asking = undefined);
