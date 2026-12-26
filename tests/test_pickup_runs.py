@@ -486,3 +486,70 @@ def test_stop_counts_also_while_the_run_only_waits_to_go_on(root):  # noqa: F811
     say(box, "captions at the top")
     quiet(box)
     assert len(box.starts()) == 1 and box.edits()["profile"]["captions.position"] == 0.2
+
+
+def test_a_restart_that_breaks_never_makes_the_next_changes_wait_for_ever(root):  # noqa: F811
+    """The disk is full for a moment as the run goes on."""
+    box = Box(root, [["render"]])
+    box.start()
+    runs, broke = box.c.app.state.runs, []
+    real = runs.start
+
+    def start(*a, **k):
+        if not broke:
+            broke.append(1)
+            raise OSError(28, "No space left on device")
+        return real(*a, **k)
+
+    runs.start = start
+    say(box, "captions at the top")
+    box.until(lambda: broke and not box.c.app.state.pickup._working)
+    r = box.c.post("/api/takes/take1/thread", json={"mode": "change", "text": "captions at the bottom", "during": True})
+    assert r.json()["data"]["reply"]["status"] == "applied", r.text  # no run works: it is written at once, and makes one
+    quiet(box)
+    assert seen_by_the_last_run(box)["profile"]["captions.position"] == 0.879
+
+
+def test_stop_in_the_very_moment_a_run_starts_again_stops_that_one(root):  # noqa: F811
+    box = Box(root, [["render"], ["matte"]])
+    run = box.start()
+    runs = box.c.app.state.runs
+    real, answers = runs.start, []
+
+    def start(*a, **k):
+        answers.append(box.c.post(f"/api/runs/{run.run_id}/cancel", json={}).status_code)
+        return real(*a, **k)
+
+    runs.start = start
+    say(box, "captions at the top")
+    quiet(box)
+    assert answers == [200] and not runs.live_for_take("take1")
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [("cut this sentence", {"cut": [1]}), ("no caption here", {"captions": [{"t": 1.316, "to": 1.489, "hide": True}]})],
+)
+def test_a_note_written_on_the_picture_means_what_was_there_when_apply_was_pressed(root, text, want):  # noqa: F811
+    box = Box(root, [["transcribe"]])
+    box.start()
+    during(box, notes=[{"t": 0.9, "text": text, "scope": "video"}])
+    recut(box, 1, 2)
+    finished(box)
+    quiet(box)
+    assert {k: v for k, v in box.edits().items() if v and k != "schema"} == want
+
+
+def test_a_second_a_model_read_says_nothing_in_another_cut():
+    """The start of a card and the place of a face are seconds of the edit: after a new cut nothing is put there."""
+    from rushes import directions as d
+
+    cuts = [{"id": "cut:aaaaaaaaaa", "out0": 0.0}, {"id": "cut:bbbbbbbbbb", "out0": 10.0}]
+    asks = [{"id": "graphic:card:aaaaaaaaaa", "time": 12.0}, {"id": "layout:aaaaaaaaaa", "move": {"out0": 12.0, "out1": 14.0}}]
+    for ask in asks:
+        sec = "graphics" if "time" in ask else "layout"
+        parsed = {"understood": True, "changes": [{"decision": {**ask, "action": "change", "rev": "0" * 8}}]}
+        pack = {"cuts": cuts, sec: [{"id": ask["id"], "rev": "1" * 8}]}
+        was = d.heard(parsed, None, pack, None, None)
+        assert d.still(was, pack)["changes"][0]["decision"]["rev"] == "1" * 8
+        assert d.still(was, {**pack, "cuts": [{**cuts[1], "out0": 0.0}]})["unavailable"]

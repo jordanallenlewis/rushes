@@ -30,8 +30,9 @@ export function startNow(pack: ReviewPack | null | undefined, id: string, fb: Ch
     const now = pack.captions.find((c) => c.id === id)?.word_t0;
     return now === undefined ? time : time - on.word + now;
   }
-  const cut = pack.cuts.find((c) => c.src0 <= on.take! && on.take! < c.src1);
-  return cut ? cut.out0 + on.take! - cut.src0 : time;
+  // a cold open and a second recording have the same seconds once more: the one nearest to where it was put is meant
+  const at = pack.cuts.filter((c) => c.src0 - 1e-3 <= on.take! && on.take! < c.src1 + 1e-3).map((c) => c.out0 + on.take! - c.src0);
+  return at.sort((a, b) => Math.abs(a - time) - Math.abs(b - time))[0] ?? time;
 }
 
 /** Where a decision is with the changes that wait on it. */

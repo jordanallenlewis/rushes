@@ -1153,6 +1153,7 @@ def apply(
     scoped: bool = False,
     by: dict[str, str] | None = None,
     known: set[str] | frozenset[str] = frozenset(),
+    meant: dict[str, dict] | None = None,
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -1161,7 +1162,7 @@ def apply(
     the decision), the same id twice, a change field the decision does not take. A pinned ``rev`` that differs from
     the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors.
     ``by``: who made each entry (``authors``). ``known``: the entries that were checked when they were saved: when the run has
-    planned that place anew since, such a one is a conflict of its own and stops nothing else."""
+    planned that place anew since, such a one is a conflict of its own and stops nothing else. ``meant``: what notes meant when they were sent (``Sent``)."""
     index = _index(pack)
     done = {r["entry"]: r for r in (log or {}).get("applied") or []}
     missed = {r["entry"]: r["result"] for r in (log or {}).get("unresolved") or []}
@@ -1300,7 +1301,12 @@ def apply(
         if fp in missed:  # its time means the edit it was first applied to, not the recut one
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
-        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
+        if r := copy.deepcopy((meant or {}).get(fp)):
+            if (about := r.get("reject") or r.get("change")) and about not in index:
+                r = {k: v for k, v in r.items() if k not in ("reject", "change", "hold")}
+                r |= {"status": "no_target", "why": "the run has planned what it was about anew"}
+        else:
+            r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
         if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
@@ -1580,6 +1586,7 @@ class Sent(NamedTuple):
     at: float  # when it was read: of two at once, the later one counts
     now: frozenset[str] | None = None  # the ``choices`` that have their turn; None: all of them
     before: frozenset[str] = frozenset()  # the ones that had it already
+    meant: dict[str, dict] = {}  # what its notes about one moment meant on the edit that was seen, by ``note_fp``
     anew: bool = False  # they were made after a message that is done: whatever the applied-log says, they count
 
 
@@ -1587,7 +1594,22 @@ def as_sent(take: Path, run: Path) -> Sent:
     """The take's feedback file for an Apply that has to wait."""
     log, at = Path(run) / LOG_FILE, time.monotonic()
     rows = read_artifact(log, "feedback_log").get("applied") or [] if log.exists() else []
-    return Sent(load(take), authors(take), frozenset(r["entry"] for r in rows if r.get("left")), at)
+    doc = load(take)
+    return Sent(doc, authors(take), frozenset(r["entry"] for r in rows if r.get("left")), at, meant=_meant(doc, Path(run)))
+
+
+def _meant(doc: dict, run: Path) -> dict[str, dict]:
+    """What each note about one moment means now (``notes.resolve``): in another cut its second shows something else."""
+    placed = [n for n in doc.get("notes") or [] if notes.intent(n["text"]) in notes.LOCAL.keys() | notes.HOLD.keys()]
+    if not placed:
+        return {}
+    try:
+        pack = read_artifact(run / "work" / "draft" / "review.json", "review_pack")
+        said = run / "work" / "sentences.json"
+        sentences = list(read_artifact(said, "sentences")) if said.exists() else None
+        return {note_fp(n): notes.resolve(n, pack, sentences, lambda _k: None) for n in placed}
+    except (RushesError, OSError, AttributeError, KeyError, TypeError):
+        return {}  # it is read when it is applied
 
 
 def _parts(entry: dict) -> list[dict]:
@@ -1871,7 +1893,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=seen, force=force, where=str(path(take)),
             sentences=sentences, base=value, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by, known=by.keys() if direction is None and decisions is None else frozenset(),
+            by=by, meant=sent.meant if sent else None, known=by.keys() if direction is None and decisions is None else frozenset(),
         )  # fmt: skip
         res["conflicts"] += gone
         if take_choice:

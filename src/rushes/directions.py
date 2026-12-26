@@ -693,6 +693,10 @@ def still(was: Heard, pack: dict) -> dict:
         if entry is None:
             changes.append(c)
             continue
+        if "move" in entry or "time" in entry and "on" not in entry:  # a second of that edit: it says nothing in another cut
+            cut = {c["id"]: c["out0"] for c in pack.get("cuts") or []}
+            if cut != {k: c["out0"] for k, c in was.pieces.items()}:
+                return {"understood": False, "changes": [], "message": f"the time you meant {GONE}", "unavailable": True}
         if hit := index.get(entry["id"]):
             now_ = [{**entry, "rev": hit[1]["rev"]}] if "rev" in entry else [entry]
         else:

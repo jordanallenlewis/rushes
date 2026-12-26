@@ -322,7 +322,10 @@ class PickUp:
         while not run.cancelled or run.goes_on:  # else somebody stopped it while it waited
             try:
                 new = self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
-                run.goes_on = False
+                with run.lock:
+                    stopped, run.goes_on = run.cancelled and not run.goes_on, False
+                if stopped:  # by somebody, in the moment it started
+                    self.runs.cancel(new)
                 return new
             except RushesError as e:
                 if newer := self.runs.live_for(run.outdir):
@@ -330,6 +333,9 @@ class PickUp:
                 if e.kind != "locked" or time.monotonic() > end:
                     log(f"serve: {run.take} did not go on after a change: {e.message}")
                     return run
+            except Exception as e:  # noqa: BLE001 - a full disk for one: what is asked for next must not wait for this for ever
+                log(f"serve: {run.take} did not go on after a change ({type(e).__name__}: {e})")
+                return run
             time.sleep(LOOK_S)
         return run
 

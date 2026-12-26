@@ -589,6 +589,13 @@ describe('a start chosen before a run changed the cut', () => {
     expect(placeNow({ id: 'caption:2', t0: 2, t1: 3.5 }, [change('caption:2', { time: 4.5, on: { word: 4 } })], later)).toEqual({ t0: 2.5, t1: 4 });
     expect(askWith(undefined, later.captions[0], change('caption:2', { time: 4.5, on: { word: 4 } }), false)).toEqual({ shift: 0.5 });
   });
+  it('is drawn where it was put, also with a cold open or a second recording that has the same seconds', () => {
+    const part = (rush: string, src0: number, src1: number, out0: number, more = {}) => ({ rush, src0, src1, out0, out1: out0 + src1 - src0, ...more });
+    const opens = { ...pack, cuts: [part('main', 20, 22, 0, { cold_open: true }), part('main', 0, 30, 2)] } as unknown as ReviewPack;
+    const two = { ...pack, cuts: [part('main', 0, 10, 0), part('cam', 3, 9, 10)] } as unknown as ReviewPack;
+    expect(startNow(opens, 'broll:x', { time: 23, ...liesOn(opens, 'broll:x', 23) })).toBe(23);
+    expect(startNow(two, 'broll:x', { time: 12, ...liesOn(two, 'broll:x', 12) })).toBe(12);
+  });
   it('goes to the feedback file and comes back from it', () => {
     const c = { ...change('caption:0123456789', { time: 4.5, on: { word: 4 } }), rev: 'aaaaaaaa' };
     const file = withChanges({ schema: 'rushes.feedback/1', decisions: [], notes: [] }, [c]);
