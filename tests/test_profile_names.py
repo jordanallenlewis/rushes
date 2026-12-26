@@ -11,10 +11,37 @@ from rushes import profiles as P
 from rushes.agent.tools import argv_for
 from rushes.contract import RushesError
 
-GOOD = ["promo-0.3-x", "v1.2", "My_style", "küche", "ku\u0308che", "calm--cuts", "a", "x" * 128, "é" * 100, "My style", "ブランド\u3000キット"]
+GOOD = [
+    "promo-0.3-x",
+    "v1.2",
+    "My_style",
+    "küche",
+    "ku\u0308che",
+    "calm--cuts",
+    "a",
+    "x" * 128,
+    "é" * 100,
+    "My style",
+    "ブランド\u3000キット",
+]
 BAD = ["", ".", "..", "../x", "x/..", "a/b", "a\\b", ".hidden", "_draft", "-p", "--set=a", "x.", "x ", " x", "a\nb", "a\x00b"]
 BAD += ["mine.toml", "Mine.TOML", "hub:a/b", "builtin:base", "mine@2", "mine~1", "a%2fb", "a?b", "a#b", "x" * 129, "a\u202eb"]
-BAD += ["a\u2028b", "a\u200bb", "a;b", "a$b", "a`b`", "a'b", "a&b", "a(b)", "a|b", "漢" * 100, "é" * 101, "CON", "nul.x", "com\u00b9"]
+BAD += [
+    "a\u2028b",
+    "a\u200bb",
+    "a;b",
+    "a$b",
+    "a`b`",
+    "a'b",
+    "a&b",
+    "a(b)",
+    "a|b",
+    "漢" * 100,
+    "é" * 101,
+    "CON",
+    "nul.x",
+    "com\u00b9",
+]
 
 
 def _cli(capsys, *argv: str) -> dict:

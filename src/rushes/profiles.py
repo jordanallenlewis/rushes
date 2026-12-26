@@ -311,7 +311,9 @@ def name_problem(name: object) -> str | None:
         return "a name starts with a letter or a digit"
     if name[-1].isspace():
         return "a name does not end in a space"
-    if bad := next((c for c in name if not (c.isalnum() or c in "._-\u200d" or unicodedata.category(c) in ("Mn", "Mc", "Zs", "So"))), None):
+    if bad := next(
+        (c for c in name if not (c.isalnum() or c in "._-\u200d" or unicodedata.category(c) in ("Mn", "Mc", "Zs", "So"))), None
+    ):
         return f"a name cannot hold {bad!r}"
     if name.endswith(".") or name.lower().endswith(".toml"):
         return "a name does not end in a dot or .toml"
