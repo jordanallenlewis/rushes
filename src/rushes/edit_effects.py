@@ -181,7 +181,9 @@ def waiting(ctx: Ctx, now: dict) -> dict | None:
     (edits, was), doc, (asks, waits) = last, edit_log.document(now), approve.wanted(ctx, now)
     if was == asks and not _changed(edits, doc):
         return None
-    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits, made=_made(ctx) if not waits else ())
+    # only a run that stopped at a question made a part of it, and only when it followed the storyboard as it is now
+    made = _made(ctx) if _waits(ctx) and not waits and asks == approve.asked(ctx) else ()
+    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits, made=made)
 
 
 def _made(ctx: Ctx) -> set[str]:
