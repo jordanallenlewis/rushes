@@ -1097,6 +1097,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
+            _board_stale(ctx, st["stages"], name)
             if name in REGISTRY:
                 s["edits"] = edits_asked(ctx, REGISTRY[name])
         s.update(status=status, at=now(), **info)
@@ -1106,6 +1107,21 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st["history"] = st["history"][-500:]
         st["schema"] = STATE_SCHEMA
         write_artifact(state_path(ctx), "state", st)
+
+
+def _board_stale(ctx: Ctx, records: dict, made: str) -> None:
+    """``made`` has a new result: what was made from the one before follows no approval until a run makes or reuses it
+    (``_board_seen``)."""
+    rows = {n: [r, b] if isinstance(b := r.get("before"), dict) else [r] for n, r in records.items() if n != made}
+    if not any(r.get("board") for both in rows.values() for r in both):
+        return
+    deps, reached = stage_graph(ctx.profile), {made}
+    for n in STAGE_NAMES:  # in this order every step comes after the ones it reads
+        if reached & deps.get(n, set()):
+            reached.add(n)
+            for r in rows.get(n, []):
+                if r.get("board"):
+                    r["board"] = ""  # not taken away: that would read as a record of a version that says nothing
 
 
 def _board_seen(ctx: Ctx, name: str) -> None:

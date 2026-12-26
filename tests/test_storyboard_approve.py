@@ -308,6 +308,13 @@ def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_a
     assert _standing(run) == {"status": "done", "ready": "storyboard"}, "the cut is still the one from before"
     assert go(here, capsys, "--to", "captions")[0] == 0
     assert _standing(run) == {"status": "done", "ready": "storyboard"}, "no step is held, and the video is the old one"
+    # the render made first, from the cut of before, and the cut after it: that video is of both
+    edit(here, f"beats/{a['id']}/end", None, "seven a")
+    assert approve_cli(here) == 0 and go(here, capsys, "--from", "moves", "--to", "render")[0] == 0
+    assert go(here, capsys, "--to", "captions")[0] == 0
+    assert _standing(run) == {"status": "done", "ready": "storyboard"}
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "seven b")
+    assert approve_cli(here) == 0
     # a build that failed beside the video, and only that step tried again: the video is the approved one
     broken = pytest.MonkeyPatch()
     broken.setattr(pipeline.REGISTRY["thumbnails"], "fn", lambda c: 1 / 0)
