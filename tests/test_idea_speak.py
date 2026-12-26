@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes import made_facts
+from rushes import made_facts, profiles
 from rushes.contract import RushesError
 from rushes.idea import script, speak
 from rushes.media import audio_streams, count_frames, probe, video_stream
@@ -190,13 +190,13 @@ def test_two_silent_lines_are_two_recordings(made):
     assert a != b
 
 
-def test_the_last_line_has_room_to_rest(made):
-    """The film ended while its last drawing was still being drawn."""
+def test_every_line_has_room_to_rest(made):
+    """The film ended while its last drawing was still being drawn. Any line can become the last one, so all have the room,
+    and a line that is added leaves the others as they are."""
     _, doc, got = made(lines=["Rain falls down.", "Rain falls here."])
-    a, b = (r["seconds"] for r in got["lines"])
-    assert b - a == pytest.approx(speak.LAST_S - speak.TAIL_S, abs=0.05)
+    room = profiles.load("idea").get("cut.tail")
+    rows = speak.Ledger(made.take).rows
+    assert len(rows) == 2 and all(r["seconds"] - r["span"][1] >= room for r in rows.values())
     script.change(doc, [{"do": "add", "text": "Rain falls there."}])
     script.save(made.take, doc)
-    _, _, got = made()
-    assert got["made"] == ["line-0200.mov", "line-0300.mov"]  # it is not the last one any more
-    assert got["lines"][1]["seconds"] == pytest.approx(a, abs=0.05)
+    assert made()[2]["made"] == ["line-0300.mov"]

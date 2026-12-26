@@ -14,17 +14,20 @@ Invariants:
 from __future__ import annotations
 
 import difflib
+import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from ..artifacts import read_artifact, write_artifact
+from ..cache import read_text_shared
 from ..contract import RushesError
 from ..media import VIDEO_EXT
 
 FILE = "script.json"
 FILES = "line-{:04d}.mov"
-IS_LINE = re.compile(r"line-(\d{4})\.\w+$")
+IS_LINE = re.compile(r"line-(\d{4})\.mov")
 STEP = 100  # between two new lines, so that others fit in between
 SECONDS = 30.0
 WORDS_S = 2.5  # words a voice says in a second
@@ -84,13 +87,41 @@ def path(take: Path) -> Path:
 
 
 def there(take: Path) -> bool:
-    return path(take).is_file()
+    """Whether the project was made from an idea. Another program's ``script.json``, or a link, is none of ours."""
+    p = path(take)
+    return not p.is_symlink() and p.is_file() and _ours(p)
+
+
+def in_the_way(take: Path) -> str:
+    """Why a folder is no place for a new video from an idea, or "". What Rushes will write there may be somebody's already."""
+    from ..project_desk import sources  # noqa: PLC0415
+
+    if there(take):
+        return "has a script already"
+    if sources(take):
+        return "holds recordings"
+    mine = re.compile(r"(line-\d{4}\..+|transcript\.(srt|vtt|json)|words\.json|script\.json)")
+    names = sorted(p.name for p in take.iterdir() if mine.fullmatch(p.name))
+    return f"holds {names[0]}, and Rushes writes a file of that name" if names else ""
+
+
+def _ours(p: Path) -> bool:
+    try:
+        doc = json.loads(read_text_shared(p))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(doc, dict) and str(doc.get("schema")).startswith("rushes.script/")
+
+
+def read(p: Path) -> dict:
+    """The script in ``p``, checked."""
+    return complete(read_artifact(p, "script"))
 
 
 def load(take: Path) -> dict:
     if not there(take):
         raise RushesError("usage", "There is no script here yet.", fix=f'rushes idea new {take} --idea "one sentence"')
-    return complete(read_artifact(path(take), "script"))
+    return read(path(take))
 
 
 def save(take: Path, doc: dict) -> dict:
@@ -98,24 +129,39 @@ def save(take: Path, doc: dict) -> dict:
     return doc
 
 
+def clean(text: Any) -> str:
+    """Text on one line, without what no voice says and no file holds: control characters and broken halves of letters."""
+    return " ".join("".join(" " if unicodedata.category(c) in ("Cc", "Cs", "Co", "Cn") else c for c in str(text)).split())
+
+
 def complete(doc: dict) -> dict:
     """The document with a number for every line, in the order of the lines, and a picture for each."""
-    lines = doc["lines"]
+    lines, gone = doc["lines"], set(doc.get("gone") or [])
     given = [ln["n"] for ln in lines if "n" in ln]
     if len(set(given)) < len(given) or given != sorted(given):
         raise RushesError("usage", "The numbers of the lines are not in rising order.", fix="leave `n` out: Rushes counts them")
+    for k in ("idea", "title", "point", "voice"):
+        if k in doc:
+            doc[k] = clean(doc[k])
     for k, ln in enumerate(lines):
-        ln["say"] = " ".join(str(ln["say"]).split())
+        for name in ("say", "why", "source", "title"):
+            if name in ln:
+                ln[name] = clean(ln[name])
         if "n" not in ln:
             before = lines[k - 1]["n"] if k else 0
-            ln["n"] = _between(before, next((x["n"] for x in lines[k + 1 :] if "n" in x), None))
+            ln["n"] = _between(before, next((x["n"] for x in lines[k + 1 :] if "n" in x), None), gone)
         ln.setdefault("picture", dict(AUTO))
     return doc
 
 
-def _between(before: int, after: int | None) -> int:
-    n = before + STEP if after is None else (before + after) // 2
-    if n in (before, after) or n > 9999:
+def _between(before: int, after: int | None, gone: set[int] = frozenset()) -> int:  # type: ignore[assignment]
+    """A number between two lines that no line ever had: the storyboard may still know what was done to an old one."""
+    if after is None:
+        n = max([before, *gone]) // STEP * STEP + STEP
+    else:
+        middle = (before + after) // 2
+        n = next((k for d in range(after - before) for k in (middle + d, middle - d) if before < k < after and k not in gone), 0)
+    if not before < n <= 9999:
         raise _no("There is no room for another line at this place.", "change the words of a line next to it")
     return n
 
@@ -132,12 +178,18 @@ def filmed(line: dict) -> bool:
 
 def seconds_of(text: str) -> float:
     """About how long a voice needs for these words, with the pause around them."""
-    return len(text.split()) / WORDS_S + PAUSE_S
+    return words_in(text) / WORDS_S + PAUSE_S
+
+
+def words_in(text: str) -> int:
+    """How many words a text has. A script without spaces has about one for two of its signs."""
+    signs = len(re.findall(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]", text))
+    return max(len(text.split()) - (1 if signs else 0), 0) + (signs + 1) // 2 if signs else len(text.split())
 
 
 def new(idea: str, *, title: str = "", lines: list[dict] | None = None, by: str = "person", **more: Any) -> dict:
-    idea = " ".join(str(idea).split())
-    if not idea:
+    idea = clean(idea)
+    if not re.search(r"\w", idea):
         raise RushesError("usage", "The idea is empty.", fix="say in one sentence what the video should be")
     if len(idea) > 2000:
         raise RushesError("usage", "The idea is longer than 2000 letters.", fix="say it shorter; the lines can hold the rest")
@@ -145,25 +197,15 @@ def new(idea: str, *, title: str = "", lines: list[dict] | None = None, by: str 
 
 
 # ------------------------------------------------------------------------------------------------------- looked over
-def english(language: str) -> bool:
-    return language.split("-")[0].lower() in ("en", "auto", "")
-
-
-def unsourced(text: str, known: str, language: str = "en") -> str | None:
-    """The number or the name in ``text`` that ``known`` does not hold, or None. In other languages a capital says nothing
-    about a name, so only the numbers are looked at."""
-    from ..storyboard.propose import _facts, unsupported  # noqa: PLC0415 - the rule for every text of a storyboard
-
-    if english(language):
-        why = unsupported(text, known)
-        return why and why.removesuffix(" is not in the recordings")
-    have = _facts(known) | set(re.findall(r"\d+", known))
-    odd = sorted(n for n in _facts(text) if n not in have and n.isdigit())
-    return f"the number {odd[0]}" if odd else None
+def writer(doc: dict, ln: dict) -> str:
+    return str(ln.get("by") or doc.get("by") or "person")
 
 
 def problems(doc: dict, take: Path | None = None, language: str = "en") -> list[dict]:
     """What is wrong with a script: ``{line, say, must}``, ``line`` the place of the line (0: the whole script)."""
+    from .facts import unsourced  # noqa: PLC0415
+
+    language = str(doc.get("language") or language)
     out: list[dict] = []
 
     def tell(line: int, say: str, must: bool = True) -> None:
@@ -171,24 +213,27 @@ def problems(doc: dict, take: Path | None = None, language: str = "en") -> list[
 
     said: dict[str, int] = {}
     for k, ln in enumerate(doc["lines"], 1):
-        words = ln["say"].split()
+        words = words_in(ln["say"])
         if not re.search(r"\w", ln["say"]):
             tell(k, "it has no words")
             continue
-        if len(words) > LINE_WORDS:
-            tell(k, f"it has {len(words)} words; one part of a video holds at most {LINE_WORDS}. Make two lines of it")
+        if words > LINE_WORDS:
+            tell(k, f"it has {words} words; one part of a video holds at most {LINE_WORDS}. Make two lines of it")
         same = re.sub(r"\W+", " ", ln["say"].lower()).strip()
         if same in said:
             tell(k, f"it says the same as line {said[same]}", must=False)
         said.setdefault(same, k)
         if (odd := unsourced(ln["say"], doc["idea"], language)) and not ln.get("source"):
-            tell(k, f"{odd} is not in your idea. Say where it comes from (source), or take it out")
+            # a person is their own source, and may still have mistyped; anybody else has to name one
+            tell(k, f"{odd} is not in your idea. Say where it comes from (source), or take it out", writer(doc, ln) != "person")
+        if ln.get("record") and ln.get("recorded", ln["say"]) != ln["say"]:
+            tell(k, f"your recording says “{ln['recorded']}”. Record the line again, or let the voice speak it", must=False)
         for why in _picture_problems(ln, take, language):
             tell(k, why)
     known = " ".join([doc["idea"], *(ln["say"] for ln in doc["lines"])])
     for name in ("title", "point"):
         if odd := unsourced(str(doc.get(name) or ""), known, language):
-            tell(0, f"the {name}: {odd} is said nowhere in the script")
+            tell(0, f"the {name}: {odd} is said nowhere in the script", str(doc.get("by") or "person") != "person")
     total, wanted = sum(seconds_of(ln["say"]) for ln in doc["lines"]), doc.get("seconds")
     if total > 180:
         tell(0, f"it is about {total:.0f} s long; a video from an idea is at most 180 s")
@@ -206,8 +251,9 @@ def _picture_problems(ln: dict, take: Path | None, language: str) -> list[str]:
             return ["its picture names no file"]
         if Path(name).name != name:
             return [f"its picture is named by a path ({name}). Put the file in the project and give its name"]
-        if take is not None and not (Path(take) / name).is_file():
-            return [f"its picture {name} is not in the project"]
+        if take is not None and name not in (there := {f.name for f in Path(take).iterdir() if f.is_file()}):
+            near = next((f for f in sorted(there) if f.lower() == name.lower()), "")  # some systems open it, others do not
+            return [f"its picture {name} is not in the project" + (f". There is {near}: write it like that" if near else "")]
     if kind in ("make", "find") and not pic.get("say"):
         return ["its picture does not say what is to be seen (say)"]
     if kind == "drawn":
@@ -224,7 +270,7 @@ def must(found: list[dict]) -> list[str]:
     ]
 
 
-def refuse(doc: dict, take: Path | None, language: str) -> None:
+def refuse(doc: dict, take: Path | None, language: str = "en") -> None:
     """Stop here when the script is not good enough to be spoken."""
     if bad := must(problems(doc, take, language)):
         more = f" ({len(bad) - 3} more)" if len(bad) > 3 else ""
@@ -234,20 +280,26 @@ def refuse(doc: dict, take: Path | None, language: str) -> None:
 
 
 # ------------------------------------------------------------------------------------------------------------- changes
-def change(doc: dict, wanted: Any, own: Any = None) -> list[str]:
+def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[str]:
     """Carry out ``wanted`` (``CHANGE_SCHEMA``) on ``doc`` and say what was done. ``own(line, file)`` takes a person's
-    recording into the project and gives its name."""
+    recording into the project and gives its name; ``by``: who asks for it."""
     import copy  # noqa: PLC0415
 
     import jsonschema  # noqa: PLC0415
 
+    from ..artifacts import _validator  # noqa: PLC0415
+
     bad = next(iter(sorted(jsonschema.Draft202012Validator(CHANGE_SCHEMA).iter_errors(wanted), key=str)), None)
     if bad is not None:
         raise _no(f"This change is not understood: {bad.message[:200]}", "see docs/how-to/idea.md")
+    shape = _validator("script").schema["$defs"]["picture"]
+    for c in wanted:
+        if "picture" in c and (e := next(jsonschema.Draft202012Validator(shape).iter_errors(c["picture"]), None)):
+            raise _no(f"This picture is not understood: {e.message[:200]}", "see docs/how-to/idea.md")
     new_, said = copy.deepcopy(doc), []
     places = [ln["n"] for ln in new_["lines"]]  # lines keep these places for the whole call
     for c in wanted:
-        said.append(_one(new_, c, places, own))
+        said.append(_one(new_, c, places, own, by))
     if not new_["lines"]:
         raise _no("A script needs at least one line.", "keep one")
     complete(new_)
@@ -265,8 +317,8 @@ def _validate(doc: dict) -> None:
         raise _no(f"{at}: {e.message[:200]}", "see docs/how-to/idea.md")
 
 
-def _one(doc: dict, c: dict, places: list[int], own: Any) -> str:
-    do, lines, text = c["do"], doc["lines"], " ".join(str(c.get("text") or "").split())
+def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
+    do, lines, text = c["do"], doc["lines"], clean(c.get("text") or "")
     if do in ("title", "point", "voice"):
         if not text and do != "voice":
             raise _no(f"{do} needs `text`", "say the words")
@@ -275,7 +327,7 @@ def _one(doc: dict, c: dict, places: list[int], own: Any) -> str:
     if do == "add":
         if not text:
             raise _no("add needs `text`", "say the words of the new line")
-        after = c.get("after", len(places))
+        after = int(c.get("after", len(places)))
         if after > len(places):
             raise _no(f"There is no line {after}.", f"the script has {len(places)} lines")
         behind = places[after] if after < len(places) else 10_000  # also when that line went in this call
@@ -283,28 +335,36 @@ def _one(doc: dict, c: dict, places: list[int], own: Any) -> str:
         if len(lines) >= LINES_MOST:
             raise _no(f"A script has at most {LINES_MOST} lines.", "take one out first")
         before, next_ = lines[at - 1]["n"] if at else 0, lines[at]["n"] if at < len(lines) else None
-        row = {"n": _between(before, next_), "say": text, **{k: c[k] for k in ("why", "source", "picture") if k in c}}
+        row = {
+            "n": _between(before, next_, set(doc.get("gone") or [])),
+            "say": text,
+            "by": by,
+            **{k: c[k] for k in ("why", "source", "picture") if k in c},
+        }
         lines.insert(at, row)
         return f"New line {at + 1}: “{text}”"
     if "line" not in c:
         raise _no(f"{do} needs `line`", "name a line by its place; 1 is the first")
-    n = c["line"]
+    n = int(c["line"])
     row = next((ln for ln in lines if n <= len(places) and ln["n"] == places[n - 1]), None)
     if row is None:
         raise _no(f"There is no line {n}.", f"the script has {len(places)} lines")
     if do == "remove":
         lines.remove(row)
+        doc["gone"] = sorted({*(doc.get("gone") or []), row["n"]})
         return f"Line {n} is gone."
     if do == "say":
         if not text:
             raise _no("say needs `text`", "to take the line out use remove")
-        row["say"] = text
+        row |= {"say": text, "by": by}
         row.pop("source", None)  # it was about the words before
         if c.get("source"):
             row["source"] = c["source"]
         if row["picture"]["kind"] == "drawn":  # it was tied to words that may be gone
             row["picture"] = dict(AUTO)
             return f"Line {n} says: “{text}”. Its drawing follows the new words."
+        if row.get("record") and row.get("recorded") != text:
+            return f"Line {n} is to say: “{text}”. It is still your recording of the words before: record it again."
         return f"Line {n} says: “{text}”"
     if do == "why":
         row["why"] = text
@@ -316,10 +376,11 @@ def _one(doc: dict, c: dict, places: list[int], own: Any) -> str:
         return f"Line {n} shows: {picture_text(row)}"
     if do == "speak":
         row.pop("record", None)
+        row.pop("recorded", None)
         return f"Line {n} is said by the made voice again."
     if "file" not in c or own is None:
         raise _no("record needs `file`", "name the recording of this line")
-    row["record"] = own(row, c["file"])
+    row |= {"record": own(row, c["file"]), "recorded": row["say"]}
     return f"Line {n} is your own recording {Path(c['file']).name}."
 
 
@@ -348,13 +409,13 @@ def view(doc: dict, take: Path, language: str) -> dict:
         {
             "line": k, "n": ln["n"], "say": ln["say"], "seconds": round(seconds_of(ln["say"]), 1), "why": ln.get("why", ""),
             "picture": ln["picture"], "shows": picture_text(ln), **{x: ln[x] for x in ("source", "record", "title") if x in ln},
-            "problems": [p["say"] for p in found if p["line"] == k],
+            "by": writer(doc, ln), "problems": [p["say"] for p in found if p["line"] == k],
         }
         for k, ln in enumerate(doc["lines"], 1)
     ]  # fmt: skip
     return {
         "idea": doc["idea"], "title": doc["title"], "point": doc.get("point", ""), "by": doc.get("by", "person"),
-        **{k: doc[k] for k in ("model", "note", "voice") if doc.get(k)}, "seconds": round(sum(r["seconds"] for r in lines), 1),
+        **{k: doc[k] for k in ("model", "note", "voice", "language") if doc.get(k)}, "seconds": round(sum(r["seconds"] for r in lines), 1),
         "lines": lines, "problems": [p["say"] for p in found if not p["line"]], "ready": not must(found),
     }  # fmt: skip
 

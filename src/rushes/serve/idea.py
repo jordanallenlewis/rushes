@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import origin
 from ..cache import file_lock
 from ..contract import RushesError
 from . import guard
@@ -38,10 +39,7 @@ def _has(take: Path) -> bool:
     """Whether the project has a script of its own (a link out of the project is none)."""
     from ..idea import script  # noqa: PLC0415
 
-    try:
-        return guard.confine(take, script.FILE).is_file()
-    except guard.Refused:
-        return False
+    return script.there(take)
 
 
 def show(take: Path, prof: str, dirs: list[str]) -> dict:
@@ -74,7 +72,7 @@ def _free(take: str, makers: story_mod.Makers, runs: Runs) -> None:
 
 def new(take: Path, name: str, prof: str, flags: list[str], body: dict, makers: story_mod.Makers, runs: Runs) -> dict:
     """Start with the person's sentence: script, voice, storyboard."""
-    from .. import project_desk  # noqa: PLC0415
+    from ..idea import script  # noqa: PLC0415
 
     idea, seconds = body.get("idea"), body.get("seconds")
     if set(body) - {"idea", "seconds", "profile"} or not isinstance(idea, str) or NO_TEXT.search(idea):
@@ -92,12 +90,9 @@ def new(take: Path, name: str, prof: str, flags: list[str], body: dict, makers: 
         )
     with _ONE:
         _free(name, makers, runs)
-        if _has(take):
-            raise RushesError(
-                "usage", "This project has a script already.", fix="Change it in the storyboard, or make a new project."
-            )
-        if project_desk.sources(take):
-            raise RushesError("usage", "This project holds recordings.", fix="Make a new project for the idea.")
+        if why := script.in_the_way(take):
+            fix = "Change it in the storyboard, or make a new project." if _has(take) else "Make a new project for the idea."
+            raise RushesError("usage", f"This project {why}.", fix=fix)
         what = ["idea", "new", name, f"--idea={idea}", "--until", "storyboard"]
         what += [f"--seconds={seconds:g}"] if seconds is not None else []
         # the list of projects leaves out a folder without a recording or a run, and the page then says it is gone
@@ -132,7 +127,7 @@ def change(
             raise RushesError("usage", "This project has no script.", fix="Start a new project from an idea.")
         with file_lock(speak.folder(take) / "script.lock"):
             doc = script.load(take)
-            said = script.change(doc, wanted)
+            said = script.change(doc, wanted, by=origin.at_page())
             script.save(take, doc)
         making = makers.start(name, prof, flags, ["idea", "make", name])
     return {"changed": said, "script": show(take, prof, dirs), "making": making}

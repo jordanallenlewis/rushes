@@ -36,9 +36,17 @@ Without a voice the video is silent and its words are on the screen. Rushes says
 - **An AI service**, when one is [set up](../agents.md#using-a-model-inside-the-pipeline). One on this computer comes first.
 - **Nobody.** Then the video says only your own sentence, in clear parts. `--no-model` asks for that.
 
-**Facts.** A number or a name you did not say needs a source beside its line, or the script is not spoken. An AI service cannot
-give a source, so it cannot bring in a number. An agent can, and you see the source in the storyboard. Rushes does not check whether
-a sentence is true: read every line that somebody else wrote.
+**Facts.** What you write yourself counts as yours; Rushes only points out a number or a name that is not in your idea. When
+somebody
+else writes, such a number or name needs a source beside its line, or the script is not spoken. An AI service cannot give a
+source, so it cannot bring in a number. An agent can, and you see the source in the storyboard. Rushes finds English number
+words and
+names inside a sentence, not a name at its very start, and it does not check whether a sentence is true: read every line that
+somebody else wrote.
+
+**Other languages.** Rushes knows English, German, French, Spanish, Italian, Portuguese and Dutch by their small words and
+asks the voice
+program for that language. For another one put `"language": "pl"` into a JSON script.
 
 ## 3. Where it stops
 
@@ -79,7 +87,8 @@ stay approved.
 ```
 
 - `auto`: what the words name is drawn. Where they name nothing, the words stand large.
-- `drawn`: each pictogram comes on its word. A number beside it ("100 flowers") is counted out. `rushes idea drawings --find flower`
+- `drawn`: the first pictogram stands from the start of the line, each other one comes on its word. A number beside it ("100
+  flowers") is counted out. `rushes idea drawings --find flower`
   lists what there is. A whole [scene](../stages/scenes.md#change-one-by-hand) goes in `scene`.
 - `file`: a picture or a clip in the project folder.
 - `make`: an [image service](../generate.md) makes it. Without one the storyboard asks for the shot.
@@ -91,4 +100,5 @@ stay approved.
 - When a word is said inside its line is estimated unless `rushes[align]` is installed, so a drawing can miss its word by a few
   tenths of a second.
 - A script holds up to 40 lines and 180 seconds.
+- The video is a little longer than the storyboard says: a breath between the lines and a rest at the end come with the cut.
 - The vertical cut waits when its storyboard is not part for part the one you approved.

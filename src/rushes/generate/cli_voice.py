@@ -7,7 +7,7 @@ a minimal environment and a timeout, like ``ManifestCliProvider``. Rushes sends 
 description; it never sends a voice sample.
 
 Invariants:
-- Placeholders are whole words in one argument (``{text}``, ``{output}``, ``{voice}``, ``{workdir}``); the substituted
+- Placeholders are whole words in one argument (``{text}``, ``{output}``, ``{voice}``, ``{language}``, ``{workdir}``); the substituted
   value is never parsed as a template, so the text (quotes, braces, a leading ``-``) stays exactly one argument.
 - ``available()`` is true only when the command's program is on ``PATH``. On Windows a batch file does not count: its
   interpreter would run parts of the text as commands (``rushes.procs.program_for_text``).
@@ -26,7 +26,7 @@ from typing import Any
 from ..procs import program_for_text, run_group
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, get, register
 
-PLACEHOLDER = re.compile(r"\{(text|output|voice|workdir)\}")
+PLACEHOLDER = re.compile(r"\{(text|output|voice|language|workdir)\}")
 
 
 def _command(settings: dict[str, Any] | None) -> list[str]:
@@ -72,7 +72,13 @@ class CliVoiceProvider(Provider):
         with tempfile.TemporaryDirectory(prefix="rushes-voice-", dir=request.output.parent) as temp:
             workdir = Path(temp).resolve()
             output = workdir / f"voice{request.output.suffix or '.wav'}"
-            values = {"text": request.prompt, "output": str(output), "voice": voice, "workdir": str(workdir)}
+            values = {
+                "text": request.prompt,
+                "output": str(output),
+                "voice": voice,
+                "language": str(request.options.get("language") or "en"),
+                "workdir": str(workdir),
+            }
             command = [_fill(part, values) for part in template]
             env = [str(name) for name in request.settings.get("env") or []]
             try:

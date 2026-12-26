@@ -51,8 +51,8 @@ def stand_in(c, tmp_path, how):
     c.app.state.makers.prefix = [sys.executable, str(tmp_path / "maker.py"), how]
 
 
-def written(take, lines=LINES):
-    script.save(take, script.new(IDEA, title="The boat", lines=[{"say": x} for x in lines]))
+def written(take, lines=LINES, **more):
+    script.save(take, script.new(IDEA, title="The boat", lines=[{"say": x} for x in lines], **more))
     return (take / script.FILE).read_bytes()
 
 
@@ -85,7 +85,7 @@ def test_the_page_is_told_that_it_is_there(client):
 
 def test_the_script_as_the_command_shows_it(client, take):
     assert say(client.get(URL), 200) == {"state": "none"}
-    written(take, [LINES[0], "It cost 42 dollars."])
+    written(take, [LINES[0], "It cost 42 dollars."], by="agent")
     got = say(client.get(URL), 200)
     assert got["state"] == "ready" and got["ready"] is False and got["title"] == "The boat"
     assert [(x["line"], x["n"], x["say"]) for x in got["lines"]] == [(1, 100, LINES[0]), (2, 200, "It cost 42 dollars.")]

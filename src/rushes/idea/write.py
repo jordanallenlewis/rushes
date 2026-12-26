@@ -91,7 +91,7 @@ def by_model(ctx: Any, idea: str, seconds: float) -> tuple[dict | None, str]:
     from ..disclosure import bound  # noqa: PLC0415
     from ..llm import ask_tiers  # noqa: PLC0415
 
-    language = str(ctx.p("transcribe.language", "en"))
+    language = language_of(idea) or str(ctx.p("transcribe.language", "en"))
     pictures = generate.image_ready(ctx, prompted=True)[0] is not None
 
     def check(data: Any) -> list[str]:
@@ -133,23 +133,56 @@ _SHOW = re.compile(
     r"^(?:please\s+)?(?:show|explain|tell)\s+(?:me\s+|us\s+|people\s+)?(?=(?:how|why|what|when|where|that)\b)", re.I
 )
 _APART = re.compile(r"\s*(?:;|\s[–—-]\s|,?\s+(?:and\s+then|then)\s+)\s*")  # where one sentence is two
+_IF = re.compile(r"^(?:if|when|once|unless|as soon as|after|until|since|because)\b", re.I)  # its "then" belongs to it
+_STOPS = re.compile(r"(?<=[.!?])\s+")
+_SHORT_FORM = re.compile(r"(?:\b(?:St|Dr|Mr|Mrs|Ms|Prof|No|vs|etc|approx|Jr|Sr|Inc|Ltd)|\b[A-Za-z]|\b[ap]\.m|\b[ei]\.[ge])\.$")
+_COMMON = {  # small words by which a language is known; a sentence needs two of them, and more than of English
+    "en": "the a an of to in is are and that it for on with how why what show make about this",
+    "de": "der die das ein eine einen und ist sind nicht wie warum was mit von zu im den dem auf für über zeige macht",
+    "fr": "le la les un une des et est sont pas comment pourquoi que qui avec dans du au pour sur",
+    "es": "el la los las un una y es son no cómo por qué que con en del para sobre se",
+    "it": "il lo la gli un una e è sono non come perché che con nel della del per su si",
+    "pt": "o a os as um uma e é são não como por que com em do da para sobre se",
+    "nl": "de het een en is zijn niet hoe waarom wat met van te in op voor over",
+}
 
 
-def by_rule(idea: str, seconds: float = script.SECONDS, why: str = "") -> dict:
+def language_of(text: str) -> str:
+    """The language of a sentence by its small words, or "" when they do not tell."""
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    hits = {code: sum(w in set(common.split()) for w in words) for code, common in _COMMON.items()}
+    best = max(hits, key=lambda c: (hits[c], c == "en"))
+    rest = max(n for c, n in hits.items() if c != best)
+    return best if hits[best] >= 2 and hits[best] > rest or hits[best] == rest and best == "en" and rest else ""
+
+
+def sentences(text: str) -> list[str]:
+    """The sentences of a text; "St. Louis" and "5 p.m." end none."""
+    out: list[str] = []
+    for part in _STOPS.split(text):
+        if out and _SHORT_FORM.search(out[-1]):
+            out[-1] += f" {part}"
+        else:
+            out.append(part)
+    return out
+
+
+def by_rule(idea: str) -> dict:
     """The person's own words as a script: without the "make a video about", a line per sentence or clear part of one."""
-    idea = " ".join(idea.split())
+    idea = script.clean(idea)
     rest = _SHOW.sub("", _ASKS.sub("", idea)) or idea
     lines: list[str] = []
-    for sentence in re.split(r"(?<=[.!?])\s+", rest):
-        parts = [p.strip(" ,") for p in _APART.split(sentence)]
+    for sentence in sentences(rest):
+        parts = [sentence] if _IF.match(sentence) else [p.strip(" ,") for p in _APART.split(sentence)]
         if len(parts) > 1 and any(len(p.split()) < 4 for p in parts):
             parts = [sentence]
         lines += [p for part in parts for p in _short(part)]
     lines = [ln[:1].upper() + ln[1:] + ("" if ln[-1:] in ".!?…" else ".") for ln in lines if re.search(r"\w", ln)]
     first = lines[0].rstrip(".!?…") if lines else idea
     title = first if len(first) <= 70 else first[:70].rsplit(" ", 1)[0].rstrip(",;:")
-    note = "This says only your own words: nothing was written for you" + (f" ({why})" if why else "") + "."
-    note += " Add lines, or let an agent or an AI service write."
+    note = (
+        "This says only your own words, because no AI service wrote for you. Add lines, or let an agent or an AI service write."
+    )
     if (more := len(lines) - script.LINES_MOST) > 0:
         note += f" A script holds {script.LINES_MOST} lines: the last {more} of your text are not in it."
     rows: list[dict] = [{"say": ln} for ln in lines[: script.LINES_MOST]]
@@ -171,13 +204,19 @@ def _short(sentence: str) -> list[str]:
 
 def written(ctx: Any, idea: str, seconds: float, *, model: bool = True) -> dict:
     """The script of a sentence, by the best writer there is."""
-    why = ""
     if model:
         got, why = by_model(ctx, idea, seconds)
         if got is not None:
-            return got
+            return _tongue(got)
         log(f"idea: no model wrote the script ({why}); it says the person's own words")
-    return by_rule(idea, seconds, why)
+    return _tongue(by_rule(idea))
+
+
+def _tongue(doc: dict) -> dict:
+    """Note the language of the script where its words tell it: the voice speaks it."""
+    if "language" not in doc and (code := language_of(" ".join([doc["idea"], *(ln["say"] for ln in doc["lines"])]))):
+        doc["language"] = code
+    return doc
 
 
 def from_text(idea: str, text: str, by: str, seconds: float | None = None) -> dict:
@@ -192,33 +231,39 @@ def from_text(idea: str, text: str, by: str, seconds: float | None = None) -> di
     if not rows:
         raise RushesError("usage", "The script has no lines.", fix="write one line of the video per line")
     more = {"seconds": seconds} if seconds else {}
-    return script.complete(script.new(idea, title=title, lines=rows, by=by, **more))
+    return _tongue(_whole(script.new(idea, title=title, lines=rows, by=by, **more)))
+
+
+def _whole(doc: dict) -> dict:
+    """The script with its numbers, once its shape is right."""
+    script._validate(doc)  # noqa: SLF001
+    script.complete(doc)
+    script._validate(doc)  # noqa: SLF001 - what was left of a text that held only odd signs
+    return doc
 
 
 def from_file(idea: str, path_text: str, by: str, seconds: float | None = None) -> dict:
     """A script as text or as the document's JSON (``{title, point, lines}``)."""
     import json  # noqa: PLC0415
 
-    if not path_text.lstrip().startswith(("{", "[")):
+    if not re.match(r"\s*(\{|\[\s*[\]{])", path_text):  # "[Music]" is a line, "[{" a list
         return from_text(idea, path_text, by, seconds)
     try:
         doc = json.loads(path_text)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise RushesError("usage", f"the script is not JSON ({e})", fix="see docs/how-to/idea.md") from None
     doc = {"lines": doc} if isinstance(doc, list) else doc
     if (
         not isinstance(doc, dict)
         or not isinstance(doc.get("lines"), list)
-        or not all(isinstance(x, dict) and x.get("say") for x in doc["lines"])
+        or not all(isinstance(x, dict) and isinstance(x.get("say"), str) for x in doc["lines"])
     ):
         raise RushesError("usage", "a script needs `lines`, each with `say`", fix="see docs/how-to/idea.md")
-    keep = {k: doc[k] for k in ("point", "voice", "seconds") if k in doc}
+    keep = {k: doc[k] for k in ("point", "voice", "seconds", "language") if k in doc}
     if seconds:
         keep["seconds"] = seconds
     out = script.new(idea or str(doc.get("idea") or ""), title=str(doc.get("title") or ""), lines=doc["lines"], by=by, **keep)
-    script.complete(out)
-    script._validate(out)  # noqa: SLF001
-    return out
+    return _tongue(_whole(out))
 
 
 def project_name(idea: str) -> str:

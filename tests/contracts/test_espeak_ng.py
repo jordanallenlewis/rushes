@@ -34,8 +34,9 @@ def argv(monkeypatch, tmp_path):
 
 
 def test_the_command_honours_the_contract(argv):
-    want = {**CONTRACT["argv"], "-w": argv[argv.index("-w") + 1]}
+    want = {**CONTRACT["argv"], "-v": "en", "-w": argv[argv.index("-w") + 1]}
     assert argv[0] == "espeak-ng" and argv[-2:] == ["--", LINE]
+    assert CONTRACT["argv"]["-v"] == "{language}"
     assert contracts.argv_mismatches(argv, want) == [] and want["-w"].endswith(".wav")
 
 

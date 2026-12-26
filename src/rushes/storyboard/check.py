@@ -57,6 +57,7 @@ SURE_S = 1.5  # a shorter stretch can be recognised, but its sound alone never m
 SPOTS, KNOWN, DETAIL, SPOT_PX = 6, 12, 200, 960
 CLEARLY = 1.5  # times as many points as the right part has: then another part is shown
 MOVED = 0.4  # of an approved push-in that has to be in the finished picture
+PLACE = 0.02  # of the frame: large words this far from where they were approved stand somewhere else
 GROWS = 0.03  # the least growth that can be told from none (measured where nothing moves: 0.9 % at most)
 INK = 0.01  # of a caption's box that has its colours; a bright picture has them too, so this is never a fault
 FAR = 22.0  # 8-bit levels: twice as far from its own drawing, a card is not there (finished edits: 20 at most)
@@ -323,6 +324,18 @@ class _Look:
         """What the finished video shows that differs from the ask, where the step says it followed it."""
         fn = getattr(self, f"_{owner}")
         return fn(ask, state)
+
+    # ----------------------------------------------------------------------------------------------- the large words
+    def _spokentype(self, a: dict, state: str) -> str:
+        """The block as ``work/type.json`` has it: on its words and at its place. What the finished picture shows of it is
+        measured by the check ``large_type``."""
+        if a["key"] == "only" or state != "followed":
+            return ""
+        block = next((g for g in (self.docs.get("type") or {}).get("groups") or [] if abs(g["at"] - a["at"]) < START_S), None)
+        if block is None:
+            return "its large words are not in the video"
+        off = max(abs(block["box"][k] + block["box"][k + 2] / 2 - a["shown"]["place"][k]) for k in (0, 1))
+        return "its large words stand in another place" if off >= PLACE else ""
 
     # ------------------------------------------------------------------------------------------------- what is said
     def _cut(self, a: dict, state: str) -> str:

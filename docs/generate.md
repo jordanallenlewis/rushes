@@ -211,7 +211,7 @@ timeout_s = 60.0
 ```
 
 `command` is an argument list, never a shell string. `{text}` (the line), `{output}` (the file the program must write),
-`{voice}` (the voice description passed to `voice()`, else the table's `voice`) and `{workdir}` are replaced inside one
+`{voice}` (the voice description passed to `voice()`, else the table's `voice`), `{language}` (the code of the script's language, `en` where nobody says) and `{workdir}` are replaced inside one
 argument each; the text is never read as a template, so quotes, braces and spaces stay one argument. A text that starts
 with `-` is still one argument, but the program may read it as an option: put `--` before `{text}` when the program
 accepts it, as above. The program runs in a fresh temporary folder with a minimal environment (`PATH`, `HOME`, `USER`,

@@ -36,7 +36,6 @@ from ..cache import discard
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..ffpipe import Pipe
-from ..idea import script
 from ..llm import local_endpoint
 from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, stage
@@ -88,8 +87,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     edits = [ctx.take / "edits.json"]
     if not (ctx.p("scenes.enabled", False) or ctx.edits().get("scenes")):
         return edits
-    if script.there(ctx.take):
-        edits.append(scripted.path(ctx.take))
+    if written := scripted.path(ctx.take):
+        edits.append(written)
     there = [ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest")]
     return edits + [p for p in there if p.exists()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
 

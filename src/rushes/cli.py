@@ -2401,7 +2401,8 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
 
 def cmd_idea(args: argparse.Namespace) -> int:
     """A video from one sentence: the script, its recordings and storyboard, then the video."""
-    from .idea import draw, film, script, write  # noqa: PLC0415
+    from .cache import file_lock  # noqa: PLC0415
+    from .idea import draw, film, script, speak, write  # noqa: PLC0415
     from .profiles import ProfileNotFound, load  # noqa: PLC0415
 
     if args.action == "drawings":
@@ -2409,11 +2410,15 @@ def cmd_idea(args: argparse.Namespace) -> int:
         _out(args, {"drawings": rows}, "\n".join(rows) or "There is no drawing of that.")
         return 0
     prof = _load(args)
+    film.fits(prof)
     idea = " ".join((args.idea or "").split())
     text = _read_script(args.script) if args.script else None
     if args.seconds is not None and not 5 <= args.seconds <= 180:
         raise RushesError("usage", "a video from an idea is 5 to 180 seconds long", fix="--seconds 30")
+    by, doc = film.by_whom(), None
     if args.action == "new":
+        if idea and text is not None:  # a script that cannot be used leaves no folder behind
+            doc = write.from_file(idea, text, by, args.seconds)
         take = _idea_folder(args.take, idea, write)
     elif args.take is None:
         raise RushesError("usage", "which project?", fix=f"rushes idea {args.action} <folder>")
@@ -2422,19 +2427,16 @@ def cmd_idea(args: argparse.Namespace) -> int:
         if not take.is_dir():
             raise RushesError("usage", f"project folder not found: {take}", fix='make one: rushes idea new <folder> --idea "..."')
     run = _outdir(take, prof.name, None)
-    language, by = str(prof.get("transcribe.language") or "en"), film.by_whom()
+    language = str(prof.get("transcribe.language") or "en")
     if args.action == "show":
         d = script.view(script.load(take), take, language)
         _out(args, d, script.text_of(d))
         return 0
     if args.action == "change":
-        from .cache import file_lock  # noqa: PLC0415
-        from .idea import speak  # noqa: PLC0415
-
         with file_lock(speak.folder(take) / "script.lock"):
             doc = script.load(take)
             wanted = _given_json(args.do, "--do", script.CHANGE_SCHEMA["description"])
-            said = script.change(doc, wanted, lambda line, file: speak.own_recording(take, line, file))
+            said = script.change(doc, wanted, lambda line, file: speak.own_recording(take, line, file), by)
             script.save(take, doc)
         d = {"changed": said, **script.view(doc, take, language)}
         _out(args, d, "\n".join([*said, "", script.text_of(d), "", f"Then: rushes idea make {args.take} --profile {prof.name}"]))
@@ -2443,14 +2445,15 @@ def cmd_idea(args: argparse.Namespace) -> int:
     until = args.until or (film.STOPS[level] if args.action == "new" else {"make": "storyboard", "film": "film"}[args.action])
     if args.action == "new":
         _whose_project(take, run, prof)
-        if text is not None:
-            doc = write.from_file(idea, text, by, args.seconds)
-        else:
+        if doc is None:
             from .pipeline import Ctx  # noqa: PLC0415
 
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             doc = write.written(ctx, idea, args.seconds or script.SECONDS, model=not args.no_model)
-        script.save(take, doc)
+        with file_lock(speak.folder(take) / "script.lock"):
+            if script.there(take):  # somebody else began here meanwhile
+                raise RushesError("usage", f"{take.name} has a script already", fix="name another folder")
+            script.save(take, doc)
     if args.action == "new" or args.level:
         film.take_level(take, run, prof, level)
     d = {"take": str(take), "script": script.view(script.load(take), take, language)}
@@ -2503,14 +2506,9 @@ def _idea_folder(name: str | None, idea: str, write: Any) -> Path:
     take = Path(name).resolve() if name else write.free_folder(Path.cwd(), idea)
     if not take.is_dir():
         project_desk.new(take)
-    elif script.there(take):
-        raise RushesError(
-            "usage", f"{take.name} has a script already", fix=f"change it: rushes idea change {take}, or name another folder"
-        )
-    elif project_desk.sources(take):
-        raise RushesError(
-            "usage", f"{take.name} holds recordings", fix="name a new folder; add pictures to the project afterwards"
-        )
+    elif why := script.in_the_way(take):
+        fix = f"change it: rushes idea change {take}, or name another folder" if script.there(take) else "name a new folder"
+        raise RushesError("usage", f"{take.name} {why}", fix=fix)
     return take
 
 

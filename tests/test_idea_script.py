@@ -18,7 +18,7 @@ def says(doc, **kw):
 
 
 def test_a_fact_needs_a_source():
-    doc = a_script("Rain fills the barrel in 3 hours.", "A roof in Lisbon gives 40 litres.")
+    doc = a_script("Rain fills the barrel in 3 hours.", "A roof in Lisbon gives 40 litres.", by="agent")
     ((line, why, must),) = says(doc)
     assert (line, must) == (2, True) and "source" in why and "40" in why
     doc["lines"][1]["source"] = "the city's rain gauge, 2024"
@@ -37,6 +37,7 @@ def test_in_another_language_a_capital_is_no_name():
 
 
 def test_a_line_keeps_its_number():
+    """And a number of a line that is gone (100) is not given to another."""
     doc = a_script("One.", "Two.", "Three.")
     assert [ln["n"] for ln in doc["lines"]] == [100, 200, 300]
     said = script.change(doc, [
@@ -47,7 +48,7 @@ def test_a_line_keeps_its_number():
         {"do": "add", "after": 0, "text": "The start."},
     ])  # fmt: skip
     assert [(ln["n"], ln["say"]) for ln in doc["lines"]] == [
-        (100, "The start."), (200, "Two."), (250, "Between two and three."), (300, "Three, again."), (400, "The end."),
+        (101, "The start."), (200, "Two."), (250, "Between two and three."), (300, "Three, again."), (400, "The end."),
     ]  # fmt: skip
     assert len(said) == 5
 

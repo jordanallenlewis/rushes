@@ -22,9 +22,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..artifacts import read_artifact, write_artifact
+from ..artifacts import write_artifact
 from ..contract import RushesError
-from ..idea import script
+from ..idea import script, speak
 from ..util import log
 
 if TYPE_CHECKING:
@@ -41,11 +41,13 @@ NOTE = {
 }
 
 
-def path(take: Path | str) -> Path:
+def path(take: Path | str) -> Path | None:
     """The script as it was when its lines were last spoken (``keep``). The person may have changed it since: that is not in
-    the recordings, was on no storyboard, and is not drawn before both are made again."""
+    the recordings, was on no storyboard, and is not drawn before both are made again. None: the project has no script."""
     kept = Path(take) / "_rushes" / ".idea" / "made.json"
-    return kept if kept.is_file() else script.path(Path(take))
+    if kept.is_file() and script.path(Path(take)).is_file():
+        return kept
+    return script.path(Path(take)) if script.there(Path(take)) else None
 
 
 def keep(take: Path, doc: dict) -> None:
@@ -54,13 +56,20 @@ def keep(take: Path, doc: dict) -> None:
 
 def of(take: Path | str) -> dict | None:
     """The script a project was made from, or None. A damaged one says so and counts as none."""
-    if not script.there(Path(take)):
+    if (p := path(take)) is None:
         return None
     try:
-        return script.complete(read_artifact(path(take), "script"))
-    except RushesError as e:
-        log(f"storyboard: the script cannot be read, so it is not followed ({e.message})")
+        return script.read(p)
+    except (RushesError, KeyError, TypeError, AttributeError) as e:
+        log(f"storyboard: the script cannot be read, so it is not followed ({e})")
         return None
+
+
+def on_ground(take: Path | str, file: str) -> bool:
+    """Whether a recording is a line that Rushes put on its plain ground: nobody is to be seen in it."""
+    if (doc := of(take)) is None or (ln := by_file(doc).get(file)) is None or script.filmed(ln):
+        return False
+    return speak.ours(Path(take), file)
 
 
 def by_file(doc: dict) -> dict[str, dict]:
@@ -93,7 +102,7 @@ def _shows(ln: dict) -> str:
 
 
 def _things(doc: dict, words: list[str]) -> str:
-    """The things of a drawing, each with the word it comes on."""
+    """The things of a drawing: the first stands from the start of the line, each other one comes on its word."""
     out = {}
     for s in doc["steps"]:
         o = doc["objects"][s["of"]]

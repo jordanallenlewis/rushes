@@ -9,20 +9,23 @@ Invariants:
   Test: tests/test_idea_film.py::test_nothing_heavy_before_the_plan_is_good
 - The vertical cut follows the storyboard that was approved, part by part, or it waits.
   Test: tests/test_idea_film.py::test_the_vertical_cut_is_what_was_approved
+- The recordings do not change under a run. Test: tests/test_idea_faults.py::test_the_lines_stay_while_a_film_is_made
 - The level says where it stops. Test: tests/test_idea_film.py::test_the_level_says_where_it_stops
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from .. import agent_rights, origin
+from ..cache import EditsLock
 from ..contract import RushesError
 from ..util import log
 from . import pictures, script, speak
@@ -30,6 +33,17 @@ from . import pictures, script, speak
 LEVELS = ("hands-off", "guided", "hands-on")
 STOPS = {"hands-on": "script", "guided": "storyboard", "hands-off": "film"}
 STILL = "still.png"
+
+
+def fits(prof: Any) -> None:
+    """Only a style that joins the recordings of the lines makes a video of them."""
+    import fnmatch  # noqa: PLC0415
+
+    if not fnmatch.fnmatch(script.FILES.format(script.STEP), str(prof.get("ingest.clips") or "")):
+        raise RushesError(
+            "usage", f"The style {prof.name} is for recordings, not for a video from an idea.",
+            fix='use the style idea, or one of your own with extends = "idea"',
+        )  # fmt: skip
 
 
 def level_of(prof: Any, asked: str | None) -> str:
@@ -53,13 +67,37 @@ def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda k
     doc = script.load(take)
     ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
     script.refuse(doc, None, str(ctx.p("transcribe.language", "en")))  # its files may still be on their way
-    got = pictures.make(ctx, doc)
-    script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
-    made = speak.make(ctx, doc, tell)
-    scripted.keep(take, doc)
-    shown = propose.Maker(take, prof, run, tell).make(model=False)
+    with _nobody_films(take):
+        got = pictures.make(ctx, doc)
+        script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
+        made = speak.make(ctx, doc, tell)
+        scripted.keep(take, doc)
+    notices = [*got["notices"], *made["notices"]]
+    maker = propose.Maker(take, prof, run, tell)
+    if maker.script is not None and notices:  # the page shows them with the storyboard
+        maker.script["note"] = " ".join(filter(None, [maker.script.get("note"), *notices]))
+    shown = maker.make(model=False)
     _newest(take, run, prof)
-    return {**made, "pictures": got["made"], "notices": [*got["notices"], *made["notices"]], "board": shown}
+    return {**made, "pictures": got["made"], "notices": notices, "board": shown}
+
+
+@contextlib.contextmanager
+def _nobody_films(take: Path) -> Iterator[None]:
+    """The recordings stay as they are while a video is made of them, and no video starts while they are being made."""
+    lock = EditsLock(take, shared=False)
+    try:
+        lock.__enter__()
+    except RushesError as e:
+        if e.kind != "locked":
+            raise
+        raise RushesError(
+            "locked", "A video of this project is being made right now, and it needs the lines as they are.",
+            fix="wait for it to finish, then try again. Your script is saved.",
+        ) from None  # fmt: skip
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def _newest(take: Path, run: Path, prof: Any) -> None:
@@ -153,8 +191,8 @@ def follow(take: Path, run: Path, prof: Any, side: Path, tall: Any) -> str:
 
 
 def make_still(run: Path) -> Path | None:
-    """``out/still.png``: the last picture of the richest drawing, from its own layer, so that no caption lies on it; without
-    a drawing the video where its last large words stand."""
+    """``out/still.png``: the last picture of one drawing, from its own layer, so that no caption lies on it: the one that says
+    most of the title's words, then the richest. Without a drawing: the video where its last large words stand."""
     from ..media import count_frames  # noqa: PLC0415
 
     def read(name: str) -> dict:
@@ -166,7 +204,14 @@ def make_still(run: Path) -> Path | None:
     rows = [s for s in read("scenes.json").get("scenes") or [] if (run / str(s.get("clip"))).is_file()]
     dst = run / "out" / STILL
     if rows:
-        best = max(rows, key=lambda s: (len(s.get("changes") or []), -s["f0"]))
+        from ..scenes import say  # noqa: PLC0415
+
+        told = lambda text: {say.single(say.bare(w)) for w in str(text).split() if len(w) > 3}  # noqa: E731
+        try:
+            title = told(json.loads((run / "storyboard.json").read_text(encoding="utf-8")).get("title"))
+        except (OSError, ValueError, AttributeError):
+            title = set()
+        best = max(rows, key=lambda s: (len(title & told(s.get("text"))), len(s.get("changes") or []), -s["f0"]))
         src = run / best["clip"]
         frame = max(0, count_frames(src) - 2)
     else:

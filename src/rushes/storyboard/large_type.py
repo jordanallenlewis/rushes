@@ -36,10 +36,11 @@ from ..engines.matte import decode_range, read_alpha
 from ..media import format_duration, probe
 from ..stages import spokentype as T
 from ..util import log
-from . import edits, read
+from . import edits, read, scripted
 from .board import spell
 
 FILE = "type.json"
+TOUCH_S = 0.05  # a word this close to a drawn scene only touches it
 FPS = 15.0  # the light copies are looked at this often
 EDIT = "type@"  # ``beats/<id>/type@<ms of the first word in the recording>`` {type: what the hand changed}
 KEYS = {"text", "words", "big", "lines", "size", "place", "shift", "off"}
@@ -204,7 +205,10 @@ def plan(  # noqa: PLR0913
     drawn = drawings(ctx.profile, doc, said, entries, files, parts, Path(ctx.take))
     for p in parts:  # a drawn scene has the picture to itself, as in the finished video
         taken = [(a - p["from"], b - p["from"]) for a, b in drawn]
-        told[p["id"]] = [s for s in told[p["id"]] if not any(a < s.words[-1].t1 and s.words[0].t0 < b for a, b in taken)]
+        # a scene ends on a whole frame, a little after or before the next word: that is no overlap
+        told[p["id"]] = [
+            s for s in told[p["id"]] if not any(a < s.words[-1].t1 - TOUCH_S and s.words[0].t0 + TOUCH_S < b for a, b in taken)
+        ]
     out: dict[str, list[dict]] = {}
     keys: dict[str, str] = {}
     for p in parts:
@@ -222,7 +226,8 @@ def plan(  # noqa: PLR0913
             there = rows and file
             if there and not all(file.get("light") or [False]):
                 raise NotSeen("the light copies are still being made; the finished video places the large words itself")
-            out[p["id"]] = part(ctx, cfg, size, p, beats[p["id"]], rows, mine, file) if there else []
+            nobody = scripted.on_ground(ctx.take, beats[p["id"]]["at"]["file"])
+            out[p["id"]] = part(ctx, cfg, size, p, beats[p["id"]], rows, mine, file, nobody) if there else []
     return out, keys
 
 
@@ -327,15 +332,16 @@ class Sketch(T.Under):
 
 
 def part(
-    ctx: Any, cfg: dict, size: tuple[int, int], p: dict, beat: dict, rows: list[T.Said], mine: list[dict], file: dict
-) -> list[dict]:
-    """The blocks of one part."""
+    ctx: Any, cfg: dict, size: tuple[int, int], p: dict, beat: dict, rows: list[T.Said], mine: list[dict], file: dict,
+    nobody: bool = False,
+) -> list[dict]:  # fmt: skip
+    """The blocks of one part. ``nobody``: it is known that no one is to be seen in it."""
     folder = ctx.take / "_rushes" / read.LOOK_DIR / file["key"]
     src = (int(file["width"]), int(file["height"]))
     fit = T.Fit.of(src, size, "crop")
     under = Sketch(folder, src, fit, p["spans"], covers(beat, p["spans"], p["s"]))
     total = under.pieces[-1].f1
-    seen = faces(ctx, folder, len(file["light"]))
+    seen = [] if nobody else faces(ctx, folder, len(file["light"]))  # a line of a script on its plain ground: no face to find
     if seen is None:
         raise NotSeen("nothing here finds the faces in the light copies; the finished video places the large words itself")
     shots = []

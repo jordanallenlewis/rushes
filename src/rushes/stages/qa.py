@@ -4471,7 +4471,7 @@ def storyboard_family(r: QARun) -> None:
     if not (r.ctx.outdir / approve.FILE).is_file():
         return
     approved = approve.load(r.ctx.outdir)
-    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions")
+    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions", "type")
     docs = {n: r.art(f"work/{n}.json", n) for n in names}
     said = {}
     for owner in check.OWNERS:

@@ -844,16 +844,20 @@ def voice(
     text: str,
     *,
     voice_description: str = "",
+    language: str = "",
     ctx: Any = None,
     seed: int | None = None,
     cache_dir: Path | str | None = None,
     max_seconds: float = 60.0,
 ) -> GenResult:
-    """Generate a spoken line in a described synthetic voice. Rushes never sends a voice sample: no cloning."""
+    """Generate a spoken line in a described synthetic voice. Rushes never sends a voice sample: no cloning.
+    ``language``: its code (``de``), for a voice program that takes one."""
     text = " ".join(str(text).split())
     if not text:
         raise ValueError("voice text must not be empty")
     options = {"voice": " ".join(str(voice_description).split())} if voice_description else {}
+    if language:
+        options["language"] = language
     return _generate_media(
         Capability.VOICE,
         text,

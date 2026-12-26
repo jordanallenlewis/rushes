@@ -82,7 +82,7 @@ rushes idea film ./rain --json                   # the video, its vertical cut, 
 - A number or a name the person did not say needs `source`: a page or a book you read in this session. Without one leave it out.
   Never write a source you did not open.
 - `why` says what the line has to show. Give most lines a picture: `drawn` with pictograms on their words (`rushes idea drawings
-  --find bee`), a `file` of the person, `make` or `find`. Two lines in a row without one are the most.
+  --find flower`), a `file` of the person, `make` or `find`. Two lines in a row without one are the most.
 - Look at the storyboard before you ask the person to approve it: does each drawing come on its word, and does it say what
   the line says?
 

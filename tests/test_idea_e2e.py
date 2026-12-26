@@ -46,7 +46,12 @@ def test_from_one_sentence_to_a_film_a_vertical_cut_and_a_still(tmp_path):
         assert qa["pass"], qa["failed"]
         drawn = json.loads((run / "work" / "scenes.json").read_text())["scenes"]
         assert any(c["do"] == "count" for s in drawn for c in s["changes"])  # twenty of them, counted out
+        assert json.loads((run / "out" / "meta.json").read_text())["thumbnail"] is None  # none was made, so none is named
         made = json.loads((run / "out" / "master.json").read_text())["generated"]
         assert set(made["found"]) == {"voice"} and not made["unsure"]  # the upload details will say so
-        assert json.loads((run / "storyboard.json").read_text())["by"] == "profile"
+        agreed = json.loads((run / "storyboard.json").read_text())
+        assert agreed["by"] == "profile"
+        # the last line has large words right after a drawing: they are agreed on, they are in the film, and the check saw them
+        assert agreed["parts"][-1]["type"] and json.loads((run / "work" / "type.json").read_text())["groups"]
+        assert qa["gates"]["storyboard_match"] is True
     assert film["still"].endswith("mine/out/still.png")

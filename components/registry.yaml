@@ -1756,6 +1756,7 @@ components:
     entry: rushes.generate.cli_voice:CliVoiceProvider.generate
     checked: "2026-12-26"
     argv:
+      "-v": "{language}"
       "-s": "150"
       "-w": "{output}"
 - id: gitleaks

@@ -6,7 +6,7 @@ platforms = ["youtube"]
 changelog = ["0.1: initial built-in profile"]
 
 [ingest]
-clips = "line-*"            # the recordings of the lines, in the order of the script
+clips = "line-[0-9][0-9][0-9][0-9].mov"       # the recordings of the lines, in the order of the script
 
 [transcribe]
 sentence_gap = 1.6
@@ -18,9 +18,11 @@ enabled = false             # nothing in a script is a retake
 chapters = false
 
 [cut]                       # the script is the cut: every word stays
-max_pause = 0.9
-pre_roll = 0.2
-post_roll = 0.35
+max_pause = 0.5             # between two lines: a breath
+pre_roll = 0.12
+post_roll = 0.28
+key_pause = 0.5
+key_post = 0.28
 tail = 1.7                  # the last drawing is finished and stands for a moment
 fillers = "keep"
 repeats = "keep"
@@ -79,5 +81,5 @@ timeout_s = 60.0
 
 [generate.providers."cli:espeak-ng"]  # GPL-3.0: a separate program, only run where the person installed it
 capability = "voice"
-command = ["espeak-ng", "-s", "150", "-w", "{output}", "--", "{text}"]
+command = ["espeak-ng", "-v", "{language}", "-s", "150", "-w", "{output}", "--", "{text}"]
 timeout_s = 60.0

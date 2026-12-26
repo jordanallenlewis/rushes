@@ -159,6 +159,26 @@ def test_folders_that_are_not_for_an_idea(rushes, tmp_path):
         assert not rushes("idea", *argv)["ok"]
 
 
+def test_a_script_that_cannot_be_used_leaves_no_folder(rushes, tmp_path):
+    assert not new(rushes, text='{"lines": [{"say": 3}]}')["ok"] and not (tmp_path / "rain").exists()
+    assert new(rushes, "--until", "script")["ok"]
+
+
+def test_two_that_begin_in_one_folder(rushes, tmp_path, monkeypatch):
+    """The second one wrote its script over the first one's."""
+    from rushes import cli as c
+
+    real = c._whose_project
+
+    def meanwhile(take, *a):
+        script.save(take, script.new("Another idea", lines=[{"say": "I was first."}]))
+        return real(take, *a)
+
+    monkeypatch.setattr(c, "_whose_project", meanwhile)
+    assert "has a script already" in new(rushes)["error"]["message"]
+    assert script.load(tmp_path / "rain")["idea"] == "Another idea"
+
+
 def test_drawings_are_listed(rushes):
     assert "flower" in rushes("idea", "drawings", "--find", "flower")["data"]["drawings"]
 

@@ -9,7 +9,7 @@ A script is written, each of its lines is spoken into a small recording of its o
 already does with recordings goes on as it is: storyboard, approval, drawing, sound, render, checks.
 
 ```text
-one sentence -> script.json -> line-0100.mkv, line-0200.mkv ... -> storyboard -> approval -> run -> video
+one sentence -> script.json -> line-0100.mov, line-0200.mov ... -> storyboard -> approval -> run -> video
  (person)      (director)     (voice)                           (rushes storyboard)        (rushes run)   + vertical cut + still
 ```
 
@@ -31,7 +31,7 @@ one sentence -> script.json -> line-0100.mkv, line-0200.mkv ... -> storyboard ->
 ## The script
 
 `<project>/script.json` (`rushes.script/1`): the person's sentence, a title, the point, and lines. A line has a number that
-never changes, the words that are said, why it is there, and what is seen:
+never changes and is never used again, the words that are said, why it is there, and what is seen:
 
 | `picture.kind` | What is seen |
 |---|---|
@@ -45,7 +45,8 @@ never changes, the words that are said, why it is there, and what is seen:
 The script is no second storyboard. It holds what has to be known before there is a recording: which words are said. Order,
 length, cuts, what is left out, and any later change of a picture belong to the storyboard.
 
-When the lines are spoken, the script they were made from is kept beside them (`_rushes/.idea/made.json`). Storyboard, drawings and
+When the lines are spoken, the script they were made from is kept beside them (`_rushes/.idea/made.json`). Storyboard,
+drawings and
 video follow that one, so a change nobody has seen on a storyboard is never rendered.
 
 **One recording per line** is what makes every piece replaceable. A changed line is spoken again; the others keep their
@@ -59,7 +60,8 @@ place of any line. The run joins the lines with `ingest.clips`, which exists.
 3. A model through `rushes.llm` (a local one by default), in one question with a schema and a check.
 4. Rules, when nobody answers: the person's own sentence, taken apart. Nothing is added to it, and Rushes says so.
 
-**Facts.** A number or a name the person did not say needs a source beside the line. A model that writes the script cannot give one, so
+**Facts.** The person is their own source. A number or a name somebody else brings in needs a source beside the line. A model
+that writes the script cannot give one, so
 it cannot bring in a number at all. A person or an agent can. The source is shown on the storyboard as the reason of
 the part.
 
@@ -71,7 +73,8 @@ not at all. A script that fails its check stops everywhere, before anything is s
 ## Other shapes
 
 The vertical cut is a second run of the same recordings and the same storyboard in the style `<style>-tall`. It takes the
-approval over only when every part of it is the part that was approved. The still is the last frame of the best drawing, from the layer
+approval over only when every part of it is the part that was approved. The still is the last frame of the best drawing, from
+the layer
 itself, so no caption lies on it.
 
 ## What stays open
@@ -84,6 +87,10 @@ itself, so no caption lies on it.
 - In the studio: other words for a line, and everything the storyboard changes. A new line, a line of your own voice and the
   pictograms of a line are changed in the terminal or by the agent.
 - The rules that find things to draw read English. In another language the words stand large.
-- Clips made by a model and footage from public libraries come in through the storyboard, where `cloud/make-pictures` and
-  `cloud/find-footage` add them. A line with `make` or `find` leaves exactly the "shot needed" both of them fill.
+- Clips made by a model and footage from public libraries are not asked for by a script. They belong to the storyboard: a
+  line with
+  `make` or `find` leaves its "shot needed", which is what such tools fill.
+- A model as the director is proven against a stand-in server that speaks the real protocol, not yet with a real model. How well
+  a small one writes is not known.
+- Every line looks alike in one style: pictograms or large words. Real pictures need an image service or the person's files.
 - Word times inside a line are estimated unless the word aligner is installed, as for `rushes voiceover`.
