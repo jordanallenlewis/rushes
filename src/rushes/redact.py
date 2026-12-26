@@ -32,15 +32,18 @@ def pad_box(box: dict, pad: float) -> dict:
     return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
 
 
-def to_output_windows(pieces: list[Piece], s0: float, s1: float, hold_fps: float | None = None) -> list[tuple[float, float]]:
-    """Source seconds ``[s0, s1)`` -> output second windows, one per overlapping piece. With hold_fps, include every clone of a covered donor."""
+def to_output_windows(
+    pieces: list[Piece], s0: float, s1: float, hold_fps: float | None = None, role: str = "main"
+) -> list[tuple[float, float]]:
+    """Source seconds ``[s0, s1)`` -> output second windows, one per overlapping piece. With hold_fps, include every clone of a
+    covered donor in the picture of the rush ``role``."""
     out = []
     for p in pieces:
         a, b = max(s0, p.src0), min(s1, p.src1)
         if b > a:
             lo, hi = p.out0 + (a - p.src0), p.out0 + (b - p.src0)
-            if hold_fps and p.hold:
-                for k, donor, n, held in split(0, p.frames, p.hold):
+            if hold_fps and p.held(role):
+                for k, donor, n, held in split(0, p.frames, p.held(role)):
                     if held and s0 < p.src0 + (donor + 1) / hold_fps and s1 > p.src0 + donor / hold_fps:
                         lo = min(lo, (p.f0 + k) / hold_fps)
                         hi = max(hi, (p.f0 + k + n) / hold_fps)

@@ -94,6 +94,7 @@ def frames(edits: dict, field: str, fps: float, rush: str = "main") -> list[Span
 
 
 ATTACK_S = 0.3  # a sentence can be heard this much before and after its written times
+FOOTAGE_S = 3.0  # quiet for longer than this is no pause: somebody shows something, or the place is seen
 
 
 def with_quiet(
@@ -103,17 +104,20 @@ def with_quiet(
     pre: float,
     post: float,
     duration: float,
+    footage: bool = False,
 ) -> list[tuple[float, float]]:
     """The sentences ``drops`` that leave the edit, each with the quiet around it (#953): what stays is ``post`` seconds
     after the sound before it and ``pre`` seconds before the sound after it, as at a pause an engine closes. Without this
     the wait before it and the one after it would follow each other. ``stays``: the other sentences. ``sound``: where
-    something can be heard; sound that is no part of a dropped sentence stays, and so does its room."""
+    something can be heard; sound that is no part of a dropped sentence stays, and so does its room. ``footage``: the
+    engine shows what is quiet too (``highlights``, ``none``), so a quiet stretch that would lose more than ``FOOTAGE_S``
+    stays whole."""
 
     def own(a: float, b: float) -> tuple[float, float]:
         """The sentence as it is heard: never into another sentence, nor along a sound that goes on around it."""
         lo = min([a, *(x for x, y in sound if x < a < y and x >= a - ATTACK_S)])
         hi = max([b, *(y for x, y in sound if x < b < y and y <= b + ATTACK_S)])
-        return max([lo, *(y for _, y in stays if y <= a)]), min([hi, *(x for x, _ in stays if x >= b)])
+        return max([lo, *(min(y, a) for x, y in stays if x < a)]), min([hi, *(max(x, b) for x, y in stays if y > b)])
 
     gone = [own(a, b) for a, b in drops]
     rest = [*stays]
@@ -124,9 +128,14 @@ def with_quiet(
         rest += parts
     out = []
     for a, b in gone:
-        before = max((y for _, y in rest if y <= a + 1e-6), default=None)
-        after = min((x for x, _ in rest if x >= b - 1e-6), default=None)
-        out.append((0.0 if before is None else min(a, before + post), duration if after is None else max(b, after - pre)))
+        before = max((min(y, a) for x, y in rest if x < a - 1e-6), default=None)  # written times can overlap a little
+        after = min((max(x, b) for x, y in rest if y > b + 1e-6), default=None)
+        lo = 0.0 if before is None else min(a, before + post)
+        hi = duration if after is None else max(b, after - pre)
+        out.append((lo, hi))
+    if footage:
+        quiet = [q for lo, hi in out for q in minus([(lo, hi)], gone)]
+        return [*gone, *((a, b) for a, b in quiet if b - a <= FOOTAGE_S)]
     return out
 
 

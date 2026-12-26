@@ -155,6 +155,30 @@ def test_a_short_of_the_camera(tmp_path):
     assert plain.min() > np.median(plain) - 6
 
 
+def test_a_private_part_of_the_still_stays_hidden_in_the_corner_and_in_a_short():
+    """The box ends where the damage starts, and the still is the last frame before it: hidden for as long as it shows."""
+    from rushes.redact import to_output_windows
+
+    pieces = [Piece("main", 1.0, 2.0, 0.0, 1.0, 0, 30, cam_hold=((10, 14),))]
+    assert to_output_windows(pieces, 0.0, 40 / 30, 30.0, "cam") == [(0.0, pytest.approx(14 / 30, abs=1e-6))]
+    assert to_output_windows(pieces, 0.0, 40 / 30, 30.0) == [(0.0, pytest.approx(10 / 30, abs=1e-6))]  # the main file runs on
+
+
+@pytest.mark.parametrize("rush", ["cam", "main"])
+def test_the_scan_writes_the_box_for_the_whole_still(ctx_factory, tmp_path, rush):
+    import json
+
+    from rushes.stages.scan import build_redactions
+
+    ctx, _ = _stage_ctx(ctx_factory, tmp_path)
+    _damage(ctx, [(20, 24)])
+    box = {"rush": rush, "t0": 0.0, "t1": 20 / 30, "x": 0.2, "y": 0.2, "w": 0.6, "h": 0.6}
+    (ctx.take / "edits.json").write_text(json.dumps({"redact": [box]}), encoding="utf-8")
+    ctx.stage = "scan"
+    (got,) = build_redactions(ctx, read_artifact(ctx.w("edl.json"), "edl"), [], False)
+    assert got["t1"] == pytest.approx((24 if rush == "cam" else 20) / 30, abs=1e-5)
+
+
 def test_a_redaction_on_the_still_stays_on_it():
     """A still of a frame with something private in it hides it for as long as the still is shown."""
     from rushes import redact

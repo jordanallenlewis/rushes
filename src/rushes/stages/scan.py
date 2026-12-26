@@ -356,8 +356,8 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
     roles = members(ctx, edl)
 
     def add(span, box, rush="main", **extra):
-        hold_fps = fps if rush in redact_mod.MAIN_NAMES else None
-        for a, b in redact_mod.to_output_windows(pieces, float(span[0]), float(span[1]), hold_fps):
+        role = "main" if rush in redact_mod.MAIN_NAMES else rush
+        for a, b in redact_mod.to_output_windows(pieces, float(span[0]), float(span[1]), fps, role):
             boxes.append({"rush": rush, "t0": a, "t1": b, **box, **extra})
 
     for i, r in enumerate(ctx.edits().get("redact") or []):

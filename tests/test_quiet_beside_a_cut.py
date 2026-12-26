@@ -104,3 +104,29 @@ def test_the_stretch_never_reaches_into_what_stays():
     assert gone([(5, 7)], [(2, 4), (9, 10)], [(4.8, 7.2)]) == [(4.3, 8.8)]  # its own first and last sound go with it
     assert gone([(5, 7), (7.5, 8)], [(2, 4), (9, 10)], [(5, 7), (7.5, 8)]) == [(4.3, 8.8)] * 2  # two in a row leave one pause
     assert gone([(5, 7)], [], []) == [(0.0, 30.0)]
+    # the written end of the sentence before lies a little inside the one that goes: it still stays
+    assert gone([(5, 7)], [(2, 5.05), (9, 11)], []) == [(5, 8.8)]
+
+
+def test_quiet_footage_is_no_pause():
+    """An edit by picture, or without cuts, shows what is quiet: a demo without a word stays when a line beside it goes."""
+    gone = lambda drops, stays: sorted((round(x, 2), round(y, 2)) for x, y in with_quiet(drops, stays, [], 0.2, 0.3, 60.0, True))  # noqa: E731
+    assert gone([(10, 12)], []) == [(10, 12)]  # the only sentence of the take: the rest is footage
+    assert gone([(10, 12)], [(7, 9), (50, 52)]) == [(9.3, 10), (10, 12)]  # a pause before it, a demo after it
+    two = gone([(10, 12), (13, 14)], [(7, 9)])  # two in a row take the pause between them along
+    assert set(two) == {(9.3, 10), (10, 12), (12, 13), (13, 14)}
+
+
+@pytest.mark.parametrize("engine", ["highlights", "none"])
+def test_a_long_quiet_stretch_beside_the_sentence_stays(tmp_path, monkeypatch, engine):
+    """The take's only two sentences go; what was filmed without a word before, between and after them is the edit."""
+    monkeypatch.setitem(globals(), "SAID", [(8.0, 10.0), (18.0, 20.0)])
+    monkeypatch.setitem(globals(), "SPEC", [("One.", 8.0, 10.0), ("Two.", 18.0, 20.0)])
+    edl, _ = _edl(tmp_path, monkeypatch, engine, (0, 1))
+    want = [(0.0, 7.95), (10.1, 17.95), (20.1, 27.0)]
+    assert [(p["src0"], p["src1"]) for p in edl["pieces"]] == [pytest.approx(w, abs=0.04) for w in want]
+
+
+def test_a_kept_sentence_that_is_too_quiet_to_hear_stays(tmp_path, monkeypatch):
+    edl, _ = _edl(tmp_path, monkeypatch, "none", (1,), **{"cut.silence_db": -5.0})
+    assert 0 in edl["kept_sentences"] and edl["pieces"][0]["src1"] == pytest.approx(5.0 + POST, abs=0.04)

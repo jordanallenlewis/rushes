@@ -2290,7 +2290,8 @@ def build_edl(
     if drops and eng != "words" and ctx.w("voice.wav").exists():  # with the quiet beside them, or two waits would meet
         stay = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] not in excluded]
         heard_at = sound_spans(ctx.w("voice.wav"), db)
-        quiet_drops = spanlib.with_quiet(drops, stay, heard_at, E["pre_roll"], E["post_roll"], float(ing["duration"]))
+        rolls, end = (E["pre_roll"], E["post_roll"]), float(ing["duration"])
+        quiet_drops = spanlib.with_quiet(drops, stay, heard_at, *rolls, end, footage=eng in ("highlights", "none"))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     # Keep the original spans for captions and output mapping. Only the recording itself can cap
     # a transcript timestamp here, never an arbitrary edit boundary.

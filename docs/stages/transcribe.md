@@ -81,7 +81,8 @@ so a line goes only when all of this is true:
   same few words over and over, the sound there is 2 dB or more over the voice of the recording, nothing moves in it (an
   empty room), or nobody is heard in the whole recording.
 
-Words with impossible times also go where the detector took a crack in the noise for a short voice. A notice and `no_voice`
+Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long
+enough to have said them they stay. A notice and `no_voice`
 in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
 (it comes with faster-whisper) everything stays.
 
@@ -97,7 +98,9 @@ they are and after a nearer voice, 35,910 words in all. Words of real speech lef
 | beside an engine, a fan or a roar up to as loud as the voice | 1078 | 36 |
 | beside one 5 dB louder than the voice | 1312 | 256 |
 
-Of 46 made-up words at an ordinary pace over 20 s of engine, fan, crowd, music, roar or launch, none stayed.
+Of 46 made-up words at an ordinary pace over 20 s of engine, fan, crowd, music, roar or launch, each louder than the voice,
+none stayed. Two limits: without the aligner, made-up words over a sound that swells and stays quieter than the voice are kept,
+because a far-away voice looks the same; and under noise much louder than the voice some real words still go.
 
 Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,

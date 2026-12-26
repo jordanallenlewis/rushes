@@ -107,6 +107,12 @@ def test_a_click_that_sounds_like_a_voice_saves_no_line_said_in_no_time(tmp_path
     assert len(Ear(tmp_path / "a.wav", [(1.0, 3.0), (4.8, 6.0)]).spoken(words)) == 6  # said, only badly timed
 
 
+def test_a_real_sentence_written_into_one_instant_beside_its_voice_stays(tmp_path, monkeypatch):
+    monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 0.0)
+    late = _rows([(w, 3.1 + 0.02 * k, 3.12 + 0.02 * k) for k, (w, _, _) in enumerate(LINE)])  # said from 1 to 3 s
+    assert Ear(_sound(tmp_path / "a.wav", _around(0.4)), [(1.0, 3.0)]).spoken(late) == late
+
+
 def test_one_line_that_is_heard_does_not_save_the_next(tmp_path, monkeypatch):
     monkeypatch.setattr(Ear, "heard", lambda self, a, b, pad=0.4: 1.0 if a > 7.5 else 0.0)
     words = _rows([("One.", 1.0, 3.0), *LINE, ("We", 8.0, 8.2), ("met", 8.3, 8.6), ("there.", 8.7, 9.1)])

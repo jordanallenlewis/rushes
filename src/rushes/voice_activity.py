@@ -99,7 +99,7 @@ def spoken(
     there = {id(w) for w in near(words, spans)}
     if stays is not None:
         there -= {
-            id(w) for line in lines(words) if in_no_time(line) and voice_under(line, spans) < LEAST_S * len(line) for w in line
+            id(w) for line in lines(words) if in_no_time(line) and voice_beside(line, spans) < LEAST_S * len(line) for w in line
         }
     out: list[list[dict]] = []
     lost: list[int] = []  # the places in ``out`` that hold a line without a voice
@@ -148,9 +148,10 @@ def over_and_over(line: list[dict]) -> bool:
     )
 
 
-def voice_under(line: list[dict], spans: list[tuple[float, float]], pad: float = 0.4) -> float:
+def voice_beside(line: list[dict], spans: list[tuple[float, float]], pad: float = 0.4) -> float:
+    """How long the voice is that touches a line: all of it, since a sentence written into one instant was said around it."""
     a, b = line[0]["t0"] - pad, max(w["t1"] for w in line) + pad
-    return sum(max(0.0, min(b, y) - max(a, x)) for x, y in spans)
+    return sum(y - x for x, y in spans if x < b and a < y)
 
 
 class Ear:
