@@ -573,7 +573,7 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
     if (Object.hasOwn(now, entry) && next.pics.length) {
       const [from, on] = Object.hasOwn(was, entry) ? [old, old.p] : [own, own.whole]; // what was proposed was made for the whole part
       const raw = Object.hasOwn(was, entry) ? stored.get(id)!.pics : [];
-      const free = from.pics.map((_, i) => (raw.length > 0 && isNoted(noted, raw[i])) || isFree(under(from.b, from.pics), on, said, rows, i));
+      const free = from.pics.map((_, i) => (raw.length > 0 && !raw[i].placed && isNoted(noted, raw[i])) || isFree(under(from.b, from.pics), on, said, rows, i));
       for (const [i, s] of raw.entries()) if (free[i] && !s.placed && s.file! in clips && !isNoted(noted, s)) noted = [...noted, noteOf(s)];
       if (!same(was[entry], now[entry])) {
         const got = placed(next.b, next.p, said, next.pics, old.pics.map((seen, i) => ({ seen, free: free[i] })), rows);

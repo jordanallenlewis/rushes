@@ -1127,6 +1127,30 @@ def test_a_picture_change_of_an_earlier_version_is_undone_alone_too(dated):
     assert dated.first()["file"] == "map.mp4" and ends_at(dated) == 2023
 
 
+def test_a_start_chosen_later_stands_before_what_an_earlier_version_did(dated):
+    said, _ = proposed(dated)
+    old = {"schema": edit_log.SCHEMA, "op": "old", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "Added"}
+    edit_log.append(dated.take, {**old, "set": [{"entry": f"beats/{A}/seen", "to": offers.laid([MAP_PIC])}]})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    dated.do({"do": "picture", "part": 1, "which": 1, "from": 7.5})
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    assert dated.first()["from"] == 7.5
+
+
+def test_a_clip_that_came_to_the_style_after_the_shortening_is_fitted_too(dated):
+    """The part is whole when the newer storyboard comes, and short again after an undo."""
+    said, _ = proposed(dated, file="boat.mp4", **{"from": 0.0})
+    own = dated.prof.get("broll.inserts")
+    dated.style()
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    dated.do({"do": "whole", "part": 1})
+    dated.style(**own)
+    newer(dated, MAP_PIC)
+    go_on(dated, "command")
+    assert dated.first()["from"] == 7.5 and not undo(dated, 1)["ask"]
+    assert dated.view()["parts"][0]["shortened"] and ends_at(dated) == 2023
+
+
 def test_who_placed_a_clip_is_nothing_that_is_approved(dated):
     said, _ = proposed(dated)
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})

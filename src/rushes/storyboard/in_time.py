@@ -275,7 +275,8 @@ def follow(
     keys = {k.split("/")[1] for k in {*was, *entries} if k.startswith("beats/")}
     touched = {k for k in keys if of(was, k) != of(entries, k)}
     if any(was.get(k) not in (None, v) for k, v in entries.items() if k.startswith("storyboard/")):
-        touched |= {k for k in keys if any(of(entries, k))}  # another version of the storyboard has other pictures there
+        # another version of the storyboard has other pictures; one that is whole now can be short again after an undo
+        touched = {b["id"] for b in [*doc["beats"], *doc["left_out"]]}
     first, now = _states(pictured(doc, {}), {}, said), _states(pictured(doc, entries), entries, said)
     before = _states(fitted(pictured(doc, was), was, said), was, said)
     stored = {b["id"]: b for d in [pictured(doc, was)] for b in [*d["beats"], *d["left_out"]]}
@@ -293,7 +294,10 @@ def follow(
             _, row, whole = before[key]
             if entry in was:
                 raw = pictures(stored[key])
-                free = [_note(raw[i]) in noted or is_free(row, old, i, rows.get(s["file"]), marks) for i, s in enumerate(old)]
+                free = [
+                    ("placed" not in s and _note(raw[i]) in noted) or is_free(row, old, i, rows.get(s["file"]), marks)
+                    for i, s in enumerate(old)
+                ]
                 new_ = [_note(s) for s, f in zip(raw, free) if f and "placed" not in s and s["file"] in rows]
                 noted = [*noted, *(x for x in new_ if x not in noted)]
             else:  # what was proposed was made for the whole part
