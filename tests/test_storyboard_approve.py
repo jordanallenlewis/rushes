@@ -9,6 +9,7 @@ import pytest
 from rushes import pipeline
 from rushes.cli import main
 from rushes.contract import RushesError
+from rushes.events import check_sequence
 from rushes.pipeline import STAGE_NAMES, Ctx, cache_key, load_stages, load_state
 from rushes.profiles import load
 from rushes.storyboard import approve
@@ -87,6 +88,9 @@ def test_only_light_steps_run_before_approval(sample_run, capsys, started, args)
     err = doc["error"]
     assert err["kind"] == "needs_answer" and "waiting for your approval" in err["message"]
     assert "rushes storyboard approve" in err["fix"]
+    evs = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
+    assert check_sequence(evs) == [] and not [e for e in evs if e["type"] == "error"]
+    assert evs[-1]["waits_for"] == doc["data"]["waits_for"] == "storyboard" and evs[-1]["failed"] is None
     assert approve_cli(sample_run) == 0
     rc, doc = go(sample_run, capsys, "--only", "cut")
     assert rc == 0, doc
@@ -236,9 +240,8 @@ def test_a_run_that_waits_did_not_fail(sample_run, capsys, started, monkeypatch)
     rc, doc = go(sample_run, capsys)
     assert rc == 6 and doc["error"]["kind"] == "needs_answer" and doc["ok"] is False
     events = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
-    errors = [e for e in events if e["type"] == "error"]
-    assert errors and {e["kind"] for e in errors} == {"needs_answer"}
-    assert {e["title"] for e in errors} == {"Waiting for your storyboard"}
+    assert {e["waits_for"] for e in events if e["type"] == "held"} == {"storyboard"} == {events[-1]["waits_for"]}
+    assert not [e for e in events if e["type"] == "error"]
     assert sent == [], "no report says that it failed"
     stages = load_state(ctx_of(sample_run))["stages"]
     assert waits_for(stages, sample_run.out) == "storyboard" and stopped(stages)["state"] == "held"
@@ -329,7 +332,7 @@ def test_a_storyboard_the_profile_cannot_make_is_a_failure_not_a_question(sample
     rc, doc = go(sample_run, capsys, ask="auto")
     assert rc == 2 and doc["error"]["kind"] == "bad_input"
     events = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
-    assert not [e for e in events if "Waiting for your storyboard" in str(e.get("title"))]
+    assert not [e for e in events if e["type"] == "held" or e.get("waits_for")]
     assert "nothing to build from" in next(e["detail"] for e in events if e["type"] == "error"), "the page says why"
     stages = load_state(ctx_of(sample_run))["stages"]
     assert waits_for(stages, sample_run.out) is None and "nothing to build from" in stopped(stages, sample_run.out)["why"]

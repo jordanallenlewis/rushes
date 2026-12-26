@@ -261,6 +261,9 @@ export class Session {
       if (!this.active && this.run.failed === 'qa' && ++this.statusTick % 3 === 0) {
         // Edits, notes or a replacement recording can arrive while the strip stays open.
         this.status = await app.client.status(this.take, this.profile);
+      } else if (!this.active && this.run.waitsFor?.waits_for === 'signoff' && !app.noSignoff && ++this.statusTick % 3 === 0) {
+        // Signed somewhere else, or the edit changed while the build waits.
+        this.signoff = await app.client.signoff(this.take, this.profile);
       } else if (this.active && ++this.statusTick % 3 === 0) {
         try {
           const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.noSignoff ? null : app.client.signoff(this.take, this.profile)]);

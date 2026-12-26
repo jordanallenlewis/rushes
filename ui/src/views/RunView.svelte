@@ -140,7 +140,7 @@
         {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
         {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
         allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
-        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => summary.needsYou?.board === 'build' ? void startRun() : void openBoard(s.take, s.profile, summary.needsYou?.board === 'make')}
+        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => void openBoard(s.take, s.profile, summary.needsYou?.board === 'make')}
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
       />
     {/if}

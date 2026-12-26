@@ -182,14 +182,17 @@
   const standing = $derived(row?.running ? undefined : row); // a list from while it ran says nothing of how it ended
   // only a list from after this run started can say that what it waited for is over
   const holdOver = $derived(!!row && !row.running && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
+  let asked = $state(false);
+  const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
+  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
-  const awaitsBoard = $derived(!!summary.needsYou?.board && summary.needsYou.board !== 'build' && !onBoard);
-  const awaitsReview = $derived(!!summary.needsYou && !summary.needsYou.board);
+  const awaitsBoard = $derived(summary.needsYou?.next === 'board' && !onBoard);
+  const awaitsReview = $derived(!!summary.needsYou && ['sign', 'review'].includes(summary.needsYou.next));
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
@@ -223,7 +226,7 @@
   $effect(() => { if (s.status && !s.active && !readOnly && !s.loadError) void forTheNextEdit(run.notices.flatMap((n) => n.models ?? [])); });
 
   async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean }) {
-    busy = true;
+    busy = asked = true;
     try {
       await autonomy.ready(app.client);
       startedMode = autonomy.level;
@@ -231,7 +234,7 @@
       await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
-    finally { busy = false; }
+    finally { busy = asked = false; }
   }
   async function startFromHeader() {
     if (hasRun) {
@@ -297,7 +300,7 @@
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
   const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
   const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou?.board ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
+  const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou && ['board', 'build'].includes(summary.needsYou.next) ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
   const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
@@ -365,7 +368,7 @@
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
-    {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
+    {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
       <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
@@ -405,9 +408,9 @@
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
   {:else if summary.needsYou && !readOnly}
     <!-- the storyboard's own tab carries the mark: a second item with its name would say it twice (#236) -->
-    {#if summary.needsYou.group}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if summary.needsYou.board === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={() => startRun()}><Icon name="play" />Make the video</button>
-    {:else if summary.needsYou.board && !app.caps.storyboard}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
+    {#if summary.needsYou.next === 'sign'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
+    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={() => startRun()}><Icon name="play" />Make the video</button>
+    {:else if summary.needsYou.next === 'board' && !app.caps.storyboard}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>

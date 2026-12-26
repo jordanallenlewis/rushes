@@ -33,12 +33,13 @@ export function events(end: End): Ev[] {
   const gate = (gate: string, ok: boolean): Ev => ({ type: 'gate', stage: 'qa', gate, ok, warn_only: false });
   const failed: Ev[] = [...upTo('qa'), { type: 'start', stage: 'qa', index: 9, of: 11 }, gate('no_black', true), gate('av_sync', true), ...CHECKS.map((c) => gate(c.id, false)),
     { type: 'error', stage: 'qa', kind: 'gate_failed', title: 'The final check failed', detail: 'The result did not pass a quality check.', message: 'gates failed', fix: '', failed_checks: CHECKS }, { type: 'run_end', stage: null, ok: false, failed: 'qa', secs: 60 }];
-  const held = stop('render', { kind: 'gate_failed', title: 'Waiting for your sign-off', message: 'review.signoff is on and the final render needs cut, look and package signed', fix: '' });
+const wait = (stage: string, waits: Record<string, unknown>): Ev[] => [...upTo(stage), { type: 'start', stage, index: STAGES.indexOf(stage), of: STAGES.length }, { type: 'held', stage, secs: 0, ...waits }, { type: 'run_end', stage: null, ok: false, failed: null, secs: 40, ...waits }];
+  const held = wait('render', { waits_for: 'signoff', group: 'cut', message: 'review.signoff is on and the final render needs cut, look and package signed', fix: '' });
   // the render is held while the thumbnails, which are made beside it, fail: the run names the one that failed
-  const hold = held.find((e) => e.type === 'error')!;
+  const hold = held.find((e) => e.type === 'held')!;
   const broke: Ev = { type: 'error', stage: 'thumbnails', secs: 1, kind: 'internal', title: 'Rushes could not create the thumbnails', detail: 'An unexpected error interrupted the edit.', reportable: true, message: TRACE, fix: '' };
   const both = (...order: Ev[]): Ev[] => [...upTo('render'), { type: 'start', stage: 'render', index: 8, of: 11 }, { type: 'start', stage: 'thumbnails', index: 10, of: 11 }, ...order, { type: 'run_end', stage: null, ok: false, failed: 'thumbnails', secs: 40 }];
-  const board = stop('plan', { kind: 'needs_answer', title: 'Waiting for your storyboard', detail: 'x', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it in the studio' });
+  const board = wait('plan', { waits_for: 'storyboard', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it in the studio' });
   const body: Record<End, Ev[]> = {
     done: [...upTo('qa'), { type: 'start', stage: 'qa', index: 9, of: 11 }, gate('no_black', true), gate('av_sync', true), { type: 'done', stage: 'qa', secs: 2 }, { type: 'start', stage: 'thumbnails', index: 10, of: 11 }, { type: 'done', stage: 'thumbnails', secs: 2 }, { type: 'run_end', stage: null, ok: true, failed: null, secs: 954 }],
     checks: failed, 'checks-no-video': failed,
@@ -47,7 +48,7 @@ export function events(end: End): Ev[] {
     cancelled: stop('picture', { kind: 'interrupted', message: 'interrupted (Ctrl-C)', fix: 're-run; finished stages stay cached' }),
     board, undone: board, // undone: held for a change that was taken back since, beside the video that was approved
     'failed-then-held': both(broke, hold), 'held-then-failed': both(hold, broke),
-    'board-none': stop('plan', { kind: 'needs_answer', title: 'Waiting for your storyboard', detail: 'x', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: 'make it in the studio' }),
+    'board-none': wait('plan', { waits_for: 'storyboard', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: 'make it in the studio' }),
     signoff: held, signed: held, // held, and signed since: beside the video of an earlier run
     running: [...upTo('picture'), { type: 'start', stage: 'picture', index: 5, of: 11 }, { type: 'progress', stage: 'picture', fraction: 0.4, message: 'grading' }],
     'model-notice': [...upTo('plan'), { type: 'start', stage: 'plan', index: 3, of: 11 }, { type: 'progress', stage: 'plan', fraction: 0.2 }],
@@ -137,8 +138,8 @@ export async function lay(page: Page, w: World): Promise<void> {
       const last = events(end).filter((e) => e.stage);
       got.data.stages = Object.fromEntries(STAGES.map((n) => {
         const own = last.filter((e) => e.stage === n).map((e) => e.type);
-        const err = last.find((e) => e.stage === n && e.type === 'error');
-        return [n, { status: err ? (end.startsWith('board') || end.startsWith('sign') || end === 'undone' || (end.includes('held') && n === 'render') ? 'held' : 'failed') : own.includes('done') ? 'done' : 'waiting', secs: 3, ...(err ? { kind: err.kind, error: err.message } : {}) }];
+        const err = last.find((e) => e.stage === n && ['error', 'held'].includes(e.type));
+        return [n, { status: err ? (end.startsWith('board') || end.startsWith('sign') || end === 'undone' || (end.includes('held') && n === 'render') ? 'held' : 'failed') : own.includes('done') ? 'done' : 'waiting', secs: 3, ...(err ? { kind: err.kind ?? (err.waits_for === 'storyboard' ? 'needs_answer' : 'gate_failed'), error: err.message } : {}) }];
       }));
     }
     await r.fulfill({ json: got });

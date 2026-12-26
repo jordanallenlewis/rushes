@@ -199,7 +199,7 @@ describe('run summaries', () => {
     seq = 0;
     const none = fold([start(['plan']), begin('plan'), event('error', 'plan', { kind: 'needs_answer', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: '' }), end(false, 'plan')]);
     expect(summarize({ ...baseInput(none), hasBoard: true }).needsYou).toMatchObject({ board: 'open', covers: 'The storyboard is waiting for your approval. Nothing heavy starts before that.' });
-    expect(summarize({ ...baseInput(none), hasBoard: true, ready: 'storyboard' })).toMatchObject({ headline: 'The storyboard is approved', needsYou: { board: 'build', covers: 'The video can be made now.' } });
+    expect(summarize({ ...baseInput(none), hasBoard: true, ready: 'storyboard' })).toMatchObject({ headline: 'The storyboard is approved', needsYou: { next: 'build', covers: 'The video can be made now.' } });
   });
 
   it('an internal error says what to do, never what the program said', () => {
@@ -227,6 +227,33 @@ describe('run summaries', () => {
     expect(stale.needsYou?.steps[0].state).toBe('stale');
   });
 
+  it('a build that waits for a sign-off is no failure, also once everything is signed (#1076)', () => {
+    seq = 0;
+    const said = { waits_for: 'signoff', group: 'look', message: 'look (not signed)', fix: 'sign off the look' };
+    const held = fold([start(['captions', 'render']), begin('render'), event('held', 'render', { ...said, secs: 0 }), end(false, null, said)]);
+    expect(held.stages.render).toMatchObject({ status: 'waiting', error: null });
+    const input = { ...baseInput(held), signoff: signoff(['signed', 'unsigned', 'unsigned']) };
+    expect(summarize(input)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the look', needsYou: { group: 'look', next: 'sign' } });
+    expect(summarize({ ...input, signoff: null }).needsYou).toMatchObject({ group: 'look', next: 'sign' });
+    const all = { ...input, signoff: signoff(['signed', 'signed', 'signed']) };
+    expect(summarize(all)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'All signed', needsYou: { next: 'build' } });
+    expect(summarize({ ...all, starting: true })).toMatchObject({ kind: 'starting', failure: null, needsYou: null, headline: 'Starting the run' });
+  });
+
+  it('what a change makes again comes before the sign-off that covers it', () => {
+    seq = 0;
+    const said = { waits_for: 'signoff', group: 'package', message: '', fix: '' };
+    const held = fold([start(['render']), begin('render'), event('held', 'render', { ...said, secs: 0 }), end(false, null, said)]);
+    const status = signoff(['signed', 'signed', 'unsigned']);
+    status.groups[2].waiting = ['captions'];
+    expect(summarize({ ...baseInput(held), signoff: status })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build' } });
+    const signed = signoff(['signed', 'signed', 'signed']); // a change that came after the last sign-off
+    signed.groups[1].waiting = ['audio'];
+    expect(summarize({ ...baseInput(held), signoff: signed })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build', covers: 'Rushes makes them, then you sign off the look.' } });
+    status.groups[2].waiting = [];
+    expect(summarize({ ...baseInput(held), signoff: status }).needsYou).toMatchObject({ group: 'package', next: 'sign' });
+  });
+
   it('a failure in this run outranks an older interruption, and a sign-off waits for the person before its status has come', () => {
     seq = 0;
     const failed = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_halo_p90', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: The halo is too strong.', fix: 'lower' }), end(false, 'qa')]);
@@ -241,7 +268,8 @@ describe('run summaries', () => {
 
   // the run names the step it ended at: one that failed wins over one that waits (tests/test_failed_or_waits.py)
   describe('a step that failed beside a render that is held for a sign-off', () => {
-    const hold = () => event('error', 'render', { kind: 'gate_failed', title: 'Waiting for your sign-off', message: 'review.signoff is on and the final render needs cut, look and package signed for the current stage keys: cut (not signed)', fix: '' });
+    const said = { waits_for: 'signoff', group: 'cut', message: 'review.signoff is on and the final render needs cut, look and package signed for the current stage keys: cut (not signed)', fix: '' };
+    const hold = () => event('held', 'render', said);
     const broke = (kind = 'internal') => event('error', 'thumbnails', { kind, title: 'Rushes could not create the thumbnails', message: 'KeyError: x', fix: '' });
     const both = (events: () => unknown[], ...last: unknown[]) => { seq = 0; return fold([start(['cut', 'render', 'thumbnails']), begin('cut'), done('cut'), begin('render', 1), begin('thumbnails', 2), ...events(), ...last]); };
     const unsigned = signoff(['unsigned', 'unsigned', 'unsigned']);
@@ -256,7 +284,7 @@ describe('run summaries', () => {
       expect(computeRows(both(events, end(false, 'thumbnails')), {}).map((x) => [x.stage, x.timing])).toEqual([['render', 'not started'], ['thumbnails', 'failed']]);
     });
     it('waits for the person when nothing failed, and is no failure while the rest still runs', () => {
-      expect(summarize({ ...baseInput(both(() => [hold()], done('thumbnails'), end(false, 'render'))), signoff: unsigned })).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the cut' });
+      expect(summarize({ ...baseInput(both(() => [hold()], done('thumbnails'), end(false, null, said))), signoff: unsigned })).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the cut' });
       expect(summarize({ ...baseInput(both(() => [hold()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'running', failure: null, pill: { label: 'Running' } });
       expect(summarize({ ...baseInput(both(() => [hold(), broke()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'failed', finishing: true, headline: 'Rushes could not create the thumbnails' });
     });
@@ -280,7 +308,7 @@ describe('run summaries', () => {
   it('some steps that were made on their own do not finish what the storyboard asks for', () => {
     seq = 0;
     const some = { ...baseInput(fold([start(['render']), begin('render'), done('render'), end(true, null, { secs: 12 })])), hasBoard: true };
-    expect(summarize({ ...some, ready: 'storyboard' })).toMatchObject({ kind: 'needs-you', headline: 'The storyboard is approved', needsYou: { board: 'build' } });
+    expect(summarize({ ...some, ready: 'storyboard' })).toMatchObject({ kind: 'needs-you', headline: 'The storyboard is approved', needsYou: { next: 'build' } });
     expect(summarize({ ...some, waitsFor: 'storyboard' })).toMatchObject({ kind: 'needs-you', headline: 'Waiting for your storyboard', needsYou: { board: 'open' } });
     expect(summarize({ ...some, hasBoard: false, waitsFor: 'storyboard' }).needsYou?.board).toBe('make');
     expect(summarize(some).kind).toBe('done');
@@ -302,7 +330,7 @@ describe('run summaries', () => {
     expect(summarize({ ...input, renderHeld: true }).pill.label).toBe('Waiting for you');
     expect(summarize({ ...input, r: render('review.signoff is on and the final render needs cut, look and package signed') }).kind).toBe('needs-you');
     expect(summarize({ ...input, r: render('sign-off missing: look is not signed') }).kind).toBe('needs-you');
-    const signed = { headline: 'All signed', kind: 'needs-you', pill: { label: 'Waiting for you' }, failure: null, needsYou: { group: null, board: 'build', covers: 'The video can be made now.' } };
+    const signed = { headline: 'All signed', kind: 'needs-you', pill: { label: 'Waiting for you' }, failure: null, needsYou: { group: null, next: 'build', covers: 'The video can be made now.' } };
     expect(summarize({ ...input, renderHeld: true, signoff: signoff(['signed', 'signed', 'signed']) })).toMatchObject(signed);
     // the project list knew it first: signed on another page or from the command line
     expect(summarize({ ...input, renderHeld: true, ready: 'signoff' })).toMatchObject(signed);

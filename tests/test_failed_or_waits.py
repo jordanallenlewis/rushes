@@ -60,7 +60,9 @@ def build(tmp_path, monkeypatch):
 @pytest.mark.parametrize("first", ["thumbnails", "render"])
 def test_a_failure_wins_over_a_wait_in_both_orders(build, first):
     ctx, stages, events = build(first)
-    assert [e["stage"] for e in events if e["type"] == "error"] == [first, "thumbnails" if first == "render" else "render"]
+    ends = [(e["type"], e["stage"]) for e in events if e["type"] in ("error", "held")]
+    assert sorted(ends) == [("error", "thumbnails"), ("held", "render")] and ends[0][1] == first
+    assert "waits_for" not in events[-1], "it is not told as a wait"
     assert stages["render"]["status"] == "held" and stages["thumbnails"]["status"] == "failed"
     assert ctx.failed == "thumbnails" and events[-1]["failed"] == "thumbnails", "what the Run page and the notices follow"
     assert _standing(ctx.outdir) == {"status": "failed", "interrupted": False}, "what the project list says"
@@ -73,7 +75,7 @@ def test_a_failure_of_an_older_build_does_not_hide_the_wait(build):
     time.sleep(1.1)
     ctx, stages, events = build(None, only=["render"])
     assert stages["thumbnails"]["status"] == "failed", "this build did not come to it"
-    assert ctx.failed == "render" and events[-1]["failed"] == "render"
+    assert ctx.failed == "render" and events[-1]["failed"] is None and events[-1]["waits_for"] == "signoff"
     assert _standing(ctx.outdir) == {"status": "waiting", "waits_for": "signoff"}
 
 

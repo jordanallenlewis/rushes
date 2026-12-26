@@ -128,6 +128,7 @@ def _held(stages: dict[str, Any], *, still: bool = False) -> tuple[str, str] | N
     """``(when, step)`` of the hold the last build ended at, or None. A step that failed in the same build, before or
     after the hold, always counts for more than one that waits; so does one that failed since. A heavy step that
     finished since says that the build went on (``still``: the hold is given all the same). On a tie the failure counts."""
+    from .events import ended_at  # noqa: PLC0415
     from .storyboard.approve import LIGHT  # noqa: PLC0415
 
     at = {n: str(s.get("at") or "") for n, s in stages.items()}
@@ -136,8 +137,8 @@ def _held(stages: dict[str, Any], *, still: bool = False) -> tuple[str, str] | N
         return None
     # when the build that was held began; runs of Rushes up to 0.4 did not say it
     since = began if isinstance(began := stages[held[1]].get("since"), str) else held[0]
-    if any(at[n] >= since for n in failed_steps(stages)):
-        return None
+    if ended_at(held[1], {held[1]}, [n for n in failed_steps(stages) if at[n] >= since]) != held[1]:
+        return None  # the rule by which the run itself says where it ended
     went_on = held[1] != "render" and any(
         at[n] > held[0] for n, s in stages.items() if s.get("status") == "done" and n not in LIGHT
     )
@@ -323,8 +324,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
         out["outputs"] = [
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
         ]
-    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages)) if stages else []
-    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
+    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages), signoff.waiting(ctx)) if stages else []
+    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "waiting", "changed")} for r in signed]
     out["next"] = _next(out)
     return out
 
