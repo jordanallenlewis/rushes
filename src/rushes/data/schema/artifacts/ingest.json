@@ -90,7 +90,7 @@
       "type": "object",
       "additionalProperties": true
     },
-    "clips": {
+    "copied":{"type":"object","description":"recordings whose streams were copied to work/clips so that their times can be read: the name of the copy -> the name of the recording","additionalProperties":{"type":"string"}},"clips": {
       "type": "array",
       "description": "ingest.clips: the files joined into main, and where each lies in it (s)",
       "items": {

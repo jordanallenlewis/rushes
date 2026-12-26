@@ -181,6 +181,19 @@ def test_no_step_writes_into_a_mapped_file_there_is_no_room_for(tmp_path):
     x = np.zeros(48000, np.float32)
     x[100] = 30.0
     sf.write(tmp_path / "v.wav", x, 48000, subtype="FLOAT")
+    real, mapped = np.memmap, []
+
+    def memmap(file, dtype, mode, shape):
+        """A file that was only made as long as it is to be takes no room yet."""
+        st = os.stat(file)
+        mapped.append((mode, st.st_size, st.st_blocks * 512 >= st.st_size))
+        return real(file, dtype, mode, shape=shape)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(np, "memmap", memmap)
+        silence_bursts(tmp_path / "v.wav", lambda _t, _s: [])
+    assert mapped == [("r+", 4 * 48000, True)]
+    sf.write(tmp_path / "v.wav", x, 48000, subtype="FLOAT")
     (tmp_path / ".v.raw").symlink_to("/dev/full")
     with pytest.raises(OSError, match="No space left"):
         silence_bursts(tmp_path / "v.wav", lambda _t, _s: [])

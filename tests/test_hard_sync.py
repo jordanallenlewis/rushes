@@ -227,6 +227,54 @@ def test_a_short_look_into_a_recording_hears_the_right_moment(tmp_path, clock):
     assert first == pytest.approx(1.0, abs=0.03)
 
 
+@pytest.mark.parametrize("ext", ["mts", "mp4", "mkv"])
+def test_a_clip_whose_picture_starts_late_stays_in_step_among_clips_of_another_shape(tmp_path, clock, ext):
+    ff("-t", 4, "-i", clock, "-vf", "scale=128:72", "-c:a", "aac", tmp_path / "a.mp4")
+    _late_picture(clock, tmp_path / f"b.{ext}")
+    ctx = _voice(tmp_path, tmp_path / "a.mp4", tmp_path / f"b.{ext}", ingest__clips="*")
+    info = read_artifact(ctx.w("ingest.json"), "ingest")
+    t = _flashes(Path(info["main"])) - info["clips"][1]["t0"]
+    off = t[(t > 1.5) & (t < SECONDS - 1)]
+    assert len(off) > 15 and np.abs(off - np.round(off)).max() < 0.045
+
+
+def test_a_camcorders_file_keeps_the_microphone_that_was_chosen(tmp_path, clock):
+    """It is copied like a joined take is, and that has no sound but its own."""
+    _late_picture(clock, tmp_path / "a.mts")
+    ff("-i", clock, "-vn", "-af", "volume=0.5", "-c:a", "pcm_s16le", tmp_path / "mic.wav")
+    ctx = _voice(tmp_path, tmp_path / "a.mts", tmp_path / "mic.wav", ingest__audio="mic*")
+    x, mic = (sf.read(f, dtype="float32")[0] for f in (ctx.w("voice.wav"), tmp_path / "mic.wav"))
+    assert len(x) == len(mic) and np.abs(x - mic).max() < 1e-4
+    assert read_artifact(ctx.w("ingest.json"), "ingest")["offsets"]["main"] == pytest.approx(0, abs=0.03)
+
+
+def test_the_uncompressed_sound_of_a_camcorder_fits_into_the_copy():
+    """Matroska has no name for it."""
+    from rushes.stages.ingest import _sound_for
+
+    pr = lambda name: {"streams": [{"codec_type": "audio", "codec_name": name}]}  # noqa: E731
+    assert _sound_for(Path("a.mkv"), pr("pcm_bluray")) == ["-c:a", "pcm_s24le"]
+    assert _sound_for(Path("a.mkv"), pr("ac3")) == [] == _sound_for(Path("a.mts"), pr("pcm_bluray"))
+
+
+def test_a_copied_recording_goes_by_its_own_name(tmp_path, clock):
+    """And two recordings that differ in nothing but large letters are two copies."""
+    from rushes.serve.app import _sources
+    from rushes.storyboard.pins import places
+
+    _late_picture(clock, tmp_path / "a.mts")
+    shutil.copy(tmp_path / "a.mts", tmp_path / "a.MTS")
+    if len(list(tmp_path.glob("a.*"))) < 2:
+        pytest.skip("this disk takes both names for one")
+    ctx = _voice(tmp_path, tmp_path / "a.mts", tmp_path / "a.MTS", ingest__main="a.mts", ingest__cam="a.MTS")
+    info = read_artifact(ctx.w("ingest.json"), "ingest")
+    assert info["main"] != info["cam"] or info["cam"] is None
+    names = ["a.mts"] + (["a.MTS"] if info["cam"] else [])
+    assert set(names) <= set(places(info)) and sorted(info["copied"].values()) == sorted(names)
+    rows = {r["file"]: r["role"] for r in _sources(sorted(ctx.take.iterdir()), ctx.w("ingest.json"))}
+    assert rows["a.mts"] == "main"
+
+
 def _apart(master: Path, recorded: Path, edl: dict) -> list[float]:
     """How much later than its picture the sound of every piece of the finished film is, by the film's own recording."""
     from scipy.signal import correlate

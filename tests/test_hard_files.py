@@ -185,6 +185,27 @@ def test_one_picture_is_named_in_every_container(tmp_path, ext, lasts):
     assert r.returncode == 2 and f"cover.{ext} holds only one picture" in r.stderr and "Traceback" not in r.stderr
 
 
+def test_a_few_pictures_under_a_long_sound_are_too_short_in_matroska_too(tmp_path):
+    """There ffprobe gives the picture the length of the sound; only a tag says how long it is."""
+    ff("-f", "lavfi", "-i", "testsrc=s=320x180:r=30", "-t", 6, "-i", TAKE, "-map", "0:v", "-map", "1:a", "-frames:v", 3,
+       "-c:v", "libx264", "-c:a", "copy", tmp_path / "three.mkv")  # fmt: skip
+    with pytest.raises(RushesError, match="three.mkv lasts only 0.1"):
+        media.check_moves(tmp_path / "three.mkv", media.probe(tmp_path / "three.mkv"))
+
+
+@pytest.mark.parametrize("says", [0, 0x7FFFF000, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0xB0000000])
+def test_a_size_nobody_wrote_down_is_no_missing_end(tmp_path, says):
+    ff("-t", 5, "-i", TAKE, "-vn", tmp_path / "a.wav")
+    data = bytearray((tmp_path / "a.wav").read_bytes())
+    data[4:8] = says.to_bytes(4, "little")
+    (tmp_path / "a.wav").write_bytes(data)
+    if says == 0xB0000000:  # three gigabytes are a size like any other
+        with pytest.raises(media.Unreadable, match="cut off"):
+            media.check_whole(tmp_path / "a.wav", media.probe(tmp_path / "a.wav"))
+    else:
+        media.check_whole(tmp_path / "a.wav", media.probe(tmp_path / "a.wav"))
+
+
 def test_a_file_that_went_away_or_may_not_be_read_says_so(tmp_path, monkeypatch):
     with pytest.raises(media.Unreadable, match="is not there any more"):
         media.probe(tmp_path / "gone.mp4")

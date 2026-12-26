@@ -2320,9 +2320,8 @@ def _run(
             ctx.failed = ctx.failed or ex.failed or (running[0] if running else None)
             done_now = {k for k, r in load_state(ctx)["stages"].items() if r.get("status") == "done"}
             for n in [r for r in running if r not in done_now]:  # never leave "running" behind
-                with contextlib.suppress(OSError):  # a full disk cannot take this either: the next run starts it again
-                    mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
-                         kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
+                mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
+                     kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
         ctx.events.abort(e)
         ctx.failed = ctx.events.really_failed(ctx.failed)  # not the step that only waited for a person
         raise

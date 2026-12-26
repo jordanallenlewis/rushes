@@ -129,7 +129,8 @@ def _cut(ctx: Ctx, edl: dict, ing: dict, fps: float, off: int) -> list[Clip]:
     for i, p in enumerate(from_dicts(edl["pieces"], fps)):
         src = str(ing.get(p.rush) or ing["main"])
         meta = {"piece": i, "rush": p.rush, "src0": p.src0, "src1": p.src1} | ({"copy": True} if p.copy else {})
-        out.append(Clip(Path(src).name, src, off + p.f0, p.frames, round(p.src0 * fps), meta))
+        name = (ing.get("copied") or {}).get(Path(src).name, Path(src).name)
+        out.append(Clip(name, src, off + p.f0, p.frames, round(p.src0 * fps), meta))
     intro, intro_file = edl.get("intro") or {}, str(ctx.p("render.intro") or "")
     if intro_file and intro.get("place") == "after_hook":
         f = str(Path(intro_file).expanduser())

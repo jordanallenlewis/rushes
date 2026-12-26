@@ -112,7 +112,7 @@ def test_a_hum_that_the_mix_takes_away_never_comes_back(tmp_path, tones, level):
 def test_a_hum_that_comes_and_goes_is_no_voice_either():
     """A lamp that is switched on: under the band of speech, so it does not decide."""
     v = voice(8.0)
-    hum = _hum(len(v), 0.3, 4) * (np.arange(len(v)) > len(v) / 2)
+    hum = _hum(len(v), 0.8, 4) * (np.arange(len(v)) > len(v) / 2)
     assert media.lone_channel([np.stack([v + hum, v - hum], axis=1)], RATE) is None
 
 

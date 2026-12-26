@@ -3307,7 +3307,8 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
                 raise ValueError("no record")
             for role, key in (("main", "main"), ("cam", "cam"), ("audio", "audio_file")):
                 if ing.get(key):
-                    roles[Path(ing[key]).name] = role
+                    name = Path(ing[key]).name
+                    roles[(ing.get("copied") or {}).get(name, name)] = role
             offsets = ing.get("offsets") or {}
             video_delays = ing.get("video_delays") or {}
         except ValueError:

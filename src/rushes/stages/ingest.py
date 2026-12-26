@@ -583,7 +583,7 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path, asked: float
         d = float(frames / rate)
         lengths.append(d)
         graph.append(
-            f"[{i}:v:0]{cfr_filter(float(rate))},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+            f"[{i}:v:0]{cfr_filter(float(rate))}:start_time=0,scale={w}:{h}:force_original_aspect_ratio=decrease:"
             f"out_color_matrix={colour.matrix},pad={w}:{h}:-1:-1,setsar=1,format={enc.pix_fmt},"
             f"tpad=stop_mode=clone:stop_duration={d},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]"
         )
@@ -698,7 +698,7 @@ def on_one_clock(ctx: Ctx, f: Path) -> Path:
     format_duration(pr, f)  # an error where nothing in the file has a time
     if fmt.get("duration") and not ("mpegts" in str(fmt.get("format_name")) and late > LATE_PICTURE_S):
         return f
-    dst = ctx.w(CLIPS_DIR) / f"{f.stem}-{f.suffix.lower()[1:]}.mkv"
+    dst = ctx.w(CLIPS_DIR) / f"{f.stem}-{f.suffix[1:]}.mkv"
     dst.parent.mkdir(parents=True, exist_ok=True)
     log(f"ingest: {f.name} is copied to {CLIPS_DIR}/{dst.name}, without encoding it again, so that its times can be read")
     copy = ["-map", "0:v:0", "-map", "0:a?", "-c", "copy", *_sound_for(dst, pr), "-f", "matroska"]
@@ -1027,9 +1027,12 @@ def ingest(ctx: Ctx) -> None:
         )
     if len(clips) > 1:
         main, spans = join_clips(ctx, clips)
-    own, cam = main, on_one_clock(ctx, cam) if cam else None
+    copied, own = {}, main
+    if cam and (copy := on_one_clock(ctx, cam)) != cam:
+        copied[copy.name], cam = cam.name, copy
     if not spans and (main := on_one_clock(ctx, main)) != own:
         clips, spans = [own], [{"file": own.name, "t0": 0.0, "t1": round(format_duration(probe(main), main), 6)}]
+        copied[main.name] = own.name
     pr = probe(main)
     vs = video_stream(pr)
     if vs is None:
@@ -1054,6 +1057,8 @@ def ingest(ctx: Ctx) -> None:
     }
     if spans:
         info["clips"] = spans
+    if copied:
+        info["copied"] = copied  # copy -> the person's own file: every other place names that one
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}

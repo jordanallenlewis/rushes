@@ -102,7 +102,8 @@ def _shorter_than_written(p: Path) -> float | None:
     except OSError:
         return None
     says = int.from_bytes(head[4:8], "little") + 8
-    if head[:4] != b"RIFF" or says <= 8 or says >= 0x7FFF0000:  # a recorder that was switched off, or wrote into a pipe
+    # a recorder that was switched off, or a program that wrote into a pipe, leaves nothing or one of the largest numbers
+    if head[:4] != b"RIFF" or says <= 8 or says >= 0xFFFF0000 or 0x7FFF0000 <= says <= 0x80010000:
         return None
     return size / says if size < says else None
 
