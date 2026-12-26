@@ -5,6 +5,7 @@ import json
 import pytest
 
 from rushes.artifacts import read_artifact
+from rushes.phrases import only_in_what_is_out
 from rushes.stages.cut import build_edl, plan_sentence
 from rushes.stages.package import package
 from rushes.stages.plan import plan
@@ -60,3 +61,43 @@ def test_a_title_a_person_wrote_stays(tmp_path, monkeypatch):
     edits = {"schema": "rushes.edits/2", "cut": [1, 2], "chapters": own}
     _, edl, title = _made(tmp_path, monkeypatch, edits, **{"package.title": "Secret merger numbers"})
     assert [c["title"] for c in edl["chapters"]] == ["Intro", "Secret merger numbers"] and title == "Secret merger numbers"
+
+
+def _chapters(tmp_path, monkeypatch, planned, edits):
+    """The chapters of the four lines with these planned titles."""
+    from rushes.artifacts import write_artifact
+
+    ctx, _, _ = _made(tmp_path, monkeypatch, {"schema": "rushes.edits/2", **edits})
+    rows = [{"id": i, "title": t} for i, t in planned]
+    write_artifact(ctx.w("plan.json"), "plan", read_artifact(ctx.w("plan.json"), "plan") | {"source": "llm", "chapters": rows})
+    return build_edl(ctx)["chapters"]
+
+
+def test_a_chapter_that_is_out_leaves_the_next_ones_title_alone(tmp_path, monkeypatch):
+    planned = [(0, "Rain every hour"), (1, "Secret merger numbers"), (3, "How data gets home")]
+    got = _chapters(tmp_path, monkeypatch, planned, {"cut": [1, 2]})
+    assert [(c["title"], plan_sentence(c, [{"id": i, "title": t} for i, t in planned], {0, 3})) for c in got] == [
+        ("Rain every hour", 0), ("How data gets home", 3)
+    ]  # fmt: skip
+
+
+def test_words_cut_out_of_a_line_name_no_chapter(tmp_path, monkeypatch):
+    refs = [f"word:main:{8000 + 500 * k}-{8400 + 500 * k}" for k in range(3)]  # "Secret merger numbers"
+    refs += [f"word:main:{15000 + 500 * k}-{15400 + 500 * k}" for k in range(3)]
+    got = _chapters(tmp_path, monkeypatch, [(0, "Rain"), (1, "Secret merger numbers")], {"cut_words": refs})
+    assert got and not any("merger" in c["title"].lower() for c in got)
+
+
+def test_no_two_chapters_in_a_row_have_one_title(tmp_path, monkeypatch):
+    got = _chapters(tmp_path, monkeypatch, [(0, "Secret merger numbers"), (3, "Numbers doubled")], {"cut": [1, 2]})
+    titles = [c["title"] for c in got]
+    assert len(set(titles)) == len(titles) and not any("umbers" in t for t in titles)
+
+
+def test_what_makes_a_title_one_of_a_line_that_is_out():
+    plays, out = ["The weather station sends rain data home."], ["We use the, uh, data today.", "Call the merger master."]
+    assert only_in_what_is_out("Use the data", plays, out)  # word for word but for the "uh", though "data" plays
+    assert only_in_what_is_out("The merger master's rain", plays, out)  # most of it is said nowhere else
+    assert not only_in_what_is_out("Master of rain and weather", plays, out)  # one word of an aside does not spoil it
+    assert not only_in_what_is_out("Rain data", plays, [*out, "Rain data is late."])  # what plays says it too
+    assert not only_in_what_is_out("Intro", plays, out) and not only_in_what_is_out("", plays, out)

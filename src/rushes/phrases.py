@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 NEUTRAL_TITLE = "Untitled video"
@@ -317,6 +317,30 @@ def rules_title(sentences: list[str], *, min_words: int = 3, max_words: int = 8,
     if p is None:
         return NEUTRAL_TITLE, f"no phrase of {min_words}-{max_words} words with content words at both ends"
     return sentence_case(p.text), f"transcript phrase from sentence {p.sentence} (score {p.score:.2f})"
+
+
+def chapter_title(texts: list[str], n: int) -> str:
+    """A chapter title: the best 2-6 word phrase of the chapter, scored by the words the chapter itself keeps
+    coming back to (what it is about, not what the whole video is about), else ``Part <n>``."""
+    texts = texts[:12]
+    p = pick_phrase(texts, min_words=2, max_words=6, max_chars=50, tf=frequencies(texts))
+    return sentence_case(p.text) if p else f"Part {n}"
+
+
+def only_in_what_is_out(title: str, plays: Iterable[str], out: Iterable[str]) -> bool:
+    """Whether a title is made of what the edit left out (``out``) and not of what plays: it stands there word for word,
+    whatever hesitations lie between, or most of its words are said nowhere else. The plan names things before the cut
+    decides what plays."""
+    said = lambda text: [w.lower() for w in tokens(text) if w.lower() not in FILLERS]  # noqa: E731
+    line = lambda text: f" {' '.join(said(text))} "  # noqa: E731
+    want, played, gone = line(title), [line(t) for t in plays], [line(t) for t in out]
+    if not want.strip() or any(want in t for t in played):
+        return False
+    if any(want in t for t in gone):
+        return True
+    heard, lost = ({stem(w) for t in texts for w in t.split()} for texts in (played, gone))
+    words = [stem(w) for w in want.split() if not is_function(w)]
+    return 2 * sum(w in lost - heard for w in words) > len(words)
 
 
 def human_title(name: str) -> str | None:

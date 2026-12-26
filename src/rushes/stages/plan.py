@@ -24,18 +24,10 @@ from .. import roles
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import Said, clean, unsaid_names, words_in
 from ..llm import TierAnswer, ask_tiers, choice_of, in_parts, local_endpoint
-from ..phrases import frequencies, is_function, pick_phrase, proposal_problems, sentence_case, stem, tokens
+from ..phrases import chapter_title, is_function, pick_phrase, proposal_problems, sentence_case, stem, tokens
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..salience import REASONS, merge_model, rules_salience
 from ..util import log, norm_words
-
-
-def chapter_title(texts: list[str], n: int) -> str:
-    """A chapter title: the best 2-6 word phrase of the chapter, scored by the words the chapter itself keeps
-    coming back to (what it is about, not what the whole video is about), else ``Part <n>``."""
-    texts = texts[:12]
-    p = pick_phrase(texts, min_words=2, max_words=6, max_chars=50, tf=frequencies(texts))
-    return sentence_case(p.text) if p else f"Part {n}"
 
 
 def _cosine(a: Counter, b: Counter) -> float:

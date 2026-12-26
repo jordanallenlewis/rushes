@@ -196,17 +196,22 @@ def loud_parts(row: dict, most: float, gap: float = 1.6) -> list[dict]:
     if silent:
         lang = row.get("language") or "en"
         sents = sentences_from_words(words, gap, None, lang)
-        heard = voice_of(wav, words, sents, heard, lang).words
+        voice = voice_of(wav, words, sents, heard, lang)
+        heard = voice.words
         out, doubted = made_up(words, sents, heard, [span for span, _ in loud_moments.find(y, rate, heard)], lang)
+        out |= set() if heard else voice.hint  # nothing but the hint: the cut then goes by the sound alone
+        doubted |= dict.fromkeys(voice.nobody - out - doubted.keys(), "")
         row["made_up"] = [i for s in sents if s["id"] in out for i in range(s["w0"], s["w1"] + 1)]
         row["doubted"] = [round(words[s["w0"]]["t0"], 2) for s in sents if s["id"] in doubted]
         known = {w["i"] for w in heard}
         clear = loud_moments.CLEAR_S
-        lines = [
-            (words[s["w0"]]["t0"] - clear, words[s["w1"]]["t1"] + clear)
-            for s in sents
-            if s["id"] not in out and not known.intersection(range(s["w0"], s["w1"] + 1))
-        ]
+        for s in sents:  # also a sentence of which the noise hides only some words
+            for w in words[s["w0"] : s["w1"] + 1] if s["id"] not in out else []:
+                if w["i"] not in known:
+                    before, after = (words[k] if s["w0"] <= k <= s["w1"] else None for k in (w["i"] - 1, w["i"] + 1))
+                    a = before["t1"] if before and w["t0"] - before["t1"] < loud_moments.LEAST_S else w["t0"] - clear
+                    b = after["t0"] if after and after["t0"] - w["t1"] < loud_moments.LEAST_S else w["t1"] + clear
+                    lines.append((a, max(a, b)))
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
     parts: list[dict] = []
@@ -292,7 +297,9 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
 
     spans = speech_spans(wav)
     # without the speech detector, sound with nothing on it still never reaches the recogniser (it makes words up)
-    if holds_nothing(wav) or (spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S):
+    # a detector that hears nobody is not to be believed where something loud can hide a voice
+    little = spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S
+    if holds_nothing(wav) or (little and not _loud_enough_to_hide(wav)):
         nothing: dict[str, Any] = {"words": [], "timing": "none", "engine": "none", "language": lang}
         if not spans:  # with a little voice in it, the full edit listens to it itself
             nothing["heard"] = {"gaps": [], "record": {}, "ran": {}}
@@ -313,6 +320,15 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
         if silent := [i for i, w in enumerate(words) if id(w) not in there]:
             doc["unvoiced"] = silent
     return _store(kept, {**doc, "heard": heard})
+
+
+def _loud_enough_to_hide(wav: Path) -> bool:
+    import soundfile as sf  # noqa: PLC0415
+
+    from ..loud_moments import hides_a_voice  # noqa: PLC0415
+
+    y, rate = sf.read(str(wav), dtype="float32")
+    return bool(hides_a_voice(y, rate, []))
 
 
 def unclear(gaps: list[dict], words: list[dict]) -> list[list[float]]:

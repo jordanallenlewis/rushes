@@ -59,7 +59,6 @@ from ..artifacts import read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..contract import RushesError
-from ..copytext import only_in_what_is_out
 from ..decision_id import decision_key, ms
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
@@ -67,6 +66,7 @@ from ..ffpipe import Pipe
 from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
 from ..media import black_runs, conformed_frame_count, probe, video_stream
+from ..phrases import chapter_title, only_in_what_is_out
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
 from ..storyboard.follow_cut import HAND, NEAR_S, Board
@@ -437,6 +437,18 @@ def say_loud(ctx: Ctx, pieces: list[dict], rows: list[dict], edits: dict) -> tup
                 left.append({"src0": a / 1000, "src1": b / 1000, "why": r["why"]})
                 notes.append(f"Left out {(b - a) / 1000:.0f} s without words at {mmss(a / 1000)}: {r['why']}")
     return left, notes
+
+
+def not_speech(wav: Path, words: list[dict], sents: list[dict], lang: str) -> tuple[set[int], dict[int, str]]:
+    """``(made up, doubted)`` as in an edit by words with its loud moments, for one without them."""
+    import soundfile as sf  # noqa: PLC0415
+
+    y, rate = sf.read(wav, dtype="float32", always_2d=True)
+    heard, nobody, hint = voice_of(wav, words, sents, with_a_voice(words, speech_spans(wav)), lang)
+    loud = [span for span, _ in loud_moments.find(y.mean(axis=1), rate, heard)]
+    out, doubted = made_up(words, sents, heard, loud, lang)
+    out |= set() if heard else hint
+    return out, {i: why for i, why in ({i: NOBODY for i in sorted(nobody)} | doubted).items() if i not in out}
 
 
 def own_transcript(ctx: Ctx) -> bool:
@@ -1328,11 +1340,12 @@ def out_time(pieces: list[dict], t: float) -> float | None:
 
 def chapters_out(
     plan: dict, pieces: list[dict], sents: list[dict], kept: set[int], total: float, ctx: Ctx,
-    private: Collection[int] = (), named: bool = True,
+    private: Collection[int] = (), named: bool = True, said: Callable[[dict, bool], str] = lambda s, _plays: str(s["text"]),
 ) -> tuple[list[dict], list[str]]:  # fmt: skip
     """The chapters of the edit, or what is wrong with them. A title is not told when one of the ``private`` sentences is in
     its chapter: it may be made of it. ``named``: a person chose the titles; one of the plan's that is made of a sentence
-    that does not play gives way to a phrase of the chapter that does (``plan_id`` then says which chapter of the plan it is)."""
+    that does not play gives way to a phrase of the chapter that does (``plan_id`` then says which chapter of the plan it is).
+    ``said(sentence, True)``: its words that play, ``False``: the ones that do not."""
     S = {s["id"]: s for s in sents}
     gap, pre = float(ctx.p("plan.chapter_min_gap", 10)), float(ctx.p("cut.pre_roll", 0.25))
     body = [p for p in pieces if not p.get("cold_open")]
@@ -1363,14 +1376,20 @@ def chapters_out(
     if chs and total - chs[-1]["t"] < gap and len(chs) > 1:
         chs.pop()
     if not named:
-        from .plan import chapter_title  # noqa: PLC0415
-
-        plays, gone = ([s["text"] for s in sents if (s["id"] in kept) is there] for there in (True, False))
+        text = {s["id"]: said(s, True) for s in sents if s["id"] in kept}
+        gone = [t for s in sents if (t := said(s, False) if s["id"] in kept else str(s["text"]))]
+        out_of_it = lambda title: only_in_what_is_out(title, text.values(), gone)  # noqa: E731
         for k, c in enumerate(chs):
-            if only_in_what_is_out(c["title"], plays, gone):
+            if out_of_it(c["title"]):
                 after = chs[k + 1]["id"] if k + 1 < len(chs) else math.inf
-                own = [s["text"] for s in sents if s["id"] in kept and c["id"] <= s["id"] < after]
-                chs[k] = c | {"title": chapter_title(own, k + 1), "plan_id": planned[k]}
+                # all of that chapter is out and this is where the next one starts: that one's title, if it has a good one
+                there = [p for p in plan["chapters"] if planned[k] < int(p["id"]) <= c["id"] and not out_of_it(str(p["title"]))]
+                title = " ".join(str(there[-1]["title"]).split()) if there else ""
+                title = title or chapter_title([t for i, t in text.items() if c["id"] <= i < after], k + 1)
+                planned[k] = int(there[-1]["id"]) if there else planned[k]
+                chs[k] = c | {"title": title, "plan_id": planned[k]}
+        same = {k for k in range(1, len(chs)) if chs[k]["title"].casefold() == chs[k - 1]["title"].casefold()}
+        chs, planned = ([x for k, x in enumerate(rows) if k not in same] for rows in (chs, planned))
     t0 = chs[0]["t"] if chs else 0.0  # the rules count from the first chapter (timeline.master_chapters publishes 0:00)
 
     def told(k: int) -> str:
@@ -2148,6 +2167,22 @@ def build_edl(
     if hear_loud and not own_transcript(ctx):
         unsaid, doubted = made_up(words, sents, heard_words, loud_at, lang)
         doubted |= {sid: NOBODY for sid in sorted(no_voice_at_all - unsaid - doubted.keys())}
+    ask = doubted
+    if (
+        words
+        and not hear_loud
+        and not nobody
+        and ctx.w("voice.wav").exists()
+        and not own_transcript(ctx)
+        and not pins.asks(ctx, "cut")
+    ):
+        # another engine, or loud moments switched off: the transcript has the same words, and they are judged all the same
+        no_words, asked = not_speech(ctx.w("voice.wav"), words, sents, lang)
+        if eng == "words":
+            unsaid, doubted = no_words, asked
+        else:
+            nobody = no_words - keep_ids
+        ask = asked
     quotes = Quotes(ctx, sents, prohibit, words)
     by_word, no_word = words_out_by_hand(ctx, ed, words)
     asked_out = {k for ks in by_word.values() for k in ks}
@@ -2205,7 +2240,7 @@ def build_edl(
                 f"dropped sentence {sid} (no_voice): {quotes.sentence(sid)} is the hint the speech recogniser was given, over "
                 f"something loud with no voice in it; keep it with edits.json keep: [{sid}]"
             )
-        spoken_out = set(cut)
+        spoken_out = cut | (said_out.keys() - keep_ids)
         cut |= unsaid
         if eng == "words":  # never end mid-sentence when a complete sentence is in reach
 
@@ -2631,12 +2666,13 @@ def build_edl(
             if (said := wordlib.note(d, {k: words[k] | {"w": quotes.at(k, words[k]["w"]).strip("'")} for k in d["out"]}))
         ]
     lang, own = str(ctx.p("transcribe.language", "en")), list(ctx.p("cut.filler_words") or [])
+    in_quotes = lambda text: text if text == "(private)" else f'"{text[1:-1]}"'  # noqa: E731
     lost = [
         (words[k]["t0"], quotes.at(k, words[k]["w"].strip(",.…")))
         for k in trimlib.lost_negations(words, removed - asked_out, lang, own)
     ]
     warn_edges += [
-        f"{WORD_CUT}{said} at {t:.2f}s was taken for a broken-off word; without it the sentence "
+        f"{WORD_CUT}{in_quotes(said)} at {t:.2f}s was taken for a broken-off word; without it the sentence "
         "can say the opposite. Listen there; edits.json keep_trims keeps it (work/trims.json lists the anchor)"
         for t, said in sorted(lost)
     ]
@@ -2754,13 +2790,13 @@ def build_edl(
                 edge_info["override"] = True  # they took out what came after the last word: it ends there because they said so
     # one whose words the cut took out (a lone "uh") does not play: nothing to ask about
     heard_sids = {sent_of.get(i) for i in sent_of.keys() - removed} & (kept - keep_ids)
-    unsure = [{"sid": sid, "why": why} for sid, why in doubted.items() if board is None and sid in heard_sids]
+    unsure = [{"sid": sid, "why": why} for sid, why in ask.items() if board is None and sid in heard_sids]
     if unsure:
         say_unsure(ctx, sents, unsure)
         warn_edges += [
             f"review sentence{'s' if len(ids) > 1 else ''} {', '.join(map(str, ids))}: {why} (kept; if nobody says it, "
             f"cut it with edits.json cut: [{', '.join(map(str, ids))}])"
-            for why in dict.fromkeys(doubted.values())
+            for why in dict.fromkeys(ask.values())
             if (ids := [u["sid"] for u in unsure if u["why"] == why])
         ]
     loud_out, notes = say_loud(ctx, pieces, loud_out, ed)
@@ -2816,6 +2852,7 @@ def build_edl(
         )
     if board is not None and board.chapters:
         plan = {**plan, "chapters": board.chapter_rows(words)}
+    silent_words = removed | asked_out
     chs, ch_probs = (
         chapters_out(
             plan,
@@ -2826,6 +2863,7 @@ def build_edl(
             ctx,
             quotes.all_private(),
             named=plan.get("source") == "edits.json" or bool(board is not None and board.chapters),
+            said=lambda s, plays: " ".join(w["w"] for w in words[s["w0"] : s["w1"] + 1] if (w["i"] in silent_words) is not plays),
         )
         if plan.get("chapters")
         else ([], [])

@@ -153,6 +153,46 @@ def test_a_no_to_that_line_leaves_the_countdown_and_the_launch(heard):
     assert edl["kept_sentences"] == [0, 1, 2] and _played(edl, 18.0, 21.1) == 0 and _silent(edl)
 
 
+@pytest.mark.parametrize("hidden", ["first", "middle", "last"])
+def test_a_sentence_the_noise_hides_in_part_is_shown_once(tmp_path, heard, hidden):
+    """Some of its words are heard: the loud moment ends where the others are, in the storyboard as in the cut."""
+    line = _said("Watch out here it comes over the hill right now.", 12.6, 0.45, 0.4)
+    roar, spans = {"first": ((6.0, 15.0), (15.3, 17.2)), "middle": ((13.4, 15.8), None), "last": ((15.0, 24.0), (12.6, 14.6))}[
+        hidden
+    ]
+    spans = [spans] if spans else [(12.6, 13.0), (16.5, 17.2)]
+    count = [("Three.", 1.0, 1.9), ("Two.", 3.2, 4.1)]
+    ctx, _ = heard(line, spans=[(a, b) for _, a, b in count] + spans, count=count, loud=[roar])
+    _, doc = _storyboard(tmp_path, ctx)
+    at = sorted((b["at"]["t0"], b["at"]["t1"]) for b in doc["beats"])
+    assert all(b <= c + 1e-6 for (_, b), (c, _) in zip(at, at[1:])), at
+    edl = build_edl(ctx)
+    loud = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["beats"] if not b["heard"]["text"]]
+    assert len(loud) == len(_silent(edl)) == (0 if hidden == "middle" else 1)
+    assert _played(edl, line[0][1], line[-1][2]) == pytest.approx(line[-1][2] - line[0][1], abs=0.05)
+
+
+@pytest.mark.parametrize("count", [[], [("Go.", 1.0, 1.9)]], ids=["nobody", "a little voice"])
+def test_the_storyboard_hears_a_clip_in_which_nobody_is_heard_like_the_edit(tmp_path, heard, count):
+    ctx, full = heard(REAL, spans=[(a, b) for _, a, b in count], count=count)
+    got, doc = _storyboard(tmp_path, ctx)
+    assert _text(got["words"]) == _text(full["words"]) != ""
+    assert any("tower" in b["heard"]["text"] for b in doc["beats"])
+
+
+@pytest.mark.parametrize(
+    "settings", [{"cut.loud_moments": False}, {"cut.engine": "highlights"}, {"cut.engine": "silence"}], ids=str
+)
+def test_the_hint_is_no_speech_for_any_engine(heard, settings):
+    from rushes.stages.captions import caption_stream
+
+    ctx, _ = heard(ECHO)
+    ctx.profile.values.update(settings)
+    edl = build_edl(ctx)
+    words = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
+    assert 3 not in edl["kept_sentences"] and not any("data" in w[2] for w in caption_stream(words, edl, [])[0])
+
+
 def test_an_ordinary_level_is_no_excuse(heard):
     """Music as loud as the voice is no loud moment: words written over it with no voice in them go, as before."""
     _, got = heard(REAL, loud=[])

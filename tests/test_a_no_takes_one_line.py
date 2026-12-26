@@ -81,6 +81,22 @@ def test_an_unfinished_line_before_it_is_still_no_ending(tmp_path, monkeypatch):
     assert after["edl"]["kept_sentences"] == [0]
 
 
+@pytest.mark.parametrize("by_words", [False, True])
+def test_a_no_to_the_first_line_is_no_ending_either(tmp_path, monkeypatch, by_words):
+    """The recording ends in the middle of a line: the edit does not go back to the line that is out."""
+    spec = [
+        _line("Hello and welcome here.", 1.0),
+        _line("Now we go up.", 4.2),
+        _line("It works.", 6.3),
+        _line("Hold the line.", 7.4),
+    ]
+    spec.append(_line("And then we go to the", 9.0))
+    take = _take(spec, spec[-1][-1][2] + 0.02, by_words=by_words)
+    _, after = _with_and_without(tmp_path, monkeypatch, take, [0])
+    assert after["edl"] is not None, after.get("why")
+    assert after["edl"]["kept_sentences"] == [1, 2, 3]
+
+
 def test_what_a_person_took_out_goes_with_its_waits(tmp_path, monkeypatch):
     """Words of no length cover nothing of their line: the waits between them are part of it."""
     spec = [_line("We want more music.", 1.0), _line("Now we go up.", 2.96, 0.5, 0.0)]

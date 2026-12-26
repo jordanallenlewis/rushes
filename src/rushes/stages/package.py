@@ -25,12 +25,12 @@ from collections.abc import Callable
 
 from .. import generated_media
 from ..artifacts import read_artifact, write_artifact
-from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, only_in_what_is_out, titles_of, unsaid_names, words_in
+from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
 from ..endscreen import MIN_VIDEO_S
 from ..endscreen_place import studio_elements
 from ..lint import lint_text, youtube_metadata
 from ..llm import TierAnswer, ask_tiers, choice_of, halves, in_parts, local_endpoint
-from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title, sentence_case
+from ..phrases import NEUTRAL_TITLE, human_title, only_in_what_is_out, proposal_problems, rules_title, sentence_case
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
 from ..timeline import master_chapters, master_offset_s, master_runtime
