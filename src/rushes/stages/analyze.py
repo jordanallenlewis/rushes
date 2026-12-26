@@ -52,6 +52,7 @@ from ..hardware import max_memory_gb, workers_for
 from ..media import cfr_filter, fps_of, fps_rational, probe, video_stream
 from ..models import degraded
 from ..pipeline import Ctx, StageFailed, stage, tool_fingerprint
+from ..scene_cuts import cut_samples, frame_diffs
 from ..timeline import video_offset_s
 from ..util import jsave, log, run, vhash
 
@@ -59,11 +60,6 @@ ROLES = ("main", "cam")
 # Frontal: nose within this share of the half eye span from the eyes' midpoint, and the pitch proxy within its bound.
 YAW_FRONTAL = 0.35
 PITCH_FRONTAL = 0.5
-# Hard cut: the luma difference between two samples is at least SCENE_MIN (0..1) and SCENE_RATIO times the median
-# difference of the samples around it (so steady motion such as scrolling is not a cut).
-SCENE_MIN = 0.08
-SCENE_RATIO = 3.0
-SCENE_CONTEXT = 5  # samples on each side for that median
 # Two boxes in one track window are the same face when their centres are within GATE x the larger box side.
 GATE = 0.5
 ANALYZE_JOB_MEMORY_GB = 2.0  # one source decoder plus its scaled frames and FFmpeg buffers
@@ -186,20 +182,6 @@ def read_rows(path: Path) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------------- activity
-def frame_diffs(frames, skip: frozenset[int] | set[int] = frozenset()) -> np.ndarray:  # noqa: ANN001
-    """Mean absolute luma difference to the previous frame, 0..1 (0 for the first frame). ``skip``: indices of damaged
-    frames; they read 0 and the next frame is compared with the one before them."""
-    out, prev = [], None
-    for i, g in enumerate(frames):
-        if i in skip:
-            out.append(0.0)
-            continue
-        f = g.astype(np.int16)
-        out.append(0.0 if prev is None else float(np.abs(f - prev).mean()) / 255.0)
-        prev = f
-    return np.array(out, float)
-
-
 def activity_per_second(diffs: np.ndarray, fps: float) -> list[float]:
     """Mean sample difference within each whole second of the rush (a sample's difference belongs to its own time)."""
     if not len(diffs):
@@ -209,17 +191,6 @@ def activity_per_second(diffs: np.ndarray, fps: float) -> list[float]:
     tot = np.bincount(secs, weights=diffs, minlength=n)
     cnt = np.bincount(secs, minlength=n)
     return [round(float(v), 5) for v in np.divide(tot, np.maximum(cnt, 1))]
-
-
-def cut_samples(diffs: np.ndarray) -> list[int]:
-    """Sample indices that start a new scene (hard cuts)."""
-    cuts = []
-    for i in range(1, len(diffs)):
-        ctxv = np.concatenate([diffs[max(1, i - SCENE_CONTEXT) : i], diffs[i + 1 : i + 1 + SCENE_CONTEXT]])
-        base = float(np.median(ctxv)) if len(ctxv) else 0.0
-        if diffs[i] >= SCENE_MIN and diffs[i] >= SCENE_RATIO * base:
-            cuts.append(i)
-    return cuts
 
 
 def join_samples(joins: Sequence[float], fps: float, first: int, n: int) -> dict[int, float]:

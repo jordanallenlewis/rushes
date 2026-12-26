@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 
 from . import plate_torch
-from .bokeh import A_MAX, CLAMP_TOL, EDGE_HI, EDGE_LO, SUBJECT_ALPHA, SUBJECT_REACH
+from .bokeh import A_MAX, CLAMP_TOL, EDGE_HI, EDGE_LO, SUBJECT_ALPHA, SUBJECT_REACH, visible_grain
 from .plate import HOLE_ALPHA
 from .yuv import _K, Layout, _scale, plane_bounds
 
@@ -249,7 +249,7 @@ class TorchFrames:
         recovered: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray, ...]]:
         """One frame of the fast static-plate path: ``(planes, (qa_out, qa_src, qa_blur, qa_clipped, qa_grain))``; the
-        last marks where only the added grain left the legal range.
+        last marks visible clamps of the added grain.
 
         ``recovered``: ``(blurred, plate)`` at working size when this frame's background was rebuilt
         (`recover_unseen_background`), else the piece's static backgrounds are used. The QA proxies are the
@@ -267,11 +267,11 @@ class TorchFrames:
         out, qa = self._composite(src, a, new, old, seed)
         return tuple(_down(p, self.lay.dtype) for p in out), tuple(t.cpu().numpy() for t in qa)
 
-    def _composite(self, src, a, new, old, seed):  # noqa: ANN001, ANN202
+    def _composite(self, src, alpha, new, old, seed):  # noqa: ANN001, ANN202
         """The stored planes and QA proxies of one uploaded frame, still on the device."""
         torch, lay, rng = self.torch, self.lay, self.rng
         y_lo, y_hi = plane_bounds(lay, rng, 0)
-        a = self._consistent_alpha(src[0], a, old[0], float(y_lo), float(y_hi))
+        a = self._consistent_alpha(src[0], alpha, old[0], float(y_lo), float(y_hi))
         keep = a >= 1.0  # consistent alpha never raises a sample to 1 (A_MAX), so this is the matte's own alpha 1
         H, W = a.shape
         by, bx = 1 << lay.sy, 1 << lay.sx
@@ -320,15 +320,17 @@ class TorchFrames:
             src_y = src[0]
             lo_ok = torch.clamp(src_y, max=float(y_lo))
             hi_ok = torch.clamp(src_y, min=float(y_hi))
-            noisy = ((raw < lo_ok - 0.5) | (raw > hi_ok + 0.5)) & ~keep
+            noisy = ((raw < lo_ok - 0.5) | (raw > hi_ok + 0.5)) & ~keep & (a >= EDGE_LO)
             out[0] = torch.where(keep, y0, torch.round(raw).clamp(float(y_lo), float(y_hi)))
         off = 0.0 if rng == "pc" else 16.0 * self.scale
 
         def proxy(y: Any) -> Any:
             return ((self._area(y, self.work) - off) / self.span).clamp(0.0, 1.0)
 
-        marks = (self._area(m.float(), self.work) > 0.0 for m in (clipped_full, noisy))
-        return out, (proxy(out[0]), proxy(src[0]), proxy(new[0]), *marks)
+        clipped, grain = (self._area(m.float(), self.work) > 0.0 for m in (clipped_full, noisy))
+        if self.sigma > 0.0:
+            grain = visible_grain(grain, noisy, alpha, out[0], src[0], new[0], off, self.span)
+        return out, (proxy(out[0]), proxy(src[0]), proxy(new[0]), clipped, grain)
 
 
 class TorchPiece(TorchFrames):
@@ -400,7 +402,7 @@ class TorchPiece(TorchFrames):
             blurred = plate_torch.layered_blur(bg, self.radius) if own else self.blurred
             new, old = (self._full(*blurred), self._full(*bg)) if own else self.static
             out, (qa_out, qa_src, qa_blur, qa_clipped, qa_grain) = self._composite(src, a, new, old, seed)
-            counts = plate_torch.band_range_luma(qa_out, a_s, qa_blur, qa_src, 1.0 / self.span, qa_clipped, qa_grain)
+            counts = plate_torch.band_range_luma(qa_out, a_s, qa_blur, qa_src, 1.0 / self.span, qa_clipped | qa_grain)
             changed = self._changed(out, src, a)
             pair = None
             if halo and self.plate is None:  # a filled frame is measured at full size, as on the CPU

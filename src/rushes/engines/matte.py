@@ -955,9 +955,10 @@ def _finish(
 
         restored: list[int] = []
         settled: list[int] = []
+        undecided: list[int] = []
 
         def pushed() -> Iterator[tuple[np.ndarray, np.ndarray]]:
-            whole = recovered(lows(pool, t), lambda i, _found: restored.append(i), settled.append)
+            whole = recovered(lows(pool, t), lambda i, _found: restored.append(i), settled.append, undecided.append)
             for i, (y, pre) in enumerate(omap(pool, prepared, whole, post_ahead)):
                 yield post.push(None, y, prepared=pre, reset=i == req.temporal_reset), y  # type: ignore[arg-type]
 
@@ -1001,6 +1002,8 @@ def _finish(
     if restored:
         ctx.log(f"restored a part of the subject the model dropped on {len(restored)} frame(s): "
                 + ", ".join(str(req.f0 + i) for i in restored[:20]) + (" ..." if len(restored) > 20 else ""))  # fmt: skip
+    if undecided:
+        ctx.log("Some patches were unclear, so they were left unchanged.")
     if settled:
         ctx.log(f"settled a half see-through patch on {len(settled)} frame(s): "
                 + ", ".join(str(req.f0 + i) for i in settled[:20]) + (" ..." if len(settled) > 20 else ""))  # fmt: skip

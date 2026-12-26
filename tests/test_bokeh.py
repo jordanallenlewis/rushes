@@ -1264,6 +1264,32 @@ def test_a_black_rim_with_black_nearby_counts(subject, background):
     assert bad / total > 0.1
 
 
+@ffmpeg_only
+@pytest.mark.parametrize("card", [False, True])
+def test_grain_on_black_beside_a_bright_pixel_is_judged_before_downsampling(ctx_factory, tmp_path, monkeypatch, card):
+    from rushes.stages import bokeh as stage_module
+
+    if card:
+        _on_the_card(monkeypatch)
+    monkeypatch.setattr(stage_module, "WORK_WIDTH", W // 2)
+    a = np.zeros((H, W), np.float32)
+    a[:, 80:84] = [0.03, 0.37, 0.75, 0.96]
+    a[:, 84:] = 1
+
+    def frame(i):
+        y = np.rint(16 + 84 * a)
+        y[:, 50:54] = 14
+        return np.vstack([y, np.full((H // 2, W), 128)]).astype(np.uint8)
+
+    monkeypatch.setattr(stage_module, "grain_sigma_luma", lambda *_: 2.0)
+    ctx = _dark_edge_ctx(ctx_factory, tmp_path, n=6, frame=frame)
+    write_alpha(ctx.w("matte") / "0000.mkv", [a] * 6, (W, H), FPS)
+    assert run_stage(ctx, load_stages()["bokeh"], force=True)
+    rec = read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]
+    assert rec["grain_sigma"] > 0
+    assert rec["band_clipped"] == 0 and rec["band_bad_share"] == 0
+
+
 def _dark_edge_frame(i: int) -> np.ndarray:
     """yuv420p planes in one array: a black chair behind a person in dark clothes, camera noise, some of it under 16."""
     rng = np.random.default_rng(500 + i)
@@ -1275,11 +1301,11 @@ def _dark_edge_frame(i: int) -> np.ndarray:
     return np.concatenate([np.clip(np.rint(y), 1, 254), uv]).astype(np.uint8)
 
 
-def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24, **values):  # noqa: ANN001
+def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24, frame=_dark_edge_frame, **values):  # noqa: ANN001
     src = tmp_path / "dark.mkv"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}", "-r", "30", "-i", "-"]
     cmd += ["-c:v", "ffv1", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
-    frames = b"".join(_dark_edge_frame(i).tobytes() for i in range(n))
+    frames = b"".join(frame(i).tobytes() for i in range(n))
     subprocess.run([*cmd, str(src)], input=frames, check=True, capture_output=True)
     ctx, _ = _ctx(ctx_factory, src, n / FPS, [(0.0, n / FPS)], **values)
     a = np.zeros((H, W), np.float32)

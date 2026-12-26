@@ -225,6 +225,18 @@ def test_a_shot_with_two_samples_is_too_short_to_be_sure_of():
     assert holds.mark_holds([piece], 30.0, [0.5558], seen) == []
 
 
+def test_a_moving_shot_between_samples_is_not_a_still_card(tmp_path, monkeypatch):
+    frames = np.full((90, 8, 8), 155, np.uint8)
+    frames[10:13] = np.arange(20, 50, 10, dtype=np.uint8)[:, None, None]
+    monkeypatch.setattr(holds, "grey_frames", lambda path, first, end, fps: frames[first:end])
+    messages = []
+    monkeypatch.setattr(holds, "log", messages.append)
+    seen = [{"t": i / 5, "box": None if i == 2 else [0.4, 0.1, 0.2, 0.3]} for i in range(15)]
+    piece = {"src0": 0.4, "src1": 2.9, "f0": 0, "f1": 75}
+    assert holds.mark_holds([piece], 30.0, [], seen, rush=tmp_path / "shot.mkv") == []
+    assert "hold" not in piece and len(messages) == 1
+
+
 def test_a_missed_face_before_the_piece_does_not_let_go_of_a_card():
     seen = [dict(s, box=None) if s["t"] == pytest.approx(4.4) or s["t"] > 4.75 else s for s in FACES_ON]
     piece = {"src0": 4.41, "src1": 7.0, "f0": 0, "f1": 78}

@@ -92,8 +92,10 @@ slip, so a few wrong frames open no hole and fill no gap, also at the start or e
 sleeve, so where the gap was surely room on one side of the doubt and surely sleeve on the other, the sleeve is also
 recognised when it has moved. A place is only made room where the picture has not changed at all. A doubt is decided once: all
 its frames and the whole patch, or nothing. With a short sure answer at that place within 4 frames, or while a part of the
-subject elsewhere comes and goes, it is left alone, so that putting lost parts back works as before.
-On doubt nothing is done: the patch stays half see-through, exactly as without this step, and the final check reports it.
+subject elsewhere comes and goes, it is left alone. When the gap grows or shrinks, each frame is compared with the
+same part of the room, leaving out the sleeve beside it. Both checks for lost parts skip uncertain patches inside
+the outline, so a hand can be put back without filling a gap. If the picture is unclear, the log says the patch was left
+unchanged and the final check can still report a fault.
 That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
 enough on both sides of a moving arm, when the gap is shut for two frames or more of the doubt while the sleeve still moves, when
 the arm turns or moves fast, at times (about one in five) when it is smeared by its movement, when it shows a side that was not seen or moves on

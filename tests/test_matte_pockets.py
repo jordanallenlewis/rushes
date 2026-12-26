@@ -107,6 +107,49 @@ def test_an_opening_or_closing_gap_is_never_half_see_through(tmp_path, stride, b
             assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * unsure.sum() + 40, i
 
 
+def _moving_gap(step=4, noise=1.0):
+    widths = [0] * 12 + [step * k for k in range(1, 6)] + [5 * step] * 13
+    pictures, mattes, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=noise)
+    model = [np.where(gaps[i], HALF[i - 12], m).astype(np.float32) if i in OPENING else m for i, m in enumerate(mattes)]
+    return pictures, model, gaps
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("stride", [1, 2, 3])
+def test_the_doubt_moves_with_the_opening(tmp_path, stride):
+    if stride > 1:
+        pytest.importorskip("cv2")
+    from rushes.engines import EngineCtx
+
+    pictures, model, gaps = _moving_gap()
+    clip = tmp_path / "opening.mkv"
+    write_rgb(clip, pictures, FPS)
+    decoded = list(decode_range(clip, 0, N, FPS))
+
+    def infer(rgb):
+        return model[int(np.argmin([np.abs(rgb[::3, ::3].astype(int) - d[::3, ::3]).sum() for d in decoded]))]
+
+    ctx = EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda _s: None)
+    res = run_matte(MatteReq(clip, 0, N, FPS, stride=stride), ctx, infer, work_width=W)
+    out = list(read_alpha(res.alpha))
+    for i in OPENING:
+        assert out[i][gaps[i]].mean() < 0.2, i
+        assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+def test_a_doubted_gap_without_a_sure_answer_is_not_a_lost_hand():
+    pictures, model, gaps = _moving_gap()
+    for i in range(17, N):
+        model[i][gaps[i]] = 0.6
+    given, unclear = _low(model), []
+    out = dropout.recovered(zip(given, pictures), undecided=unclear.append)
+    assert all(a is m for (a, _), m in zip(out, given, strict=True))
+    assert set(OPENING) <= set(unclear)
+    repairs = {}
+    dropout.scan(model, lambda a, b: pictures[a:b], repairs)
+    assert not repairs
+
+
 def test_a_gap_that_closes_and_opens_again_in_doubt_is_left_to_the_model():
     """Doubted on every frame of the move, and the picture changes all the time: only colours could tell, and they can lie."""
     pictures, mattes, gaps = _shot([40] * 8 + [24, 8, 0, 0, 0, 0, 16, 32] + [40] * 2, noise=3.0)

@@ -19,6 +19,7 @@ the result says so (``measured`` False).
 mattes for the ``matte_dropout`` gate. Both work on one small grid (`sample`): RGB uint8 pictures, float 0..1 alphas.
 
 Invariants:
+- Ignore enclosed soft patches while measuring and restoring a missing part. Test: tests/test_matte_dropout.py::test_a_large_doubted_patch_does_not_hide_a_lost_hand
 - Avoid decoding camera frames when the matte shows no suspected loss. Test: tests/test_matte_dropout.py::test_the_same_motion_with_a_correct_matte_is_clean_and_decodes_nothing
 - A hand that actually disappears from the picture must not count as a matte dropout. Test: tests/test_matte_dropout.py::test_a_hand_that_really_goes_away_for_two_frames_is_not_a_dropout
 """
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
 
 __all__ = ["DROPOUT_VERSION", "HISTORY", "REACH", "Dropout", "find_dropout", "grid", "recovered", "sample", "scan", "suspects"]
 
-DROPOUT_VERSION = 2  # cache boundary: bump when a recovered pixel can change
+DROPOUT_VERSION = 3  # cache boundary: bump when a recovered pixel can change
 REACH = 4  # the part must be there at most this many frames before and after; also the look-ahead of `recovered`
 HISTORY = 24  # earlier frames kept to know the background
 WIDTH = 640  # the measuring grid's width
@@ -170,15 +171,19 @@ def find_dropout(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: in
     """What frame ``i``'s matte lost although the camera still shows it, or None when nothing left and returned."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
+    from . import pockets  # noqa: PLC0415
+
     lo, hi = max(0, i - REACH), min(len(alphas), i + REACH + 1)
-    areas = {k: _area(alphas[k]) for k in range(lo, hi)}
+    patch = pockets.enclosed(alphas[i])
+    outside = ~patch
+    areas = {k: np.count_nonzero((alphas[k] >= 0.5) & outside) / outside.size for k in range(lo, hi)}
     loss = _loss([areas[k] for k in range(lo, hi)], i - lo)
     if loss <= 0.0:
         return None
     nothing = Dropout(None, 0.0, loss)
     h, w = alphas[i].shape
     px = max(1, round(w / 320))
-    on = alphas[i] >= 0.5
+    on = (alphas[i] >= 0.5) | patch
     # The nearest whole mattes on both sides bound where the part can be now.
     whole = areas[i] + 0.5 * loss
     p = next(k for k in range(i - 1, lo - 1, -1) if areas[k] >= whole)
@@ -225,6 +230,7 @@ def find_dropout(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: in
     soft = np.where(core | held, 1.0, soft)
     out = np.zeros((h, w), np.float32)
     out[box] = np.where(union & ndi.binary_dilation(keep, iterations=3 * px), soft, 0.0)
+    out[patch] = 0  # the soft seam can reach past the recovered part
     missing = np.zeros((h, w), bool)
     missing[box] = keep  # The measured loss excludes the soft seam added for recovery.
     return Dropout(out, share, loss, measured=still, missing=missing)
@@ -234,6 +240,7 @@ def recovered(
     items: Iterable[tuple],
     note: Callable[[int, Dropout], None] | None = None,
     settled: Callable[[int], None] | None = None,
+    undecided: Callable[[int], None] | None = None,
 ) -> Iterator[tuple]:
     """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back and every half
     see-through patch made subject or room where the frames around it say which (`rushes.picture.pockets`), in order.
@@ -241,7 +248,7 @@ def recovered(
     A frame is passed on at once unless its subject just shrank or such a patch begins. Then up to `REACH` later frames,
     or `pockets.AHEAD` for a patch, are read first, so at most that many full-size frames and one more wait here; of
     earlier ones only the small grid is kept. ``note(frame, dropout)`` is told about each frame a part was put back in,
-    ``settled(frame)`` about each one in which a patch got an answer. A patch without one is left as it is."""
+    ``settled(frame)`` about each one in which a patch got an answer. A patch without one is left as it is and reported to ``undecided``."""
     from . import pockets  # noqa: PLC0415 - it reads this module's measurements
     from .plate import resize  # noqa: PLC0415
 
@@ -292,14 +299,15 @@ def recovered(
                     ended,
                 )
                 planned = plans[0]
+        if undecided is not None and planned is not None and planned.left.any():
+            undecided(index)
         area = _area(alpha)
         # Only reject losses below the absolute floor before lookahead. As in suspects(), find_dropout
         # applies the subject-relative limit to the smaller of the two peaks via _loss.
         if recent and max(recent) - area >= MIN_LOSS:
             while len(waiting) <= REACH and pull():
                 pass
-            # Nothing here sees what was settled, and a doubt that read more frames changes nothing: a frame, or a part of
-            # one, that `pockets` leaves alone is the same to the last bit as without it.
+            # A pocket may have read farther ahead. Only the usual neighbours count as evidence of a lost part.
             after = list(itertools.islice(waiting, 1, REACH + 1))
             found = find_dropout(
                 [a for a, _ in past] + [alpha] + [a for _, a, _ in after],
@@ -314,7 +322,7 @@ def recovered(
                 area = _area(alpha)
                 if note is not None:
                     note(index, found)
-        if planned is not None and planned.where.any():  # a settled patch keeps its answer, also where a part was put back
+        if planned is not None and planned.where.any():
             low = item[0]
             size = (low.shape[1], low.shape[0])
             share = np.clip(2.0 * resize(planned.where.astype(np.float32), size), 0.0, 1.0)

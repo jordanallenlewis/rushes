@@ -16,6 +16,7 @@ while another stretch of the same piece shows the presenter (a piece with no pre
 never holds, nor does one of more than `SCREEN_S` with less than `OWN_S` of the presenter before or after it; two angles of the
 presenter are both "own" shots and never hold).
 
+At each end of the piece, `_edge_cuts` also checks individual pictures for a hard cut and a short still card.
 The cut stage stores each foreign stretch as a hold (``edl.json`` piece ``hold``: ``[k0, k1]`` frame offsets inside the
 piece) and logs it in ``work/decisions.json``. Every picture reader (render window path, fast path, Shorts) shows the
 last frame before the stretch in its place (the first frame after it when the stretch opens the piece), so the
@@ -31,12 +32,16 @@ The cut keeps longer damage out of the pieces, so these are normally a few frame
 from __future__ import annotations
 
 import math
+import subprocess
 from collections.abc import Iterable, Iterator, Sequence
+from pathlib import Path
 from typing import TypeVar
 
 import numpy as np
 
 from .damage import piece_offsets
+from .scene_cuts import cut_samples, frame_diffs, grey_frames
+from .util import log
 
 T = TypeVar("T")
 
@@ -64,6 +69,8 @@ def foreign_spans(
     faces: Sequence[dict],
     activity: Sequence[dict] = (),
     shown: tuple[float, float] | None = None,
+    cards: Sequence[tuple[float, float]] = (),
+    sampled: Sequence[float] | None = None,
 ) -> list[tuple[float, float, str]]:
     """``(a, b, reason)`` source stretches of ``[src0, src1)`` that show another shot; empty without a face track.
     ``shown``: the wider stretch the piece's frames are read from (`shown_span`).
@@ -73,7 +80,8 @@ def foreign_spans(
     scenes = sorted(float(s) for s in scenes)
     if not faces:
         return []
-    voted = _voted(src0, src1, scenes, faces, activity)
+    # A cut between samples cannot give a neighbouring sample a vote in the unseen shot.
+    voted = _voted(src0, src1, scenes if sampled is None else sampled, faces, activity)
     lo, hi = (src0, src1) if shown is None else (min(src0, shown[0]), max(src1, shown[1]))
     bounds = [lo, *interior_cuts(lo, hi, scenes), hi]
     spans: list[tuple[float, float, str]] = []
@@ -82,7 +90,7 @@ def foreign_spans(
         a0, b1 = max(a, src0), min(b, src1)
         why = next((w for x, y, w in voted if min(y, b1) - max(x, a0) > 0.5 * (b1 - a0) > 0), None)
         sure = _sure(a, b, scenes, faces)
-        if why is None and len(sure) >= SURE_SAMPLES and not any(sure):
+        if why is None and not any(sure) and (len(sure) >= SURE_SAMPLES or any(x <= a and b <= y for x, y in cards)):
             spans.append((a, b, "no presenter"))
         elif why is None and (voted or any(sure)):  # the vote found the presenter there, or a sure sample does
             own += max(0.0, b1 - a0)
@@ -241,6 +249,7 @@ def mark_holds(
     activity: Sequence[dict] = (),
     damaged: Sequence[tuple[int, int]] = (),
     offset: float = 0.0,
+    rush: Path | None = None,
 ) -> list[dict]:
     """Set ``hold`` on each placed EDL piece (``f0``/``f1`` at ``fps``) that crosses into a foreign stretch, and return
     one decision per held piece (for ``work/decisions.json``): its index, source stretches, frames and reasons.
@@ -252,7 +261,7 @@ def mark_holds(
     for i, p in enumerate(pieces):
         p.pop("hold", None)
         frames = int(p["f1"]) - int(p["f0"])
-        spans = _foreign(p, frames, fps, scenes, faces, activity, offset)
+        _, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, rush)
         bad = _damaged_offsets(p, fps, damaged, offset)
         hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans, offset), *bad], frames)
         if not hold:
@@ -271,14 +280,65 @@ def mark_holds(
     return decisions
 
 
+def _edge_cuts(
+    rush: Path, first: int, end: int, fps: float, offset: float, faces: Sequence[dict]
+) -> tuple[list[float], list[tuple[float, float]]]:
+    """Look half a second either side of each edge on the render grid. Also note still cards too short to sample."""
+    reach = int(fps / 2)
+    cuts, cards = [], []
+    for edge in (first, end):
+        start = max(0, edge - reach)
+        pictures = grey_frames(rush, start, edge + reach, fps)
+        diffs = frame_diffs(pictures)
+        changes = cut_samples(diffs)
+        if not changes:
+            continue
+        cuts.extend((start + k) / fps - offset for k in changes)
+        bounds = [0, *changes, len(pictures)]
+        for a, b in zip(bounds, bounds[1:]):
+            if b - a < 2 or np.max(diffs[a + 1 : b]) > 0.02:
+                continue
+            left, right = (start + a) / fps - offset, (start + b) / fps - offset
+            sure = _sure(left, right, (left, right), faces)
+            # Two empty samples and a still picture agree. A shorter card needs a flat field behind the lettering.
+            grey = pictures[a]
+            if not any(sure) and (len(sure) >= 2 or np.mean(np.abs(grey - np.median(grey)) < 6) >= 0.6):
+                cards.append((left - 1 / fps, right + 1 / fps))
+    return cuts, cards
+
+
 def _foreign(
-    p: dict, frames: int, fps: float, scenes: list[float], faces: Sequence[dict], activity: Sequence[dict], offset: float
-) -> list[tuple[float, float, str]]:
-    """`foreign_spans` of an EDL piece, over all the source its frames are read from; none for a loud moment."""
-    if p.get("loud"):
-        return []
+    p: dict,
+    frames: int,
+    fps: float,
+    scenes: list[float],
+    faces: Sequence[dict],
+    activity: Sequence[dict],
+    offset: float,
+    rush: Path | None,
+) -> tuple[list[float], list[tuple[float, float, str]]]:
+    """Use the same frame boundaries in the edit and its final check."""
+    if p.get("loud") or p.get("rush", "main") != "main" or not any(s.get("box") for s in faces):
+        return scenes, []
     src0, src1 = float(p["src0"]), float(p["src1"])
-    return foreign_spans(src0, src1, scenes, faces, activity, shown_span(src0, frames, fps, offset))
+    sampled = scenes
+    exact, cards = [], []
+    if rush is not None:
+        first = max(0, round((src0 + offset) * fps))
+        try:
+            exact, cards = _edge_cuts(rush, first, first + frames, fps, offset, faces)
+        except (OSError, subprocess.CalledProcessError):
+            log("The picture near the cut could not be read, so the existing shot times were kept.")
+        else:
+            sampled = [next((t for t in exact if abs(t - s) <= 0.5 / fps + SCENE_S), s) for s in scenes]
+            scenes = sorted(set(exact).union(sampled))
+    shown = shown_span(src0, frames, fps, offset)
+    spans = foreign_spans(src0, src1, scenes, faces, activity, shown, cards, sampled)
+    if not spans and interior_cuts(src0, src1, exact):
+        bounds = [src0, *interior_cuts(src0, src1, scenes), src1]
+        if any(not any(_sure(a, b, scenes, faces)) for a, b in zip(bounds, bounds[1:])):
+            log("It was unclear which shot showed the speaker, so the pictures were left unchanged.")
+    return scenes, spans
 
 
 def _damaged_offsets(p: dict, fps: float, damaged: Sequence[tuple[int, int]], offset: float) -> list[list[int]]:
@@ -294,6 +354,7 @@ def unheld_crossings(
     activity: Sequence[dict] = (),
     damaged: Sequence[tuple[int, int]] = (),
     offset: float = 0.0,
+    rush: Path | None = None,
 ) -> list[dict]:
     """QA: pieces whose source range crosses a scene cut into a foreign stretch, or holds damaged frames, that no hold
     covers."""
@@ -301,13 +362,14 @@ def unheld_crossings(
     out: list[dict] = []
     for i, p in enumerate(pieces):
         frames = int(p["f1"]) - int(p["f0"])
-        want = piece_holds(float(p["src0"]), frames, fps, _foreign(p, frames, fps, scenes, faces, activity, offset), offset)
+        starts, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, rush)
+        want = piece_holds(float(p["src0"]), frames, fps, spans, offset)
         want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
         loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}
         if loose:
             a, b = shown_span(float(p["src0"]), frames, fps, offset)
-            cuts = interior_cuts(min(a, float(p["src0"])), max(b, float(p["src1"])), scenes)
+            cuts = interior_cuts(min(a, float(p["src0"])), max(b, float(p["src1"])), starts)
             out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})
     return out
 

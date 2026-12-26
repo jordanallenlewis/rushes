@@ -63,6 +63,7 @@ __all__ = [
     "refine_alpha",
     "sharpen_face",
     "subject_luma_range",
+    "visible_grain",
 ]
 
 GAMMA = 2.2  # sRGB-like transfer to linear light and back
@@ -640,6 +641,30 @@ def clamp_unseen(out: Any, belongs: Any) -> Any:
     black = (out <= 2.0 * BLACK_STEP) & (belongs <= 2.0 * BLACK_STEP) & (off < BLACK_STEP)
     white = (out >= 1.0 - BLACK_STEP) & (belongs >= 1.0 - BLACK_STEP) & (off < 2.0 * WHITE_STEP)
     return black | white
+
+
+def visible_grain(proxy: Any, marked: Any, alpha: Any, out: Any, source: Any, background: Any, off: float, span: float) -> Any:
+    """Keep a marked proxy cell only if a clamped grain sample in its full-size footprint shows."""
+    h, w = proxy.shape
+    H, W = alpha.shape
+    rows, cols = np.nonzero(proxy) if isinstance(proxy, np.ndarray) else proxy.nonzero(as_tuple=True)
+    if len(rows) == 0:
+        return proxy
+    top, left = rows * H // h, cols * W // w
+    bottom, right = (rows + 1) * H, (cols + 1) * W
+    seen = ~proxy[rows, cols]
+    for dy in range((H + h - 1) // h + bool(H % h)):
+        y = (top + dy).clip(0, H - 1)
+        for dx in range((W + w - 1) // w + bool(W % w)):
+            x = (left + dx).clip(0, W - 1)
+            hit = marked[y, x] & (y * h < bottom) & (x * w < right)
+            a = alpha[y, x]
+            ys = ((source[y, x] - off) / span).clip(0, 1)
+            yb = ((background[y, x] - off) / span).clip(0, 1)
+            yo = ((out[y, x] - off) / span).clip(0, 1)
+            seen |= hit & ~clamp_unseen(yo, a * ys + (1.0 - a) * yb)
+    proxy[rows, cols] = seen
+    return proxy
 
 
 def band_range_luma(

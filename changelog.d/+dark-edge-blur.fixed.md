@@ -1,1 +1,1 @@
-Background blur no longer fails the final check over near-black pixels that nobody can see, such as a black chair behind dark clothes; a visible dark or bright rim still fails it.
+Background blur checks clipped grain at full size, so a bright neighbour no longer turns an invisible change on a black chair into a failed check. Visible dark and bright rims still count.

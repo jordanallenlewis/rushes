@@ -289,7 +289,40 @@ def test_the_check_looks_at_the_held_picture_and_still_finds_a_hole_there(ctx_fa
     write_alpha(path, alpha, (W, H), FPS)
     r = _check(ctx)
     assert not r.gates["matte_interior_dips"]
+    assert r.info["matte_interior_dips"]["failures"][0]["source_frame"] == CARD
     assert r.info["matte_interior_dips"]["failures"][0]["frame"] == 0
+
+
+@pytest.mark.parametrize("end", [False, True])
+@pytest.mark.parametrize(("length", "gradient"), [(3, False), (13, False), (13, True)])
+def test_a_short_card_between_samples_is_held_and_checked(ctx_factory, tmp_path, end, length, gradient):
+    from rushes.stages import cut, qa
+
+    def picture(i):
+        in_card = 77 <= i < 77 + length if end else 13 - length <= i < 13
+        rgb, alpha = _picture(0 if in_card else CARD)
+        if gradient and in_card:
+            rgb += (np.arange(H, dtype=np.uint8) // 2)[:, None, None]
+        return rgb, alpha
+
+    main = tb._clip(tmp_path / "brief.mkv", 90, frame=picture)
+    span = (0.1, 78 / FPS) if end else (12 / FPS, 2.9)
+
+    def face(t):
+        return length == 3 or (t < 2.6 if end else t >= 0.4)
+
+    ctx, edl = tb._ctx(ctx_factory, main, 3, [span], face=face, matte=False)
+    pieces = edl["pieces"]
+
+    run = qa.QARun(ctx=ctx, Q={}, master=main, probe={})
+    run._arts["work/edl.json"] = edl
+    qa.scene_cut_in_piece_gate(run)
+    assert run.gates.get("scene_cut_in_piece") is False
+    assert run.info["scene_cut_in_piece"][0]["frames"] == 1
+    cut.hold_foreign_shots(ctx, pieces, FPS)
+    assert pieces[0].get("hold") == ([[74, 75]] if end else [[0, 1]])
+    qa.scene_cut_in_piece_gate(run)
+    assert run.gates["scene_cut_in_piece"]
 
 
 def test_a_piece_whose_hold_changes_is_blurred_again(ctx_factory, tmp_path, asked):

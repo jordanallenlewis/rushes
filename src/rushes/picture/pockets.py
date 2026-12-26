@@ -43,6 +43,7 @@ Only a patch that is thick, well inside the subject's outline and closed off by 
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
 
 Invariants:
+- A gap whose uncertain area grows with the opening stays open. Test: tests/test_matte_pockets.py::test_the_doubt_moves_with_the_opening
 - A gap that opens or closes over a few frames beside a plain or shaded sleeve, with the room seen clearly on one side of the doubt and the sleeve on the other, has no half see-through patch at any stride. Test: tests/test_matte_pockets.py::test_an_opening_or_closing_gap_is_never_half_see_through
 - A sleeve a few steps brighter than the dark room behind it is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
 - A room that comes near the colour of the sleeve within a doubt is not filled without a report. Test: tests/test_matte_pockets.py::test_a_gap_whose_room_looks_like_the_sleeve_for_a_moment_is_not_filled_in_silence
@@ -64,11 +65,11 @@ import numpy as np
 from .alpha_health import CLEAR_ALPHA, _silhouette, soft_components
 from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distance, _picture, suspects
 
-__all__ = ["AHEAD", "POCKET_VERSION", "Plan", "half_open", "plan"]
+__all__ = ["AHEAD", "POCKET_VERSION", "Plan", "enclosed", "half_open", "plan"]
 
-POCKET_VERSION = 5  # cache boundary: bump when a settled pixel can change
+POCKET_VERSION = 6  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
-THICK = 2  # px on the measuring grid: a patch holds a diamond of this radius, a soft rim or contour does not
+THICK = 2  # px on the measuring grid: half the minimum width of a patch
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
 GRAIN = 0.03  # the distance camera noise alone puts between two pictures of the same thing, at most
 ALIKE = 0.05  # the room agrees on one change of exposure when it is off by no more than this
@@ -114,6 +115,12 @@ def _near(mask: np.ndarray, r: int) -> np.ndarray:
     return ~_erode(~np.pad(mask, r), r)[r:-r, r:-r]
 
 
+def enclosed(alpha: np.ndarray) -> np.ndarray:
+    """Soft pixels inside the outline belong to the pocket check, even if it leaves them alone."""
+    labels, outside = soft_components(alpha, max(1.0, 0.015 * min(alpha.shape)))
+    return (labels != 0) & ~outside[labels] & (alpha >= CLEAR_ALPHA)
+
+
 def half_open(alpha: np.ndarray) -> np.ndarray | None:
     """The pixels of thick half see-through patches enclosed by the subject, with their soft rim; None without one.
 
@@ -122,7 +129,12 @@ def half_open(alpha: np.ndarray) -> np.ndarray | None:
 
     r = max(1, round(THICK * alpha.shape[1] / WIDTH))
     half = (alpha >= CLEAR_ALPHA) & (alpha < SURE)
-    core = _erode(half, r)
+    core = _erode(half, max(1, r - 1))
+    if r > 1:
+        # At an even width the centre falls between pixels.
+        core[1:] &= core[:-1]
+        core[:, 1:] &= core[:, :-1]
+        core[0] = core[:, 0] = False
     if not core.any():
         return None
     margin = max(1.0, 0.015 * min(alpha.shape))  # the outline's own soft edge, as the final check leaves it out
@@ -316,11 +328,12 @@ def _decide(
     passing = place & sides[0].any(axis=0) & sides[1].any(axis=0)
     shut, still_open = [False] * len(doubt), []
     out = []
+    moving = not np.all(doubt == doubt[0])
     for t, patch in enumerate(doubt):
         here = np.zeros(raw.shape[1:], bool)
         here[inner] = patch
         blurred = solid = np.zeros(here.shape, bool)
-        room, subject, other, tinted = _answers(alphas, rgbs, i + t, box, here, says_room, says_subject, lasting)
+        room, subject, other, tinted = _answers(alphas, rgbs, i + t, box, here, says_room, says_subject, lasting, moving)
         if (left := here & ~room & ~subject).any():
             moved, blurred, solid = _followed(alphas, rgbs, i + t, box, left, room, sides, (i - 1, i + len(doubt)))
             subject |= moved
@@ -339,6 +352,9 @@ def _decide(
             or _erode(other & ~subject & ~seam, 1).any()  # something moves in front of the room, however small it is yet
         ):
             return None
+        if moving and room.any() and not subject.any() and not solid.any():
+            out.append(np.zeros(patch.shape, np.float32))
+            continue
         # One answer per area, not per pixel: a noisy pixel, and the thin rest, follow the ones around them.
         nearest = ndi.distance_transform_edt(~(room | subject), return_distances=False, return_indices=True)
         on = np.where(here, subject[tuple(nearest)] | (rest & solid), raw[i + t] >= 0.5)
@@ -376,12 +392,23 @@ def _answers(
     says_room: np.ndarray,
     says_subject: np.ndarray,
     lasting: tuple[np.ndarray, np.ndarray],
+    moving: bool,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """``(room, subject, other, tinted)``: the pixels ``here`` for which the model has a lasting sure answer, given for the
     picture that frame ``i`` still shows there; those that showed the room before and look different now; and those that look
     like the room at each pixel but not over an area."""
     size = 2 * max(1, round(alphas[i].shape[1] / 320)) + 1
-    now = _picture(rgbs[i], box)
+    # At a moving edge a 3x3 average picks up the sleeve on just one frame.
+    # Average the same pixels of the patch in every picture.
+    weight = _smooth(here.astype(np.float32), 3) if moving else None
+
+    def picture(k: int) -> np.ndarray:
+        if weight is None:
+            return _picture(rgbs[k], box)
+        rgb = rgbs[k][box].astype(np.float32) / np.float32(255)
+        return _smooth(rgb * here[..., None], 3) / np.maximum(weight[..., None], 1e-6)
+
+    now = picture(i)
     votes = np.zeros((2, *here.shape), np.int16)  # room / subject, on the better side
     against = np.zeros(here.shape, bool)  # some sure answer "subject" for this picture, however short
     unlike = np.zeros((2, *here.shape), bool)  # the picture is not quite the one the answer was given for
@@ -399,7 +426,7 @@ def _answers(
                 if side:
                     break
                 continue
-            then, gain = _picture(rgbs[k], box), _exposure(alphas, rgbs, k, i)
+            then, gain = picture(k), _exposure(alphas, rgbs, k, i)
             apart = _unlike(now, then, size)
             if np.any(gain != 1):  # the camera's exposure, or only the light of the room around: whichever fits here
                 lit = then * gain

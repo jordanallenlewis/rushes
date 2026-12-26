@@ -488,6 +488,9 @@ rushes deps bump auto-editor
 
 ### Held last picture and master time (PACE review round)
 
+- **Short title cards.** For speech with a face track, cut and QA look at each frame up to half a second either side of
+  the start and end of a kept part. A hard change can reveal a still card between two samples of the speaker.
+  A hold covers the card with the nearest picture of the speaker. The cut-out, depth and blur use that same picture.
 - **Damaged source frames** (`analysis.json` `damaged`) are never shown. A sentence spoken over more than 0.2 s of them is dropped, with a warning that names it, and damage in a pause is cut out of the pause. Shorter damage, and damage under a sentence `edits.json` `keep` names, is covered by the last good picture (the piece's `hold`); over a long one `frozen_under_speech` then fails in QA unless B-roll covers it. Short damage in a separate camera file cannot be held yet: the cut warns and names the times.
 - When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` turns this and the lead hold off. It does not turn off the hold a configured end card needs: the card still gets `hold.min` after the tail beat (`end_card_at`).
 - A loud, steady background (a cabin, a street, a fan) is not voice. When a quarter or more of the sound between the
