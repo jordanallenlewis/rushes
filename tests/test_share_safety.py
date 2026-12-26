@@ -374,6 +374,8 @@ HOSTILE = (
     "eyJa.",
     "@",
     "a@",
+    "+1 ",
+    "+1((",
 )
 
 
@@ -393,4 +395,20 @@ def test_a_name_with_a_dot_is_found(text):
 
 @pytest.mark.parametrize("text", ["1.5 times", "v 2.0", "end. Next one", "a.b", "1.2.3", "wait... what", "10.5dB"])
 def test_a_number_or_a_sentence_is_no_address(text):
+    assert share.text_problem(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [("call +" + "49 170 1234567", "phone"), ("+" + "1 (555) 010-0199", "phone"), ("see example\u3002com", "url"),
+     ("example\uff61com", "url"), ("example\uff0ecom", "url"), ("in ~\u2215secret", "path"), ("in ~\u2044secret", "path")],
+)  # fmt: skip
+def test_a_number_to_call_and_signs_that_read_as_others_are_found(text, code):
+    assert share.text_problem(text)[0] == code
+
+
+@pytest.mark.parametrize(
+    "text", ["+10 % size", "+3 dB at 10 000 Hz", "1080 1920 2560 3840", "\u00bd speed", "+1 +2 +3 +4 +5 +6 +7 +8"]
+)
+def test_other_numbers_are_none(text):
     assert share.text_problem(text) is None

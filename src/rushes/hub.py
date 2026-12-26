@@ -1047,6 +1047,13 @@ def copy_to(folder: Path) -> dict[str, Any]:
         raise HubError("not_saved", "the list cannot be kept on this computer", f"look at the folder {user_cache_dir()}")
     api = folder / "hub" / "v1"
     was = _read(api / "index.json", INDEX_BYTES)
+    there = 0
+    with contextlib.suppress(HubError):
+        old = verify(was, _keys())
+        there = old.sequence if old.hub == listed.hub else 0
+    if there > listed.sequence:  # whoever saw that one would refuse this one
+        raise HubError("old_index", f"{folder} holds a newer list than the one there is here, so it was left as it is",
+                       "try again when the hub can be reached")  # fmt: skip
     try:
         (api / "snapshot").mkdir(parents=True, exist_ok=True)
         # the styles first: whoever asks meanwhile gets the old list with its file, or the new one with its own

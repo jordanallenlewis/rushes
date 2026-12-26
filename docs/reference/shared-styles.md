@@ -140,7 +140,7 @@ change with them. So `<name>@<version>.lock.json` keeps the value of every share
 with the style.
 
 By default import writes all these values into your profile, also the ones that are the same today. A later Rushes then
-changes nothing. `--keep today` writes only what the file names; the rest follows the installed Rushes. Import lists:
+changes nothing. With `--keep today` the values the file does not name follow the installed Rushes instead. Import lists:
 
 - settings Rushes has **changed** since the style was made, with both values;
 - settings this Rushes **no longer has**: that part of the look cannot be kept;
@@ -163,7 +163,8 @@ rushes profile update my-show --keep made    # they are as on the day the style 
 ```
 
 It shows what changes and asks first. It needs no internet. What the author wrote and what you changed yourself stays
-either way. The choice is one line in your profile (`[share] keep = "today"`). `rushes profile validate my-show` says what
+either way. The choice is one line in your profile (`[share] keep = "today"`). When one profile of yours builds on another, the nearest
+choice counts. Importing the style again keeps it, unless you give `--keep`. `rushes profile validate my-show` says what
 Rushes changed under a style since it was made.
 
 ## Styles kept by version

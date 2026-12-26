@@ -1005,6 +1005,8 @@ def _profile_import(args: argparse.Namespace) -> int:
             return h.read(share.MAX_BYTES + 1)  # one byte more than allowed is enough to refuse it
 
     name = _style_name(src)
+    was = dest_dir / f"{name}.toml"
+    keep = getattr(args, "keep_chosen", None) or (P.kept_as([was]) if was.is_file() and not P.shared_file(was) else "made")
     if why := share.name_problem(name, dest_dir):
         raise RushesError("usage", f"the file name {share.clean(name)[:80]!r} {why}", fix="rename the file and its lock file")
     check = None
@@ -1018,7 +1020,7 @@ def _profile_import(args: argparse.Namespace) -> int:
             made = share.read_lock(raw(lock))
             share.match_lock(style, made)
             check = share.check_lock(share.load_text(text), made)
-            text = text if args.keep == "today" else style.installed(made)
+            text = style.installed(made, keep)
         incoming = share.load_text(text)
     except share.ShareError as e:
         raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e.message}", fix=e.fix) from None
@@ -1028,7 +1030,7 @@ def _profile_import(args: argparse.Namespace) -> int:
         "lock": None
         if check is None
         else {
-            "keep": args.keep,
+            "keep": keep,
             "changed": [list(r) for r in check.changed],
             "local": check.local,
             "added": check.added,
@@ -1038,7 +1040,7 @@ def _profile_import(args: argparse.Namespace) -> int:
         "checks": {c.check: incoming.get(c.check) for c in share.COUPLED if incoming.source.get(c.check) == str(incoming.path)},
     }
     said = (
-        _lock_lines(check, args.keep == "today")
+        _lock_lines(check, keep == "today")
         if check
         else ["no lock file beside it: settings the file does not name follow this Rushes and change with it"]
     )

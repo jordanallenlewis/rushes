@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -151,6 +152,98 @@ def test_what_cannot_be_chosen_says_so(fake_hub):
     assert _file("own").read_text() == 'extends = "talking-head"\n'
 
 
+def test_the_nearest_choice_counts(fake_hub, later):
+    """A profile of yours that builds on another one of yours, which builds on the style."""
+    _do("get", REF, "mine", "--keep", "today", "--yes")
+    _file("child").write_text('extends = "mine"\n')
+    later()
+    assert P.load("child").get(FILLERS) == "keep"
+    assert _do("update", "child", "--keep", "today")["changes"] == []
+    d = _do("update", "child", "--keep", "made", "--yes")
+    assert d["was"] == "today" and [(r["key"], r["to"]) for r in d["changes"]] == [(FILLERS, "remove")]
+    assert (P.load("child").get(FILLERS), P.load("mine").get(FILLERS)) == ("remove", "keep")
+
+
+@pytest.mark.parametrize("way", ["get", "fork", "import"])
+def test_the_pauses_check_follows_the_choice(fake_hub, tmp_path, monkeypatch, way):
+    """``qa.max_pause`` belongs to the pauses the cut leaves (``share.COUPLED``): with today's longer one it is longer too."""
+    if way == "import":
+        _file("own").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
+        _do("export", "own", "-o", str(tmp_path / "mine.rushes-profile.toml"))
+        _do("import", str(tmp_path / "mine.rushes-profile.toml"))
+    else:
+        _do(way, REF, "mine", "--yes")
+    there = tmp_path / "later" / "profiles"
+    shutil.copytree(P.BUILTIN, there)
+    base = (there / "base.toml").read_text(encoding="utf-8")
+    assert base.count("\nkey_pause = ") == 1
+    (there / "base.toml").write_text(base.replace("\nkey_pause = ", "\nkey_pause = 1.9 # was "), encoding="utf-8")
+    monkeypatch.setattr(P, "BUILTIN", there)
+    seen = lambda: (P.load("mine").get("cut.key_pause"), P.load("mine").get("qa.max_pause"))  # noqa: E731
+    before = seen()
+    assert before[1] == 1.6
+    _do("update", "mine", "--keep", "today", "--yes")
+    assert seen() == (1.9, 2.0)
+    _do("update", "mine", "--keep", "made", "--yes")
+    assert seen() == before
+    f = _file("mine")  # one the person set stays theirs
+    text = f.read_text()
+    f.write_text(
+        text.replace("max_pause = 1.6", "max_pause = 1.7") if "max_pause = 1.6" in text else text + "\n[qa]\nmax_pause = 1.7\n"
+    )
+    _do("update", "mine", "--keep", "today", "--yes")
+    assert seen() == (1.9, 1.7)
+
+
+def test_importing_again_keeps_the_choice(fake_hub, later, tmp_path):
+    _file("own").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
+    out = str(tmp_path / "show.rushes-profile.toml")
+    _do("export", "own", "-o", out)
+    _do("import", out, "--keep", "today")
+    later()
+    assert _do("import", out, "--yes")["lock"]["keep"] == "today" and P.load("show").get(FILLERS) == "keep"
+    assert _do("import", out, "--yes", "--keep", "made")["lock"]["keep"] == "made" and P.load("show").get(FILLERS) == "remove"
+    _do("update", "show", "--keep", "today", "--yes")  # and back, also after an import with today's values
+    assert P.load("show").get(FILLERS) == "keep"
+
+
+def test_odd_files_of_a_person(fake_hub, later):
+    _do("get", REF, "mine", "--yes")
+    f = _file("mine")
+    plain = f.read_bytes()
+    later()
+    f.write_bytes(b"\xef\xbb\xbf" + plain)  # the mark an editor on Windows puts first
+    assert hub_styles.mine() == {"mine": f"{REF}@1"}
+    _do("update", "mine", "--keep", "today", "--yes")
+    assert f.read_bytes().startswith(b"\xef\xbb\xbf") and P.load("mine").get(FILLERS) == "keep"
+    f.write_bytes(b'share = "x"\n' + plain)
+    env, code = call(["profile", "update", "mine", "--keep", "today", "--yes"])
+    assert code == 2 and "laid out in a way" in env["error"]["message"] and f.read_bytes().startswith(b'share = "x"')
+    f.write_bytes(plain + b'\n[share]\nkeep = "Today"\n')
+    assert "does nothing" in " ".join(call(["profile", "validate", "mine"])[0]["warnings"])
+
+
+def test_an_update_works_beside_something_else_that_is_broken(fake_hub):
+    """What is wrong elsewhere in a profile, or in this computer's settings, is no reason to call the style damaged."""
+    from rushes import settings
+
+    _do("get", REF, "mine", "--yes")
+    f = _file("mine")
+    plain = f.read_text()
+    f.write_text('brand = "gone.toml"\n' + plain)
+    assert _do("update", "mine")["current"] and _do("update")[0]["here"]
+    f.write_text(plain)
+    settings.path().write_text('[hardware]\nmax_memory_gb = "x"\n')
+    fake_hub.asked.clear()
+    assert _do("update")[0]["here"] and not [p for _, p, _, _ in fake_hub.asked if p.endswith(".toml")]
+
+
+def test_a_comparison_goes_by_the_choice(fake_hub, later):
+    later()
+    _do("get", REF, "mine", "--keep", "today", "--yes")
+    assert hub_styles.compare(REF, "mine")["changes"] == []
+
+
 def test_an_agent_session_does_not_choose(fake_hub, monkeypatch):
     _do("get", REF, "mine", "--yes")
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
@@ -170,6 +263,28 @@ def test_a_missing_or_damaged_version_is_fetched_again(fake_hub, capsys, gone):
     d = _do("update", "mine")
     assert d["fetched_again"] and "is back" in d["note"]
     assert P.load("mine").values == prof.values and _file("mine").read_bytes() == before
+
+
+def test_a_hash_that_is_no_text_is_damage_too(fake_hub):
+    _do("get", REF, "mine", "--yes")
+    sha = share.hub_file(f"hub:{REF}@1").with_suffix(".sha256")
+    os.chmod(sha, 0o644)
+    sha.write_bytes(b"\xff\xfe\x00")
+    assert call(["profile", "validate", "mine"])[0]["error"]["kind"] == "profile_invalid"
+    assert _do("update")[0]["here"] is False
+    assert _do("update", "mine")["fetched_again"] and _do("update")[0]["here"]
+
+
+def test_several_repairs_at_once(fake_hub):
+    _do("get", REF, "mine", "--yes")
+    f = share.hub_file(f"hub:{REF}@1")
+    good = f.read_bytes()
+    for _ in range(4):
+        os.chmod(f, 0o644)
+        f.write_bytes(b"damaged")
+        with ThreadPoolExecutor(6) as pool:
+            assert all(d["current"] for d in pool.map(lambda _n: hub_styles.update("mine"), range(6)))
+        assert f.read_bytes() == good
 
 
 def test_a_changed_file_is_replaced_by_the_listed_one(fake_hub):

@@ -561,9 +561,11 @@ def check_base(path: Path, text: str, extra: list[str] | None = None) -> None:
 
 def kept_as(chain: list[Path]) -> str:
     """What a person chose for the settings the author of their shared style left alone: ``made``, as they were on the day
-    the style was made, or ``today``, as the installed Rushes has them (``[share] keep`` in a profile of theirs)."""
+    the style was made, or ``today``, as the installed Rushes has them (``[share] keep`` in a profile of theirs). The one
+    nearest to the profile wins."""
     tables = [_read(f).get("share") for f in chain if not hub_ref(f)]
-    return "today" if any(isinstance(t, dict) and t.get("keep") == "today" for t in tables) else "made"
+    said = (t.get("keep") for t in tables if isinstance(t, dict))
+    return next((k for k in said if k in ("made", "today")), "made")
 
 
 def load(
@@ -590,7 +592,8 @@ def load(
         data, kept = _read(f), {}
         if "share" in data:
             data, kept = _share().parted(data)
-            kept = {} if today else kept
+            if today:
+                data, kept = _share().as_today(data, kept), {}
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})

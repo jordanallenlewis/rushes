@@ -99,7 +99,7 @@ def _origin(ref: str) -> tuple[str, str]:
         pass
     try:
         return "", share.hub_file(P.HUB + ref).with_suffix(".sha256").read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):
         return "", ""
 
 
@@ -156,10 +156,25 @@ def newest(ref: str, seen: int | None = None) -> int:
 def is_here(ref: str) -> bool:
     """Whether one version is on this computer and whole, lock and all."""
     try:
-        P.load(P.HUB + ref)
+        share.stored(share.hub_file(P.HUB + ref))
     except P.ProfileError:
         return False
     return True
+
+
+def _choice(f: Path) -> str:
+    """``made`` or ``today`` for a profile, its own word or that of one it builds on (``profiles.kept_as``)."""
+    try:
+        return P.kept_as(list(P.links(f.resolve())))
+    except P.ProfileError:  # it builds on something that is not here
+        return P.kept_as([f])
+
+
+def _text(f: Path) -> str:
+    """A profile's text, without the mark some editors on Windows put first."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
+    return read_text_shared(f, encoding="utf-8-sig")
 
 
 def _wanted(text: str) -> tuple[str, list[str], hub.Index | None]:
@@ -226,7 +241,11 @@ def bring(text: str) -> Here:
     if listed is None:
         return _open(full, notes)
     raw, lock = hub.download(full, listed)
-    share.store(raw, P.HUB + full, lock)
+    try:
+        share.store(raw, P.HUB + full, lock)
+    except OSError as e:
+        raise RushesError("usage", f"{full} cannot be kept on this computer ({e.strerror})",
+                          fix=f"look at the folder {share.hub_file(P.HUB + full).parent}") from None  # fmt: skip
     _write(_receipt(full), json.dumps({"hub": listed.hub, "file_sha256": listed.files[full][0], "list": listed.sequence}) + "\n")
     hub.keep_copy()
     return _open(full, notes)
@@ -256,7 +275,7 @@ NAMES = ("description", "brand")  # of a profile, not what it does
 def as_installed(shared: share.Shared, lock: share.Lock, keep: str = "made") -> P.Profile:
     """The style as this computer would run it: what its file and its lock say together, read by the program that loads
     every profile. ``keep="today"``: without its lock. Nothing is written."""
-    return share.load_text(shared.installed(lock if keep == "made" else None))
+    return share.load_text(shared.installed(lock, keep))
 
 
 def in_words(shared: share.Shared, lock: share.Lock, keep: str = "made") -> list[dict[str, Any]]:
@@ -289,6 +308,12 @@ def say_since(rows: list[dict[str, Any]], keep: str) -> list[str]:
     )
     lines = [f"Rushes changed {len(rows)} setting{'s' * (len(rows) != 1)} under it since it was made. {said}:"]
     return lines + [f"  {label(r['key'])}: made with {say(r['made'])}, today {say(r['today'])}" for r in rows]
+
+
+def _changed_since(f: Path) -> list[dict[str, Any]]:
+    with contextlib.suppress(P.ProfileError):  # broken by something else: `rushes profile validate` says what
+        return _since(share.since_made(str(f)))
+    return []
 
 
 def _facts(here: Here, keep: str = "made") -> tuple[dict[str, Any], list[str]]:
@@ -347,7 +372,8 @@ def compare(text: str, profile: str, paths: list[str] | None = None) -> dict[str
     old = P.load(profile, paths)
     here = peek(text)
     data, _ = _facts(here)
-    new = as_installed(here.shared, here.lock)
+    same = split(text)[0] in {x.rpartition("@")[0] for x in old.shared_styles}  # what they chose for it goes on
+    new = as_installed(here.shared, here.lock, P.kept_as(old.chain) if same else "made")
     can = {k for k, classes in share._flat_rules().items() if "shared" in classes} - {*NAMES, "extends"}  # noqa: SLF001
     can |= {c.check for c in share.COUPLED}  # they follow from the style's own settings
     rows = [(k, a, b) for k, a, b in P.diff(old, new) if k in can]
@@ -402,10 +428,8 @@ def _create(f: Path, text: str) -> dict[str, Any]:
 
 def _based_on(f: Path) -> str:
     """``handle/name@version`` when a profile's file builds directly on a shared style, else ""."""
-    from .cache import read_text_shared  # noqa: PLC0415
-
     try:
-        parent = tomllib.loads(read_text_shared(f, encoding="utf-8")).get("extends")
+        parent = tomllib.loads(_text(f)).get("extends")
     except (OSError, ValueError):
         return ""
     ref = parent.removeprefix(P.HUB) if isinstance(parent, str) and parent.startswith(P.HUB) else ""
@@ -431,7 +455,7 @@ def _my_file(name: str) -> tuple[Path, str]:
 
 
 def _own_settings(f: Path) -> dict[str, Any]:
-    own = P.flatten(tomllib.loads(f.read_text(encoding="utf-8")))
+    own = P.flatten(tomllib.loads(_text(f)))
     return {k: v for k, v in own.items() if k.partition(".")[0] not in ("extends", "description", "name", "provenance", "share")}
 
 
@@ -455,14 +479,13 @@ def get(text: str, name: str | None = None, keep: str = "made") -> Plan:
 
 
 def fork(text: str, name: str, keep: str = "made") -> Plan:
-    """A copy of every value in a profile of yours that follows nobody. It names what it was made from. ``keep="today"``:
-    of the author's own values only, so the rest follows the installed Rushes."""
+    """A copy of every value in a profile of yours that follows nobody. It names what it was made from."""
     hub.person_only("copy a style")
     f = _new_file(name)
     here = bring(text)
     data, lines = _facts(here, keep)
     table = {**here.shared.share, "id": "", "version": 1, "parent": here.name}
-    body = share.Shared(here.shared.values, table).installed(here.lock if keep == "made" else None)
+    body = share.Shared(here.shared.values, table).installed(here.lock, keep)
     return Plan(
         data | {"profile": f.stem, "file": str(f), "done": False},
         [*lines, f"All its settings are copied into {f.stem}, which is yours from then on: updates do not reach it."],
@@ -495,14 +518,14 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
         except RushesError:
             if to <= int(had):
                 raise
-    keep = P.kept_as([f])
+    keep = _choice(f)
     base = {"profile": name, "style": ref, "from": int(had), "blocked": why, "keep": keep, "fetched_again": again}
     if to <= int(had):
         note = "it is no longer on the hub; yours keeps working" if to == 0 else "you have the newest version"
         note = f"version {had} was missing or damaged on this computer and is back" if again else note
         if why is not None:
             note = f"version {had} was blocked by the people who run the hub: {why}. Yours keeps working until you remove it"
-        since = _since(share.since_made(str(f)))
+        since = _changed_since(f)
         return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": old_list, "changed_since": since}
     here = bring(f"{ref}@{to}")
     data, _ = _facts(here, keep)
@@ -554,9 +577,12 @@ def choose(name: str, keep: str) -> Plan:
     if f is None or not P.load(str(f), keep="made").made:
         raise RushesError(
             "usage", f"{share.clean(name)[:80]!r} is not a profile of yours with settings kept as they were made",
-            fix="this is for a style from the hub, or one imported with its lock; after --keep today, import or fork it again",
+            fix="this is for a style you got or copied from the hub, or imported with its lock",
         )  # fmt: skip
-    was, rows = P.kept_as([f]), share.since_made(str(f))
+    by_hand = f'write keep = "{keep}" under [share] by hand'
+    if not isinstance(tomllib.loads(_text(f)).get("share", {}), dict):
+        raise RushesError("usage", f"{f.name} is laid out in a way Rushes cannot change", fix=by_hand)
+    was, rows = _choice(f), share.since_made(str(f))
     rows = rows if keep == "today" else [(k, b, a) for k, a, b in rows]
     rows = [] if was == keep else rows
     data = {"profile": name, "file": str(f), "keep": keep, "was": was, "done": False}
@@ -569,13 +595,14 @@ def choose(name: str, keep: str) -> Plan:
     ]
 
     def act() -> dict[str, Any]:
-        if P.kept_as([f]) == keep:
+        if _choice(f) == keep:
             return {"back": ""}
         before = f.read_bytes()
         put = lambda lines: _set_in_table(lines, "share", "keep", toml_value(keep))  # noqa: E731
-        want = tomllib.loads(before.decode("utf-8"))
-        _change(f, before, put, {**want, "share": {**want.get("share", {}), "keep": keep}}, f"before keeping it as {keep}",
-                f'write keep = "{keep}" under [share] by hand')  # fmt: skip
+        want = tomllib.loads(before.decode("utf-8-sig"))
+        _change(
+            f, before, put, {**want, "share": {**want.get("share", {}), "keep": keep}}, f"before keeping it as {keep}", by_hand
+        )
         return {"back": f"rushes profile update {name} --keep {was}"}
 
     return Plan(data, lines, f"use them as {'they were made' if keep == 'made' else 'they are today'}?", act)
@@ -586,8 +613,9 @@ def _change(f: Path, before: bytes, put: Callable[[list[str]], list[str]], want:
     history."""
     from . import profile_history as H  # noqa: PLC0415
 
-    lines = put(before.decode("utf-8").splitlines())
-    text = ("\r\n" if b"\r\n" in before else "\n").join([*lines, ""])  # the line ends of the person's editor
+    lines = put(before.decode("utf-8-sig").splitlines())
+    text = ("\r\n" if b"\r\n" in before else "\n").join([*lines, ""])  # the line ends of the person's editor, and its mark
+    mark = "\ufeff" if before.startswith(b"\xef\xbb\xbf") else ""
     try:
         good = tomllib.loads(text) == want
     except tomllib.TOMLDecodeError:
@@ -595,7 +623,7 @@ def _change(f: Path, before: bytes, put: Callable[[list[str]], list[str]], want:
     if not good:
         raise RushesError("usage", f"{f.name} is laid out in a way Rushes cannot change", fix=by_hand)
     H.snapshot(f, why)
-    _write(f, text)
+    _write(f, mark + text)
     try:
         P.load(str(f))
     except BaseException:
@@ -608,7 +636,7 @@ def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
     from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
 
     before = f.read_bytes()
-    was = tomllib.loads(before.decode("utf-8"))
+    was = tomllib.loads(before.decode("utf-8-sig"))
     if was.get("extends") != P.HUB + old:
         raise RushesError("locked", f"{f.name} was changed in the meantime", fix="look at the update again")
     say_it = {"extends": P.HUB + new}
@@ -675,10 +703,6 @@ def overview() -> list[dict[str, Any]]:
     for name, full in have.items():
         ref, _, had = full.rpartition("@")
         f, here = user_profiles_dir() / f"{name}.toml", is_here(full)
-        since: list[tuple[str, Any, Any]] = []
-        if here:
-            with contextlib.suppress(P.ProfileError):  # broken by something else: `rushes profile validate` says what
-                since = share.since_made(str(f))
         out.append(
             {
                 "profile": name,
@@ -687,8 +711,8 @@ def overview() -> list[dict[str, Any]]:
                 "newest": newest[ref],
                 "blocked": _why_blocked(full),
                 "here": here,
-                "keep": P.kept_as([f]),
-                "changed_since": _since(since),
+                "keep": _choice(f),
+                "changed_since": _changed_since(f) if here else [],
             }
         )
     return out
@@ -730,10 +754,13 @@ def remove(text: str) -> Plan:
 
 
 def warnings(prof: P.Profile) -> list[str]:
-    """For ``rushes run``: a style in ``prof`` that the hub has blocked, by the last list this computer saw. It only
-    reads local files, and the style goes on working until the person decides."""
+    """For ``rushes run``: a style in ``prof`` that the hub has blocked, by the last list this computer saw, and a word that
+    chooses nothing. It only reads local files, and the style goes on working until the person decides."""
     out = []
     for f in prof.chain:
+        table = P._read(f).get("share")  # noqa: SLF001
+        if isinstance(table, dict) and table.get("keep", "made") not in ("made", "today"):
+            out.append(f'{Path(f).name}: keep under [share] is "made" or "today", so {say(table["keep"])} does nothing')
         ref = P.hub_ref(Path(f))
         why = _why_blocked(ref) if ref else None
         if why is not None:

@@ -383,7 +383,12 @@ def _hub_copy(args: argparse.Namespace, out: Any, more: list[str]) -> int:
     if len(more) != 1:
         raise RushesError("usage", "name one folder for the copy", fix="rushes profile hub copy my-copy")
     hub.must_be_offered()
-    d = hub.copy_to(Path(more[0]).expanduser())
+    try:
+        if "://" in more[0]:
+            raise ValueError
+        d = hub.copy_to(Path(more[0]).expanduser())
+    except (RuntimeError, ValueError):  # ~nobody, a sign no file name can hold, a web address
+        raise RushesError("usage", "that is not the name of a folder", fix="rushes profile hub copy my-copy") from None
     lines = [f"This is the copy of {d['created_at'][:10]}: {d['copy_because']}."] if d["copy_because"] else []
     lines += [
         f"{d['styles']} style{'s' * (d['styles'] != 1)}, and the signed list of {d['created_at'][:10]}, are in {d['folder']}.",

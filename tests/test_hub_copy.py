@@ -90,11 +90,22 @@ def test_a_copy_is_made_again_every_day(fake_hub, site):
     assert there == set(names[1:]) and (folder / "hub/v1/snapshot/notes.txt").exists()
 
 
+def test_an_older_list_never_replaces_a_newer_copy(fake_hub, site):
+    copy = ["profile", "hub", "copy", str(site[0])]
+    old = fake_hub.body()
+    fake_hub.sequence += 5
+    assert call(copy)[1] == 0
+    there = (site[0] / "hub/v1/index.json").read_bytes()
+    for f in (hub._seen_file(), hub._copies() / "index.json", hub._copies() / "etag"):  # another computer
+        f.unlink(missing_ok=True)
+    fake_hub.answers["/hub/v1/index.json"] = (200, fake_hub.signed(old), None)
+    env, code = call(copy)
+    assert code and "newer list" in env["error"]["message"] and (site[0] / "hub/v1/index.json").read_bytes() == there
+
+
 def test_what_cannot_be_copied_leaves_no_copy(fake_hub, site, monkeypatch, tmp_path):
     folder = site[0]
     copy = ["profile", "hub", "copy", str(folder)]
-    for argv in (copy[:3], [*copy, "x"]):
-        assert call(argv)[1] == 2
     fake_hub.expires, fake_hub.sequence = when(-1), 9
     assert "ended on" in call(copy)[0]["error"]["message"]
     fake_hub.expires, fake_hub.sequence, fake_hub.with_snapshot = when(14), 10, False
@@ -103,6 +114,8 @@ def test_what_cannot_be_copied_leaves_no_copy(fake_hub, site, monkeypatch, tmp_p
     (tmp_path / "file").write_text("x")
     env, code = call([*copy[:3], str(tmp_path / "file")])
     assert code == 2 and "cannot be written" in env["error"]["message"]
+    for argv in (copy[:3], [*copy, "x"], *([*copy[:3], odd] for odd in ("~nobody-here/x", "a\0b", "https://styles.example/x"))):
+        assert call(argv)[1] == 2 and call(argv)[0]["error"]["kind"] == "usage", argv
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert "for the person to do" in call(copy)[0]["error"]["message"]
     assert list(folder.iterdir()) == []

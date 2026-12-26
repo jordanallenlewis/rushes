@@ -117,6 +117,9 @@ _ADDRESS = re.compile(
 # A web address or a file name. A part is digits and dashes, then its first letter, then anything: only one way to read
 # it, so a hostile text cannot make the search try every combination.
 _DOTTED = re.compile(r"(?<![\w.])(?:[\d-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)
+_PHONE = re.compile(r"\+[1-9](?:[ ()./-]{0,2}\d){7,14}(?!\d)")
+# signs a person, and some programs, read as a dot or a slash; the joiners show nothing
+_READ_AS = {0x3002: ".", 0x2215: "/", 0x2044: "/", 0x200C: None, 0x200D: None}
 _COMMON_NAMES = frozenset({"root", "user", "admin", "home", "runner", "ubuntu", "debian", "localhost", "rushes", "computer"})
 
 
@@ -188,7 +191,7 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
     """``(code, sentence)`` of the first private thing in ``text``, or None. The sentence never repeats the text."""
     from .secrets import SECRETS  # noqa: PLC0415
 
-    plain = unicodedata.normalize("NFKC", text).replace("\u200c", "").replace("\u200d", "")
+    plain = unicodedata.normalize("NFKC", text).translate(_READ_AS)
     if any(re.search(p, plain, re.I) for _n, p in SECRETS):
         return "secret", "looks like a password or an account key"
     if _URL.search(plain):
@@ -199,6 +202,8 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
         return "path", "holds a path of a file or folder"
     if _ADDRESS.search(plain):
         return "address", "holds the address of a computer"
+    if _PHONE.search(plain):
+        return "phone", "holds a telephone number"
     if _DOTTED.search(plain):
         return "url", "holds a web address or a file name"
     if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", plain, re.I) for n in names):
@@ -1004,13 +1009,16 @@ class Shared:
         note = f"A Rushes style. Needs Rushes {NEEDS} or newer: rushes profile import <this file>"
         return dumps(head | rest, [note, *notes])
 
-    def installed(self, lock: Lock | None = None) -> str:
+    def installed(self, lock: Lock | None = None, keep: str = "made") -> str:
         """The profile written on this computer: the file's settings and the checks that follow from them. With its
         ``lock`` every other shared setting is written out too, in a table of its own (``MADE``), so that no later Rushes
-        changes the look; without, whatever the file does not set follows the built-in profile."""
+        changes the look; without, whatever the file does not set follows the built-in profile. ``keep="today"``: they stand
+        there, and today's count until the person says otherwise (``profiles.kept_as``)."""
         made = filled(self, lock) if lock else {}
         notes = ("[share.made] holds the other settings as they were made. What you write above it wins.",) if lock else ()
         text = Shared({**self.values, **derived({**made, **self.values})}, self.share).text(*notes)
+        if lock and keep == "today":
+            text = text.replace("\n[share]\n", '\n[share]\nkeep = "today"\n', 1)
         return text + _made_text(made)
 
 
@@ -1326,6 +1334,23 @@ def parted(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return P.unflatten({k: v for k, v in flat.items() if k not in made}), look
 
 
+def as_today(data: dict[str, Any], made: dict[str, Any]) -> dict[str, Any]:
+    """A profile's nested values without what its lock filled in (``made``): the checks that followed from both together now
+    follow from the rest (``COUPLED``). One the person changed stays."""
+    if not made or str(data.get("extends")).removeprefix("builtin:") not in _builtin_names():
+        return data
+    flat = P.flatten(data)
+    own = {k: v for k, v in flat.items() if k not in {c.check for c in COUPLED}}
+    then, now = derived({**made, **own}), derived(own)
+    out = copy.deepcopy(data)
+    for key in [k for k, v in then.items() if flat.get(k) == v]:
+        table, name = key.split(".")
+        out[table].pop(name)
+        if key in now:
+            out[table][name] = now[key]
+    return out
+
+
 @dataclass
 class LockCheck:
     """What differs between the day a style was made and today."""
@@ -1351,8 +1376,8 @@ def check_lock(prof: P.Profile, lock: Lock) -> LockCheck:
 def since_made(name: str, paths: list[str] | None = None) -> list[tuple[str, Any, Any]]:
     """What the installed Rushes changed under a profile that builds on a shared style or holds an imported one, whichever
     of the two the person chose: ``(key, as it was made, today)``. Empty for every other profile."""
-    then, now = (P.load(name, paths, validate_it=False, keep=k) for k in ("made", "today"))
-    return P.diff(then, now) if then.made else []
+    then = P.load(name, paths, validate_it=False, keep="made")
+    return P.diff(then, P.load(name, paths, validate_it=False, keep="today")) if then.made else []
 
 
 def load_text(text: str) -> P.Profile:
@@ -1517,7 +1542,8 @@ def store(raw: bytes, name: str, lock: bytes) -> Path:
         dest.with_suffix(".lock.json"): lock_text(made.shared, made.local).encode(),
         dest.with_suffix(".sha256"): f"{sha256(body)}\n".encode(),
     }
-    if dest.exists() and dest.read_bytes() != body and _is_whole(dest):  # a damaged one is no version: it is replaced
+    here = dest.read_bytes() if dest.is_file() else body  # read once: another program may be repairing it
+    if here != body and _is_whole(here, dest):  # a damaged one is no version: it is replaced
         raise _refuse("share", f"{handle}/{slug}@{version} is already here with other values", "share.version")
     dest.parent.mkdir(parents=True, exist_ok=True)
     for f, content in reversed(files.items()):  # the style itself last: it is there only when it is complete
@@ -1531,10 +1557,10 @@ def store(raw: bytes, name: str, lock: bytes) -> Path:
     return dest
 
 
-def _is_whole(dest: Path) -> bool:
-    """Whether a stored style is, byte for byte, the one that was written there."""
+def _is_whole(here: bytes, dest: Path) -> bool:
+    """Whether the bytes of a stored style are the ones that were written there."""
     try:
-        return sha256(dest.read_bytes()) == dest.with_suffix(".sha256").read_text(encoding="utf-8").strip()
+        return sha256(here) == dest.with_suffix(".sha256").read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
         return False
 
@@ -1553,12 +1579,12 @@ def match_lock(shared: Shared, lock: Lock) -> None:
             raise _refuse("lock", "the lock file says another value than the style", key)
 
 
-@functools.lru_cache(maxsize=32)
+@functools.lru_cache(maxsize=256)
 def _read_once(raw: bytes, _builtin: Path) -> Shared:
     return read(raw)
 
 
-@functools.lru_cache(maxsize=32)
+@functools.lru_cache(maxsize=256)
 def _filled_once(raw: bytes, lock: bytes, builtin: Path) -> dict[str, Any]:
     return filled(_read_once(raw, builtin), read_lock(lock))
 
@@ -1599,8 +1625,8 @@ def stored(file: Path) -> dict[str, Any]:
             raise _fetch_again(f"{ref} was changed on this computer")
         shared = _read_once(raw, P.BUILTIN)
         made = _filled_once(raw, _file_bytes(file.with_suffix(".lock.json")), P.BUILTIN)
-    except OSError as e:
-        raise _fetch_again(f"{ref} cannot be read ({e.strerror})") from e
+    except (OSError, UnicodeDecodeError) as e:
+        raise _fetch_again(f"{ref} cannot be read ({e.strerror if isinstance(e, OSError) else 'damaged'})") from e
     except ShareError as e:
         raise _fetch_again(f"{ref} is not a valid shared style: {e.message}") from e
     return copy.deepcopy({**P.unflatten(shared.values), "share": {**shared.share, MADE: made}})
