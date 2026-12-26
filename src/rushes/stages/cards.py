@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import cards as C
-from .. import closed, overlays
+from .. import closed, made_facts, overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -67,6 +67,13 @@ def _source(source: dict, base: Path) -> dict:
             path = Path(str(item[key])).expanduser()
             item[key] = str((base / path).absolute() if not path.is_absolute() else path.absolute())
     return item
+
+
+def _made(card: dict) -> dict:
+    """Whether the person's own picture or local page on a card was generated (`rushes.made_facts`)."""
+    if card.get("_screenshot"):
+        return {"made": made_facts.page([Path(card["_screenshot"])])}
+    return {"made": made_facts.page(C.local_page_files(Path(card["_html"])))} if card.get("_html") else {}
 
 
 def _sources(ctx: Ctx, edit_cards: list[dict] | None = None) -> list[dict]:
@@ -375,6 +382,7 @@ def cards(ctx: Ctx) -> None:
                     "clip": str(clip),
                     "capture": str(capture["image"]),
                     "capture_kind": str(capture.get("kind") or "network"),
+                    **_made(card),
                     "capture_cached": bool(capture.get("cached")),
                     "metadata": capture.get("metadata") or {},
                     "source_caption": params["source_caption"],

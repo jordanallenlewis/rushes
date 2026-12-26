@@ -324,6 +324,7 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(res.path)]
         cmd += ["-frames:v", str(max(1, round(seconds * fps))), "-c:v", "libx264", "-tune", "stillimage", "-crf", "16"]
         cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        cmd += ["-metadata", "comment=rushes.generate: picture"]  # known again where somebody copies it (`made_facts`)
         try:
             with atomic_write(clip) as temp:
                 subprocess.run(

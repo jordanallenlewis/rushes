@@ -2051,6 +2051,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
+    from . import generated_media  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
@@ -2082,13 +2083,26 @@ def cmd_publish(args: argparse.Namespace) -> int:
             chapters=[],
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
+    choice = generated_media.chosen(meta, generated_media.told(prof))
+    meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
+    generated = meta["generated"]
+    told = [generated["text"]] if generated["text"] else []
+    dry = args.dry_run or prof.get("publish.target") == "none"
+    if generated["answer"] == generated_media.NOT_KNOWN:
+        if not dry:
+            raise RushesError("publish_refused", f"{generated['text']} {generated_media.SAY_IT}", fix=generated_media.SAY_IT)
+        told.append(f"Nothing is uploaded until that is known. {generated_media.SAY_IT}")
     privacy = args.privacy or prof.get("publish.privacy", "private")
     screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
-        if args.dry_run or prof.get("publish.target") == "none":
-            dry = {"dry_run": True, "part": part, "body": body, **({"end_screen": screen} if screen else {})}
-            _out(args, dry, "\n".join([json.dumps({"part": part, "body": body}, indent=1), *checklist(screen)]))
+        if dry:
+            data = {"dry_run": True, "part": part, "body": body, "generated": generated}
+            _out(
+                args,
+                {**data, **({"end_screen": screen} if screen else {})},
+                "\n".join([json.dumps({"part": part, "body": body}, indent=1), *told, *checklist(screen)]),
+            )
             return 0
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
@@ -2097,7 +2111,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
         ) from e
     if screen:
         res = {**res, "end_screen": screen}
-    lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *checklist(screen)]
+    res = {**res, "generated": generated}
+    lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *told, *checklist(screen)]
     _out(args, res, "\n".join(lines))
     return 0
 
