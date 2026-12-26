@@ -4,6 +4,7 @@ happens when they have no place."""
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from types import SimpleNamespace
 
@@ -654,6 +655,16 @@ def test_the_final_check_fails_on_a_face_a_hand_and_faint_words(run, monkeypatch
         good, info = check(**more)
         assert not good and {k["fault"] for k in info["refused"]} == {fault}, (fault, info)
         assert g["w0"] in [k["w0"] for k in info["refused"]]
+    monkeypatch.setattr(st, "text_under", lambda *_: [(g["f0"] + 4, (x, y, w, h))])
+    good, info = check()
+    assert not good and info["over_text"] and {k["fault"] for k in info["refused"]} == {"text"}
+    monkeypatch.setattr(st, "text_under", lambda *_: [])
+    from rushes.bigtype import check as measure
+
+    with monkeypatch.context() as m:
+        m.setattr(measure, "PHONE_PX", 500.0)  # as if the words were far too small
+        good, info = check()
+        assert not good and {k["fault"] for k in info["refused"]} == {"small"}
     late = info["looked_at"] - 3  # a hand on one single frame
     good, info = check(hands=under, frames=[late])
     assert not good and [k["w0"] for k in info["refused"]] == [g["w0"]]
@@ -665,3 +676,120 @@ def test_the_final_check_fails_on_a_face_a_hand_and_faint_words(run, monkeypatch
     monkeypatch.setattr(st, "text_under", lambda *_: [])
     large_type_family(r)
     assert not r.gates["large_type"] and {k["fault"] for k in r.info["large_type"]["refused"]} == {"faint"}
+
+
+def test_the_cut_out_may_be_made_for_the_large_words(run):
+    """The matte step names who uses each piece: with a real cut-out the large words read that file (#1047)."""
+    ctx, _ = run()
+    piece = st.from_dicts(read_artifact(ctx.w("edl.json"), "edl")["pieces"], FPS)[0]
+    (row,) = st.matte_ranges(ctx, [(piece, 0, 0)])
+    text = (st.D.FONTS.parent / "schema" / "artifacts" / "matte.json").read_text(encoding="utf-8")
+    known = re.search(r'"consumers": \{.*?"enum": \[(.*?)\]', text, re.S)
+    assert f'"{row["consumer"]}"' in known.group(1)
+
+
+def test_a_word_said_right_before_a_cut_is_still_read(run, monkeypatch):
+    """The picture cuts to somebody on the other side just after a word: its block stays a moment, the sentence whole."""
+    real = st.frame_shots
+
+    def other_side(shots, *a, **k):  # noqa: ANN001, ANN002, ANN003
+        real(shots, *a, **k)
+        shots[-1].side = -shots[0].side
+        shots[-1].view = st.P.frame_for(ONE[0], shots[-1].side, False, 16 / 9)
+
+    monkeypatch.setattr(st, "frame_shots", other_side)
+    _, doc = run(cuts=(1.42,))  # "ten" is said at 1.38 s
+    assert [w["w"] for g in doc["groups"] for w in g["words"]] == list(range(len(SENTENCE.split()))), doc["skipped"]
+    assert not any(st.brief(g, FPS) for g in doc["groups"])
+    for g in doc["groups"]:
+        assert all(abs(w["f"] - (0.5 + 0.22 * w["w"]) * FPS) <= 2 for w in g["words"])
+
+
+def test_somebody_who_is_there_for_one_frame_is_found(run, monkeypatch):
+    """Between two of the regular looks a hand crosses the words, on a single frame of the finished video."""
+    from rushes.engines import matte_mediapipe
+    from rushes.stages.qa import large_type_family
+
+    ctx, doc = run()
+    g = doc["groups"][-1]
+    x, y, w, h = (v * k for v, k in zip(g["box"], (640, 360, 640, 360)))
+    at = next(f for f in range(g["f1"] - 12, g["f1"]) if f % 5 == 2)  # looked at regularly: every fifth
+    r = finished(ctx, doc)
+    marked = r.master.with_name("marked.mp4")
+    draw = f"drawbox=x={x:.0f}:y={y:.0f}:w={w:.0f}:h={h:.0f}:color=0x605040:t=fill:enable='eq(n,{at})'"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(r.master),
+            "-vf",
+            draw,
+            "-c:v",
+            "libx264",
+            "-crf",
+            "8",
+            "-pix_fmt",
+            "yuv420p",
+            str(marked),
+        ],
+        check=True,
+    )
+    r.master = marked
+    monkeypatch.setattr(st, "faces_at", lambda *_: [])
+    row, col = int(y + h / 2), int(x + w / 2)
+
+    def skin(rows, _workers=1):  # noqa: ANN001, ANN202
+        for rgb in rows:
+            k = rgb.shape[1] / 640
+            tone = rgb[int(row * k), int(col * k)].astype(int)
+            yield np.full((360, 640), abs(tone - (0x60, 0x50, 0x40)).max() < 14), np.zeros((360, 640), bool)
+
+    monkeypatch.setattr(matte_mediapipe, "skin", lambda rows, workers=1: list(skin(rows)))
+    large_type_family(r)
+    assert not r.gates["large_type"] and {q["frame"] for q in r.info["large_type"]["over_hands"]} == {at}
+
+
+def test_the_cutter_gets_dark_and_snowy_pictures_so_that_it_sees_people():
+    rng = np.random.default_rng(3)
+    dark = np.full((360, 640, 3), 24, np.uint8)
+    dark[100:, 250:390] = 40  # somebody in dark clothes
+    snow = dark.copy()
+    snow[rng.random((360, 640)) < 0.04] = 230
+    clean, seen = st.for_the_cutter(dark), st.for_the_cutter(snow)
+    assert clean.shape == (st.LOOK_W, st.LOOK_W, 3) and np.abs(seen.astype(int) - clean).max() < 60 and clean.mean() > 70
+    y, x, h, w = st._inside_the_square((640, 360))
+    assert w == st.LOOK_W and w / h == pytest.approx(16 / 9, abs=0.02)  # its shape stays
+    person, beside = seen[y + h - 20, x + w // 2].mean(), seen[y + h - 20, x + 20].mean()
+    assert person > beside + 10
+    light = np.full((360, 640, 3), 140, np.uint8)
+    assert (st.lifted(light) == light).all()
+
+
+def test_the_masks_come_back_in_the_shape_of_the_picture(run, monkeypatch):
+    ctx, _ = run()
+    for size in ((640, 360), (360, 640)):
+        y, x, h, w = st._inside_the_square(size)
+        mask = np.zeros((st.LOOK_W, st.LOOK_W), np.float32)
+        mask[y : y + h, x : x + w // 2] = 1  # somebody on the left half
+        monkeypatch.setattr(st, "quick_cut", lambda *_: "there")
+        monkeypatch.setattr(st, "read_alpha", lambda _p, mask=mask: iter([mask] * 3))
+        got = st.cut_frames(ctx, (np.zeros((size[1], size[0], 3), np.uint8) for _ in range(3)), 3, size, FPS)
+        assert len(got) == 3 and got[0].shape[1] == 320
+        assert got[0][:, :150].min() == 255 and got[0][:, 170:].max() == 0
+
+
+def test_a_word_too_brief_to_read_leaves_its_sentence_to_the_captions():
+    words = [{"f": 10}, {"f": 20}]
+    assert st.brief({"f1": 23, "words": words}, 30.0) and not st.brief({"f1": 25, "words": words}, 30.0)
+
+
+def test_the_smallest_words_can_be_read_on_a_phone():
+    from rushes.bigtype import check
+
+    for tall, (w, h) in {False: (1920, 1080), True: (1080, 1920)}.items():
+        px = st.SMALLEST[tall] * (w if tall else h) * min(st.W.SIZES.values()) * 360 / w
+        assert px >= check.PHONE_PX, (tall, px)
+    assert check.PHONE_PX >= 10

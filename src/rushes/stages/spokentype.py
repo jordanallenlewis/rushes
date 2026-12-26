@@ -83,12 +83,14 @@ REFUSED = {  # what the final check found in the last render (``fault`` in ``wor
     "small": "it was too small for a phone in the finished video",
 }
 SHORTEST_S = 0.35  # a block that shows for less cannot be read
+LATE = 2  # frames a word may come after it is said
 WORD_S = 0.16  # and so can a word
 ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
 PINNED = 0.02  # an approved block keeps its place while no more of it than this is taken
 HAND = {"big", "lines", "size", "place"}  # changes that set a block anew
 CUTTER = "matte/mediapipe"  # finds people where the profile makes no cut-out
 CUT_W = 640
+LOOK_W = 216  # the square the quick cutter gets
 CLOSER = 4  # how often a shot is looked at again, enlarged, for faces the first look missed
 FACES_AT_ONCE = 96  # pictures held in memory for the face finder
 GAP = 0.2  # two people with this much of the frame's width between them have the words there
@@ -672,23 +674,43 @@ def lifted(rgb: np.ndarray) -> np.ndarray:
     return rgb if gamma >= 1 else (255 * (np.arange(256) / 255) ** gamma).astype(np.uint8)[rgb]
 
 
+def _inside_the_square(size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Where a picture of ``size`` stands in the square the cutter gets: row, column, height, width."""
+    k = LOOK_W / max(size)
+    w, h = max(1, round(size[0] * k)), max(1, round(size[1] * k))
+    return (LOOK_W - h) // 2, (LOOK_W - w) // 2, h, w
+
+
+def for_the_cutter(rgb: np.ndarray) -> np.ndarray:
+    """A picture as the cutter sees people best: lifted when it is dark, small and smoothed so that snow, rain and grain are
+    gone, and whole in a square, because the model squashes any other shape."""
+    y, x, h, w = _inside_the_square((rgb.shape[1], rgb.shape[0]))
+    small = cv2.medianBlur(cv2.resize(lifted(rgb), (w, h), interpolation=cv2.INTER_AREA), 5)
+    out = np.full((LOOK_W, LOOK_W, 3), np.uint8(small.mean()), np.uint8)
+    out[y : y + h, x : x + w] = small
+    return out
+
+
 def cut_frames(ctx: Ctx, frames: Iterable[np.ndarray], n: int, size: tuple[int, int], fps: float) -> list[np.ndarray] | None:
-    """`quick_cut` of these ``n`` RGB pictures of ``size``, each small, as bytes. Snow, rain and grain are smoothed away and
-    a dark picture is lifted first: both hide a person in dark clothes from the cutter."""
+    """`quick_cut` of these ``n`` RGB pictures of ``size``, each small, as bytes. The cutter gets them as `for_the_cutter`
+    makes them: it finds people in dark clothes, in snow and at the edge of the picture then, which it misses as shot."""
     clip = ctx.w("scratch") / f"spokentype-people-{os.getpid()}-{threading.get_ident()}.mkv"
     clip.parent.mkdir(parents=True, exist_ok=True)
     r = fps_rational(fps)
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{LOOK_W}x{LOOK_W}"]
     cmd += ["-framerate", f"{r.numerator}/{r.denominator}", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)]
     proc = Pipe(cmd, stdin=True)
     try:
         for rgb in frames:
-            proc.stdin.write(cv2.medianBlur(lifted(rgb), 5).tobytes())  # type: ignore[union-attr]
+            proc.stdin.write(for_the_cutter(rgb).tobytes())  # type: ignore[union-attr]
         if proc.finish()[0] != 0:
             return None
         alpha = quick_cut(ctx, clip, n, fps)
         small = (P.MAP_W * 2, max(2, round(P.MAP_W * 2 * size[1] / size[0])))
-        masks = (cv2.resize(a, small, interpolation=cv2.INTER_AREA) for a in read_alpha(alpha)) if alpha else ()
+        y, x, h, w = _inside_the_square(size)
+        masks = (
+            (cv2.resize(a[y : y + h, x : x + w], small, interpolation=cv2.INTER_AREA) for a in read_alpha(alpha)) if alpha else ()
+        )
         got = [np.clip(a * 255, 0, 255).astype(np.uint8) for a in masks]
         return got[:n] if len(got) >= n else None
     finally:
@@ -942,14 +964,15 @@ def span(sc: Scene, a: int, b: int, low: int, high: int, shots: list[Shot], fps:
     sc.shots = [s for s in shots if s.f0 < sc.f1 and sc.f0 < s.f1]
 
 
-def grouped(sc: Scene, said: Said, edits: dict[int, dict]) -> list[list[W.Word]]:
-    """A sentence's groups; one never runs across a cut to somebody who stands on the other side."""
+def grouped(sc: Scene, said: Said, edits: dict[int, dict], late: float = 0.0) -> list[list[W.Word]]:
+    """A sentence's groups; one never runs across a cut to somebody who stands on the other side. A word said within
+    ``late`` seconds before such a cut belongs to the picture after it: before it nobody could read it."""
     turns = [b.f0 for a, b in zip(sc.shots, sc.shots[1:]) if a.side != b.side]
     rows: list[list[W.Word]] = [[]]
     fps_cut = sorted(turns)
     for w in said.words:
         f = w.t0
-        if rows[-1] and any(rows[-1][-1].t0 < c <= f for c in fps_cut):
+        if rows[-1] and any(rows[-1][-1].t0 < c - late <= f for c in fps_cut):
             rows.append([])
         rows[-1].append(w)
     out = []
@@ -1340,7 +1363,7 @@ def plan_scene(
         score = dict(enumerate(W.weights(s.words, [False] * (len(s.words) - 1) + [True])))
         at = {id(w): score[k] for k, w in enumerate(s.words)}
         in_frames = Said(s.sid, s.words, s.f0, s.f1)
-        for g in grouped(replace(sc, shots=[replace(x, f0=x.f0 / fps) for x in sc.shots]), in_frames, edits):  # type: ignore[arg-type]
+        for g in grouped(replace(sc, shots=[replace(x, f0=x.f0 / fps) for x in sc.shots]), in_frames, edits, LATE / fps):  # type: ignore[arg-type]
             every.append((s, g, {k: at.get(id(w), 0.0) for k, w in enumerate(g)}))
     top = {s.sid: max((W.leading(g, list(q.values())) for t, g, q in every if t is s), default=0.0) for s in sc.said}
     rows, missing = lay_scene(sc, maps, cfg, size, fps, edits, under, took, list(every), top, None)
@@ -1373,6 +1396,8 @@ def lay_scene(
         )
         ws = shifted(edited(g, e), float(e.get("shift") or 0), before / fps, min(after, turned, sc.f1) / fps)
         first = max(sc.f0, round(ws[0].t0 * fps))
+        here = _shot(sc, first).side
+        first = next((x.f0 for x in sc.shots if first < x.f0 <= first + LATE and x.side != here), first)  # with the cut
         score = q if len(ws) == len(g) else W.weights(ws)
         ws = W.levels(ws, score, big=(lead := W.leading(ws, score)) >= ALSO_BIG or lead >= top[sid] - 1e-9)
         pin = e.get("pin") if not HAND & set(e) else None
@@ -1383,14 +1408,16 @@ def lay_scene(
             ws = [replace(w, level="big" if k == at else "plain" if w.level == "big" else w.level) for k, w in enumerate(ws)]
         ws = W.shown(ws)
         turn = min((x.f0 for x in sc.shots if x.f0 > first and x.side != _shot(sc, first).side), default=sc.f1)
-        stop = min(after, round((ws[-1].t1 + HOLD_S) * fps), sc.f1, max(turn, round(ws[-1].t0 * fps) + 2))
+        stop = min(after, round((ws[-1].t1 + HOLD_S) * fps), sc.f1, max(turn, round((ws[-1].t0 + WORD_S) * fps) + 1))
         if stop - first < 4:
             return None, want, 0.0
         a, b = first - sc.f0, stop - sc.f0
         people = maps.people[a:b].max(axis=0).astype(np.float32) / 255
         people = cv2.dilate((people > 0.3).astype(np.float32), np.ones((3, 3), np.uint8))
         shots = [
-            x for x in sc.shots if x.f0 < stop and first < x.f1 and under.covered((max(x.f0, first) + min(x.f1, stop)) // 2) < 0.5
+            x
+            for x in sc.shots
+            if x.f0 < min(stop, turn) and first < x.f1 and under.covered((max(x.f0, first) + min(x.f1, stop)) // 2) < 0.5
         ]
         area, wish = area_for(shots, tall)
         if any(x.faces > 1 for x in shots) and (gap := gap_in(people)):  # between the two of them, not over one's shoulder

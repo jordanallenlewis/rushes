@@ -16,7 +16,7 @@ other side falls into shade, and every word sharpens into its final place as it 
   and a name has one size. False starts and a closing "right?" are left out.
 - **Where.** The place is searched over every frame the block shows: clear of the cut-out (without one a quick,
   coarse cut-out made only for this, in B-roll too, and where its engine is not installed a head and shoulders round every
-  face and whatever moves in a still shot; the cut-out can miss somebody dark in a dark or snowy picture), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
+  face and whatever moves in a still shot, and the cut-out can still miss part of somebody in dark clothes in a dark picture), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
   the captions and `work/type.json` says why.
 - **Far-off faces and two people.** The shots of a chosen sentence are looked at again, enlarged: a small face is still
   framed, and a second person is noticed. Between two people with a fifth of the picture between them the words stand there.

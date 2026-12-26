@@ -15,10 +15,7 @@ Invariants:
 
 from __future__ import annotations
 
-import itertools
 import json
-import math
-import shutil
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,8 +29,7 @@ from ..bigtype import place as P
 from ..bigtype import words as W
 from ..cache import atomic_write
 from ..decision_id import rev_of
-from ..engines.matte import decode_range, read_alpha
-from ..media import format_duration, probe
+from ..engines.matte import decode_range
 from ..stages import spokentype as T
 from ..util import log
 from . import edits, read
@@ -42,7 +38,7 @@ from .board import spell
 FILE = "type.json"
 FPS = 15.0  # the light copies are looked at this often
 EDIT = "type@"  # ``beats/<id>/type@<ms of the first word in the recording>`` {type: what the hand changed}
-RULES = 2  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
+RULES = 3  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
 KEYS = {"text", "words", "big", "lines", "size", "place", "shift", "off"}
 _LOCK = threading.Lock()
 
@@ -280,7 +276,7 @@ class Sketch(T.Under):
 
     def __init__(self, folder: Path, src: tuple[int, int], fit: T.Fit, spans: list[list[float]], over: list[tuple[float, float]]):
         self.folder, self.src, self.fit, self.fps, self.stretches = folder, src, fit, FPS, spans
-        self.people: dict[int, Path] = {}
+        self.people: list[np.ndarray] | None = None  # who stands where, frame by frame
         self.segs, self.spans, self.matte, self.lit = [], [], {}, {}
         self.over = [(round(a * FPS), round(b * FPS)) for a, b in over]
         self.pieces, s = [], 0.0
@@ -293,19 +289,8 @@ class Sketch(T.Under):
         return float(any(a <= f < b for a, b in self.over))
 
     def alphas(self, f0: int, f1: int) -> Iterator[np.ndarray | None]:
-        for p in self.pieces:
-            f, b = max(f0, p.f0), min(f1, p.f1)
-            while f < b:
-                at = p.src0 + (f - p.f0) / FPS
-                n = int(at // read.PIECE_S)
-                k = round((at - n * read.PIECE_S) * FPS)
-                m, got = min(b - f, max(1, round(read.PIECE_S * FPS) - k)), 0
-                if n in self.people:
-                    for a in itertools.islice(read_alpha(self.people[n]), k, k + m):
-                        yield a
-                        got += 1
-                yield from (None for _ in range(got, m))
-                f += m
+        for f in range(f0, f1):
+            yield T._unit(self.people[f]) if self.people is not None and f < len(self.people) else None
 
     def colours(self, f0: int, f1: int, size: tuple[int, int]) -> Iterator[tuple[int, np.ndarray]]:
         for p in self.pieces:
@@ -357,7 +342,7 @@ def part(
     T.look_closer(ctx, under, shots, rows)
     T.frame_shots(shots, cfg, size[1] > size[0], size[0] / size[1])
     sc = T.Scene(0, total, rows, 0, 0, shots)
-    under.people = cutouts(ctx, folder, under.pieces)
+    under.people = T.quick_people(ctx, under, sc)
     maps = look(bool(ctx.p("matte.enabled", False)), under, sc, (P.MAP_W, max(2, round(P.MAP_W * size[1] / size[0]))), seen)
     back = {}  # word -> the moment the recording says it
     for w in (w for s in rows for w in s.words):
@@ -451,23 +436,6 @@ def look(soft: bool, under: Sketch, sc: T.Scene, size: tuple[int, int], seen: li
     for a, b, box in T.burned_text(under, sc.f0, sc.f1, lambda f: T._shot(sc, f)):
         T._mark(people[a:b], box)
     return T.Maps(people, grey, cut, stand)
-
-
-def cutouts(ctx: Any, folder: Path, pieces: list) -> dict[int, Path]:
-    """The quick cut-out of the people in the light copies these stretches use, kept beside them."""
-    out = {}
-    last = lambda p: p.src0 + (p.f1 - p.f0) / FPS  # noqa: E731
-    for n in sorted({k for p in pieces for k in range(int(p.src0 // read.PIECE_S), int(last(p) // read.PIECE_S) + 1)}):
-        clip, there = folder / "light" / f"{n:03d}.mp4", folder / "light" / f"{n:03d}-people.mkv"
-        if not there.is_file() and clip.is_file():
-            got = T.quick_cut(ctx, clip, max(1, math.ceil(format_duration(probe(clip), clip) * FPS)), FPS)
-            if got is None:
-                return out
-            with atomic_write(there) as tmp:
-                shutil.copyfile(got, tmp)
-        if there.is_file():
-            out[n] = there
-    return out
 
 
 def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[float]], float | None]] | None:

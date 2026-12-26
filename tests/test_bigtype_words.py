@@ -146,6 +146,25 @@ def test_the_word_that_is_set_against_another_is_the_big_one():
         assert W.bare(next(w.text for w in W.levels(ws, W.weights(ws)) if w.level == "big")) == big, text
 
 
+def test_a_sentence_has_one_big_word_unless_figures_ask_for_more():
+    """However many blocks it takes: the most telling word of all, not one in each (#1047)."""
+    from rushes.stages.spokentype import ALSO_BIG
+
+    for text, want in [("We visited Paris in May, and never again, because the cheapest room costs 40 dollars and nobody told us.", ["40"]),
+                       ("I think the important thing you can do is to start long before you are ready.", ["ready"])]:  # fmt: skip
+        ws = said(text)
+        score = W.weights(ws, [False] * (len(ws) - 1) + [True])
+        groups = [(g, [score[w.i] for w in g]) for g in W.split_groups(ws)]
+        top = max(W.leading(g, q) for g, q in groups)
+        big = [
+            w.text
+            for g, q in groups
+            for w in W.levels(g, q, big=W.leading(g, q) >= min(ALSO_BIG, top - 1e-9))
+            if w.level == "big"
+        ]
+        assert len(groups) >= 2 and [W.bare(b) for b in big] == want, big
+
+
 def test_a_name_has_no_middle_to_break_at():
     ws = said("New York City Hall")
     assert W.halfway(ws) == 0
