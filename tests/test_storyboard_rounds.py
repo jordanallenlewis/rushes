@@ -955,7 +955,28 @@ def test_what_somebody_points_at_and_nobody_knows_is_asked_and_not_guessed(again
     m, _ = again(spoken(LONG, slides), **{"retakes.enabled": False})
     points = {"faults": [{"beat": 2, "better": "ask", "what": "Here is the plan, and nobody sees it"}]}
     ask = {"questions": ["Which of your slides shows the plan of the boat?"]}
-    answers(monkeypatch, *[Model(questions=ask, **{"pictures by name": points})] * 600)
+    asked = answers(monkeypatch, *[Model(questions=ask, **{"pictures by name": points})] * 600)
     doc = m.make()
+    question = next(r["user"] for r in asked if r["label"].endswith("questions"))
+    assert "nobody knows what is on them: Slide1.png, Slide2.png" in question
     assert doc["made"]["ended"] == "tried" and doc["weak"][0]["what"].startswith("Here is the plan")
     assert doc["questions"][0]["ask"] == ask["questions"][0] and not any(b["seen"].get("file") for b in doc["beats"])
+
+
+@pytest.mark.parametrize(("wins", "stays"), [(True, False), (False, True)])
+def test_a_small_detour_goes_when_the_video_wins_by_it(make, wins, stays):
+    """The bar was met, so a detour that everybody named as a small one was never tried without."""
+    small = fault(4, "The hull is oak", "earns its place", matters=False, what="The oak leads nowhere")
+    score = by_score(lambda v: wins and "The hull is oak" not in v)
+    _, _, _, doc = make(Model(ideas={"ideas": []}, finds=[[small], []], comparison=score))
+    assert any("The hull is oak" in b["heard"]["text"] for b in doc["beats"]) is stays
+    assert doc["made"]["ended"] == "bar" and not doc["weak"]
+    assert doc["made"]["rounds"] == (1 if stays else 2)  # what changed is read once more
+    assert next(r["kept"] for r in doc["review"] if r["what"] == "The oak leads nowhere") is not stays
+
+
+def test_a_small_detour_stays_when_a_new_fault_would_come_of_it(make):
+    small = fault(1, "welcome back", "earns its place", matters=False, what="The greeting leads nowhere")
+    score = by_score(lambda v: "Hello and welcome" not in v)  # the next line would open the video with "this boat"
+    _, _, _, doc = make(Model(ideas={"ideas": []}, finds=[[small], []], comparison=score))
+    assert first_line(doc).startswith("Hello") and doc["made"]["ended"] == "bar"

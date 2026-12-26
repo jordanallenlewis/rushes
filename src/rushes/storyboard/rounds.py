@@ -48,6 +48,7 @@ ROUNDS, ROUNDS_SMALL = 6, 3
 LOOKS_SMALL = 3  # faults a small model takes up in one round, one at a time
 LAST_S = 60.0  # for the last questions, after the time for the rounds
 WEAK_MOST = 4
+DETOURS = ("one point", "repeats", "earns its place")  # what is mended by leaving the part out
 LINE_MOST = 140  # letters in the line that says what is being done
 
 
@@ -388,6 +389,7 @@ class Work:
     def run(self) -> None:
         """Rounds until the bar is met, or the time, the rounds or the model are used up."""
         misses: list[str] = []  # the ways that did not help since the last gain
+        tight = False  # what is only a small detour was tried without
         idle, spent = 0, False  # every way and new ideas on top: one more look, then it is over
         while not self.best.stuck:
             t = time.monotonic()
@@ -397,12 +399,13 @@ class Work:
             if not self.look():
                 self.ended = "time" if self.left() <= 0 else "model"
                 return
-            if judge.good_enough(self.seen):
-                self.ended = "bar"
-                return
             todo = [f for f in self.seen.open if not f.get("tried")]
-            if not todo and not self.seen.unplaced:  # only what cannot be helped, or nothing, and not everybody could read it
-                self.ended = "tried" if self.seen.open else "model"
+            if not todo and not self.seen.unplaced:  # nothing, or only what cannot be helped
+                if not tight and self.rounds < self.means.rounds and self.left() > self.took:
+                    tight = True
+                    if self.tighten():
+                        continue
+                self.ended = "bar" if judge.good_enough(self.seen) else "tried" if self.seen.open else "model"
                 return
             if spent or self.rounds >= self.means.rounds:
                 self.ended = "tried" if spent else "rounds"
@@ -464,9 +467,7 @@ class Work:
                 return Version(self.dress(st, new), {}, " and ".join(what), mends=[*titled, *done, *short])
 
             jobs.append(small)
-        away = [
-            f for f in rest if f["lens"] == "editor" and f["check"] in ("one point", "repeats", "earns its place") and f["beat"]
-        ]
+        away = [f for f in rest if f["lens"] == "editor" and f["check"] in DETOURS and f["beat"]]
         cut, gone = self._without(plan, away)
         if gone:
 
@@ -491,6 +492,30 @@ class Work:
             misses += ways
             self.lost |= {self._spot(f) for f in pictures}
         return won
+
+    def tighten(self) -> bool:
+        """Nothing that matters is left. What the editor called a small detour or a repeat goes too, if the video wins by it."""
+        plan = self.best.plan
+        small = [
+            f for f in self.seen.faults if not f["matters"] and f["lens"] == "editor" and f["check"] in DETOURS and f["beat"]
+        ]
+        rows: list[Version] = []
+        for some in (small, small[:1]):  # all of them, and only the worst
+            cut, gone = self._without(plan, some)
+            worse = gone and review.weight(self.story, cut) > review.weight(self.story, plan)  # no new fault for a small one
+            if gone and not worse and gone not in [v.mends for v in rows]:
+                rows.append(Version(cut, {}, "tighter", mends=gone))
+        if not rows:
+            return False
+        self.say(f"Round {self.rounds}: trying it a little tighter")
+
+        def whole(st: Story, v: Version) -> Version:
+            if promise.mismatch(st, v.plan):
+                self._name(st, v.plan)
+            v.plan = self.dress(st, v.plan)
+            return v
+
+        return self._duel(self.together([lambda st, v=v: whole(st, v) for v in rows]), [], "")
 
     def _without(self, plan: Plan, faults: list[dict]) -> tuple[Plan, list[dict]]:
         """The video without the parts these faults name, and the faults it takes care of: a detour, or a part that is over
@@ -644,7 +669,7 @@ ASK_TASK = """{video}
 Somebody who saw this video for the first time stumbled here, and with what was recorded it could not be mended:
 {faults}
 
-Which one or two questions to the maker would help most to mend it? Only what he or she alone knows or has: a missing \
+{pictures}Which one or two questions to the maker would help most to mend it? Only what he or she alone knows or has: a missing \
 explanation, a picture, which of two things is meant. Say "you", in one short plain sentence each, ending with a question \
 mark. An empty list when no answer would help."""
 
@@ -652,7 +677,14 @@ mark. An empty list when no answer would help."""
 def helpful(story: Story, plan: Plan, faults: list[dict]) -> list[str]:
     """At most two questions whose answer would mend what is still weak."""
     schema = _obj(questions={"type": "array", "maxItems": review.QUESTIONS_MOST, "items": _text(160)})
-    user = ASK_TASK.format(video=review.board_text(story, plan), faults=ideas.said_of(faults))
+    names = judge.unknown(story)
+    there = (
+        f"These pictures are there already, and nobody knows what is on them: {', '.join(names[:12])}. When one of them is "
+        "probably what is missing, ask which one shows it, not for a new one.\n\n"
+        if names and any(f["check"] == "pictures" for f in faults)
+        else ""
+    )
+    user = ASK_TASK.format(video=review.board_text(story, plan), faults=ideas.said_of(faults), pictures=there)
     got = story.ask("questions", user, schema, most=200)
     return [q for q in (" ".join(x.split()) for x in (got or {}).get("questions", [])) if review.askable(story, q)]
 

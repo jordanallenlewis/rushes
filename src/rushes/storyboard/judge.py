@@ -436,14 +436,17 @@ def _files(beat: dict) -> set[str | None]:
     return {s.get("file") for s in (beat["seen"], *beat["seen"].get("more", []))}
 
 
+def unknown(story: Story) -> list[str]:
+    """The pictures nobody has looked at, and whose names do not say what is on them."""
+    rows = [v for v in story.options().values() if board.says_nothing(v["file"])]
+    return list(dict.fromkeys(v["file"] for v in rows if not (story.shot(v.get("shot")) or {}).get("shows")))
+
+
 def named(story: Story, doc: dict) -> list[dict] | None:
     """Without eyes: a picture that by its name shows what a beat only tells, or what somebody points at there. Where only
     pictures are left whose names say nothing, nobody guesses: that the thing is not seen stays a fault, for the maker."""
-    every = story.options()
-    options = {
-        k: v for k, v in every.items() if (story.shot(v.get("shot")) or {}).get("shows") or not board.says_nothing(v["file"])
-    }
-    hidden = [v["file"] for k, v in every.items() if k not in options]
+    hidden = unknown(story)
+    options = {k: v for k, v in story.options().items() if v["file"] not in hidden}
     ask = (
         f' When it can only be one of {", ".join(hidden[:12])}, of which nobody knows what is on them: better = "ask".'
         if hidden
