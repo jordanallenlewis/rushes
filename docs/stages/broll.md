@@ -158,10 +158,12 @@ The storyboard reads the words the same way. Without `at_s` or `window = "start"
 clip shows, so it can start before the first of two years, and a year right at the start of the clip is followed by later
 ones. It knows the years a clip runs through from the
 insert (`years`), from a year counter in the picture (this needs the `ocr` extra or Tesseract) or from the file name
-("warming_1880-2023.mp4"). The counter is read once a clip is shown or offered: one you add before that starts at its
-beginning, so look at its years. It does so again when you shorten or lengthen a part, or add, move or remove a picture beside the
-clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
+("warming_1880-2023.mp4"). It chooses the part again when you shorten or lengthen a part of the video, or add, move or
+remove a picture beside the clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
 clip's start where they choose none.
+
+When you take `years` (or `at_s`, `window`, `cumulative`) out of an insert, they no longer count from the next change of a
+part on: the clip then starts where it was first laid. Until you change the part, it stays as it is.
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either

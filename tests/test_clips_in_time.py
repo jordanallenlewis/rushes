@@ -1287,6 +1287,33 @@ def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):
     assert compared(dated, edit_history.START) == ["storyboard/talking-head"]
 
 
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_years_removed_from_a_style_no_longer_count(dated, by):
+    said, words = proposed(dated)
+    shorten(dated, by, said, words)
+    assert dated.first()["from"] != 7.5 and ends_at(dated) == 2023
+    dated.style(map={"file": "map.mp4", "phrases": ["the harbour"], "max_s": 2.0})
+    if by == "command":
+        dated.do({"do": "end_at", "part": 1, "word": said[-3]})
+    else:
+        on_page(dated, "again", {"entry": f"beats/{A}/end", "to": {"t1": words[-3][2]}})
+    assert dated.first()["from"] == 7.5, "where it was proposed"
+    assert edit_log.snapshot(dated.take)[f"beats/{A}/fit"]["fit"] == {"map.mp4": {"seconds": 9.0, "fit": {}}}
+
+
+def test_a_clip_of_the_words_follows_them_again_when_its_years_come_back(dated):
+    """Without years it stays where it was; that nobody placed it by hand is not forgotten."""
+    said, _ = proposed(dated)
+    own = dated.prof.get("broll.inserts")
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    dated.style(map={k: v for k, v in own["map"].items() if k != "years"})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]}, {"do": "picture", "part": 1, "which": 1, "speaker": False})
+    assert dated.first()["from"] == 7.5
+    dated.style(**own)
+    dated.do({"do": "end_at", "part": 1, "word": said[-3]})
+    assert dated.first()["from"] != 7.5 and ends_at(dated) == 2023
+
+
 def test_only_rushes_says_what_fits_a_clip(dated):
     said, words = proposed(dated)
     shorten(dated, "page", said, words)

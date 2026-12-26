@@ -11,6 +11,7 @@ Invariants:
 - After a part or a picture beside it changed, a clip still shows the years that fit; one placed by hand stays. Test: tests/test_clips_in_time.py::test_a_shortened_part_still_shows_the_years_that_fit
 - A clip that wants more time takes none from the least time of the picture before it. Test: tests/test_clips_in_time.py::test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own
 - A clip with a running date shows the years that are said, and its end over words about now. Test: tests/test_clips_in_time.py::test_the_storyboard_shows_the_year_that_is_said
+- Years that were taken out of the style count no more from the next change of a part on. Test: tests/test_clips_in_time.py::test_years_removed_from_a_style_no_longer_count
 - Where nothing says which part, a clip stays where it was. Test: tests/test_clips_in_time.py::test_other_clips_stay_where_they_were
 """
 
@@ -151,9 +152,19 @@ def is_free(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list)
 
 
 # ------------------------------------------------------------------------------- a part that changed is fitted again
+def _written(entries: dict[str, Any], key: str) -> dict[str, dict]:
+    return (entries.get(f"beats/{key}/fit") or {}).get("fit") or {}
+
+
 def known(entries: dict[str, Any], key: str) -> dict[str, dict]:
     """What an edit wrote down about the clips over a part, for ``fits``: file -> its row."""
-    return {n: {"kind": "clip", **c} for n, c in ((entries.get(f"beats/{key}/fit") or {}).get("fit") or {}).items()}
+    return {n: {"kind": "clip", **c} for n, c in _written(entries, key).items()}
+
+
+def _gone(clip: dict) -> dict:
+    """The row of a clip of which nothing decides any more which part shows (its years were taken out of the style): it stays
+    where it was. The row stays too, and with it whether the words or a person placed the clip."""
+    return {"seconds": clip["seconds"], "fit": {}}
 
 
 def _note(s: dict) -> list:
@@ -265,7 +276,7 @@ def follow(
     lays pictures on: what decides which part of each shows (``beats/<id>/fit``) and, for pictures the edit itself lays there,
     whether the words or a person placed them. Never a picture nobody chose. ``was`` and ``entries``: before and after it.
     ``clips``: file -> its row, asked for only where it is needed; every clip is noted, so that a part is right as well after
-    an undo that brings back another storyboard. ``fixed``: the file and the start of a picture whose part of the clip was
+    an undo that brings back another storyboard. What a style said before and says no more does not count (``_gone``). ``fixed``: the file and the start of a picture whose part of the clip was
     named in this very edit. ``believe``: the edit comes from a page that worked this out itself, maybe from a part that
     somebody else changed since: who it says placed a clip did."""
     from .edits import pictured  # noqa: PLC0415
@@ -284,8 +295,9 @@ def follow(
     for key in sorted(touched & set(first)):
         entry, marks = f"beats/{key}/seen", said.get(key, {}).get("times") or []
         old, new, own = (pictures(x[key][0]) for x in (before, now, first))
-        facts = {n: c for n, row in sorted(clips().items()) if (c := _deciding(row))}
-        facts = {**{n: {k: v for k, v in c.items() if k != "kind"} for n, c in known(was, key).items()}, **facts}
+        there = clips()
+        facts = {n: c for n, row in sorted(there.items()) if (c := _deciding(row))}
+        facts = {**{n: _gone(c) if n in there else c for n, c in _written(was, key).items()}, **facts}
         if not facts:
             continue
         rows = {n: {"kind": "clip", **c} for n, c in facts.items()}

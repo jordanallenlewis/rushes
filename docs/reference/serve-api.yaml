@@ -1899,7 +1899,7 @@ paths:
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, placed, more: [the
         pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}, free?} (what decides which part of
-        each clip shows, as in pictures; only the server writes it), offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
+        each clip shows, as in pictures; only the server writes it; an empty fit: the style said something before and does not any more), offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server, and so are two things an edit asks for besides itself: beats/<id>/fit of a
         part it shortens, lengthens or lays clips on, or that another version of the storyboard shows, with seen.placed (words: the words chose the part of the clip, and from

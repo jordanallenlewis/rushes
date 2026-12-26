@@ -622,7 +622,8 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
     const old = before.get(id), next = after.get(id), own = first.get(id), entry = `beats/${id}/seen`, said = words[id];
     if (!old || !next || !own) continue;
     const clips: Clips = { ...knownClips(was, id) };
-    for (const f of files) { const c = deciding(f); if (c) clips[f.file] = c; }
+    // what the style said before and says no more does not count (`_gone` in in_time.py)
+    for (const f of files) { const c = deciding(f); if (c) clips[f.file] = c; else if (f.file in clips) clips[f.file] = { seconds: clips[f.file].seconds, fit: {} }; }
     const rows = asFiles(clips);
     if (!rows.length) continue;
     let noted = notedIn(was, id);
