@@ -1013,3 +1013,16 @@ def test_a_caption_with_nothing_under_it_stays_when_its_neighbour_has_to_rise():
     lift_for_text([short, long], SPAN, text, lambda a, b: [], CFG, W, H, text.__getitem__, clips=clips, usual_text={0: []})
     assert short["slot"] == "bottom" and "warning" not in short
     assert long["slot"] == "bottom" and "text inside" in long["warning"], "nor does the long one go onto a face"
+
+
+@pytest.mark.parametrize(
+    ("small", "headline"), [([], (0.15, 0.8, 0.15, 0.07)), ([(0.45, 0.9, 0.1, 0.02)], (0.15, 0.76, 0.15, 0.08))]
+)
+def test_captions_over_one_clip_share_a_height_that_is_clear_for_all(small, headline):
+    clips = Clips(None, SPAN)
+    clips.faces, clips.drawn_on, clips.closed = (lambda k: []), (lambda *a: False), (lambda *a: "the picture is busy at the top")
+    text = {0: [*small, headline]}
+    long = placed(11.0, 12.0, ("a caption line that is really rather long",))
+    cues = [placed(10.0, 11.0, ("short",)), long, placed(12.0, 13.0, ("short",))]
+    lift_for_text(cues, SPAN, text, lambda a, b: [], CFG, W, H, text.__getitem__, clips=clips, usual_text={0: small})
+    assert len({c["baseline"] for c in cues}) == 1 and all(c["text_overlap"] == 0 and "warning" not in c for c in cues)

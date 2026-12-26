@@ -178,8 +178,8 @@ def lift_for_text(
     ``baseline``, ``box``, ``cx`` and their ``lines``) over every B-roll span.
 
     The *usual* place comes first: where they are, or one baseline per span just above the text ``usual_text`` in their
-    columns (small type in the lower part of the clip, ``text`` when not given). When text is under a cue there, above all
-    the ``text`` in its columns, if nothing else is known to be there. At most ``MAX_LIFT`` up, and clear of every
+    columns (small type in the lower part of the clip, ``text`` when not given). When text is under a cue there, all
+    of them go above all the ``text`` in their columns, if nothing else is known to be there; else each cue by itself. At most ``MAX_LIFT`` up, and clear of every
     ``overlays(t0, t1)`` box and of the spoken words that stand there as large type meanwhile (a cue's ``large``: their
     boxes). A cue over two spans takes the higher place, or a higher one still that is clear of the text of both; times
     less than ``SEAM_S`` apart are no time together
@@ -238,17 +238,33 @@ def lift_for_text(
             return "a figure"  # a chart's drawing was looked for with ``drawn``
         return "a face" if any(on_features(box, f) for k in ks for f in clips.faces(k) or []) else ""
 
+    def fits(i: int, base: float) -> bool:
+        return base < float(placed[i]["baseline"]) - EPS and default - base <= MAX_LIFT + EPS and not blocked(placed[i], base)
+
+    def free(i: int, base: float) -> bool:  # nothing is known to be there
+        return fits(i, base) and not lies_on(i, at(placed[i], base), True)
+
+    def low(i: int) -> float:
+        """Just above the small text, else where cue ``i`` is."""
+        base = min((need[k] for k in shown[i] if k in need), default=float(placed[i]["baseline"]))
+        return base if fits(i, base) and text_overlap(at(placed[i], base), read[i]) == 0 else float(placed[i]["baseline"])
+
+    lows = [low(i) for i in range(len(placed))]
+    on_it = [text_overlap(at(p, b), read[i]) > 0 for i, (p, b) in enumerate(zip(placed, lows))]
+    over_span = {k: [i for i, ks in enumerate(shown) if k in ks] for k in text}
+    # above all the text of the clip, for all its cues, when one of them would lie on text and it is free for each
+    shared = {
+        k: base for k, base in on_text.items() if any(on_it[i] for i in over_span[k]) and all(free(i, base) for i in over_span[k])
+    }
+
     def usual_base(i: int) -> float:
-        """Just above the small text; when text would be under the cue there, above all of the text, if nothing else is there."""
-        p, ks, here = placed[i], shown[i], float(placed[i]["baseline"])
-        fits = lambda b: b < here - EPS and default - b <= MAX_LIFT + EPS and not blocked(p, b)  # noqa: E731
-        small = min((need[k] for k in ks if k in need), default=here)
-        if fits(small) and text_overlap(at(p, small), read[i]) == 0:
-            return small
-        if text_overlap(p["box"], read[i]) == 0:
-            return here
-        higher = min((on_text[k] for k in ks if k in on_text), default=here), _lift_over([p], read[i], default) or here
-        return next((b for b in higher if fits(b) and not lies_on(i, at(p, b), True)), here)
+        base = min((shared[k] for k in shown[i] if k in shared), default=None)
+        if base is not None and base < lows[i] - EPS and free(i, base):
+            return base
+        if not on_it[i]:
+            return lows[i]
+        higher = min((on_text[k] for k in shown[i] if k in on_text), default=lows[i]), _lift_over([placed[i]], read[i], default)
+        return next((b for b in higher if b is not None and free(i, b)), lows[i])
 
     usual: list[tuple[float, Box]] = []  # where every cue goes unless a better place is surely clear
     for i, p in enumerate(placed):
