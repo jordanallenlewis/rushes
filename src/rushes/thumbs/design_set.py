@@ -332,7 +332,9 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
     pool = [idea for idea, _value in order]
     pool += [idea for idea in ranked if not any(idea is other for other in pool)]
     chosen = _chosen(shop, pool, count, allowed)
-    waiting = [idea for idea in pool if not any(idea is other for other in chosen)][:WAITING]
+    waiting = [idea for idea in pool if not any(idea is other for other in chosen)]
+    # a person who named the layouts gets no other one in their place
+    waiting = [idea for idea in waiting if wanted is None or idea["format"] in wanted][:WAITING]
 
     maker = _Maker(shop, cut=True)
     cards: list[Card] = []
