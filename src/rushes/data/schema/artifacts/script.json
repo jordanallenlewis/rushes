@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.script/1",
+  "title": "Script of a video made from an idea (<project>/script.json)",
+  "description": "What is said, line by line, and what is wished for over each line. Every line becomes a recording of its own; the storyboard is made from those.",
+  "type": "object",
+  "required": ["schema", "idea", "title", "lines"],
+  "properties": {
+    "schema": {"const": "rushes.script/1"},
+    "idea": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "What the person asked for, in their own words."},
+    "title": {"type": "string", "maxLength": 100},
+    "point": {"type": "string", "maxLength": 200, "description": "What somebody should take away, in one sentence."},
+    "seconds": {"type": "number", "minimum": 5, "maximum": 180, "description": "The length that was asked for."},
+    "voice": {"type": "string", "maxLength": 200, "description": "How the voice should sound. Never a sample of a real voice."},
+    "by": {"enum": ["person", "agent", "model", "rules"]},
+    "model": {"type": "string"},
+    "note": {"type": "string"},
+    "lines": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"$ref": "#/$defs/line"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": ["say"],
+      "properties": {
+        "n": {"type": "integer", "minimum": 1, "maximum": 9999, "description": "The line's number. It never changes; a new line gets one between its neighbours."},
+        "say": {"type": "string", "minLength": 1, "maxLength": 400, "description": "The words that are said."},
+        "title": {"type": "string", "maxLength": 60},
+        "why": {"type": "string", "maxLength": 200, "description": "What this line has to show or prove."},
+        "source": {"type": "string", "minLength": 3, "maxLength": 300, "description": "Where a number or a name comes from that the person did not say."},
+        "record": {"type": "string", "maxLength": 200, "description": "The person's own recording of this line, instead of a made voice."},
+        "picture": {"$ref": "#/$defs/picture"}
+      },
+      "additionalProperties": false
+    },
+    "picture": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["auto", "words", "drawn", "file", "make", "find"]},
+        "show": {
+          "type": "array", "minItems": 1, "maxItems": 5, "description": "drawn: pictograms, each on a word of the line.",
+          "items": {
+            "type": "object", "required": ["icon", "at"],
+            "properties": {
+              "icon": {"type": "string", "maxLength": 60},
+              "at": {"type": "string", "minLength": 1, "maxLength": 80, "description": "The word or words of the line it comes with."}
+            },
+            "additionalProperties": false
+          }
+        },
+        "scene": {"type": "object", "description": "drawn: a whole scene document (docs/stages/scenes.md), instead of show."},
+        "file": {"type": "string", "minLength": 1, "maxLength": 255, "description": "file: a picture or clip in the project."},
+        "from": {"type": "number", "minimum": 0, "description": "file: the second of the clip it starts at."},
+        "say": {"type": "string", "minLength": 3, "maxLength": 200, "description": "make, find: what is to be seen."}
+      },
+      "additionalProperties": false
+    }
+  }
+}

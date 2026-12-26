@@ -2399,6 +2399,121 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_idea(args: argparse.Namespace) -> int:
+    """A video from one sentence: the script, its recordings and storyboard, then the video."""
+    from .idea import draw, film, script, write  # noqa: PLC0415
+    from .profiles import ProfileNotFound, load  # noqa: PLC0415
+
+    if args.action == "drawings":
+        rows = draw.names(args.find or "")
+        _out(args, {"drawings": rows}, "\n".join(rows) or "There is no drawing of that.")
+        return 0
+    prof = _load(args)
+    idea = " ".join((args.idea or "").split())
+    text = _read_script(args.script) if args.script else None
+    if args.seconds is not None and not 5 <= args.seconds <= 180:
+        raise RushesError("usage", "a video from an idea is 5 to 180 seconds long", fix="--seconds 30")
+    if args.action == "new":
+        take = _idea_folder(args.take, idea, write)
+    elif args.take is None:
+        raise RushesError("usage", "which project?", fix=f"rushes idea {args.action} <folder>")
+    else:
+        take = Path(args.take).resolve()
+        if not take.is_dir():
+            raise RushesError("usage", f"project folder not found: {take}", fix='make one: rushes idea new <folder> --idea "..."')
+    run = _outdir(take, prof.name, None)
+    language, by = str(prof.get("transcribe.language") or "en"), film.by_whom()
+    if args.action == "show":
+        d = script.view(script.load(take), take, language)
+        _out(args, d, script.text_of(d))
+        return 0
+    if args.action == "change":
+        from .cache import file_lock  # noqa: PLC0415
+        from .idea import speak  # noqa: PLC0415
+
+        with file_lock(speak.folder(take) / "script.lock"):
+            doc = script.load(take)
+            wanted = _given_json(args.do, "--do", script.CHANGE_SCHEMA["description"])
+            said = script.change(doc, wanted, lambda line, file: speak.own_recording(take, line, file))
+            script.save(take, doc)
+        d = {"changed": said, **script.view(doc, take, language)}
+        _out(args, d, "\n".join([*said, "", script.text_of(d), "", f"Then: rushes idea make {args.take} --profile {prof.name}"]))
+        return 0
+    level = film.level_of(prof, args.level)
+    until = args.until or (film.STOPS[level] if args.action == "new" else {"make": "storyboard", "film": "film"}[args.action])
+    if args.action == "new":
+        _whose_project(take, run, prof)
+        if text is not None:
+            doc = write.from_file(idea, text, by, args.seconds)
+        else:
+            from .pipeline import Ctx  # noqa: PLC0415
+
+            ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
+            doc = write.written(ctx, idea, args.seconds or script.SECONDS, model=not args.no_model)
+        script.save(take, doc)
+    if args.action == "new" or args.level:
+        film.take_level(take, run, prof, level)
+    d = {"take": str(take), "script": script.view(script.load(take), take, language)}
+    where = f"{take} --profile {prof.name}"
+    lines, warns = [script.text_of(d["script"]), ""], []
+    if until != "script" and args.action != "film":
+        with _idea_listener(args.events) as tell:
+            got = film.board(take, run, prof, tell)
+        warns += got["notices"]
+        d |= {"storyboard": {k: v for k, v in got.items() if k != "board"}}
+        lines += [f"{len(got['lines'])} lines, {got['seconds']:.0f} s. The storyboard: rushes storyboard view {where}"]
+    if until == "film":
+        try:
+            tall = load(f"{prof.name}-tall", args.profile_path, args.hardware, args.set)
+        except ProfileNotFound:
+            tall = None
+        flags = [x for k in ("profile_path", "set") for v in getattr(args, k) for x in (f"--{k.replace('_', '-')}", v)]
+        made = film.film(take, run, prof, tall, [*flags, *(["--hardware", args.hardware] if args.hardware else [])])
+        warns += made.pop("notices")
+        d["film"] = made
+        lines += [f"{name}: {where_}" for name, where_ in made.items() if where_]
+    d["next"] = {
+        "script": f"Read the script, change it (rushes idea change), then: rushes idea make {where}",
+        "storyboard": f"Look at the storyboard, change it, approve it (rushes storyboard approve {where}), then: rushes idea film {where}",
+        "film": "Look at the video. Change a line, a picture or a part, then make and film it again.",
+    }[until]
+    _out(args, d, "\n".join([*lines, *(f"! {w}" for w in warns), d["next"]]), warnings=warns)
+    return 0
+
+
+def _read_script(source: str) -> str:
+    return _read_bounded(source, 1 << 20).decode("utf-8-sig", "replace")
+
+
+def _idea_listener(target: str | None) -> Any:
+    from .storyboard import propose  # noqa: PLC0415
+
+    return propose.listener(target)
+
+
+def _idea_folder(name: str | None, idea: str, write: Any) -> Path:
+    """The folder of a new video from an idea: a new one, or one that is there and holds no recording."""
+    from . import project_desk  # noqa: PLC0415
+    from .idea import script  # noqa: PLC0415
+
+    if not idea:
+        raise RushesError(
+            "usage", "say the idea", fix='rushes idea new <folder> --idea "one sentence that says what the video should be"'
+        )
+    take = Path(name).resolve() if name else write.free_folder(Path.cwd(), idea)
+    if not take.is_dir():
+        project_desk.new(take)
+    elif script.there(take):
+        raise RushesError(
+            "usage", f"{take.name} has a script already", fix=f"change it: rushes idea change {take}, or name another folder"
+        )
+    elif project_desk.sources(take):
+        raise RushesError(
+            "usage", f"{take.name} holds recordings", fix="name a new folder; add pictures to the project afterwards"
+        )
+    return take
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     from . import nle  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -3722,6 +3837,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="make: stream each step and each better storyboard as JSON lines: - (stdout, envelope last), fd:N or a file path",
     )
     p.set_defaults(fn=cmd_storyboard)
+
+    p = sub.add_parser(
+        "idea",
+        help="a whole video from one sentence, without a recording (new: write the script and go on as far as the level says; "
+        "show: the script and what is wrong with it; change: other words, pictures, a recording of your own, --do takes the "
+        "changes; make: speak the lines and make the storyboard; film: the video, its vertical cut and a still from the approved "
+        "storyboard; drawings: the pictograms there are)",
+    )
+    p.add_argument("action", choices=["new", "show", "change", "make", "film", "drawings"])
+    p.add_argument("take", nargs="?", help="the project folder (new: made when it is not there; default: named after the idea)")
+    common(p)
+    p.set_defaults(profile="idea")
+    p.add_argument("--idea", help="new: what the video should be, in one sentence")
+    p.add_argument(
+        "--script", metavar="FILE", help="new: a script you wrote: one line of the video per line, or JSON (- reads stdin)"
+    )
+    p.add_argument("--seconds", type=float, help="new: about how long it should be (default 30)")
+    p.add_argument("--level", choices=["hands-off", "guided", "hands-on"],
+                   help="where it stops for you: hands-on after the script, guided after the storyboard (default), hands-off not at all")  # fmt: skip
+    p.add_argument("--until", choices=["script", "storyboard", "film"], help="stop here, whatever the level says")
+    p.add_argument("--no-model", action="store_true", help="new: write nothing for me; the script says my own words")
+    p.add_argument(
+        "--do", metavar="JSON", help="change: the changes as a JSON list, all or none (- reads stdin; docs/how-to/idea.md)"
+    )
+    p.add_argument("--find", metavar="WORD", help="drawings: only the ones for this word")
+    p.add_argument(
+        "--events", metavar="TARGET", help="new, make: stream each step as JSON lines: - (stdout, envelope last), fd:N or a file"
+    )
+    p.set_defaults(fn=cmd_idea)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")

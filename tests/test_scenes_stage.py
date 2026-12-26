@@ -57,6 +57,14 @@ def test_a_scene_is_drawn_and_registered(take):
         assert any(text == c["word"] and 0 <= c["f"] - f <= 3 for text, f in said)
 
 
+def test_the_styles_own_colours_are_drawn(take):
+    """The storyboard showed a style's paper and ink, and the video was drawn in the usual ones."""
+    ctx = take(**{"scenes.paper": "#102030", "scenes.ink": "#f0e0d0"})
+    stage.scenes(ctx)
+    colours = result(ctx)["palette"]
+    assert (colours["paper"], colours["ink"]) == ("#102030", "#f0e0d0")
+
+
 def test_off_changes_nothing(take):
     ctx = take(**{"scenes.enabled": False})
     stage.scenes(ctx)

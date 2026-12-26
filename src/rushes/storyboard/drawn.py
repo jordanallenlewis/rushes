@@ -17,6 +17,7 @@ from ..scenes import make as M
 from ..scenes import plan
 from ..scenes import say as Y
 from ..util import log
+from . import scripted
 from .board import spell
 from .edits import resolve
 
@@ -25,18 +26,23 @@ TALL_FLOOR = 0.65
 
 
 def scenes_of(
-    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None
-) -> list[dict]:
+    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None,
+    take: Any = None,
+) -> list[dict]:  # fmt: skip
     """``[{part, at, dur, score, film?}]``: each scene, ``at`` seconds into the part it starts in. ``films`` (`films`) is
-    shown every scene and gives the film of the ones with made pictures: ``{key, at, dur}``."""
+    shown every scene and gives the film of the ones with made pictures: ``{key, at, dur}``. ``take``: the project's
+    folder, whose script (`scripted`) may say what is drawn."""
     rows = [v for k, v in sorted(entries.items()) if k.startswith("scenes/")]
     on = bool(profile.get("scenes.enabled", False)) if profile is not None else False
     if profile is None or "scenes" in (profile.get("stages.skip") or []) or not (on or any("scene" in r for r in rows)):
         return []
+    written = scripted.of(take) if on and take is not None else None
     beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     parts = [p for p in resolve(doc, said, entries)["parts"] if p["keep"]]
-    words, took = _spoken(doc, said, parts)
-    if len({beats[p["id"]]["at"]["file"] for p in parts}) > 1:
+    words, took, files = _spoken(doc, said, parts)
+    if written and (starts := scripted.starts(take)):
+        took = [t + starts.get(f, 0.0) for t, f in zip(took, files)]
+    elif len({beats[p["id"]]["at"]["file"] for p in parts}) > 1:
         rows = []  # written in the time of the whole take, which the parts of several recordings do not have
     size = (int(first.get("width") or 1920), int(first.get("height") or 1080))
     tall, fps = size[1] > size[0], float(first.get("fps") or 30.0)
@@ -44,20 +50,29 @@ def scenes_of(
     floor = (TALL_FLOOR if tall else FLOOR) if captions else None
     out: list[dict] = []
     busy = _busy(beats, parts)
+    end = max((p["from"] + p["s"] for p in parts), default=0.0)
+
+    def score_of(s: plan.Scene) -> dict | None:
+        now = tuple((round(w.t0 - s.t0, 3), round(w.t1 - s.t0, 3), w.text) for w in words[s.i0 : s.i1 + 1])
+        return _score(json.dumps(s.doc, sort_keys=True), now, round(min(s.t1, end) - s.t0, 3), look, size, fps, floor)
+
     try:
+        lines = []
+        if written:
+            lines = scripted.scenes(written, words, files, end, busy, lambda s: score_of(s) is not None)
         found, _ = M.plans(
-            words, took, rows, busy, on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0))
+            words, took, rows, busy, on and not written, int(profile.get("scenes.most", 3)),
+            float(profile.get("scenes.apart_s", 20.0)), lines,
         )  # fmt: skip
     except Exception as e:  # noqa: BLE001 - the storyboard is worth more than its scenes
         log(f"storyboard: no drawn scenes ({type(e).__name__}: {e})")
         return []
-    end = max((p["from"] + p["s"] for p in parts), default=0.0)
     for s in found:
         part = next((p for p in reversed(parts) if p["from"] <= s.t0 + 1e-6), None)
         if part is None:
             continue
         now = tuple((round(w.t0 - s.t0, 3), round(w.t1 - s.t0, 3), w.text) for w in words[s.i0 : s.i1 + 1])
-        score = _score(json.dumps(s.doc, sort_keys=True), now, round(min(s.t1, end) - s.t0, 3), look, size, fps, floor)
+        score = score_of(s)
         if score is None:
             continue
         at = round(s.t0 - part["from"], 3)
@@ -98,9 +113,11 @@ def plain(score: dict) -> dict:
     return clean(score)
 
 
-def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[list[Y.Word], list[float]]:
+def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[list[Y.Word], list[float], list[str]]:
+    """The words in the time of the video, when each was said in its recording, and which recording that is."""
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
-    words, took = [], []
+    file_of = {b["id"]: b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}
+    words, took, files = [], [], []
     for p in parts:
         clock = p["from"]
         for a, b in p["spans"]:
@@ -109,8 +126,9 @@ def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[li
                     x = clock + max(t0, a) - a
                     words.append(Y.Word(x, max(x + 0.02, clock + min(t1, b) - a), spell(text, spelling)))
                     took.append(float(t0))
+                    files.append(file_of[p["id"]])
             clock += b - a
-    return words, took
+    return words, took, files
 
 
 def _busy(beats: dict[str, dict], parts: Sequence[dict]) -> list[tuple[float, float]]:

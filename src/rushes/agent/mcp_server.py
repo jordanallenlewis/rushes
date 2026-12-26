@@ -42,7 +42,7 @@ INSTRUCTIONS = (
     "The way of a video: rushes_projects; rushes_project (new, add footage; show says what waits and why a build stopped); "
     "rushes_storyboard_make, rushes_storyboard, rushes_storyboard_edit until it is right, rushes_storyboard_approve; rushes_run "
     "with hands_on, which stops for rushes_signoff of cut, look and package: look (rushes_look, rushes_review_pack) before each; "
-    "then rushes_qa_result. For a second version: rushes_say or rushes_feedback, run again, rushes_versions compare. "
+    "then rushes_qa_result. A video from an idea, without a recording, starts with rushes_idea instead. For a second version: rushes_say or rushes_feedback, run again, rushes_versions compare. "
     "Start long work with background and follow it with rushes_progress. Signing in to an AI service, pairing a device, "
     "publishing and deleting for good are the person's: ask them."
 )

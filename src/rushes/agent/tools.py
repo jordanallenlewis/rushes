@@ -56,7 +56,9 @@ AGENT_SET_KEYS: frozenset[str] = SAFE_SET_KEYS
 _BARE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # fullmatch: a profile or preset name (no /, no ., no newline)
 
 # Transport flags, unsafe overrides and arguments for other CLI actions stay off the tool surface.
-BACKGROUND = frozenset({"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make"})  # take `background`
+BACKGROUND = frozenset(
+    {"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make", "rushes_idea"}
+)  # take `background`
 _OMIT = {
     "contract": {"markdown"},
     "doctor": {"run", "target", "rush", "landmarker", "accel", "profile", "wake_remote"},
@@ -290,7 +292,7 @@ GUIDE_TOOL = {
 def required_guide(tool: str, args: dict) -> str | None:
     if tool == "rushes_feedback_apply":
         return None if args.get("dry_run") is True else "feedback"
-    if tool == "rushes_storyboard_edit":
+    if tool == "rushes_storyboard_edit" or tool == "rushes_idea" and args.get("action") in ("new", "change"):
         return "storyboard"
     if tool == "rushes_say" and args.get("action", "say") == "say" or tool == "rushes_feedback" and args.get("action") != "show":
         return "feedback"

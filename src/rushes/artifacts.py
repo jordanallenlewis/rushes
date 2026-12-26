@@ -40,6 +40,7 @@ USER_FILES = {
     "feedback",
     "feedback_by",
     "thread",
+    "script",
 }  # authored by people or agents (signoff, feedback, thread: their review): errors are usage errors
 
 

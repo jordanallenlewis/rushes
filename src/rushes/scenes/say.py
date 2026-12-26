@@ -167,6 +167,7 @@ def _names() -> dict[str, str]:
 
 
 _PLAIN = re.compile(r"^[a-z][a-z'-]*$")
+_GOES_FROM = frozenset("the a an this that my your our his her its their home when at for early late".split())
 
 
 def thing(words: Sequence[Word], i: int) -> Thing | None:
@@ -184,6 +185,8 @@ def thing(words: Sequence[Word], i: int) -> Thing | None:
         return None  # "it pumps", "then drives": what is done
     if b in _STOP or one in _STOP or is_function(b) or one not in names or b in UNITS:
         return None
+    if b == "leaves" and i + 1 < len(words) and not ends(words[i].text) and bare(words[i + 1].text) in _GOES_FROM:
+        return None  # "the bee leaves the hive": who goes away
     if b != one and i and not ends(words[i - 1].text):
         p = bare(words[i - 1].text)
         if single(p) == p and p in names and not is_function(p):

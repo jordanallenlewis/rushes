@@ -21,6 +21,13 @@ CALLS = {
         *({"action": a} for a in ("show", "new", "example", "delete", "trash", "hide", "unhide")),
         {"action": "add", "file": ["a.mp4", "b.mp4"]}, {"action": "rename", "name": "--trip"}, {"action": "restore", "id": "x1"},
     ],
+    "rushes_idea": [
+        {"take": "take", "action": "new", "idea": "--force", "seconds": 20, "level": "hands-on", "script": {"title": "T", "lines": [{"say": "--x"}]}},
+        *({"take": "take", "action": a} for a in ("show", "film")),
+        {"take": "take", "action": "change", "changes": [{"do": "record", "line": 1, "file": "me.wav"}, {"do": "title", "text": "--x"}]},
+        {"take": "take", "action": "drawings", "find": "bee"},
+        {"take": "take", "action": "make", "profile": "mine", "background": True},
+    ],
     "rushes_storyboard": [{}],
     "rushes_storyboard_make": [{}, {"hands_on": False, "sketch": True, "background": True}],
     "rushes_storyboard_edit": [{"changes": [{"do": "title", "text": "--force"}]}],

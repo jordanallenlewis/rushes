@@ -27,6 +27,7 @@ JOBS = {
     "rushes_feedback_apply": ("notes",),
     "rushes_storyboard_make": ("storyboard",),
     "rushes_storyboard_edit": ("storyboard",),
+    "rushes_idea": ("storyboard",),
     "rushes_say": ("notes",),
 }
 

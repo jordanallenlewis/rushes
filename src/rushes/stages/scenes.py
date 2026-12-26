@@ -36,11 +36,13 @@ from ..cache import discard
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..ffpipe import Pipe
+from ..idea import script
 from ..llm import local_endpoint
 from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, stage
 from ..scenes import make as M
 from ..scenes import say as Y
+from ..storyboard import scripted
 from ..timeline import output_fps
 from ..util import log, put_in_place
 
@@ -86,6 +88,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     edits = [ctx.take / "edits.json"]
     if not (ctx.p("scenes.enabled", False) or ctx.edits().get("scenes")):
         return edits
+    if script.there(ctx.take):
+        edits.append(scripted.path(ctx.take))
     there = [ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest")]
     return edits + [p for p in there if p.exists()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
 
@@ -131,11 +135,15 @@ def scenes(ctx: Ctx) -> None:
     fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest") if ctx.w("ingest.json").exists() else None)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     words, took = spoken(ctx)
-    style = M.style_of(ctx.p("scenes") or {}, str(ctx.p("brand_values.accent_color") or ""))
+    style = M.style_of(ctx.profile.section("scenes"), str(ctx.p("brand_values.accent_color") or ""))
     cfg = {**ctx.profile.section("llm"), "job": "ideas"} if on and ctx.p("scenes.llm") else None
-    plans, skipped = M.plans(words, took, rows, busy(ctx), on, int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0)))
+    written = scripted.of(ctx.take) if on else None
     total = float(edl["runtime"])
     band = reserved(ctx)
+    text_most = float(ctx.p("qa.min_text_px", 30.0))
+    lines = _lines(ctx, written, words, took, fps, total, style, size, band.y if band else None, text_most) if written else []
+    most, apart = int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0))
+    plans, skipped = M.plans(words, took, rows, busy(ctx), on and not written, most, apart, lines)
     from ..scenes import draw  # noqa: PLC0415
 
     look = None
@@ -150,7 +158,7 @@ def scenes(ctx: Ctx) -> None:
         about = {"t": round(took[s.i0], 3), "text": " ".join(w.text for w in part)[:200]}
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
         try:
-            made = M.make(s, words, fps, total, style, size, band.y if band else None, float(ctx.p("qa.min_text_px", 30.0)), cfg)
+            made = M.make(s, words, fps, total, style, size, band.y if band else None, text_most, cfg)
             ctx.w(DIR).mkdir(parents=True, exist_ok=True)
             f0, f1, facts, text_px, more = made.f0, made.f1, made.score["facts"], made.text_px, {"style": ICONS}
             if look is not None:
@@ -195,6 +203,23 @@ def scenes(ctx: Ctx) -> None:
     reason = None if done else "no stretch of the words names enough to draw" if not skipped else "no scene could be drawn"
     _record(ctx, reason, done, skipped, fps=fps, width=size[0], height=size[1], palette=style.palette)
     log(f"scenes: {len(done)} drawn, {len(skipped)} left out")
+
+
+def _lines(
+    ctx: Ctx, doc: dict, words: list[Y.Word], took: list[float], fps: float, total: float, style: Any, size: tuple[int, int],
+    floor: float | None, text_px: float,
+) -> list[plan.Scene]:  # fmt: skip
+    """The drawings of a script's lines (``rushes.storyboard.scripted``), as the storyboard shows them."""
+    clips = read_artifact(ctx.w("ingest.json"), "ingest").get("clips") or []
+
+    def fits(s: plan.Scene) -> bool:
+        try:
+            M.make(s, words, fps, total, style, size, floor, text_px)
+        except Exception:  # noqa: BLE001 - then it is tried without its words, or the line stands large
+            return False
+        return True
+
+    return scripted.scenes(doc, words, scripted.files_at(took, clips), total, busy(ctx), fits)
 
 
 def _film(

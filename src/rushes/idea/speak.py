@@ -1,0 +1,434 @@
+"""One small recording per line of a script: the voice over a plain ground, with its words beside it.
+
+``line-0200.mov`` is the line, ``line-0200.srt`` its words for the storyboard, and ``transcript.srt`` the words of all lines
+joined, for the run. All lines have one format, so the run joins them without encoding them again.
+
+The voice is any provider of ``[generate]``. Where there is none, every line is silent and as long as reading it takes: the
+words stand on the screen. A person's own recording (``script.record``) goes through the same steps, with its own picture.
+
+Invariants:
+- Only a line that changed is spoken again; the files of the others stay as they are. Test: tests/test_idea_speak.py::test_only_the_changed_line_is_spoken_again
+- A line file that somebody put there by hand is never written over. Test: tests/test_idea_speak.py::test_a_file_of_the_person_stays
+- One voice for the whole film: a line that cannot be spoken stops, with the reason. Test: tests/test_idea_speak.py::test_a_line_that_fails_stops
+- No two lines are the same file, also when neither says a word: a recording is known by what is in it.
+  Test: tests/test_idea_speak.py::test_two_silent_lines_are_two_recordings
+- Without a voice the film is silent, and it says so. Test: tests/test_idea_speak.py::test_no_voice_is_a_silent_film
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .. import generate
+from ..cache import atomic_write, file_lock
+from ..contract import RushesError
+from ..made_facts import Facts, look, mark, safely, sha256_of
+from ..media import AUDIO_EXT, VIDEO_EXT, format_duration, probe, video_stream
+from ..source_tags import DROP
+from ..util import log, run, vhash
+from ..voiceover import SR, _srt_time, speech_span
+from . import script
+
+FOLDER = ".idea"  # <project>/_rushes: what was spoken, and the person's own recordings of lines
+RECIPE = 1
+FPS = 30
+LEAD_S, TAIL_S = 0.3, 0.45
+READ_S = 1.6  # a silent line stays at least this long
+READ_WORDS_S = 2.4
+SPEECH_DB = -21.0  # every line's speech at this level, whoever says it
+PEAK = 0.89
+CREST_DB = 11.0  # how far the peaks of a made voice stand over its level
+LIGHT = 22.0  # how much brighter the middle of the ground is, of 255
+OWN_MOST_S = 60.0
+AT_ONCE = 4
+
+
+@dataclass
+class Line:
+    n: int
+    file: str
+    say: str
+    seconds: float
+    span: tuple[float, float]  # where the words are, in the line
+    by: str  # voice | silent | person
+
+
+def folder(take: Path) -> Path:
+    return Path(take) / "_rushes" / FOLDER
+
+
+def _known(take: Path) -> dict[str, dict]:
+    try:
+        doc = json.loads((folder(take) / "lines.json").read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def own_recording(take: Path, line: dict, file: str) -> str:
+    """Copy a person's recording of one line into the project's folder; its name there."""
+    src = Path(file).expanduser()
+    if not src.is_file() or src.suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+        raise RushesError(
+            "usage", f"{src} is not a video or a sound file.", fix="name the recording of this line. Nothing was changed."
+        )
+    seconds = format_duration(probe(src), src)
+    if seconds > OWN_MOST_S:
+        raise RushesError(
+            "usage", f"{src.name} is {seconds:.0f} s long; one line is at most {OWN_MOST_S:.0f} s.",
+            fix="give only the part for this line. Nothing was changed.",
+        )  # fmt: skip
+    name = f"own-{line['n']:04d}-{sha256_of(src)[:8]}{src.suffix.lower()}"
+    dst = folder(take) / name
+    if not dst.is_file():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with atomic_write(dst) as tmp:
+            shutil.copyfile(src, tmp)
+    return name
+
+
+# ---------------------------------------------------------------------------------------------------------- the sound
+def _sound(path: Path) -> np.ndarray:
+    """A file's sound, mono at 48 kHz."""
+    import tempfile  # noqa: PLC0415
+
+    import soundfile as sf  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory(prefix="rushes-line-") as tmp:
+        wav = Path(tmp) / "a.wav"
+        run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-i",
+                path,
+                "-map",
+                "0:a:0",
+                "-ac",
+                "1",
+                "-ar",
+                str(SR),
+                "-c:a",
+                "pcm_f32le",
+                wav,
+            ]
+        )
+        y, _ = sf.read(str(wav), dtype="float32")
+    return y
+
+
+def level(y: np.ndarray, span: tuple[float, float], made: bool = False) -> np.ndarray:
+    """The line with its speech at ``SPEECH_DB``, so that a voice and a person's recording sit together. The sharp peaks of a
+    ``made`` voice are rounded first: the finish of the sound would cut them off, and that sounds harsh."""
+    a, b = (round(t * SR) for t in span)
+    said = y[a:b]
+    if not len(said) or float(np.max(np.abs(said))) < 1e-4:
+        return y
+    rms = float(np.sqrt(np.mean(np.square(said, dtype=np.float64))))
+    if made:
+        y = _rounded(y, rms * 10 ** (CREST_DB / 20))
+    gain = min(10 ** (SPEECH_DB / 20) / max(rms, 1e-6), PEAK / float(np.max(np.abs(y))))
+    return (y * gain).astype(np.float32)
+
+
+def _rounded(y: np.ndarray, most: float) -> np.ndarray:
+    """No sample over ``most``: the level goes down smoothly around each peak, 6 ms on both sides."""
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d  # noqa: PLC0415
+
+    n = 2 * round(0.006 * SR) + 1
+    need = np.minimum(1.0, most / np.maximum(np.abs(y), 1e-9))
+    return (y * uniform_filter1d(minimum_filter1d(need, n), n)).astype(np.float32)
+
+
+def framed(y: np.ndarray, span: tuple[float, float]) -> tuple[np.ndarray, tuple[float, float], int]:
+    """The speech with a breath before and after it, in whole frames: (sound, where the words are, frames)."""
+    a, b = max(0, round(span[0] * SR)), min(len(y), round(span[1] * SR))
+    said = y[a:b]
+    frames = int(np.ceil((LEAD_S + len(said) / SR + TAIL_S) * FPS))
+    out = np.zeros(frames * SR // FPS, np.float32)
+    at = round(LEAD_S * SR)
+    out[at : at + len(said)] = said
+    return out, (LEAD_S, LEAD_S + len(said) / SR), frames
+
+
+def silent(say: str) -> tuple[np.ndarray, tuple[float, float], int]:
+    long = max(READ_S, len(say.split()) / READ_WORDS_S)
+    frames = int(np.ceil((LEAD_S + long + TAIL_S) * FPS))
+    return np.zeros(frames * SR // FPS, np.float32), (LEAD_S, LEAD_S + long), frames
+
+
+# ---------------------------------------------------------------------------------------------------------- the files
+def ground_picture(dst: Path, size: tuple[int, int], colour: str) -> Path:
+    """The ground behind the words: the style's colour with a soft light in the middle, finely grained so that no bands show."""
+    from PIL import Image  # noqa: PLC0415
+
+    w, h = size
+    base = np.array([int(colour.lstrip("#")[k : k + 2], 16) for k in (0, 2, 4)], np.float32)
+    lit = base + (LIGHT if base.mean() < 128 else -LIGHT)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    far = np.hypot((x - w / 2) / (0.62 * w), (y - 0.46 * h) / (0.62 * h))
+    share = np.clip(1.0 - far, 0.0, 1.0)[..., None] ** 1.3
+    grain = np.random.default_rng(7).uniform(-0.5, 0.5, (h, w, 1)).astype(np.float32)
+    Image.fromarray(np.clip(np.rint(base + (lit - base) * share + grain), 0, 255).astype(np.uint8)).save(dst)
+    return dst
+
+
+def _write(
+    dst: Path,
+    y: np.ndarray,
+    frames: int,
+    size: tuple[int, int],
+    ground: Path,
+    film: Path | None,
+    facts: Facts,
+    made: bool,
+    name: str,
+) -> None:
+    """The recording of one line: ``film`` (a person's own picture) or the plain ground, with the sound ``y``."""
+    import soundfile as sf  # noqa: PLC0415
+
+    w, h = size
+    wav = dst.with_name(f".{dst.stem}.wav")
+    tmp = dst.with_name(f".{dst.stem}.part.mov")
+    try:
+        sf.write(str(wav), np.clip(y, -1, 1), SR, subtype="PCM_24")
+        if film is None:
+            picture = ["-loop", "1", "-framerate", str(FPS), "-i", str(ground)]
+            vf = "format=yuv420p"
+        else:
+            picture = ["-i", str(film)]
+            vf = f"fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop=-1:stop_mode=clone,format=yuv420p"
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *picture, "-i", str(wav), "-map", "0:v:0", "-map", "1:a", "-vf", vf]
+        cmd += [
+            "-frames:v",
+            str(frames),
+            "-r",
+            str(FPS),
+            "-c:v",
+            "libx264",
+            "-profile:v",
+            "high",
+            "-crf",
+            "14",
+            "-preset",
+            "veryfast",
+        ]
+        cmd += ["-g", str(FPS), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+        cmd += ["-video_track_timescale", "30000", "-c:a", "pcm_s24le", *DROP, "-metadata:s:a:0", "title=voice"]
+        cmd += ["-metadata", f"title={name}"]  # two silent lines of one length would be one and the same file
+        cmd += [*mark(facts, *(["voice"] if made else [])), str(tmp)]
+        done = run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
+        if done.returncode:
+            raise RushesError(
+                "stage_failed", f"{dst.name} could not be written: {done.stderr.strip()[-300:]}", fix="see the message"
+            )
+        tmp.replace(dst)
+    finally:
+        wav.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+
+
+def srt(rows: list[tuple[float, float, str]]) -> str:
+    return "\n".join(f"{n}\n{_srt_time(a)} --> {_srt_time(b)}\n{text}\n" for n, (a, b, text) in enumerate(rows, 1))
+
+
+def _put(path: Path, text: str) -> None:
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return  # the same words: nothing after this has to notice
+    with atomic_write(path) as tmp:
+        tmp.write_text(text, encoding="utf-8")
+
+
+def _voice(ctx: Any, doc: dict, lines: list[dict], tell: Callable[..., None]) -> tuple[dict[int, Any], str, list[str]]:
+    """(line number -> what was spoken, the voice, notices). An empty voice: there is none here."""
+    provider, reasons = generate.voice_ready(ctx)
+    if provider is None or not lines:
+        return {}, provider or "", reasons
+    texts = list(dict.fromkeys(ln["say"] for ln in lines))
+    cache = folder(ctx.take) / "voice"
+
+    def one(text: str) -> Any:
+        got = generate.voice(text, voice_description=str(doc.get("voice") or ""), ctx=ctx.profile, cache_dir=cache)
+        tell("spoken", text=text)
+        return got
+
+    with ThreadPoolExecutor(AT_ONCE if provider.startswith("cli:") else 1) as pool:
+        got = dict(zip(texts, pool.map(one, texts)))
+    for k, ln in enumerate(lines, 1):
+        res = got[ln["say"]]
+        if res.path is None:
+            raise RushesError(
+                "engine_unavailable", f"Line “{ln['say'][:80]}” could not be spoken: {'; '.join(res.notices)[-300:]}",
+                fix="run it again, choose another voice program (docs/how-to/idea.md), or record the line yourself",
+            )  # fmt: skip
+        if k > 1 and res.provider != got[lines[0]["say"]].provider:
+            raise RushesError(
+                "engine_unavailable", f"{got[lines[0]['say']].provider} did not speak every line, and two voices would tell one story.",
+                fix="run it again, or name one voice program with --set generate.provider=...",
+            )  # fmt: skip
+    return {ln["n"]: got[ln["say"]] for ln in lines}, provider, []
+
+
+def make(ctx: Any, doc: dict, tell: Callable[..., None] = lambda kind, **data: None) -> dict:
+    """Bring the recordings of the project in line with the script. ``{lines, voice, spoken, kept, removed, notices}``."""
+    with file_lock(folder(ctx.take) / "lock"):
+        return _make(ctx, doc, tell)
+
+
+def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
+    take, known, notices = Path(ctx.take), _known(ctx.take), []
+    size = (int(ctx.p("render.width", 1920)), int(ctx.p("render.height", 1080)))
+    ground = str(ctx.p("scenes.paper") or "#14130f")
+    theirs = {ln["n"] for ln in doc["lines"] if _by_hand(take, ln, known)}
+    ours = [ln for ln in doc["lines"] if not ln.get("record") and ln["n"] not in theirs]
+    voices, voice, reasons = _voice(ctx, doc, ours, tell)
+    if ours and not voice:
+        notices.append(f"No voice program is set up here ({reasons[0]}), so the video is silent and its words are on the screen.")
+    out: list[Line] = []
+    spoken: list[str] = []
+    todo: list[tuple[dict, str, Any]] = []
+    for ln in doc["lines"]:
+        name = script.file_of(ln)
+        if ln["n"] in theirs:
+            notices.append(f"{name} was put there by hand. It stays, and it has to say the words of its line.")
+            continue
+        res = voices.get(ln["n"])
+        own = folder(take) / ln["record"] if ln.get("record") else None
+        if own is not None and not own.is_file():
+            raise RushesError(
+                "bad_input", f"Your recording {ln['record']} is gone.", fix="give it again with `rushes idea change`"
+            )
+        sound = sha256_of(own or res.path) if own or res else "silent"
+        key = vhash([RECIPE, ln["say"], sound, size, ground if own is None else "", FPS])
+        row = known.get(str(ln["n"])) or {}
+        if row.get("key") == key and (take / name).is_file() and (take / name).stat().st_size == row.get("bytes"):
+            continue
+        todo.append((ln, key, own or res))
+    behind = folder(take) / f"ground-{size[0]}x{size[1]}-{ground.lstrip('#')}.png"
+    if todo and not behind.is_file():
+        ground_picture(behind, size, ground)
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        rows = list(pool.map(lambda t: _line(ctx, *t, size, behind), todo))
+    for (ln, _, _), row in zip(todo, rows):
+        known[str(ln["n"])] = row
+        spoken.append(script.file_of(ln))
+    removed = _tidy(take, doc, known)
+    clock, cues, starts = 0.0, [], {}
+    for ln in doc["lines"]:
+        name = script.file_of(ln)
+        row = _adopted(take / name) if ln["n"] in theirs else known[str(ln["n"])]
+        a, b = row["span"]
+        _put(take / f"{Path(name).stem}.srt", srt([(a, b, ln["say"])]))
+        starts[name] = round(clock, 4)
+        cues.append((clock + a, clock + b, ln["say"]))
+        out.append(Line(ln["n"], name, ln["say"], row["seconds"], (a, b), row["by"]))
+        clock += row["seconds"]
+    _put(take / "transcript.srt", srt(cues))
+    _put(folder(take) / "starts.json", json.dumps(starts))
+    with atomic_write(folder(take) / "lines.json") as tmp:
+        tmp.write_text(json.dumps({k: v for k, v in known.items() if v}, indent=1) + "\n", encoding="utf-8")
+    log(f"idea: {len(out)} lines, {clock:.1f} s, {len(spoken)} made now" + (f", spoken by {voice}" if voice else ""))
+    return {
+        "lines": [{"n": x.n, "file": x.file, "say": x.say, "seconds": round(x.seconds, 3), "by": x.by} for x in out],
+        "seconds": round(clock, 2), "voice": voice, "made": spoken, "removed": removed, "notices": notices,
+    }  # fmt: skip
+
+
+def _line(ctx: Any, ln: dict, key: str, source: Any, size: tuple[int, int], ground: Path) -> dict:
+    take, own = Path(ctx.take), source if isinstance(source, Path) else None
+    dst, film, facts = take / script.file_of(ln), None, Facts()
+    if own is not None:
+        facts = safely(lambda: look(own, filmed=True, heard=True))
+        y = _sound(own)
+        span, by = speech_span(y), "person"
+        if video_stream(probe(own)) is not None:  # as it was filmed, from its first frame on
+            film, y = own, level(y, span)
+            frames = max(FPS, int(len(y) / SR * FPS))
+            y = np.pad(y, (0, SR))[: frames * SR // FPS]
+        else:
+            y, span, frames = framed(level(y, span), span)
+    elif source is not None:
+        y = _sound(source.path)
+        span, by = speech_span(y), "voice"
+        y, span, frames = framed(level(y, span, made=True), span)
+    else:
+        (y, span, frames), by = silent(ln["say"]), "silent"
+    _write(dst, y, frames, size, ground, film, facts, by == "voice", f"{dst.stem} {vhash([ln['say']])[:12]}")
+    side = dst.with_name(dst.name + ".json")
+    row = {"key": key, "bytes": dst.stat().st_size, "sha256": sha256_of(dst), "seconds": frames / FPS,
+           "span": [round(t, 3) for t in span], "by": by}  # fmt: skip
+    if by == "voice":  # the record beside it: the upload details name a made voice (rushes.made_facts)
+        record = {"schema": "rushes.generated-asset/1", "generated": True, "capability": "voice", "provider": source.provider,
+                  "model": source.model, "prompt": ln["say"], "duration_s": frames / FPS, "bytes": row["bytes"], "sha256": row["sha256"]}  # fmt: skip
+        with atomic_write(side) as tmp:
+            tmp.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        side.unlink(missing_ok=True)
+    return row
+
+
+def _by_hand(take: Path, ln: dict, known: dict[str, dict]) -> bool:
+    """Whether somebody else put the line's file there, or changed it."""
+    p = take / script.file_of(ln)
+    if not p.is_file():
+        return False
+    row = known.get(str(ln["n"]))
+    return not row or (p.stat().st_size, sha256_of(p)) != (row.get("bytes"), row.get("sha256"))
+
+
+def _adopted(p: Path) -> dict:
+    """A line file of the person's own, as it is."""
+    pr = probe(p)
+    seconds = format_duration(pr, p)
+    if not any(s.get("codec_type") == "audio" for s in pr["streams"]):
+        return {"seconds": seconds, "span": [min(LEAD_S, seconds / 4), max(seconds - TAIL_S, seconds / 2)], "by": "person"}
+    a, b = speech_span(_sound(p))
+    return {"seconds": seconds, "span": [round(a, 3), round(min(b, seconds), 3)], "by": "person"}
+
+
+def _tidy(take: Path, doc: dict, known: dict[str, dict]) -> list[str]:
+    """Take away the files of lines that are gone; one that somebody changed stays under another name."""
+    here, out = {ln["n"] for ln in doc["lines"]}, []
+    for p in sorted(take.glob("line-*.mov")):
+        m = script.IS_LINE.match(p.name)
+        if not m or int(m[1]) in here:
+            continue
+        if _by_hand(take, {"n": int(m[1])}, known):
+            keep = p.with_name(f"kept-{p.name}")
+            if not keep.exists():
+                p.rename(keep)
+                log(f"idea: {p.name} was not made by Rushes; it is kept as {keep.name}")
+        else:
+            p.unlink()
+            out.append(p.name)
+        for side in (p.with_suffix(".srt"), p.with_name(p.name + ".json")):
+            side.unlink(missing_ok=True)
+        known.pop(m[1].lstrip("0"), None)
+    return out
+
+
+def current(ctx: Any, doc: dict) -> bool:
+    """Whether every line has its recording with its words, without speaking anything."""
+    known = _known(ctx.take)
+    for ln in doc["lines"]:
+        p = Path(ctx.take) / script.file_of(ln)
+        side = p.with_suffix(".srt")
+        if not p.is_file() or not side.is_file() or side.read_text(encoding="utf-8").strip().split("\n", 2)[-1] != ln["say"]:
+            return False
+        if (ln.get("record") is not None) != ((known.get(str(ln["n"])) or {}).get("by") == "person") and not _by_hand(
+            Path(ctx.take), ln, known
+        ):
+            return False
+    files = {script.file_of(ln) for ln in doc["lines"]}
+    return all(p.name in files for p in Path(ctx.take).glob("line-*.mov"))

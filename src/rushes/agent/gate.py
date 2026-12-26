@@ -46,7 +46,7 @@ NO_TAKE = frozenset(
     | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_devices"}
 )
 NAMES = frozenset({"rushes_projects"})  # of no single take: only names, numbers and states, and those are read
-STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff"})
+STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff", "rushes_idea"})
 LEFTOVERS = ("words.json", "transcript.txt", "whisper*.json")  # transcribe writes these before work/sentences.json
 
 PICTURES_ENV = "RUSHES_AGENT_PICTURES"  # "1": the person lets the agent program see pictures of the recordings

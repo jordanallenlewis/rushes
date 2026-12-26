@@ -866,6 +866,21 @@ def voice(
     )
 
 
+def voice_ready(ctx: Any = None) -> tuple[str | None, list[str]]:
+    """The first voice provider that can speak now, or None and why each that was asked cannot. Nothing is spoken."""
+    settings = _settings(ctx)
+    reasons: list[str] = []
+    for provider in _provider_order(settings):
+        if not provider.supports(Capability.VOICE):
+            continue
+        own = _provider_settings(settings, provider)
+        if provider.available(own):
+            return provider.id, reasons
+        if reason := provider.unavailable_reason(own):
+            reasons.append(f"{provider.id}: {reason}")
+    return None, reasons or ["generate.enabled is false" if not settings.get("enabled") else "no voice program is set up"]
+
+
 @dataclass
 class SoundResult:
     path: Path | None

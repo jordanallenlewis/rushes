@@ -47,10 +47,12 @@ def style_of(cfg: dict, accent: str = "") -> Style:
 
 
 def plans(
-    words: Sequence[Y.Word], took: Sequence[float], rows: Sequence[dict], busy: Sequence[tuple[float, float]], on: bool, most: int, apart: float
+    words: Sequence[Y.Word], took: Sequence[float], rows: Sequence[dict], busy: Sequence[tuple[float, float]], on: bool, most: int, apart: float,
+    lines: Sequence[plan.Scene] = (),
 ) -> tuple[list[plan.Scene], list[dict]]:  # fmt: skip
     """The scenes to make in time order, and the ones left out with the reason. ``rows``: the hand's ``scenes`` of
-    edits.json; one with a ``scene`` is drawn as written, one with ``hide`` keeps the rules' scene there away."""
+    edits.json; one with a ``scene`` is drawn as written, one with ``hide`` keeps the rules' scene there away. ``lines``:
+    the drawings of a script (``rushes.storyboard.scripted``), each where the hand has none of its own."""
     mine: list[plan.Scene] = []
     left: list[dict] = []
     for r in rows:
@@ -66,12 +68,14 @@ def plans(
             left.append({"t": r["t"], "text": " ".join(w.text for w in part)[:200], "why": "; ".join(wrong)[:400]})
             continue
         mine.append(plan.scene_of(r["scene"], words, k, j, BY_HAND))
-    out = list(mine)
+    hidden = [float(r["t"]) for r in rows if r.get("hide")]
+    away = lambda s: any(took[s.i0] - 0.25 <= t <= took[s.i1] + 0.25 for t in hidden)  # noqa: E731
+    free = [s for s in lines if not away(s) and not any(s.t0 < o.t1 and o.t0 < s.t1 for o in mine)]
+    out = [*mine, *free]
     if on and most > len(mine):
         taken = [*busy, *((s.t0 - apart, s.t1 + apart) for s in mine)]
         got = plan.choose(words, most=most - len(mine), apart=apart, busy=taken)
-        hidden = [float(r["t"]) for r in rows if r.get("hide")]
-        out += [s for s in got if not any(took[s.i0] - 0.25 <= t <= took[s.i1] + 0.25 for t in hidden)]
+        out += [s for s in got if not away(s)]
     return sorted(out, key=lambda s: s.t0), left
 
 

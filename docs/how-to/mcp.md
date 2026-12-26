@@ -102,6 +102,11 @@ the storyboard first." These are the steps the agent takes:
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
 7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better.
 
+**Without a recording.** Ask for a video about something, for example "Make a 30 second video about how rain keeps a garden alive". The
+agent writes the script with `rushes_idea`; a number or a name you did not say needs its source there. Rushes speaks the lines
+and makes the storyboard. Steps 2 to 7 are the same, with the style `idea`; `rushes_idea` with `film` makes the video, its vertical cut and a
+still ([how it works](idea.md)).
+
 If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
 
 ## Check the connection
@@ -128,6 +133,8 @@ The envelope itself is unchanged.
 | **Projects** | |
 | `rushes_projects` | List the projects in the session folder. |
 | `rushes_project` | Show one: what waits, why the last build stopped, the next step. Make one, add footage, rename it, put it in the trash and back. |
+| **From an idea** | |
+| `rushes_idea` | Write and change the script of a video without a recording, speak it, make its storyboard and the film. |
 | **Storyboard** | |
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |

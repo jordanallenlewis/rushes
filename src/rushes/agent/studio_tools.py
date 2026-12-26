@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 from .. import hub
 from ..contract import RushesError
+from ..idea import script as idea_script
 from ..storyboard import steer
 
 SHORT, LONG = 200, 4000
@@ -72,6 +73,11 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
         a["take"] = inside(a["take"], "take")
     if tool == "rushes_project" and "file" in a:
         a["file"] = [inside(f, "file") for f in a["file"]]
+    if tool == "rushes_idea":
+        bare(a.setdefault("profile", "idea"), "profile")  # what the privacy check looks at has to be what the command makes
+        a["changes"] = [{**c, "file": inside(c["file"], "file")} if "file" in c else c for c in a.get("changes", [])]
+        if not a["changes"]:
+            del a["changes"]
     for k in ("profile", "extends"):
         if k in a:
             bare(a[k], k)
@@ -132,6 +138,27 @@ def _feedback(a: dict) -> str:
     return json.dumps({"schema": "rushes.feedback/1", **doc})
 
 
+def _idea(a: dict) -> list[str]:
+    do = a["action"]
+    if do == "drawings":
+        return [do, *_options(a, "find")]
+    line = [do, a["take"], f"--profile={a.get('profile', 'idea')}"]
+    if do == "new":
+        if "idea" not in a:
+            raise RushesError("usage", "new needs `idea`", fix="the person's own sentence, word for word")
+        return [
+            *line,
+            *_options(a, "idea", "seconds"),
+            f"--level={a.get('level', 'guided')}",
+            *(["--script=-"] if "script" in a else []),
+        ]
+    if do == "change":
+        if "changes" not in a:
+            raise RushesError("usage", "change needs `changes`", fix="a list, see its description")
+        return [*line, f"--do={json.dumps(a['changes'])}"]
+    return line
+
+
 def _change_style(a: dict) -> list[str]:
     if "restore" in a:
         return ["restore", f"{a['name']}@{a['restore']}"]
@@ -179,6 +206,53 @@ _ALL = [
         },
         _project,
         ("action",),
+    ),
+    StudioTool(
+        "rushes_idea",
+        "A whole video from one sentence, without a recording. You are the director: you write the script. new: `idea` is the "
+        "person's sentence, word for word, `script` your lines; each is spoken into a recording of its own and becomes a part of "
+        "the storyboard. A number or a name the person did not say needs `source`: what you really read, never a guess. show: "
+        "the script and what is wrong with it. change: words, pictures, the person's own recordings. make: speak what changed and "
+        "make the storyboard; look at it and approve it as any other. film: the video, its vertical cut, a still. drawings: the "
+        "pictograms (find: for a word). The other tools need `profile` idea.",
+        "idea",
+        {
+            "take": TAKE,
+            "profile": _text("The style.", default="idea", pattern="^[^-]"),
+            "action": _pick("What to do.", "new", "show", "change", "make", "film", "drawings"),
+            "idea": _text("new: what the person asked for.", 2000),
+            "seconds": {"type": "number", "minimum": 5, "maximum": 180, "description": "new: about how long (default 30)."},
+            "script": {
+                "type": "object", "required": ["title", "lines"], "additionalProperties": False,
+                "description": "new: without it a model or simple rules write.",
+                "properties": {
+                    "title": _text("3 to 8 words.", 100),
+                    "point": _text("What somebody takes away, in one sentence."),
+                    "voice": _text("How the voice should sound."),
+                    "lines": {
+                        "type": "array", "minItems": 1, "maxItems": 40,
+                        "items": {
+                            "type": "object", "required": ["say"], "additionalProperties": False,
+                            "properties": {
+                                "say": _text("The words that are said: one thought, 6 to 16 words.", 400),
+                                "why": _text("What the line has to show or prove."),
+                                "source": _text("Where a number or a name comes from.", 300),
+                                "picture": idea_script.CHANGE_SCHEMA["items"]["properties"]["picture"],
+                            },
+                        },
+                    },
+                },
+            },
+            "level": _pick("new: where it stops for the person: after the script, after the storyboard, or not at all.",
+                           "hands-on", "guided", "hands-off", default="guided"),
+            "changes": idea_script.CHANGE_SCHEMA,
+            "find": _text("drawings: a word.", 60, pattern="^[^-]"),
+            "background": BACKGROUND,
+        },
+        _idea,
+        ("take", "action"),
+        of_take=False,
+        stdin=lambda a: json.dumps(a["script"]) if a["action"] == "new" and "script" in a else None,
     ),
     StudioTool(
         "rushes_storyboard",
@@ -462,6 +536,9 @@ COVERS: dict[str, str] = {
     "POST /api/runs/{run_id}/resume": "rushes_job",
     "GET /api/takes/{take}/storyboard": "rushes_storyboard",
     "POST /api/takes/{take}/storyboard/make": "rushes_storyboard_make",
+    "GET /api/takes/{take}/idea": "rushes_idea",
+    "POST /api/takes/{take}/idea": "rushes_idea",
+    "POST /api/takes/{take}/idea/change": "rushes_idea",
     "POST /api/takes/{take}/storyboard/edits": "rushes_storyboard_edit",
     "POST /api/takes/{take}/storyboard/approve": "rushes_storyboard_approve",
     "GET /api/takes/{take}/edits": "rushes_edits",

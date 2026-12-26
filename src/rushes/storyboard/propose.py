@@ -36,7 +36,7 @@ from ..contract import RushesError
 from ..llm import ask_tiers, halves
 from ..phrases import is_function
 from ..util import log
-from . import board, promise
+from . import board, promise, scripted
 from .board import Plan
 
 DESCRIBE_MOST = 12  # stills in one request
@@ -1281,6 +1281,7 @@ class Maker:
         # a folder of its own, like the draft's: the light words must never stand in for the run's own
         self.ctx = Ctx(take=Path(take), outdir=self.dir, profile=prof)
         self.prof = self.ctx.profile
+        self.script = scripted.of(take)
         self.reader = Reader(self.ctx, tell, threads)
         self.tell = self.reader.tell
         self.seconds: dict[str, float] = {}
@@ -1319,6 +1320,8 @@ class Maker:
         from .read import give_roles  # noqa: PLC0415
 
         give_roles(look["files"])
+        if self.script is not None:
+            scripted.dress(look, self.script)
         look.setdefault("library", library(self.ctx))
         board.number_shots(look)
         units = board.units_of(look, self.prof)
@@ -1328,8 +1331,16 @@ class Maker:
             raise RushesError("bad_input", "nothing to build from: no speech, and no picture that can be used",
                               fix="add footage, or a recording somebody speaks in")  # fmt: skip
         story = Story(self.ctx, look, units, self.tell)
+        if self.script is not None:  # the parts, their order and pictures were decided when it was written
+            plan = scripted.fill(Plan(), look, units, self.script)
+            return units, plan, story, self.document(look, units, plan, made=self._from_script())
         plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words)))
         return units, plan, story, self.document(look, units, plan)
+
+    def _from_script(self) -> dict:
+        assert self.script is not None
+        note = scripted.NOTE.get(str(self.script.get("by")), scripted.NOTE["rules"])
+        return {"by": "script", "note": " ".join(filter(None, [note, self.script.get("note")]))}
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
         return house_style(
@@ -1353,7 +1364,7 @@ class Maker:
         self.mark("sketch_with_pictures")
         self.tell("sketch", board=self.write(doc), complete=True)
         self._for_disclosure(look)
-        if model:
+        if model and self.script is None:
             doc = self._story(look, units, plan, story, doc, improve)
         self._scenes(doc, look)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
@@ -1370,7 +1381,7 @@ class Maker:
         rows = {r["name"]: r for r in look["files"]}
         said = edits.words_of(doc, {name: r["words"] or [] for name, r in rows.items()})
         first = rows.get(doc["beats"][0]["at"]["file"]) or {}
-        drawn.scenes_of(doc, said, {}, self.prof, first, True, films.Pictures(self.ctx))
+        drawn.scenes_of(doc, said, {}, self.prof, first, True, films.Pictures(self.ctx), self.ctx.take)
         self.mark("scene_pictures")
 
     def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:

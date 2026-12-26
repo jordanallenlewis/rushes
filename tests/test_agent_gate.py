@@ -29,6 +29,7 @@ NEEDS = {  # what a call must have beside its take
     "rushes_signoff": {"action": "status"},
     "rushes_say": {"text": "shorter"},
     "rushes_feedback": {"action": "show"},
+    "rushes_idea": {"action": "show", "profile": "talking-head"},
 }
 
 

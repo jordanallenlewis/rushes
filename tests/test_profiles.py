@@ -19,6 +19,8 @@ BUILTINS = [
     "short-vertical",
     "news-explainer",
     "voiceover-essay",
+    "idea",
+    "idea-tall",
 ]
 
 

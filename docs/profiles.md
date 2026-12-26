@@ -46,6 +46,7 @@ All formats default to one line of captions with the spoken word in colour. Card
 | `gameplay` | commentary over game capture |
 | `news-explainer` | a narrated news or analysis explainer led by designed visuals |
 | `voiceover-essay` | a narrated essay led by illustrative footage and chapters |
+| `idea`, `idea-tall` | a short video made from one sentence, without a recording, and its vertical cut ([how](how-to/idea.md)) |
 
 ## Where profiles live
 

@@ -201,7 +201,7 @@ def plan(  # noqa: PLR0913
         words = [w for w in words if not any(a <= (w[1] + w[2]) / 2 <= b for a, b in trims)]
         told[p["id"]] = sentences(words, p["spans"], spelling)
     pick = chosen(cfg["where"], [s for rows in told.values() for s in rows])
-    drawn = drawings(ctx.profile, doc, said, entries, files, parts)
+    drawn = drawings(ctx.profile, doc, said, entries, files, parts, Path(ctx.take))
     for p in parts:  # a drawn scene has the picture to itself, as in the finished video
         taken = [(a - p["from"], b - p["from"]) for a, b in drawn]
         told[p["id"]] = [s for s in told[p["id"]] if not any(a < s.words[-1].t1 and s.words[0].t0 < b for a, b in taken)]
@@ -226,13 +226,15 @@ def plan(  # noqa: PLR0913
     return out, keys
 
 
-def drawings(profile: Any, doc: dict, said: dict, entries: dict, files: dict, parts: list[dict]) -> list[tuple[float, float]]:
+def drawings(
+    profile: Any, doc: dict, said: dict, entries: dict, files: dict, parts: list[dict], take: Path | None = None
+) -> list[tuple[float, float]]:
     """When the sketch shows a drawn scene, in its own time."""
     from .drawn import scenes_of  # noqa: PLC0415
 
     first = files.get(next((b["at"]["file"] for b in doc["beats"] if parts and b["id"] == parts[0]["id"]), "")) or {}
     start = {p["id"]: p["from"] for p in parts}
-    shown = scenes_of(doc, said, entries, profile, first, True)
+    shown = scenes_of(doc, said, entries, profile, first, True, take=take)
     return [(start[s["part"]] + s["at"], start[s["part"]] + s["at"] + s["dur"]) for s in shown]
 
 
