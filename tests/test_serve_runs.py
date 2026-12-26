@@ -3,6 +3,7 @@
 import json
 import os
 import select
+import subprocess
 import sys
 import time
 
@@ -14,6 +15,7 @@ from rushes.cache import RunLock  # noqa: E402
 from rushes.serve.runs import Run  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
+from .programs import RUN_WITH_PROGRAM  # noqa: E402
 from .test_serve_api import AUTH, BASE, PORT, TOKEN, make_client  # noqa: E402, F401
 
 WS = {**AUTH, "Host": f"127.0.0.1:{PORT}"}  # the test client sends Host: testserver on WebSockets
@@ -304,6 +306,7 @@ def test_control_after_exit_never_signals(root, fake, monkeypatch):
     run = c.app.state.runs.get(rid)
     sent = []
     monkeypatch.setattr("os.killpg", lambda pgid, sig: sent.append(sig), raising=False)  # none on Windows
+    monkeypatch.setattr("os.kill", lambda pid, sig: sent.append(sig) if sig else None)
     monkeypatch.setattr("rushes.procs.terminate_job", sent.append)
     actions = ("pause", "resume", "cancel") if os.name == "posix" else ("cancel",)  # Windows cannot pause a run
     for action in actions:
@@ -410,6 +413,36 @@ def test_cancel_kills_children_that_outlive_the_leader(root, tmp_path, monkeypat
         assert select.select([child], [], [], 30)[0], "the child outlived the cancelled run"
     finally:
         os.close(child)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a run and its programs in one step")
+@pytest.mark.parametrize("what", ["edit", "storyboard"])
+def test_stop_in_the_studio_reaches_the_run_before_its_programs(root, tmp_path, what):
+    """Else ffmpeg can end before the run hears of the stop, and the studio says that a step failed."""
+    from rushes.serve import storyboard
+
+    script, ready, asked = tmp_path / "run.py", tmp_path / "ready", tmp_path / "asked"
+    script.write_text(RUN_WITH_PROGRAM)
+    argv = [sys.executable, str(script), str(ready), str(asked)]
+    if what == "edit":
+        runs = make_client(root).app.state.runs
+        runs.prefix = argv[:2]
+        run = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", argv[2:], events=False)
+        proc = run.proc
+    else:
+        proc = subprocess.Popen(argv, cwd=tmp_path, start_new_session=True)
+    t0 = time.time()
+    while not ready.exists():
+        assert time.time() - t0 < 20
+        time.sleep(0.02)
+    if what == "edit":
+        runs.cancel(run)
+        assert run.done.wait(20) and run.state == "cancelled"
+    else:
+        makers = storyboard.Makers(root)
+        makers._all[("take1", "talking-head")] = storyboard.Making(proc)
+        assert makers.stop("take1", "talking-head")["state"] == "running"  # until it has ended
+    assert proc.wait(20) == 143 and not asked.exists()
 
 
 # The program of an edit starts another one (as it starts FFmpeg), which writes as long as it lives.

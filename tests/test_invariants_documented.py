@@ -9,7 +9,7 @@ from rushes.pipeline import load_stages
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src" / "rushes"
-REFERENCE = re.compile(r"Test:[ \t]+(\S+::\S+)")
+REFERENCE = re.compile(r'Test:[ \t]+([^\s"]+::[^\s"]+)')  # closing quotes are not part of the name
 
 
 def test_invariant_references_exist():
