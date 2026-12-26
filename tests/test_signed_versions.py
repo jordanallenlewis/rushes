@@ -76,6 +76,7 @@ def desk(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", make("master.mp4"))
     monkeypatch.setattr(pipeline.REGISTRY["shorts"], "fn", make("short_1.mp4"))
+    monkeypatch.setattr(pipeline.REGISTRY["captions"], "fn", lambda ctx: None)
     it = Desk(take, capsys)
     _folder(it.run)
     return it
@@ -502,3 +503,21 @@ def test_an_agents_first_draft_makes_the_project_its_own(tmp_path, monkeypatch, 
     main(["run", str(tmp_path), "--tier", "draft", "--json"])
     assert agent_rights.started_by_agent(tmp_path / "_rushes" / "talking-head")
     capsys.readouterr()
+
+
+def test_other_shorts_chosen_by_an_agent_wait(three, monkeypatch):
+    _as_agent(monkeypatch)
+    assert three.render(only="shorts") == "done"
+    (three.take / "edits.json").write_text('{"schema": "rushes.edits/2", "shorts": [{"from": 1, "to": 3}]}')
+    assert three.render(only="shorts") == "held" and three.render() == "done"  # the final video is the signed one
+
+
+def test_a_version_put_back_can_be_signed_although_its_edits_are_older(desk):
+    """Its edits differ from those of the last run; that is no change that waits."""
+    for n, key in enumerate(("one", "two")):
+        (desk.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "captions": [{"t": 0.0, "text": key}]}))
+        desk.captions(key)
+        assert desk.render(only="captions") == "done" and desk.render() == "done"
+    assert desk.revert(1)["ok"]
+    desk.sign()
+    assert desk.signed_by() == ["person"] * 3

@@ -187,7 +187,7 @@ The envelope itself only gains [`next`](#what-an-answer-holds).
 | `rushes_say` | Ask for a change in plain words. |
 | `rushes_feedback` | Write a verdict on decisions by their stable ID. |
 | `rushes_feedback_apply` | Apply decisions from [feedback.json](feedback.md) to `edits.json` and report conflicts. |
-| `rushes_edits` | The history of all changes: undo, redo, go back, name a point. |
+| `rushes_edits` | The history of all changes: undo, redo, go back, name a point. Choose the Shorts by their sentences. |
 | `rushes_versions` | List finished versions, compare two, go back to one. |
 | **Styles** | |
 | `rushes_styles` | List and explain styles, and search the ones people share. |

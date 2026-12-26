@@ -2,7 +2,8 @@
 
 Each sign-off records the stage keys (``state.json``) of the stages it approves. A later change re-keys the stages it
 touches (keys cascade through the files a stage reads), so a sign-off goes stale exactly when one of its own stages'
-keys changed; the others stay signed. With ``review.signoff = true`` the runner refuses to start the render (the
+keys changed; the others stay signed. A change in ``edits.json`` that no run has made yet comes first (``waiting``): the
+steps it touches run, then the sign-off asks about their result. With ``review.signoff = true`` the runner refuses to start the render (the
 final, expensive pass) until all three are signed for the current keys; ``rushes run --no-signoff`` overrides it.
 Each sign-off says who signed: a ``person`` or an ``agent``, which may only where ``agent_rights`` lets it.
 
@@ -26,8 +27,10 @@ Invariants:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import threading
+from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -105,6 +108,38 @@ def fingerprints(stages: dict) -> dict[str, str | None]:
     return out
 
 
+def waiting(ctx: Ctx) -> set[str]:
+    """The grouped stages that the next run makes again because ``edits.json`` changed since they ran: the ones that read
+    the change, and every one after them. A change that changes nothing (a default repeated, a value set back) is not
+    one; and a run that reuses a result records the edits it answers (``pipeline._edits_seen``), so one build always ends
+    the waiting. A stage finished by an older Rushes says nothing about its edits: not known, so it is not among them."""
+    # by name, not by statement: what this imports counts as code of every stage
+    edit_log = importlib.import_module(".edit_log", __package__)
+    from .pipeline import STAGE_NAMES, load_stages, load_state, own_values, stage_graph, still_asks  # noqa: PLC0415
+
+    coming = None  # an edit made while another project of the take builds: edits.json has it when that is done
+    try:
+        if not edit_log.settle(ctx.take):
+            coming = edit_log.document(edit_log.snapshot(ctx.take))
+        elif own_values(ctx, now := ctx.edits()) != ctx.own:  # it was done since ``ctx`` read the file
+            coming = now
+    except (OSError, RushesError):  # a history that cannot be read: edits.json is used as it is (Ctx says so)
+        pass
+    stages, records, skip = load_stages(), load_state(ctx)["stages"], set(ctx.p("stages.skip") or [])
+    direct = {
+        n
+        for n, r in records.items()
+        if n in stages and n not in skip and r.get("status") == "done" and still_asks(ctx, stages[n], r, coming)
+    }
+    if not direct:
+        return set()
+    graph, again = stage_graph(ctx.profile, stages), set(direct)
+    for n in STAGE_NAMES:  # in this order every stage comes after what it uses
+        if graph[n] & again:
+            again.add(n)
+    return (again & {n for g in ORDER for n in GROUPS[g]}) - skip
+
+
 def _differs(rec: dict, group: str, fps: dict, strict: bool = False) -> list[str]:
     signed, beside = rec.get("stages") or {}, rec.get("beside") or {}
     more = [n for n in BESIDE if beside.get(n) != fps.get(n)] if strict and group == ORDER[-1] else []
@@ -115,14 +150,19 @@ def _differs(rec: dict, group: str, fps: dict, strict: bool = False) -> list[str
     return [*(n for n in GROUPS[group] if signed.get(n) != fps.get(n)), *more]
 
 
-def _one(doc: dict, group: str, fps: dict) -> dict:
+def _one(doc: dict, group: str, fps: dict, waits: Collection[str]) -> dict:
     """The sign-off that is for these keys, else the newest one with what changed since."""
     stages, rec, strict = GROUPS[group], (doc.get("signoffs") or {}).get(group), bool(doc.get("strict"))
     if not rec or _differs(rec, group, fps, strict):
         before = [r for r in doc.get("earlier") or [] if r.get("group") == group]
         rec = next((r for r in reversed(before) if not _differs(r, group, fps, strict)), rec)
     missing = [n for n in stages if fps.get(n) is None]
-    row: dict[str, Any] = {"group": group, "stages": list(stages), "missing": missing}
+    row: dict[str, Any] = {
+        "group": group,
+        "stages": list(stages),
+        "missing": missing,
+        "waiting": [n for n in stages if n in waits],
+    }
     if not rec:
         return {**row, "state": "unsigned", "changed": [], "drafts_changed": [], "at": None, "by": None, "note": "", "sample": ""}
     changed = _differs(rec, group, fps, strict)
@@ -140,14 +180,15 @@ def _one(doc: dict, group: str, fps: dict) -> dict:
     }
 
 
-def group_status(doc: dict, fps: dict) -> list[dict]:
+def group_status(doc: dict, fps: dict, waits: Collection[str] = ()) -> list[dict]:
     """Per group, in order: ``state`` unsigned | signed | stale, the ``changed`` stages, ``missing`` (no fingerprint
-    yet), ``drafts_changed`` and ``can_sign`` (members all have fingerprints and every earlier group is signed)."""
+    yet), ``waiting`` (made again by the next run, of ``waits``), ``drafts_changed`` and ``can_sign`` (members all have
+    fingerprints, nothing waits here or in an earlier group, and every earlier group is signed)."""
     rows, earlier_ok = [], True
     for g in ORDER:
-        r = _one(doc, g, fps)
-        r["can_sign"] = earlier_ok and not r["missing"]
-        earlier_ok = earlier_ok and r["state"] == "signed"
+        r = _one(doc, g, fps, waits)
+        r["can_sign"] = earlier_ok and not r["missing"] and not r["waiting"]
+        earlier_ok = earlier_ok and r["state"] == "signed" and not r["waiting"]
         rows.append(r)
     return rows
 
@@ -165,15 +206,22 @@ def sign(
     by: str = "person",
     leave: bool = False,
     record: dict | None = None,
+    waits: Collection[str] = (),
 ) -> dict:
     """Record ``group`` as signed for the current fingerprints (pure: returns the new record). Usage errors: an unknown
-    group, an earlier group not signed for the current fingerprints, a member stage that has not run. ``record``: the whole
-    record, where ``doc`` is only what counts of it."""
+    group, an earlier group not signed for the current fingerprints, a member stage that has not run, and a stage up to
+    this group that a change makes again (``waits``). ``record``: the whole record, where ``doc`` is only what counts of it."""
     if group not in GROUPS:
         raise RushesError(
             "usage", f"unknown sign-off {group!r}; sign-offs: {', '.join(ORDER)}", fix="rushes signoff cut|look|package"
         )
-    rows = {r["group"]: r for r in group_status(doc, fps)}
+    rows = {r["group"]: r for r in group_status(doc, fps, waits)}
+    if again := [n for g in ORDER[: ORDER.index(group) + 1] for n in rows[g]["waiting"]]:
+        raise RushesError(
+            "usage",
+            f"your changes are not in the edit yet: {', '.join(again)} will be made again, so {group} cannot be signed yet",
+            fix=f"rushes run {run_args} --to {again[-1]}, review it, then sign",
+        )
     for g in ORDER[: ORDER.index(group)]:
         if rows[g]["state"] != "signed":
             why = "not signed" if rows[g]["state"] == "unsigned" else f"stale ({', '.join(rows[g]['changed'])} changed)"
@@ -384,9 +432,17 @@ def counted(ctx: Ctx, doc: dict) -> dict:
     return count(doc, agents=agent_rights.agents(ctx.outdir, ctx.take, ctx.profile))
 
 
-def standing(ctx: Ctx, doc: dict | None = None) -> tuple[dict, list[dict]]:
+def waits_now(ctx: Ctx) -> set[str]:
+    """``waiting``, but for an earlier version somebody went back to: it is there with the edits it was made with."""
+    from . import agent_rights  # noqa: PLC0415
+
+    return waiting(ctx) if agent_rights.put_back_steps(ctx.outdir) is None else set()
+
+
+def standing(ctx: Ctx, doc: dict | None = None, *, known: bool = True) -> tuple[dict, list[dict]]:
     """``(keys, rows)`` of what there is to sign now: the edit as the last run made it, or after somebody went back to an
-    earlier version the steps of that one. What was signed for another version is never shown beside it."""
+    earlier version the steps of that one. What was signed for another version is never shown beside it.
+    ``known``: the style is there, so that changes that wait for a run can be told."""
     from . import agent_rights  # noqa: PLC0415
 
     back = agent_rights.put_back_steps(ctx.outdir)
@@ -394,7 +450,7 @@ def standing(ctx: Ctx, doc: dict | None = None) -> tuple[dict, list[dict]]:
     if back is None:
         written = agent_rights.recorded(ctx.outdir, "state.json").get("made_with")
         fps = agent_rights.steps(ctx.outdir, ctx.take, None if written else ctx.profile.values)
-        return fps, group_status(doc, {n: k for n, k in fps.items() if n != "vertical cuts"})
+        return fps, group_status(doc, {n: k for n, k in fps.items() if n != "vertical cuts"}, waiting(ctx) if known else ())
     fps = {**fingerprints({}), **back}
     return fps, group_status(doc if back else {}, fps)
 

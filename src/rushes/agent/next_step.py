@@ -624,6 +624,11 @@ class Guide:
             ]
         if args.get("dry_run") is True:
             return [step("rushes_edits", {k: v for k, v in args.items() if k != "dry_run"}, "Nothing was changed yet. Do it.")]
+        if do == "shorts" and not args.get("what"):
+            choose = step(
+                "rushes_edits", {**own, "action": "shorts"}, "Make exactly these Shorts: first-last for each.", ("what",)
+            )
+            return [*self._stand(args), choose]
         if do == "list" and d.get("changes"):
             return [*self._stand(args), step("rushes_edits", {**own, "action": "undo"}, "Take the last change back.")]
         return self._stand(args)

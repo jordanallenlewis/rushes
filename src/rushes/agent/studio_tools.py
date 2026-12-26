@@ -254,13 +254,14 @@ _ALL = [
     StudioTool(
         "rushes_edits",
         "The history of every change, of the storyboard and of the video. list; undo (the last one, or one by its id); redo; back "
-        "(to a change, a named version or `start`); name a version; compare two; forget a name.",
+        "(to a change, a named version or `start`); name a version; compare two; forget a name. shorts: the sentences in the order of "
+        "the finished video; with what, make exactly these Shorts.",
         "edits",
         {
-            "action": _pick("What to do.", "list", "undo", "redo", "back", "name", "compare", "forget"),
+            "action": _pick("What to do.", "list", "undo", "redo", "back", "name", "compare", "forget", "shorts"),
             "what": {
-                "type": "array", "maxItems": 2, "items": _text("An id from list, `start`, or a name.", pattern="^[^-]"),
-                "description": "What the action is about; compare takes two.",
+                "type": "array", "maxItems": 10, "items": _text("An id from list, `start`, a name, or a Short.", pattern="^[^-]"),
+                "description": "What the action is about; compare takes two; shorts takes first-last for each, like 3-10, or auto.",
             },
             "together": _flag("undo: also undo later changes that need it."),
             "dry_run": _flag("Only say what would change and what would be made again."),
@@ -496,6 +497,8 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",
     "GET /api/takes/{take}/edits/compare": "rushes_edits",
+    "GET /api/takes/{take}/shorts": "rushes_edits",
+    "POST /api/takes/{take}/shorts": "rushes_edits",
     "GET /api/takes/{take}/review-pack": "rushes_review_pack",
     "GET /api/takes/{take}/live": "plays the planned edit for the person; rushes_review_pack lists what is in it",
     "GET /api/takes/{take}/style-match": "rushes_style_match",
@@ -626,6 +629,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "action": "rushes_edits:action", "op": "rushes_edits:what", "name": "rushes_edits:what", "agreed": "rushes_edits:together",
         "dry": "rushes_edits:dry_run",
     },
+    "POST /api/takes/{take}/shorts": {"shorts": "rushes_edits:what"},
     "POST /api/takes/{take}/signoff/{group}": {"note": "rushes_signoff:note", "sample": "what was looked at goes into the note"},
 }  # fmt: skip
 # What the page can change on a storyboard (``storyboard.edits``: a section, or a field of a part) -> the changes of

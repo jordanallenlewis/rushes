@@ -199,7 +199,11 @@ def test_every_choice_of_an_action_is_one_of_the_tools():
         return fields(doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"])
 
     steps = set(body("/api/takes/{take}/edits")["action"]["enum"])
-    assert steps == set(schemas["rushes_edits"]["action"]["enum"]) - {"list", "compare"}
+    assert steps == set(schemas["rushes_edits"]["action"]["enum"]) - {
+        "list",
+        "compare",
+        "shorts",
+    }  # these have routes of their own
     from rushes import signoff
 
     assert set(signoff.ORDER) == set(schemas["rushes_signoff"]["action"]["enum"]) - {"status"}  # {group} in the route

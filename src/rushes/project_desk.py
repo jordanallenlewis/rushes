@@ -301,7 +301,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
         ]
     signed = signoff.standing(ctx)[1] if stages else []
-    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
+    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "waiting", "changed")} for r in signed]
     out["draft"] = _draft(run, stages)
     out["changes_waiting"] = _waiting(ctx) if any(o["path"] == "out/master.mp4" for o in out["outputs"]) else None
     out["put_back"] = _stands_put_back(ctx, stages)

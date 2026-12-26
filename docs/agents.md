@@ -29,6 +29,7 @@ ends with the next step as a call, so it needs no other instructions.
 4. On failure, read `error`: it names the kind, the stage and the `fix`. Typical fixes:
    - scan found a secret in sentence 14 -> add `14` to `edits.json` `cut`, re-run;
    - QA `pauses` failed -> lower `cut.max_pause` in the profile, re-run;
+   - `data.waits_for` is `signoff` or `storyboard` -> nothing failed: a person signs off `data.group`, or approves the storyboard;
    - audio gates failed -> check `work/audio.json`, adjust `[audio]`.
 5. Review cheaply: `rushes review <take> --profile <name> --json` writes `out/review/` (a filmstrip + waveform PNG at
    every cut, the gate table, the transcript with flags, the contact sheet; see [review.md](review.md)). For any other
@@ -61,7 +62,7 @@ the code.
 | File | Purpose |
 |---|---|
 | `profiles/<name>.toml` | the format: pacing, captions, sound, look, outputs |
-| `<take>/edits.json` | one-video overrides (`rushes.edits/2`; every field optional, v1 files still load): `{"cut": [ids], "keep": [ids], "chapters": [{"id": n, "title": "..."}], "redact": [{"rush": "a.mp4", "t0": 1.0, "t1": 2.5, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}], "overlays": [{"sid": 4, "kind": "lower-third"}], "thumbnail": {"text": "...", "frame": 12.5}, "shorts": [{"from": 2, "to": 6}]}`. `redact` boxes are normalised blur boxes in source seconds, `overlays` are graphic cues by sentence id, `shorts` are sentence-id ranges. In a v2 file (with `"schema": "rushes.edits/2"`) an unknown field is a usage error with a "did you mean" fix; in a v1 file (no `schema`) it is ignored with a warning. |
+| `<take>/edits.json` | one-video overrides (`rushes.edits/2`; every field optional, v1 files still load): `{"cut": [ids], "keep": [ids], "chapters": [{"id": n, "title": "..."}], "redact": [{"rush": "a.mp4", "t0": 1.0, "t1": 2.5, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}], "overlays": [{"sid": 4, "kind": "lower-third"}], "thumbnail": {"text": "...", "frame": 12.5}, "shorts": [{"from": 2, "to": 6}]}`. `redact` boxes are normalised blur boxes in source seconds, `overlays` are graphic cues by sentence id, `shorts` are the Shorts to make, in that order: each from the start of sentence `from` to the end of sentence `to` in the finished video (`rushes edits shorts <take>` lists the sentences in that order). They win over the score, `shorts.count` and the length settings; one that cannot be made (a sentence was cut, or `to` plays before `from`) is left out with a message in `warnings` and in `out/shorts.json` `not_made`; one that goes on without a cut sentence in the middle says so in `warnings` and in its `note`. In a v2 file (with `"schema": "rushes.edits/2"`) an unknown field is a usage error with a "did you mean" fix; in a v1 file (no `schema`) it is ignored with a warning. |
 | `<take>/transcript.json` | a corrected transcript (`{"words": [{"w", "t0", "t1"}]}`), used instead of ASR |
 
 ## Using a model inside the pipeline

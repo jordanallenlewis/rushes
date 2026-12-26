@@ -247,7 +247,10 @@ def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) ->
     out["effects made with"] = sound.get("settings")
     noted = state.get("made_with")
     out |= settings(values) if values is not None else noted if isinstance(noted, dict) else {}
-    out["redactions"] = _digest(recorded(take, "edits.json").get("redact") or [] if take else [])
+    edits = recorded(take, "edits.json") if take else {}
+    out["redactions"] = _digest(edits.get("redact") or [])
+    if out.get("vertical cuts") and edits.get("shorts"):  # chosen for this video, sentence by sentence
+        out["vertical cuts"] = _digest([out["vertical cuts"], edits["shorts"]])
     return {**signoff.fingerprints(stages), **out}
 
 

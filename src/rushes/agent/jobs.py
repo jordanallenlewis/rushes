@@ -72,6 +72,8 @@ def _steps(path: Path) -> dict:
         elif kind in ("done", "error"):
             now.pop(name, None)
             over.add(name)
+        elif kind == "held":  # it waits for a person: neither under way nor over
+            now.pop(name, None)
     return {"steps_done": len(over), "steps": of, "now": list(now.values())}
 
 
