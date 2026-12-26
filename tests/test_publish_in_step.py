@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import history, pipeline
+from rushes import history, pipeline, toolreport
 from rushes.agent import tools
 from rushes.cli import build_parser, main
 from rushes.profiles import load
@@ -32,6 +32,7 @@ class Project:
     def make(self, *only, to=None, force=False, **values):
         """What `rushes run` does: a step whose key is still right is left alone, every other one is made again."""
         ctx, stages = self.ctx(**values), pipeline.load_stages()
+        ctx._shared["tool_ready"] = toolreport.machine(ctx.p, ctx.profile.section)  # as a run does before its first step
         deps, order = pipeline.stage_graph(ctx.profile, stages), []
 
         def add(n):
@@ -422,6 +423,15 @@ def test_an_earlier_version_of_the_same_video_put_back(publish, project, version
     records = state.read_text()
     state.unlink()  # as an older Rushes kept it: the length says it
     assert publish()["fix"].endswith("--only package thumbnails --force")
+    meta = project.run / "out/meta.json"
+    size = json.loads((project.run / "state.json").read_text())["files"]["out/meta.json"]["id"][0]
+    doc = json.loads(meta.read_text())
+    doc["snippet"]["description"] = ""
+    doc["snippet"]["description"] = "x" * (size - len(json.dumps(doc)))
+    meta.write_text(json.dumps(doc))  # as many letters as the new text: the size says nothing
+    assert meta.stat().st_size == size
+    assert publish()["fix"].endswith("--only package thumbnails --force")
+    versions.back(1)
     state.write_text(records)
     fix = refused(publish())["fix"]
     assert fix.endswith("--only package thumbnails --force")

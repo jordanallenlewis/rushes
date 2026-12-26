@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import kept, pipeline
+from .. import kept, pipeline, toolreport
 from ..contract import RushesError
 from ..util import jload
 
@@ -85,11 +85,11 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     for name, rel in FILES.items():
         if name != "package" and not (out / rel).is_file():
             continue
-        state, state_known = _state_of(out, rel, known)
-        if name == "package" and not state_known and not same_length:  # it came back with a version without records
+        state, _ = _state_of(out, rel, known)
+        why = _fault(ctx, now, film, state, name, video, moved)
+        # it came back with a version without records, and another file of that size, or none, was found for it
+        if name == "package" and not why and not same_length and pipeline._file_id(out / rel) != _made(state, rel):
             why, state = OTHER, {"stages": {}}
-        else:
-            why = _fault(ctx, now, film, state, name, video, moved)
         if why:
             faults[name] = why
             # where the runner itself would find nothing to do
@@ -103,6 +103,8 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
 
 def _stands(ctx: Ctx) -> bool:
     """Whether a run would leave the video as it is: the runner goes by the steps, and sees no file that was put back."""
+    if "tool_ready" not in ctx._shared:  # a run looks at the tools first, and the sound effects are keyed by them
+        ctx._shared["tool_ready"] = toolreport.machine(ctx.p, ctx.profile.section)
     stages, todo, seen = pipeline.load_stages(), ["render"], set(ctx.p("stages.skip") or [])
     deps = pipeline.stage_graph(ctx.profile, stages)
     while todo:
@@ -146,12 +148,16 @@ def _versions(run: Path) -> list[dict]:
     return out
 
 
+def _made(state: dict, rel: str) -> list[int] | None:
+    return ((state.get("files") or {}).get(rel) or {}).get("id")
+
+
 def _state_of(run: Path, rel: str, known: list[dict]) -> tuple[dict, bool]:
     """The records that describe the file ``rel`` as it is there now (`rushes version revert` puts an earlier one in its
     place), and whether they do. By size and time, then by the size alone: a copied project has new times. Else the
     records of the last run: it was changed by hand, or came back with a version without records."""
     there = pipeline._file_id(run / rel) or [0, 0]
-    made = [((state.get("files") or {}).get(rel) or {}).get("id") for state in known]
+    made = [_made(state, rel) for state in known]
     for same in (lambda m: m == there, lambda m: m[0] == there[0]):
         for state, m in zip(known, made):
             if m and same(m):
