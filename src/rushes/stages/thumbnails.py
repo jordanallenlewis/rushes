@@ -24,6 +24,8 @@ import contextvars
 import hashlib
 import itertools
 import json
+import os
+import re
 import shutil
 import subprocess
 import threading
@@ -88,10 +90,12 @@ from ..thumbs.keep import (
     file_id,
     key_of,
     load_set,
+    places,
     put_back,
     put_shown_back,
     save_set,
     shown,
+    shown_last,
     still_stands,
 )
 from ..thumbs.pick import (
@@ -2053,6 +2057,7 @@ def thumbnails(ctx: Ctx) -> None:
     key, machine = _set_key(ctx, edit, asked)
     kept = None if "thumbnails" in ctx._shared.get("forced", ()) else load_set(work, key)
     if kept is None or not still_stands(work, key, kept["machines"], machine, changes):
+        shown_last(work, key)  # also when this run is stopped
         before = _finished_before(ctx, work, key, edit, bool(changes)) if kept is None else {}
         _clear(ctx, work)
         doc, parts = _make(ctx, edit, asked)
@@ -2107,26 +2112,56 @@ MACHINE = (
 )
 
 
+def _as_json(path: Path) -> bytes:
+    """A pattern for a path as JSON writes it between the quotes: other letters than English ones as they are, or by number."""
+    forms = dict.fromkeys(
+        json.dumps(str(path), ensure_ascii=ascii_only)[1:-1].encode(errors="replace") for ascii_only in (False, True)
+    )
+    return b"(?:" + b"|".join(map(re.escape, forms)) + b")"
+
+
+def _project_folders(ctx: Ctx, main: Path, files: list[bytes]) -> list[tuple[Path, bytes]]:
+    """The folder of this project, now and before it was copied or renamed, and what stands for it. A step that was not
+    done again still names the earlier one in its ``files``: it is where the recording was, or what stands before the run's
+    own folder, or it was noted by an earlier run (`places`). The run's folder lies in the project and needs no name of its
+    own; only one that was put somewhere else does."""
+    found = [ctx.take]
+    # the recording may lie in a folder of the project: the outermost one, as another file of its name may lie further in
+    inside = [parent for parent in main.parents if (ctx.take / main.relative_to(parent)).is_file()]
+    beside = [] if main.is_relative_to(ctx.take) or inside else [main.parent]  # a guess, for this run only
+    found += [] if main.is_relative_to(ctx.take) else inside[-1:]
+    if not ctx.outdir.is_relative_to(ctx.take):
+        return [*((folder, b"<project>") for folder in [*found, *beside]), (ctx.outdir, b"<run>")]
+    run, sep = _as_json(ctx.outdir.relative_to(ctx.take)), _as_json(Path(os.sep))
+    named = re.compile(rb'"((?:[^"\\]|\\.)*?)' + sep + run + sep + rb'((?:[^"\\]|\\.)*)"')
+    for before, name in {match for data in files for match in named.findall(data)}:
+        folder, file = (Path(json.loads(b'"' + part + b'"')) for part in (before, name))
+        here, there = ctx.outdir / file, folder / ctx.outdir.relative_to(ctx.take) / file
+        # else it is of another project
+        if folder.is_absolute() and here.exists() and (not there.exists() or file_id(here) == file_id(there)):
+            found.append(folder)
+    every = {*places(ctx.w(DIR), found), *beside}  # one may lie in the other: the longer name first
+    return [(folder, b"<project>") for folder in sorted(every, key=lambda folder: (-len(str(folder)), str(folder)))]
+
+
 def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
     """What the set stands for: everything the person controls, but the changes to one thumbnail. Beside it the state of
     this machine and of the program, which no change of theirs touches."""
     values = _key_values(ctx, ctx.profile.subset(READS))
     edits, matte = ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP)
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
-    # a copied project still has files that name the folder it came from: the one of the recording
-    folders = (ctx.outdir, ctx.take, Path(ingest["main"]).parent)
-    places = [json.dumps(str(folder))[1:-1].encode() for folder in folders]  # as JSON writes them
+    read = {path: path.read_bytes() if path.is_file() else None for path in _inputs(ctx)}
+    folders = _project_folders(ctx, Path(ingest["main"]), [data for data in read.values() if data])
+    # never a longer name that starts the same
+    named = [(re.compile(_as_json(folder) + rb'(?=[/\\"])'), name) for folder, name in folders]
 
-    def content(path: Path) -> str | None:
+    def content(data: bytes) -> str:
         """The file without the name of this project's folder: a renamed or copied project is the same one."""
-        if not path.is_file():
-            return None
-        data = path.read_bytes()
-        for place in places:
-            data = data.replace(place, b"<project>")
+        for place, name in named:
+            data = place.sub(name, data)
         return hashlib.sha256(data).hexdigest()
 
-    files = {path: content(path) for path in _inputs(ctx)}
+    files = {path: None if data is None else content(data) for path, data in read.items()}
     footage = [file_id(ingest[role]) for role in ("main", "cam") if ingest.get(role)]
     of_machine = {name: values.pop(name) for name in sorted(values) if name.startswith(MACHINE)}
     machine = [code_fingerprint(__name__), files.pop(matte, None), of_machine]
@@ -2626,8 +2661,7 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
             document["frames"] = _offered_frames(ctx, offered, fault, rush, offset, exposure)
             _number_briefs(document["items"], work)
         measured.keep("clean", clean_key, faults)
-        _noted(ctx, ingest, document["items"])
-        recipes = [card.pop(RECIPE, {}) for card in document["items"]]
+        recipes = [card.pop(RECIPE, {}) for card in _noted(ctx, ingest, document["items"])]
         for card in document["items"]:
             at = card.get("source_t")
             card["take_t"] = None if at is None else round(float(at) - offset, 3)

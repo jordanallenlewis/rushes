@@ -14,6 +14,7 @@ from rushes.artifacts import write_artifact
 from rushes.stages import thumbnails as stage
 from rushes.thumbs import keep, own
 from rushes.thumbs.creative import CreativeResult
+from rushes.util import jsave
 
 from .test_thumbs import _CONCEPTS, _stage_ctx, _staged_run, _three_scenes, ffmpeg_only
 
@@ -34,8 +35,9 @@ def _files(ctx) -> list[tuple[bytes, bytes]]:  # noqa: ANN001
     return [(Path(card["file"]).read_bytes(), Path(card["brief"]).read_bytes()) for card in _doc(ctx)["items"]]
 
 
-def _made(ctx_factory, tmp_path, monkeypatch, style: str, **values):  # noqa: ANN001, ANN003, ANN202
-    """A finished set of three. A model that is asked again writes other words, so a set made anew is never the same."""
+def _made(ctx_factory, tmp_path, monkeypatch, style: str, ready=None, **values):  # noqa: ANN001, ANN003, ANN202
+    """A finished set of three. A model that is asked again writes other words, so a set made anew is never the same.
+    ``ready`` changes the project before the thumbnails are made."""
     if style == "staged":
         ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS)[3]
     else:
@@ -49,6 +51,8 @@ def _made(ctx_factory, tmp_path, monkeypatch, style: str, **values):  # noqa: AN
         return CreativeResult({**brief, "subject_side": "right", "plate": "procedural", "mood": "warm"}, "local")
 
     monkeypatch.setattr(stage, "write_creative", write)
+    if ready:
+        ready(ctx)
     if style != "staged":
         ctx._shared["tool_ready"] = {"a local scene model": (False, "")}  # noqa: SLF001 - a whole run knows its tools
         stage.thumbnails(ctx)
@@ -92,6 +96,30 @@ def test_one_change_after_another_a_stop_and_an_undo_leave_the_others(ctx_factor
 
 def _stop(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
     raise KeyboardInterrupt
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "poster"])
+def test_words_for_all_that_are_taken_back_bring_the_earlier_set_back(ctx_factory, tmp_path, monkeypatch, style):
+    """A run of this step alone does not know the tools the whole run found, and made the set again instead."""
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, style)
+    first = _files(ctx)
+    for text, name in (("Same words", "_make"), ("Other words", "save_set")):
+        _edit(ctx, {"text": text})
+        with monkeypatch.context() as stopped:  # a run that is stopped in the middle counts as well
+            stopped.setattr(stage, name, _stop)
+            with pytest.raises(KeyboardInterrupt):
+                stage.thumbnails(ctx)
+        _edit(ctx, None)
+        stage.thumbnails(ctx)
+        assert _files(ctx) == first
+        _edit(ctx, {"text": text})
+        stage.thumbnails(ctx)
+        assert {card["text"] for card in _doc(ctx)["items"]} == {text}
+    _edit(ctx, None)
+    for _again in range(2):
+        stage.thumbnails(ctx)
+        assert _files(ctx) == first
 
 
 @ffmpeg_only
@@ -624,6 +652,108 @@ def test_a_renamed_project_finds_its_set_again(ctx_factory, tmp_path, monkeypatc
     stage.thumbnails(here)
     now = _files(here)
     assert now[0] == first[0] and now[2] == first[2] and now[1] != first[1]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "poster"])
+def test_a_changed_thumbnail_still_says_that_it_shows_a_generated_recording(ctx_factory, tmp_path, monkeypatch, style):
+    from rushes import made_facts
+
+    monkeypatch.setattr(made_facts, "pictures_of", lambda *_a: made_facts.Facts(found={"the recording": "clip"}))
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, style)
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    cards = _doc(ctx)["items"]
+    assert cards[1]["text"] == "Ice melts" and [card["generated"] for card in cards] == [True] * 3
+    assert [card["sha256"] for card in cards] == [made_facts.sha256_of(Path(card["file"])) for card in cards]
+
+
+def _with_broll(ctx) -> None:  # noqa: ANN001
+    """The files of a b-roll picture as the steps before write them: the made clip lies in the folder of the run, the
+    picture it was made of in the project."""
+    clip, picture = ctx.w("broll") / "0001.mov", ctx.take / "sea.png"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"clip")
+    Image.new("RGB", (64, 36), "blue").save(picture)
+    span = {"insert": "sea", "clip_f0": 0, "clip_f1": 30, "out0": 1.0, "out1": 2.0, "clip": str(clip)}
+    broll = {"fps": 10, "inserts": {"sea": {"file": str(picture)}}, "spans": [span]}
+    jsave(ctx.w("broll.json"), broll)  # as the steps write it: letters as they are
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("recording", ["take.mp4", "raw/take.mp4"])
+@pytest.mark.parametrize("how, there", [("copied", "elsewhere"), ("copied", "."), ("renamed", "take-2"), ("renamed", "Größe 氷")])
+def test_a_copied_or_renamed_project_with_broll_changes_only_the_one(ctx_factory, tmp_path, monkeypatch, how, there, recording):
+    """The clip of a b-roll picture lies in the folder of the run, whose earlier name was not recognised."""
+    import shutil
+
+    from rushes.pipeline import Ctx
+
+    def ready(ctx) -> None:  # noqa: ANN001
+        (ctx.take / recording).parent.mkdir(exist_ok=True)
+        (ctx.take / "take.mp4").rename(ctx.take / recording)
+        ingest = json.loads(ctx.w("ingest.json").read_text(encoding="utf-8"))
+        ctx.w("ingest.json").write_text(json.dumps({**ingest, "main": str(ctx.take / recording)}), encoding="utf-8")
+        _with_broll(ctx)
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster", ready)
+    first, new = _files(ctx), ctx.take.parent / there
+    if how == "copied":
+        shutil.copytree(ctx.take, new, dirs_exist_ok=True)
+    else:
+        ctx.take.rename(new)
+    here = Ctx(take=new, outdir=new / ctx.outdir.relative_to(ctx.take), profile=ctx.profile)
+    if how == "renamed":  # a run reads the recording again at its new place; the b-roll clip is there already
+        ingest = json.loads(here.w("ingest.json").read_text(encoding="utf-8"))
+        here.w("ingest.json").write_text(json.dumps({**ingest, "main": str(new / recording)}), encoding="utf-8")
+    _edit(here, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(here)
+    now = _files(here)
+    assert [n for n in (1, 2, 3) if now[n - 1] != first[n - 1]] == [2]
+
+
+@ffmpeg_only
+def test_a_copy_does_not_depend_on_what_happens_in_the_first_project(ctx_factory, tmp_path, monkeypatch):
+    import shutil
+
+    from rushes.pipeline import Ctx
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster", _with_broll)
+    first, new = _files(ctx), tmp_path / "copy"
+    shutil.copytree(ctx.take, new)
+    here = Ctx(take=new, outdir=new / ctx.outdir.relative_to(ctx.take), profile=ctx.profile)
+    ingest = json.loads(here.w("ingest.json").read_text(encoding="utf-8"))
+    jsave(here.w("ingest.json"), {**ingest, "main": str(new / "take.mp4")})
+    for words, clip in (("Ice melts", b"another clip"), ("Seas rise", b"a third one")):
+        (ctx.w("broll") / "0001.mov").write_bytes(clip)
+        _edit(here, {"candidates": [{"candidate": 2, "text": words}]})
+        stage.thumbnails(here)
+        now = _files(here)
+        assert [n for n in (1, 2, 3) if now[n - 1] != first[n - 1]] == [2]
+
+
+@ffmpeg_only
+def test_another_projects_file_and_another_folder_are_no_copy(ctx_factory, tmp_path):
+    """A clip of another project lies in a folder of the same name, and a recording may be there twice."""
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "poster"})
+    other = tmp_path / "other"
+    keys = []
+
+    def key_with(broll: dict) -> None:
+        jsave(ctx.w("broll.json"), {"fps": 10, "inserts": {}, "spans": [], **broll})
+        keys.append(stage._set_key(ctx, {}, None)[0])  # noqa: SLF001
+
+    for project, content in ((ctx.outdir, b"mine"), (other / ctx.outdir.relative_to(ctx.take), b"another film")):
+        (project / "out").mkdir(parents=True, exist_ok=True)
+        (project / "out" / "master.mp4").write_bytes(content)
+        key_with({"inserts": {"film": {"file": str(project / "out" / "master.mp4")}}})
+    (ctx.take / "raw").mkdir()
+    (ctx.take / "raw" / "take.mp4").write_bytes((ctx.take / "take.mp4").read_bytes())
+    ingest = json.loads(ctx.w("ingest.json").read_text(encoding="utf-8"))
+    jsave(ctx.w("ingest.json"), {**ingest, "main": str(ctx.take / "raw" / "take.mp4")})
+    for name in ("sea.png", "raw/sea.png"):
+        key_with({"inserts": {"sea": {"file": str(ctx.take / name)}}})
+    assert len(set(keys)) == 4
 
 
 @ffmpeg_only

@@ -751,12 +751,6 @@
     "say": "I couldn’t make one of the Shorts you chose, because sentence 5 comes after sentence 2 in the finished video."
    }
   ],
-  "stages/thumbnails.py::_outside": [
-   {
-    "message": "thumbnails: a much better picture of the recording is not in the video: choose it if you want it",
-    "say": "A much better picture for the thumbnails isn’t in the video. You can still choose it in Outputs."
-   }
-  ],
   "stages/thumbnails.py::_missing": [
    {
     "message": "thumbnails: 2 of 3 made: the rest of the edit is nearly the same picture, blurred, or too dark or bright",
@@ -769,6 +763,12 @@
    {
     "message": "thumbnails: 2 of 3 made: the other picture was too weak",
     "say": "I made 2 of 3 thumbnails. The other pictures were too weak."
+   }
+  ],
+  "stages/thumbnails.py::_outside": [
+   {
+    "message": "thumbnails: a much better picture of the recording is not in the video: choose it if you want it",
+    "say": "Your recording has a much better picture for a thumbnail that is not in the video. You can choose it in Outputs."
    }
   ],
   "stages/transcribe.py::_check_transcript": [
