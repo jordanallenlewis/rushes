@@ -1,7 +1,6 @@
 """plan and package text: rules give real phrases; the model tier proposes, validators decide, tiers are recorded."""
 
 import json
-import time
 
 import pytest
 
@@ -47,6 +46,19 @@ def fake(monkeypatch):
     yield f
     f.close()
     llm.reset_probes()
+
+
+def _sent(monkeypatch):
+    """Every request to a server on this computer, with its limit: a look asks for ``/models``, a question for
+    ``/chat/completions``."""
+    seen, real = [], llm._DIRECT.open
+
+    def send(req, timeout):
+        seen.append((req.full_url, timeout))
+        return real(req, timeout=timeout)
+
+    monkeypatch.setattr(llm._DIRECT, "open", send)
+    return seen
 
 
 def _decided(ctx, monkeypatch):
@@ -125,11 +137,12 @@ def test_plan_bad_proposal_rejected_keeps_rules(tmp_path, fake):
 
 def test_plan_endpoint_down_falls_back_without_delay(tmp_path, monkeypatch):
     monkeypatch.setenv(llm.DETECT_ENV, "1")
-    ctx = _ctx(tmp_path, **{"llm.provider": "openai-compatible", "llm.base_url": closed_port_url(), "llm.timeout": 300})
+    url = closed_port_url()
+    ctx = _ctx(tmp_path, **{"llm.provider": "openai-compatible", "llm.base_url": url, "llm.timeout": 300})
     _sentences(ctx)
-    t0 = time.perf_counter()
+    sent = _sent(monkeypatch)
     plan(ctx)
-    assert time.perf_counter() - t0 < 2.0
+    assert sent == [(f"{url}/models", 0.5)]  # one short look, no question and none of llm.timeout
     p = read_artifact(ctx.w("plan.json"), "plan")
     assert p["source"] == "rules" and "endpoint down" in p["text_tier"]["attempts"][0]["error"]
 
@@ -307,10 +320,11 @@ def test_package_endpoint_down_falls_back_without_delay(sample_run, tmp_path, mo
     monkeypatch.setenv(llm.DETECT_ENV, "1")
     take = tmp_path / "take"
     take.mkdir()
-    ctx = _pkg_ctx(take, sample_run.out, **{"llm.provider": "openai-compatible", "llm.base_url": closed_port_url()})
-    t0 = time.perf_counter()
+    url = closed_port_url()
+    ctx = _pkg_ctx(take, sample_run.out, **{"llm.provider": "openai-compatible", "llm.base_url": url})
+    sent = _sent(monkeypatch)
     package(ctx)
-    assert time.perf_counter() - t0 < 3.0
+    assert sent == [(f"{url}/models", 0.5)]  # one short look, no question and none of llm.timeout
     copy = read_artifact(ctx.w("copy.json"), "copy")
     assert copy["text_tier"]["tier"] == "rules" and "endpoint down" in copy["text_tier"]["attempts"][0]["error"]
 
