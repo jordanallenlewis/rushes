@@ -1,1 +1,1 @@
-On Windows, what a tool prints is read as UTF-8, so no letter in it is lost.
+On Windows, what a tool prints is read as UTF-8, so letters like ü and signs like ” are kept.

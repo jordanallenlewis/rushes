@@ -22,6 +22,7 @@ from rushes import (
     history,
     hub,
     hub_styles,
+    lan,
     newest,
     projects,
     settings,
@@ -141,6 +142,12 @@ def _list_seen(take):
     return hub._seen_file(), lambda: seen("two", 1), lambda: sorted(hub._seen()), ["one k"], ["one k", "two k"]
 
 
+def _paired(take):
+    pairs = lan.Pairing(take / "pairs.json", "f" * 64)
+    pairs._add({"id": "one"})
+    return pairs.store, lambda: pairs._add({"id": "two"}), lambda: [p["id"] for p in pairs._entries()], ["one"], ["one", "two"]
+
+
 def _published(take):
     hub_styles._share_noted("me/one", "p1", 1)
     said = lambda: sorted(cache.read_doc(hub_styles._shares())[hub.address()])  # noqa: E731
@@ -162,6 +169,7 @@ SAVED = [
     _signed_in,
     _list_seen,
     _published,
+    _paired,
 ]
 
 
@@ -207,6 +215,16 @@ def test_a_request_taken_back_while_the_file_is_in_use_is_said(take):
     assert not agent_rights.asks_sign_off(run)
 
 
+def test_a_project_handed_over_while_the_file_is_in_use_is_said(take):
+    """A person takes over what an agent started. It was taken for the person's own already."""
+    run = take / "_rushes" / "a"
+    agent_rights._save(run, {"started_by": agent_rights.origin.AGENT})
+    with in_use(run / projects.PROJECT_FILE, stays=True), pytest.raises(OSError):
+        agent_rights.hand_over(run)
+    agent_rights.hand_over(run)
+    assert not agent_rights.started_by_agent(run)
+
+
 def test_a_token_in_use_is_never_replaced_by_another(take):
     path = take / "tokens" / "one"
     make = iter(("a" * 64, "b" * 64)).__next__
@@ -216,6 +234,15 @@ def test_a_token_in_use_is_never_replaced_by_another(take):
     with in_use(path, stays=True), pytest.raises(OSError):
         tokens.load_or_create(path, new=False, generate=make)
     assert tokens.load_or_create(path, new=False, generate=make) == first
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in lets go of the file between the read and the write")
+def test_a_token_that_could_not_be_read_is_not_written_over(take):
+    path = take / "tokens" / "one"
+    first = tokens.load_or_create(path, new=False, generate=lambda: "a" * 64)
+    with in_use(path, reads=True), pytest.raises(OSError):
+        tokens.load_or_create(path, new=False, generate=lambda: "b" * 64)
+    assert tokens.read_token(path) == first
 
 
 def test_the_running_studio_keeps_its_token_while_the_file_is_in_use(take, monkeypatch):

@@ -440,6 +440,10 @@ class Pairing:
         self.store.parent.mkdir(parents=True, exist_ok=True)
         _write_private(self.store, json.dumps({"pairs": pairs}, indent=2).encode())
 
+    def _add(self, entry: dict[str, Any]) -> None:
+        """One more pair, under the lock; an OSError where the others cannot be read now, for they would be gone."""
+        self._save([*pair_rows(read_doc(self.store)), entry])
+
     def _row(self, p: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": p["id"],
@@ -704,7 +708,7 @@ class Pairing:
                     pid = uuid.uuid4().hex[:12]
                     entry = {"id": pid, "name": label, "token_sha256": digest(mine)}
                     with locked(self.store):
-                        self._save([*pair_rows(read_doc(self.store)), {**entry, "added": int(time.time()), "used": None}])
+                        self._add({**entry, "added": int(time.time()), "used": None})
                     row = next((p for p in self.pairs() if p["id"] == pid), {"id": pid, "name": label, "both": False})
                 else:
                     url = url_at(address, both["port"] or SHARE_PORT)
