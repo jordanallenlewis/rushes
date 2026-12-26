@@ -188,17 +188,22 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
             launch(&app);
         }
         "reinstall" => {
-            if let Some(bundle) = &shared.bundle {
-                if let Err(e) = shared.engines.forget(&bundle.version) {
-                    return fail(
-                        &shared,
-                        Screen::new("The engine could not be installed", e.to_string())
-                            .button("reinstall", "Try again")
-                            .button("logs", "Show the logs"),
-                    );
+            let app = app.clone();
+            // not on the window's thread: another program may have the marker open for a moment
+            thread::spawn(move || {
+                let shared = app.state::<Shared>();
+                if let Some(bundle) = &shared.bundle {
+                    if let Err(e) = shared.engines.forget(&bundle.version) {
+                        return fail(
+                            &shared,
+                            Screen::new("The engine could not be installed", e.to_string())
+                                .button("reinstall", "Try again")
+                                .button("logs", "Show the logs"),
+                        );
+                    }
                 }
-            }
-            launch(&app);
+                launch(&app);
+            });
         }
         "update" => update::by_hand(&app),
         "rollback" => update::go_back(&app),

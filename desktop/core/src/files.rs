@@ -216,6 +216,12 @@ pub(crate) mod tests {
         replace(&path, b"two").unwrap();
         assert_eq!(read(&path).unwrap(), "two");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // it is written beside the file first: where that cannot be done, the file is not touched
+        let beside = folder.join("a.json.tmp");
+        fs::create_dir(&beside).unwrap();
+        assert!(replace(&path, b"three").is_err());
+        assert_eq!(read(&path).unwrap(), "two");
+        fs::remove_dir(&beside).unwrap();
         // a folder has the name: nothing can take its place, and the temporary file goes
         let taken = folder.join("taken");
         fs::create_dir_all(taken.join("full")).unwrap();
@@ -286,8 +292,6 @@ pub(crate) mod tests {
             let path = folder.join("a.json");
             replace(&path, b"one").unwrap();
             let other = hold(&path);
-            // whoever reads it meanwhile never sees half of the new one
-            assert!(!folder.join("a.json.tmp").exists());
             let began = std::time::Instant::now();
             assert!(replace_now(&path, b"two").is_err() && read_now(&path).is_err());
             assert!(began.elapsed() < Duration::from_secs(1)); // replace waits for two

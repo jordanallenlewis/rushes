@@ -440,7 +440,11 @@ mod tests {
             .to_string();
         assert!(said.contains("Another program") && python.exists());
         drop(other);
-        assert!(engines.is_installed("0.4.0", Some(&bundle())));
+        // free again while the install begins: it must not go on to delete what it could not look at
+        let other = hold_for(&marker, Duration::from_secs(3));
+        let _ = engines.install_steps(&bundle(), Path::new("res"), Path::new("uv"));
+        other.join().unwrap();
+        assert!(python.exists() && engines.is_installed("0.4.0", Some(&bundle())));
     }
 
     /// Windows: a file of the old engine stays open. What is left of it must not be taken for an engine.
