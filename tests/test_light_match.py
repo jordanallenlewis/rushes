@@ -1137,6 +1137,33 @@ def test_small_colour_differences_do_not_hide_a_steady_face(monkeypatch):
     assert not rec["matched"] and "room" in rec["steps"][0]["differs"]
 
 
+@pytest.mark.parametrize("fixed,y", [("skin", 34), ("shirt", 60)])
+@pytest.mark.parametrize("exposure", [0.55, 0.7])
+@pytest.mark.parametrize("spot", [(216, 209, 195), (234, 242, 249), (210, 210, 210), (222, 222, 231), (247, 238, 225)])
+def test_a_highlight_cannot_hide_a_steady_face_or_shirt(fixed, y, exposure, spot, monkeypatch):
+    for surface in ("wall", "window"):
+        monkeypatch.setitem(LIGHT, surface, (0.86,) * 3)
+    rgb = film(lambda s: seen(s, 1 if s == fixed else exposure), seen)
+    rgb[60:, y : y + 3, 75:85] = spot
+    rec, _ = planned(rgb)
+    assert apart(delivered(rgb, rec))[fixed] <= 2
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert step["protected"] == fixed and step["differs"]["room"] < -13
+
+
+@pytest.mark.parametrize("y", [30, 60])
+@pytest.mark.parametrize("start", [0, 2, 28, 56, 58])
+@pytest.mark.parametrize("spot", [216, (230, 225, 211)])
+def test_a_brief_reflection_never_changes_the_light(y, start, spot):
+    rgb = darker(0.55)
+    rgb[start : start + 2, y : y + 4, 78:82] = spot
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert np.ptp(out[:60, 70, 40], axis=0).max() == 0
+    assert apart(out)["wall"] <= NEAR and not rec["steps"]
+
+
 def test_a_small_bright_detail_on_a_shirt_does_not_turn_white():
     rgb = darker(0.55)
     rgb[:, 60:64, 78:82] = (209, 220, 214)
@@ -1156,13 +1183,18 @@ def test_a_shirt_clipped_in_the_reference_keeps_its_detail_in_the_lift(monkeypat
 
 
 def test_a_room_gain_that_would_clip_red_on_the_face_leaves_the_take_alone(ctx_factory, monkeypatch):
-    from rushes.artifacts import read_artifact
-    from rushes.stages import picture as stage
-
     wears(monkeypatch, "light", "white")
     rgb = film(lambda s: seen(s, 0.9 if s == "skin" else 0.55), seen)
     rec, rows = planned(rgb)
     assert colours(delivered(rgb, rec)[20])["skin"].max() < 255
+    record, message = unchanged_picture(rows, ctx_factory, monkeypatch)
+    assert "protect" in record["reason"] and "face" in message
+
+
+def unchanged_picture(rows, ctx_factory, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages import picture as stage
+
     track = dict(faces=[dict(t=0.0, box=BOX)], light=rows)
     inputs = dict(ingest=dict(main="x.mp4", duration=18, fps=FPS), analysis=dict(rushes=dict(main=track)))
     monkeypatch.setattr(stage, "read_artifact", lambda path, name: inputs[name])
@@ -1175,9 +1207,10 @@ def test_a_room_gain_that_would_clip_red_on_the_face_leaves_the_take_alone(ctx_f
     monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: said.append(message))
     stage.picture(ctx)
     record = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
-    assert not record["applied"] and "protect" in record["reason"]
+    assert not record["applied"]
     (message,) = said
-    assert "0:06" in message and "room" in message and "face" in message and message.count(".") == 1
+    assert "0:06" in message and "room" in message and message.count(".") == 1
+    return record, message
 
 
 def test_a_lamp_on_the_person_before_a_light_wall_does_not_leave_them_dark(monkeypatch):
@@ -1293,6 +1326,47 @@ def test_a_whiteboard_cannot_hide_a_change_in_the_colour_of_the_wall(channel, le
     (step,) = rec["steps"]
     assert (step["src0"], step["src1"]) == (0, 6.0)
     assert step["differs"]["room_tint"][0 if channel == 2 else 1] == pytest.approx(shift, abs=2)
+
+
+@pytest.mark.parametrize("channel", [0, 2])
+@pytest.mark.parametrize("trim", [129, 134, 141, 145, 150])
+@pytest.mark.parametrize("level", [170, 190])
+def test_white_trim_cannot_hide_the_largest_surface(channel, trim, level):
+    def look(value):
+        wall = [value] * 3
+        wall[channel] = 230
+        return lambda s: seen(s) if s in ("skin", "shirt") else wall
+
+    rgb = film(look(level), look(210))
+    rgb[:, :, :25] = rgb[:, :, trim : trim + 6] = 240
+    rgb[:60] = np.rint(rgb[:60] * 0.75)
+    rec, rows = planned(rgb)
+    out = delivered(rgb, rec)
+    wall = colours(out[20])["wall"] - colours(out[150])["wall"]
+    shift = (wall[channel] - wall @ [0.2126, 0.7152, 0.0722]) * (0.473 if channel == 2 else 0.558)
+    assert abs(shift) <= 6 or "room_tint" in rec["steps"][0]["differs"]
+    assert abs(rows[0][3 if channel == 2 else 4]) > 10
+
+
+def without_common_wall():
+    rgb = darker(0.55)
+    for a, b in ((0, 32), (128, 160)):
+        rgb[:60, :, a:b] = np.where(np.arange(H)[:, None, None] < 45, 90, 145)
+        rgb[60:, :, a:b] = np.where(np.arange(H)[:, None, None] < 45, 140, 210)
+        for k in range(0, 32, 4):
+            rgb[:60, 45:, a + k : a + k + 4, 2] = 40 + k * 7
+            rgb[60:, :45, a + k : a + k + 4, 2] = 40 + k * 7
+    return rgb
+
+
+def test_without_a_common_wall_the_light_stays_and_the_step_is_named(ctx_factory, monkeypatch):
+    rgb = without_common_wall()
+    rec, rows = planned(rgb)
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert (step["src0"], step["src1"]) == (0, 6.0)
+    record, message = unchanged_picture(rows, ctx_factory, monkeypatch)
+    assert "wall" in record["reason"] and "wall" in message and "unchanged" in message
 
 
 def test_a_whiteboard_cannot_hide_a_change_in_wall_brightness():

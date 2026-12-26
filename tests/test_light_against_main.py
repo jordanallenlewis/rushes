@@ -179,7 +179,7 @@ def through(rgb, chain):
     vf += ",scale=in_range=tv:flags=neighbor+accurate_rnd+full_chroma_int,format=rgb24"
     cmd = ["ffmpeg", "-v", "error", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-i", "-"]
     out = subprocess.run([*cmd, "-vf", vf, "-f", "rawvideo", "-"], input=rgb.tobytes(), capture_output=True, check=True).stdout
-    return np.frombuffer(out, np.uint8).reshape(H, W, 3)
+    return np.frombuffer(out, np.uint8).reshape(rgb.shape)
 
 
 def delivered(planner, one, two, frames):
@@ -244,3 +244,72 @@ GROUPS = 12
 def test_no_case_is_worse_than_before(group):
     found = [text for name in list(CASES)[group::GROUPS] if (text := worse(name))]
     assert not found, "\n" + "\n".join(found)
+
+
+def varied_room(seed):
+    rng = np.random.default_rng(seed)
+    first, rest, _ = made_up(seed)
+    cut = 5 if seed % 4 else 10
+    one, two = room(first), room(rest)
+    if seed % 5 == 0:
+        fixed = "shirt" if seed % 2 else "skin"
+        x, y, right, bottom = PERSON[fixed]
+        one[y:bottom, x:right] = two[y:bottom, x:right]
+    if seed % 3:
+        start, width = rng.integers(128, 151), rng.integers(2, 9)
+        one[:, start : start + width] = first("board")
+        two[:, start : start + width] = rest("board")
+    rgb = np.repeat(np.stack([one, two]), [cut, 15 - cut], axis=0)
+    y = 30 if seed % 2 else 60
+    flash = int(rng.choice([1, cut // 2, cut - 1, cut, 13]))
+    rgb[flash, y : y + 4, 78:82] = rng.integers(206, 251, 3)
+    return rgb, cut, flash
+
+
+def render_rooms(planner, rooms):
+    """Check every frame of the plan. Render the three distinct pictures of each room in a single batch."""
+    spans, records, pictures = [], [], []
+    for rgb, cut, flash in rooms:
+        faces = [dict(t=i / 2, box=BOX) for i in range(len(rgb))]
+        rows = planner.samples(rgb, faces, 2, 0)
+        rec = planner.plan_match(rows, "auto", 1, 0.9, 0, FPS, [{"t": cut / 2}])
+        records.append(rec)
+        plan = dict(exposure=dict(roles={"main": rec}))
+        pieces = frame_pieces([(0, len(rgb) / 2)], FPS)
+        changes = planner.timeline(plan, "main", pieces, FPS)
+        if planner is today:
+            edges = {0, cut * FPS // 2, len(rgb) * FPS // 2}
+            assert all(a in edges and b in edges for a, b, _ in changes), changes
+        for k in (0, flash, len(rgb) - 1):
+            i = len(pictures)
+            spans.extend((i, i + 1, p) for a, b, p in changes if a <= k * FPS // 2 < b)
+            pictures.append(rgb[k])
+    film = through(np.stack(pictures), planner.filters(spans, 0, len(pictures)))
+    return film.reshape(len(rooms), 3, H, W, 3), records
+
+
+SURFACES = ("wall", "window", "skin", "shirt")
+
+
+def visible_steps(film):
+    a, b = (colours(frame, AREA) for frame in (film[0], film[-1]))
+    for name in SURFACES:
+        red, green, blue = a[name] - b[name]
+        y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        yield np.abs([y * 219 / 255, (blue - y) * 0.473, (red - y) * 0.558])
+
+
+@pytest.mark.parametrize("group", range(20))
+def test_no_flash_or_larger_unreported_step_in_200_rooms(group):
+    seeds = range(group * 10, group * 10 + 10)
+    rooms = [varied_room(seed) for seed in seeds]
+    old, _ = render_rooms(before, rooms)
+    new, records = render_rooms(today, rooms)
+    for i, (seed, (_, cut, flash)) in enumerate(zip(seeds, rooms, strict=True)):
+        steady = new[i, 0 if flash < cut else 2]
+        assert np.array_equal(steady[:, :50], new[i, 1, :, :50]), seed
+        warned = any(cut / 2 in (step["src0"], step["src1"]) for step in records[i]["steps"])
+        old_steps, new_steps = visible_steps(old[i]), visible_steps(new[i])
+        for name, was, now in zip(SURFACES, old_steps, new_steps, strict=True):
+            limit = [18 if name in PERSON else 13, 6, 6]
+            assert warned or not (now > np.maximum(limit, was)).any(), (seed, name, was, now)

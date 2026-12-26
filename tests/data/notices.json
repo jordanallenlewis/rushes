@@ -839,6 +839,28 @@
     "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12, \"twice\" at 0:20, and 2 more",
     "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12, “twice” at 0:20 and 2 more."
    }
+  ],
+  "exposure_match.py::step_text": [
+   {
+    "message": "From 0:10 to 0:20.5 Rushes left the room light unchanged because it could not find the same wall in both parts.",
+    "say": "I left the light as recorded from 0:10 to 0:20.5, because I couldn’t find the same wall in both parts."
+   },
+   {
+    "message": "From 0:10 to 0:20.5 of the recording the room is darker than in the rest, so Rushes left the light unchanged to protect the face.",
+    "say": "I left the light as recorded from 0:10 to 0:20.5, because changing it would spoil the look of the face."
+   },
+   {
+    "message": "From 0:10 to 0:20.5 of the recording the shirt is warmer than in the rest, so Rushes left the light unchanged to protect the shirt. 2 shorter parts of the recording also differ.",
+    "say": "I left the light as recorded from 0:10 to 0:20.5, because changing it would spoil the look of the shirt."
+   },
+   {
+    "message": "From 0:10 to 0:20.5 of the recording the person is brighter than in the rest. The light was not matched, because a plain backdrop does not show whether this is the same place. Where the two meet in the video, the change shows.",
+    "say": "The light is different from 0:10 to 0:20.5. I didn’t match it, because a plain background doesn’t show whether it is the same place."
+   },
+   {
+    "message": "From 0:10 to 0:20.5 of the recording the window (or the brightest area) is brighter and warmer than in the rest. Matching the light cannot even this out. Where the two meet in the video, the change shows.",
+    "say": "The light is different from 0:10 to 0:20.5, and I couldn’t even it out."
+   }
   ]
  },
  "relays": {
@@ -923,6 +945,9 @@
   ],
   "stages/transcribe.py::transcribe": [
    "hearing.py::told"
+  ],
+  "stages/picture.py::_say_steps": [
+   "exposure_match.py::step_text"
   ]
  }
 }

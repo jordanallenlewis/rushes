@@ -163,7 +163,7 @@ def picture(ctx: Ctx) -> None:
 
         result = plan(mode)
         record = None
-        protected = any(s.get("protected") for s in result.get("stretches", []))
+        protected = {s["protected"] for s in result.get("stretches", []) if s.get("protected")}
         if mode == "auto" and not protected and (not result.get("matched") or result.pop("slight", False)):
             # Nothing to match: the take-wide lift, exactly as without matching. It also goes before a match nobody would see.
             good = without_spans(whole, take_spans(track, pad=0.05))
@@ -178,6 +178,8 @@ def picture(ctx: Ctx) -> None:
             active = bool(result.get("matched"))
             if active:
                 reason = result["reference_reason"]
+            elif "wall" in protected:
+                reason = "unchanged because the two parts show no clear patch of the same wall"
             elif protected:
                 reason = "unchanged to protect the face or shirt"
             else:
