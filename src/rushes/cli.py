@@ -770,6 +770,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return _profile_export(args, prof)
     if a == "validate":
         errs = P.validate(prof)
+        if why := P.name_problem(prof.name):
+            errs.insert(0, f"{prof.name!r} is not a profile name: {why}")
         if errs and args.json:
             return emit(
                 envelope(
