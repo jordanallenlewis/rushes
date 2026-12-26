@@ -125,6 +125,13 @@ def test_a_gap_that_opens_and_shuts_in_doubt_is_not_filled_in_silence(shirt, muc
         assert interior_dips(a)["dip_fraction"] > DIP_FRACTION_LIMIT or not (12 <= i < 16), i
 
 
+def test_an_arm_that_moves_on_by_more_than_its_width_is_left_to_the_model():
+    """Where it goes was room before it came and is room after it: nobody said what passed there."""
+    pictures, mattes, gaps = _shot([0] * 12 + [12, 24, 36, 48] + [60] * 14, shade=("folds", 6))
+    model = [np.where(gaps[-1], 0.6, m).astype(np.float32) if 12 <= i < 17 else m for i, m in enumerate(mattes)]
+    assert _untouched(model, pictures)
+
+
 def test_an_open_gap_does_not_flicker_either():
     said = (*[0.0] * 9, 0.01, 0.68, 0.65, 0.39, 0.65, 0.8, 0.3, 0.0)
     pictures, mattes, gaps = _shot([40] * len(said))
@@ -483,7 +490,7 @@ def test_a_gap_beside_an_arm_that_moves_as_arms_do_settles_too(what, backwards):
 
 @pytest.mark.parametrize(("noise", "shadow"), [(1.0, False), (2.0, False), (8.0, False), (1.0, True), (2.0, True)])
 @pytest.mark.parametrize("then", ["ends", "hand"])
-@pytest.mark.parametrize("covered", [0.4, 1.0])
+@pytest.mark.parametrize("covered", [0.15, 0.25, 1.0])
 @pytest.mark.parametrize("off", [2, 3, 4])
 def test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole(off, covered, then, noise, shadow):
     """The chair is known, then a sleeve that is hardly brighter lies over it and the model doubts that. Then the piece ends, or

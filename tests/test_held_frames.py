@@ -166,7 +166,7 @@ def test_a_short_held_piece_gets_its_blur_with_its_cut_out(ctx_factory, tmp_path
 
 
 def test_every_stage_asks_the_same_about_a_face_in_a_held_piece(ctx_factory, tmp_path, asked):
-    """Blur, skin and the camera card go by the picture the render shows, as the cut-out does."""
+    """Blur and skin go by the picture the render shows, as the cut-out does."""
     from rushes.stages.matte import _shows_face
     from rushes.timeline import load_pieces
 

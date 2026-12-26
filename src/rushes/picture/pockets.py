@@ -24,20 +24,21 @@ real thing looks like that: each point of the patch shows either the subject or 
 **On doubt nothing is done.** The patch stays as the model made it, to the last bit, and the final check reports it: a
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So these are left half
 see-through: a doubt of more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), one
-with no lasting answer beside it, something in front of a gap that the model never gets sure of, an arm that turns or moves fast or
-shows a side nobody saw, a sleeve that is somewhere within about 30 of 255 steps of the room behind it and moves, and a room
-that moves (a moving camera, a screen).
+with no lasting answer beside it, something in front of a gap that the model never gets sure of, an arm that turns or moves
+fast, shows a side nobody saw or moves on by more than its own width (its first place was room before and is room after), a
+sleeve that moves and is somewhere within about 30 of 255 steps of the room behind it, and a room that moves (a moving
+camera, a screen).
 
 What nothing here can tell is a model that is surely wrong for longer than `BLIP` frames, and a sleeve that is within about 1
-of 255 steps of the room it covers (a little more in a noisy or strongly compressed picture). A gap that a sleeve of nearly
-the room's colour uncovers can open some frames late.
+of 255 steps of the room it covers (a little more in a noisy or strongly compressed picture, or where only a strip a few
+pixels wide of it shows). A gap that a sleeve of nearly the room's colour uncovers can open some frames late.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
 
 Invariants:
 - A gap that opens or closes over a few frames beside a plain or shaded sleeve, with the room seen clearly on one side of the doubt and the sleeve on the other, has no half see-through patch at any stride. Test: tests/test_matte_pockets.py::test_an_opening_or_closing_gap_is_never_half_see_through
-- A dark sleeve in front of a dark room is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
+- A sleeve a few steps brighter than the dark room behind it is no hole without a report. Test: tests/test_matte_pockets.py::test_a_dark_sleeve_over_a_dark_room_is_no_silent_hole
 - A gap that opens and shuts within a doubt is not filled without a report. Test: tests/test_matte_pockets.py::test_a_gap_that_opens_and_shuts_in_doubt_is_not_filled_in_silence
 - A gap that shows the room stays open. Test: tests/test_matte_pockets.py::test_a_gap_that_shows_the_room_stays_open
 - No frame gets worse than without settling, the stage's own repair included. Test: tests/test_matte_never_worse.py::test_settling_is_never_worse_than_leaving_it
@@ -80,7 +81,7 @@ SHARE = 0.15  # of the pixels looked for, at least this many are found together 
 POINTS = 500  # pixels that are looked for, at most
 BLUR = 6  # px on the measuring grid: half the width of the strip that a moving edge is smeared over, at most
 BESIDE = 3  # px on the measuring grid: a picture of the room that moved this little is still the room
-AREAS = 4, 12  # px at 320 wide: half the width of the areas looked at
+AREAS = 1, 4, 12  # px at 320 wide: half the width of the areas looked at
 ENOUGH_PIXELS = 9  # ... with at least this many pixels of the room in them
 USUAL = 3.0  # ... and by less than this many times what most sure pictures of the room are off themselves
 CLOSE = 8  # sure frames nearest to the doubt whose pictures are averaged for it: over more the light drifts
@@ -305,14 +306,14 @@ def _decide(
         here = np.zeros(raw.shape[1:], bool)
         here[inner] = patch
         blurred = solid = np.zeros(here.shape, bool)
-        room, subject, other = _answers(alphas, rgbs, i + t, box, here, says_room, says_subject, lasting)
+        room, subject, other, tinted = _answers(alphas, rgbs, i + t, box, here, says_room, says_subject, lasting)
         if (left := here & ~room & ~subject).any():
             moved, blurred, solid = _followed(alphas, rgbs, i + t, box, left, sides, (i - 1, i + len(doubt)))
             subject |= moved
         rest = here & ~room & ~subject
         # Along the line where the sleeve meets the room the averaged pictures show both: that strip is no part of its own. A
         # strip of the same width along the outline of the patch is: the edge of something that comes in.
-        seam = rest & ((_near(room, size) & _near(subject, size)) | blurred)
+        seam = rest & ~tinted & ((_near(room, size) & _near(subject, size)) | blurred)
         area = np.count_nonzero(here)
         if (
             (room.any() and lean > LEANS)
@@ -340,9 +341,10 @@ def _answers(
     says_room: np.ndarray,
     says_subject: np.ndarray,
     lasting: tuple[np.ndarray, np.ndarray],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(room, subject, other)``: the pixels ``here`` for which the model has a lasting sure answer, given for the picture
-    that frame ``i`` still shows there; and those that showed the room before and look different now."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(room, subject, other, tinted)``: the pixels ``here`` for which the model has a lasting sure answer, given for the
+    picture that frame ``i`` still shows there; those that showed the room before and look different now; and those that look
+    like the room at each pixel but not over an area."""
     size = 2 * max(1, round(alphas[i].shape[1] / 320)) + 1
     now = _picture(rgbs[i], box)
     votes = np.zeros((2, *here.shape), np.int16)  # room / subject, on the better side
@@ -378,7 +380,7 @@ def _answers(
             if len(shown) < CLOSE and (clear := steady & lasting[0][k]).any():
                 shown.append((then, clear))
         votes = np.maximum(votes, count)
-        tinted |= _tinted(now, shown, here & (count[0] >= ENOUGH), size // 2)
+        tinted |= _tinted(now, shown, here & (count[0] >= ENOUGH), here, size // 2)
         # Over some frames camera noise is averaged out, so the soft edge of something that comes slowly, or that has nearly
         # the colour of the room it uncovers, shows.
         for n in range(2):
@@ -390,17 +392,19 @@ def _answers(
                 other = far
     room = here & (votes[0] >= ENOUGH) & ~against & ~unlike[0] & ~tinted
     subject = here & (votes[1] >= ENOUGH) & (votes[0] == 0) & ~unlike[1]
-    return room, subject, here & other
+    return room, subject, here & other, here & tinted
 
 
-def _tinted(now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], where: np.ndarray, px: int) -> np.ndarray:
+def _tinted(
+    now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], where: np.ndarray, here: np.ndarray, px: int
+) -> np.ndarray:
     """The pixels ``where`` around which the picture is, on average over an area, off by more than `TINT` from the pictures
     ``shown`` of the sure room (each with the pixels on which it shows that): too little to see at one pixel, but a dark
     sleeve in front of a dark chair looks like that.
 
     Those pictures say themselves how far the chair is from the chair: a compressed recording is off by a little, block by
     block. What most of them say counts, so one with a shadow on it hides nothing. The error evens out over a larger area,
-    so two sizes are looked at."""
+    so several sizes are looked at."""
     out = np.zeros(where.shape, bool)
     if not where.any():
         return out
@@ -409,7 +413,8 @@ def _tinted(now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], whe
     low, high = (np.maximum(k, 0)[None, ..., None] for k in ((times - 1) // 2, times // 2))
     usual = np.where(times[..., None] > 0, (np.take_along_axis(stack, low, 0) + np.take_along_axis(stack, high, 0))[0] / 2, 0)
     whole = ~_near(~_near(where, px), px)  # noise makes it full of small holes
-    solid = _erode(whole, 2 * px) & where & (times > 1)  # without the edge of what covers or uncovers it
+    # Without the edge of what covers or uncovers it. The outline of the patch stands still: a narrow strip there counts.
+    solid = where & (times > 1) & ~_near(here & ~whole, 2 * px)
     if not solid.any():
         return out
 
@@ -423,7 +428,7 @@ def _tinted(now: np.ndarray, shown: Sequence[tuple[np.ndarray, np.ndarray]], whe
         far, enough = off(now, solid, size)
         each = [off(picture, solid & clear, size) for picture, clear in shown]
         own = np.median([np.where(known, one, 0.0) for one, known in each], axis=0)
-        out |= where & enough & (far > np.maximum(TINT, USUAL * own))
+        out |= solid & enough & (far > np.maximum(TINT, USUAL * own))
     return out
 
 

@@ -95,12 +95,13 @@ its frames and the whole patch, or nothing. With a short sure answer at that pla
 subject elsewhere comes and goes, it is left alone, so that putting lost parts back works as before.
 On doubt nothing is done: the patch stays half see-through, exactly as without this step, and the final check reports it.
 That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
-enough on both sides of a moving arm, when the arm turns or moves fast or shows a side that was not seen, when a hand moves over the
-gap and the model never gets sure of it, when a gap opens and shuts again within the doubt, when the camera moves or a screen
-plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is somewhere within about 30 of 255 steps
-of the room behind it. Two mistakes are left. If the model is surely wrong for 8 frames or more, the patch follows it. And a
-sleeve within about 1 of 255 steps of the room behind it, a little more in a noisy or strongly compressed picture, cannot be
-told from that room; a gap that a sleeve of nearly the room's colour leaves can open some frames late.
+enough on both sides of a moving arm, when the arm turns or moves fast, shows a side that was not seen or moves on by more than
+its own width, when a hand moves over the gap and the model never gets sure of it, when a gap opens and shuts again within the
+doubt, when the camera moves or a screen plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is
+somewhere within about 30 of 255 steps of the room behind it. Two mistakes are left. If the model is surely wrong for 8 frames
+or more, the patch follows it. And a sleeve within about 1 of 255 steps of the room behind it cannot be told from that room; it
+is a little more in a noisy or strongly compressed picture, or where only a strip a few pixels wide shows. A gap that a sleeve of
+nearly the room's colour leaves can open some frames late.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
 stay as the model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch up to about
 0.2 s on one processor core, a large patch more. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
