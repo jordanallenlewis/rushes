@@ -200,6 +200,43 @@ def test_the_pauses_check_follows_the_choice(fake_hub, tmp_path, monkeypatch, wa
     assert seen() == (1.9, 1.7)
 
 
+def _later_base(tmp_path, monkeypatch, old, new):
+    """Rushes was updated: one line of the base profile is another one."""
+    there = tmp_path / "later" / "profiles"
+    shutil.copytree(P.BUILTIN, there)
+    base = (there / "base.toml").read_text(encoding="utf-8")
+    assert base.count(f"\n{old}") == 1
+    (there / "base.toml").write_text(base.replace(f"\n{old}", f"\n{new}"), encoding="utf-8")
+    monkeypatch.setattr(P, "BUILTIN", there)
+
+
+def test_a_change_in_a_table_that_merges_is_noticed(fake_hub, tmp_path, monkeypatch, capsys):
+    """Also when the person has an entry of their own in it."""
+    _do("get", REF, "mine", "--yes")
+    f = _file("mine")
+    f.write_text(f.read_text() + "\n[style.targets]\nmusic_share = { value = 1.0, tolerance = 0.5, weight = 1.0 }\n")
+    assert "Rushes changed" not in _says(capsys, "validate", "mine")
+    names = P.load("builtin:talking-head").get("style.targets")
+    more = "[style.targets]\nbroll_share = { value = 0.21, tolerance = 0.1, weight = 1.0 } #"
+    assert "broll_share" not in names
+    _later_base(tmp_path, monkeypatch, "[style.targets]", more)
+    assert "Rushes changed 1 setting under it" in _says(capsys, "validate", "mine")
+
+
+def test_a_check_the_person_set_stays_theirs(fake_hub, tmp_path, monkeypatch):
+    """Even the very number Rushes could have written."""
+    from rushes.profile_edit import set_keys
+
+    _file("own").write_text('extends = "talking-head"\n[captions]\nsize = 0.05\n')
+    out = str(tmp_path / "cap.rushes-profile.toml")
+    _do("export", "own", "-o", out)
+    _do("import", out)
+    set_keys(_file("cap"), [("qa.max_pause", 1.2, "me")])
+    _later_base(tmp_path, monkeypatch, "max_pause = 1.2", "max_pause = 2.0")
+    _do("update", "cap", "--keep", "today", "--yes")
+    assert P.load("cap").get("qa.max_pause") == 1.2
+
+
 def test_importing_again_keeps_the_choice(fake_hub, later, tmp_path):
     _file("own").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
     out = str(tmp_path / "show.rushes-profile.toml")

@@ -207,7 +207,11 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
     return None
 
 
-_PHONE = re.compile(r"\+[1-9](?:[ ()\u2010-\u2015-]{0,3}\d){8,14}(?!\d)")  # with its country: other numbers are too much like any
+_BETWEEN = r"[ ()\u2010\u2011-]"
+_PHONE = re.compile(  # with the code of its country: any other is too much like the numbers of a style
+    rf"\+[1-9](?:\d{{8,14}}|\d{{0,2}}{_BETWEEN}{{1,3}}\d(?:{_BETWEEN}{{0,3}}\d){{7,13}})(?!\d)"
+)
+_FULL_STOP = re.compile(r"(?<=[A-Za-z0-9])\u3002(?=[a-z]{2,}(?!\w))")  # as the dot of an address, not between two sentences
 
 
 def sent_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | None:
@@ -219,9 +223,7 @@ def sent_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
     plain = unicodedata.normalize("NFKC", text)
     if _PHONE.search(plain):
         return "phone", "holds a telephone number"
-    return text_problem(
-        re.sub("[\u2215\u2044]", "/", re.sub(r"(?<=[A-Za-z0-9])[\u3002\u2027](?=[A-Za-z0-9])", ".", plain)), names
-    )
+    return text_problem(re.sub("[\u2215\u2044]", "/", _FULL_STOP.sub(".", plain)), names)
 
 
 # Names that lead somewhere only inside one home or company, and what routers and private networks add to a machine's name.
@@ -1033,7 +1035,8 @@ class Shared:
         text = Shared({**self.values, **checks}, self.share).text(*notes)
         if lock and keep == "today":
             text = text.replace("\n[share]\n", '\n[share]\nkeep = "today"\n', 1)
-        return text + _made_text(checks if made else {}, CHECKS) + _made_text(made)
+        noted = "\n".join(["", f"[share.{CHECKS}]", *(f"{json.dumps(k)} = {v}" for k, v in sorted(checks.items())), ""])
+        return text + (noted + _made_text(made) if made else "")
 
 
 def _is(kind: type, ok: Callable[[Any], Any]) -> Callable[[Any], bool]:
@@ -1302,11 +1305,11 @@ def filled(shared: Shared, lock: Lock) -> dict[str, Any]:
     return {k: v for k, v in lock.shared.items() if k in _flat_rules() and left(k)}
 
 
-def _made_text(made: dict[str, Any], table: str = MADE) -> str:
+def _made_text(made: dict[str, Any]) -> str:
     from .profile_history import _toml_scalar  # noqa: PLC0415
 
     rows = [f"{json.dumps(k)} = {_toml_scalar(v)}" for k, v in sorted(made.items())]
-    return "\n".join(["", f"[share.{table}]", *rows, ""]) if made else ""
+    return "\n".join(["", f"[share.{MADE}]", *rows, ""]) if made else ""
 
 
 def _made(table: Any) -> dict[str, Any]:
@@ -1364,7 +1367,9 @@ def as_today(data: dict[str, Any], made: dict[str, Any]) -> dict[str, Any]:
             then = derived({**made, **own})
     now = derived(own)
     out = copy.deepcopy(data)
-    for key in [c.check for c in COUPLED if c.check in then and flat.get(c.check) == then[c.check]]:
+    noted = data.get("provenance")
+    theirs = {*(data.get("locks") or []), *(noted if isinstance(noted, dict) else ())}
+    for key in [c.check for c in COUPLED if c.check in then and flat.get(c.check) == then[c.check] and c.check not in theirs]:
         table, name = key.split(".")
         out[table].pop(name)
         if key in now:
@@ -1398,18 +1403,7 @@ def since_made(name: str, paths: list[str] | None = None) -> list[tuple[str, Any
     """What the installed Rushes changed under a profile that builds on a shared style or holds an imported one, whichever
     of the two the person chose: ``(key, as it was made, today)``. Empty for every other profile."""
     then = P.load(name, paths, validate_it=False, keep="made")
-    if not then.made:
-        return []
-    builtin = P.BUILTIN.resolve()
-    usual = _usual(builtin, next(f.stem for f in then.chain if f.resolve().parent == builtin))
-    same = then.get("platforms") == usual.get("platforms") and all(then.get(k) == usual.get(k) for k in then.made)
-    return [] if same else P.diff(then, P.load(name, paths, validate_it=False, keep="today"))
-
-
-@functools.lru_cache(maxsize=16)
-def _usual(_builtin: Path, base: str) -> dict[str, Any]:
-    """A built-in profile's own values, only to see quickly that a style's lock says the same."""
-    return P.load(f"builtin:{base}", validate_it=False).values
+    return P.diff(then, P.load(name, paths, validate_it=False, keep="today")) if then.made else []
 
 
 def load_text(text: str) -> P.Profile:

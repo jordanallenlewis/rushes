@@ -405,11 +405,11 @@ def test_a_number_to_call_and_signs_that_read_as_others_are_found(text, code):
     assert share.sent_problem(text)[0] == code
 
 
-ORDINARY = [
-    "+10 % size", "+3 dB at 10 000 Hz", "1080 1920 2560 3840", "\u00bd speed", "+1 +2 +3 +4 +5 +6 +7 +8", "+10 20 30 40 pacing",
-    "Cuts at 24, +25/30/50/60 fps", "+1920 1080 wide", "since +2019-2024", "+100.000.000 views",
-    "\u3086\u3063\u304f\u308a\u3002\u843d\u3061\u7740\u3044\u305f", "\u8282\u594f\u5e73\u7a33\u3002\u5b57\u5e55\u6e05\u6670\u3002",
-]  # fmt: skip
+ORDINARY = """+10 % size|+3 dB at 10 000 Hz|1080 1920 2560 3840|½ speed|+1 +2 +3 +4 +5 +6 +7 +8|+10 20 30 40 pacing
+Cuts at 24, +25/30/50/60 fps|+1920 1080 1080|since +2019-2024 2025|since +2019 – 2024 – 2026|+100.000.000 views|co‧op
+ゆっくり。落ち着いた|节奏平稳。字幕清晰。|静かなBGM。Vlog向け|适合Vlog。Cut快，字幕清晰|OK。Good|24∕7""".replace("\n", "|").split(
+    "|"
+)
 
 
 @pytest.mark.parametrize("text", ORDINARY)
