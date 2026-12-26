@@ -12,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Sequence
 
 import numpy as np
@@ -33,7 +34,7 @@ def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.nd
     ``between``: the end and the start of the words that played on either side of the stretch when it was heard; what plays
     inside that room came back since. A fix without it (an older file) stands unless it takes some of the voice
     running on from a playing word (``env``: levels per 10 ms, ``floor``)."""
-    words = [w for w in words if not w.get("unheard") and any(c.isalnum() for c in str(w["w"]))]
+    words = [w for w in words if not w.get("unheard") and any(map(_spoken, str(w["w"])))]
     playing = {k for k, w in enumerate(words) if w["i"] in playing}
     out = []
     for fix in fixes:
@@ -51,6 +52,11 @@ def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.nd
                 continue
         out.append(fix)
     return out
+
+
+def _spoken(c: str) -> bool:
+    """A letter, a digit or a sign that is said ("%", "€", "+"); not a dash or a dot."""
+    return c.isalnum() or c in "%&@#" or unicodedata.category(c).startswith("S")
 
 
 def _room(words: list[dict], k: int) -> Span:

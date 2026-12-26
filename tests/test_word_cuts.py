@@ -5,6 +5,7 @@ import json
 import numpy as np
 import pytest
 
+from rushes import moved_cuts
 from rushes import word_cuts as wc
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages.captions import caption_stream
@@ -297,6 +298,14 @@ def test_an_old_repair_never_cuts_into_a_word_put_back_whose_voice_pauses(tmp_pa
     assert fix["between"] == [None, 2.3]
     after, _ = again(ctx, [])
     assert "moved_cuts" not in after and any(a <= 1.0 and 2.0 <= b for a, b in _spans(after))
+
+
+@pytest.mark.parametrize("sign", ["%", "€", "&", "+"])
+def test_an_old_repair_never_cuts_into_a_spoken_sign_that_is_put_back(sign):
+    words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate([("fifty", 1.0, 1.4), (sign, 1.5, 1.7)])]
+    fix = {"kind": "removed", "t": 1.0, "words": "percent", "out": [1.72, 2.19], "between": [1.4, None]}
+    assert moved_cuts.standing([fix], words, {0}, None, -60.0) == [fix]
+    assert moved_cuts.standing([fix], words, {0, 1}, None, -60.0) == []
 
 
 def test_a_repair_beside_a_sentence_that_played_all_along_stays(tmp_path):
