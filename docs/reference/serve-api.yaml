@@ -206,6 +206,70 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "409": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/look/video/{name}:
+    put:
+      tags: [cli]
+      summary: "Read the look of a finished video (raw body), as rushes style suggest <video> --look: {id, rows, cannot, not_read, summary}"
+      description: |
+        The video streams to a private temporary folder, is read on this computer and deleted before the answer. Rows with
+        ask true could not be read well: pick is null until the person answers. The last eight readings stay in memory.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}, description: "only its ending is used"}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {schema: {type: string, format: binary}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "507": {$ref: "#/components/responses/Error"}
+  /api/look/picture:
+    post:
+      tags: [serve]
+      summary: "A still with the words as chosen: {picture}, a data address. take and file: a recording of a project; without them the sample"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, description: "the reading, from PUT /api/look/video/{name}"}
+                extends: {type: string, default: talking-head}
+                answers: {type: object, description: "row id to the id of a choice, a colour such as #ffcc00, or leave", additionalProperties: {type: string}}
+                take: {type: string}
+                file: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/look/save:
+    post:
+      tags: [cli]
+      summary: "Save a look as a new style, as rushes style suggest <video> --look --as NAME: {name, path, open, kept, settings}. A style that exists is never replaced"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name]
+              properties:
+                id: {type: string, description: "the reading, from PUT /api/look/video/{name}"}
+                extends: {type: string, default: talking-head}
+                answers: {type: object, description: "row id to the id of a choice, a colour such as #ffcc00, or leave", additionalProperties: {type: string}}
+                name: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/ai:
     get:
       tags: [serve]
@@ -1764,8 +1828,11 @@ paths:
   /api/takes/{take}/style-match:
     get:
       tags: [cli]
-      summary: "rushes style-match <take> --style P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack} (rebuilds the review pack it measures)"
-      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      summary: "rushes style-match <take> --style P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack, has_look, look?} (rebuilds the review pack it measures)"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: look, in: query, required: false, schema: {enum: ["1"]}, description: "also read the finished video again and compare it with the look the style was made from (some seconds)"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}

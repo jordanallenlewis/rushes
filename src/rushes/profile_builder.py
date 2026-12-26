@@ -524,10 +524,16 @@ def save_profile(
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
     and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
+    text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
+
+
+def publish_text(
+    text: str, slug: str, *, overwrite: bool = False, directory: Path | None = None, search: list[str] | None = None
+) -> Path:
+    """Atomically write the text of a checked profile as ``<slug>.toml`` in the profiles directory, with the same guard."""
     from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
-    text = build_profile(given, keys)
-    slug = profile_slug(given.get("name"))
     root = (directory or user_profiles_dir()).expanduser()
     filename = f"{slug}.toml"
     keep_what_is_asked({root / filename: text}, search)

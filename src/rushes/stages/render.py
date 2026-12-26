@@ -28,7 +28,7 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..failed_checks import failed_checks
-from ..fonts import BOLD, INTER_DIR, REGULAR
+from ..fonts import BOLD, BUNDLED, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import (
     Colour,
@@ -69,13 +69,17 @@ MAX_RUNS = 8  # pieces (open decoders) per window part
 
 
 def caption_fontsdir(ctx: Ctx) -> str:
-    """The primary caption font directory, with brand faces taking precedence."""
-    return ctx.p("brand_values.font_dir") or str(INTER_DIR)
+    """The primary caption font directory: the brand's own faces, else the folder of a face that comes with Rushes."""
+    face = BUNDLED.get(str(ctx.p("brand_values.font") or "").casefold())
+    folder = str(ctx.p("brand_values.font_dir") or "")
+    if folder and (face is None or Path(folder).expanduser().is_dir()):
+        return folder
+    return str(face.parent if face else INTER_DIR)
 
 
 def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
-    """libass accepts one folder. Include the same Inter fallback used for measurement. A brand folder is copied into
-    ``folder`` (the render's own scratch by default; a stage that runs beside the render names one of its own)."""
+    """libass accepts one folder. Include the same Inter fallback used for measurement, and the named face of Rushes where the
+    brand's folder does not have it. A brand folder is copied into ``folder`` (the render's own scratch by default; a stage that runs beside the render names one of its own)."""
     from ..captions_place import font_file  # noqa: PLC0415
 
     brand = Path(caption_fontsdir(ctx)).expanduser()
@@ -88,8 +92,10 @@ def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
     for face in brand.iterdir():
         if face.is_file() and face.suffix.lower() in {".ttf", ".otf", ".ttc"}:
             shutil.copyfile(face, folder / face.name)
-    for bold, face in ((False, REGULAR), (True, BOLD)):
-        if font_file("Inter", bold, str(brand)) == str(face):
+    family = str(ctx.p("brand_values.font") or "")
+    ours = [(family, False, BUNDLED[family.casefold()])] if family.casefold() in BUNDLED else []
+    for name, bold, face in (("Inter", False, REGULAR), ("Inter", True, BOLD), *ours):
+        if font_file(name, bold, str(brand)) == str(face):
             target = folder / face.name
             while target.exists():
                 target = target.with_name("fallback-" + target.name)
@@ -749,6 +755,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "hardware.where.render",  # the remote worker's encoder, when chosen for it (#702)
             "captions.burn",
             "captions.mode",
+            "brand_values.font",
             "brand_values.font_dir",
             "brand_values.templates_dir",  # whether a card template holds a generated picture
             "brand_values.logo",  # the watermark's image when render.watermark_image is empty

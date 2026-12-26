@@ -7,6 +7,7 @@ settled (`settled`) to the frame before it leaves; coming in and going out it is
 
 Invariants:
 - A word on a bright patch fails and names its frame. Test: tests/test_bigtype_check.py::test_a_bright_patch_behind_a_word_is_found
+- The letters of the next line are not the ground of a word. Test: tests/test_bigtype_check.py::test_the_next_line_is_not_the_ground_of_a_word
 - A face under a word fails. Test: tests/test_bigtype_check.py::test_a_face_under_a_word_is_found
 - A hand under a word fails, one beside it does not. Test: tests/test_bigtype_check.py::test_a_hand_under_a_word_is_found
 - What the letters hide is looked for without them. Test: tests/test_bigtype_check.py::test_the_words_are_taken_out_of_the_picture
@@ -56,6 +57,7 @@ def glyphs(doc: dict, size: tuple[int, int]) -> list[Glyphs]:
     into, out = settled(doc, fps)
     rows = []
     for g in doc["groups"]:
+        block, letters = len(rows), np.zeros((h, w), bool)
         for word in g["words"]:
             px = word["size"] * h
             sp = D.sprite(
@@ -67,9 +69,12 @@ def glyphs(doc: dict, size: tuple[int, int]) -> list[Glyphs]:
             near = cv2.dilate(m, np.ones((3, 3), np.uint8)) > 0  # the letters and their soft rim
             around = cv2.dilate(m, np.ones((2 * max(3, round(0.16 * px)) + 1,) * 2, np.uint8)) > 0
             ink = m >= 250 if (m >= 250).sum() >= 6 else m >= max(1, int(m.max()) - 30)
+            letters[y0:y1, x0:x1] |= near
             f0, f1 = word["f"] + into, g["f1"] - out
             if f1 > f0 and ink.any():
                 rows.append(Glyphs(word["text"], f0, f1, slice(y0, y1), slice(x0, x1), ink, around & ~near, near))
+        for r in rows[block:]:  # lines stand close: a tall letter of the next one is not the ground of this word
+            r.ground = r.ground & ~letters[r.y, r.x]
     return rows
 
 

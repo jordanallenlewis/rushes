@@ -675,6 +675,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
         if not args.name:
             raise ProfileBuilderError("Reference video is required: rushes style suggest <video>")
+        if args.look:
+            return _profile_look(args)
         if args.style:
             from . import style_reference  # noqa: PLC0415
 
@@ -2796,6 +2798,78 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def _profile_look(args: argparse.Namespace) -> int:
+    """``profile suggest <video> --look``: the look of a finished video, and with ``--as`` a new profile that follows it."""
+    import shlex  # noqa: PLC0415
+
+    from .look import propose, read, save  # noqa: PLC0415
+
+    if args.other or args.more or args.style:
+        raise RushesError("usage", "a look is read from one video", fix="rushes style suggest <video> --look")
+    answers: dict[str, str] = {}
+    for a in args.answer:
+        key, eq, value = a.partition("=")
+        if not eq or not value.strip():
+            raise RushesError("usage", f"--answer {a!r} has no value", fix="--answer letters=serif")
+        answers[key.strip()] = value.strip()
+    if answers and not args.as_name:
+        raise RushesError("usage", "--answer needs a style to write", fix="add --as my-look")
+    if "/" in args.name and "://" in args.name:
+        raise RushesError("usage", "a look is read from a file on this computer", fix="nothing is downloaded: give a video file")
+    reading = read.read(args.name)
+    doc = propose.propose(reading)
+    d = {**doc, "reading": reading}
+    lines = [doc["summary"], ""]
+    for row in doc["rows"]:
+        at = f", seen at {row['at'][0]:g} s" if row["at"] else ""
+        lines.append(f"{'? ' if row['ask'] else '  '}{row['id']}: {row['says']} ({round(100 * row['sure'])} % sure{at})")
+        if row["ask"]:
+            lines.append(
+                f"    it looks like {row['guess']}; answer with --answer {row['id']}=" + "|".join(c["id"] for c in row["choices"])
+            )
+    lines += [f"  not possible yet: {c['what']}. {c['instead']}" for c in doc["cannot"]]
+    lines += [f"  not looked at: {x}" for x in doc["not_read"]]
+    if args.as_name:
+        folder = Path(args.dir).expanduser() if args.dir else None
+        d["saved"] = save.save(reading, args.as_name, args.extends or "talking-head", answers, folder, args.profile_path)
+        # a folder of their own is not where profiles are looked for: the command has to name it
+        where = f" --style-path {shlex.quote(str(Path(d['saved']['path']).parent))}" if folder else ""
+        lines += ["", f"saved: {d['saved']['path']}", f"use it: rushes run <take> --style {d['saved']['name']}{where}"]
+        if d["saved"]["open"]:
+            lines.append("left as they were, because nobody answered: " + ", ".join(d["saved"]["open"]))
+        if d["saved"]["brand"]:
+            said = ", ".join(d["saved"]["brand"])
+            lines.append(f"not as in the video, because the brand file of {args.extends} decides: {said}")
+    else:
+        lines += ["", "nothing was written: add --as NAME to make a style of it"]
+    _out(args, d, "\n".join(lines))
+    return 0
+
+
+def _look_match(take: Path, prof: Any, out: str | None) -> dict:
+    """The finished video of a run held against the look its profile was made from."""
+    from .look import match, read, save  # noqa: PLC0415
+
+    look = save.load(prof.path, prof.get)
+    held = save.look_file(Path(prof.path))
+    if look is None and held.is_file():
+        raise RushesError(
+            "usage",
+            f"what was read from the video for {prof.name} is damaged, or belongs to another style ({held.name})",
+            fix="read the video again: rushes style suggest <video> --look --as my-look",
+        )
+    if look is None:
+        raise RushesError(
+            "usage",
+            f"{prof.name} was not made from the look of a video",
+            fix="rushes style suggest <video> --look --as my-look",
+        )
+    master = _outdir(take, prof.name, out) / "out" / "master.mp4"
+    if not master.is_file():
+        raise RushesError("usage", "there is no finished video to compare yet", fix=f"rushes run {take.name} --style {prof.name}")
+    return match.compare(look["reading"], read.read(master), look["kept"])
+
+
 def cmd_style_match(args: argparse.Namespace) -> int:
     from . import review_pack, style_match  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
@@ -2828,7 +2902,16 @@ def cmd_style_match(args: argparse.Namespace) -> int:
         r2, p2 = scored(other)
         r["stability"] = style_match.stability(r, r2) | {"compare": p2["path"]}
         warns += p2["warnings"]
-    _out(args, r, style_match.text_report(r), warnings=warns)
+    from .look import save  # noqa: PLC0415
+
+    r["has_look"] = save.load(prof.path) is not None
+    text = style_match.text_report(r)
+    if args.look:
+        from .look import match  # noqa: PLC0415
+
+        r["look"] = _look_match(take, prof, args.out)
+        text += "\n" + match.text_report(r["look"])
+    _out(args, r, text, warnings=warns)
     return 0
 
 
@@ -3424,15 +3507,29 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="suggest: measure your own finished videos (shot rhythm, zooms) and propose style.targets; local files only",
     )
+    p.add_argument(
+        "--look",
+        action="store_true",
+        help="suggest: read the look of one finished video (letters, colours, place, entrance, pace, sound) on this computer; "
+        "with --as NAME make a style of it",
+    )
+    p.add_argument(
+        "--answer",
+        action="append",
+        default=[],
+        metavar="ROW=CHOICE",
+        help="suggest --look: answer a question or change what was read, e.g. letters=serif, ink=#ffcc00, music=leave",
+    )
     loads = "show explain validate notes learn export"
-    style_path(p, of=f"list diff history restore import publish {loads}")
+    style_path(p, of=f"list diff suggest history restore import publish {loads}")
     p.add_argument("--hardware", of=f"{loads} try", help="hardware preset to put on top")
     p.add_argument("--set", action="append", default=[], of=f"{loads} try", metavar="KEY=VALUE", help="override one setting")
     p.add_argument("--keys", nargs="+", help="explain: only these keys/sections")
-    p.add_argument("--extends", help="new: base style (default talking-head)")
+    p.add_argument("--extends", help="new, suggest --look: base style (default talking-head)")
     p.add_argument(
         "--dir",
         help="new: destination folder (default ./profiles, with --ask the folder of your styles); "
+        "suggest --look: destination folder (default: the folder of your styles); "
         "import: destination folder (default: the folder of your styles)",
     )
     p.add_argument(
@@ -3473,7 +3570,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--as",
         dest="as_name",
         metavar="NAME",
-        help="learn --write: into a new style of this name, built on this one" + hub_cli.as_help(),
+        help="learn --write: into a new style of this name, built on this one; suggest --look: the new style" + hub_cli.as_help(),
     )
     p.add_argument("--ask-again", metavar="WHAT", help="learn: ask about this again in the storyboard (look, sound)")
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
@@ -3718,6 +3815,11 @@ def build_parser() -> argparse.ArgumentParser:
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<style>)")
     p.add_argument("--compare", help="a second run folder of the same take: report run-to-run stability (scores within 5)")
+    p.add_argument(
+        "--look",
+        action="store_true",
+        help="also hold the finished video against the look its style was made from, part by part",
+    )
     p.set_defaults(fn=cmd_style_match)
 
     p = sub.add_parser(
