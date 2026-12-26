@@ -110,6 +110,9 @@ rushes publish ./take --profile my-show --dry-run
 rushes publish ./take --profile my-show                # uploads PRIVATE and reads the privacy back
 ```
 
+If it says "Not known whether it has generated media", ask the person and pass their answer:
+`--set publish.synthetic_media=true` or `false`. Never answer for them.
+
 Never pass `--privacy public --confirm-public` unless the person explicitly asked for a public upload in this task.
 
 ## Rules

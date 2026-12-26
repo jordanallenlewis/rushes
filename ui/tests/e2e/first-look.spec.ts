@@ -96,6 +96,8 @@ test('closing a dialog that the More menu opened puts the focus back on More', a
   for (const item of [/Rename project/, /Delete project/, /Run again|Run from the start/]) {
     await more.focus();
     await page.keyboard.press('Enter');
+    // the open menu puts the focus on its first item in the next frame: an Enter before that would press that item
+    await expect(page.getByRole('menuitem').first()).toBeFocused();
     await page.getByRole('menuitem', { name: item }).press('Enter');
     const dialog = page.locator('[role="dialog"], [role="alertdialog"], dialog[open]').filter({ visible: true });
     await expect(dialog).toHaveCount(1);

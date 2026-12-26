@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import pipeline
+from rushes import history, pipeline
 from rushes.cache import RunLock
 from rushes.cli import main
 from rushes.contract import RushesError
@@ -29,16 +29,19 @@ LONGEST = [a for a in TABLE if not any(b[: len(a)] == a and b != a for b in TABL
 
 
 @pytest.fixture
-def finished(sample_run, capsys, share_run):
+def finished(sample_run, capsys, share_run, monkeypatch):
     """The sample in the folder the studio looks in, its storyboard approved and its video made and checked."""
     here = replace(sample_run, out=sample_run.take / "_rushes" / PROF)
+    pipeline.load_stages()
+    for n in ("thumbnails", "shorts"):  # slow, and made beside the video: the ones the sample has stay
+        monkeypatch.setattr(pipeline.REGISTRY[n], "fn", lambda ctx: None)
 
     def make():
         here.out.parent.mkdir(exist_ok=True)
         shutil.move(sample_run.out, here.out)
         board(here, capsys)
         assert approve_cli(here) == 0
-        rc, doc = go(here, capsys, "--to", "qa")
+        rc, doc = go(here, capsys)
         assert rc == 0, doc
 
     share_run("finished-approved", sample_run, make)
@@ -67,19 +70,21 @@ class World:
     def happen(self, event):
         waits = event == "run" and self._changed()
         if event == "run":
-            assert go(self.run, self.capsys, "--to", "qa")[0] == (6 if waits else 0)
+            assert go(self.run, self.capsys)[0] == (6 if waits else 0)
         elif event == "draft":
             rc, doc = go(self.run, self.capsys, "--tier", "draft")
             assert rc == 0, doc
         elif event in ("make the video again", "make only the render again"):
             which = "--from" if event == "make the video again" else "--only"
-            only = ["--to", "qa"] if which == "--from" else []
-            rc, doc = go(self.run, self.capsys, which, "render", "--force", *only)
+            rc, doc = go(self.run, self.capsys, which, "render", "--force")
             assert rc == 0, doc
         elif event in ("edit", "undo edit"):
             self._edit("profile/cut.max_pause", 0.25 if event == "edit" else None)
         elif event in ("change", "undo change"):
             self._edit(self.end, {"t1": self.t1} if event == "change" else None)
+        elif event == "go back":
+            before = str(history.load(self.run.out)["turns"][-2]["n"])
+            assert main(["version", "revert", str(self.run.take), before, "--profile", PROF, "--json"]) == 0
         elif event == "approve":
             assert approve_cli(self.run) == 0
         elif event == "fail check":

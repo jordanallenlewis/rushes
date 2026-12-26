@@ -7,7 +7,10 @@ name: CI full tier (label)
 #
 # One commit gets one full run. A pull request that is opened with the label, or labelled in the same moment, starts the
 # full tier in ci.yml itself, under the required names: `once` sees that run (its run-name says the tier) and nothing
-# more starts here. When ci.yml ran the fast tier, or its full run failed or was cancelled, everything runs as before.
+# more starts here. When ci.yml runs or ran the fast tier of the commit, only the rest runs here (`rest_of`): the edits,
+# the smoke tests, the budgets and the coverage gate over both. The fast tier's own checks are the required ones, so
+# nothing is merged without them. When there is no such run, it failed, it was cancelled, it ran only some of the tests
+# or its coverage data is gone (kept one day), everything runs here.
 on:
   pull_request:
     types: [labeled]
@@ -17,16 +20,22 @@ jobs:
     name: full tier not running yet
     if: github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
-    permissions: {actions: read}
+    permissions: {actions: read, contents: read}
     timeout-minutes: 5
-    outputs: {needed: "${{ steps.look.outputs.needed }}"}
+    outputs: {needed: "${{ steps.look.outputs.needed }}", rest_of: "${{ steps.look.outputs.rest_of }}"}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 2, sparse-checkout: scripts/ci}
+      - name: Did the fast tier run every test, or only what the change can reach?
+        id: affected
+        run: python3 scripts/ci/affected.py tests
       - name: Look for a full run of this commit
         id: look
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          FAST: ${{ steps.affected.outputs.only }}
         run: |
           # ci.yml's run may be made a moment after this one; without an answer the full tier runs
           for _ in 1 2 3 4 5 6; do
@@ -38,9 +47,19 @@ jobs:
           full=$(jq -r '[.[] | select(.display_title | startswith("full tier: ")) | select(.status != "completed" or .conclusion == "success") | .html_url][0] // ""' <<< "$mine")
           if [ -n "$full" ]; then echo "the full tier of this commit is here: $full" | tee -a "$GITHUB_STEP_SUMMARY"; needed=false; else needed=true; fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          [ "$needed" = true ] && [ "$FAST" = all ] || exit 0
+          read -r id state <<< "$(jq -r '[.[] | select(.display_title | startswith("fast tier: ")) | select(.status != "completed" or .conclusion == "success")][0] // {} | "\(.id // "") \(.status // "")"' <<< "$mine")"
+          [ -n "$id" ] || exit 0
+          if [ "$state" = completed ]; then
+            kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | select(.name | startswith("coverage-data-"))] | length') || kept=0
+            [ "$kept" = 3 ] || exit 0
+          fi
+          echo "run $id does the fast tier of this commit: only the rest runs here" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "rest_of=$id" >> "$GITHUB_OUTPUT"
 
   full-ci:
     needs: once
     if: needs.once.outputs.needed == 'true'
-    permissions: {contents: read}  # the most any ci.yml job asks for
+    permissions: {contents: read, actions: read}  # the most any ci.yml job asks for
     uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository] the documented local form; actionlint checks it
+    with: {rest_of: "${{ needs.once.outputs.rest_of }}"}

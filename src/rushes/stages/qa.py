@@ -97,7 +97,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,7 +106,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, damage
+from .. import cold_open, cut_spans, damage, privacy, word_over_scene
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -131,7 +131,7 @@ from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
-from ..timeline import from_dicts, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
+from ..timeline import from_dicts, heard_pieces, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
 from ..util import fhash, log, mmss, out, run, stderr_of
 from ..voice_activity import voice_envelope
 
@@ -491,6 +491,41 @@ def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.nda
     return levels
 
 
+def _stretch_of(path: Path) -> Callable[[float, float], tuple[np.ndarray, int]]:
+    """A look into a sound file: its samples from one second to another, and their rate."""
+    import soundfile as sf  # noqa: PLC0415
+
+    rate = int(sf.info(str(path)).samplerate)
+
+    def read(a: float, b: float) -> tuple[np.ndarray, int]:
+        first = max(0, int(a * rate))
+        x = sf.read(str(path), start=first, frames=max(0, int(b * rate) - first), dtype="float32", always_2d=True)[0]
+        return x.mean(axis=1), rate
+
+    return read
+
+
+def words_cut_off(r: QARun) -> list[dict]:
+    """The words whose end the edit loses where the recording itself cuts to another picture (#995): the voice of the
+    recording still sounds where the edit leaves it. Found in the recording, so also when the next piece is loud."""
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    scenes = [float(x["t"]) for x in main.get("scenes") or []]
+    voice, words = r.ctx.w("voice.wav"), r.transcript
+    if r.edl.get("engine", "words") != "words" or not scenes or not words or not voice.exists():
+        return []
+    sents = r.art("work/sentences.json", "sentences", []) or []
+    of = {i: int(s["id"]) for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    kept, gone = set(r.edl.get("kept_sentences") or []), set(r.edl.get("trimmed_words") or [])
+    env, by_hand = voice_envelope(voice), r.art("work/trims.json", "trims", {}) or {}
+    taken = [(float(x["cut0"]), float(x["cut1"])) for x in by_hand.get("hand") or [] if "cut0" in x]
+    taken += cut_spans.seconds(r.ctx.edits(), "cut_spans")  # a person took that sound out
+    return word_over_scene.lost(
+        r.edl["pieces"], words, lambda w: of.get(int(w["i"])) in kept and int(w["i"]) not in gone, env,
+        edgelib.speech_relative_floor(env), scenes, float(r.edl.get("fps") or r.fps), float(r.edl.get("source_duration") or 1e9),
+        [*privacy.prohibited_spans(r.ctx), *taken], out_fps=r.fps, sound=_stretch_of(voice),
+    )  # fmt: skip
+
+
 def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list) -> float | None:
     """Measure delivered voice gain, projecting onto the clean bus to reject uncorrelated music and natural inflection."""
     if not words:
@@ -544,13 +579,17 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     r.info["end_silence_s"] = silence
     words = r.speech_words
     end_card_music_gate(r, env, offset, words)
-    joins = [p["out1"] for p in r.edl["pieces"][:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
-    drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
+    pieces = heard_pieces(r.edl["pieces"])  # a word ends where the sound changes, which may not be where the picture does
+    joins = [p["out1"] for p in pieces[:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
+    drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, pieces))
     if drops:
         if (bus := r.ctx.w("voice_bus.wav")).exists():
             not_the_word(drops, words, trimlib.envelope_file(bus, 0.01))
         r.info["word_end_drops"] = drops
         r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)
+    if cut_off := words_cut_off(r):
+        r.info["words_cut_off"] = cut_off
+        r.gates["word_endings"] = False
     sr = sf.info(wav).samplerate
 
     # Read only the closing phrase and the event windows, even for a long master.
@@ -1490,12 +1529,15 @@ def lip_sync_windows(layout: dict, edl: dict, fps: float, master_head_s: float) 
     6 s long, capped at 12 s around its centre. The take start maps the window back to the source through the EDL."""
     pieces = [p for p in from_dicts(edl.get("pieces") or [], fps) if not p.hold]
     out = []
+    # beside a split join the first or last frames carry the sound of the other piece
+    own = {(p.f0, p.f1): (p.f0 + max(0, math.ceil(p.sound0 * fps)), p.f1 + min(0, math.floor(p.sound1 * fps))) for p in pieces}
     for appearance in layout.get("appearances") or []:
         f0, f1 = (appearance.get("body") or (appearance.get("f0"), appearance.get("f1")))[:2]
         if f0 is None or f1 is None:
             continue
         for p in pieces:
-            a, b = max(int(f0), p.f0), min(int(f1), p.f1)
+            lo, hi = own[p.f0, p.f1]
+            a, b = max(int(f0), lo), min(int(f1), hi)
             duration = (b - a) / fps
             if duration + 1e-9 < LIP_SYNC_MIN_WINDOW_S:
                 continue
@@ -1721,13 +1763,24 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     return "", None
 
 
-def caption_alignment_errors(subs, words: list, active: str, single: bool, aside: list | tuple = ()) -> list[str]:
+def caption_alignment_errors(
+    subs,
+    words: list,
+    active: str,
+    single: bool,
+    aside: list | tuple = (),
+    plain: Sequence[tuple[float, bool]] = (),
+    text: str = "#FFFFFF",
+) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words. ``aside``: times
-    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``)."""
+    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``). ``plain``: the
+    captions in order, ``(start, whether it keeps the plain colour)``: there the spoken word is marked in the ``text``
+    colour, and its times count like any other's."""
     from .captions import ONSET_BACK_S  # noqa: PLC0415
 
-    colour = active.lstrip("#")
-    tag = "{\\1c&H00" + colour[4:] + colour[2:4] + colour[:2] + "&}"
+    tag_of = lambda h: "{\\1c&H00" + h[5:7] + h[3:5] + h[1:3] + "&}"  # noqa: E731
+    lit, unlit = tag_of(active) if active else "", tag_of(text)
+    in_plain = lambda ev: next((p for t, p in reversed(plain) if 1000 * t <= (ev.start + ev.end) / 2), False)  # noqa: E731
     errors = []
     runs = []
     previous = None
@@ -1746,7 +1799,10 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool, aside
         if single and "\n" in ev.plaintext:
             errors.append(f"{ev.start} ms: multiple rows")
         if active:
-            found = re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I)
+            tag = unlit if (kept := in_plain(ev)) else lit
+            found = [x for x in re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I) if not x.startswith("\\N")]
+            if kept and lit.casefold() in ev.text.casefold() and lit.casefold() != unlit.casefold():
+                errors.append(f"{ev.start} ms: a highlight in a caption that keeps the plain colour")
             if not found and lit_before == (ev.start, ev.plaintext):
                 errors.append(f"{ev.start} ms: the highlight goes out before the next word")
             lit_before = (ev.end, ev.plaintext) if found else None
@@ -1839,12 +1895,20 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
         if highlight_mode(C) in ("spoken", "both") and C.get("show") != "word"
         else ""
     )
+    brand = ctx.profile.section("brand_values")
+    plain = [(float(c["t0"]), c.get("highlight") == "plain") for c in (cj.get("placement") or {}).get("cues") or []]
     errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
     path = ctx.w("captions.ass")
     if path.exists():
         errors.extend(
             caption_alignment_errors(
-                pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single, cj.get("aside") or ()
+                pysubs2.load(str(path)),
+                cj.get("display_words", r.words_out),
+                active,
+                single,
+                cj.get("aside") or (),
+                plain if any(p for _, p in plain) else (),
+                str(brand.get("text_color") or "#FFFFFF"),
             )
         )
     else:
@@ -2430,6 +2494,219 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
     r.gates["cuts_on_beat"] = abs(worst[1]) <= limit
 
 
+JOIN_LOOK_S = 0.7  # the sound around a join is compared this far on both sides
+JOIN_TOLERANCE_F = 1.0  # frames the sound or the picture may change away from where the plan has it
+JOIN_FADE_S = 0.025  # nor is this heard, however short a frame is: the fade at a join (``cut.fade_ms``) lies on it
+JOIN_FADED_S = 0.04  # where both sides fade for long, the change itself is this hard to place
+JOIN_LONG_FADE_MS = 30  # a longer fade of the parts themselves (``audio.joins`` fade, roomtone) is allowed for
+JOIN_SHOWS = 3.0  # mean luma (0..255) the two sides of a join differ by where its picture can be judged
+JOIN_LOOKS = 40  # straight joins whose picture is looked at in the master
+JOIN_QUIET = 3e-5  # a difference in level (full scale) under this between the two sides cannot be heard or measured
+JOIN_VOTE_S = 0.005  # so much sound has one vote on which side it comes from
+JOIN_SURE = 0.6  # of the votes between the plan and what is found have to agree (0 is a tie, 1 is all)
+JOIN_ALIGN = 3  # samples the splice and the plan may round apart
+JOIN_EDGE_S = 0.03  # the fade at the far end of a piece is no part of what is compared
+
+
+def _join_slack_s(fps: float, faded: bool = False) -> float:
+    return max(JOIN_TOLERANCE_F / fps, JOIN_FADED_S if faded else JOIN_FADE_S)
+
+
+def sound_change(
+    heard: np.ndarray, before: np.ndarray, after: np.ndarray, sr: int, planned: float, fps: float, left: int | None = None,
+    faded: bool = False,
+) -> float | None:  # fmt: skip
+    """How many frames after the picture's cut the sound of the spliced voice changes from one side to the other.
+    ``heard``: the spliced voice around that cut, which is ``left`` samples in (default: the middle); ``before`` and
+    ``after``: the recording at the same moments, as it runs on across the end of the one piece and up to the start of the
+    other, each with ``JOIN_ALIGN`` samples more at both ends. The sound changes where following first the one and then the
+    other explains what is heard best. ``planned``: seconds the plan has it later. None where that cannot be told: the two
+    sides sound alike between there and the plan, or what is heard there is neither (a click the splice took out).
+    ``faded``: the splice fades both sides at the join for longer than the check allows for anyway (``cut.fade_ms``), so
+    what is softer than the recording there still counts as that side."""
+    n = len(heard) // 2 if left is None else left
+
+    # every few milliseconds have one vote, however loud: the splice takes clicks out of a pause and fades at the join
+    step = max(1, round(JOIN_VOTE_S * sr))
+    edges = np.arange(0, len(heard), step)
+    added = lambda x, y: np.add.reduceat(x.astype(np.float64) * y, edges)  # noqa: E731
+
+    def off(side: np.ndarray, part: slice) -> tuple[np.ndarray, np.ndarray]:
+        """The squared error of following ``side``, per sample and per vote, at the lag that fits its own end of the stretch
+        best."""
+        lags = [side[i : i + len(heard)] for i in range(2 * JOIN_ALIGN + 1)]
+        best = min(lags, key=lambda s: float(np.square(heard[part] - s[part], dtype=np.float64).sum()))
+        power, both = added(best, best), added(heard, best)
+        gain = np.clip(both / np.maximum(power, 1e-60), 0.0, 1.0) if faded else 1.0
+        votes = np.maximum(added(heard, heard) - 2 * gain * both + gain**2 * power, 0.0)
+        return np.square(heard - best, dtype=np.float64), votes
+
+    want, slack = min(max(n + round(planned * sr), 0), len(heard)), round(_join_slack_s(fps, faded) * sr)
+    (ea, sa), (eb, sb) = (
+        off(before, slice(0, max(1, min(n, want) - slack))),
+        off(after, slice(min(len(heard) - 1, max(n, want) + slack), None)),
+    )
+    late = _all_late(heard, np.concatenate([before[JOIN_ALIGN : JOIN_ALIGN + want], after[JOIN_ALIGN + want : -JOIN_ALIGN]]))
+    if late is not None and abs(late) > slack:
+        return round((want + late - n) * fps / sr, 2)
+    told = np.maximum(sa, sb) > 2 * step * JOIN_QUIET**2
+    after_it = np.where(told, sa**2 / np.maximum(sa**2 + sb**2, 1e-60), 0.5)  # 0: heard as the one side has it, 1: as the other
+    cost = np.concatenate([[0.0], np.cumsum(after_it)]) + np.concatenate([np.cumsum(1 - after_it[::-1])[::-1], [0.0]])
+    at = np.minimum(np.arange(len(cost)) * step, len(heard))
+    near = np.flatnonzero(np.abs(at - want) <= slack + step / 2)
+    best = int(np.argmin(cost))
+    if abs(int(at[best]) - want) > slack:
+        apart = max(1, int(np.abs(near - best).min()))
+        if float(cost[near].min() - cost[best]) < JOIN_SURE * apart:
+            return None  # most of what is heard between the two is neither side, or both
+    fine = np.concatenate([[0.0], np.cumsum(ea)]) + np.concatenate([np.cumsum(eb[::-1])[::-1], [0.0]])
+    lo, hi = max(0, int(at[best]) - step), min(len(heard), int(at[best]) + step)
+    return round((lo + int(np.argmin(fine[lo : hi + 1])) - n) * fps / sr, 2)
+
+
+def _all_late(heard: np.ndarray, planned: np.ndarray) -> int | None:
+    """How many samples later the whole stretch is heard than planned, where it is the same sound but not in its place:
+    then neither side explains it. None where it is in its place, or is another sound."""
+    power = float(np.sqrt(np.square(heard, dtype=np.float64).sum() * np.square(planned, dtype=np.float64).sum()))
+    if power <= len(heard) * JOIN_QUIET**2 or float(heard @ planned) > 0.5 * power:
+        return None
+    size = 2 ** math.ceil(math.log2(2 * len(heard)))
+    fits = np.fft.irfft(np.fft.rfft(heard, size) * np.conj(np.fft.rfft(planned, size)), size)
+    lag = int(np.argmax(fits))
+    return (lag if lag < size // 2 else lag - size) if float(fits[lag]) > 0.6 * power else None
+
+
+def join_sync_gate(r: QARun) -> None:
+    """``join_sync``: at every join the sound changes where the plan has it: on the picture's cut, or as many frames away
+    as the join is split (``split``: a J-cut, an L-cut or a word that sounds on). Measured in the spliced voice against the
+    recording (``audio_offset`` lines the delivered sound up with it). The picture is measured in the master too,
+    at every split join and at up to ``JOIN_LOOKS`` straight ones, where nothing else changes near it."""
+    pieces, voice, edit = r.edl.get("pieces") or [], r.ctx.w("voice.wav"), r.ctx.w("voice_edit.wav")
+    if len(pieces) < 2 or not voice.exists() or not edit.exists() or any("src0" not in p or "out0" not in p for p in pieces):
+        return
+    import soundfile as sf  # noqa: PLC0415
+
+    rates = {f: sf.info(str(f)).samplerate for f in (voice, edit)}
+    sr = rates[edit]
+    # the picture: every split join, and of the others as many as a long edit has time for, spread over it
+    plain = [k for k in range(1, len(pieces)) if not pieces[k].get("split")]
+    looked = {k for k in range(1, len(pieces)) if pieces[k].get("split")} | set(
+        plain[:: max(1, math.ceil(len(plain) / JOIN_LOOKS))]
+    )
+    looked = looked if r.master.exists() else set()
+    changes = planned_changes(r) | _scenes_shown(r) if looked else set()
+    head, rows, wrong = round(master_offset_s(r.edl, r.master_json) * r.fps), [], []
+    starts = _heard_starts(pieces, rates[voice], sr)
+    faded = str(r.ctx.p("audio.joins", "crossfade")) != "crossfade" and float(r.ctx.p("cut.fade_ms", 30)) > JOIN_LONG_FADE_MS
+    for k, (p, q) in enumerate(zip(pieces, pieces[1:]), 1):
+        split = q.get("split") or {}
+        if int(p["f1"]) != int(q["f0"]) or p.get("loud") or abs(float(q["src0"]) - float(p["src1"])) < 0.5 / r.fps:
+            continue
+        plan = float(split.get("s") or 0.0)
+        cut, look, edge = starts[k][0] - round(plan * sr), round(JOIN_LOOK_S * sr), round(JOIN_EDGE_S * sr)
+        # no further than the two pieces are heard: behind them comes the next join
+        left, right = min(look, cut - starts[k - 1][0] - edge), min(look, starts[k][1] - cut - edge)
+        got, least = None, max(sr // 40, round((abs(plan) + _join_slack_s(r.fps, faded)) * sr))
+        if min(left, right) >= least:
+            at = (
+                (edit, cut, 0),
+                (voice, round(float(p["src1"]) * sr), JOIN_ALIGN),
+                (voice, round(float(q["src0"]) * sr), JOIN_ALIGN),
+            )
+            parts = [_sound_at(f, t - left - more, left + right + 2 * more, sr, rates[f]) for f, t, more in at]
+            got = sound_change(*parts, sr, plan, r.fps, left, faded)
+        row = {"piece": k, "out": round(float(q["out0"]), 3), "planned_frames": round(plan * r.fps, 2), "measured_frames": got}
+        rows.append(row)
+        off = got is not None and abs(got - plan * r.fps) > _join_slack_s(r.fps, faded) * r.fps + 0.05
+        if k in looked:
+            seen = _join_picture(r, head + int(q["f0"]), changes)
+            if seen is not None and abs(seen) > JOIN_TOLERANCE_F and not _join_shows(r, k, seen):
+                seen = None
+            row["picture_frames"] = seen
+            off = off or (seen is not None and abs(seen) > JOIN_TOLERANCE_F)
+        if off:
+            wrong.append(row)
+    if not rows:
+        return
+    r.info["join_sync"] = {
+        "tolerance_frames": JOIN_TOLERANCE_F, "joins": len(rows), "measured": sum(x["measured_frames"] is not None for x in rows),
+        "pictures_measured": sum(x.get("picture_frames") is not None for x in rows),
+        "split": [x for x in rows if x["planned_frames"]], "wrong": wrong,
+    }  # fmt: skip
+    r.gates["join_sync"] = not wrong
+
+
+def _heard_starts(pieces: list[dict], own: int, sr: int) -> list[tuple[int, int]]:
+    """Where every piece is heard in the spliced voice, in samples: each as long as the splice makes it (``splice_pcm``, at
+    the voice's ``own`` rate), which rounds otherwise than the plan's own times, and what is put between two (an intro)."""
+    out, t = [], round(float(pieces[0]["out0"]) * own)
+    for k, h in enumerate(heard_pieces(pieces)):
+        if k and int(pieces[k]["f0"]) != int(pieces[k - 1]["f1"]):
+            t += round((float(pieces[k]["out0"]) - float(pieces[k - 1]["out1"])) * own)
+        n = round(float(h["src1"]) * own) - round(float(h["src0"]) * own)
+        out.append((round(t * sr / own), round((t + n) * sr / own)))
+        t += n
+    return out
+
+
+def _sound_at(path: Path, start: int, count: int, sr: int, own: int) -> np.ndarray:
+    """``count`` mono samples at ``sr`` from sample ``start`` of a file recorded at ``own`` samples a second."""
+    import soundfile as sf  # noqa: PLC0415
+
+    pad = max(0, -start)  # before the file starts there is nothing
+    start, count = start + pad, count - pad
+    x = sf.read(str(path), start=start * own // sr, frames=math.ceil(count * own / sr), dtype="float32", always_2d=True)[0]
+    x = x.mean(axis=1)
+    if own != sr:
+        from scipy.signal import resample_poly  # noqa: PLC0415
+
+        x = resample_poly(x, sr, own).astype(np.float32)
+    return np.pad(x[:count], (pad, max(0, count - len(x))))
+
+
+def _join_picture(r: QARun, frame: int, planned: set[int]) -> int | None:
+    """How many frames after master frame ``frame`` the picture of the join there really changes; None where another planned
+    change lies near it, or where no change shows."""
+    first = max(0, frame - VL.BEFORE)
+    if any(first <= f < frame + VL.AFTER and abs(f - frame) > 1 for f in planned):
+        return None
+    frames = gray_frames(r.master, first, VL.BEFORE + VL.AFTER, r.fps)
+    if len(frames) < 3 or frame <= first:
+        return None
+    step = np.concatenate([[0.0], np.abs(np.diff(frames.astype(np.int16), axis=0)).mean(axis=(1, 2))])
+    at = seen_cut(step, frame - first, VL.AFTER)  # one step that stands well out of everything around it, or no verdict
+    return None if at is None else at + first - frame
+
+
+def _join_shows(r: QARun, k: int, at: int) -> bool:
+    """Whether the change found ``at`` frames from the join into piece ``k`` can be that join: the recording looks different
+    on its two sides, and does not itself change that far from it (a box that pops up on a slide)."""
+    ing, pieces = r.art("work/ingest.json", "ingest", {}) or {}, r.edl["pieces"]
+    if any(str(p.get("rush", "main")) != "main" for p in pieces[k - 1 : k + 1]):
+        return False
+    measure = importlib.import_module("rushes.stages.moves")  # by name, so that no key takes the planner in
+    sides = measure.join_windows(ing, pieces, r.fps, measure.decoded_size(ing), k, abs(at) + 3)
+    before, after = ([np.asarray(x.convert("L"), np.int16) for x in side] for side in sides)
+    if not before or not after:
+        return False
+    join = float(np.abs(before[0] - after[0]).mean())
+    plays = after if at > 0 else before  # nearest the join first
+    own = [float(np.abs(a - b).mean()) for a, b in zip(plays, plays[1:])]
+    return join >= JOIN_SHOWS and join >= 2 * max(own[max(0, abs(at) - 3) :], default=0.0)
+
+
+def _scenes_shown(r: QARun) -> set[int]:
+    """Master frames where the recording itself cuts to another picture inside a piece."""
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    head = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    return {
+        head + int(p["f0"]) + round((float(x["t"]) - float(p["src0"])) * r.fps)
+        for x in main.get("scenes") or []
+        for p in r.edl["pieces"]
+        if float(p["src0"]) + 0.02 < float(x["t"]) < float(p["src1"]) - 0.02
+    }
+
+
 def scene_cut_in_piece_gate(r: QARun) -> None:
     """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
     damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
@@ -2469,7 +2746,7 @@ def disfluency_family(r: QARun) -> None:
     are heard (``speech_words``), so captions that show a phrase once (``captions.clean_repeats``) never hide one.
     ``edit_no_repeats``: no phrase of 3+ words twice in a row and, with the matching key on, no false start or repeated
     phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them.
-    Words an edits.json ``keep_trims`` veto keeps are allowed. So are the ones the cut found and refused to take out
+    Words an edits.json ``keep_trims`` veto keeps are allowed, and those the approved storyboard shows. So are the ones the cut found and refused to take out
     (trims.json ``action: keep`` with a ``why`` of ``trims.NO_ROOM``): no setting or second run removes them, so they
     are a notice with that reason (``info.disfluency.kept``), not a failure. ``unaligned`` counts only where the aligner
     ran: without it the times can still be had. A take with no trim key on has none of these gates."""
@@ -2485,6 +2762,7 @@ def disfluency_family(r: QARun) -> None:
     def leftovers(ow: list, skip: set[int], written: bool = False) -> tuple[dict, set[int]]:
         words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
         allowed = _trim_positions(r, len(words), skip, ("veto",) if written else ("veto", *refused))
+        allowed |= _shown_positions(r, len(words), skip)
         left = trimlib.leftovers(
             words,
             str(ctx.p("transcribe.language", "en")),
@@ -2794,6 +3072,20 @@ def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> 
     return {p for p, i in enumerate(idx) if i in kept} if len(idx) == n else set()
 
 
+def _shown_positions(r: QARun, n: int, skip: set[int]) -> set[int]:
+    """Positions in ``n`` output words (as ``_trim_positions``) of the words the approved storyboard shows."""
+    from ..storyboard import pins  # noqa: PLC0415
+    from .captions import source_indices  # noqa: PLC0415
+
+    shown = {i for a in pins.asks(r.ctx, "cut") for i in a.get("sure") or []}
+    if not shown or not (r.ctx.outdir / "work/words.json").exists():
+        return set()
+    words = r.art("work/words.json", "words", [])
+    words = words.get("words", []) if isinstance(words, dict) else words
+    idx = source_indices(words, r.edl["pieces"], skip)
+    return {p for p, i in enumerate(idx) if i in shown} if len(idx) == n else set()
+
+
 def _caption_sentences(r: QARun, n: int, skip: set[int]) -> dict[int, int] | None:
     """Output word position (the transcript less the word indices ``skip``) -> transcript sentence
     (``work/sentences.json``), so the disfluency gates read sentences as the cut did (``rushes.trims.detect``
@@ -2994,6 +3286,31 @@ def picture_layer_family(r: QARun) -> None:
     g, info = picture_layer_gates(r.ctx, r.Q)
     r.gates.update(g)
     r.info.update(info)
+    blended_hands(r)
+
+
+def blended_hands(r: QARun) -> None:
+    """``moves_soft_pose``, measured: the frames of every dissolve between two views of the speaker are read from the
+    recording again, and one whose hands, arms or body are in two places fails, whatever the plan says of it (#1000)."""
+    drawn = (r.art("work/moves.json", "moves", {}) or {}).get("dissolves") or []
+    if not drawn:
+        return
+    measure = importlib.import_module("rushes.stages.moves")  # by name: stages that read qa must not key on the planner
+    ing = r.art("work/ingest.json", "ingest", {}) or {}
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    faces = (main.get("faces") or []) if main.get("face_engine") else []  # what the planner knew of the speaker
+    rows = (r.art("work/screen.json", "screen", {}) or {}).get("decisions") or []
+    screens = {int(x["piece"]) for x in rows if x.get("source") == "screen"}
+    bad = measure.blend_check(ing, r.edl["pieces"], r.fps, measure.decoded_size(ing), drawn, faces, screens)
+    unread = [b["f"] for b in bad if "unread" in b]
+    bad = [b for b in bad if "unread" not in b]
+    moves = r.info.setdefault("moves", {})
+    moves["blended_hands"] = bad
+    if unread:
+        r.notices.append(f"moves: the frames of {len(unread)} blended cut(s) could not be read, so the hands were not checked")
+    if bad:
+        moves["mixed_pose_dissolves"] = sorted({*moves.get("mixed_pose_dissolves", []), *(b["f"] for b in bad)})
+        r.gates["moves_soft_pose"] = False
 
 
 # ------------------------------------------------------------------------------------------------ interior alpha health
@@ -3913,13 +4230,12 @@ def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last
 def voice_lead_gate(r: QARun) -> None:
     """``voice_lead`` (``cut.voice_lead_frames``): at every picture change the stages tied to the voice (B-roll, layout
     switches, full-frame cards), the voice leads the picture, or trails it, by more than 0 and at most
-    ``VL.LIMIT_FRAMES`` frames. Both are measured in the master: the voice's edge in its level, the picture's in the
+    ``VL.LIMIT_FRAMES`` frames (more where ``cut.split_edits`` gives a video with many frames a second a longer lead). Both are measured in the master: the voice's edge in its level, the picture's in the
     difference between frames. A change with no pause at it, or with no visible step, is listed as not measured."""
-    if not int(r.ctx.p("cut.voice_lead_frames", 0)):
+    if not VL.overlay_lead(r.ctx.p, 30.0):
         return
-    changes = [
-        dict(s["voice"], id=s["id"]) for s in (r.art("work/broll.json", "broll", {}) or {}).get("spans") or [] if s.get("voice")
-    ]
+    spans = (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+    changes = [dict(s[side], id=s["id"]) for s in spans for side in ("voice", "voice_out") if s.get(side)]
     changes += [dict(s, id="layout") for s in (r.art("work/layout.json", "layout", {}) or {}).get("switches") or []]
     changes += [
         dict(c["voice"], id=c["id"])
@@ -3937,10 +4253,12 @@ def voice_lead_gate(r: QARun) -> None:
     thr = edgelib.speech_relative_floor(env) + edgelib.VOICED_DB
     offset = master_offset_s(r.edl, r.master_json)
     off = round(offset * fps)
+    joins = [off + int(p["f0"]) for p in r.edl.get("pieces") or [] if "f0" in p]
     rows = []
     for c in sorted(changes, key=lambda c: c["f"]):
         first = max(0, off + int(c["f"]) - VL.BEFORE)
-        seen = VL.measure_picture(gray_frames(r.master, first, VL.BEFORE + VL.AFTER, fps), first)
+        others = [f for f in joins if abs(f - off - int(c["f"])) > 1]
+        seen = VL.measure_picture(gray_frames(r.master, first, VL.BEFORE + VL.AFTER, fps), first, others)
         heard = VL.measure_voice(env, thr, c, fps, offset)
         row = {
             "id": c["id"],
@@ -3953,10 +4271,11 @@ def voice_lead_gate(r: QARun) -> None:
         else:
             row["measured_frames"] = round((seen / fps - heard) * fps * (1 if c["lead"] > 0 else -1), 1)
         rows.append(row)
-    r.info["voice_lead"] = {"limit_frames": VL.LIMIT_FRAMES, "changes": rows}
+    limit = max(VL.LIMIT_FRAMES, abs(VL.overlay_lead(r.ctx.p, fps)) + VL.LIMIT_FRAMES - VL.MAX_FRAMES)
+    r.info["voice_lead"] = {"limit_frames": limit, "changes": rows}
     measured = [row["measured_frames"] for row in rows if row["measured_frames"] is not None]
     if measured:
-        r.gates["voice_lead"] = all(0 < m <= VL.LIMIT_FRAMES for m in measured)
+        r.gates["voice_lead"] = all(0 < m <= limit for m in measured)
 
 
 def final_picture_family(r: QARun) -> None:
@@ -3993,12 +4312,13 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
     pictures and caption-layer entries aside) enters the band while a caption is on screen. A cut-out is checked
     against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate).
 
-    One move is the captions stage's own and is not drift: a cue it raised clear of text inside the B-roll under it
-    (``lifted = "broll_text"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
-    hide), at most ``MAX_LIFT`` above the band's baseline, never lower. Those cues are listed in ``lifted`` and
+    One move is the captions stage's own and is not drift: a cue it raised clear of what the B-roll under it shows
+    (``lifted = "broll_text"`` or ``"broll_data"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
+    hide), at most ``MAX_LIFT`` above the band's baseline or at the top of the frame (``slot = "top"``: the upper third),
+    never lower. Those cues are listed in ``lifted`` and
     their actual boxes are checked for overlays as well as the band (the room above the band is not reserved, so an
     overlay placed there after the lift would cover them). ``caption_broll_text`` judges the lift itself."""
-    from ..broll_text import MAX_LIFT  # noqa: PLC0415
+    from ..broll_text import LIFTED, MAX_LIFT, TOP_THIRD  # noqa: PLC0415
 
     if not placement.get("band"):
         return None, {}
@@ -4007,7 +4327,10 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
 
     def text_lift(c: dict) -> bool:
         rise = band.baseline - float(c["baseline"])
-        return c.get("lifted") == "broll_text" and bool(c.get("box")) and 0 < rise * H <= MAX_LIFT * H + tol
+        if c.get("lifted") not in LIFTED or not c.get("box") or rise <= 0:
+            return False
+        at_top = c.get("slot") == "top" and float(c["box"][1]) + float(c["box"][3]) <= TOP_THIRD
+        return at_top or rise * H <= MAX_LIFT * H + tol
 
     cues = [c for c in placement.get("cues") or [] if "baseline" in c]
     off = [c for c in cues if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6]
@@ -4141,32 +4464,40 @@ def caption_legibility_check(
     text: float = 255.0,
     scrim: float = 16.0,
     edge_contrast: float = 0.0,
+    look: Any = None,  # caption_scrim.WordLook: how the coloured words are drawn
+    colours: Callable[[dict], list[str]] = lambda c: [],
 ) -> tuple[bool | None, dict]:
     """``caption_legibility``: at each cue's sample times (``caption_scrim.sample_times``; over a B-roll span, its start,
     middle and end) the picture under the cue's box (``frame_at``: the composited picture without the captions) is
     darkened by the scrim the cue was given (``scrim`` opacity in the placement record, only inside ``scrim_t0``..``scrim_t1``
     when the scrim lives with part of the cue, none without) and measured: a
     cue fails when that background is busy (strong-edge share above ``busy_max``) and its brightest detail comes within
-    ``min_contrast`` of the text (``caption_scrim.illegible``). ``(None, info)`` when no picture could be read."""
+    ``min_contrast`` of the text (``caption_scrim.illegible``). The words painted in another colour (``colours(cue)``,
+    drawn as ``look`` says) are measured with their own (``WordLook.fault``): a word also fails when the picture under it
+    has nearly its colour. ``(None, info)`` when no picture could be read."""
     from .. import caption_scrim as cs  # noqa: PLC0415
 
     bad, looked = [], 0
     for c in cues:
         if not c.get("box"):
             continue
-        full = float(c.get("scrim") or 0.0)
-        s0, s1 = float(c.get("scrim_t0", c["t0"])), float(c.get("scrim_t1", c["t1"]))  # the scrim may live with part of the cue
         for t in cs.sample_times(float(c["t0"]), float(c["t1"]), windows):
             g = frame_at(t)
             if g is None:
                 continue
             looked += 1
-            op = full if s0 <= t < s1 else 0.0
+            op = cs.scrim_at(c, t)
             leg = cs.legibility(cs.crop(g, tuple(c["box"])), op, text, scrim)
             if c.get("style") != "halo":
                 leg["contrast"] = max(leg["contrast"], edge_contrast)
             if cs.illegible(leg, busy_max, min_contrast):
                 bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **leg})
+                break
+            in_colour = getattr(frame_at, "colour", None)
+            rgb = in_colour(t) if look is not None and in_colour is not None else None
+            faults = (look.fault(g, rgb, c, x, op, busy_max, min_contrast) for x in (colours(c) if rgb is not None else []))
+            if fault := next((f for f in faults if f), None):
+                bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **fault})
                 break
     if not looked:
         return None, {"note": "no picture under the captions could be read"}
@@ -4188,7 +4519,7 @@ def caption_legibility_family(r: QARun) -> None:
     """``caption_legibility`` on the burned running captions (`caption_legibility_check`)."""
     from .. import caption_scrim as cs  # noqa: PLC0415
     from .broll import load_spans  # noqa: PLC0415
-    from .captions import picture_frames  # noqa: PLC0415
+    from .captions import picture_frames, word_colours, word_look  # noqa: PLC0415
 
     if not r.master_json.get("captions_burned", False):
         return
@@ -4199,21 +4530,22 @@ def caption_legibility_family(r: QARun) -> None:
     if not cues:
         return
     spans = load_spans(r.ctx)
-    frame_at = picture_frames(r.ctx, cues, from_dicts(r.edl["pieces"], r.fps), spans)
+    brand = r.ctx.profile.section("brand_values")
+    C = r.ctx.profile.section("captions")
+    # what each caption paints, as the profile asks and the captions stage recorded it (its marked words; a caption it
+    # left in the plain colour paints nothing: ``caption_alignment`` checks that in the burned track)
+    marked = {round(float(c["t0"]), 3): bool(c.get("accents")) for c in cj.get("cues") or []}
+    paints = lambda c: (  # noqa: E731
+        [] if c.get("highlight") == "plain" else word_colours(C, brand, marked.get(round(float(c["t0"]), 3), False))
+    )
+    frame_at = picture_frames(r.ctx, cues, from_dicts(r.edl["pieces"], r.fps), spans, any(paints(c) for c in cues))
     if frame_at is None:
         r.info["caption_legibility"] = {"note": "no picture under the captions could be read"}
         return
-    brand = r.ctx.profile.section("brand_values")
-    C = r.ctx.profile.section("captions")
-    from .captions import active_colour, highlight_mode  # noqa: PLC0415
-
     edge = _gray_of(brand.get("outline_color"), 16.0)
     ink = _gray_of(brand.get("text_color"), 255.0)
-    colours = [ink]
-    if highlight_mode(C) in ("spoken", "both"):
-        colours.append(_gray_of(active_colour(brand), ink))
-    stroke = float(C.get("outline", 0)) * float(C.get("size", 0)) * r.size[1]
-    contrast = min(cs.contrast(c, edge) for c in colours) if stroke >= 1 and not C.get("box") else 0
+    look = word_look(C, brand, r.size[1])
+    contrast = cs.contrast(ink, edge) if look.crisp else 0
     ok, info = caption_legibility_check(
         cues,
         frame_at,
@@ -4223,6 +4555,8 @@ def caption_legibility_family(r: QARun) -> None:
         ink,
         edge,
         contrast,
+        look,
+        paints,
     )
     r.info["caption_legibility"] = info
     if ok is not None:
@@ -4381,7 +4715,7 @@ def tools_family(r: QARun) -> None:
     for row in unexpected:
         message = f"{row['best']}: {toolreport.line(row)}"
         r.notices.append(message)
-        ctx.events.notice("warning", message, fix=row["fix"])
+        ctx.events.notice("warning", message, fix=row["fix"], video_t=row.get("at"))
         log(f"qa: {message}")
     if failures or lost:
         jobs = [f"{row['job']} ({row['best']})" for row in failures] + [f"{label} (editing skills)" for label in lost]
@@ -4459,6 +4793,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     subject_exposure_family,
     tail_continuity_gate,
     lip_sync_gate,
+    join_sync_gate,
     screen_master_gates,
     edit_gates,
     static_stretch_gate,
@@ -4883,13 +5218,14 @@ def _uses_asr(ctx: Ctx) -> bool:
         "render.intro",
         "stages.skip",
         "audio.chain",
+        *("audio.joins", "cut.fade_ms"),  # join_sync: how long the parts fade at a join
         "picture.layout",
         *("audio.denoise", "sound.sfx", "sound.sfx_source"),
         *("audio.music", "sound.library", "sound.music"),  # cuts_on_beat: the track the cut was laid on
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
-        *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),
+        *("cut.max_restart_words", *VL.READS, "transcribe"),
         # master_speech: the recogniser that reads the master (qa.retranscribe)
         *("asr", "hardware.accel", "hardware.remote", "hardware.remote_families", "plugins.allow"),
     ],

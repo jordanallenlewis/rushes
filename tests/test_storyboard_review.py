@@ -174,6 +174,14 @@ def test_a_title_that_does_not_fit_gets_another_title(setup, monkeypatch):
     assert not any(f["check"] == "promise" and not f["kept"] for f in doc["review"])
 
 
+def test_the_video_does_not_end_earlier_where_the_voice_runs_on(setup):
+    st, plan, *_ = setup
+    n = [k for k in plan.order if k not in plan.drop and st.by_n[k]["last"]][-2]
+    assert review.repair(st, plan, fault(fix="end_on", first=n))[0] is not None
+    st.by_n[n]["no_end"] = True
+    assert review.repair(st, plan, fault(fix="end_on", first=n)) == (None, board.NO_END)
+
+
 def test_a_better_title_is_a_repair(setup):
     st, plan, *_ = setup
     plan.title = "The boat"

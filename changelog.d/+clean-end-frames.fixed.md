@@ -1,0 +1,1 @@
+A video whose last word is followed closely by a sentence that was cut no longer ends on the first sound of that sentence at 24 or 25 pictures a second, and no longer fails the final check for a beat that is short by less than a thousandth of a second.

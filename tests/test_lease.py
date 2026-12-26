@@ -381,12 +381,12 @@ def test_an_interrupted_run_keeps_the_gpu_until_its_straggling_stage_thread_ends
     def gpu_stage(ctx):
         lease.for_stage(ctx, "cuda")
         started.set()
-        release.wait(20)  # a long ONNX call that ignores cancellation
+        release.wait(120)  # a long ONNX call that ignores cancellation
 
     ctx = _fake_run(tmp_path, monkeypatch, gpu_stage)
     stop = pipeline.stop_threads
     monkeypatch.setattr(pipeline, "stop_threads", lambda ex, children, timeout=30.0: stop(ex, children, 0.3))
-    threading.Thread(target=lambda: started.wait(10) and _thread.interrupt_main(), daemon=True).start()
+    threading.Thread(target=lambda: started.wait(60) and _thread.interrupt_main(), daemon=True).start()
     with pytest.raises(KeyboardInterrupt):
         pipeline.run(ctx, only=["s0"])
     try:

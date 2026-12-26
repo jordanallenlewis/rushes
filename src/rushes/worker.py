@@ -859,6 +859,7 @@ class Worker:
         self.preparation.audit = _log
         self.active_lock = self.preparation.lock
         self.pending_cancel: dict[str, float] = {}
+        self._job_started = threading.Event()
         self._machine: str | None = None
         self.blob_lock = threading.Lock()
         self.last_request = time.monotonic()
@@ -1114,8 +1115,12 @@ class Worker:
 
     # ---- jobs
     def _watch_leases(self) -> None:
-        while True:
-            time.sleep(0.1)
+        while not self._closed or self.active:  # after `close` until the last running job has ended
+            if self.active or self.pending_cancel:
+                time.sleep(0.1)
+            else:  # an idle worker rests until a job starts
+                self._job_started.wait(1.0)
+                self._job_started.clear()
             now = time.monotonic()
             with self.active_lock:
                 controls = list(self.active.values())
@@ -1136,6 +1141,8 @@ class Worker:
             raise EngineError("protocol", f"job lease must be {MIN_LEASE_S:g}..{MAX_LEASE_S:g} seconds")
         control = JobControl(jid, lease)
         with self.active_lock:
+            if self._closed:  # the watcher ends with the last job: nobody would end the lease of a new one
+                raise EngineError("unavailable", "the worker is stopping")
             if self.preparation.job.get("state") == "downloading":
                 raise EngineError("unavailable", "Downloading missing parts. Try again shortly.")
             if jid in self.active:
@@ -1143,6 +1150,7 @@ class Worker:
             self.active[jid] = control
             if self.pending_cancel.pop(jid, None) is not None:
                 control.cancel("client request")
+        self._job_started.set()
         return control
 
     def _finish_job(self, control: JobControl) -> None:
@@ -1724,7 +1732,8 @@ class Worker:
         with self._warm_lock:
             if self._closed:
                 return
-            self._closed = True
+            with self.active_lock:  # so that every job is there before the watcher asks whether one still runs
+                self._closed = True
             children = list(self._warm_children)
         for child in children:
             self._stop_warm_child(child, graceful=not child.busy)

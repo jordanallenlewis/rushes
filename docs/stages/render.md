@@ -33,8 +33,27 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
   joined to the mix as PCM. Each sting part is trimmed to its counted CFR frame span and its joins dissolve in place
   for `render.bumper_transition_s` (0.3 s by default), changing no part or master frame count; 0 explicitly requests
   hard cuts. An after-hook sting also lets the presenter's natural post-word tail finish under its opening audio. The
-  parts are read as one ffconcat list with explicit durations and encoded once for
+  parts are made several at a time (below) and read as one ffconcat list with explicit durations and encoded once for
   delivery; audio and picture must end within one frame of each other.
+
+**Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
+step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
+memory that is free when the next one is about to start. One always runs, with fewer threads when memory is short. A long part is split first, unless the plan
+has a filter that remembers earlier pictures (denoising) or the recording has few keyframes. The frames, the order of the parts and the live picture are
+the same as one after another. H.264 and HEVC recordings are decoded on an NVIDIA card when its pictures match the
+software decode byte for byte.
+
+**Uneven frame times.** A screen recorder writes a picture only when something changes. Every read starts from a
+keyframe that is shown before the piece begins, so a piece that begins while nothing changes shows the picture that stood
+there. FFmpeg finds a place in MP4, MOV and MPEG streams by when pictures are decoded, which can be seconds before they
+are shown, so Rushes asks which keyframe a seek lands on and goes back until one is right. Where none is (or
+where an editor took a stretch out of an MP4 or MOV file without encoding it again), the recording is read from its
+start: slower, never another picture; the event stream says so for a file cut that way. Where the
+picture ends before its file does, the last picture is held to the planned length. The log says so, and for half a second
+or longer the event stream too: in the ingest step, or in the render step for a project whose ingest did not know. A plan
+that asks for more than half a second past the end of the file, and past the hold the ingest planned, fails: the
+recording was replaced by a shorter one. The camera in the corner may stop before the main recording does: its last
+picture is held to the end. The fast path hands an edit whose recording ends early to the window path.
 
 **Colour** is decided once per render: the source's tags when it has a known matrix, otherwise BT.709 for HD (720 lines
 and up) and BT.601 (smpte170m) for SD, always limited range. Every picture run is tagged with it, RGB(A) overlays are

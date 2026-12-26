@@ -39,16 +39,29 @@ def _peaks(wav: Path, n: int) -> np.ndarray:
     return np.concatenate(got) if got else np.zeros(0, np.float32)
 
 
-def _dips(over: np.ndarray, gains: np.ndarray, n: int, sr: int) -> np.ndarray:
-    """A gain for ``n`` samples: ``gains`` round the blocks ``over``, 1 elsewhere, with straight ramps between."""
+def _dips(over: np.ndarray, gains: np.ndarray, n: int, sr: int, start: int = 0) -> np.ndarray:
+    """A gain for ``n`` samples from ``start``: ``gains`` round the blocks ``over``, 1 elsewhere, with straight ramps
+    between."""
     step, hold, ramp = (round(sr * s) for s in (STEP_S, HOLD_S, RAMP_S))
     g = np.ones(n, np.float32)
     shape = np.concatenate([np.linspace(0, 1, ramp), np.ones(step + 2 * hold), np.linspace(1, 0, ramp)]).astype(np.float32)
     for k, gain in zip(over, gains, strict=True):
-        at = int(k) * step - hold - ramp
+        at = int(k) * step - hold - ramp - start
         a, b = max(0, at), min(n, at + len(shape))
-        g[a:b] = np.minimum(g[a:b], 1 - (1 - gain) * shape[a - at : b - at])
+        if b > a:
+            g[a:b] = np.minimum(g[a:b], 1 - (1 - gain) * shape[a - at : b - at])
     return g
+
+
+def _turned_down(src: Path, dst: Path, over: np.ndarray, gains: np.ndarray, n: int) -> None:
+    """The first ``n`` samples of ``src`` (silence where it is shorter) with the dips of `_dips`, block by block."""
+    import soundfile as sf  # noqa: PLC0415
+
+    with sf.SoundFile(src) as f, sf.SoundFile(dst, "w", f.samplerate, f.channels, "FLOAT", format="RF64") as out:
+        for at in range(0, n, size := f.samplerate * _CHUNK_S):
+            m = min(size, n - at)
+            x = f.read(m, dtype="float32", always_2d=True, fill_value=0.0)
+            out.write(x * _dips(over, gains, m, f.samplerate, at)[:, None])
 
 
 def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
@@ -80,14 +93,14 @@ def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
         first = best = float(got.max()) if got.size else 0.0
         if best <= limit:
             return False
-        x, sr = sf.read(mix, frames=n, dtype="float32", always_2d=True)
-        x = np.pad(x, ((0, n - len(x)), (0, 0)))
-        made = None
+        made, source = None, mix
         for k in range(ROUNDS):
             over = np.flatnonzero(got > limit)
-            x *= _dips(over, aim / got[over], n, sr)[:, None]
-            quieter, out = d / "mix.wav", d / f"{k}{video.suffix}"
-            sf.write(quieter, x, sr, subtype="FLOAT", format="RF64")
+            quieter, out = d / f"mix{k}.wav", d / f"{k}{video.suffix}"
+            _turned_down(source, quieter, over, aim / got[over], n)
+            if source != mix:
+                source.unlink()
+            source = quieter
 
             copy = [
                 "ffmpeg",

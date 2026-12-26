@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { waitIdle } from './util';
+import { drawn, waitIdle } from './util';
 
 test('take list shows single and multi-file takes', async ({ page }) => {
   await page.goto('');
@@ -16,6 +16,7 @@ test('take list shows single and multi-file takes', async ({ page }) => {
 
 test('shortcut sheet opens with ? and closes with Escape', async ({ page }) => {
   await page.goto('');
+  await drawn(page);
   await page.keyboard.press('Shift+?');
   const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(sheet).toBeVisible();

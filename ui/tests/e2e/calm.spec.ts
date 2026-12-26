@@ -247,7 +247,9 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
         }
       }).observe({ type: 'layout-shift', buffered: true });
     });
-    await page.goto(hash); // the first visit notes what this server can do
+    // The first visit notes what this server can do. The account row is noted last, once the shared styles have answered:
+    // a reload before that finds nothing noted, and then a row does arrive late.
+    await page.goto(hash);
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toBeVisible();
     await expect(page.locator('.sidebar').getByTestId('account-entry')).toBeVisible(); // its place is kept from the next visit on
     await page.reload();
@@ -288,6 +290,19 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
     await expect(page.getByText('Creating projects is not available')).toHaveCount(0);
     await page.waitForTimeout(1200);
     expect((await card.boundingBox())!.y).toBe(y);
+  });
+
+  test('the project list says nothing about the server before the server has answered', async ({ page }) => {
+    // the list came before the answer to "what can you do": for that moment the page said new projects cannot be made here
+    let answer = () => {};
+    const held = new Promise<void>((done) => { answer = done; });
+    await page.route(/\/api\/contract/, async (route) => { await held; await route.continue(); });
+    await page.goto('#/');
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    await expect(page.locator('.cap-note')).toHaveCount(0);
+    answer();
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'New project' })).toBeVisible();
+    await expect(page.locator('.cap-note')).toHaveCount(0);
   });
 
   test('the parts and rows of the settings do not move when the server has answered', async ({ page }) => {

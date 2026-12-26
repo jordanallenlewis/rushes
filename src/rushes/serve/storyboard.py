@@ -12,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, origin, procs
+from .. import edit_log, hearing, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -143,17 +144,25 @@ class Boards:
         """File -> its words as last heard."""
         out = {}
         for name, row in files.items():
-            kept = sorted((take / "_rushes" / read.LOOK_DIR / row["key"]).glob("words-*.json"), key=lambda p: p.stat().st_mtime)
-            got = read._load(kept[-1]) if kept else None
+            got = hearing.newest(take / "_rushes" / read.LOOK_DIR / row["key"])
             out[name] = got["words"] if got else []
         return out
 
+    @staticmethod
+    def edges_ident(take: Path, doc: dict, files: dict[str, dict]) -> list:
+        """What changes when the edges of these recordings are measured anew for the style of this storyboard."""
+        tag, look = doc["made"].get("edges"), take / "_rushes" / read.LOOK_DIR
+        found = [p for r in files.values() for p in (look / r["key"]).glob(f"edges-*-{tag}.json")] if tag else []
+        return [tag, *sorted([p.parent.name, p.name, p.stat().st_mtime_ns] for p in found)]
+
     def said(self, take: Path, doc: dict, rev: str, files: dict[str, dict]) -> dict[str, dict]:
-        key = f"said:{take}:{rev}"
-        ident = tuple(sorted((n, r["key"], r["voice"]) for n, r in files.items()))
+        key, tag = f"said:{take}:{rev}", doc["made"].get("edges")
+        ident = (sorted((n, r["key"], r["voice"]) for n, r in files.items()), self.edges_ident(take, doc, files))
         if (hit := self._docs.get(key)) and hit[0] == ident:
             return hit[1]
-        got = edits.words_of(doc, self.words(take, files))
+        heard = self.words(take, files)
+        look = take / "_rushes" / read.LOOK_DIR
+        got = edits.words_of(doc, heard, {n: read.edges_kept(look / files[n]["key"], ws, tag) for n, ws in heard.items() if ws})
         self._docs[key] = (ident, got, rev)
         return got
 
@@ -262,10 +271,11 @@ def view(
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
     painted = boards.films.done
+    measured = boards.edges_ident(take, new[0], files)
     p = _profile(prof, dirs)
     have = boards.pictures(take, run, p, files)
     style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, style])
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
@@ -281,7 +291,7 @@ def view(
     return {
         "state": "ready",
         "stamp": rev_of(
-            [new[1], rev, _log_stamp(take, run), files, painted, style]
+            [new[1], rev, _log_stamp(take, run), files, painted, measured, style]
         ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
@@ -329,7 +339,7 @@ def _captions_on(prof: str, dirs: list[str]) -> bool:
 def decide(take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
     """The person approves exactly what the page shows (``seen``), or takes the approval back."""
     if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
-        approve.withdraw(run)
+        approve.withdraw(run, take, prof)
         return {"approved": False}
     seen = body.get("seen")
     if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:
@@ -525,15 +535,25 @@ class Makers:
         made = self._all.get((take, prof))
         if made and not made.over:
             made.stopped = True
-            self._signal(made, signal.SIGTERM)
-            threading.Timer(3.0, lambda: made.proc.poll() is None and self._signal(made, getattr(signal, "SIGKILL", 15))).start()
+            self._signal(made, signal.SIGTERM)  # it ends its programs itself, and knows then why they ended
+            threading.Thread(target=self._end, args=(made,)).start()
         return made.view() if made else None
+
+    @staticmethod
+    def _end(made: Making, grace_s: float = 3.0) -> None:
+        """What is left of a stopped one goes: itself when it hangs, and programs it did not end."""
+        if os.name != "posix":
+            return  # its job ended with everything in it
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            made.proc.wait(grace_s)
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # nothing is left
+            os.killpg(made.proc.pid, signal.SIGKILL)
 
     @staticmethod
     def _signal(made: Making, sig: int) -> None:
         try:
             if os.name == "posix" and made.proc.poll() is None:
-                os.killpg(made.proc.pid, sig)
+                os.kill(made.proc.pid, sig)
             elif (job := getattr(made.proc, "_rushes_job", None)) is not None:
                 procs.terminate_job(job)
             elif made.proc.poll() is None:

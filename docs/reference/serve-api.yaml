@@ -206,6 +206,70 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "409": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/look/video/{name}:
+    put:
+      tags: [cli]
+      summary: "Read the look of a finished video (raw body), as rushes profile suggest <video> --look: {id, rows, cannot, not_read, summary}"
+      description: |
+        The video streams to a private temporary folder, is read on this computer and deleted before the answer. Rows with
+        ask true could not be read well: pick is null until the person answers. The last eight readings stay in memory.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}, description: "only its ending is used"}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {schema: {type: string, format: binary}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "507": {$ref: "#/components/responses/Error"}
+  /api/look/picture:
+    post:
+      tags: [serve]
+      summary: "A still with the words as chosen: {picture}, a data address. take and file: a recording of a project; without them the sample"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, description: "the reading, from PUT /api/look/video/{name}"}
+                extends: {type: string, default: talking-head}
+                answers: {type: object, description: "row id to the id of a choice, a colour such as #ffcc00, or leave", additionalProperties: {type: string}}
+                take: {type: string}
+                file: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/look/save:
+    post:
+      tags: [cli]
+      summary: "Save a look as a new profile, as rushes profile suggest <video> --look --as NAME: {name, path, open, kept, settings}. A profile that exists is never replaced"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name]
+              properties:
+                id: {type: string, description: "the reading, from PUT /api/look/video/{name}"}
+                extends: {type: string, default: talking-head}
+                answers: {type: object, description: "row id to the id of a choice, a colour such as #ffcc00, or leave", additionalProperties: {type: string}}
+                name: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/ai:
     get:
       tags: [serve]
@@ -953,13 +1017,13 @@ paths:
   /api/profiles/{profile}/update:
     post:
       tags: [cli]
-      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes it takes it. {current: true} when there is nothing newer"
+      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, properties: {yes: {type: boolean, default: false}}}
+            schema: {type: object, additionalProperties: false, properties: {yes: {type: boolean, default: false}, seen: {type: integer, minimum: 1}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1023,7 +1087,7 @@ paths:
   /api/hub:
     get:
       tags: [cli]
-      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
+      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|done|failed, code, link, message} or null, look: the quick look there is or null}. Asks nobody. Never the sign-in itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1043,8 +1107,8 @@ paths:
   /api/hub/styles:
     get:
       tags: [cli]
-      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null"
-      parameters: [{name: q, in: query, schema: {type: string, maxLength: 200}}, {name: kind, in: query, schema: {enum: [camera, screen, narrated, vertical]}}, {name: pace, in: query, schema: {enum: [tight, natural, loose]}}, {name: sort, in: query, schema: {enum: [best, new, name], default: best}}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50}}]
+      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null. drawn on a card: what it is drawn from while it has no sample. With shelves=1 (alone, for the first page of everything) also shelves: [{id: featured or a kind, styles, more}], never an empty one, and a style on one of them"
+      parameters: [{name: shelves, in: query, schema: {const: "1"}}, {name: q, in: query, schema: {type: string, maxLength: 200}}, {name: kind, in: query, schema: {enum: [camera, screen, narrated, vertical]}}, {name: pace, in: query, schema: {enum: [tight, natural, loose]}}, {name: screen, in: query, description: "sorted out by this server, which reads on until some fit; page in the answer is the last one read", schema: {enum: [wide, upright, square]}}, {name: sort, in: query, schema: {enum: [best, new, name], default: best}}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50}}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1055,7 +1119,7 @@ paths:
   /api/hub/styles/{handle}/{name}:
     get:
       tags: [cli]
-      summary: "rushes profile look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your profiles that build on it) and your_versions"
+      summary: "rushes profile look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your profiles that build on it), your_versions, measured (numbers measured on the preview), used {videos, tried, version} (your own use of it, known on this computer only; version is the one a rating of yours is about: the newest of the one you tried last, the ones you have and the ones you finished a video with; 0 when that is not known) and takes {writing, rating_kind, videos} (what the hub takes now)"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1068,8 +1132,8 @@ paths:
   /api/hub/styles/{handle}/{name}/poster.jpg:
     get:
       tags: [media]
-      summary: "The style's preview picture, fetched by this server, compared with the hub's signed list and painted again as a JPEG"
-      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      summary: "The style's preview picture, fetched by this server, compared with the hub's signed list and painted again as a JPEG. 404 when that version has none"
+      parameters: [{$ref: "#/components/parameters/hub_version"}, {$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       responses:
         "200": {description: the picture, content: {image/jpeg: {}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1080,8 +1144,8 @@ paths:
   /api/hub/styles/{handle}/{name}/clip.mp4:
     get:
       tags: [media]
-      summary: "The style's preview clip (MP4, at most 8 MB), fetched by this server, compared with the hub's signed list and passed on with Range support"
-      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}, {$ref: "#/components/parameters/range"}]
+      summary: "The style's preview clip (MP4, at most 8 MB), fetched by this server, compared with the hub's signed list and passed on with Range support. 404 when that version has none"
+      parameters: [{$ref: "#/components/parameters/hub_version"}, {$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}, {$ref: "#/components/parameters/range"}]
       responses:
         "200": {description: the clip, content: {video/mp4: {}}}
         "206": {description: a part of the clip}
@@ -1094,9 +1158,9 @@ paths:
   /api/hub/styles/{handle}/{name}/compare:
     post:
       tags: [cli]
-      summary: "What the style does differently from a profile of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried}. It fetches and checks the style, and writes no profile"
+      summary: "What the style does differently from a profile of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried, settings: [{key, label, about, value, usual}], facts, drawn, gone}. Made from the style's file and lock: settings is all that the installed style does differently from the built-in one it builds on, facts and drawn are the settings of a card as they really are, gone names what this Rushes no longer has. version: the one the page shows, else the newest. It fetches and checks the style, and stores nothing of it"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [with], properties: {with: {type: string}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [with], properties: {with: {type: string}, version: {type: integer, minimum: 1}}}}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1172,13 +1236,13 @@ paths:
   /api/hub/styles/{handle}/{name}/get:
     post:
       tags: [cli]
-      summary: "rushes profile get: author, version, licence and what it changes in words {changes: [{key, label, about, value, usual}], notes, lines, question, done}. With yes it writes a profile of yours that builds on it; it never replaces one"
+      summary: "rushes profile get: author, version, licence and what it changes in words {changes: [{key, label, about, value, usual}], notes, lines, question, done}. With yes it writes a profile of yours that builds on it; it never replaces one. yes needs seen or version (400 without); 409 changed with data.latest when the version that was seen is not the newest any more, and then nothing is done"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, properties: {version: {type: integer, minimum: 1}, name: {type: string}, yes: {type: boolean, default: false}}}
+            schema: {type: object, additionalProperties: false, properties: {version: {type: integer, minimum: 1, description: "this very version, chosen on purpose"}, seen: {type: integer, minimum: 1, description: "the version the person was shown: 409 changed when it is not the newest any more"}, name: {type: string}, yes: {type: boolean, default: false}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1197,7 +1261,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, required: [name], properties: {version: {type: integer, minimum: 1}, name: {type: string}, yes: {type: boolean, default: false}}}
+            schema: {type: object, additionalProperties: false, required: [name], properties: {version: {type: integer, minimum: 1, description: "this very version, chosen on purpose"}, seen: {type: integer, minimum: 1, description: "the version the person was shown: 409 changed when it is not the newest any more"}, name: {type: string}, yes: {type: boolean, default: false}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1207,16 +1271,82 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/hub/styles/{handle}/{name}/look:
+    post:
+      tags: [serve]
+      summary: "A quick look: the first 30 seconds of a project drafted in this style, in the cache folder of this computer {id, style, take, state: running|done|failed|stopped, step, part, seconds, started, error: {message, fix} or null}. The project is only read, no list of runs has it, and it ends the look before it. It needs seen or version, as get does"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [take], properties: {take: {type: string}, version: {type: integer, minimum: 1, description: "this very version, chosen on purpose"}, seen: {type: integer, minimum: 1, description: "the version the person was shown: 409 changed when it is not the newest any more"}}}}}}
+      responses:
+        "202": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/looks/{id}:
+    get:
+      tags: [serve]
+      summary: "How that look is getting on, in the same form. data.code no_look: it is over, or another one began"
+      parameters: [{name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{12}$"}}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/hub/looks/{id}/stop:
+    post:
+      tags: [serve]
+      summary: "End it and delete what was made; also fine when it is over already"
+      parameters: [{name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{12}$"}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false}}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/hub/looks/{id}/video.mp4:
+    get:
+      tags: [media]
+      summary: "The look once it is done, with Range support"
+      parameters: [{name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{12}$"}}, {$ref: "#/components/parameters/range"}]
+      responses:
+        "200": {description: the video, content: {video/mp4: {}}}
+        "206": {description: a part of it}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/hub/saved:
+    get:
+      tags: [serve]
+      summary: "The styles somebody keeps for later, the last one first {styles: [card]}. From this computer only; asks no hub"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "Keep a style, or take it out {styles: [card]}. Tells nobody"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [style, saved], properties: {style: {type: string}, saved: {type: boolean}}}}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/hub/styles/{handle}/{name}/try:
     post:
       tags: [cli]
-      summary: "rushes profile try: start a draft of one take with the style {run_id, state, profile, style, notes}; installs no profile. The draft is /media/{take}/{profile}/draft"
+      summary: "rushes profile try: start a draft of one take with the style {run_id, state, profile, style, notes}; installs no profile. The draft is /media/{take}/{profile}/draft. It needs seen or version, as get does"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, required: [take], properties: {version: {type: integer, minimum: 1}, take: {type: string}}}
+            schema: {type: object, additionalProperties: false, required: [take], properties: {version: {type: integer, minimum: 1, description: "this very version, chosen on purpose"}, seen: {type: integer, minimum: 1, description: "the version the person was shown: 409 changed when it is not the newest any more"}, take: {type: string}}}
       responses:
         "202": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1229,13 +1359,13 @@ paths:
   /api/hub/styles/{handle}/{name}/rating:
     post:
       tags: [cli]
-      summary: "rushes profile rate, in your name and public"
+      summary: "rushes profile rate, in your name and public. Without version it is about used.version of the style, else the newest there is (the command does not look at finished videos and says the version before it asks)"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, required: [stars], properties: {version: {type: integer, minimum: 1}, stars: {type: integer, minimum: 1, maximum: 5}, aspects: {type: object, additionalProperties: {enum: [well, so-so, badly]}}, good: {type: string, maxLength: 500}, better: {type: string, maxLength: 500}}}
+            schema: {type: object, additionalProperties: false, required: [stars], properties: {version: {type: integer, minimum: 1}, stars: {type: integer, minimum: 1, maximum: 5}, aspects: {type: object, additionalProperties: {enum: [well, so-so, badly]}}, good: {type: string, maxLength: 500}, better: {type: string, maxLength: 500}, used_for: {enum: [camera, screen, narrated, vertical]}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1281,6 +1411,22 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/styles/{handle}/{name}/describe:
+    post:
+      tags: [serve]
+      summary: "Change what people read about a style of yours without a new version; what is not named stays. videos is the whole list, only where the hub keeps such links (takes.videos)"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {good_for: {type: string, maxLength: 200}, not_for: {type: string, maxLength: 200}, videos: {type: array, maxItems: 6, items: {type: object, additionalProperties: false, required: [title, url], properties: {title: {type: string, maxLength: 100}, url: {type: string, maxLength: 300}}}}}}}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /api/hub/styles/{handle}/{name}/withdraw:
@@ -1682,8 +1828,11 @@ paths:
   /api/takes/{take}/style-match:
     get:
       tags: [cli]
-      summary: "rushes style-match <take> --profile P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack} (rebuilds the review pack it measures)"
-      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      summary: "rushes style-match <take> --profile P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack, has_look, look?} (rebuilds the review pack it measures)"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: look, in: query, required: false, schema: {enum: ["1"]}, description: "also read the finished video again and compare it with the look the profile was made from (some seconds)"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1774,7 +1923,7 @@ paths:
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
-        {words: [[text, t0, t1]], before, after}; captions: part id -> [[t0, t1, text]], both in seconds of the recording.
+        {words: [[text, t0, t1]], before, after, no_start?, no_end?: [[time, why]] where it has no clean start or end}; captions: part id -> [[t0, t1, text]], both in seconds of the recording.
         files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
         /media/{take}/@light/{key}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
@@ -1890,7 +2039,7 @@ paths:
       description: |
         state: none until the cut is planned, then ready with the plan the render reads (src/rushes/serve/live_plan.py), in
         output frames: width, height, fps [num, den], frames, sources {name: {key, files, chunk, fps}} (light copies under
-        /media/{take}/@light/{key}), pieces [{at, frames, start, src0, src1, runs: [[offset, source frame, frames, held]],
+        /media/{take}/@light/{key}), pieces [{at, frames, start, src0, src1, sound0, sound1 (frames the recorded sound starts and ends after the picture, only at a split join), runs: [[offset, source frame, frames, held]],
         finished?}], colour and shades (curves and saturation), moves, framing, dissolves, layers (graphics and pictures with box, z,
         fade and their file), captions (the drawing instructions of the burned-in captions; a font under
         /media/{take}/@font/{key}), sound {mix, voice, offset, stamp} (the mix under
@@ -1995,7 +2144,7 @@ paths:
   /api/takes/{take}/versions:
     get:
       tags: [cli]
-      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned}]}, oldest first"
+      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned, signed, may_go_back}]}, oldest first (signed: it has every sign-off; may_go_back: false only for an agent, where the sign-offs are the person's and the version has none)"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -2441,6 +2590,7 @@ components:
     profile_path: {name: profile, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"}}
     hub_handle: {name: handle, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,30}$"}}
     hub_name: {name: name, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{1,60}$"}}
+    hub_version: {name: version, in: query, description: "the version the page shows; without it the newest", schema: {type: integer, minimum: 1}}
     run_id: {name: run_id, in: path, required: true, schema: {type: string}}
     t: {name: t, in: query, description: session token (sets the rushes_t_<port> cookie; a page load is redirected without it), schema: {type: string}}
     range: {name: Range, in: header, schema: {type: string, example: bytes=0-1023}}
