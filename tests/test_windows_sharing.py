@@ -1,15 +1,12 @@
 """A person shares a new Windows computer and pairs it, acted out on any system: `Pc` stands in for Windows. Its firewall
 drops what no rule lets in, its administrator question is answered by the test, and it carries out the very commands
-Rushes hands to Windows PowerShell. What Windows itself does with them only a Windows computer proves: the last test does
-that part on GitHub's own Windows runners, and the question itself (UAC) needs a person."""
+Rushes hands to Windows PowerShell. What Windows itself does with them only a Windows computer proves: a test in
+tests/test_firewall.py does that part on GitHub's own Windows runners, and the question itself (UAC) needs a person."""
 
 from __future__ import annotations
 
-import os
 import re
 import socket
-import subprocess
-import sys
 import time
 from types import SimpleNamespace
 
@@ -128,6 +125,17 @@ def test_a_new_windows_computer_shares_and_pairs(studio, pc, device, answers, bl
     assert _state(studio)["pairs"][0]["both"] is True and pc.asked == len(answers)
 
 
+def test_a_new_network_that_windows_calls_public(studio, pc):  # noqa: F811
+    """Windows often does that with a network it has not seen: no question helps then, the steps do."""
+    pc.network = "Public"
+    s = _post(studio, "/api/sharing", {"on": True})
+    assert not s["on"] and s["firewall"]["state"] == "blocked" and "Private network" in s["firewall"]["steps"][-1]
+    s = _post(studio, "/api/sharing", {"on": True})  # Try again, before anything was changed
+    assert not s["on"] and pc.asked == 0
+    pc.network = "Private"  # the person followed the steps
+    assert _shares_after(studio, pc, "no", "yes")["on"]
+
+
 def test_the_network_turns_public_and_both_devices_say_so(studio, pc, device, monkeypatch):  # noqa: F811
     """The laptop is taken to a café, or Windows forgets the kind of network: the switch is on, a code shows, and without
     this nobody would hear why the other device gets no answer."""
@@ -150,11 +158,32 @@ def test_the_network_turns_public_and_both_devices_say_so(studio, pc, device, mo
             break
         time.sleep(0.02)
     assert s["on"] and any("Private network" in step for step in s["firewall"]["steps"])
+    ask = lan.PinnedHandler.https_open
+
+    def dropped(self, req):  # noqa: ANN001, ANN202
+        if "127.0.0.41" in req.host:
+            raise TimeoutError("timed out")
+        return ask(self, req)
+
+    with monkeypatch.context() as m, tower.at():  # the other device's own screen
+        m.setattr(lan.PinnedHandler, "https_open", dropped)
+        (there,) = workers.rows()
+        assert there["state"] == "missing" and "firewall may be keeping this one out" in there["why"]
+        assert "open Hardware in Rushes and look under Others may use this device" in there["why"]
     row = _ok(studio.get("/api/workers", headers=AUTH))["workers"][0]
     assert row["reached"] is False and row["both"] is True
     pc.network = "Private"
     mesh.Keeper().tick()
     assert _state(studio)["firewall"]["kept_out"] == []
+
+
+def test_the_command_that_closes_a_port_is_shown_after_switching_off(studio, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(
+        fw, "check", lambda host, port: fw.Answer("check", "ufw is on.", (), "sudo ufw allow x", "sudo ufw delete x")
+    )
+    assert _post(studio, "/api/sharing", {"on": True})["firewall"]["command"] == "sudo ufw allow x"
+    s = _post(studio, "/api/sharing", {"on": False})
+    assert s["firewall"]["undo"] == "sudo ufw delete x" == _state(studio)["firewall"]["undo"]
 
 
 def test_nothing_stays_open_when_sharing_is_off(studio, pc, device):  # noqa: F811
@@ -176,34 +205,3 @@ def test_nothing_stays_open_when_sharing_is_off(studio, pc, device):  # noqa: F8
     assert "still there" in s["error"] and pc.rules
     s = _post(studio, "/api/sharing", {"on": False, "forget": True})
     assert s["firewall"]["permission"] is False and pc.rules == {} and s["error"] is None
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own firewall and PowerShell")
-@pytest.mark.skipif(os.environ.get("GITHUB_ACTIONS") != "true", reason="it changes the firewall of the computer it runs on")
-def test_windows_takes_the_rule_as_rushes_reads_it():
-    """On GitHub's Windows runners, which are thrown away and where the user is an administrator: the commands as they are,
-    without the question."""
-    port, exe = 48792, fw.program()
-
-    def run(script: str) -> None:
-        done = subprocess.run(
-            [fw._powershell(), "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=120
-        )
-        assert done.returncode == 0, done.stderr
-
-    def state() -> str:
-        rules = {k: v for k, v in fw._values(fw._LOCAL + r"\FirewallRules").items() if isinstance(v, str)}
-        assert len(rules) > 10
-        return fw.windows(fw.WindowsState(rules, {}, ("Private",)), HOST, port, exe).state
-
-    host = lan.lan_address()
-    if host is not None:
-        assert fw.read_windows(host).profiles[0] in ("Private", "Public", "Domain")
-    before = fw.windows(fw.WindowsState({}, {}, ("Private",)), HOST, port, exe)
-    run(fw._script((), []))
-    try:
-        run(fw.allow_script(before, port, exe))
-        assert state() == "open" and fw.permitted()
-    finally:
-        run(fw._script((), []))
-    assert not fw.permitted()

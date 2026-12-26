@@ -304,7 +304,8 @@ def windows(st: WindowsState, host: str, port: int, exe: str) -> Answer:
         f"{before}Windows keeps other devices out until you allow Rushes.",
         (
             "Press Continue. Windows then asks if an app may make changes to this device.",
-            "The question names Windows PowerShell, not Rushes: Rushes uses that part of Windows to add its permission.",
+            "The question names Windows PowerShell, not Rushes: only an administrator may change the firewall, and Rushes "
+            "uses that part of Windows to add its permission.",
             "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.",
             "No question in sight? Look for a shield in the taskbar and press it.",
         ),

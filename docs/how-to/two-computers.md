@@ -244,8 +244,8 @@ downloads all, `s` asks about each, Enter none. `--yes` takes all without a ques
 decides there. With `--json`, prompts go to standard error and the final report goes to standard output. Ctrl+C stops waiting;
 run the same command again to go on.
 
-If the versions differ, the check names the computer to update. A beta counts as older than its release. The desktop app
-offers **Check for updates** right there.
+If the versions differ, the check names the computer to update. A beta counts as older than its release. If
+that is this computer and the desktop app runs here, **Check for updates** is right there; otherwise the page says how to update.
 
 ## 4. Choose the devices
 

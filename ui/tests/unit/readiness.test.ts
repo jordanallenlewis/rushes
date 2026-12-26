@@ -125,3 +125,15 @@ it('a paused download on this computer can be stopped', async () => {
   expect(change).toHaveBeenCalledWith({ stop: true });
   request.mockRestore(); change.mockRestore();
 });
+
+it('offers the update where this computer can update itself', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ message: 'Update Rushes on this computer.', step: 'Choose Check for Updates.', can_update: true });
+  const { unmount } = render(Readiness, { id: 'one' });
+  expect(await screen.findByRole('link', { name: 'Check for updates' })).toHaveAttribute('href', '#/settings/updates');
+  unmount();
+  request.mockResolvedValue({ message: 'Update Rushes on the other device.', step: 'Choose Check for Updates there.', can_update: false });
+  render(Readiness, { id: 'one' });
+  expect(await screen.findByText(/on the other device/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Check for updates' })).toBeNull();
+  request.mockRestore();
+});

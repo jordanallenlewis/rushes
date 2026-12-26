@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -282,7 +284,7 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
 
     def start(**kw):  # noqa: ANN003, ANN202
         started.append(kw)
-        parts = SimpleNamespace(automatic=False, snapshot=lambda: None)
+        parts = SimpleNamespace(standing=lambda: False, snapshot=lambda: None)
         pairing = SimpleNamespace(current=lambda: None, on_pair=None, asks=list)
         return SimpleNamespace(
             worker=SimpleNamespace(preparation=parts),
@@ -348,3 +350,34 @@ def test_the_terminal_explains_then_asks(windows_pc, monkeypatch, capsys, person
     assert first is None and "nothing was changed" in said and "Rushes sharing" in said
     again = worker._terminal_firewall(HOST, PORT)
     assert again is not None and again.state == "open"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own firewall and PowerShell")
+@pytest.mark.skipif(os.environ.get("GITHUB_ACTIONS") != "true", reason="it changes the firewall of the computer it runs on")
+def test_windows_takes_the_rule_as_rushes_reads_it():
+    """On GitHub's Windows runners, which are thrown away and where the user is an administrator: the commands as they are,
+    without the question."""
+    port, exe = 48792, fw.program()
+
+    def run(script: str) -> None:
+        done = subprocess.run(
+            [fw._powershell(), "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=120
+        )
+        assert done.returncode == 0, done.stderr
+
+    def state() -> str:
+        rules = {k: v for k, v in fw._values(fw._LOCAL + r"\FirewallRules").items() if isinstance(v, str)}
+        assert len(rules) > 10
+        return fw.windows(fw.WindowsState(rules, {}, ("Private",)), HOST, port, exe).state
+
+    host = worker.lan.lan_address()
+    if host is not None:
+        assert len(fw.read_windows(host).rules) > 10
+    before = fw.windows(fw.WindowsState({}, {}, ("Private",)), HOST, port, exe)
+    run(fw._script((), []))
+    try:
+        run(fw.allow_script(before, port, exe))
+        assert state() == "open" and fw.permitted()
+    finally:
+        run(fw._script((), []))
+    assert not fw.permitted()

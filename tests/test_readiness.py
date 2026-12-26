@@ -747,3 +747,16 @@ def test_a_paired_app_without_the_graphics_filters_is_described(parts, peer):
     peer.return_value = _answer(state="done", message="", done=1, total=1) | {"method": "menu", "parts": [part], "tasks": [task]}
     said = readiness.describe({"one": readiness.check("one", parts)})
     assert "Smooths skin and blurs the background on the graphics card (Graphics filters) · 2.0 GB" in said
+
+
+def test_pairing_in_a_terminal_says_what_both_can_do(parts, monkeypatch, capsys):
+    from rushes import cli
+
+    text = {"one": "Ready to help. It can smooth skin.", "local": "Not ready yet."}
+    seen = lambda wid, local: {"summary": {"text": text[wid]}, "parts": [{"download": wid == "local"}]}
+    monkeypatch.setattr(workers, "pair", lambda *a: {"id": "one", "url": "https://192.0.2.1:8792", "link": "x", "reached": True})
+    monkeypatch.setattr(readiness, "check", seen)
+    assert cli.main(["worker", "pair", "192.0.2.1", "--code", "123456"]) == 0
+    said = capsys.readouterr().out
+    assert "That device: Ready to help. It can smooth skin.\n" in said
+    assert "This device: Not ready yet. rushes worker prepare local" in said
