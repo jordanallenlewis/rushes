@@ -26,6 +26,7 @@ from rushes.captions_place import place_cues
 from rushes.timeline import frame_pieces
 
 from .conftest import pid_alive
+from .programs import HANG_S, ClockUntilWritten
 
 FPS = 30.0
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "source_cards"
@@ -39,13 +40,19 @@ DETACHED_MS = 15_000
 
 
 def _group_gone(group: int) -> bool:
-    """Whether the worker's process group is gone (on Windows, which has none, the worker itself)."""
-    if os.name == "nt":
-        return not pid_alive(group)
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return True
+    """Whether the worker's process group goes (on Windows, which has none, the worker itself). A wedged worker never
+    ends by itself; the system may take a moment to clear away one that was killed."""
+    end = time.monotonic() + HANG_S
+    while time.monotonic() < end:
+        if os.name == "nt":
+            if not pid_alive(group):
+                return True
+        else:
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                return True
+        time.sleep(0.02)
     return False
 
 
@@ -2007,34 +2014,32 @@ def test_file_url_path_uses_os_semantics_and_refuses_hosts(url, decoder, path_ty
 
 
 def test_capture_deadline_kills_a_wedged_start_process_group(tmp_path, monkeypatch):
-    from rushes.cards import capture_html
+    from rushes import cards
 
     html = tmp_path / "page.html"
     output = tmp_path / "capture.png"
     group_file = tmp_path / "group"
     html.write_text("<p>field note</p>")
     monkeypatch.setenv("_RUSHES_TEST_CARDS_WEDGE_START", str(group_file))
-    started = time.monotonic()
+    monkeypatch.setattr(cards, "time", ClockUntilWritten(WEDGE_S, group_file))  # the deadline passes at the wedge
 
-    with pytest.raises(TimeoutError, match="deadline"):
-        capture_html(html, "field note", output, timeout_ms=int(WEDGE_S * 1000))
+    with pytest.raises(TimeoutError, match="deadline"):  # the wedged worker never ends: only the deadline can
+        cards.capture_html(html, "field note", output, timeout_ms=int(WEDGE_S * 1000))
 
-    assert time.monotonic() - started < WEDGE_S + 1.0
     group = int(group_file.read_text())
     assert _group_gone(group)
     assert not output.exists() and not output.with_suffix(".part.png").exists()
 
 
 def test_browser_info_deadline_kills_a_wedged_start_process_group(tmp_path, monkeypatch):
-    from rushes.cards import browser_info
+    from rushes import cards
 
     group_file = tmp_path / "group"
     monkeypatch.setenv("_RUSHES_TEST_CARDS_WEDGE_START", str(group_file))
-    started = time.monotonic()
+    monkeypatch.setattr(cards, "time", ClockUntilWritten(WEDGE_S, group_file))  # the deadline passes at the wedge
 
-    got = browser_info(timeout_ms=int(WEDGE_S * 1000))
+    got = cards.browser_info(timeout_ms=int(WEDGE_S * 1000))  # the wedged worker never ends: only the deadline can
 
-    assert time.monotonic() - started < WEDGE_S + 1.0
     assert got["chromium_error"] == "browser inspection timed out"
     group = int(group_file.read_text())
     assert _group_gone(group)

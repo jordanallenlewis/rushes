@@ -58,8 +58,9 @@ for line in sys.stdin:
             say({"ok": False, "error": "boom"})
             continue
         if req.get("hang"):
-            # a child in the same process group must die with us
-            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            # a child in the same process group must die with us; it holds our output open until it has written its mark
+            code = "import sys, time; time.sleep(60); open(sys.argv[1], 'w').close()"
+            child = subprocess.Popen([sys.executable, "-c", code, os.path.join(req["out_dir"], "child.ended")])
             with open(os.path.join(req["out_dir"], "child.pid"), "w") as f:
                 f.write(str(child.pid))
             time.sleep(60)

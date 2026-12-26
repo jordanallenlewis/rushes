@@ -855,23 +855,22 @@ def test_run_lets_a_command_exit_after_its_output_ends(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="programs behind a starter are how Windows installs them")
-def test_run_stops_the_program_behind_a_starter_too(tmp_path):
+def test_run_stops_the_program_behind_a_starter_too(monkeypatch, tmp_path):
     """Chocolatey's ffmpeg.exe starts the real one, which holds the output: stopping only the first waited for it."""
     import sys
-    import time
 
     from rushes.contract import RushesError
     from rushes.serve import media
 
-    from .programs import gone
+    from .programs import expires_once_written, gone
 
-    pid = tmp_path / "pid"
-    child = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    pid, ended = tmp_path / "pid", tmp_path / "ended"
+    child = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60); open({str(ended)!r}, 'w').close()"
     starter = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
-    t0 = time.monotonic()
+    expires_once_written(monkeypatch, 5, pid)
     with pytest.raises(RushesError, match="took longer"):
         media._run([sys._base_executable, "-c", starter], timeout=5)
-    assert time.monotonic() - t0 < 30
+    assert not ended.exists(), "it waited for the program behind the starter"
     assert gone(int(pid.read_text()))
 
 

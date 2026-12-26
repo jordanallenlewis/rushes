@@ -11,7 +11,7 @@ from rushes import ffprogress
 from rushes.events import relay
 
 from .conftest import has_ffmpeg
-from .programs import fake_program, gone
+from .programs import ClockUntilWritten, fake_program, gone
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 
@@ -54,6 +54,8 @@ def test_a_stuck_program_behind_a_starter_is_ended_too(monkeypatch, tmp_path):
     pid = tmp_path / "pid"
     stuck = f"import os, time\nopen({str(pid)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
     starter = fake_program(tmp_path / "bin", "ffmpeg", stuck)
+    # it is stuck only once it has begun
+    monkeypatch.setattr(ffprogress, "time", ClockUntilWritten(5.0, pid, goes_on=True))
     result = ffprogress.run([str(starter)], scratch=tmp_path / "scratch", stall_s=5.0)
     assert isinstance(result, ffprogress.Stalled)
     assert gone(int(pid.read_text()))

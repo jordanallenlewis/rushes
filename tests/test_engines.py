@@ -8,14 +8,14 @@ import jsonschema
 import pytest
 
 from rushes.contract import RushesError
-from rushes.engines import PERMISSIVE, EngineError, Port, select
+from rushes.engines import PERMISSIVE, EngineError, Port, select, subprocess_adapter
 from rushes.engines.subprocess_adapter import SubprocessEngine
 from rushes.engines.testing import FAKE_PORT, FakeReq, engine_contract
 from rushes.pipeline import Ctx
 from rushes.profiles import Profile
 from rushes.schema import json_schema
 
-from .programs import gone
+from .programs import ClockUntilWritten, gone
 
 PORT = FAKE_PORT
 ECHO = Path(__file__).resolve().parent / "fixtures" / "rushes-engine-echo"
@@ -231,15 +231,20 @@ def test_subprocess_bad_manifest_is_protocol_error():
     assert echo_engine("--bad-backends").probe("cpu") is False
 
 
-def test_subprocess_run_inactivity_timeout_kills_group(tmp_path):
-    import time
+def _silent_once_hung(monkeypatch, tmp_path):
+    """The silence counts from the moment the plugin hangs with a child of its own, however long both took to start."""
+    clock = ClockUntilWritten(1.0, tmp_path / "scratch" / "child.pid")
+    monkeypatch.setattr(subprocess_adapter, "time", clock)
 
+
+def test_subprocess_run_inactivity_timeout_kills_group(tmp_path, monkeypatch):
     eng = echo_engine("--idle", "1")
-    t = time.monotonic()
+    _silent_once_hung(monkeypatch, tmp_path)
     with pytest.raises(EngineError) as e:
         eng.run({"value": 1, "hang": True}, _ectx(tmp_path))
+    # a plugin nobody stops ends its pause and exits: another error than this one
     assert e.value.kind == "failed" and "no output for 1 s" in e.value.message
-    assert time.monotonic() - t < 15
+    assert not (tmp_path / "scratch" / "child.ended").exists(), "the call waited for the plugin's child"
     pid = int((tmp_path / "scratch" / "child.pid").read_text())
     assert gone(pid), "plugin's child process survived"  # it went with the process group
 
@@ -369,12 +374,13 @@ def test_a_missing_plugin_program_is_unavailable():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Objects")
-def test_windows_plugin_grandchild_goes_with_the_plugin(tmp_path):
+def test_windows_plugin_grandchild_goes_with_the_plugin(tmp_path, monkeypatch):
     """Re-review: on Windows a plugin runs in a kill-on-close Job Object, so killing it takes what it started too."""
     import os
     import time
 
     eng = echo_engine("--idle", "1")
+    _silent_once_hung(monkeypatch, tmp_path)
     with pytest.raises(EngineError):
         eng.run({"value": 1, "hang": True}, _ectx(tmp_path))
     pid = int((tmp_path / "scratch" / "child.pid").read_text())
