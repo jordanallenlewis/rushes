@@ -41,7 +41,8 @@ has only an id.
 A word that is said more than once in a part has to be given with the words next to it.
 
 `rushes storyboard view` also says where each picture lands, how long it shows and how much of the clip does not fit. A
-picture less than a second away from the next one runs up to it, whatever `seconds` says; its `note` says so. Its
+picture less than a second away from the next one runs up to it, whatever `seconds` says; where its file is too short, the
+next one starts earlier. The `note` of each picture that changed says so. Its
 `notices` say when the style changed after the storyboard was made, when the video cannot start or end well at the chosen
 place (with the nearest line that can), and where somebody speaks but the words were not understood.
 

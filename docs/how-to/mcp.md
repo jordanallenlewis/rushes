@@ -105,7 +105,7 @@ gets from an empty folder to the finished video by following it, and a mistake l
 5. `rushes_run` with `hands_on` and `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
 7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better. Where the
-   sign-offs are the person's, it goes back only to a version they signed (`may_go_back`).
+   person asked for the sign-offs, it goes back only to a version they signed (`may_go_back`).
 
 If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
 
@@ -192,7 +192,7 @@ The envelope itself gains [`next`](#what-an-answer-holds), and its error and war
 | **Styles** | |
 | `rushes_styles` | List and explain styles, and search the ones people share. |
 | `rushes_style_from_video` | Read the look of a finished video in the session folder and make a style of it; what could not be read well is a question for you. |
-| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked, your checks, your hidden words or your locks). |
+| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked, your checks, your hidden words, the steps that are off or your locks). |
 | `rushes_style_get` | Get a style somebody shares. Only with `--shared-styles`. |
 | `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a style, and a check of them. |
 | **Rushes itself** | |

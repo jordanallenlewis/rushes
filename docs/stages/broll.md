@@ -52,7 +52,9 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
    moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, the start is
    that many frames after the clause's first word instead (negative: before the end of the word in front of it). With `cut.split_edits` a span that ends in a
-   pause also stays until the next words have led it by those frames, plus its fade: at most 1.6 s longer, also past `max_s`.
+   pause also stays until the next words have led it by those frames, plus its fade, also past `max_s`. It stays as it was where
+   that takes more than 1.6 s, where its clip or the video ends first, where another picture comes within a second, or where you
+   set its length in review.
 
    **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
    up to `BUSY_EXTRA_S` (1.5 s) longer for a busy or detailed picture (scaled by its measured `detail`, full at
@@ -118,7 +120,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    one comes, also over the start of the next part. (Where only a moment of that part would be left, less than
    0.5 s, the second clip starts with the part instead.) Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
    says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
-   same way, on the page and in the video.
+   same way, on the page and in the video, but where the file is too short, the second one starts earlier and is not left out.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.

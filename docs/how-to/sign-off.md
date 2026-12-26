@@ -24,7 +24,7 @@ agent, whatever profile it sends to that folder. Where you asked, a sign-off an 
 let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. In a session with `--sign-off none` that leave does not count either. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
 A run an agent holds for its own sign-offs is no request of yours: your runs go on as before.
 
-Where the sign-offs are yours, an agent also cannot put another finished video in place in other ways. Going back to an earlier
+Where you asked for the sign-offs, an agent also cannot put another finished video in place in other ways. Going back to an earlier
 version, taking a project out of the trash or undoing a change brings back only a video you signed, and new vertical cuts wait
 like the final video.
 
@@ -128,5 +128,6 @@ When the video is finished and all three are signed, Rushes asks once which of y
 
 When the run has a review pack (`work/draft/review.json`), the sign-off also records its hash as `review_pack`, so
 you can tell which pack was looked at. A sign-off that a later one took the place of moves to `earlier`. A package sign-off also has
-`beside`: the settings, inserts, moves, sound effects and blurred areas an agent has to keep. `leave: true` marks one an agent
+`beside`: the settings (also those of the vertical cuts), inserts, cards, the places where you are shown large, moves, sound
+effects and blurred areas an agent has to keep. `leave: true` marks one an agent
 gave with your leave (`--sign-off all`). Deleting `signoff.json` clears every sign-off.

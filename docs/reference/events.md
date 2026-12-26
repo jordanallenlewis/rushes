@@ -63,7 +63,7 @@ checks all of this. It returns an empty list for a well-formed run.
 
 A run can stop because a person decides first: `review.signoff` holds the render until cut, look and package are signed,
 and `review.storyboard = "ask"` holds every heavy step until the storyboard is approved. In a run of an agent program where
-the sign-offs are yours, the vertical cuts (`shorts`) are held like the render, and `rushes mcp --sign-off none` holds both
+you asked for the sign-offs, the vertical cuts (`shorts`) are held like the render, and `rushes mcp --sign-off none` holds both
 without that setting. Nothing failed, so there is no
 `error`. The stage ends with `held` and the run with
 

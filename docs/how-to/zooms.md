@@ -45,8 +45,9 @@ By default the picture drifts slowly all the time. To move only when you say som
 rushes run my-take --profile talking-head --set moves.flow=false
 ```
 
-A video with no strong sentence then has no moves, with one exception: where your hands moved at a cut and the recording
-has pixels to spare, the next piece can be shown 12 % closer, to hide the cut. The last check tells you why. To get fewer moves, not
+A video with no strong sentence then has no moves, and the last check tells you why. Two things can still move the picture: a
+move in the storyboard you approved, and a cut where your hands moved. There the next piece can be shown 12 % closer to hide
+the cut, when the recording has pixels to spare. To get fewer moves, not
 none, lower `moves.max_per_min` or raise `moves.min_gap_s`.
 
 ## Cut to a close-up on a key point

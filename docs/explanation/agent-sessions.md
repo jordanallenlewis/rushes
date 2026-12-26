@@ -14,8 +14,8 @@ Rushes is CLI- and JSON-first: an agent that can run shell commands can already 
 
 The server handles `rushes_guide`, `rushes_progress` and `rushes_job` directly. It also serves the same content at `rushes://guide/edit`,
 `rushes://guide/storyboard`, `rushes://guide/feedback`, `rushes://guide/export` and `rushes://guide/recipes`. Each connection tracks successful reads separately.
-Results of the tools that edit or that are about a take repeat the skills, the person's rules and the project's decisions
-in a second text, because the agent program may have shortened what it read before (`rushes.agent.standing`).
+Results of the tools that edit repeat the skills, and those of every tool for a take the person's rules and the project's
+decisions, in a second text, because the agent program may have shortened what it read before (`rushes.agent.standing`).
 Each task returns one full skill per call. Follow `next` with the `skill` argument or append the skill name
 to the resource URI. A storyboard change, a run, feedback or an export requires every part of its task in this connection.
 

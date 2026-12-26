@@ -560,7 +560,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "J-cuts and L-cuts: at a cut the sound may start a few frames before the picture, or run on a few frames after "
             "it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). At a cut "
             "of the recording: only at a new thought and between the speaker and another picture, only inside the pause, and "
-            "never where the picture that stays shows a moving mouth. B-roll and the presenter shown large come that many "
+            "never where the picture that stays shows a moving mouth. B-roll and the presenter shown large come 6 (strong: 10) "
             "frames after the voice starts. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll.",
             {"enum": ["off", "subtle", "strong"]},
         ),

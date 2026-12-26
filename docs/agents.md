@@ -90,8 +90,9 @@ exit status and never reads or stores the login.
 A text request runs in a temporary folder with no Rushes tools. Rushes disables Claude's built-in tools
 and MCP servers. For Codex it disables shell execution and search and requests filesystem permissions
 limited to the temporary folder. Use a current program that supports these controls. These settings
-depend on the installed program. A separate agent session can use Rushes tools. It gets
-frames of your video only when you start the server with `rushes mcp --pictures`.
+depend on the installed program. A separate agent session can use Rushes tools. These
+tools give it frames of your video only when you start the server with `rushes mcp --pictures`. Files the program opens by
+itself are [not covered](explanation/agent-sessions.md#what-the-agents-model-sees).
 When the program is unavailable, times out, reaches a limit or gives unusable text, Rushes reports why
 and keeps the rules result.
 
