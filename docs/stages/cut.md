@@ -64,7 +64,7 @@ in the review pack. QA measures both (`join_sync` and `voice_lead`).
 
 ## Why this tool
 
-The default `words` engine cuts on word boundaries from the transcript, so it never slices through a word and it can drop whole sentences. Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause left above `max_pause`, no stutter pieces, frame-accurate boundaries. A cut that fails validation stops the run and is written to `work/edl.json` under `reject`. The `silence`, `auto-editor`, `highlights` and `none` engines build their pieces without the transcript, so a sentence the scan dropped (`scan.on_hit = "cut"`) is cut out of their pieces as well, and no piece grows back into it.
+The default `words` engine cuts on word boundaries from the transcript, so it never slices through a word and it can drop whole sentences. Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause left above `max_pause`, no stutter pieces, frame-accurate boundaries. A cut that fails validation stops the run and is written to `work/edl.json` under `reject`. The `silence`, `auto-editor`, `highlights` and `none` engines build their pieces without the transcript, so a sentence the scan dropped (`scan.on_hit = "cut"`) or a person took out (`edits.json` `cut`) is cut out of their pieces as well, and no piece grows back into it. The quiet on both sides goes with it: `post_roll` after the sound before it and `pre_roll` before the sound after it stay, as at a pause `silence` closes. In `highlights` and `none`, which show quiet footage too, only a wait between two sounds goes: more than 8 s, what lies before the first and after the last sound, and quiet over a join of two recordings stay. Quiet is what lies under `cut.silence_db`; any other sound there stays, and so does everything a stretch in `keep_spans` puts back. Closing a wait or removing a short shot keeps the other sentences and the footage requested in `cut.include`, even a one-word answer or a few frames of quiet.
 
 | Engine | When to use it |
 |---|---|
@@ -120,10 +120,10 @@ moved to a beat or off a damaged picture.
 
 When the take is several recordings joined by `ingest.clips`, the places where they meet are known from `ingest` and are
 always hard cuts, whether or not the picture shows a change there: no shot runs from one recording into the next, not to
-finish a sentence and not for a `cut.include` moment (which is cut at the join; a part under a second goes). A take that
-is kept whole is cut there too. No shot is shorter than `cut.shot_min_s` while a scene has room for a longer one. A
+finish a sentence and not for a `cut.include` moment. Both parts of a requested moment stay, even when one lasts less than a second. A take that
+is kept whole is cut there too. No automatic shot is shorter than `cut.shot_min_s` while a scene has room for a longer one. A
 montage whose own scenes are all shorter gives shots of at least a second, and only when it has none of those, whole
-scenes. Damaged pictures and dropped sentences are chosen around, so no short remains of a shot are left beside them.
+scenes. Rushes avoids damaged pictures and dropped sentences when choosing shots. A shorter part stays if it holds a sentence or footage you asked to keep.
 
 ### Cuts on the beat
 
@@ -185,7 +185,7 @@ Alternatives:
 | `cut.shot_min_s` | `2.0` | `highlights` engine: the shortest shot (seconds). |
 | `cut.shot_max_s` | `6.0` | `highlights` engine: the longest shot (seconds); a shot grows past it only to hold a whole sentence. |
 | `cut.on_beat` | `"auto"` | `highlights` engine: `auto`, `always` or `off`; every cut on a beat of the music (see above). |
-| `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
+| `cut.include` | `[]` | Moments to keep in `highlights`, `silence`, `auto-editor` and `none`, as `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
 | `cut.loud_moments` | `true` | `words` engine: a wait in which something much louder than the voice happens stays in ([below](#loud-moments-without-words)). `false` closes it like any other wait. |
 | `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), around where the sound rises. |
@@ -567,7 +567,7 @@ rushes deps bump auto-editor
 - **Short title cards.** For speech with a face track, cut and QA look at each frame up to half a second either side of
   the start and end of a kept part. A hard change can reveal a still card between two samples of the speaker.
   A hold covers the card with the nearest picture of the speaker. The cut-out, depth and blur use that same picture.
-- **Damaged source frames** (`analysis.json` `damaged`) are never shown. A sentence spoken over more than 0.2 s of them is dropped, with a warning that names it, and damage in a pause is cut out of the pause. Shorter damage, and damage under a sentence `edits.json` `keep` names, is covered by the last good picture (the piece's `hold`); over a long one `frozen_under_speech` then fails in QA unless B-roll covers it. Short damage in a separate camera file cannot be held yet: the cut warns and names the times.
+- **Damaged source frames** (`analysis.json` `damaged`) are never shown. A sentence spoken over more than 0.2 s of them is dropped, with a warning that names it, and damage in a pause is cut out of the pause. Shorter damage, and damage under a sentence `edits.json` `keep` names, is covered by the last good picture (the piece's `hold`); over a long one `frozen_under_speech` then fails in QA unless B-roll covers it. Damage in a separate camera file is covered the same way by its own last good picture (`cam_hold`), wherever that file is shown: in the corner, on a card, full frame or in a Short; the main picture runs on. Only a piece without one good camera picture is named in a warning.
 - When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` with `review.signoff = true` turns this and the lead hold off (without sign-off the picture is always held). It does not turn off the hold a configured end card needs: the card still gets `hold.min` after the tail beat (`end_card_at`).
 - A loud, steady background (a cabin, a street, a fan) is not voice. When a quarter or more of the sound between the
   sentences is loud enough to count as voice, `rushes.voice_activity` marks the speech with Silero VAD (part of faster-whisper, on

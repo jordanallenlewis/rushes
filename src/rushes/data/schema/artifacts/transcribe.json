@@ -32,6 +32,10 @@
         "spread_s": {"type": "number"}
       }
     },
+    "voice_checked": {
+      "const": true,
+      "description": "Words made up where nobody speaks were looked for and left out (rushes.voice_activity)."
+    },
     "language": {
       "type": "string",
       "description": "Resolved transcript language. For auto, the recogniser's detected language; empty when unavailable."

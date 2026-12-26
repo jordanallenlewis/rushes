@@ -404,6 +404,15 @@ def test_the_cut_stage_makes_every_join_a_hard_cut(tmp_path):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_the_cut_keeps_both_parts_of_a_requested_moment_at_a_join(tmp_path):
+    edl = build_edl(_ride_ctx(tmp_path, **{"cut.include": [[50, 57]]}))
+    pieces = [p for p in edl["pieces"] if p["src1"] > 50 and p["src0"] < 57]
+    assert pieces[0]["src0"] <= 50 and pieces[-1]["src1"] >= 57
+    assert not _over(pieces, JOINS, 0.02)
+    assert all(a["src1"] == b["src0"] for a, b in zip(pieces, pieces[1:]))
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
 def test_a_whole_take_of_several_recordings_stays_several_pieces(tmp_path):
     ctx = _ride_ctx(tmp_path, **{"cut.target_s": 200.0})
     edl = build_edl(ctx)

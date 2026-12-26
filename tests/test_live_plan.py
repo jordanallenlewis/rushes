@@ -95,6 +95,21 @@ def test_a_held_stretch_is_one_frame(sample_run, monkeypatch):
     assert sum(h for p in got["pieces"] for *_, h in p["runs"]) == 1
 
 
+def test_a_flash_in_the_camera_file_stands_still_in_the_corner(sample_run):
+    work = sample_run.out / "work"
+    docs = {n: json.loads((work / f"{n}.json").read_text(encoding="utf-8")) for n in ("edl", "ingest", "picture")}
+    docs["edl"]["pieces"][1]["cam_hold"] = [[3, 9]]
+    docs["ingest"]["cam"], docs["ingest"]["offsets"] = docs["ingest"]["main"], {"cam": 0.5}
+    docs["picture"]["pip"] = {"corner": "bottom-right", "size": 0.25, "margin": 0.03, "offset": 0.5}
+    for n, doc in docs.items():
+        (work / f"{n}.json").write_text(json.dumps(doc), encoding="utf-8")
+    pieces = Plans().build(ctx_of(sample_run))["pieces"]
+    first = round((docs["edl"]["pieces"][1]["src0"] + 0.5) * docs["edl"]["out_fps"])
+    n = pieces[1]["frames"]
+    assert pieces[1]["cam_runs"] == [[0, first, 3, False], [3, first + 2, 6, True], [9, first + 9, n - 9, False]]
+    assert "cam_runs" not in pieces[0] and [r[3] for r in pieces[1]["runs"]] == [False]
+
+
 def test_an_old_layer_is_not_shown_on_a_new_cut(sample_run):
     ctx = ctx_of(sample_run)
     before = built(ctx)

@@ -60,10 +60,13 @@ def _record(ctx, **sounds):
         sf.write(ctx.take / f"{name}.wav", x, RATE)
 
 
-def _look(ctx):
+def _look(ctx, missing=None):
     for path in sorted(ctx.take.glob("*.wav")):
         row = read.look_at_file(path, ctx.take, ctx.take / "_rushes" / "hashes.json", ctx.take / "_rushes" / read.LOOK_DIR)
-        read.hear_words(row, ctx.for_stage("storyboard"), 1)
+        if path.name == missing:
+            read.voice_files(row)
+        else:
+            read.hear_words(row, ctx.for_stage("storyboard"), 1)
 
 
 def _edit(ctx, voice, **ingest):
@@ -231,28 +234,27 @@ def _clips(ctx, *sounds):
     return [{"file": f"{n}.wav", "t0": float(e - len(x) / RATE), "t1": float(e)} for n, e, x in zip(names, ends, sounds)]
 
 
-def test_a_clip_without_speech_never_blocks_the_others(take, monkeypatch):
+@pytest.mark.parametrize("silent", [False, True])
+def test_a_clip_without_speech_never_blocks_the_others(take, monkeypatch, silent):
     ctx, asked, _ = take
-    a, room, c = _voice(6, 1), 0.02 * _voice(5, 2), _voice(6, 3)
+    a, room, c = _voice(6, 1), np.zeros(5 * RATE) if silent else 0.02 * _voice(5, 2), _voice(6, 3)
     clips = _clips(ctx, a, room, c)
-    quiet = lambda wav: [] if sf.info(wav).frames == 5 * RATE else [(0.4, 5.6)]  # noqa: E731
+    quiet = lambda wav: [] if sf.info(wav).frames == 5 * RATE else [(0.5, 4.3)]  # noqa: E731
     monkeypatch.setattr("rushes.voice_activity.speech_spans", quiet)
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", quiet)
     _look(ctx)
     words, record = _edit(ctx, np.concatenate([a, room, c]), clips=clips)
-    assert len(asked) == 2 and record["from"] == "storyboard" and "listened_to" not in record
+    assert len(asked) == (2 if silent else 3) and record["from"] == "storyboard" and "listened_to" not in record
     assert len(words) == 2 * len(SAID) and words[len(SAID)]["t0"] == pytest.approx(11.5, abs=0.001)
 
 
-def test_only_the_clip_without_a_transcript_is_listened_to(take, monkeypatch):
-    """Too little voice in one clip for the storyboard: the edit listens to that clip alone, and says what it heard."""
+def test_only_the_clip_without_a_transcript_is_listened_to(take):
+    """The storyboard has no transcript for one clip: the edit listens to that clip alone, and says what it heard."""
     ctx, asked, said = take
     a, b, c = _voice(6, 1), _voice(5, 2), _voice(6, 3)
     clips = _clips(ctx, a, b, c)
-    little = lambda wav: [(0.4, 1.6)] if sf.info(wav).frames == 5 * RATE else [(0.4, 4.4)]  # noqa: E731
-    monkeypatch.setattr("rushes.voice_activity.speech_spans", little)
-    monkeypatch.setattr("rushes.transcript_fit.speech_spans", little)
-    _look(ctx)
-    said["words"] = ["Do", "not", "press", "that."]
+    _look(ctx, missing="b.wav")
+    said |= {"speech": [(0.4, 1.6)], "voice": [(0.4, 1.6)], "words": ["Do", "not", "press", "that."]}
     words, record = _edit(ctx, np.concatenate([a, b, c]), clips=clips)
     assert len(asked) == 3 and record["listened_to"] == ["b.wav"]
     assert [w["w"] for w in words] == [*SAID, "Do", "not", "press", "that.", *SAID]
@@ -263,8 +265,9 @@ def test_only_the_clip_without_a_transcript_is_listened_to(take, monkeypatch):
 def test_a_storyboard_that_heard_nothing_is_told_what_the_edit_heard(take):
     ctx, _, said = take
     _record(ctx, a=_voice(6, 1))
-    said |= {"voice": [(0.4, 1.6)], "words": ["Do", "not", "press", "that."]}
+    said |= {"voice": [], "speech": [], "words": []}
     _look(ctx)
+    said |= {"voice": [(0.4, 1.6)], "speech": [(0.4, 1.6)], "words": ["Do", "not", "press", "that."]}
     assert hearing.shown(ctx) is None  # no ingest yet: nothing says which recordings the take is made of
     words, record = _edit(ctx, _voice(6, 1))
     assert hearing.shown(ctx) == [] and len(words) == 4
@@ -305,7 +308,8 @@ def test_a_take_the_storyboard_heard_nobody_in_is_listened_to(take):
     said |= {"voice": []}
     _record(ctx, a=_voice(6, 1))
     _look(ctx)
-    assert not asked
+    assert asked
+    asked.clear()
     _, record = _edit(ctx, _voice(6, 1))
     assert asked and "from" not in record and record["no_voice"]
 
@@ -438,14 +442,11 @@ def test_an_approved_storyboard_with_the_same_words_changes_nothing(take):
     assert _key(ctx) == first
 
 
-def test_a_clip_without_a_transcript_is_no_reason_to_make_the_edit_again(take, monkeypatch):
+def test_a_clip_without_a_transcript_is_no_reason_to_make_the_edit_again(take):
     ctx, _, _ = take
     a, b = _voice(6, 1), _voice(5, 2)
     clips = _clips(ctx, a, b)
-    little = lambda wav: [(0.4, 1.6)] if sf.info(wav).frames == 5 * RATE else [(0.4, 4.4)]  # noqa: E731
-    monkeypatch.setattr("rushes.voice_activity.speech_spans", little)
-    monkeypatch.setattr("rushes.transcript_fit.speech_spans", little)
-    _look(ctx)
+    _look(ctx, missing="b.wav")
     _, record = _edit(ctx, np.concatenate([a, b]), clips=clips)
     first = _key(ctx)
     assert record["listened_to"] == ["b.wav"]

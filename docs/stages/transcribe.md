@@ -59,7 +59,7 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
   their sound (which can be shorter than their picture). Its words get the times of the joined sound. Another microphone or
   another sound track is another sound.
 - **Joined clips.** Each clip's transcript is taken on its own. A clip nobody speaks in, or without a sound track, has an
-  empty one. If one clip has none (its kept file is damaged, or there was too little voice in it for the storyboard), only
+  empty one. If one clip has no saved transcript or its file is damaged, only
   that clip is listened to here; `listened_to` names it. If the sound of one clip is not found, the whole take is listened
   to. So is a take in which the storyboard heard nobody.
 - **A storyboard made after the edit.** When a person or an agent approves a storyboard that heard other words than the finished
@@ -71,10 +71,40 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody are left out, in the
-storyboard and here, unless the aligner found their letters; one or two words of a spoken sentence always stay. A notice and
-`no_voice` in `transcribe.json` name what the first listening left out for this: a voice far below the noise can be among it. Without the detector
+The storyboard and the cut listen to the same sound in the same way. Even a short countdown counts as talking.
+A recogniser can make up words over an engine or music. Rushes checks a line again when it hears no voice or the
+voice it hears lasts less time than the words. A quiet or distant voice can be hard to hear, so the words stay
+when the evidence is unclear. A line goes only when all of these hold.
+
+- the aligner did not find the letters of most of its words;
+- the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
+  long enough for these words (0.06 s for each);
+- one thing more says that it is made up: the aligner looked and found nothing, most words last 0.04 s or less, it is the
+  same few words over and over, the sound there is 1 dB or more over the voice of the recording (its median level), nothing moves in it (an
+  empty room), or nobody is heard in the whole recording.
+
+Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long
+enough to have said them they stay. A notice and `no_voice`
+in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
 (it comes with faster-whisper) everything stays.
+
+Earlier measurements without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
+they are and after a nearer voice, 35,910 words in all. Words of real speech left out:
+
+| Version | By the detector alone | With a second check |
+|---|---|---|
+| as recorded | 16 | 3 |
+| 20 to 45 dB quieter | 1059 | 22 |
+| 55 dB quieter | 1420 | 25 |
+| far away in a hard room, and with a fan in it | 1253 | 37 |
+| beside an engine, a fan or a roar up to as loud as the voice | 1078 | 36 |
+| beside one 5 dB louder than the voice | 1312 | 256 |
+
+Of 46 made-up words at an ordinary pace over 20 s of engine, fan, crowd, music, roar or launch, each louder than the voice,
+none stayed. Not every real word is safe: 379 of the 35,910 are lost
+(6,138 by the detector alone), most of them under noise louder than the voice, and none that the detector alone kept. And
+without the aligner, made-up words over a sound that is no louder than the voice are mostly kept, because a far-away voice
+looks the same to the detector; before, they were left out. With the aligner (`rushes models fetch --core`) they go.
 
 Speech without words is listened to again (this too needs the detector), in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,

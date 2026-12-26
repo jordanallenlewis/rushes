@@ -49,7 +49,7 @@ from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_
 from ..events import relay
 from ..exposure_match import samples
 from ..hardware import max_memory_gb, workers_for
-from ..media import cfr_filter, fps_of, fps_rational, probe, video_stream
+from ..media import cfr_filter, fps_of, fps_rational, probe, source_rate, video_stream
 from ..models import degraded
 from ..pipeline import Ctx, StageFailed, stage, tool_fingerprint
 from ..scene_cuts import cut_samples, frame_diffs
@@ -666,7 +666,7 @@ def damaged_spans(rush: Path, grey: Path, src_fps: float, offset: float, camera:
     if not n:
         return []
     frames = np.memmap(grey, np.uint8, "r", shape=(n, damage.HEIGHT, damage.WIDTH))
-    rate = fps_rational(src_fps)
+    rate = source_rate(src_fps)
     first = damage.near(picture_start(rush) * rate)
     out = []
     for s in damage.detect(frames, src_fps, camera):
@@ -700,7 +700,7 @@ def sample_range(rush: Path, fps: float) -> range:
     else:
         end = Fraction(str(fmt.get("duration") or 0))
     source = fps_of(vs) if vs.get("avg_frame_rate") or vs.get("r_frame_rate") else 0
-    frame = 1 / fps_rational(source) if source else Fraction(0)
+    frame = 1 / source_rate(source) if source else Fraction(0)
     counts = [damage.near(max(start, t) * rate) - damage.near(start * rate) for t in (end - frame, end + frame)]
     return range(max(1, counts[0]), max(1, counts[1]) + 1)
 
@@ -770,7 +770,7 @@ def analyze_rush(
         zip(seen, refine_pool.map(lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads), seen))
     )
     # two recordings joined into one take: the cut is known, however alike the pictures are
-    refined |= {i: (damage.near(Fraction(t) * fps_rational(src_fps)), 0.0) for i, t in known.items()}
+    refined |= {i: (damage.near(Fraction(t) * source_rate(src_fps)), 0.0) for i, t in known.items()}
     scenes = []
     for i in cuts:
         frame, score = refined[i]

@@ -10,6 +10,8 @@ Invariants:
 - A file that does not open, or breaks half way, never stops the others. Test: tests/test_storyboard_read.py::test_a_damaged_file_does_not_stop_the_rest
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
+- In a single recording even a short line counts as talking, as in the full edit. Test: tests/test_made_up_words.py::test_a_short_countdown_keeps_the_same_launch_with_a_storyboard
+- Among several recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
@@ -48,7 +50,6 @@ from ..media import (
 from ..pipeline import Ctx
 from ..source_tags import DROP
 from ..util import log, run
-from ..voice_activity import SPEECH_MIN_S
 
 STILL_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 PIECE_S = 30.0  # one light copy file; playback can start before the rest is ready
@@ -183,14 +184,15 @@ def loud_parts(row: dict, most: float) -> list[dict]:
 
     from .. import loud_moments  # noqa: PLC0415
     from ..media import black_runs  # noqa: PLC0415
+    from ..voice_activity import speech_spans, voiced  # noqa: PLC0415
 
-    y, rate = sf.read(str(voice_files(row)[1]), dtype="float32")
+    wav = voice_files(row)[1]
+    y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
-    return [
-        {"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]}
-        for m in loud_moments.moments(y, rate, row["words"], most, black)
-    ]
+    words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])
+    found = loud_moments.moments(y, rate, words, most, black)
+    return [{"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]} for m in found]
 
 
 def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:
@@ -242,7 +244,7 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
-        words = T.join_words(sorted(T.read_sidecar(Path(side)), key=lambda w: w["t0"]))
+        words = T.sidecar_words(Path(side))
         got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
         # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
@@ -254,15 +256,10 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
         return old
     _, wav = voice_files(row)
     from ..media import holds_nothing  # noqa: PLC0415
-    from ..voice_activity import speech_spans  # noqa: PLC0415
 
-    spans = speech_spans(wav)
-    # without the speech detector, sound with nothing on it still never reaches the recogniser (it makes words up)
-    if holds_nothing(wav) or (spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S):
+    if holds_nothing(wav):
         nothing = {"words": [], "timing": "none", "engine": "none", "language": lang}
-        if not spans:  # with a little voice in it, the full edit listens to it itself
-            nothing["heard"] = {"gaps": [], "record": {}, "ran": {}}
-        return _store(kept, nothing)
+        return _store(kept, {**nothing, "heard": {"gaps": [], "record": {}, "ran": {}}})
     # this computer only: the storyboard must not wait for, or fail on, a busy worker
     heard = T.hear(ctx, wav, engine, amode, local=True)
     for w in heard["words"]:
@@ -549,16 +546,14 @@ def still_of(row: dict, copies: list[dict], shot: dict) -> str | None:
 def give_roles(rows: list[dict]) -> None:
     """``role`` per file: talk, footage, still, sound, screen, unreadable. Files that recorded the same moment become one
     talk and its second view (``same_as``, ``offset``); the person can change all of it."""
+    alone = sum(r["kind"] in ("video", "sound") for r in rows) == 1
     for r in rows:
         if r["kind"] == "unreadable":
             r["role"] = "unreadable"
         elif r["kind"] == "still":
             r["role"] = "still"
-        elif r["kind"] == "sound":
-            r["role"] = "talk" if len(r["words"]) >= 8 else "sound"
         else:
-            spoken = sum(w["t1"] - w["t0"] for w in r["words"])
-            r["role"] = "talk" if len(r["words"]) >= 8 and spoken >= 0.08 * r["duration"] else "footage"
+            r["role"] = "talk" if _talks(r, alone) else "sound" if r["kind"] == "sound" else "footage"
     talk = [r for r in rows if r["role"] == "talk"]
     for i, a in enumerate(talk):
         for b in talk[i + 1 :]:
@@ -567,6 +562,15 @@ def give_roles(rows: list[dict]) -> None:
             face = {id(r): max((s["face"] or 0.0 for s in r["shots"]), default=0.0) for r in (a, b)}
             main, other = (a, b) if face[id(a)] >= face[id(b)] else (b, a)
             other |= {"role": "screen", "same_as": main["name"], "offset": round(off if other is b else -off, 3)}
+
+
+def _talks(r: dict, alone: bool) -> bool:
+    """Whether a recording is somebody talking. Beside others a word or two is part of the footage: the talk decides what
+    the whole storyboard is made of."""
+    if alone or not r["words"]:
+        return bool(r["words"])
+    spoken = sum(w["t1"] - w["t0"] for w in r["words"])
+    return len(r["words"]) >= 8 and (r["kind"] == "sound" or spoken >= 0.08 * r["duration"])
 
 
 def _same_moment(a: dict, b: dict) -> float | None:

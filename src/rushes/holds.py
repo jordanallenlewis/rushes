@@ -26,7 +26,9 @@ the span still covers it as before. qa ``scene_cut_in_piece`` fails a piece that
 without a hold.
 
 Damaged source frames (``rushes.damage``, #696) inside a piece are held the same way, with a presenter or without.
-The cut keeps longer damage out of the pieces, so these are normally a few frames.
+The cut keeps longer damage out of the pieces, so these are normally a few frames. A separate camera file has damage of its
+own: those stretches are the piece's ``cam_hold`` (`hold_camera`, #705), and whatever shows the camera (the corner picture,
+the cards, the full-frame beats, a Short) shows the last good camera frame there, while the main picture runs on.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from typing import TypeVar
 import numpy as np
 
 from .damage import piece_offsets
+from .media import source_frame
 from .scene_cuts import cut_samples, frame_diffs, grey_frames
 from .util import log
 
@@ -152,7 +155,7 @@ def shown_span(src0: float, frames: int, fps: float, offset: float = 0.0) -> tup
     """The source stretch the ``frames`` frames of a piece are read from: the render starts at the frame nearest to the
     piece's start, and the decoder shows a picture from the output frame nearest to its time. So a cut less than half a
     frame outside the piece can still be seen in it. A little wider than that: `piece_holds` counts the frames."""
-    first, more = max(0, round((src0 + offset) * fps)), EDGE_S + SCENE_S
+    first, more = source_frame(src0, offset, fps), EDGE_S + SCENE_S
     return (first - 0.5) / fps - offset - more, (first + frames - 0.5) / fps - offset + more
 
 
@@ -168,7 +171,7 @@ def piece_holds(
     def at(t: float, slack: float) -> int:
         return math.floor((t + offset + slack) * fps + 0.5) - first
 
-    first = max(0, round((src0 + offset) * fps))
+    first = source_frame(src0, offset, fps)
     spans = list(spans)
     hold: list[list[int]] = []
     for slack in (SCENE_S, 0.0):  # the error alone never takes the piece's only own frame, or there is no still to hold
@@ -327,7 +330,7 @@ def _foreign(
     sampled = scenes
     exact, cards = [], []
     if rush is not None:
-        first = max(0, round((src0 + offset) * fps))
+        first = source_frame(src0, offset, fps)
         try:
             exact, cards = _edge_cuts(rush, first, first + frames, fps, offset, faces)
         except (OSError, subprocess.CalledProcessError):
@@ -345,8 +348,52 @@ def _foreign(
 
 
 def _damaged_offsets(p: dict, fps: float, damaged: Sequence[tuple[int, int]], offset: float) -> list[list[int]]:
-    first = max(0, round((float(p["src0"]) + offset) * fps))  # as the render reads it
+    first = source_frame(p["src0"], offset, fps)
     return piece_offsets(damaged, first, int(p["f1"]) - int(p["f0"]))
+
+
+def hold_camera(pieces: list[dict], fps: float, damaged: Sequence[tuple[int, int]], offset: float = 0.0) -> list[dict]:
+    """Set ``cam_hold`` on each placed EDL piece in which the separate camera file has damaged frames, and return one
+    decision per piece, as `mark_holds`. ``damaged``, ``offset``: of the camera file."""
+    decisions = []
+    for i, p in enumerate(pieces):
+        p.pop("cam_hold", None)
+        hold = _merged(_damaged_offsets(p, fps, damaged, offset), int(p["f1"]) - int(p["f0"]))
+        if not hold:
+            continue
+        p["cam_hold"] = hold
+        spans = [[round(float(p["src0"]) + k / fps, 4) for k in run] for run in hold]
+        decisions.append(
+            {"piece": i, "spans": spans, "reasons": ["damaged frames"], "hold": hold, "frames": sum(b - a for a, b in hold)}
+        )
+    return decisions
+
+
+def held_sources(src: dict, hold: Sequence[Sequence[int]], at: int, frames: int) -> list[dict]:
+    """``src`` (``f0``, ``frames``, and ``alpha_f0`` with a cut-out), which reads a piece of ``frames`` frames from its
+    frame ``at`` on, as one source per run: its own frames, and each stretch of ``hold`` as a still (``hold``). The still
+    comes from the frames ``src`` reads, where the cut-out has a matching one, unless none of them is good."""
+    n = int(src["frames"])
+    inside = _clipped(hold, at, n)
+    if not inside:
+        return [src]
+    if inside == [[0, n]]:
+        first = next(a for k, a, m, _held in split(0, frames, hold) if k <= at < k + m)
+        return [{**src, "f0": int(src["f0"]) + first - at, "hold": True}]
+    out = []
+    for _k, a, m, held in split(0, n, inside):
+        run = {**src, "f0": int(src["f0"]) + a, "frames": m} | ({"hold": True} if held else {})
+        if "alpha_f0" in src:
+            run["alpha_f0"] = int(src["alpha_f0"]) + a
+        if out:
+            run.pop("dissolve", None)  # only the first run joins the source before it
+        out.append(run)
+    return out
+
+
+def _clipped(hold: Sequence[Sequence[int]], at: int, n: int) -> list[list[int]]:
+    parts = ([max(0, int(a) - at), min(n, int(b) - at)] for a, b in hold)
+    return [[a, b] for a, b in parts if b > a]
 
 
 def unheld_crossings(
@@ -357,10 +404,13 @@ def unheld_crossings(
     activity: Sequence[dict] = (),
     damaged: Sequence[tuple[int, int]] = (),
     offset: float = 0.0,
+    key: str = "hold",
+    visible: Sequence[tuple[int, int]] | None = None,
     rush: Path | None = None,
 ) -> list[dict]:
     """QA: pieces whose source range crosses a scene cut into a foreign stretch, or holds damaged frames, that no hold
-    covers."""
+    covers. ``key``: where the pieces keep the holds of this file (``cam_hold`` for a separate camera).
+    Limit the check to the output frame ranges in ``visible`` when given."""
     scenes = sorted(float(s) for s in scenes)
     out: list[dict] = []
     for i, p in enumerate(pieces):
@@ -368,8 +418,10 @@ def unheld_crossings(
         starts, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, rush)
         want = piece_holds(float(p["src0"]), frames, fps, spans, offset)
         want += _damaged_offsets(p, fps, damaged, offset)
-        have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
+        have = [(int(a), int(b)) for a, b in p.get(key) or ()]
         loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}
+        if loose and visible is not None:
+            loose = {k for k in loose if any(a <= p["f0"] + k < b for a, b in visible)}
         if loose:
             a, b = shown_span(float(p["src0"]), frames, fps, offset)
             cuts = interior_cuts(min(a, float(p["src0"])), max(b, float(p["src1"])), starts)

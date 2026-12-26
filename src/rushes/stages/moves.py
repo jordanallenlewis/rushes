@@ -1223,7 +1223,8 @@ def moves(ctx: Ctx) -> None:
         words,
         faces,
         fps,
-        cfg,
+        cfg
+        | {"screen_views": [[int(m["f0"]), int(m["f1"]), int(m["piece"])] for m in screen_moves]},  # qa measures no step there
         chapters=edl.get("chapters") or [],
         flags=_read(ctx, "flags") or {},
         sentences=sentences,

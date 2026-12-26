@@ -57,7 +57,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, source_frame, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import (
     Source,
@@ -644,7 +644,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         if b <= a:
             continue
         # Slice the master's runs, preserving the donor even when it lies outside the Short.
-        start = max(0, round((p.src0 + main_off) * f))
+        start = source_frame(p.src0, main_off, fps)
         for at, src in held_runs(p.f0, ing["main"], start, p.frames, p.hold):
             x, y = max(at, a), min(at + src.frames, b)
             if y > x:
@@ -747,9 +747,9 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         m = mezz.get(i)
         runs = (
-            held_runs(p.f0, str(m), 0, p.frames, p.hold)
+            held_runs(p.f0, str(m), 0, p.frames, p.held(role))
             if m
-            else held_runs(p.f0, rush, max(0, round((p.src0 + off) * f)), p.frames, p.hold, rush_tail)
+            else held_runs(p.f0, rush, source_frame(p.src0, off, fps), p.frames, p.held(role), rush_tail)
         )
         for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
             x, y = max(at, a), min(at + src.frames, b)

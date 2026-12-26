@@ -1004,7 +1004,12 @@ def render_run(run: dict, cfg: dict, dst: Path) -> dict | None:
             """The source's frames drawn in the style (pop-in by the span's frame number), RGBA."""
             mattes = None
             if style == "cutout":
-                alpha = {"path": src["alpha"], "f0": int(src.get("alpha_f0", 0)), "frames": src["frames"]}
+                alpha = {
+                    "path": src["alpha"],
+                    "f0": int(src.get("alpha_f0", 0)),
+                    "frames": src["frames"],
+                    "hold": src.get("hold"),
+                }
                 mattes = _decode(alpha, run["crop"], (ow, oh), fps, "gray16le")
             graded = {**src, "exposure": cfg.get("exposure") or src.get("exposure")}
 

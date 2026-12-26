@@ -5,7 +5,7 @@
 ## What it does
 
 Renders the master video. Every kept piece is cut by frame index on a stream conformed to a constant frame rate (the
-exact output rate, e.g. `30000/1001`): a piece starts on source frame `round(src0 x fps)` and lasts exactly `f1 - f0`
+exact output rate, e.g. `30000/1001`): a piece starts on source frame `round((src0 + offset) x fps)` and lasts exactly `f1 - f0`
 frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (checked; a mismatch fails with
 `gate_failed`). Two paths:
 

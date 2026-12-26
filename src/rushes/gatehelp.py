@@ -787,7 +787,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "An unexpected shot appears in the middle of a clip.",
         None,
         "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card), or over "
-        "damaged source frames, with no picture hold over it, so the master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "damaged source frames (of the main file, or of the camera file where it is shown), with no picture hold over it, so the "
+        "master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
         "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
         "edits.json, or cover the span with B-roll (broll.fit).",
         rerun_from="cut",
