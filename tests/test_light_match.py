@@ -1082,3 +1082,87 @@ def test_two_shorter_parts_that_are_alike_do_not_lead_together(monkeypatch):
     rgb = np.concatenate(parts)
     rec, _ = planned(rgb, scenes=({"t": 6.0}, {"t": 15.0}))
     assert np.array_equal(delivered(rgb, rec)[100], delivered(rgb, dict(matched=False))[100])
+
+
+@pytest.mark.parametrize("window", [True, False])
+@pytest.mark.parametrize("wall", [0.8, 0.86])
+@pytest.mark.parametrize("skin", ["light", "dark"])
+@pytest.mark.parametrize("first", ["exposure 0.55", "exposure 0.7", "faded to 0.8"])
+def test_a_white_shirt_before_a_light_wall_comes_all_the_way_back(first, skin, wall, window, monkeypatch):
+    """The shirt is close to white, so it says little, but one plain gain still fits everything in the picture."""
+    wears(monkeypatch, skin)
+    for name, light in dict(shirt=(0.93,) * 3, wall=(wall,) * 3, **({} if window else dict(window=(wall,) * 3))).items():
+        monkeypatch.setitem(LIGHT, name, light)
+    how, _, much = first.rpartition(" ")
+    rgb = film(lambda s: float(much) * seen(s) if how == "faded to" else seen(s, float(much)), seen)
+    rec, _ = planned(rgb)
+    after = apart(delivered(rgb, rec))
+    assert max(after[k] for k in ("window", "wall", "card", "skin", "shirt")) <= NEAR and rec["steps"] == []
+
+
+@pytest.mark.parametrize("window", [True, False])
+@pytest.mark.parametrize(("one", "two"), [(("light", "blue"), ("dark", "white")), (("dark", "white"), ("light", "blue"))])
+def test_another_person_before_a_light_wall_is_matched_by_the_wall(one, two, window, monkeypatch):
+    monkeypatch.setitem(LIGHT, "wall", (0.86,) * 3)
+    if not window:
+        monkeypatch.setitem(LIGHT, "window", (0.86,) * 3)
+    rgb = film(someone(*one, exposure=0.55), someone(*two))
+    rec, _ = planned(rgb)
+    after = apart(delivered(rgb, rec))
+    assert max(after[k] for k in ("window", "wall", "card")) <= NEAR and rec["steps"] == []
+
+
+def test_a_lamp_on_the_person_before_a_light_wall_does_not_leave_them_dark(monkeypatch):
+    """The same person in a darker room and in less light of their own: a wall this bright does not overrule them."""
+    wears(monkeypatch, "light", "white")
+    monkeypatch.setitem(LIGHT, "wall", (0.79, 0.86, 0.83))
+    monkeypatch.setitem(LIGHT, "window", (0.79, 0.86, 0.83))
+    rgb = film(lambda s: seen(s, 0.7 * (0.6 if s in ("skin", "shirt") else 1)), seen)
+    after = apart(delivered(rgb, planned(rgb)[0]))
+    assert after["skin"] <= 10 and after["wall"] <= 15
+
+
+SKIES = [(0.7, 1.0, 1.7), (0.8, 1.1, 1.6), (0.6, 0.9, 1.5), (1.6, 1.0, 0.6)]
+
+
+@pytest.mark.parametrize("exposure", [0.7, 0.55, 0.45])
+@pytest.mark.parametrize("sky", SKIES)
+def test_a_matched_window_of_any_colour_is_no_step(sky, exposure, monkeypatch):
+    """A lift takes the blue of a sky past what a screen can show. What nobody can see is no difference."""
+    monkeypatch.setitem(LIGHT, "window", sky)
+    rgb = darker(exposure)
+    rec, _ = planned(rgb)
+    assert apart(delivered(rgb, rec))["window"] <= NEAR and rec["steps"] == []
+
+
+@pytest.mark.parametrize("exposure", [0.7, 0.55])
+@pytest.mark.parametrize("wall", [(0.6, 0.75, 1.3), (0.6, 0.8, 1.6), (1.2, 0.7, 0.4), (1.4, 0.9, 0.5)])
+def test_a_wall_with_one_colour_over_the_end_does_not_tint_the_rest(wall, exposure, monkeypatch):
+    """The same for the room: its blue or red is cut off in the good part, and that is no tint of the other one."""
+    monkeypatch.setitem(LIGHT, "wall", wall)
+    monkeypatch.setitem(LIGHT, "window", wall)
+    rgb = darker(exposure)
+    rec, _ = planned(rgb)
+    after = apart(delivered(rgb, rec))
+    assert max(after[k] for k in ("card", "skin", "shirt")) <= NEAR and after["wall"] <= 9 and rec["steps"] == []
+
+
+@pytest.mark.parametrize("sky", [(170, 225, 255), (150, 235, 255), (255, 225, 190)])
+def test_a_window_that_differs_on_the_screen_is_still_named(sky):
+    """A sky with its blue at the end beside a window that is white: the limit to what can be shown hides no real step."""
+    rec, _ = planned(film(lambda s: np.array(sky, float) if s == "window" else seen(s), seen))
+    (step,) = rec["steps"]
+    assert "window_tint" in step["differs"] and step["src1"] == 6.0
+
+
+def test_what_can_be_shown_is_kept_and_the_rest_is_cut_off():
+    from rushes.exposure_match import _visible
+
+    def codes(red, green, blue):
+        y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        return 16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748
+
+    for rgb in itertools.product((0.0, 0.3, 1.0), repeat=3):
+        assert _visible(*codes(*rgb)) == pytest.approx(codes(*rgb), abs=1e-6)
+    assert _visible(*codes(0.6, 0.9, 1.4)) == pytest.approx(codes(0.6, 0.9, 1.0), abs=1e-6)
+    assert _visible(*codes(-0.1, 0.5, 0.2)) == pytest.approx(codes(0.0, 0.5, 0.2), abs=1e-6)

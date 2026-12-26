@@ -7,6 +7,7 @@ Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white, except a window that is white in the reference. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
+- Nothing near white stops one plain gain that fits the whole picture; only a wall that is that bright itself brings nothing down for another person. Test: tests/test_light_match.py::test_a_white_shirt_before_a_light_wall_comes_all_the_way_back
 - No case of a review comes out worse than before windows and people were told apart, by the rule of the test; where a measure is unsure, the old way counts. Test: tests/test_light_against_main.py::test_no_case_is_worse_than_before
 - Light over the end of the range takes its colour with it; below that every colour is kept to the code. Test: tests/test_light_match.py::test_near_white_loses_its_colour_softly_and_the_middle_keeps_it
 - White is what reaches the end in all three colours, and it comes down only where the reference shows one level for all of it. Test: tests/test_light_match.py::test_a_window_that_is_white_in_every_part_stays_white_and_the_blown_wall_is_named
@@ -14,6 +15,7 @@ Invariants:
 - The room's light and tint come from the same places in every part: never from a window, nor from a place that is blown out in one of them. Test: tests/test_light_match.py::test_the_tint_of_the_room_is_measured_beside_the_window
 - The room says what the light did: another person in it is never matched to the one before. Test: tests/test_light_match.py::test_another_person_in_the_same_room_changes_nothing
 - How bright skin or a shirt is never decides which part leads, and a short part never overrules a much longer one. Test: tests/test_light_match.py::test_a_short_part_never_changes_a_much_longer_one
+- Two colours are compared as a screen shows them, never past the end of red, green or blue. Test: tests/test_light_match.py::test_a_matched_window_of_any_colour_is_no_step
 - A difference of the light that stays above ``STEP`` is named, with its time; a fade and another person are none. Test: tests/test_light_match.py::test_a_step_that_stays_is_named_with_its_time
 """
 
@@ -690,11 +692,11 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     share = np.maximum(now, 0) / 219
     gain = math.exp(math.log(want[0] / 219) - bend * math.log(now[0] / 219))
     # A few codes of a dark face are a large factor, and a blown out shirt says only "at least this bright": where the picture
-    # does not follow the person, its brightest level says it better, unless the room is close to the end of the range.
+    # does not follow the person, its brightest level says it better, if one gain then fits all of it.
     dim = now[0] < DIM_FACE and now[1] > now[0]
     blown = not by_room and (_person_blown(row) or _person_blown(ref))
-    if (blown or by_room) and max(now[1], want[1]) > 219 * NEARLY_BLOWN:
-        return None
+    if by_room and now[1] > 219 * NEARLY_BLOWN:
+        return None  # one colour of this wall may be cut off already, so its level says too little to bring all else down by
     k = 1 + int(np.where(known[1:], now[1:], 0.0).argmax())
     slack = np.maximum(EVEN * want, SAME)
 
@@ -731,7 +733,8 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     # The same gain brings the colour back. Measured on the whole side strips, a tint of this part alone can be told only
     # where nothing in the reference is blown out: such areas look like any other wall in the faded part.
     told = _comparable(row, ref) or want.max() < 219 * BLOWN / 255
-    tint = _tint(ref[2:4] - row[2:4] * gain if told else (0, 0), strength)
+    lifted = _visible(16 + 219 * min(1.0, gain * share[1] ** bend), *(row[2:4] * gain))[1:]
+    tint = _tint(ref[2:4] - lifted if told else (0, 0), strength)
     return (0.0, round(bend * 200) / 200, *tint, round(gain * 200) / 200, round(top * 100) / 100)
 
 
@@ -788,6 +791,17 @@ def _over(level: float, params: tuple) -> float:
     lost = z - float(_soft(np.asarray(z), white)) if even != 1 and gain > 1 else 0.0
     q = min(1.0, max(0.0, (z - NEAR_WHITE) / (1 - NEAR_WHITE)))
     return lost + _outrun(params) * q * q * (3 - 2 * q)
+
+
+def _visible(level: float, u: float, v: float) -> tuple[float, float, float]:
+    """A colour as a screen shows it, with red, green and blue each within the range. A lift takes a blue sky past the end
+    of blue: that looks just like the sky whose blue the camera cut off there."""
+    y = (level - 16) / 219
+    red, blue = y + v * 1.5748 / 224, y + u * 1.8556 / 224
+    green = (y - 0.2126 * red - 0.0722 * blue) / 0.7152
+    red, green, blue = (min(1.0, max(0.0, float(c))) for c in (red, green, blue))
+    y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    return 16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
@@ -1044,7 +1058,8 @@ def _plan_setup(
                     away = not opposite and abs(_level(float(row[0]), undone) - ref[0]) > abs(row[0] - ref[0])
                     same = _person_same(row, ref)
                     # Too bright, one colour of a wall reaches the end before the others: its level says too little then.
-                    if undone[4] < 1 or (away or same) and not (same and _window_follows(row, ref, undone)):
+                    near = max(row[1], ref[1]) > 16 + 219 * NEARLY_BLOWN
+                    if undone[4] < 1 or near or (away or same) and not (same and _window_follows(row, ref, undone)):
                         undone = None
                 if other or _person_alone(row, ref):  # nothing but a tint can be told from this
                     toward = np.r_[row[:2], ref[2:]]
@@ -1133,8 +1148,14 @@ def _shown(span: dict, left_out: list[tuple[float, float]]) -> float:
 
 
 def _differs(after: dict, ref: dict, person: str | None = None) -> dict:
-    """``person``: "other" where someone else sits in the same light, which is no difference to speak of."""
+    """``person``: "other" where someone else sits in the same light, which is no difference to speak of.
+    Both sides are compared as a screen shows them."""
     out: dict = {}
+    after, ref = dict(after), dict(ref)
+    for look in (after, ref):
+        for keys in (("background", "u", "v"), ("window", "window_u", "window_v")):
+            if keys[0] in look:
+                look.update(zip(keys, _visible(*(look[k] for k in keys)), strict=True))
     for what, key in (("person", "subject"), ("room", "background"), ("window", "window")):
         if key in ref and key in after and abs(after[key] - ref[key]) > STEP[key] and (what, person) != ("person", "other"):
             out[what] = round(after[key] - ref[key], 1)
