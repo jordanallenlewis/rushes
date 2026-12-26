@@ -4,7 +4,6 @@ import re
 
 import pytest
 
-from rushes.storyboard.wish_sense import senses
 from rushes.storyboard.wish_words import part_numbers, read, seconds_in
 
 from .storyboard_interview import REQUEST
@@ -140,53 +139,75 @@ TO_STAY = [
 
 @pytest.mark.parametrize("said", REASONS)
 def test_a_reason_keeps_nothing(said):
-    assert not {kind for kind, _ in senses(said)} & {"stay", "need", "praise"}
+    assert all(w["do"] not in ("keep", "leave_out", "bring_back") for w in read(said))
 
 
 @pytest.mark.parametrize("said", TO_STAY)
-def test_what_has_to_stay(said):
-    assert {kind for kind, _ in senses(said)} <= {"stay", "need"}
+def test_speaking_for_a_part_never_cuts_it(said):
+    assert all(w["do"] in (None, "keep") for w in read(said))
 
 
 @pytest.mark.parametrize(
-    "said, kinds",
+    "text",
     [
-        ("Everybody loves the city", ["praise"]), ("It is good, but too long", ["praise", "remark"]), ("It is long, but we need it", ["remark", "need"]),
-        ("Thanks, that would be great", ["remark"]), ("Paint it blue", [""]), ("Our models pay the bills", [""]), ("Make the city louder", [""]),
+        "Make it 3 minutes. Leave out the city. Scratch that.",
+        "Make it 3 minutes. Leave out the city. Never mind.",
+        "Leave out the city. Scratch that. Make it 3 minutes.",
+        "Make it 3 minutes. No, 2 minutes.",
+        "Leave out the city. Sorry, it is boring.",
+        "Make it 3 minutes. Actually, leave out the city.",
+        "Leave out the city. No, leave out the snow.",
+        "Leave out the city. Actually, leave out the snow too.",
+        "Leave out the city and the snow. No, keep the snow.",
+        "Leave out the city. Actually, leave out the snow.",
+        "Leave out the city. Or not.",
+        "Leave out the city. Hmm, never mind, it's charming.",
     ],
-)  # fmt: skip
-def test_the_kinds_of_a_sentence(said, kinds):
-    assert [kind for kind, _ in senses(said)] == kinds
+)
+def test_what_is_taken_back(text):
+    rows = read(text)
+    assert any(w.get("blocked") for w in rows) and all(w["do"] is None for w in rows)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Leave out the city because it is boring",
+        "Leave out the city, it is boring",
+        "Leave out the city since nobody cares",
+        "Don't touch the snow, my wife loves it",
+        "Make it 2 minutes, we have no time",
+        "The city is boring so leave it out",
+        "Would you mind cutting the city?",
+        "He wants the city gone",
+        "Start with part 4 instead",
+        "Call it I Was Wondering If We Could Talk",
+        "Part 5 is dull, cut it",
+        "There are too many numbers in it, make it 2 minutes",
+        "The satellites are great, make it 3 minutes",
+        "Leave out the city, it has the best numbers.",
+        "Leave out the city and make it more lively",
+        "Make it 2 minutes. Nobody touches their phone then.",
+        "Make it 2 minutes. Nobody stays until the end.",
+    ],
+)
+def test_no_part_of_a_free_sentence_is_a_request(text):
+    assert all(w["do"] is None for w in read(text))
 
 
 @pytest.mark.parametrize(
     "text, want",
     [
-        ("Make it 3 minutes. Leave out the city. Scratch that.", "length 180 | ? | ?"), ("Make it 3 minutes. Leave out the city. Never mind.", "? | ? | ?"),
-        ("Leave out the city. Scratch that. Make it 3 minutes.", "? | ? | length 180"), ("Make it 3 minutes. No, 2 minutes.", "? | length 120"),
-        ("Leave out the city. Sorry, it is boring.", "out the city | ?"), ("Make it 3 minutes. Actually, leave out the city.", "length 180 | out the city"),
-        ("Leave out the city. No, leave out the snow.", "? | out the snow"), ("Leave out the city. Actually, leave out the snow too.", "out the city | out the snow"),
-        ("Leave out the city and the snow. No, keep the snow.", "out the city + the snow | keep the snow"), ("Leave out the city. Actually, leave out the snow.", "? | ?"),
-        ("Leave out the city. Or not.", "? | ?"), ("Leave out the city. Hmm, never mind, it's charming.", "? | ?"),
+        ("Leave the city as it is", "keep the city"),
+        ("Tell it in the order it was filmed", "order"),
+        ("Leave out the city, my father stays", "out the city | keep my father"),
+        ("I'd open with part 4", "open part 4"),
+        ("Three minutes would be perfect", "length 180"),
+        ("The city can go first", "open the city"),
+        ("We can do without the city", "out the city"),
     ],
-)  # fmt: skip
-def test_what_is_taken_back(text, want):
-    assert " | ".join(brief(w) for w in read(text)) == want
-
-
-@pytest.mark.parametrize(
-    "text, want",
-    [
-        ("Leave out the city because it is boring", "out the city | ?"), ("Leave out the city, it is boring", "out the city | ?"),
-        ("Leave out the city since nobody cares", "out the city | ?"), ("Leave the city as it is", "keep the city"),
-        ("Tell it in the order it was filmed", "order"), ("Leave out the city, my father stays", "out the city | keep my father"),
-        ("Don't touch the snow, my wife loves it", "keep the snow | ?"), ("Make it 2 minutes, we have no time", "length 120 | ?"),
-        ("The city is boring so leave it out", "? | out it"), ("Would you mind cutting the city?", "out the city"), ("He wants the city gone", "out the city"),
-        ("Start with part 4 instead", "open part 4"), ("I'd open with part 4", "open part 4"),
-        ("Three minutes would be perfect", "length 180"), ("We can do without the city", "out the city"), ("The city can go first", "out the city"),
-    ],
-)  # fmt: skip
-def test_a_reason_and_other_everyday_words(text, want):
+)
+def test_complete_forms(text, want):
     assert " | ".join(brief(w) for w in read(text)) == want
 
 
@@ -199,3 +220,9 @@ def test_a_reason_and_other_everyday_words(text, want):
 )  # fmt: skip
 def test_parts_by_their_place(text, numbers):
     assert part_numbers(text) == numbers
+
+
+@pytest.mark.parametrize("words", ["Hold   on", "I  meant the next part", "“Not yet”", "He said ‘wait’"])
+def test_unread_words_still_stop_the_message(words):
+    rows = read(f"Leave out part 5. {words}.")
+    assert rows[-1].get("blocked") and all(w["do"] is None for w in rows)

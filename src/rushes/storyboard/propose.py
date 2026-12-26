@@ -110,8 +110,9 @@ def length_asked(asked: list[dict], usual: float, there: float) -> float:
     """The length to aim for: what somebody asked for last, else ``usual`` (0: none). "At most" and "at least" are no aim of
     their own: they only move the usual length, or what is ``there``, to their side. A limit beside a goal is met by it."""
     lengths = [w for w in asked if w["do"] == "length" and w.get("seconds")]
-    if goal := next((w for w in reversed(lengths) if not w.get("side")), None):
-        return float(goal["seconds"])
+    goals = [w for w in lengths if not w.get("side")]
+    if goals:
+        return float(next((w for w in reversed(goals) if "within" not in w), goals[-1])["seconds"])
     for w in lengths:
         wanted = float(w["seconds"])
         if w["side"] == "most":

@@ -36,7 +36,7 @@ has only an id.
 | `answer` | `question`, and `option` or `text` | Answers an open question. The option `you_decide` leaves it to Rushes. |
 | `decide_rest` | | Leaves every open question to Rushes. |
 | `use_newest` | | Goes on with the newest storyboard. |
-| `ask` | `text` | A request in plain words, such as "make it three minutes and end on ...". It stands alone in a call, does what it can, and `left` says what it could not do. An unclear refusal or correction leaves the request it refers to undone. Other requests still count. |
+| `ask` | `text` | A request in plain words, such as "make it three minutes and end on ...". It stands alone in a call, does what it can, and `left` says what it could not do. An unclear refusal, correction or condition stops the whole message. Other unclear sentences are named and the rest of the message still counts. |
 
 A word that is said more than once in a part has to be given with the words next to it.
 

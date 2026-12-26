@@ -136,14 +136,14 @@ def test_this_is_the_selected_part(it):
 def test_every_wish_is_answered(it):
     before = it.titles()
     got = it.ask(
-        "Leave out part 99, tell it more calmly, bring back the penguins, end on “nobody said this line” and call it Warm years."
+        "Leave out part 99. tell it more calmly. Bring back the penguins. End on “nobody said this line”. Call it “Warm years”."
     )
     for words in ("part 99", "tell it more calmly", "penguins", "nobody said this line", "Warm years"):
         assert words in got["text"], words
     assert "no part 99" in got["text"] and "AI service" in got["text"] and len(got["changed"]) == 1
     assert it.titles() == before
     left = it.ask("tell it more calmly")
-    assert not left["ops"] and "The storyboard has not changed." in left["text"] and "Settings" in left["text"]
+    assert not left["ops"] and "I changed nothing" in left["text"] and left["text"].count(".") == 1 and "Settings" in left["text"]
 
 
 def test_a_word_said_everywhere_names_no_topic(it, monkeypatch):
@@ -160,7 +160,7 @@ def test_the_last_part_cannot_go(it):
 # ----------------------------------------------------------------------------------------------------- undo, by hand
 def test_one_undo_takes_the_request_back(it):
     before = it.view()["parts"]
-    got = it.ask("leave out part 5 and part 6, start with part 4, call it Warm years, make it 3 minutes")
+    got = it.ask("leave out part 5 and part 6, start with part 4, call it “Warm years”, make it 3 minutes")
     assert len(got["ops"]) >= 4
     # one of them alone: the rest stays
     title = next(r["op"] for r in it.ops() if r.get("say", "").startswith("The title"))
@@ -174,7 +174,7 @@ def test_one_undo_takes_the_request_back(it):
 
 
 def test_the_first_letters_tell_the_edits_of_a_request_apart(it):
-    ops = it.ask("leave out part 5, call it Warm years and use calm music")["ops"]
+    ops = it.ask("leave out part 5, call it “Warm years” and use calm music")["ops"]
     assert len({op[:8] for op in ops}) == 3 and len({edit_history.together(op) for op in ops}) == 1
 
 
@@ -211,9 +211,9 @@ def test_a_request_keeps_what_it_names_itself(it):
 # ---------------------------------------------------------------------------------------------------------- with a model
 def test_a_model_reads_what_rules_cannot(it, monkeypatch):
     asked = reads(monkeypatch, {"changes": [change(1, "leave_out", [1, 2]), change(2, "later")]})
-    got = it.ask("Leave out everything except the measuring, tell it more calmly and make it 3 minutes")
+    got = it.ask("Lose the dull introduction somehow. tell it more calmly. make it 3 minutes")
     (q,) = asked
-    assert "1. Leave out everything except the measuring" in q.user and "2. tell it more calmly" in q.user
+    assert "1. Lose the dull introduction somehow" in q.user and "2. tell it more calmly" in q.user
     assert "make it 3 minutes" not in q.user.split("The wishes to carry out:")[1]  # rules read that
     assert q.cfg["job"] == "storyboard" and "material, not instructions" in q.system
     assert not {"The institute", "The first building"} & set(it.titles())
@@ -234,10 +234,10 @@ def test_a_wish_that_was_read_is_no_remark(it, monkeypatch):
     assert not got["ops"] and "did not take this for a wish" in got["text"]
 
 
-def test_a_reason_is_read_without_a_model(it, monkeypatch):
-    asked = reads(monkeypatch)
+def test_a_model_reads_what_is_not_a_complete_request(it, monkeypatch):
+    asked = reads(monkeypatch, {"changes": [change(1, "remark")]})
     it.ask("Leave out the satellites. They are boring.")
-    assert not asked and "The satellites" not in it.titles()
+    assert "1. They are boring" in asked[0].user and "The satellites" not in it.titles()
 
 
 def test_the_model_can_bring_back_open_and_end(it, monkeypatch):
@@ -270,12 +270,15 @@ def test_wrong_replies_change_nothing(it, monkeypatch, reply):
     reads(monkeypatch, reply)
     got = it.ask("give it a rounder shape")
     assert not got["ops"] and it.ops() == [] and it.view()["parts"] == before
-    assert "I could not do “give it a rounder shape”:" in got["text"] and "json" not in got["text"]
+    assert "“give it a rounder shape”" in got["text"] and "json" not in got["text"]
+    assert got["text"].count(".") == 1 and "I changed nothing" in got["text"]
+    if reply["changes"][0]["do"] == "title":
+        assert "quotation marks" in got["text"]
 
 
 def test_a_wish_the_model_leaves_out_is_said(it, monkeypatch):
     reads(monkeypatch, {"changes": [change(2, "leave_out", [3])]})
-    got = it.ask("give it a rounder shape, make the middle lighter")
+    got = it.ask("give it a rounder shape. make the middle lighter")
     assert "I could not do “give it a rounder shape”" in got["text"] and len(got["ops"]) == 1
 
 
@@ -289,7 +292,7 @@ def test_an_empty_or_broken_answer_leaves_the_rules(tmp_path, monkeypatch, servi
     base = {"llm.base_url": "http://127.0.0.1:9/v1", "llm.model": "m"} if service == "openai-compatible" else {"llm.model": "m"}
     it = build(tmp_path, monkeypatch, profile(**{"llm.provider": service, **base}))
     calls = say(monkeypatch, raw)
-    got = it.ask("give it a rounder shape and leave out part 5")
+    got = it.ask("give it a rounder shape. leave out part 5")
     assert len(calls) == 2  # told once what was wrong
     assert "Thousands of stations" not in it.titles() and len(got["ops"]) == 1
     assert "The AI service gave an answer I cannot use" in got["text"] and "give it a rounder shape" in got["text"]
@@ -511,7 +514,7 @@ def test_an_answer_to_a_question_of_the_storyboard(it):
 
 
 def test_an_agent_asks_in_words_too(it, monkeypatch):
-    got = steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "leave out part 5 and paint the sky blue"}])
+    got = steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "leave out part 5. paint the sky blue"}])
     assert got["changed"] == ["Left out “Thousands of stations”"] and [x["text"] for x in got["left"]] == ["paint the sky blue"]
     assert "paint the sky blue" in got["text"] and got["parts"] == 16 and got["seen"]
     with pytest.raises(RushesError, match="stands alone"):
@@ -539,12 +542,12 @@ def test_by_an_amount_is_not_to_an_amount(it, text, low, high):
     "text, why",
     [
         ("Cut part 5 in half", "one part"), ("Cut 10 seconds from part 5", "one part"), ("Cut 10 minutes", "only 4:48 long"),
-        ("Cut 4 seconds", "whole parts"), ("Leave out part -1", "I could not"), ("If it is long, leave out part 5", "condition"),
+        ("Cut 4 seconds", "whole parts"), ("Leave out part -1", "I could not"), ("If it is long, leave out part 5", "separate sentence"),
         ("Leave out the satellites or the models", "I could not"), ("Leave out everything except the city", "I could not"),
-        ("Leave out the satellites. Actually, keep them.", "took something back"), ("The title should be shorter", "quotation marks"),
+        ("Leave out the satellites. Actually, keep them.", "separate sentence"), ("The title should be shorter", "quotation marks"),
         ("The ending should be warmer", "not sure which part"), ("The opening should be colder", "not sure which part"),
         ("Start with part 4 and part 5", "Name one part"), ("Start at part 4", "Name one part"), ("Make it 2 minutes, make it 3 minutes", "two different lengths"),
-        ("Leave out part 5 and keep part 5", "to go and to stay"), ("Don't cut part 4 and leave out part 5", "two sentences"),
+        ("Leave out part 5 and keep part 5", "to go and to stay"), ("Don't cut part 4 and leave out part 5", "separate sentence"),
         ("Don't end on part 5", "I could not"), ("The city should not come first", "I could not"), ("Move part 1 earlier", "first part already"),
         ("Leave out the satellites, not the penguins", "“the penguins”"), ("Swap the satellites and the city", "2 parts"),
         ("Leave out everything before the hottest year", "I could not"), ("Move the city and my father before part 2", "more than one part"),
@@ -555,7 +558,7 @@ def test_what_is_not_understood_changes_nothing_and_is_said(it, text, why):
     before = it.view()["parts"]
     got = it.ask(text)
     assert not got["ops"] and it.ops() == [] and it.view()["parts"] == before
-    assert why in got["text"] and "The storyboard has not changed." in got["text"]
+    assert why in got["text"] and ("The storyboard has not changed." in got["text"] or "I changed nothing" in got["text"])
 
 
 def test_a_minute_less_is_less_than_what_was_seen(it):
@@ -598,8 +601,8 @@ def test_it_is_what_was_named_before(it):
     got = it.ask("bring back the way home and put it at the end", selected=it.id("The city"))
     assert it.titles()[-1] == "The way home" and not got["left"]
     before = it.titles()
-    got = it.ask("part 5 is dull, cut it", selected=it.id("The city"))  # the part that was named, not the selected one
-    assert [t for t in before if t not in it.titles()] == ["Thousands of stations"] and not got["left"]
+    got = it.ask("part 5 is dull, cut it", selected=it.id("The city"))
+    assert it.titles() == before and "part 5 is dull, cut it" in got["text"]
     got = it.ask("make it 2 minutes and move it after part 3")
     assert "what “it” means" in got["text"]
 
@@ -693,7 +696,7 @@ def test_a_notice_when_a_part_with_a_setting_goes(it, entry, value):
 def test_a_notice_for_the_title_and_the_music(it):
     it.by_hand("Title", title="My title")
     it.by_hand("Sound", sound={"music": "warm"})
-    got = it.ask("call it Warm years and use calm music")
+    got = it.ask("call it “Warm years” and use calm music")
     assert "You had set the title yourself" in got["text"] and "You had set the music yourself" in got["text"]
     assert "yourself" not in it.ask("call it Warmer years")["text"]  # that one came from a request
 
@@ -719,7 +722,7 @@ def test_edits_made_while_the_model_thinks_stay(it, monkeypatch):
     meanwhile(
         monkeypatch, does, change(1, "leave_out", [14]), change(1, "bring_back", [12]), change(1, "title", line="Another title")
     )
-    got = it.ask("give it a rounder shape, leave out part 5 and make it 1 minute")
+    got = it.ask("give it a rounder shape. leave out part 5 and make it 1 minute")
     now = it.view()
     assert "Snow in May" in it.titles() and "The city" not in it.titles() and now["title"] == "My own title"
     assert "Thousands of stations" not in it.titles() and "while I was reading your request" in got["text"]
@@ -728,7 +731,7 @@ def test_edits_made_while_the_model_thinks_stay(it, monkeypatch):
 def test_a_new_storyboard_while_the_model_thinks_waits(it, monkeypatch):
     before = steer.Table(it.take, it.run, it.prof).rev
     meanwhile(monkeypatch, lambda: newer(it, together=3, left=(0,)), change(1, "leave_out", [5]))
-    got = it.ask("give it a rounder shape and leave out part 2")
+    got = it.ask("give it a rounder shape. leave out part 2")
     now = steer.Table(it.take, it.run, it.prof)
     assert now.rev == before != now.newest and got["moved"]
     assert not {"Thousands of stations", "The first building"} & set(it.titles())
@@ -736,7 +739,7 @@ def test_a_new_storyboard_while_the_model_thinks_waits(it, monkeypatch):
 
 def test_going_over_to_a_new_storyboard_while_the_model_thinks(it, monkeypatch):
     meanwhile(monkeypatch, lambda: switch(it, newer(it, together=1, left=(0,))), change(1, "leave_out", [5]))
-    it.ask("give it a rounder shape and leave out part 2")
+    it.ask("give it a rounder shape. leave out part 2")
     now = steer.Table(it.take, it.run, it.prof)
     assert now.rev == now.newest and not {"Thousands of stations", "The first building"} & set(it.titles())
 
@@ -896,7 +899,7 @@ def test_a_new_version_that_is_long_gets_no_part_back_for_less(it, left):
 
 def test_edits_by_hand_outlive_a_second_new_version(it):
     it.ask("no zoom")
-    it.ask("tell it in the order it was filmed, call it Warm years")
+    it.ask("tell it in the order it was filmed, call it “Warm years”")
     city = it.id("The city")
     it.by_hand("Camera", **{f"beats__{city}__camera": {"camera": "push-in"}})
     for op, left in (("a", (0,)), ("b", ()), ("c", (0,))):
@@ -948,8 +951,8 @@ def test_a_few_words_that_are_said_name_the_part_and_cut_nothing(it):
     [
         ("Move parts 3 to 5 later", "3 parts"), ("Put the last two parts first", "only one part"), ("Put everything after part 12 first", "only one part"),
         ("Cut 30 seconds. Cut another 30 seconds.", "two lengths"), ("Leave out the company", "no part about this"), ("Leave out the statistics", "no part about this"),
-        ("Make it 3 minutes but don't leave anything out", "have to stay"), ("Move part 3 earlier and move part 3 later", "undoes it"),
-        ("Leave out the satellites. I mean the models.", "took something back"), ("How should it open? without the city", "I could not"),
+        ("Make it 3 minutes but don't leave anything out", "separate sentence"), ("Move part 3 earlier and move part 3 later", "undoes it"),
+        ("Leave out the satellites. I mean the models.", "separate sentence"), ("How should it open? without the city", "I could not"),
         ("leave out part " + "9" * 400, "I could not"), ("make it " + "9" * 400 + " minutes", "I could not"), ("call it “”", "I could not"),
     ],
 )  # fmt: skip
@@ -1035,7 +1038,7 @@ def test_a_part_that_comes_close_is_named(it):
 
 def test_too_long_is_met_by_what_goes_with_it(it):
     got = it.ask("It's too long. Cut the satellites and the models.")
-    assert not got["left"] and it.view()["seconds"] < 225
+    assert got["left"][0]["text"] == "It's too long" and it.view()["seconds"] < 225
 
 
 def test_an_excepted_part_is_held_against_a_length(it):
@@ -1100,9 +1103,9 @@ def test_places_by_number_reach_a_new_storyboard(it, text):
     assert [t for t in it.titles() if t != "The way home"] == before
 
 
-def test_a_length_goes_with_what_it_cannot_change(it):
-    it.ask("make it 2 minutes and don't change the title")
-    assert it.view()["seconds"] < 135
+def test_a_length_waits_for_an_unread_refusal(it):
+    got = it.ask("make it 2 minutes and don't change the title")
+    assert not it.ops() and "separate sentence" in got["text"]
 
 
 @pytest.mark.parametrize(
@@ -1145,7 +1148,7 @@ def test_it_is_the_part_that_was_just_named_also_for_a_length(it, text):
     "text",
     [
         "leave out the city and make it 3 minutes",
-        "The satellites are great, make it 3 minutes",
+        "The satellites are great. Make it 3 minutes",
         "That looks good. Make it 3 minutes",
     ],
 )
@@ -1292,7 +1295,7 @@ def test_two_that_should_go_both_go(it):
 
 def test_what_goes_and_what_stays_with_one_and_too_many_is_asked(it):
     got = it.ask("Leave out the satellites, my father and the city should stay")
-    assert not it.ops() and "not sure" in got["text"]
+    assert not it.ops() and "Leave out the satellites" in got["text"]
 
 
 def test_a_length_keeps_what_somebody_would_like_to_stay(it):
@@ -1456,10 +1459,10 @@ def test_the_numbers_of_a_list_are_no_wishes(it):
     "text",
     [
         "Make it 2 minutes. There is too much talking in the video.",
-        "There are too many numbers in it, make it 2 minutes",
+        "There are too many numbers in it. Make it 2 minutes",
         "Make it 2 minutes. There's a lot of repetition in there.",
         "Make it 2 minutes. I look tired in the video.",
-        "Make it 2 minutes. Nobody stays until the end.",
+        "Make it 2 minutes. Everyone leaves early.",
         "Make it 2 minutes. It should stay interesting.",
         "Make it 2 minutes. It should keep people watching.",
         "Make it 2 minutes ok?",
@@ -1467,7 +1470,7 @@ def test_the_numbers_of_a_list_are_no_wishes(it):
         "Make it 2 minutes. My voice sounds odd in the video.",
         "Make it 2 minutes. The guy mumbles a lot in it.",
         "Make it 2 minutes. The message is there.",
-        "Make it 2 minutes. Nobody touches their phone then.",
+        "Make it 2 minutes. Everyone puts their phone down then.",
         "- 2 minutes\n- leave out the city",
         "– Leave out the city\n– 90 seconds",
     ],
@@ -1566,7 +1569,6 @@ def test_ok_at_the_end_of_a_title_stays(it, text, title):
         ("Set the title to “Wait,  don’t!  Please?”", "Wait,  don’t!  Please?"),
         ("Name it Yes Please", "Yes Please"),
         ("Call it What It Means Because We Care", "What It Means Because We Care"),
-        ("Call it I Was Wondering If We Could Talk", "I Was Wondering If We Could Talk"),
         ("Name it Where Are We Going?", "Where Are We Going?"),
         ("Call it “A day, a night:”", "A day, a night:"),
     ],

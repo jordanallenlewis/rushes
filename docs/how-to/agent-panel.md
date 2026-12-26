@@ -94,28 +94,31 @@ Nothing is rendered: you still approve the storyboard.
   the answer says so.
 - "Cut 30 seconds" makes the video that much shorter than it is now. "Cut it to 3 minutes" says how long it should be, "no
   longer than" and "at least" set a limit. "About three minutes" stays within a limit you set. "-30 seconds" is 30 seconds less.
-- "Call it The World As We Know It" sets the title to "The World As We Know It". Use quotation marks around a title
-  that contains punctuation or sounds like another request.
+- You can set a goal, a minimum and a maximum length. A new length replaces the one of the same kind. If it
+  conflicts with an earlier goal or limit, the new one wins and the answer says which one was dropped.
+  If the parts cannot fit within your limits, the storyboard stays as it was.
+- For a title, write ‘Call it “First Frost”’. You can leave out the quotation marks for a clear title at the end of a
+  sentence with no comma, provided the message has no words like “no”, “if”, “actually” or “back”.
+  Quotation marks keep punctuation and spaces exactly as you write them.
 - A title in quotation marks, as the answers write it, names that part: end on "My father". Other words in quotation marks
   are a line that is said.
 - "Leave out the satellites, not the models" and "leave out parts 3 to 8 except part 5" leave the exception alone.
-- When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
-  says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
-  "leave out the city?" (a line or a title may end with a question mark).
-- A reason or a remark ("they are boring", "we have to keep it private") leaves the request beside it alone. So does
-  praise ("my wife loves it"). To shorten the video, Rushes tries other parts before a part you praised or named in an
-  unclear sentence. "The city must be in it" and "I need part 11" keep those parts in.
-- If a refusal or correction is unclear, the answer names it and the request it refers to waits. Other requests still
-  count. "Leave out part 5. Actually, don’t." leaves part 5 alone.
-- "It" is the last part you named, "they" and "both" the last two or more. "Actually, keep it" and "scratch that" take back what
-  you asked just before in the same message, "never mind" the whole message so far. "No, 2 minutes" puts the new length in
-  place of the old one. To take back an earlier message, press **Undo** or say "keep it" or "put it back".
+- Put each request in a sentence of its own. Rushes reads a sentence only if it understands the whole request.
+  It names any sentence it cannot read and carries out the rest. For example, “Leave out part 5. It repeats the opening.”
+  leaves out part 5. A question like “Leave out the city?” leaves the city alone.
+- If a sentence Rushes cannot read has a refusal, correction or condition, the **whole message** waits.
+  “Make it two minutes. Leave out part 5. Hold on, don’t.” changes nothing. The answer quotes the unclear sentence.
+  Words such as “when” or “once” can signal a condition, even in “Let me know when it’s done”.
+  Send just the changes you want in a new message. A clear request like “Don’t cut part 5” keeps that part.
+- “It” means the last part you named. “They” and “both” refer to several parts you named together.
+  To take back an earlier message, press **Undo**.
 - When a sentence says that something has to stay and Rushes finds no such part, the length waits.
 - Part numbers are those of the parts that play now. A part that is out has none: bring it back by what it is about.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
   when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
 - Words you had taken out of a part ("leave out “and it was over”") stay out when you ask for the part to stay. Ask for the
-  words to bring them back. If you bring back only some of them, **Make again** keeps the rest out.
+  exact words to bring them back. **Make again** repeats the cuts and restores in the order you asked for them.
+  If a new version joins parts in a way that would bring back other words, the current version stays in place.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.
