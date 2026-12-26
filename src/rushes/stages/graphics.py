@@ -1247,13 +1247,11 @@ def _credit_line(
     drawn = text if of is None else CR.wrap(text, px, int(W * (1 - 2 * MARGIN_X)))
     w, h = CR.measure(drawn, px)
     if w > W * (1 - 2 * MARGIN_X) or h > H * (MARGIN_Y * 2 if of is None else CREDIT_MAX_H):
-        why, fix = (
-            (f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text",
-             "shorten graphics.credit.text")
-            if of is None
-            else (f"the credit of {of} takes {w} x {h} px at {px} px, too much of the frame",
-                  "make graphics.credit.size smaller, or show another picture there")
-        )  # fmt: skip
+        why = f"the credit of {of} takes {w} x {h} px at {px} px, too much of the frame"
+        fix = "make graphics.credit.size smaller, or show another picture there"
+        if of is None:
+            why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
+            fix = "shorten graphics.credit.text"
         rec["skipped"] += [{"t0": round(a, 3), "t1": round(b, 3), "sources": list(s), "reason": why} for a, b, s in plan]
         log(f"WARNING: graphics: {why}")
         ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix=fix, video_t=plan[0][0])

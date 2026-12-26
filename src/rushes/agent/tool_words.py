@@ -42,6 +42,7 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("storyboard", "edit"): ("rushes_storyboard_edit", {}),
     ("storyboard", "approve"): ("rushes_storyboard_approve", {}),
     ("storyboard", "withdraw"): ("rushes_storyboard_approve", {"action": "withdraw"}),
+    **{("footage", a): ("rushes_footage", {"action": a}) for a in ("words", "find", "use", "list")},
     **{("signoff", a): ("rushes_signoff", {"action": a}) for a in ("status", "cut", "look", "package")},
     **{("edits", a): ("rushes_edits", {"action": a}) for a in ("list", "undo", "redo", "back", "name", "compare", "forget")},
     **{("version", a): ("rushes_versions", {"action": a}) for a in ("list", "compare", "revert")},

@@ -494,6 +494,33 @@ class Guide:
             step("rushes_edits", {**own, "action": "undo"}, "Take these changes back."),
         ]
 
+    def done_footage(self, args: dict, d: dict) -> list[dict]:
+        own, do = self._own(args), args.get("action")
+        board = step("rushes_storyboard", own, "Read the storyboard: its parts and what each one shows.")
+        find = {**own, "action": "find", "part": args.get("part")}
+        if do == "words":
+            if d["words"]:
+                return [step("rushes_footage", {**find, "words": d["words"]}, "Ask the libraries. Only these words are sent.")]
+            return [step("rushes_footage", find, "Nothing in this part to search with. Name what should be seen.", ("words",))]
+        if do == "find":
+            fill = () if args.get("part") else ("part",)
+            use = [
+                step(
+                    "rushes_footage",
+                    {**find, "action": "use", "id": r["id"]},
+                    "Show this one on the part, with its source.",
+                    fill,
+                )
+                for r in d["results"][:2]
+            ]
+            return [*use, step("rushes_footage", find, "Or search with other words.", ("words",))]
+        if do == "use":
+            look = step(
+                "rushes_look", {**own, "of": "storyboard", "part": args["part"]}, "Look at the part with its new picture."
+            )
+            return [look, step("rushes_edits", {**own, "action": "undo"}, "Take it off again."), board]
+        return [board]
+
     def done_storyboard_approve(self, args: dict, d: dict) -> list[dict]:
         if args.get("action") == "withdraw":
             return [step("rushes_storyboard", self._own(args), "Read it, change it and approve it again.")]
@@ -1023,6 +1050,7 @@ class Guide:
         found = {
             "rushes_storyboard_edit": [board],
             "rushes_storyboard_approve": [board],
+            "rushes_footage": [board],
             "rushes_feedback": [pack],
             "rushes_feedback_apply": [step("rushes_feedback", own, "Save your verdicts first.", ("decisions",)), pack],
             "rushes_say": [pack],

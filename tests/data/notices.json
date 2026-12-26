@@ -609,9 +609,13 @@
     "say": "I couldn’t draw the moving background, so full-screen cards have a plain one."
    }
   ],
-  "stages/graphics.py::_credit": [
+  "stages/graphics.py::_credit_line": [
    {
     "message": "graphics: credit not shown: the credit line is 2100 px wide at 40 px, wider than the title-safe width; shorten graphics.credit.text",
+    "say": "I left out the credit line, because it is too long for the screen."
+   },
+   {
+    "message": "graphics: credit not shown: the credit of walk.mkv takes 1500 x 420 px at 40 px, too much of the frame",
     "say": "I left out the credit line, because it is too long for the screen."
    }
   ],
