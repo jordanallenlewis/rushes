@@ -1,8 +1,8 @@
 """When a movement on the picture arrives, measured on its own pictures (#1056).
 
 A card starts to move on its cue and stands some frames later; how many depends on the card, the renderer and the frame
-rate. A sweep has to arrive with it, so the frame is read from the drawn clip: the first by which ``SHARE`` of what
-moves has moved.
+rate. A sweep has to arrive with it, so the frame is read from the drawn clip: the one in which its largest
+movement has died away.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-SHARE = 0.9
+OVER = 0.2  # of its fastest: a movement this slow has arrived
 LOOK_S = 0.8  # an entrance is over by then
 USUAL_S = 0.12  # without pictures to measure: the cards' own entrance
 W, H = 160, 90
@@ -32,15 +32,17 @@ def pictures(clip: Path, first: int, count: int, fps: float) -> np.ndarray:
 
 
 def arrives(rgba: np.ndarray) -> int:
-    """The frame by which ``SHARE`` of the movement in ``rgba`` has happened; what goes on evenly all the time (a slow
-    push) does not count. 0 when nothing moves."""
+    """The frame in which the largest movement in ``rgba`` is over. A small one after it (a label that is written) does not
+    count, nor what goes on evenly all the time (a slow push). 0 when nothing moves."""
     if len(rgba) < 3:
         return 0
     moved = np.abs(np.diff(rgba, axis=0)).mean((1, 2, 3))
     moved = np.maximum(moved - np.percentile(moved, 25), 0)
     if moved.max() < STILL:
         return 0
-    return int(np.searchsorted(np.cumsum(moved), SHARE * moved.sum())) + 1
+    fast = int(np.argmax(moved))
+    slow = np.flatnonzero(moved[fast:] < OVER * moved[fast])
+    return fast + int(slow[0]) if len(slow) else len(moved)
 
 
 def frames(clip: str | Path | None, fps: float, first: int = 0, room: int | None = None, shape: bool = False) -> int:

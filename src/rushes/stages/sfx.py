@@ -57,6 +57,7 @@ from ..timeline import from_dicts, output_fps, to_output
 from ..util import jload, log
 
 FAMILY_FILES = ("scenes.json", "type.json", "salience.json", "sentences.json")  # read only with a family
+FADES = "overlays/graphics.json"  # the fades the render lays over a full-frame card
 GENERATED_KEYS = ("provider", "model", "version", "prompt", "seed", "length_s", "cache_key")
 
 OUT = "mix_sfx.wav"
@@ -97,7 +98,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         fixed.append("moments.json")
     own: list[Path] = []
     if _family(ctx):
-        fixed += [f for f in (*FAMILY_FILES, "voice_bus.wav") if f not in fixed]
+        fixed += [f for f in (*FAMILY_FILES, "voice_bus.wav", FADES) if f not in fixed]
         own = _clips(ctx)
     return [ctx.w(f) for f in fixed] + own + soundrun.library_files(ctx, kinds=("sfx",))
 
@@ -197,6 +198,7 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
             "scenes.json",
             "type.json",
             "voice_bus.wav",
+            FADES,
             "graphics/**",
             "camoverlay/**",
             "scenes/**",
@@ -331,6 +333,8 @@ def _roles(ctx: Ctx, cands: list[dict], on: set[str], fps: float) -> list[dict]:
     cues = {str(g.get("id", "")): g for g in _opt(ctx, "graphics", "cues")}
     cams = {str(o.get("id", "")): o for o in _opt(ctx, "camoverlay", "overlays")}
     moves = {str(m.get("id", "")): m for m in _opt(ctx, "moves", "moves")}
+    shown = (jload(ctx.w(FADES)) or {}).get("overlays") or [] if ctx.w(FADES).exists() else []
+    fades = {str(o.get("id", "")): float((o.get("fade") or {}).get("in") or 0.0) for o in shown}
     out = []
     for e in cands:
         own = cues.get(e["ref"], {}) if e["kind"] == "graphic" else cams.get(e["ref"], {}) if e["kind"] == "transition" else {}
@@ -351,7 +355,9 @@ def _roles(ctx: Ctx, cands: list[dict], on: set[str], fps: float) -> list[dict]:
         clip, shape, first, clear = (e.pop(k, None) for k in ("clip", "shape", "first", "clear"))
         if clip is not None and not e.pop("opens", False) and e["role"] not in sfxfamily.HITS:
             path = ctx.outdir / clip if clip else None
-            e["lands"] = e["t"] + landing.frames(path, fps, max(0, int(first or 0)), clear, bool(shape)) / fps
+            stands = landing.frames(path, fps, max(0, int(first or 0)), clear, bool(shape))
+            stands = max(stands, round(0.8 * fades.get(e["ref"], 0.0) * fps))  # nine tenths of a smooth fade
+            e["lands"] = e["t"] + stands / fps
     return out
 
 
@@ -384,7 +390,6 @@ def _family_mix(
     for e in live:
         if e["kind"] == "punchline":  # its moment is the first frame after the line
             e["t"] = np.ceil((e["t"] + sfxfamily.GUARD_S + 0.003) * fps - 1e-6).item() / fps
-    sounds, left = sfxfamily.arrange(clean(live), words, fps, len(mix) / sr, cap, gap, main)
     doc |= {"family": family, "main": main and [round(v, 4) for v in main]}
     ctx.events.considering(
         f"sounds of the {family} family on {len(live)} event(s), at most {cap} a minute",
@@ -396,15 +401,15 @@ def _family_mix(
     ref = float(ref) if ref is not None else float(np.percentile(ss.momentary(mix, sr), 95))
     under = float(ss.SFX_STYLES[doc["style"]]["under_db"])
     gain, keep = None, None
-    if (bus := ctx.w("voice_bus.wav")).exists() and any("quiet" in e for e in sounds):
+    if live and (bus := ctx.w("voice_bus.wav")).exists():
         voice, vsr = sf.read(str(bus), dtype="float32", always_2d=True)
         voice = voice.mean(1)
         if vsr == sr and (gain := sfxfamily.voice_gain(mix, voice, said, sr)) is not None:
             keep = np.zeros(len(mix), np.float32)
             n = min(len(mix), len(voice))
             keep[:n] = voice[:n] * np.float32(gain)
-    out, recs, hushes, quiet = sfxfamily.mix(mix, sr, sounds, family, ref, under, keep)
-    doc["skipped"] = sorted([*clean(dropped), *left, *quiet], key=lambda e: e["t"])
+    out, recs, hushes, left = sfxfamily.compose(clean(live), words, fps, cap, gap, main, mix, sr, family, ref, under, keep)
+    doc["skipped"] = sorted([*clean(dropped), *left], key=lambda e: e["t"])
     if not recs:
         doc["reason"] = "no picture event to sound" if not live and not dropped else "no event has room for a sound"
         write_artifact(ctx.w("sfx.json"), "sfx", doc)
@@ -436,7 +441,7 @@ def _family_mix(
         "events": recs,
         "assets": [sfxfamily.record(family, role) for role in sorted({r["role"] for r in recs})],
         "hushes": hushes,
-        **({"voice_gain": round(gain, 6)} if gain is not None else {}),
+        **({"voice_gain": round(gain, 6)} if gain is not None and hushes else {}),
         "limiter_max_db": round(float(gr.max()), 2),
         "ref_m": round(ref, 1),
         "under_db": under,

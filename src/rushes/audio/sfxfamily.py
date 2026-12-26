@@ -521,6 +521,32 @@ def mix(
     return out, recs, hushes, left
 
 
+def compose(
+    events: list[dict],
+    words: Sequence[Sequence[Any]],
+    fps: float,
+    cap: int,
+    gap: float,
+    main: tuple[float, float] | None,
+    base: np.ndarray,
+    sr: int,
+    family: str,
+    ref_m: float,
+    under_db: float,
+    keep: np.ndarray | None = None,
+) -> tuple[np.ndarray, list[dict], list, list[dict]]:
+    """`arrange` and `mix`: where a sound has to be left out because the words over it are too quiet, the others are arranged
+    again, so its place goes to the next moment and a list climbs without a gap."""
+    quiet: list[dict] = []
+    while True:
+        gone = {e["id"] for e in quiet}
+        sounds, left = arrange([e for e in events if e["id"] not in gone], words, fps, len(base) / sr, cap, gap, main)
+        out, recs, hushes, more = mix(base, sr, sounds, family, ref_m, under_db, keep)
+        if not more:
+            return out, recs, hushes, sorted([*left, *quiet], key=lambda e: e["t"])
+        quiet += more
+
+
 # ------------------------------------------------------------------------------------------------ the finished mix
 class File:
     """A sound file by samples, ``file[a:b]``, so a long film is never in memory whole. ``gain``: the voice bus as it is in

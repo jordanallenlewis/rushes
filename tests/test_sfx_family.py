@@ -118,6 +118,17 @@ def test_a_sound_under_words_is_12_db_below_each_of_them():
     assert not fam.check(louder, base, SR, {"events": recs, "hushes": []}, words, FPS)[0]["under_the_voice"]
 
 
+def test_the_place_of_a_sound_nobody_would_hear_goes_to_the_next():
+    base = np.zeros((round(12 * SR), 2), np.float32)
+    words = [(1.0, 1.6, True), (3.0, 3.6, True)]
+    for (a, b, _), loud in zip(words, (0.0004, 0.2), strict=True):
+        base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
+    events = [ev(1.3, "answer", 0.5), ev(3.3, "answer", 0.4)]
+    out, recs, _, left = fam.compose(events, words, FPS, 1, 1.5, None, base, SR, "soft", -14.0, 11.0)
+    assert [e["ref"] for e in recs] == ["e3.3"] and np.any(out != base)
+    assert [e["reason"] for e in left] == ["the words over it are too quiet"]
+
+
 def test_stressed_words_are_the_loud_ones():
     x = np.zeros(round(5 * SR), np.float32)
     words = [(0.5 * i, 0.5 * i + 0.4) for i in range(10)]
@@ -289,12 +300,14 @@ def test_whatever_it_makes_of_an_edit_passes_its_own_check(seed):
     events += [ev((f0 + i * step) / fps, role, 0.3) | {"ref": f"l{i}", "id": f"l{i}", "step": i, "list": "l"} for i in range(9)]
     main = (5.0, 7.0) if r.random() < 0.6 else None
     marked = [(*w, s) for w, s in zip(words, fam.stressed(words, base, SR), strict=True)]
-    sounds, left = fam.arrange(events, marked, fps, end, *[(6, 1.0), (12, 0.6)][seed % 2], main)
     gain = fam.voice_gain(base, voice, words, SR)
     keep = None if gain is None else voice * np.float32(gain)
     ref = float(np.percentile(momentary(base, SR), 95))
-    out, recs, hushes, quiet = fam.mix(base, SR, sounds, list(fam.FAMILIES)[seed % 3], ref, 11.0, keep)
-    assert len(recs) + len(left) + len(quiet) == len(events) and recs  # nothing is lost without a reason
+    cap, gap = [(6, 1.0), (12, 0.6)][seed % 2]
+    out, recs, hushes, left = fam.compose(
+        events, marked, fps, cap, gap, main, base, SR, list(fam.FAMILIES)[seed % 3], ref, 11.0, keep
+    )
+    assert len(recs) + len(left) == len(events) and recs  # nothing is lost without a reason
     done = master_limit(out, SR, -1.5)[0]
     kept, info = fam.check(done, base, SR, {"events": recs, "hushes": hushes, "main": main, "ref_m": ref}, words, fps, keep)
     assert all(kept.values()), info
@@ -414,6 +427,10 @@ def test_the_frame_a_movement_arrives_is_measured(tmp_path, fps):
     (tmp_path / "broken.mkv").write_bytes(b"x")
     assert landing.frames(tmp_path / "broken.mkv", fps) == round(0.12 * fps)
     assert landing.arrives(np.zeros((20, 9, 16, 4), np.float32)) == 0  # settled from the start
+    slow = np.arange(20)[:, None, None, None] * np.ones((1, 9, 16, 4), np.float32)  # a slow push all the way
+    main = np.clip(np.arange(20) - 2, 0, 5)[:, None, None, None] * 30.0
+    label = (np.arange(20) >= 14)[:, None, None, None] * 25.0  # written later: not what lands
+    assert landing.arrives(slow + main + label) == 7
 
 
 def test_a_sweep_arrives_when_the_drawn_card_does(ctx_factory):
@@ -429,6 +446,13 @@ def test_a_sweep_arrives_when_the_drawn_card_does(ctx_factory):
     assert run_stage(ctx, stage)
     (e,) = read_artifact(ctx.w("sfx.json"), "sfx")["events"]
     assert abs(e["t"] - (5.0 + 9 / 30)) <= 1.5 / 30 and e["key"][2] == 5000  # its name stays that of the card's start
+    # a card the render fades in stands when the fade is over
+    card = {"id": doc["cues"][0]["id"], "fade": {"in": 0.6, "out": 0.0, "ease": "smooth"}}
+    ctx.w("overlays").mkdir(exist_ok=True)
+    ctx.w("overlays/graphics.json").write_text(json.dumps({"overlays": [card]}), encoding="utf-8")
+    assert run_stage(ctx, stage)
+    (e,) = read_artifact(ctx.w("sfx.json"), "sfx")["events"]
+    assert abs(e["t"] - (5.0 + 0.8 * 0.6)) <= 1.5 / 30
 
 
 def test_a_camera_move_is_heard_when_it_is_there():
