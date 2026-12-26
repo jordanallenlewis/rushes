@@ -42,7 +42,7 @@ describe('runs (#16, #18)', () => {
     expect(says({ status: 'failed', checks_failed: 2, master: true })).toEqual(['2 checks failed', 'warning', 'run']);
     expect(says({ status: 'done', master: true, ready: 'signoff' })).toEqual(['All signed', 'ask', 'run']);
     expect(says({ status: 'partial', ready: 'storyboard' })).toEqual(['Storyboard approved', 'ask', 'run']);
-    expect(says({ status: 'waiting', waits_for: 'storyboard', running: 'r' })).toEqual(['Running', 'live', 'run']);
+    expect(says({ status: 'waiting', waits_for: 'storyboard', running: 'r' })).toEqual(['Building', 'live', 'run']);
     expect(runDot(undefined)).toBe('none');
   });
 });

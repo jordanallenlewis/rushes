@@ -1,0 +1,1 @@
+One line under the name of a project says what is happening, the same on the storyboard, the run, the review and the outputs: how far the video is, what waits for you with its answer beside it, what went wrong, and when a new video is ready.

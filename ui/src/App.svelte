@@ -9,6 +9,7 @@
   import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
   import { shell } from './lib/shell.svelte';
   import { appearance } from './lib/theme.svelte';
+  import { LOST_AFTER, LOST_LONG } from './lib/runLine';
   import { THEMES } from './lib/tokens';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
@@ -39,10 +40,29 @@
   });
 
   const LOST = {
-    away: { title: 'Rushes is not reachable', then: 'It goes on by itself as soon as Rushes answers.', todo: 'Start Rushes again. This page goes on by itself. Your projects are safe.' },
+    away: { title: 'Rushes is not reachable', then: '', todo: 'Start Rushes again. This page goes on by itself. Your projects are safe.' },
     link: { title: 'This address is no longer valid', then: 'Open Rushes again from the app, or with the address it printed.', todo: 'Open Rushes again from the app, or with the address it printed. Your projects are safe.' },
     error: { title: 'Rushes had a problem', then: 'If this stays, restart it.', todo: 'Rushes is running but could not answer. If this stays, restart it. Your projects are safe.' },
   };
+
+  // How long the first answer of the server takes, in seconds.
+  let waited = $state(0);
+  $effect(() => {
+    if (app.known || app.lost) return;
+    const timer = setInterval(() => (waited += 1), 1000);
+    return () => clearInterval(timer);
+  });
+  const inProject = $derived(!!app.route.take && !['new', 'takes', 'setup'].includes(app.route.view));
+  const said = $derived.by((): { icon: string; text: string; more?: string; again?: boolean } | null => {
+    if (!app.known && !app.lost) return waited >= LOST_LONG ? { icon: 'warn', text: 'Rushes does not answer.', again: true } : waited >= 3 ? { icon: 'clock', text: 'Connecting to Rushes…' } : null;
+    if (!app.known || (inProject && app.lost !== 'link' && app.lost !== 'error')) return null;
+    if (app.lost === 'away') {
+      const gone = app.lostFor ?? 0;
+      return gone < LOST_AFTER ? null : gone < LOST_LONG ? { icon: 'warn', text: 'Connection to Rushes lost. Trying again…', more: 'What you see is from before.' } : { icon: 'warn', text: 'Connection to Rushes lost. Is Rushes still running?', more: 'Your projects are safe.', again: true };
+    }
+    if (app.lost) return { icon: 'warn', text: `${LOST[app.lost].title}.`, more: `What you see is from before. ${LOST[app.lost].then}` };
+    return app.justBack ? { icon: 'check', text: 'Connected again' } : null;
+  });
 
   // the native shell's menu bar and window background follow the registry and the theme
   let keyed = -1000;
@@ -60,7 +80,6 @@
 <div class="app">
   <Sidebar />
   <div class="col">
-    {#if app.known && app.lost}<p class="lost" role="status"><Icon name="warn" size={14} /><span><b>{LOST[app.lost].title}.</b> What you see is from before. {LOST[app.lost].then}</span></p>{/if}
     <div class="view">
       {#if !app.known && app.lost}
         <!-- nothing is known of this server, so no page claims that something is missing or was not started -->
@@ -85,6 +104,8 @@
         {/key}
       {/if}
     </div>
+    <!-- at the foot, so nothing on the page moves when it comes; a project says it in its own line (RunLine) -->
+    {#if said}<p class="lost" role="status"><Icon name={said.icon} size={14} /><span><b>{said.text}</b>{said.more ? ` ${said.more}` : ''}</span>{#if said.again}<button class="btn sm" onclick={() => void app.connect(true)}>Try again</button>{/if}</p>{/if}
     <StatusBar />
   </div>
 </div>
@@ -111,7 +132,7 @@
   :global(html[data-material]) .app { background: transparent; }
   .col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--c-surface); }
   .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .lost { flex: none; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .lost { flex: none; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-5); border-top: 1px solid var(--c-line); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .lost :global(svg) { flex: none; color: var(--c-warning); }
   .lost b { color: var(--c-text); font-weight: 600; }
 </style>

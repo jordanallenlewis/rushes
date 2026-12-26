@@ -44,7 +44,9 @@ class ProfileStore {
   private choices = new NamedChoices<ProfileDraft>(MADE, 'profiles');
 
   async connect(client: Client): Promise<void> {
-    this.made = await this.choices.connect(client, this.made);
+    const before = this.made;
+    const kept = await this.choices.connect(client, before);
+    this.made = this.made === before ? kept : { ...kept, ...this.made }; // saved here meanwhile: that is newer
   }
 
   private keep(): void {

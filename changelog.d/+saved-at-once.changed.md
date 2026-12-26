@@ -1,0 +1,1 @@
+Every decision, note and proposed change in the studio is saved by itself a moment after you make it, also when you close the tab. The Save button is gone, and the page says "Saving…", "Saved" or "Not saved. Trying again…" only when that is true.

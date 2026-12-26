@@ -4,7 +4,7 @@
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { deviceSet } from '../lib/stageDevices.svelte';
+  import { deviceSet, stageDevices } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
@@ -12,8 +12,13 @@
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
-  import { offerAnswer, summarize } from '../lib/runState';
-  import { withSchedStatus } from '../lib/runModel';
+  import { offerAnswer, summarize, type RemedyAction } from '../lib/runState';
+  import { overallProgress, withSchedStatus } from '../lib/runModel';
+  import { LOST_AFTER, lineOf, type Act } from '../lib/runLine';
+  import { openBoard } from '../lib/openBoard';
+  import { WORDS } from '../lib/standing';
+  import { openRequest } from '../lib/openRequest.svelte';
+  import RunLine from '../components/RunLine.svelte';
   import { profileName } from '../lib/home';
   import AgentPanel from '../components/AgentPanel.svelte';
   import ModeChip from '../components/ModeChip.svelte';
@@ -149,7 +154,7 @@
     const rows = q.ask.slice(0, 4).map((a) => `${a.say}: ${a.why}`);
     return [q.say, ...rows, ...(q.ask.length > 4 ? [`And ${q.ask.length - 4} more.`] : [])].join(' ');
   });
-  whenBack(() => { void s.refresh(); void runs.refresh(); });
+  whenBack(() => { s.reconnectNow(); void s.refresh(); void runs.refresh(); void s.edits.refresh(); });
   // the list of runs says whether there is a video: when a run ends, it is asked at once
   $effect(() => { if (s.run.ended) untrack(() => void runs.refresh()); });
   let renaming = $state(false); let deleting = $state(false);
@@ -185,7 +190,7 @@
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
   const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  const summary = $derived(summarize({ warned: row?.running ? undefined : row?.warned, r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -201,8 +206,8 @@
     if (app.caps.feedback) untrack(() => void s.loadFeedback());
   });
   onMount(() => {
-    s.open(); runs.open();
-    const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
+    s.open(); runs.open(); mounted = now;
+    const timer = setInterval(() => (now = Date.now() / 1000), 1000);
     const unbind = commands.register([
       { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
@@ -225,14 +230,15 @@
   // a part that would make the next edit better, while none is going
   $effect(() => { if (s.status && !s.active && !readOnly && !s.loadError) void forTheNextEdit(run.notices.flatMap((n) => n.models ?? [])); });
 
-  async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean }) {
+  /** `stay`: asked for in the one line, which says on every page how it goes. */
+  async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean; stay?: boolean }) {
     busy = asked = true;
     try {
-      await autonomy.ready(app.client);
+      await Promise.all([autonomy.ready(app.client), stageDevices.ready]);
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
       await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
-      await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
+      await s.refreshRun(); void runs.refresh(); void shell.refresh(); if (!opts?.stay) app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = asked = false; }
   }
@@ -291,21 +297,76 @@
   }
   function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
-  // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
-  async function phoneAction() {
-    if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
-    (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
+  const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
+  // ---- the one line under the toolbar (lib/runLine.ts)
+  let mounted = $state(0); // when the page was opened: how long it has waited for the first answer
+  const waited = $derived(summary.kind === 'loading' ? now - (mounted || now) : null);
+  const progress = $derived(overallProgress(run, s.lastSecs));
+  const time = $derived('');
+  /** Nothing that needs the server can be done while it is gone. */
+  const off = $derived(busy || app.away);
+  const versions = $derived(s.status?.versions ?? []);
+  const line = $derived(lineOf({
+    lostFor: app.lost === 'away' ? app.lostFor : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
+    planning: own ? shell.doing : null, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
+    newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
+    pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null, after: live,
+    behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard,
+  }));
+  let failureOpen = $state(false);
+  $effect(() => { void run.run; failureOpen = false; });
+  function lineAct(a: Act): void {
+    if (off && a.id !== 'again') return;
+    switch (a.id) {
+      case 'again': return void app.connect(true).then(() => s.refresh());
+      case 'pause': case 'resume': return void (live ? control(a.id) : startRun({ stay: true }));
+      case 'cancel': return cancelRun();
+      case 'sign': return void signOff();
+      case 'change': return onReview ? shell.talk() : app.go({ view: 'review' });
+      case 'board': return void openBoard(take, profile, summary.needsYou?.board === 'make');
+      case 'review': return app.go({ view: 'review' });
+      case 'build': case 'retry': return void startRun({ stay: true });
+      case 'remedy': return void remedy(summary.failure!.remedy!.primary);
+      case 'why': failureOpen = !(onRun && failureOpen); return app.go({ view: 'run' });
+      case 'watch': s.closeNew(); return app.go({ view: 'outputs' });
+      case 'compare': s.comparing = true; return app.go({ view: 'review' });
+      case 'close': return s.closeNew();
+      case 'checks': openRequest.checks = true; return app.go({ view: 'outputs' });
+    }
   }
+  async function remedy(action: RemedyAction) {
+    await startRun({ from: action.from, set: action.set, stay: true });
+  }
+  async function signOff() {
+    const group = summary.needsYou?.group;
+    if (!group || off) return;
+    busy = true;
+    try {
+      s.signoff = await app.client.sign(take, profile, group, '');
+      await startRun({ stay: true });
+    } catch (error) { app.error(error, `Could not sign off the ${group}`); }
+    finally { busy = false; }
+  }
+  // What Apply would make again, and what of it is in the edit already: asked once the hand rests, and never while a run
+  // reads the same files. Only what can be read changes here.
+  $effect(() => {
+    void s.changes; void s.fb; void s.edits.view; void s.settledNow;
+    if (!app.caps.edits || !s.toApply || s.active || s.applying?.stage === 'sending') return void (s.remakes = null);
+    const timer = setTimeout(() => void untrack(() => s.preview()).catch(() => undefined), 600);
+    return () => clearTimeout(timer);
+  });
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
-  const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
-  const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
+  // the word of the status bar and of a phone's toolbar: what was asked for since is not in the video, so it is not "Ready"
+  const altered = $derived(line.id === 'pending' || line.id === 'changed');
+  const pill = $derived.by(() => { if (own) return { main: WORDS.planning, detail: own }; if (altered) return { main: WORDS.changed, detail: 'not in the video yet' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
   const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou && ['board', 'build'].includes(summary.needsYou.next) ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : altered ? 'pencil' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
-    const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
+    const tone = own ? 'running' : altered ? 'neutral' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
     if (s.loadError) { shell.status = null; return; }
-    shell.status = { text: said ? said.text : pill.main, detail: said ? undefined : pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
+    if (app.lost && (app.lostFor ?? 0) >= LOST_AFTER) { shell.status = { text: 'Connection lost', tone: 'danger', icon: 'warn' }; return; }
+    shell.status = { text: said ? said.text : pill.main, detail: said ? undefined : pill.detail || undefined, tone, icon: statusIcon, note: undefined };
   });
 </script>
 
@@ -313,7 +374,7 @@
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
-  {#snippet badge()}{#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
+  {#snippet badge()}{#if !s.loadError}<span class="status-pill {altered ? 'neutral' : summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -324,10 +385,8 @@
   {/snippet}
   {#snippet trailing()}
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
-    {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
-    {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
-    {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}{/if}
+    {#if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
+    {:else if summary.kind === 'idle' && !s.loadError && !readOnly && !onBoard}<button class="btn primary bar-action" aria-disabled={off || undefined} data-command="run.start" onclick={() => { if (!off) void startFromHeader(); }}><Icon name="play" />Start</button>{/if}
     {#if !s.loadError}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
     {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
@@ -343,10 +402,10 @@
           {/if}
           {#if hasHistory}<button role="menuitem" data-command="panel.history" onclick={() => { closeMore(false); toggleHistory(); }}>History of the edit</button>{/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
-          {#if s.active && viewHasActions && canPause}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
+          {#if s.active && canPause}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
           {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
-          {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
+          {#if hasRun && !readOnly && !s.active}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
           {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
@@ -359,6 +418,7 @@
   {/snippet}
 </Toolbar>
 
+{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} plain={(onReview && s.toApply > 0) || (onRun && failureOpen)} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
@@ -370,7 +430,7 @@
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
-      <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView bind:failureOpen busy={off} {s} {summary} {startRun} onremedy={remedy} onsign={signOff} {readOnly} master={!!row?.master} />{/if}
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
@@ -402,22 +462,11 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->
-  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
+  <!-- what to do about the run is in the line under the toolbar; here is only what has no place there -->
+  {#if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
   {:else if answerFirst}
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
-  {:else if summary.needsYou && !readOnly}
-    <!-- the storyboard's own tab carries the mark: a second item with its name would say it twice (#236) -->
-    {#if summary.needsYou.next === 'sign'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={() => startRun()}><Icon name="play" />Make the video</button>
-    {:else if summary.needsYou.next === 'board' && !app.caps.storyboard}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
-  {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
-  {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
-  {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
-  {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}
+  {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary primary-control" aria-disabled={off || undefined} data-command="run.start" onclick={() => { if (!off) void startFromHeader(); }}><Icon name="play" />Start</button>{/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}

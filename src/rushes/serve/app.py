@@ -3355,7 +3355,7 @@ def _standing(od: Path) -> dict:
     """How a run folder stands: ``status``; ``waits_for`` while it waits for a person (``storyboard`` or ``signoff``);
     ``ready`` with the same words once that person has done it and the video can be made; with ``failed``, whether it was
     ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the finished video did not pass, when
-    nothing else failed. A video that is newer than the check that failed has not been checked: ``partial``."""
+    nothing else failed; with ``done``, ``warned``, the checks it passed with a remark. A video that is newer than the check that failed has not been checked: ``partial``."""
     p = _inside(od, "state.json")
     if p is None or not p.is_file():
         return {"status": "none"}
@@ -3375,7 +3375,31 @@ def _standing(od: Path) -> dict:
         return {"status": "failed", "interrupted": cut_short} | ready | count
     unchecked = stages.get("qa", {}).get("status") == "failed"
     made = (f := _inside(od, "out/master.mp4")) and f.is_file()
-    return {"status": "done" if made and not unchecked else "partial"} | ready
+    if not made or unchecked:
+        return {"status": "partial"} | ready
+    return {"status": "done"} | ready | ({"warned": names} if (names := _warned(od)) else {})
+
+
+@functools.lru_cache(maxsize=512)
+def _warned_in(path: str, _stamp: tuple[int, int]) -> tuple[str, ...]:
+    try:
+        names = jload(Path(path)).get("warned")
+    except (OSError, ValueError, RecursionError, AttributeError):
+        return ()
+    return tuple(n for n in names if isinstance(n, str)) if isinstance(names, list) else ()
+
+
+def _warned(od: Path) -> list[str]:
+    """The checks a finished video passed with a remark (``out/qa.json``). The list of projects is asked for every few
+    seconds, so a report is read once and again only when it changed."""
+    p = _inside(od, "out/qa.json")
+    try:
+        if p is None or not p.is_file():
+            return []
+        st = p.stat()
+    except OSError:
+        return []
+    return list(_warned_in(str(p), (st.st_mtime_ns, st.st_size)))
 
 
 async def _bounded_body(request: Request, limit: int, what: str, status: int = 400) -> bytes:

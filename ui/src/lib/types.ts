@@ -264,6 +264,8 @@ export interface TakeRun {
   ready?: 'storyboard' | 'signoff';
   /** With status `failed`: how many checks the finished video did not pass, when nothing else failed. */
   checks_failed?: number;
+  /** The checks a finished video passed with a remark (their ids). */
+  warned?: string[];
   /** With status `failed`: it was cancelled or cut short. */
   interrupted?: boolean;
 }

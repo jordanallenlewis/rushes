@@ -578,7 +578,7 @@
             {/each}
           {/if}
         </div>
-        {#if !wavePath && !loading}<div class="nowave">The waveform appears once the audio is mixed</div>{/if}
+        {#if !wavePath && loading}<div class="greywave grey skeleton" aria-hidden="true"></div>{:else if !wavePath}<div class="nowave">The waveform appears once the audio is mixed</div>{/if}
       </div>
 
       <span class="lab">Words</span>
@@ -689,6 +689,7 @@
   .wave { cursor: ew-resize; touch-action: none; }
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .wave path { stroke: var(--c-muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+  .greywave { position: absolute; inset: 30% 0; border-radius: var(--r-xs); }
   .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); pointer-events: none; }
   /* flags: a pause that runs long is hatched; a join that will read as a jump gets a heavier tick */
   .pause { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 45%, transparent) 0 2px, transparent 2px 6px); }

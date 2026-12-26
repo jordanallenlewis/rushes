@@ -5,7 +5,6 @@
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
-  import { openBoard } from '../lib/openBoard';
   import { seek } from '../lib/seek.svelte';
   import { headline, withSchedStatus } from '../lib/runModel';
   import type { ComputerNames, RunSummary, RemedyAction } from '../lib/runState';
@@ -18,7 +17,7 @@
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
+  let { s, summary, startRun, master, busy, failureOpen = $bindable(false), onremedy, onsign, readOnly = false }: { busy: boolean; failureOpen?: boolean; onremedy: (action: RemedyAction) => Promise<void>; onsign: () => Promise<void>; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
     if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
@@ -31,14 +30,11 @@
   let following = $state(!reducedMotion);
   let pinned = $state<KeptFrame | null>(null);
   let holdStage = $state<string | null>(null);
-  let busy = $state(false);
 
   const runId = $derived(r.run);
-  let failureOpen = $state(false);
   $effect(() => {
     void runId;
     following = !reducedMotion;
-    failureOpen = false;
     pinned = null;
     holdStage = null;
     selected = null; // an open step stays open: the new run's id comes a moment after its start
@@ -86,7 +82,7 @@
       when: () => !document.activeElement?.closest('button, summary, a[href]'), run: () => togglePreview() },
     { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
     { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
-    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void signOff() },
+    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void onsign() },
     { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected && !readOnly, run: () => void rerun() },
   ]));
 
@@ -101,27 +97,6 @@
     else { following = true; pinned = null; }
   }
 
-  async function remedy(action: RemedyAction) {
-    busy = true;
-    try {
-      await startRun({ from: action.from, set: action.set });
-      app.toast('ok', action.label);
-    } catch (error) { app.error(error, 'Could not start the fix'); }
-    finally { busy = false; }
-  }
-  async function signOff() {
-    const group = summary.needsYou?.group;
-    if (!group) return;
-    busy = true;
-    try {
-      s.signoff = await app.client.sign(s.take, s.profile, group, '');
-      app.toast('ok', `Signed off the ${group}`);
-      await startRun();
-    } catch (error) { app.error(error, `Could not sign off the ${group}`); }
-    finally { busy = false; }
-  }
-  // from the first step on: finished steps are skipped when nothing about them changed, also after an update
-  const resume = () => startRun();
   async function rerun() {
     if (!selected) return;
     try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
@@ -136,12 +111,9 @@
       {#if !readOnly}<p class="next">The picture, the progress and your choices appear here while it runs.</p>{/if}
       {#if s.sources.length}<div class="sources" aria-label="Footage of this project"><SourceList sources={s.sources} /></div>{/if}
     {:else}
-      <StatusStrip {oncontrol}
-        {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
-        {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
-        allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
-        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => void openBoard(s.take, s.profile, summary.needsYou?.board === 'make')}
-        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
+      <StatusStrip {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
+        {summary} detailsOpen={failureOpen} {busy} ontoggle={() => (failureOpen = !failureOpen)} {onremedy}
+        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })}
       />
     {/if}
     {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}

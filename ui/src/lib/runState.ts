@@ -4,6 +4,7 @@ import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, remedyFor } from './remedies';
 import { stepName } from './stepNames';
 import { checkVerdict, type Verdict } from './verdict';
+import { toCheck, WORDS } from './standing';
 import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 
 export type { CheckGroup, Remedy, RemedyAction } from './remedies';
@@ -146,6 +147,8 @@ export interface RunSummary {
   headline: string;
   /** What the final check says of this run, once it has spoken: the words every place uses. */
   verdict: Verdict | null;
+  /** The checks a finished video passed with a remark, by their plain names. */
+  toCheck: string[];
   eta: { text: string; finish: string | null };
   warnings: number;
   failure: Failure | null;
@@ -388,14 +391,14 @@ function etaView(r: RunView, lastSecs: Record<string, number>, now: number, enab
 
 const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   loading: { label: 'Loading', tone: 'neutral' },
-  idle: { label: 'Not started', tone: 'neutral' },
-  starting: { label: 'Running', tone: 'running' },
-  running: { label: 'Running', tone: 'running' },
-  paused: { label: 'Paused', tone: 'neutral' },
-  'needs-you': { label: 'Waiting for you', tone: 'info' },
-  failed: { label: 'Failed', tone: 'danger' },
-  stopped: { label: 'Stopped', tone: 'neutral' },
-  done: { label: 'Done', tone: 'success' },
+  idle: { label: WORDS.new, tone: 'neutral' },
+  starting: { label: WORDS.building, tone: 'running' },
+  running: { label: WORDS.building, tone: 'running' },
+  paused: { label: WORDS.paused, tone: 'neutral' },
+  'needs-you': { label: WORDS.waiting, tone: 'info' },
+  failed: { label: WORDS.failed, tone: 'danger' },
+  stopped: { label: WORDS.stopped, tone: 'neutral' },
+  done: { label: WORDS.ready, tone: 'success' },
 };
 
 export function summarize(i: {
@@ -410,6 +413,8 @@ export function summarize(i: {
   renderHeld?: boolean;
   stopped: { stage: string; done: number } | null;
   videoSecs?: number | null;
+  /** The checks the finished video passed with a remark, as the project list has them; without: from the run's events. */
+  warned?: string[];
   /** The finished video is there; undefined while that is not known. */
   master?: boolean;
   /** Whether a storyboard was made; undefined when that is not known. */
@@ -457,6 +462,7 @@ export function summarize(i: {
   let text = '';
   const passed = r.gates.filter((gate) => gate.ok).length;
   const verdict = kind === 'done' ? checkVerdict({ failed: 0, passed, total: r.gates.length, made: true }) : kind === 'failed' ? (failure?.verdict ?? null) : null;
+  const remarks = kind === 'done' ? (i.warned ?? r.gates.filter((gate) => !gate.ok && gate.warn_only).map((gate) => gate.gate)).map(checkName) : [];
   if (kind === 'starting') text = 'Starting the run';
   else if (kind === 'running') text = current ? `${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Running';
   else if (kind === 'paused') text = current ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
@@ -466,18 +472,21 @@ export function summarize(i: {
   else if (kind === 'done') {
     const parts = [over ? 'The video is made' : `Finished in ${fmtSecs(r.secs) || '0.0s'}`];
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
-    if (verdict?.text) parts.push(verdict.text);
+    if (remarks.length) parts.push(toCheck(remarks)); // never beside a count that says something else
+    else if (verdict?.text) parts.push(verdict.text);
     text = parts.join(' · ');
   } else text = kind === 'loading' ? i.standing ?? 'Loading the project' : 'Not started';
 
   const pill = { ...PILLS[kind] };
   if (kind === 'loading' && i.standing) pill.label = i.standing;
-  if (verdict?.short) pill.label = kind === 'done' ? `${pill.label} · ${verdict.short}` : verdict.short;
+  if (remarks.length) pill.label = `${pill.label} · ${toCheck(remarks)}`;
+  else if (verdict?.short) pill.label = kind === 'done' ? `${pill.label} · ${verdict.short}` : verdict.short;
   return {
     kind,
     pill,
     headline: text,
     verdict,
+    toCheck: remarks,
     eta: etaView(r, i.lastSecs, i.now, kind === 'running'),
     warnings: r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
     failure: hold ? null : failure,

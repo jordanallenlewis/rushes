@@ -1556,12 +1556,16 @@ function feedbackErrors(b, pack = null) {
 route('GET', '/api/takes/{take}/feedback', (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback show');
   if (!takeOk(res, p.take, prof(url))) return;
-  send(res, 200, env('feedback show', feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }));
+  send(res, 200, env('feedback show', { ...(feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }), rev: fbRev(p) }));
 });
+// like serve (feedback.rev): which version of the file this is; a save on an older one is refused
+const fbRev = (p) => (feedback.has(fbKey(p)) ? crypto.createHash('sha256').update(JSON.stringify(feedback.get(fbKey(p)))).digest('hex').slice(0, 16) : 'none');
 route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback save');
   if (!takeOk(res, p.take, prof(url))) return;
   const b = await body(req);
+  const on = url.searchParams.get('rev');
+  if (on !== null && on !== fbRev(p)) return send(res, 409, { ...env('feedback save', null, err('locked', 'somebody else saved this feedback since you opened it', 'read it again')), data: { code: 'changed' } });
   const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
   // like serve: an entry the applied-log holds is not checked again (a re-run renamed the piece it named)
   const log = appliedLog.get(fbKey(p)) ?? new Set();
@@ -1571,7 +1575,7 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   const fb = { schema: 'rushes.feedback/1', ...(b.decisions ? { decisions: b.decisions } : { decisions: [] }), notes: b.notes ?? [], ...(b.text ? { text: b.text } : {}), ...(b.profile ? { profile: b.profile } : {}) };
   feedback.set(fbKey(p), fb);
   // like serve: the file is the take's own <take>/feedback.json
-  send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
+  send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb, rev: fbRev(p) }));
 });
 // The mock's own, serve has nothing like it: the take as nobody has reviewed it. Saving empty feedback is not enough: what
 // was applied stays in the log and in the edits, and the same change applied again then changes nothing.
@@ -1599,7 +1603,9 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
   }
   if (request?.dry_run && request.feedback) {
     const sections = [...(request.feedback.decisions ?? []).filter((d) => d.action !== 'approve').map((d) => ({ caption: 'captions', cut: 'cut', removed: 'cut' })[d.id.split(':')[0]] ?? 'profile'), ...Object.keys(request.feedback.profile ?? {}).map(() => 'profile')];
-    return send(res, 200, env('feedback apply', { dry_run: true, applied: [], changes: [], conflicts: [], warnings: [], edits_changed: sections.length > 0, effect: pastEffect(sections) }));
+    const had = appliedLog.get(fbKey(p)) ?? new Set();
+    const already = (request.feedback.decisions ?? []).filter((d) => had.has(JSON.stringify(d))).map((d) => ({ id: d.id, action: d.action }));
+    return send(res, 200, env('feedback apply', { dry_run: true, applied: [], already, changes: [], conflicts: [], warnings: [], edits_changed: sections.length > 0, effect: pastEffect(sections) }));
   }
   const fb = feedback.get(fbKey(p));
   if (!fb) return fail(res, 400, 'feedback apply', 'usage', `no feedback to apply: ${path.join(ROOT, p.take, 'feedback.json')} not found`, 'save feedback first');

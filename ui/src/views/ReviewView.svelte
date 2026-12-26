@@ -9,9 +9,10 @@
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
+  import { changes as changesOf } from '../lib/runLine';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
+  import { addNote, currentIndex, decisions, vote, type Decision } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime, headline } from '../lib/runModel';
@@ -70,7 +71,8 @@
   let packError = $state<{ title: string; text: string } | null>(null);
   let packOf = ''; // which video `pack` belongs to
   let signoff = $state<SignoffStatus | null>(null);
-  let source = $state<'live' | 'draft' | 'master' | 'ba'>('master');
+  // `was`: the finished video before the newest one, to compare with
+  let source = $state<'live' | 'draft' | 'master' | 'was' | 'ba'>('master');
   let chose = false; // somebody picked a picture: nothing here changes it any more
   let draftOk = $state(false);
   let draftN = $state(0); // bumps the draft URL after a new draft render
@@ -122,6 +124,7 @@
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
 
   const list = $derived(pack ? decisions(pack) : []);
+  $effect(() => { if (pack) s.known = new Set(list.map((d) => d.id)); });
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
   const worth = $derived(worthIds(joined));
@@ -145,7 +148,26 @@
   const fps = $derived(pack?.out_fps ?? 30);
   // The player shows the master, which can start with a held lead-in picture or an intro: every time here is edit time.
   const off = $derived(source === 'live' ? 0 : pack?.master_offset_s ?? 0);
-  const src = $derived(source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master'));
+  // the video before the newest one, when this server keeps versions
+  const wasUrl = $derived.by(() => {
+    const before = app.caps.versions ? s.status?.versions?.at(-2) : undefined;
+    const main = before?.outputs.find((o) => o.kind === 'main');
+    return before && main ? app.client.preview(s.take, s.profile, `${before.version}/${main.path}`) : null;
+  });
+  $effect(() => { if (s.comparing && wasUrl) untrack(() => { s.comparing = false; show('was', true); }); });
+  // another video has another address: the page never goes on showing the one before it
+  const src = $derived(source === 'was' && wasUrl ? wasUrl : source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master', { v: s.videoOf ?? undefined }));
+  // it opens where the one before it stood, and goes on when that one played
+  let shownVideo = untrack(() => s.videoOf);
+  $effect.pre(() => {
+    const now = s.videoOf;
+    if (now === shownVideo) return;
+    shownVideo = now;
+    untrack(() => {
+      if (source === 'live' && !chose) show('master'); // it was there only to show what this video has now
+      else if (source === 'master') { resume = t; goOn = playing; }
+    });
+  });
   const boxes = $derived(
     pack
       ? [
@@ -208,9 +230,12 @@
     source = to;
   }
   let resume = 0;
+  let goOn = false;
   function opened() {
     videoAspect = element && element.videoHeight ? element.videoWidth / element.videoHeight : undefined;
     if (element && resume > 0) element.currentTime = resume + off;
+    if (goOn) void element?.play().catch(() => undefined);
+    goOn = false;
     resume = 0;
   }
   $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
@@ -251,7 +276,6 @@
     app.client.sourcePeaks(s.take, s.profile, n).then((p) => { if (current) recWave = p.from === 'source' ? p : null; }, () => {});
     return () => { current = false; };
   });
-  const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
     void s.edl;
@@ -274,6 +298,8 @@
     return () => { current = false; };
   });
 
+  // It asks for a sign-off only where one stops something: the edit waits for it, or this style always asks (hands-on).
+  const askSign = $derived(!app.noSignoff && !!(signoff?.enforced || s.run.waitsFor?.waits_for === 'signoff' || s.status?.stages.render?.status === 'held'));
   // asked once the server has said that it has sign-off
   $effect(() => {
     void app.back;
@@ -318,7 +344,7 @@
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
-        { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
+        { id: 'review.save', title: 'Save now', group: 'Review', keys: 'Mod+S', unlisted: true, inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void s.saveFeedback() }, // it saves by itself; the key only hurries it, and keeps the browser's own dialog away
         { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
@@ -476,50 +502,34 @@
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
     s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
   }
-  async function save() {
-    if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
-    saving = true;
-    if (await s.saveFeedback()) app.toast('ok', 'Feedback saved');
-    saving = false;
-  }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
   const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
-  const rejectCount = $derived(openRejects(s.fb, list));
   // sent to the run already: the button does not ask for them again
   let sent = $state('');
   const now = $derived(JSON.stringify([s.changes, s.fb.votes]));
   const waits = $derived(s.live.waiting.some((w) => w.kind === 'review' && w.state === 'waiting') && sent === now);
-  const rejects = $derived(rejectCount > 0);
+  const rejects = $derived(s.toApply > s.changes.filter(applies).length);
   // what Apply will act on: the proposed changes and the rejects (keeps and notes are saved, and change nothing)
-  const pending = $derived(s.changes.filter(applies).length + rejectCount);
+  const pending = $derived(s.toApply);
   const applyTitle = $derived(
     !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
       : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${stepInSentence(rerunFrom)}`
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
-  // Before Apply: what it makes again and about how long, asked for once the hand rests (#850). Only what can be read
-  // changes here; without an answer (a run is going, an older server) the line is not there.
-  let remakes = $state<EditEffect | null>(null);
-  let asking: Promise<unknown> = Promise.resolve();
-  $effect(() => {
-    void s.changes;
-    void s.fb;
-    void s.edits.view;
-    if (!app.caps.edits || !pending || activeId || saving) return void (remakes = null); // otherwise the line stays until the new answer
-    let dead = false;
-    const timer = setTimeout(() => {
-      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) remakes = r.effect ?? null; }, () => undefined);
-    }, 600);
-    return () => { dead = true; clearTimeout(timer); };
-  });
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
-    if (!app.caps.feedback || !pending) return;
+    if (!app.caps.feedback || !pending || saving || app.away || readOnly) return;
+    if (activeId && !app.caps.live_edit) return void (afterRun = true); // the run reads the same files: it follows
     saving = true;
+    const before = s.run.run;
+    const ids = [...s.changes.filter(applies).map((c) => c.id), ...Object.entries(s.fb.votes).filter(([id, v]) => v.action === 'reject' && !s.settledNow.has(id)).map(([id]) => id)];
+    const sending = { stage: 'sending' as const, count: pending, ids, before };
+    const had = s.applying;
+    const making = () => s.apply({ ...sending, stage: 'making', ...(had?.stage === 'making' && activeId ? { count: had.count + sending.count, ids: [...had.ids, ...ids], before: had.before } : {}) });
+    s.apply(sending);
     try {
-      await asking; // it reads the same files
       s.sent = s.changes;
       const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
@@ -527,11 +537,11 @@
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
-        if (r.waiting) sent = as;
+        if (r.waiting) { sent = as; making(); }
         else await s.written(r);
         const why = notApplied(r);
         if (why) app.toast('info', `Not applied: ${why}`);
-        else app.toast('ok', r.waiting ? 'The run picks your change up.' : 'Nothing in the edit changes.');
+        else if (!r.waiting) app.toast('ok', 'Nothing in the edit changes.');
         return void (await s.live.refresh());
       }
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
@@ -545,18 +555,25 @@
       if (r?.edits_changed) {
         await autonomy.ready(app.client);
         // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
-        await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff));
-        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
-      } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
-      else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
+        making();
+        try { await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff)); } catch (e) { s.apply({ ...sending, stage: 'failed' }); throw e; }
+      } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing is made again.');
+      else app.toast('ok', 'The edit has this already, so nothing is made again.');
       await s.refreshRun();
       void s.edits.refresh();
     } catch (e) {
-      app.error(e, 'Could not apply the feedback');
+      app.error(e, s.applying?.stage === 'failed' ? 'Your change is saved. The video was not made' : 'Your change is saved but not applied');
     } finally {
+      if (s.applying?.stage === 'sending') s.apply(had?.stage === 'making' ? had : null);
       saving = false;
     }
   }
+  /** Asked for while a run works that cannot take it: applied as soon as that run is over. */
+  let afterRun = $state(false);
+  $effect(() => { if (afterRun && !activeId && !saving) untrack(() => { afterRun = false; if (pending) void apply(); }); });
+  const readOnly = $derived(!!s.profileMissing);
+  const applyLabel = $derived(saving ? `Applying ${changesOf(s.applying?.count ?? pending)}` : !pending ? 'Apply' : waits ? 'Sent to the run' : activeId ? (afterRun ? `${pending} after this run` : `Apply ${pending} more`) : `Apply ${changesOf(pending)}`);
+  const applyOff = $derived(saving || !pending || waits || afterRun || readOnly || app.away);
   // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
   // sentences it keeps or leaves out. A drag that would change nothing is refused here, with the reason.
   function oncutdrag(i: number, edge: 'in' | 'out', tt: number) {
@@ -902,13 +919,9 @@
 </script>
 
 {#snippet actions()}
-  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
-  {#if app.caps.feedback && s.fbAvailable !== false}
-    <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
-  {:else if app.capsLoaded}
-    <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
-  {/if}
+  {#if askSign}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={readOnly || app.away} onchange={(v) => (s.signoff = signoff = v)} />{/if}
+  <!-- of one width, so the tabs beside it stay where they are; the one that was pressed keeps the keyboard -->
+  {#if app.caps.feedback && s.fbAvailable !== false}<button class="btn apply" class:primary={pending > 0 && !saving && !waits && !afterRun} aria-disabled={applyOff || undefined} data-command="review.apply" onclick={() => { if (!applyOff) void apply(); }} title={waits ? 'The run picks your changes up' : afterRun ? 'It is applied when this run is over' : applyTitle}><Icon name="rerun" size={14} />{applyLabel}</button>{/if}
 {/snippet}
 
 {#snippet item()}
@@ -934,13 +947,13 @@
     {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
     <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => show('draft', true)}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
     <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
+    {#if wasUrl && (source === 'was' || s.newVideo)}<button role="tab" aria-selected={source === 'was'} title="The finished video from before this one" onclick={() => show('was', true)}>Last video</button>{/if}
     <button role="tab" aria-selected={source === 'ba'} onclick={() => show('ba', true)}>Before / after</button>
   </div>
 {/snippet}
 
 <div class="review">
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
-  {#if remakes}<p class="effect" role="status" title={remakes.stages.map((n) => headline(n)).join(', ')}>Apply: {remakes.say.charAt(0).toLowerCase()}{remakes.say.slice(1)}</p>{/if}
   {#if !pack && packError}
     <div class="fill">
       <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
@@ -961,7 +974,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} loading={!s.heard} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
+      <DecisionList {list} loading={!pack && !packError} placeOf={(id) => s.placeOf(id)} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">
@@ -1065,7 +1078,7 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'was' ? 'the video before' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
 
@@ -1084,7 +1097,7 @@
     </div>
   {/if}
 
-  {#if pack || !packError}<Timeline loading={!s.heard}
+  {#if pack || !packError}<Timeline loading={!s.heard || (!pack && !packError)}
     {duration}
     bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
     bind:span
@@ -1120,10 +1133,9 @@
   .findings { max-height: 25vh; overflow:auto; padding:var(--s-4); }
   .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .sp { flex: 1; }
-  .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .standins { flex: none; margin: 0; padding: var(--s-2) var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .effect { flex: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .apply { width: 150px; padding-inline: var(--s-4); overflow: hidden; }
   .fill { flex: 1; display: grid; place-items: center; }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
   .top > :global(.dl) { border-right: 1px solid var(--c-line); }
@@ -1190,8 +1202,6 @@
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
   @media (max-width: 1399px) {
     .top { grid-template-columns: 320px minmax(0, 1fr); }
-    /* the toolbar is short of room: "Save" says enough (its full name stays for assistive technology) */
-    .save .rest { display: none; }
   }
   @media (pointer: coarse) {
     .zoom { gap: var(--s-4); }

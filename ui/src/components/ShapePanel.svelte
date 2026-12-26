@@ -1,6 +1,6 @@
 <script lang="ts">
   import { needsAnswer, whyEnded } from '../lib/happenings';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -9,6 +9,7 @@
   import Icon from './Icon.svelte';
   import type { NoteMark } from '../lib/types';
   import { applies } from '../lib/changes';
+  import { keepTyped, readTyped, typedKey } from '../lib/typed';
 
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
   // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
@@ -38,9 +39,14 @@
     onunfold?: () => void;
   } = $props();
 
-  let text = $state('');
-  let editing = $state(false);
-  let noteAt = $state(0);
+  // a note that is not added yet is kept with its time: it is open again after another page, a reload or in a new tab
+  const noteKey = untrack(() => typedKey(s.take, s.profile, 'note'));
+  const kept = readTyped<{ text: string; at: number }>(noteKey);
+  let text = $state(kept?.text ?? '');
+  let editing = $state(!!kept);
+  let noteAt = $state(kept?.at ?? 0);
+  $effect(() => keepTyped(noteKey, editing && text ? { text, at: noteAt } : null));
+  let opener = $state<HTMLButtonElement | null>(null);
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);
@@ -56,8 +62,10 @@
     field?.focus();
   }
   function closeNote() {
+    const mine = document.activeElement?.closest('.shape form') !== null;
     editing = marking = false;
     text = '';
+    if (mine) void tick().then(() => opener?.focus()); // the field is gone: the keyboard goes back to what opened it
   }
   function sendNote() {
     if (s.draft) return app.toast('info', 'Finish the message in the agent panel first. Your note is still here.');
@@ -107,7 +115,7 @@
 <section class="shape" class:bare={folded && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
   <form class="bar" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
     {#if !editing}
-      <button type="button" class="btn sm" data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
+      <button type="button" class="btn sm" bind:this={opener} data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
     {:else}
       <span class="label-note"><Icon name="note" size={14} /></span>
       <input

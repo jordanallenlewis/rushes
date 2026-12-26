@@ -1,36 +1,26 @@
 <script lang="ts">
-  import { app } from '../lib/app.svelte';
   import { tick } from 'svelte';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { costLine, failureMeta } from '../lib/runState';
-  import { overallProgress, leadStage, type RunView } from '../lib/runModel';
   import { ISSUES_URL } from '../lib/home';
   import { publicTrace, shortPaths } from '../lib/traceback';
   import Icon from './Icon.svelte';
 
+  // The heading of the Run page and, when something failed, what is known about it. What to do about a run is in the line
+  // under the toolbar (RunLine), the same on every page.
   let {
-    oncontrol, summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
-    ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
+    summary, detailsOpen = false, busy = false, ontoggle, onremedy, onreview, onoutputs, master = false, changed = false, onretry, readOnly = false,
   }: {
-    oncontrol?: () => void; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
-    ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onboard?: () => void; onreview: () => void;
-    onoutputs: () => void; onresume: () => void;
+    summary: RunSummary; detailsOpen?: boolean; busy?: boolean;
+    ontoggle: () => void; onremedy: (action: RemedyAction) => void; onreview: () => void; onoutputs: () => void;
     master?: boolean; changed?: boolean; onretry?: () => void;
     /** #352: the run's profile is not installed here: nothing here re-runs or signs it */
     readOnly?: boolean;
   } = $props();
+  const said = $derived(['starting', 'running', 'paused', 'needs-you', 'stopped', 'loading'].includes(summary.kind));
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
-  const cur = $derived(summary.kind === 'starting' ? null : leadStage(run, lastSecs));
-  const progress = $derived(summary.kind === 'starting' ? null : overallProgress(run, lastSecs));
-  const going = $derived(['running', 'paused', 'starting'].includes(summary.kind));
-  const eta = $derived.by(() => {
-    const text = summary.eta.text;
-    if (!text) return summary.kind === 'starting' ? { text: 'estimating…', known: false } : null;
-    if (/^estimating/i.test(text)) return { text: 'estimating…', known: false };
-    return { text: `${text.charAt(0).toLowerCase()}${text.slice(1)}${/left$/.test(text) ? '' : ' left'}`, known: true };
-  });
   let reportText = $state<HTMLPreElement>();
   let copyStatus = $state('');
   const report = $derived.by(() => {
@@ -76,37 +66,12 @@
   }
 </script>
 
-<section class="status-strip {summary.kind}">
+<!-- what goes on, waits or stopped is in the line right above: here it is only the page's heading for a screen reader -->
+<section class="status-strip {summary.kind}" class:sr-only={said}>
   <div class="top">
     <h1 role={summary.failure ? 'alert' : undefined} aria-live="polite">{summary.headline}</h1>
-    {#if going}
-      {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
-      {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
-      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
-    {:else if summary.kind === 'done'}
-      <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
-    {:else if summary.kind === 'stopped' && !readOnly}
-      <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
-    {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
-      {#if summary.needsYou.next === 'sign'}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
-      {:else if summary.needsYou.next === 'build'}<button class="btn primary" disabled={busy} onclick={onresume}>Make the video</button>
-      {:else if summary.needsYou.next === 'review'}<button class="btn primary" onclick={onreview}>Review</button>
-      {:else}<button class="btn primary" disabled={busy} onclick={onboard}>{summary.needsYou.board === 'make' ? 'Make the storyboard' : 'Open the storyboard'}</button>{/if}
-    {:else if summary.failure}
-      <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
-      {#if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
-      {:else if summary.failure.remedy && !readOnly}
-        <button class="btn primary" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}>{summary.failure.remedy.primary.label}</button>
-      {:else if finalCheck}
-        <button class="btn primary" onclick={onreview}>Review the edit</button>
-      {:else if !readOnly}
-        <button class="btn primary" disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
-      {/if}
-    {/if}
+    {#if summary.failure}<button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>{/if}
   </div>
-  {#if going}
-    <div class="meter" role="progressbar" aria-label="Edit progress" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)}><i style:width={(progress ?? 0) * 100 + '%'}></i></div>
-  {/if}
   {#if summary.failure && !detailsOpen}<p class="why">{summary.failure.why}</p>{/if}
   {#if summary.kind === 'needs-you' && summary.needsYou}<p class="why">{summary.needsYou.group ? `This covers ${summary.needsYou.covers}.` : summary.needsYou.covers}</p>{/if}
   {#if detailsOpen && summary.kind === 'failed' && summary.failure}
@@ -179,18 +144,10 @@
   .status-strip { position: relative; min-width: 0; }
   .top { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-md); }
   h1 { flex: 1; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
-  .step, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
-  .meter { height: 3px; background: var(--c-line); margin-top: var(--s-4); }
-  .meter i { display: block; height: 100%; background: var(--c-text); }
+  .why { color: var(--c-muted); font-size: var(--fs-sm); }
   @container (max-width: 600px) {
-    .step { display: none; }
     .top { gap: var(--s-3); }
     h1 { font-size: var(--fs-lg); min-width: 0; }
-    /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
-    .failed .top, .top:has(.eta, .going) { flex-wrap: wrap; }
-    .failed h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }
-    .top .eta { flex: 1; text-align: left; }
-    .top .going { margin-left: auto; }
   }
   .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why, .meta { margin-top: var(--s-4); }

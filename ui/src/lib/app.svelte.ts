@@ -73,6 +73,29 @@ class AppState {
   /** Why the server is lost: it does not answer (`away`), it refuses this page's address (`link`, after a start with
    * a new token), or it cannot even say what it can do (`error`). It is asked again until it does. */
   lost = $state<false | 'away' | 'link' | 'error'>(false);
+  /** Seconds since the first sign that the server is gone; null while it is there. */
+  lostFor = $state<number | null>(null);
+  /** It answered again a moment ago. */
+  justBack = $state(false);
+  private since = 0;
+  private tick: ReturnType<typeof setInterval> | undefined;
+  /** Nothing that needs the server can be done now. */
+  get away(): boolean { return !!this.lost; }
+  /** A sign that the server may be gone: it is asked before a page says so. */
+  doubt(): void { this.reached(false); }
+  private missing(): void {
+    this.since ||= Date.now();
+    const count = () => { this.lostFor = (Date.now() - this.since) / 1000; };
+    count();
+    this.tick ??= setInterval(count, 500);
+  }
+  private there(): void {
+    clearInterval(this.tick);
+    this.tick = undefined;
+    this.since = 0;
+    this.lostFor = null;
+  }
+
   /** The server has said what it can do: without that a page would claim that things are missing here. */
   known = $state(false);
   /** Counts how often the server came back: a page reads again what it could not read (whenBack.svelte.ts). */
@@ -103,18 +126,28 @@ class AppState {
       if (!this.known || JSON.stringify(caps) !== JSON.stringify($state.snapshot(this.caps))) this.caps = caps;
       rememberCaps(caps);
       this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
-      if (this.known && this.lost) this.back++;
+      const was = this.known && this.lost;
       this.known = true;
       this.lost = false;
+      this.there();
+      if (was) {
+        this.back++;
+        this.justBack = true;
+        setTimeout(() => (this.justBack = false), 4000);
+        notices.withdraw('connection');
+      }
     } catch (e) {
       if (this.stopAsking !== mine) return; // a newer question took its place
       const status = e instanceof ApiError ? e.status : -1;
       this.lost = status === 0 ? 'away' : status === 401 || status === 403 ? 'link' : 'error';
+      this.missing();
       this.again = setTimeout(() => void this.connect(), 3000);
     } finally { clearTimeout(limit); }
   }
   /** A request got no answer: one can be lost on its way, so the server is asked once more before the page says so. */
   private reached(answered: boolean): void {
+    if (!answered) this.since ||= Date.now();
+    else if (!this.lost && !this.again && !this.asking) this.since = 0;
     if (answered || this.asking || this.again || !this.known) return;
     this.again = setTimeout(() => void this.connect(), 800);
   }
@@ -142,8 +175,19 @@ class AppState {
   toast(tone: Tone, text: string, fix?: string, action?: NoticeAction): void {
     notices.post({ tone, text, fix: fix ? sentence(fix) : undefined, main: action });
   }
+  /** Something could not be asked. While the server is gone the page says so already; for a single lost request there is
+   * one notice, whatever was asked, and it goes when the server answers. */
+  private unreached(what: string): void {
+    this.reached(false);
+    if (!this.known || this.lost) return;
+    setTimeout(() => {
+      if (this.lost) return;
+      notices.post({ key: 'connection', tone: 'error', text: `${what}: Rushes did not answer.`, fix: 'Nothing is lost. Try again.' });
+    }, 1500);
+  }
   error(e: unknown, what: string): void {
-    if (!this.known && e instanceof ApiError && e.status === 0) return; // the page itself says that nothing answers
+    // the page itself says that nothing answers, once and in one place
+    if (e instanceof ApiError && e.status === 0) return this.unreached(what);
     const { text, fix } = plainError(e);
     this.toast('error', `${what}: ${text}`, fix);
   }

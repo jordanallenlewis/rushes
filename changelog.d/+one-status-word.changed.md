@@ -1,0 +1,1 @@
+A project has one status in the same words everywhere: Not started, Planning, Building, Paused, Waiting for you, Ready, Changed, Failed or Stopped. A finished video with a remark says "Ready. 1 thing to check: shot rhythm" with the way to it, and sign-off shows only when it stops something.

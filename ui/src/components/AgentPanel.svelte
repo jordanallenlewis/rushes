@@ -208,7 +208,7 @@
     if (!canWrite) return app.toast('info', 'Choose a writable profile to reject decisions.');
     const changeId = `agent-group:${id}`;
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== changeId), { id: changeId, value: { reject: id }, label: `reject: ${name}` }] }));
-    app.toast('ok', `Marked ${name} for a change. Save feedback to send it.`);
+    app.toast('ok', `Marked ${name} for a change. Apply sends it.`);
   }
   function show(t: number | undefined) {
     if (t == null) return;

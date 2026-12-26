@@ -85,7 +85,7 @@ describe('run summaries', () => {
       summarize({ ...baseInput(finished), videoSecs: 56 }),
     ];
     expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'running', 'failed', 'stopped', 'done']);
-    expect(rows.map((row) => row.pill.label)).toEqual(['Not started', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
+    expect(rows.map((row) => row.pill.label)).toEqual(['Not started', 'Building', 'Building', 'Paused', 'Building', 'Failed', 'Stopped', 'Ready · checks passed']);
     expect(rows[3].headline).toBe('Paused · Evening the skin, piece 4 of 13');
     expect(rows[6].headline).toBe('Stopped · Separating you from the background');
     expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');
@@ -172,7 +172,7 @@ describe('run summaries', () => {
       return fold([start(['qa']), begin('qa'), ...gates, ...good, ...last]);
     };
     const all = summarize({ ...baseInput(checked(0, 5)), master: true });
-    expect([all.kind, all.verdict?.text, all.headline, all.pill.label]).toEqual(['done', '5 of 5 checks passed', 'Finished in 1:00 · 5 of 5 checks passed', 'Done · checks passed']);
+    expect([all.kind, all.verdict?.text, all.headline, all.pill.label]).toEqual(['done', '5 of 5 checks passed', 'Finished in 1:00 · 5 of 5 checks passed', 'Ready · checks passed']);
     const some = summarize({ ...baseInput(checked(6, 2)), master: true });
     expect([some.headline, some.verdict?.text, some.failure?.verdict?.text]).toEqual(Array(3).fill('The video is made, but 6 checks failed'));
     expect(some.pill.label).toBe('6 checks failed');
@@ -184,7 +184,7 @@ describe('run summaries', () => {
     expect([stopped.kind, stopped.verdict, stopped.pill.label]).toEqual(['stopped', null, 'Stopped']);
     expect(stopped.headline).toMatch(/^Stopped · /);
     seq = 0; // a finished run without a check claims none
-    expect(summarize(baseInput(fold([start(['cut']), begin('cut'), done('cut'), end(true, null, { secs: 60 })]))).pill.label).toBe('Done');
+    expect(summarize(baseInput(fold([start(['cut']), begin('cut'), done('cut'), end(true, null, { secs: 60 })]))).pill.label).toBe('Ready');
   });
 
   it('says nothing of the video while it is not known whether there is one', () => {
@@ -285,7 +285,7 @@ describe('run summaries', () => {
     });
     it('waits for the person when nothing failed, and is no failure while the rest still runs', () => {
       expect(summarize({ ...baseInput(both(() => [hold()], done('thumbnails'), end(false, null, said))), signoff: unsigned })).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the cut' });
-      expect(summarize({ ...baseInput(both(() => [hold()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'running', failure: null, pill: { label: 'Running' } });
+      expect(summarize({ ...baseInput(both(() => [hold()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'running', failure: null, pill: { label: 'Building' } });
       expect(summarize({ ...baseInput(both(() => [hold(), broke()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'failed', finishing: true, headline: 'Rushes could not create the thumbnails' });
     });
     it('is a stop when the run was stopped meanwhile', () => {
@@ -318,7 +318,7 @@ describe('run summaries', () => {
     seq = 0;
     const r = fold([start(['plan']), begin('plan'), event('error', 'plan', { kind: 'needs_answer', message: 'The storyboard changed after you approved it: part 1.', fix: '' }), end(false, 'plan', { secs: 0.3 })]);
     expect(summarize({ ...baseInput(r), hasBoard: true }).kind).toBe('needs-you');
-    expect(summarize({ ...baseInput(r), hasBoard: true, holdOver: true })).toMatchObject({ kind: 'done', headline: 'The video is made', pill: { label: 'Done' }, needsYou: null, failure: null });
+    expect(summarize({ ...baseInput(r), hasBoard: true, holdOver: true })).toMatchObject({ kind: 'done', headline: 'The video is made', pill: { label: 'Ready' }, needsYou: null, failure: null });
   });
 
   it('distinguishes a one-run hold from an unrelated render failure with unsigned groups', () => {

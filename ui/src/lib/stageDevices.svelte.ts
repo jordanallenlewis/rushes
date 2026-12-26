@@ -33,8 +33,14 @@ class StageDevices {
 
   private choices = new NamedChoices<RunChoices>(KEY, 'devices');
 
+  /** What the server keeps has come, or did not in time: a run waits for it, the page does not. */
+  ready: Promise<unknown> = Promise.resolve();
   async connect(client: Client): Promise<void> {
-    this.chosen = await this.choices.connect(client, this.chosen);
+    const before = this.chosen;
+    const got = this.choices.connect(client, before);
+    this.ready = Promise.race([got.catch(() => undefined), new Promise((done) => setTimeout(done, 3000))]);
+    const kept = await got;
+    this.chosen = this.chosen === before ? kept : { ...kept, ...this.chosen }; // chosen here meanwhile: that is newer
   }
 
   get(take: string | null, stage: string): DeviceChoice {

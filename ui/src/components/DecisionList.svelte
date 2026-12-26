@@ -19,6 +19,7 @@
     agent = new Map(),
     worth = new Set(),
     loading = false,
+    placeOf = () => null,
     picture,
     onseek,
     onvote,
@@ -34,6 +35,8 @@
     worth?: Set<string>;
     /** The server has not said yet what there is. */
     loading?: boolean;
+    /** Whether a decision that was sent is on its way into the next video, or in the one that is there. */
+    placeOf?: (id: string) => 'next' | 'in' | null;
     /** The address of a picture for a decision without words; null when there is none to show. */
     picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
@@ -77,7 +80,10 @@
     {/each}
   </div>
   {#if !list.length}
-    <p class="empty">{loading ? 'Loading the project' : 'No decisions yet: run at least up to the cut.'}</p>
+    {#if loading}
+      <!-- not known yet: grey rows, after a moment. It never says that there is nothing -->
+      <ol class="grey" aria-busy="true" aria-label="Loading the decisions">{#each [0, 1, 2, 3, 4, 5] as n (n)}<li class="dec"><i class="skeleton" style:width="{34 + (n % 3) * 9}%"></i><i class="skeleton" style:width="{82 - (n % 4) * 11}%"></i></li>{/each}</ol>
+    {:else}<p class="empty">No decisions yet. They come with the first cut of the video.</p>{/if}
   {:else if !visible.length}
     <p class="empty">{filter === 'worth' ? 'No review decisions were flagged for a closer look.' : filter === 'unsure' ? 'No review decisions were marked unsure.' : 'No decisions of this kind.'}</p>
   {:else}
@@ -86,6 +92,7 @@
         {@const v = fb.votes[d.id]}
         {@const state = rowState(fb, d)}
         {@const a = agent.get(d.id)}
+        {@const at = placeOf(d.id)}
         {@const still = d.shot ? picture?.(d) ?? null : null}
         <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
@@ -95,6 +102,7 @@
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
               {#if isUnsure(a)}<span class="unsure" title="The agent was unsure of this one ({Math.round((a?.confidence ?? 0) * 100)}%)"><Icon name="warn" size={12} /><span class="sr-only">unsure</span></span>{/if}
+              {#if at}<span class="tag" data-testid="place">{at === 'in' ? 'In the video' : 'In the next video'}</span>{/if}
               {#if d.stale}<span class="tag stale" title="Its stage ran on an older cut; re-run it">stale</span>{/if}
               {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
               {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
@@ -125,6 +133,9 @@
   .filters button[aria-selected='true'] { background: var(--c-hover); color: var(--c-text); }
   .n { color: var(--c-faint); }
   ol { flex: 1; min-height: 0; margin: 0; padding: var(--s-2) 0; overflow: auto; list-style: none; }
+  .grey .dec { flex-direction: column; justify-content: center; gap: var(--s-3); padding: 0 var(--s-6); }
+  .grey i { height: 10px; border-radius: var(--r-xs); }
+  .grey .dec:hover { background: none; }
   .dec { position: relative; display: flex; align-items: stretch; min-height: 52px; transition: background-color var(--m-fast) var(--ease); }
   /* the state bar: open, kept, rejected */
   .dec::before { content: ''; position: absolute; top: var(--s-3); bottom: var(--s-3); left: var(--s-3); width: 2px; background: var(--c-line); }

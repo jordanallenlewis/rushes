@@ -135,7 +135,7 @@ export const scale = {
   motion: { instant: '0ms', fast: '120ms', base: '180ms', exit: '120ms', panel: '240ms', layout: '200ms', progress: '400ms' },
   ease: { std: 'cubic-bezier(.2,0,0,1)', exit: 'cubic-bezier(.4,0,1,1)', panel: 'cubic-bezier(.32,.72,0,1)' },
   /** The shell's fixed measures (SPEC 2): sidebar, its rail, toolbar, status bar, inspector. */
-  layout: { sidebar: 232, rail: 52, toolbar: 44, statusbar: 28, inspector: 320 },
+  layout: { sidebar: 232, rail: 52, toolbar: 44, runline: 32, 'runline-touch': 56, statusbar: 28, inspector: 320 },
 };
 
 const SHADOW: Record<Mode, { pop: number; smoke: number }> = { dark: { pop: 0.32, smoke: 0.45 }, light: { pop: 0.12, smoke: 0.25 } };

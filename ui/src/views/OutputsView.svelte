@@ -13,6 +13,8 @@
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
+  import { checkName } from '../lib/runState';
+  import { toCheck } from '../lib/standing';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
@@ -30,7 +32,7 @@
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
   let texts = $state<Record<string, string>>({});
-  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
+  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[]; warned: string[] } | null>(null);
 
   let noPicture = $state<Record<string, boolean>>({}); // it did not come: the row shows its icon, not a broken picture
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
@@ -56,15 +58,25 @@
     for (const f of out.files) if (wanted(f)) await read(f);
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
+      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; warned?: string[]; ai_jobs?: JobAttempt[] };
       const gates = Object.entries(q.gates ?? {});
-      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
+      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass), warned: Array.isArray(q.warned) ? q.warned : [] };
     } catch {
       qa = null;
     }
   }
 
-  whenBack(() => { if (failed) void load(); });
+  whenBack(() => void load());
+
+  // the checks were asked for: they open
+  let checksOpen = $state(false);
+  $effect(() => {
+    if (!openRequest.checks || !qa) return;
+    openRequest.checks = false;
+    checksOpen = true;
+    void tick().then(() => document.querySelector<HTMLElement>('.checks.final summary')?.focus());
+  });
+  const remarks = $derived((qa?.warned ?? []).map(checkName));
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
@@ -271,7 +283,7 @@
       {:else}
         <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
       {/if}
-      {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{passed} of {qa.gates.length} checks passed</p>{/if}
+      {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{qa.ok && remarks.length ? toCheck(remarks) : `${passed} of ${qa.gates.length} checks passed`}</p>{/if}
     {:else}
       <p class="dim">{s.heard ? 'Select an output to see what it is.' : ''}</p>
     {/if}
@@ -330,9 +342,10 @@
             <ul>{#each qa.skills as skill}<li>{skill}</li>{/each}</ul>
           </details>
         {/if}
-        <details class="checks" class:bad={!qa.ok} open={!qa.ok}>
-          <summary><Icon name={qa.ok ? 'check' : 'warn'} size={14} /><span>{passed} of {qa.gates.length} checks passed</span></summary>
-          <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>
+        <!-- said as everywhere else: what is left to look at, by its plain name, or that all is well -->
+        <details class="checks final" class:bad={!qa.ok} open={!qa.ok || checksOpen}>
+          <summary><Icon name={qa.ok && !remarks.length ? 'check' : 'warn'} size={14} /><span>{qa.ok && remarks.length ? toCheck(remarks) : `${passed} of ${qa.gates.length} checks passed`}</span></summary>
+          <ul>{#each [...qa.gates].sort((x, y) => Number(x[1]) - Number(y[1])) as [name, pass] (name)}{@const remark = !pass && qa.warned.includes(name)}<li class:failed={!pass && !remark} class:remark><Icon name={pass ? 'check' : remark ? 'warn' : 'x'} size={12} /><span>{checkName(name)}</span>{#if !pass}<span class="sr-only">{remark ? 'worth a look' : 'failed'}</span>{/if}</li>{/each}</ul>
         </details>
       {/if}
     </nav>
@@ -489,6 +502,8 @@
   .checks li { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); }
   .checks li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .checks li.failed { color: var(--c-danger); }
+  .checks li.remark { color: var(--c-text); }
+  .checks li.remark :global(svg) { color: var(--c-warning); }
 
   /* the preview: a head with the actions, then the stage */
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

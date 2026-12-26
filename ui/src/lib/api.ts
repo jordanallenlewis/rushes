@@ -159,7 +159,7 @@ export class Client {
     return u.toString();
   }
 
-  async request<T>(method: string, path: string, query: Record<string, string | number | undefined> = {}, body?: unknown, signal?: AbortSignal): Promise<T> {
+  async request<T>(method: string, path: string, query: Record<string, string | number | undefined> = {}, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     // serve refuses a POST without a JSON content type (415), so every POST carries a JSON body.
@@ -173,6 +173,7 @@ export class Client {
         body: body === undefined ? undefined : JSON.stringify(body),
         credentials: 'same-origin',
         ...(signal ? { signal } : {}),
+        ...(keepalive ? { keepalive } : {}),
       });
     } catch {
       if (!signal?.aborted) this.onreach?.(false);
@@ -278,8 +279,9 @@ export class Client {
     return this.get<Feedback & { rev?: string }>(`api/takes/${enc(take)}/feedback`, { profile });
   }
   /** With `rev`, nothing is written when somebody else saved since that version (`changedElsewhere`). */
-  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string): Promise<{ rev?: string }> {
-    return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile, rev });
+  /** `last`: the page is closing; the browser still delivers it (up to 64 KB). */
+  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string, last = false): Promise<{ rev?: string }> {
+    return this.request('POST', `api/takes/${enc(take)}/feedback`, { profile, rev }, fb, undefined, last);
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true }): Promise<FeedbackApplied> {

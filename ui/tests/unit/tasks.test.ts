@@ -62,8 +62,8 @@ describe('background tasks', () => {
     expect(now_('storyboard')).toMatchObject({ phase: 'Storyboard approved', waits: null });
     expect(now_('signoff')).toMatchObject({ phase: 'All signed', waits: null });
     // a draft or a run from the command line went on since
-    expect(now_(undefined)).toMatchObject({ phase: 'Finished', waits: null });
-    expect(now_(undefined, 'partial')).toMatchObject({ phase: 'Part done', waits: null });
+    expect(now_(undefined)).toMatchObject({ phase: 'Ready', waits: null });
+    expect(now_(undefined, 'partial')).toMatchObject({ phase: 'Stopped', waits: null });
     expect(now_(undefined, 'waiting')).toMatchObject({ phase: 'Waiting for your storyboard', waits: 'storyboard' });
     // the next run was held for something else
     expect(now_(undefined, 'waiting', 'signoff')).toMatchObject({ phase: 'Waiting for you', waits: 'signoff' });

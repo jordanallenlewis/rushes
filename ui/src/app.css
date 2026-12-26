@@ -181,5 +181,6 @@ button.chip:active:not(:disabled) { background: var(--c-hover); }
   input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea { min-height: var(--h-touch); }
 }
 
-/* said in place of an empty window while the server takes its time (main.ts) */
-.starting { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--c-muted); }
+/* what is not known yet is grey, and only once it takes longer than a moment: a quick answer never flashes */
+.grey { animation: grey-in var(--m-base) var(--ease) 300ms both; }
+@keyframes grey-in { from { opacity: 0; } }

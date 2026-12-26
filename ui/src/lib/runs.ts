@@ -3,6 +3,7 @@
 import { ALL_SIGNED, BOARD_WAITS } from './runState';
 import type { Status, TakeRun } from './types';
 import { checkVerdict } from './verdict';
+import { WORDS } from './standing';
 
 /** A take's run row as listed by GET /api/takes, with `updated` (serve sends it since GUI3; older servers do not). */
 export type RunRow = TakeRun & { updated?: number | null };
@@ -59,18 +60,18 @@ export function interrupted(status: Status | null | undefined): Interrupted | nu
   return { stage: hit[0], at: Number.isNaN(at) ? null : at, done: stages.filter(([, s]) => s.status === 'done').length };
 }
 
-const STATUS_TEXT: Record<string, string> = { done: 'Finished', failed: 'Stopped', partial: 'Part done', none: 'Not run' };
+const STATUS_TEXT: Record<string, string> = { done: WORDS.ready, failed: WORDS.stopped, partial: WORDS.stopped, none: WORDS.new };
 /** What a run waits for from a person, in the words of the Run page. */
 export const waitText = (what: 'storyboard' | 'signoff' | null | undefined): string => (what === 'storyboard' ? BOARD_WAITS : 'Waiting for you');
 /** What it waited for is done: the video can be made. */
 const READY_TEXT = { storyboard: 'Storyboard approved', signoff: ALL_SIGNED } as const;
 /** How a run that is over stands, in a few words: the same ones in the project list, the sidebar and the run switcher. */
 export function runStatusText(row: RunRow): string {
-  if (row.running) return 'Running';
+  if (row.running) return WORDS.building;
   if (row.status === 'waiting') return waitText(row.waits_for);
   if (row.ready) return READY_TEXT[row.ready];
   if (row.status === 'failed' && row.checks_failed) return checkVerdict({ failed: row.checks_failed, made: row.master }).short;
-  if (row.status === 'failed' && row.interrupted === false) return 'Failed';
+  if (row.status === 'failed' && row.interrupted === false) return WORDS.failed;
   return STATUS_TEXT[row.status] ?? row.status;
 }
 /** The dot beside it: moving, fine, a problem, a question for the person, or nothing to say. */
