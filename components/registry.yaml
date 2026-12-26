@@ -1041,7 +1041,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.46.7"
+  pinned_version: "1.47.3"
   update_source:
     type: pypi
     id: ffmpeg-normalize
@@ -1116,7 +1116,7 @@ components:
   licence_flags:
   - weights-separate
   licence_fit_for_core: plugin
-  pinned_version: v0.49.1
+  pinned_version: "0.49.2"
   update_source:
     type: pypi
     id: audio-separator
@@ -2090,7 +2090,7 @@ components:
   licence_flags:
   - agpl
   licence_fit_for_core: plugin
-  pinned_version: "2.30.0"
+  pinned_version: "2.31.0"
   update_source:
     type: github
     id: gitroomhq/postiz-app
@@ -2142,7 +2142,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.8.0"
+  pinned_version: "1.8.3"
   update_source:
     type: github
     id: Zhouxiaoka/autoclip
@@ -2238,7 +2238,7 @@ components:
   licence: Apache-2.0
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: 3.67.1
+  pinned_version: "3.68.0"
   update_source:
     type: pypi
     id: dvc
@@ -2456,7 +2456,7 @@ components:
   licence_flags:
   - weights-separate
   licence_fit_for_core: core
-  pinned_version: "1.13.2"
+  pinned_version: "1.14.0"
   update_source:
     type: pypi
     id: rfdetr
@@ -2629,7 +2629,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.1.1514"
+  pinned_version: "0.1.1653"
   update_source:
     type: github
     id: Forward-Future/scarlet
@@ -2947,7 +2947,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "4.9.4"
+  pinned_version: "4.9.5"
   update_source:
     type: pypi
     id: ctranslate2
@@ -3064,7 +3064,7 @@ components:
   licence_flags:
   - cloud-key
   licence_fit_for_core: plugin
-  pinned_version: "2.1.353"
+  pinned_version: "2.1.358"
   update_source:
     type: npm
     id: '@anthropic-ai/claude-code'
