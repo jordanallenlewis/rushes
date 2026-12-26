@@ -153,6 +153,28 @@ def test_removed_and_private_speech_stays_out(tmp_path):
     assert timeline.heard_pieces(pieces)[0]["src1"] <= 2.5 + 1e-6
 
 
+@pytest.mark.parametrize(
+    "taken",
+    [
+        {"w": "uh,", "t0": 2.7, "t1": 2.9, "gap_t0": 2.41, "gap_t1": 2.9},  # its letters are written after its sound
+        {"w": "secret", "t0": 2.38, "t1": 2.62},  # starts before the kept word is written to end
+    ],
+    ids=["uh", "overlap"],
+)
+def test_a_removed_word_that_sounds_at_once_stays_out(tmp_path, taken):
+    """The voice runs from the kept word straight into the removed one, with the scene cut there."""
+    env = env_of(10.0, [(1.0, taken["t1"]), (6.0, 7.2)])
+    said = [{"w": w, "t0": a, "t1": b} for w, a, b in SAID]
+    words = [{"i": i} | w for i, w in enumerate([*said[:3], taken, *said[3:]])]
+    pieces = [
+        {"src0": 0.7, "src1": 2.4, "sids": [0], "f0": 0, "f1": 51},
+        {"src0": 5.6, "src1": 7.6, "sids": [1], "f0": 51, "f1": 111},
+    ]
+    plays = lambda w: w["w"] != taken["w"]  # noqa: E731
+    word_over_scene.mend(pieces, words, plays, env, edges.floor_db(env), [SCENE], FPS, FPS, 10.0, final=True)
+    assert timeline.heard_pieces(pieces)[0]["src1"] <= 2.41
+
+
 def test_a_long_sound_after_the_cut_is_no_word(tmp_path):
     """An engine that runs on through the cut for seconds does not come in."""
     env = env_of(10.0, [(1.0, 5.0), (6.0, 7.2)])

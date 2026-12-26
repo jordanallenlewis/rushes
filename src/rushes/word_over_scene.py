@@ -240,10 +240,11 @@ def _room(pieces: list[dict], k: int, duration: float) -> float:
 def _limit(
     words: list[dict], starts: list[float], word: dict, end: float, duration: float, keep_out: list[tuple[float, float]]
 ) -> float:
-    """How far the sound of ``word`` may be followed: up to the next word, and never into what nobody may hear."""
-    first = bisect_left(starts, float(word["t1"]) - 1e-6)
+    """How far the sound of ``word`` may be followed: up to the next word, and never into what nobody may hear. The next
+    word can be written to start before this one ends, and an "uh" can sound anywhere in the gap it was found in."""
+    first = bisect_left(starts, float(word["t0"]) - 1e-6)
     after = next((words[i] for i in range(first, len(words)) if words[i]["i"] > word["i"]), None)
-    hi = duration if after is None else max(end, float(after["t0"]) - 0.01)
+    hi = duration if after is None else max(end, min(float(after["t0"]), float(after.get("gap_t0", after["t0"]))) - 0.01)
     return min([hi, *(max(end, float(a)) for a, b in keep_out if float(b) > end)])
 
 
