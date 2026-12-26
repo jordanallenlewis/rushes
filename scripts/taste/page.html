@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Which one is better?</title>
+<style>
+:root{color-scheme:dark light;--bg:#0f1012;--card:#191b1f;--line:#2c2f36;--ink:#f2f3f5;--soft:#a9aeb8;--mark:#f4c95d;--on:#17130a}
+@media (prefers-color-scheme:light){:root{--bg:#f4f4f2;--card:#fff;--line:#dcdcd8;--ink:#17181b;--soft:#5c616b;--mark:#8a5a00;--on:#fff}}
+*{box-sizing:border-box}
+html{font-size:clamp(16px,.42vw + 11px,28px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.5 system-ui,sans-serif;padding-bottom:9rem}
+main{max-width:min(94vw,150rem);margin:0 auto;padding:1.5rem 0}
+h1{font-size:1.5rem;line-height:1.25;margin:0;text-wrap:balance}
+p{margin:.35rem 0;max-width:70ch}
+.soft{color:var(--soft)}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;margin-top:1.25rem;align-items:start}
+.side{background:var(--card);border:2px solid var(--line);border-radius:.9rem;padding:1rem;min-width:0}
+.side.chosen{border-color:var(--mark)}
+.side h2{font-size:1rem;margin:0 0 .75rem;font-weight:650}
+img{display:block;width:100%;height:auto;border-radius:.4rem;background:#000}
+.large{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))}
+.small{display:flex;flex-wrap:wrap;gap:8px;margin-top:1rem}
+.small img{width:168px;border-radius:6px}
+ol{list-style:none;margin:0;padding:0;display:grid;gap:1rem}
+li{display:grid;grid-template-columns:minmax(7rem,2fr) 5fr;gap:.9rem;align-items:start}
+li+li{border-top:1px solid var(--line);padding-top:1rem}
+li p{margin:0 0 .3rem;overflow-wrap:anywhere}
+.when{color:var(--soft);font-size:.85rem;font-variant-numeric:tabular-nums}
+.words{display:inline-block;border:1px solid var(--line);border-radius:.3rem;padding:.05rem .4rem}
+footer{position:fixed;inset:auto 0 0 0;background:var(--card);border-top:1px solid var(--line);padding:.8rem max(3vw,.8rem) calc(.8rem + env(safe-area-inset-bottom))}
+.bar{display:flex;gap:.6rem;justify-content:center;align-items:center;flex-wrap:wrap;max-width:70rem;margin:0 auto}
+.said{max-width:70rem;margin:0 auto .6rem;text-align:center}
+button{font:inherit;font-weight:600;color:var(--ink);background:transparent;border:1px solid var(--soft);border-radius:.6rem;padding:.6rem 1.2rem;min-height:44px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:focus-visible,.code:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+button.on{background:var(--mark);border-color:var(--mark);color:var(--on)}
+button.quiet{border-color:transparent;color:var(--soft);font-weight:500}
+button:disabled{opacity:.35;cursor:default}
+.code{display:block;width:100%;font:1rem/1.4 ui-monospace,monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.5rem;padding:.8rem;margin:.8rem 0;overflow-wrap:anywhere;user-select:all}
+.end{max-width:44rem;overflow-wrap:anywhere}
+.gap{margin-top:2rem}
+.said:empty{display:none}
+@media (max-width:700px){
+ body{padding-bottom:11rem}
+ main{max-width:none;padding:1rem .6rem}
+ .sides{gap:.5rem}
+ .side{padding:.5rem;border-radius:.6rem}
+ .small{display:none}
+ li{grid-template-columns:1fr;gap:.4rem;font-size:.9rem;line-height:1.4}
+ .bar{gap:.4rem;flex-wrap:nowrap}
+ button{padding:.6rem .8rem;flex:1}
+ button.quiet{flex:0 1 auto;padding:.6rem .3rem}
+ .said{font-size:.9rem;line-height:1.4;max-height:30vh;overflow:auto}
+}
+</style>
+<main id="main"></main>
+<footer id="foot"></footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const KEY = "taste-" + D.id, main = document.getElementById("main"), foot = document.getElementById("foot");
+let votes = [], at = 0, open = false;  // open: the judges' opinions are shown and the votes stand
+try { const kept = JSON.parse(localStorage.getItem(KEY)) || {}; votes = kept.votes || []; open = !!kept.open } catch { }
+votes = D.pairs.map((_, k) => ["l", "r", "s"].includes(votes[k]) ? votes[k] : "-");
+at = Math.max(0, votes.indexOf("-"));
+if (!votes.includes("-")) at = D.pairs.length;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e };
+const image = (src, alt) => { const i = el("img"); i.src = src; i.alt = alt; i.decoding = "async"; return i };
+const button = (text, cls, act) => { const b = el("button", cls, text); b.type = "button"; b.onclick = act; return b };
+const go = k => { at = Math.min(Math.max(k, 0), D.pairs.length); draw(); scrollTo(0, 0) };
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ votes, open })) } catch { } };
+function vote(v) {
+  if (open) return;
+  votes[at] = v; keep(); draw();
+}
+function side(name, s, chosen) {
+  const box = el("section", "side" + (chosen ? " chosen" : ""));
+  box.append(el("h2", "", name + (s.long ? ", " + s.long : "")));
+  if (s.pictures) {
+    const large = el("div", "large"), small = el("div", "small");
+    s.pictures.forEach((p, k) => { large.append(image(p, name + ", thumbnail " + (k + 1))); small.append(image(p, "")) });
+    box.append(large, small);
+    return box;
+  }
+  const list = el("ol");
+  s.parts.forEach((p, k) => {
+    const row = el("li"), text = el("div");
+    row.append(image(p.picture, "Picture of part " + (k + 1)), text);
+    text.append(el("p", "when", p.when), el("p", "", p.heard || "No words"));
+    if (p.words) text.append(el("p", "words", p.words));
+    text.append(el("p", "soft", "Seen: " + p.seen));
+    if (p.join) text.append(el("p", "soft", "Then " + p.join));
+    list.append(row);
+  });
+  box.append(list);
+  return box;
+}
+function draw() {
+  main.replaceChildren(); foot.replaceChildren();
+  if (at >= D.pairs.length) return end();
+  const p = D.pairs[at], v = votes[at], said = el("p", "said"), bar = el("div", "bar"), sides = el("div", "sides");
+  main.append(el("p", "soft", (at + 1) + " of " + D.pairs.length + ", " + p.kind), el("h1", "", D.ask), el("p", "", p.about));
+  sides.append(side("Left", p.left, v === "l"), side("Right", p.right, v === "r"));
+  main.append(sides);
+  if (p.credit) main.append(el("p", "soft", p.credit));
+  said.textContent = open ? p.judges : "";
+  said.setAttribute("role", "status");
+  bar.append(button("Back", "quiet", () => go(at - 1)));
+  [["l", "Left"], ["s", "Same"], ["r", "Right"]].forEach(([c, t]) => {
+    const b = button(t, v === c ? "on" : "", () => vote(c)); b.setAttribute("aria-pressed", v === c); b.disabled = open && v !== c; bar.append(b);
+  });
+  bar.append(button(v === "-" && !open ? "Skip" : "Next", "quiet", () => go(at + 1)));
+  bar.firstChild.disabled = at === 0;
+  foot.append(said, bar);
+}
+function end() {
+  const done = votes.filter(v => v !== "-").length, box = el("div", "end"), code = el("code", "code", D.id + "-" + votes.join(""));
+  code.tabIndex = 0;
+  box.append(el("h1", "", done ? "Thank you" : "No votes yet"));
+  box.append(el("p", "", "You voted on " + done + " of " + D.pairs.length + ". Which side was which version is not in this page. This line holds your votes. Give it to the count command, and it tells you who won:"));
+  box.append(code);
+  const copy = button("Copy the line", "on", async () => {
+    try { await navigator.clipboard.writeText(code.textContent); copy.textContent = "Copied" }
+    catch { getSelection().selectAllChildren(code); copy.textContent = "Marked: copy it now" }
+  });
+  box.append(copy, el("p", "soft", D.count.replace("LINE", code.textContent)));
+  if (done && !open && D.pairs.some(p => p.judges)) {
+    box.append(el("p", "gap", "The judges have voted too. Once you see what they said, your votes stand."));
+    box.append(button("Show what the judges said", "", () => { open = true; keep(); go(0) }));
+  }
+  main.append(box);
+  const bar = el("div", "bar"); bar.append(button("Back to the pairs", "quiet", () => go(D.pairs.length - 1))); foot.append(bar);
+}
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const c = { ArrowLeft: "l", ArrowRight: "r", ArrowDown: "s" }[e.key];
+  if (c && at < D.pairs.length) { e.preventDefault(); vote(c) }
+  if (e.key === "Enter" && at < D.pairs.length && votes[at] !== "-" && document.activeElement.tagName !== "BUTTON") go(at + 1);
+});
+draw();
+</script>
+</html>

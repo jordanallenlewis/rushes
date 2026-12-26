@@ -1,0 +1,586 @@
+"""scripts/taste_bench.py: two versions of Rushes, compared blind on the same recordings (#1142, #1143)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import taste_bench as bench  # noqa: E402
+from taste import count, judge, made, page, recordings, versions, views  # noqa: E402
+
+from rushes import llm  # noqa: E402
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+GOOD = ["The bridge moved.", "Two thousand people walked in step.", "Every step pushed a little more.", "Dampers stopped it.",
+        "Now it holds."]  # fmt: skip
+
+
+def board(lines, extra=None):
+    parts = [views.Part(4.0, line, "the speaker on camera", picture=Image.new("RGB", (64, 36), (k * 40, 90, 120)))
+             for k, line in enumerate(lines)]  # fmt: skip
+    return views.Storyboard(tuple(parts), tuple(extra or ()))
+
+
+def thumbs(*colours):
+    return views.Thumbnails(tuple(Image.new("RGB", (320, 180), c) for c in colours))
+
+
+def pair(new, old, ident="r1", **more):
+    return {"id": ident, "kind": "talk", "about": "A bridge that swayed.", "credit": "", "told": ident, "known": None, "expect": None,
+            "settled": None, "new": new, "old": old} | more  # fmt: skip
+
+
+class Fake(judge.Judge):
+    """A judge that decides by a rule of the test instead of a model."""
+
+    def __init__(self, kept, rule, provider="openai-compatible"):
+        super().__init__({"provider": provider, "base_url": "http://127.0.0.1:9/v1", "model": "fake"}, kept)
+        self.rule, self.seen, self.pictures = rule, [], False
+
+    def _raw(self, system, user, pictures, schema, seed=None):
+        self.seen.append(SimpleNamespace(system=system, user=user, pictures=pictures, seed=seed))
+        p, q = user.split("===== Q =====")
+        return json.dumps({"why": "P and Q differ in the opening line.", "better": self.rule(p, q)})
+
+
+def by_quality(p, q):
+    """Knows the good lines and their order: a stand-in for good taste."""
+
+    def score(text):
+        heard = re.findall(r'heard: "(.*?)"', text)
+        at = [GOOD.index(h) for h in heard if h in GOOD]
+        return len(set(at)) - (len(heard) - len(set(at))) * 4 - sum(b < a for a, b in zip(at, at[1:], strict=False)) * 2
+
+    return "same" if score(p) == score(q) else "P" if score(p) > score(q) else "Q"
+
+
+# ------------------------------------------------------------------------------------------------------ the recordings
+def test_the_set_has_five_kinds_with_source_and_licence():
+    rows = recordings.listed()
+    kinds = {r.kind for r in rows}
+    assert kinds == {"interview", "screen recording", "vlog", "talk", "product"} and len(rows) >= 10
+    assert all(sum(r.kind == k for r in rows) >= 2 for k in kinds)
+    manifest = (recordings.DATA / "MANIFEST.md").read_text(encoding="utf-8")
+    for r in rows:
+        assert r.licence.startswith(("CC0", "public domain")) and r.id in manifest and r.about.endswith(".")
+        if "url" in r.raw:
+            assert r.raw["url"].startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", r.raw["sha256"]) and r.source in manifest
+            assert "public domain" in r.credit
+            words = json.loads((recordings.DATA / r.raw["words"]).read_text(encoding="utf-8"))["words"]
+            long = sum(b - a for a, b in r.raw["parts"])
+            assert len(words) > 100 and all(a["t0"] < a["t1"] <= b["t0"] + 1e-6 for a, b in zip(words, words[1:], strict=False))
+            assert words[-1]["t1"] <= long + 0.05 and long <= 90
+    names = [p.name for p in recordings.DATA.rglob("*") if p.is_file()]
+    assert not [n for n in names if n.endswith((".mp4", ".webm", ".wav"))]
+
+
+def test_only_known_names_can_be_chosen():
+    rows = recordings.listed()
+    assert {r.kind for r in recordings.chosen(rows, ["interview,vlog"])} == {"interview", "vlog"}
+    assert [r.id for r in recordings.chosen(rows, ["talk-globe"])] == ["talk-globe"]
+    with pytest.raises(SystemExit, match="no recording or kind is called opera"):
+        recordings.chosen(rows, ["opera"])
+
+
+@needs_ffmpeg
+def test_a_recording_made_by_script_is_small_and_made_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(made, "DRAWN_FPS", 1)  # fewer drawings, everything else as it is
+    rec = next(r for r in recordings.listed() if r.id == "screen-sheet")
+    first = recordings.ready(rec, tmp_path / "a", lambda _t: None)
+    assert recordings.ready(rec, tmp_path / "a", lambda _t: pytest.fail("made twice")) == first
+    assert sum(p.stat().st_size for p in first.iterdir()) < 9e6
+    words = json.loads((first / "transcript.json").read_text())["words"]
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json",
+                            str(first / "take.mp4")], capture_output=True, text=True, check=True)  # fmt: skip
+    doc = json.loads(probe.stdout)
+    assert {s["codec_type"] for s in doc["streams"]} == {"video", "audio"}
+    assert 40 < words[-1]["t1"] < float(doc["format"]["duration"]) < 130
+
+
+def test_footage_that_cannot_be_fetched_is_left_out_with_the_reason(tmp_path, monkeypatch):
+    rec = next(r for r in recordings.listed() if "url" in r.raw)
+
+    def offline(*_a):
+        raise OSError("no network")
+
+    monkeypatch.setattr(recordings.examples, "_download", offline)
+    with pytest.raises(recordings.Unavailable, match="could not be fetched .no network"):
+        recordings.ready(rec, tmp_path, lambda _t: None)
+
+
+# --------------------------------------------------------------------------------------------------------- the versions
+STAND_IN = """
+import json, pathlib, sys
+from rushes import LINES
+a = sys.argv[1:]
+run = pathlib.Path(a[a.index("--out") + 1])
+if LINES == "crash":
+    print(json.dumps({"ok": False, "error": {"message": "it broke in the middle"}})); sys.exit(1)
+if a[0] == "storyboard":
+    beats = [{"plays": {"from": 4.0 * k, "s": 4.0}, "heard": {"text": t}, "seen": {"kind": "speaker"}, "why": "SECRET-" + LINES[0],
+              "at": {"file": "take.mp4", "t0": 4.0 * k, "t1": 4.0 * k + 4}, "next": {"join": "cut"}, "cards": []} for k, t in enumerate(LINES)]
+    out = run / "work" / "storyboard" / "proposal.json"
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps({"beats": beats, "left_out": [], "title": "SECRET", "made": {"by": "rules"}}))
+with open(pathlib.Path(a[a.index("--out") + 1]).parents[2] / "started.txt", "a") as f:
+    f.write("once\\n")
+"""
+
+
+def stand_in(folder: Path, lines) -> Path:
+    """A folder that looks like Rushes and makes a fixed storyboard."""
+    code = folder / "src" / "rushes"
+    code.mkdir(parents=True)
+    (code / "__init__.py").write_text(f"LINES = {lines!r}\n")
+    (code / "cli.py").write_text("")
+    (code / "__main__.py").write_text(STAND_IN)
+    shutil.copyfile(ROOT / "pyproject.toml", folder / "pyproject.toml")
+    return folder
+
+
+@pytest.fixture
+def take(tmp_path):
+    folder = tmp_path / "own"
+    folder.mkdir()
+    (folder / "take.mp4").write_bytes(b"not really a film")
+    listed = tmp_path / "own.toml"
+    rows = [
+        f'[[recording]]\nid = "r{k}"\nkind = "talk"\nprofile = "talking-head"\nabout = "A bridge."\nfolder = "own"\n'
+        for k in range(5)
+    ]
+    listed.write_text("\n".join(rows))
+    return listed
+
+
+def test_a_version_is_a_folder_or_a_commit(tmp_path):
+    repo = stand_in(tmp_path / "repo", GOOD)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "one", "--no-verify"]):
+        subprocess.run([*git, *cmd], check=True)
+    quiet = lambda _t: None  # noqa: E731
+    commit = versions.freeze("main", tmp_path / "w", quiet, repo)
+    folder = versions.freeze(str(repo), tmp_path / "w", quiet, repo)
+    assert commit.key == folder.key and commit.name.startswith("commit ") and folder.name == "the folder repo"
+    (repo / "src" / "rushes" / "__init__.py").write_text("LINES = ['other']\n")
+    changed = versions.freeze(str(repo), tmp_path / "w", quiet, repo)
+    assert changed.key != commit.key and "The bridge" in (commit.folder / "src/rushes/__init__.py").read_text()
+    with pytest.raises(SystemExit, match="git fetch origin NAME"):
+        versions.freeze("no-such-branch", tmp_path / "w", quiet, repo)
+
+
+def test_a_version_works_alone_and_is_asked_once(tmp_path, monkeypatch, take):
+    """No learned settings, no usage report, its own copy of the recording; two starts at the same time make it once."""
+    version = versions.freeze(str(stand_in(tmp_path / "v", GOOD)), tmp_path / "w", lambda _t: None)
+    env = versions._env(version, tmp_path / "c")
+    assert (
+        env["DO_NOT_TRACK"] == "1"
+        and env["RUSHES_CONFIG_DIR"].startswith(str(tmp_path))
+        and env["PYTHONPATH"].startswith(str(version.folder))
+    )
+    got = []
+    runs = [threading.Thread(target=lambda: got.append(versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1)))
+            for _ in range(2)]  # fmt: skip
+    [t.start() for t in runs], [t.join() for t in runs]
+    assert got[0] == got[1] and got[0]["ok"] and len(list((tmp_path / "w" / "made").glob("*/made.json"))) == 1
+    assert (tmp_path / "w" / "made" / "started.txt").read_text().split() == ["once"]
+    assert not (tmp_path / "own" / "_rushes").exists()
+
+
+def test_a_version_that_breaks_loses_and_the_reason_is_told(tmp_path):
+    version = versions.freeze(str(stand_in(tmp_path / "v", "crash")), tmp_path / "w", lambda _t: None)
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "take.mp4").write_bytes(b"x")
+    broken = versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1)
+    assert not broken["ok"] and broken["error"] == "it broke in the middle"
+    whole = {"ok": True, "seconds": 1.0, "by": "rules", "error": None, "folder": str(tmp_path), "files": ["t.png"]}
+    Image.new("RGB", (32, 18)).save(tmp_path / "t.png")
+    rec = SimpleNamespace(id="r", kind="talk", about="A.", credit="")
+    (row,) = bench.real_pairs("thumbnails", [{"recording": rec, "take": tmp_path, "old": whole, "new": broken}], tmp_path)
+    assert row["outcome"] == "old" and "it broke in the middle" in row["why"]
+
+
+# ------------------------------------------------------------------------------------------------------------ the judge
+def test_blind_nothing_says_which_is_which(tmp_path):
+    fake = Fake(tmp_path, by_quality)
+    judge.compare(fake, "storyboards", [pair(board(GOOD), board(GOOD[::-1]))], 3, True, lambda _t: None)
+    assert len(fake.seen) == 6
+    for q in fake.seen:
+        assert not re.search(r"\b(old|new|version|versions|today|rushes)\b", f"{q.system} {q.user}", re.I)
+        assert len(q.pictures) == 2 and all(p.startswith(b"\xff\xd8") for p in q.pictures)
+
+
+def test_both_orders_and_fresh_judges(tmp_path):
+    """Every question stands alone; half of them show the new one first; each judge looks in another way."""
+    fake = Fake(tmp_path, by_quality)
+    (p,) = pairs = [pair(board(GOOD), board(GOOD[::-1]))]
+    judge.compare(fake, "storyboards", pairs, 3, False, lambda _t: None)
+    first = [q.user.split("===== P =====")[1].index("The bridge moved") < 60 for q in fake.seen]
+    assert first.count(True) == 3 and len({q.system for q in fake.seen}) == 3 and len({q.seed for q in fake.seen}) == 3
+    assert p["outcome"] == "new" and [x["vote"] for x in p["looks"]] == ["new"] * 3 and "{new}" in p["why"]
+
+
+@pytest.mark.parametrize("always", ["P", "Q", "same"])
+def test_order_a_judge_that_always_picks_one_place_decides_nothing(tmp_path, always):
+    pairs = [pair(board(GOOD), board(GOOD[::-1]))]
+    pairs += bench.known_pairs("storyboards", pairs)
+    judge.compare(Fake(tmp_path, lambda _p, _q: always), "storyboards", pairs, 3, False, lambda _t: None)
+    assert {p["outcome"] for p in pairs} == {"same"}
+    assert not bench.check_of(pairs)["trusted"]
+
+
+def test_known_pairs_a_good_judge_is_trusted_and_a_bad_one_is_not(tmp_path):
+    def run(rule, name):
+        pairs = [pair(board(GOOD[1:]), board(GOOD), f"r{k}") for k in range(3)]
+        pairs += bench.known_pairs("storyboards", pairs)
+        judge.compare(Fake(tmp_path / name, rule), "storyboards", pairs, 3, False, lambda _t: None)
+        return bench.check_of(pairs)
+
+    good = run(by_quality, "good")
+    assert good["trusted"] and good["right"] == good["worse"] >= bench.KNOWN_LEAST and good["twice"] == good["twice_same"] == 2
+    bad = run(lambda p, q: {"P": "Q", "Q": "P", "same": "same"}[by_quality(p, q)], "bad")
+    assert not bad["trusted"] and bad["wrong"] == bad["worse"]
+
+
+@pytest.mark.parametrize("lines", [GOOD, GOOD[::-1], GOOD[:1], GOOD[:2]])
+def test_known_worse_copies_are_other_storyboards_and_never_shorter_than_one_part(lines):
+    for spoil in views.WORSE["storyboards"].values():
+        worse = spoil(board(lines))
+        assert worse.parts and not views.same(worse, board(lines)) and worse.text() != board(lines).text()
+
+
+def test_known_worse_thumbnails_are_worse_in_numbers():
+    im = Image.effect_noise((320, 180), 90).convert("RGB")
+    for spoil in views.WORSE["thumbnails"].values():
+        assert not views.same(spoil(views.Thumbnails((im,))), views.Thumbnails((im,)))
+
+
+@pytest.mark.parametrize(("why", "fine"), [
+    ("P opens on the strongest line, Q on a greeting.", True),
+    ("The 9.4 s wait is shown at once, e.g. The chart, and Q hides it.", True),
+    ('P asks "Why did it move?" and answers it at the end.', True),
+    ("P is better. It opens on the strongest line.", False),
+    ("good", False),
+    ("word " * 90, False),
+])  # fmt: skip
+def test_the_reason_is_one_sentence(why, fine):
+    assert (judge.sentence_problem(why) is None) is fine
+
+
+def test_a_reason_in_two_sentences_is_asked_for_again(tmp_path):
+    fake = Fake(tmp_path, by_quality)
+    replies = iter(
+        ['{"why": "P is better. It is clear.", "better": "P"}', '{"why": "P says it clearly at once.", "better": "P"}']
+    )
+    fake._raw = lambda _s, user, *_a, **_k: fake.seen.append(user) or next(replies)
+    assert fake.ask("s", "u", [], 0) == {"better": "P", "why": "P says it clearly at once."}
+    assert "more than one sentence" in fake.seen[1]
+    fake._raw = lambda *_a, **_k: "I would rather not say"
+    assert fake.ask("s", "other", [], 0)["better"] == "same" and fake.unusable == 1
+
+
+def test_a_stopped_judge_goes_on_where_it_was(tmp_path):
+    pairs = lambda: [pair(board(GOOD), board(GOOD[::-1]), f"r{k}", about=f"Bridge {k}.") for k in range(4)]  # noqa: E731
+    fake, ask = Fake(tmp_path, by_quality), Fake._raw
+    fake.at_once = 1
+
+    def limited(*a, **k):
+        if len(fake.seen) == 9:
+            raise llm.LLMError("the program has reached its limit")
+        return ask(fake, *a, **k)
+
+    fake._raw = limited
+    with pytest.raises(judge.Stopped, match="limit"):
+        judge.compare(fake, "storyboards", pairs(), 3, False, lambda _t: None)
+    again = Fake(tmp_path, by_quality)
+    rows = pairs()
+    judge.compare(again, "storyboards", rows, 3, False, lambda _t: None)
+    assert (again.reused, again.asked) == (9, 15) and all(p["outcome"] == "new" for p in rows)
+
+
+# --------------------------------------------------------------------------------------------------- any connected model
+class Server(BaseHTTPRequestHandler):
+    seeing, bodies = True, []
+
+    def _send(self, doc):
+        data = json.dumps(doc).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):  # noqa: N802
+        self._send({"data": [{"id": "local-eyes"}]})
+
+    def do_POST(self):  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.bodies.append(body)
+        content = body["messages"][1]["content"]
+        reply = {"why": "it works well", "better": "same"}
+        if "Which number" in str(content)[:200]:
+            images = [p["image_url"]["url"].split(",")[1] for p in content if p["type"] == "image_url"]
+            known = {base64.b64encode(judge._number(n)).decode(): n for n in ("107", "108")}
+            reply = {k: known[i] if self.seeing else "" for k, i in zip(("first", "second"), images, strict=True)}
+        self._send({"choices": [{"message": {"content": json.dumps(reply)}}]})
+
+    def log_message(self, *_a):
+        pass
+
+
+@pytest.fixture
+def server(monkeypatch):
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    numbers = iter([7, 8] * 9)
+    monkeypatch.setattr(judge.secrets, "randbelow", lambda _n: next(numbers))
+    Server.bodies, Server.seeing = [], True
+    yield {
+        "provider": "openai-compatible",
+        "base_url": f"http://127.0.0.1:{http.server_port}/v1",
+        "model": "eyes",
+        "api_key_env": "",
+    }
+    http.shutdown()
+
+
+def test_a_local_model_judges_when_it_really_sees(server, tmp_path):
+    got = judge.find(server, tmp_path, True, True, 0, lambda _t: None)
+    assert got.here and got.at_once == 1 and got.name == "eyes (openai-compatible, on this computer)"
+    Server.seeing = False
+    with pytest.raises(judge.NoJudge, match="could not read two numbers"):
+        judge.find(server, tmp_path, True, True, 0, lambda _t: None)
+    assert judge.find(server, tmp_path, True, False, 0, lambda _t: None).answers() is None
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_a_hosted_model_gets_both_pictures_and_never_your_own_recordings(provider, tmp_path, monkeypatch):
+    sent = []
+
+    def complete(self, system, user, schema=None, *, take_free=False):
+        sent.append(self.cfg)
+        assert take_free
+        return '{"why": "it works well", "better": "same"}'
+
+    monkeypatch.setattr(llm.Provider, "complete", complete)
+    cfg = {"provider": provider, "model": "m", "api_key_env": "X"}
+    judge.Judge(cfg, tmp_path)._raw("s", "u", [b"one", b"two"], judge.ANSWER)
+    assert sent[0]["images"] == [base64.b64encode(b).decode() for b in (b"one", b"two")] and sent[0]["frames"]
+    with pytest.raises(judge.NoJudge, match="your own recordings are judged here only"):
+        judge.find(cfg, tmp_path, True, True, 0, lambda _t: None)
+
+
+@pytest.mark.parametrize("service", sorted(judge.detect.TEXT_PROGRAMS))
+def test_a_signed_in_program_gets_both_pictures(service, tmp_path, monkeypatch):
+    calls = []
+
+    def run_group(cmd, *, input_text, cwd, **_k):
+        files = [Path(cmd[k + 1]).read_bytes() for k, a in enumerate(cmd) if a == "-i"]
+        calls.append((cmd, input_text, files))
+        answer = '{"why": "it works well", "better": "same"}'
+        (Path(cwd) / "answer.txt").write_text(answer)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"type": "result", "result": answer}), stderr="")
+
+    monkeypatch.setattr(judge.shutil, "which", lambda exe: f"/bin/{exe}")
+    monkeypatch.setattr(judge.detect, "off", lambda: None)
+    monkeypatch.setattr(judge.procs, "run_group", run_group)
+    got = judge.Judge({"provider": service, "model": "m"}, tmp_path)._raw("s", "u", [b"one", b"two"], judge.ANSWER)
+    (cmd, text, files) = calls[0]
+    assert json.loads(got)["better"] == "same" and "m" in cmd
+    assert files == [b"one", b"two"] or all(base64.b64encode(b).decode() in text for b in (b"one", b"two"))
+
+
+def test_every_connected_model_is_tried_in_order(monkeypatch):
+    monkeypatch.setattr(judge.llm, "detect_local", lambda *_a, **_k: ("http://127.0.0.1:1/v1", "m", ""))
+    program = sorted(judge.detect.TEXT_PROGRAMS)[0]
+    names = lambda **cfg: [r["provider"] for r in judge.services(cfg)[0]]  # noqa: E731
+    assert names(provider="auto", routing="best", services=[program]) == ["openai-compatible", program]
+    assert names(provider="auto", routing="local", services=[program]) == ["openai-compatible"]
+    assert names(provider="anthropic") == ["anthropic", "openai-compatible"]
+    assert judge.services({"provider": "none"}) == ([], "no model is connected (llm.provider = none)")
+
+
+# -------------------------------------------------------------------------------------------------------- the numbers
+@pytest.mark.parametrize(("wins", "losses", "low", "high", "verdict"), [
+    (5, 0, 0.5493, 1.0, "better"),  # 0.05 ** (1 / 5)
+    (4, 0, 0.4729, 1.0, "not clear"),
+    (7, 1, 0.5293, 0.9936, "better"),
+    (8, 2, 0.4931, 0.9632, "not clear"),
+    (0, 5, 0.0, 0.4507, "worse"),
+    (3, 3, 0.1532, 0.8468, "not clear"),
+    (0, 0, 0.0, 1.0, "not clear"),
+])  # fmt: skip
+def test_count_wins_losses_ties_and_their_exact_range(wins, losses, low, high, verdict):
+    t = count.tally(["new"] * wins + ["old"] * losses + ["same"] * 2)
+    assert (t["wins"], t["losses"], t["ties"], t["verdict"]) == (wins, losses, 2, verdict)
+    assert (t["low"], t["high"]) == (pytest.approx(low, abs=2e-4), pytest.approx(high, abs=2e-4))
+    if verdict == "not clear" and wins + losses:
+        assert f"at least {count.wins_needed(losses)} wins to call it better" in count.sentence(t)
+
+
+def test_fewer_than_three_thumbnails_are_fine():
+    for n in (1, 2, 3):
+        side = thumbs(*[(200, 40 * k, 30) for k in range(n)])
+        assert side.text().startswith(f"{n} thumbnail") and side.sheet("P").width == 16 + n * ((views.SHEET_W - 64) // 3 + 16)
+
+
+# ----------------------------------------------------------------------------------------------- the page and the whole
+def test_the_page_is_blind_and_its_votes_come_back(tmp_path):
+    pairs = [pair(board([f"NEW {k}", *GOOD]), board([f"OLD {k}", *GOOD]), f"r{k}") for k in range(5)]
+    pairs += bench.known_pairs("storyboards", pairs)
+    key = page.write("storyboards", pairs, 7, "count LINE", tmp_path / "page.html")
+    html = (tmp_path / "page.html").read_text(encoding="utf-8")
+    doc = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)[1])
+    assert len(doc["pairs"]) == 5 + page.KNOWN_ON_PAGE and set(doc["pairs"][0]) == {
+        "kind",
+        "about",
+        "credit",
+        "left",
+        "right",
+        "judges",
+    }
+    assert not re.search(
+        r"r\d|known|sides|expect", " ".join(json.dumps(p["left"])[:0] + p["judges"] + p["kind"] for p in doc["pairs"])
+    )
+    votes = "".join(
+        "l" if "NEW" in p["left"]["parts"][0]["heard"] + p["left"]["parts"][-1]["heard"] else "r" for p in doc["pairs"]
+    )
+    got = page.read(f" {key['id'].upper()}-{votes}\n", key)
+    assert [got[f"r{k}"] for k in range(5)] == ["new"] * 5
+    assert {tuple(r["sides"]) for r in key["pairs"]} == {("new", "old"), ("old", "new")}
+    assert page.write("storyboards", pairs, 7, "count LINE", tmp_path / "again.html") == key
+    for line, why in (
+        (f"000000-{votes}", "another page"),
+        (f"{key['id']}-ll", "not complete"),
+        (f"{key['id']}-{'x' * 7}", "not complete"),
+    ):
+        with pytest.raises(SystemExit, match=why):
+            page.read(line, key)
+
+
+def test_words_in_a_recording_cannot_break_out_of_the_page(tmp_path):
+    nasty = "</script><script>alert(1)</script>"
+    page.write("storyboards", [pair(board([nasty]), board(["fine"]))], 1, "", tmp_path / "p.html")
+    assert nasty not in (tmp_path / "p.html").read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, take):
+    """The whole command on five recordings with two stand-in versions."""
+    monkeypatch.setattr(bench.examples, "_safe_destination", lambda p: Path(p).resolve())
+    new, old = stand_in(tmp_path / "vn", GOOD), stand_in(tmp_path / "vo", GOOD[::-1])
+
+    def go(what="storyboards", *more):
+        cmd = [
+            what,
+            str(old),
+            str(new),
+            "--recordings",
+            str(take),
+            "--work",
+            str(tmp_path / "w"),
+            "--out",
+            str(tmp_path / "out"),
+            *more,
+        ]
+        code = bench.main(cmd)
+        return code, json.loads((tmp_path / "out" / "result.json").read_text()), (tmp_path / "out" / "report.md").read_text()
+
+    return go
+
+
+def test_the_whole_comparison(run, tmp_path, monkeypatch, capsys):
+    fake = Fake(tmp_path / "answers", by_quality)
+    monkeypatch.setattr(judge, "find", lambda *_a: fake)
+    code, doc, report = run()
+    assert code == 0 and doc["result"]["wins"] == 5 and doc["result"]["verdict"] == "better" and doc["check"]["trusted"]
+    assert "5 wins, 0 losses, 0 ties" in report and "55%" in report and "clearly better" in capsys.readouterr().out
+    assert not any("SECRET" in q.user or "SECRET" in q.system for q in fake.seen)
+    assert "SECRET" not in (tmp_path / "out" / "page.html").read_text()
+    assert all(a["why"] for p in doc["pairs"] for x in p["looks"] for a in x["answers"])
+    key = json.loads((tmp_path / "out" / "key.json").read_text())
+    votes = "".join("l" if r["sides"][0] == "new" else "r" for r in key["pairs"])
+    assert bench.main(["count", str(tmp_path / "out"), f"{key['id']}-{votes}"]) == 0
+    assert "5 wins" in capsys.readouterr().out and "## Votes from the page" in (tmp_path / "out" / "report.md").read_text()
+    asked = fake.asked
+    code, doc, _ = run()  # again: nothing is made or asked twice, and the votes are still there
+    assert fake.asked == asked and doc["votes"]["wins"] == 5 and json.loads((tmp_path / "out" / "key.json").read_text()) == key
+
+
+def test_a_judge_that_misses_the_worse_ones_gives_no_verdict(run, tmp_path, monkeypatch):
+    fake = Fake(tmp_path / "answers", lambda p, q: {"P": "Q", "Q": "P", "same": "same"}[by_quality(p, q)])
+    monkeypatch.setattr(judge, "find", lambda *_a: fake)
+    code, doc, report = run()
+    assert code == bench.NO_VERDICT and "result" not in doc and "cannot be trusted" in report and "clearly" not in doc["summary"]
+
+
+def test_no_model_is_said_plainly_and_the_page_is_still_there(run, tmp_path):
+    code, doc, report = run("storyboards", "--judge", "provider=none")
+    assert code == bench.NO_VERDICT and "result" not in doc
+    assert (
+        "No judge that can see pictures is there: no model is connected" in report and (tmp_path / "out" / "page.html").is_file()
+    )
+
+
+def test_a_judge_without_eyes_reads_storyboards_and_refuses_thumbnails(tmp_path, monkeypatch):
+    def find(_cfg, kept, _own, pictures, *_a):
+        if pictures:
+            raise judge.NoJudge("m (openai-compatible): it could not read two numbers from two pictures")
+        return Fake(kept, by_quality)
+
+    monkeypatch.setattr(judge, "find", find)
+    for what, there in (("storyboards", True), ("thumbnails", False)):
+        notes = []
+        got = bench._find(SimpleNamespace(what=what, at_once=0), {}, tmp_path, False, notes)
+        assert (got is not None) is there and notes[0].startswith(
+            "No judge that can see pictures is there: m (openai-compatible)"
+        )
+        assert ("by their words alone" if there else "cannot be judged without seeing them") in notes[0]
+
+
+def test_nothing_is_written_into_a_repository(tmp_path):
+    with pytest.raises(SystemExit, match="inside the repository"):
+        bench.main(["storyboards", "a", "b", "--work", str(ROOT / "x")])
+
+
+def test_every_made_recording_reads_like_raw_footage():
+    for name, m in made.MADE.items():
+        assert m.about.endswith(".") and m.kind in {"screen recording", "product", "talk", "vlog"}, name
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="signals work in another way there")
+def test_a_stopped_command_leaves_nothing_running(tmp_path, take):
+    slow = stand_in(tmp_path / "slow", GOOD)
+    mark = tmp_path / "pid"
+    (slow / "src/rushes/__main__.py").write_text(
+        f"import os, time\nopen({str(mark)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n"
+    )
+    cmd = [sys.executable, str(ROOT / "scripts/taste_bench.py"), "storyboards", str(slow), str(slow), "--no-judge"]
+    cmd += ["--recordings", str(take), "--work", str(tmp_path / "w"), "--jobs", "1"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        until = time.monotonic() + 60
+        while not (mark.is_file() and mark.read_text()) and time.monotonic() < until and p.poll() is None:
+            time.sleep(0.05)
+        p.terminate()
+        _, err = p.communicate(timeout=20)
+    finally:
+        p.kill()
+    assert p.returncode == 130 and "goes on from here" in err
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(mark.read_text()), 0)

@@ -1,0 +1,158 @@
+"""The recordings both versions work on: made by script (``made.py``) or cut from public-domain footage.
+
+``examples/taste/recordings.toml`` lists the footage with its source, its licence and the checksum of the download;
+``examples/taste/MANIFEST.md`` says the same for people. No footage is kept in the repository.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from rushes import examples
+from rushes.cache import atomic_write, file_lock
+
+from . import made
+
+DATA = Path(__file__).resolve().parents[2] / "examples" / "taste"
+LIST = DATA / "recordings.toml"
+RECIPE = 1  # raise it when the way footage is cut changes
+KINDS_LEAST = 5
+
+
+class Unavailable(Exception):
+    """This recording cannot be had right now; the text says why."""
+
+
+@dataclass(frozen=True)
+class Recording:
+    id: str
+    kind: str
+    profile: str
+    about: str  # one plain sentence, read by the judge beside both sides
+    source: str
+    licence: str
+    credit: str  # shown wherever a picture of it is
+    raw: dict[str, Any]  # how to get it: {"made": name}, {"url": ...} or {"folder": ...}
+
+    @property
+    def own(self) -> bool:
+        """Somebody's own recording: it never goes to a judge outside this computer."""
+        return "folder" in self.raw
+
+
+def _row(raw: dict, base: Path) -> Recording:
+    missing = [k for k in ("id", "kind", "profile", "about") if not str(raw.get(k) or "").strip()]
+    if missing or not ("url" in raw or "folder" in raw):
+        raise SystemExit(f"recording {raw.get('id', '?')!r} needs {', '.join(missing) or 'a url or a folder'}")
+    if not all(c.isalnum() or c in "-_" for c in raw["id"]):
+        raise SystemExit(f"recording {raw['id']!r}: the id may hold letters, digits, - and _ only")
+    if "folder" in raw:
+        folder = (base / Path(raw["folder"]).expanduser()).resolve()
+        if not folder.is_dir():
+            raise SystemExit(f"recording {raw['id']!r}: there is no folder {folder}")
+        raw = {**raw, "folder": str(folder)}
+    source = raw.get("page") or ("your own folder" if "folder" in raw else raw["url"])
+    return Recording(
+        raw["id"], raw["kind"], raw["profile"], raw["about"], source, raw.get("licence", "yours"), raw.get("credit", ""), raw
+    )
+
+
+def listed(path: Path | None = None) -> list[Recording]:
+    """The set that comes with Rushes, or the one a file of your own names."""
+    rows = [_row(raw, (path or LIST).parent) for raw in tomllib.loads((path or LIST).read_text(encoding="utf-8"))["recording"]]
+    if path is None:
+        by_script = "made by scripts/taste/made.py"
+        rows += [Recording(k, m.kind, m.profile, m.about, by_script, "CC0-1.0", "", {"made": k}) for k, m in made.MADE.items()]
+    if len({r.id for r in rows}) != len(rows):
+        raise SystemExit("two recordings have the same id")
+    return sorted(rows, key=lambda r: (r.kind, r.id))
+
+
+def chosen(rows: list[Recording], only: list[str]) -> list[Recording]:
+    """Those whose id or kind is in ``only``; all of them without a choice."""
+    wanted = {w.strip().lower() for o in only for w in o.split(",") if w.strip()}
+    known = {x.lower() for r in rows for x in (r.id, r.kind)}
+    if unknown := wanted - known:
+        raise SystemExit(f"no recording or kind is called {', '.join(sorted(unknown))}; there are: {', '.join(sorted(known))}")
+    return [r for r in rows if not wanted or r.id.lower() in wanted or r.kind.lower() in wanted]
+
+
+def digest(folder: Path) -> str:
+    """One checksum over every file of a take folder, so that a changed recording is never taken for the old one."""
+    h = hashlib.sha256()
+    for p in sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")):
+        h.update(p.name.encode() + b"\0")
+        with p.open("rb") as f:
+            h.update(hashlib.file_digest(f, "sha256").digest())
+    return h.hexdigest()
+
+
+def ready(rec: Recording, work: Path, tell: Callable[[str], None] = print) -> Path:
+    """The take folder of a recording, made or fetched the first time."""
+    if rec.own:
+        return Path(rec.raw["folder"])
+    if "made" in rec.raw:
+        recipe = f"{rec.raw['made']} {made.VERSION}"
+    else:
+        recipe = json.dumps([RECIPE, rec.raw["url"], rec.raw["sha256"], rec.raw["parts"], (DATA / rec.raw["words"]).read_text()])
+    root = work / "recordings"
+    folder = root / f"{rec.id}-{hashlib.sha256(recipe.encode()).hexdigest()[:10]}"
+    with file_lock(root / f"{folder.name}.lock"):
+        if (folder / "take.mp4").is_file():
+            return folder
+        part = folder.with_name(folder.name + ".part")
+        shutil.rmtree(part, ignore_errors=True)
+        part.mkdir(parents=True)
+        tell(f"{rec.id}: {'drawing it' if 'made' in rec.raw else 'fetching the footage'}")
+        if "made" in rec.raw:
+            made.make(rec.raw["made"], part)
+        else:
+            _fetch(rec, part)
+        part.rename(folder)
+    return folder
+
+
+def _fetch(rec: Recording, folder: Path) -> None:
+    """Download the public file, check it, cut out the parts and put the words beside them."""
+    raw = rec.raw
+    source = folder / "source.tmp"
+    file = examples.File(source.name, raw["url"], None, int(raw["size"]), raw["sha256"])
+    try:
+        examples._download(raw["url"], file, source, None)
+    except Exception as e:  # noqa: BLE001 - offline, moved, changed: this recording is left out and the reason is shown
+        raise Unavailable(f"the footage could not be fetched ({str(e).splitlines()[0][:160]})") from e
+    marks = "".join(
+        f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps=30,scale=1280:720,setsar=1[v{k}];[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS[a{k}];"
+        for k, (a, b) in enumerate(raw["parts"])
+    )
+    joined = "".join(f"[v{k}][a{k}]" for k in range(len(raw["parts"])))
+    graph = f"{marks}{joined}concat=n={len(raw['parts'])}:v=1:a=1[v][a]"
+    out = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(source), "-filter_complex", graph, "-map", "[v]", "-map", "[a]"]
+    done = subprocess.run([*cmd, *out, "-ar", "48000", "-map_metadata", "-1", str(folder / "take.mp4")], capture_output=True)
+    if done.returncode:
+        raise Unavailable(f"the footage could not be cut: {done.stderr.decode(errors='replace')[-200:]}")
+    source.unlink()
+    for name in ("transcript.json", "take.json"):  # the full run reads the first, the storyboard the second
+        shutil.copyfile(DATA / raw["words"], folder / name)
+
+
+def store(path: Path, doc: Any) -> None:
+    """Write JSON so that a stop half way never leaves half a file."""
+    with atomic_write(path) as tmp:
+        tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def load(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None

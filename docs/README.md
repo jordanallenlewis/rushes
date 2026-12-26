@@ -55,6 +55,7 @@ to look things up, explanations for the reasons.
 | [how-to/release-notes.md](how-to/release-notes.md) | Write the release notes: the opening, highlights, install and thanks above the generated changelog lists |
 | [how-to/reproduce-examples.md](how-to/reproduce-examples.md) | Fetch a public example by hash, compare a run by tolerance, and build its layer reel |
 | [how-to/eval.md](how-to/eval.md) | Measure edit quality across several takes with `rushes eval` |
+| [how-to/taste-bench.md](how-to/taste-bench.md) | For developers: compare the storyboards or thumbnails of two versions blind |
 
 ## Reference
 

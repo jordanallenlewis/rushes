@@ -1,0 +1,295 @@
+"""What somebody who judges gets to see: only the finished thing, in one shape, whichever version made it.
+
+No titles, reasons, notes or file names of a version are shown: they would give away which one it is, and a viewer of the
+video never sees them. The same shapes also give the deliberately worse copies the judge is tested with.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import random
+import re
+import subprocess
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+
+from rushes import fonts
+
+from .recordings import load
+
+SHEET_W = 1536  # the widest picture the usual models look at without shrinking it
+FEED_W = 168  # a thumbnail in a list of videos on a phone
+GREY = (236, 237, 240)
+INK = (24, 26, 30)
+JOINS = {"dissolve": "a soft blend", "dip": "a dip to black", "whip": "a whip pan", "zoom": "a zoom", "slide": "a slide"}
+
+
+@dataclass(frozen=True)
+class Part:
+    """One part of a storyboard as a viewer meets it."""
+
+    seconds: float
+    heard: str
+    seen: str
+    words: str = ""  # on the screen
+    join: str = ""  # how it goes over into the next one; a plain cut is not worth a word
+    picture: Image.Image | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class Storyboard:
+    parts: tuple[Part, ...]
+    left_out: tuple[Part, ...] = field(default=(), compare=False)  # only for the worse copies, never shown
+
+    def text(self) -> str:
+        rows, at = [f"{len(self.parts)} parts, {_clock(sum(p.seconds for p in self.parts))} long"], 0.0
+        for k, p in enumerate(self.parts, 1):
+            rows.append(f"{k}. at {_clock(at)}, {p.seconds:.0f} s")
+            rows.append(f'   heard: "{p.heard}"' if p.heard else "   heard: no words")
+            rows.append(f"   seen: {p.seen}")
+            rows += [f'   words on the screen: "{p.words}"'] if p.words else []
+            rows += [f"   then {p.join}"] if p.join else []
+            at += p.seconds
+        return "\n".join(rows)
+
+    def sheet(self, label: str) -> Image.Image:
+        """One still per part, numbered, in reading order."""
+        cols = 4 if len(self.parts) > 3 else max(1, len(self.parts))
+        w = (SHEET_W - 16) // 4
+        cells = [_fit(p.picture or _no_picture(), (w - 16, round((w - 16) * 9 / 16))) for p in self.parts]
+        h = cells[0].height + 44
+        sheet = Image.new("RGB", (16 + cols * w, 64 + h * -(-len(cells) // cols)), GREY)
+        _label(sheet, label)
+        d = ImageDraw.Draw(sheet)
+        for k, cell in enumerate(cells):
+            x, y = 16 + k % cols * w, 60 + k // cols * h
+            d.text((x, y), str(k + 1), font=_font(22, True), fill=INK)
+            sheet.paste(cell, (x, y + 28))
+        return sheet
+
+
+@dataclass(frozen=True)
+class Thumbnails:
+    pictures: tuple[Image.Image, ...]
+
+    def text(self) -> str:
+        n = len(self.pictures)
+        return f"{n} thumbnail{'' if n == 1 else 's'}, large and again as small as in a list on a phone"
+
+    def sheet(self, label: str) -> Image.Image:
+        """Large for the craft, and at the size people really meet them."""
+        w = (SHEET_W - 64) // 3
+        n = len(self.pictures)
+        h = round(w * 9 / 16)
+        sheet = Image.new("RGB", (16 + n * (w + 16), 60 + h + 24 + round(FEED_W * 9 / 16) + 16), GREY)
+        _label(sheet, label)
+        for k, p in enumerate(self.pictures):
+            sheet.paste(_fit(p, (w, h)), (16 + k * (w + 16), 60))
+            sheet.paste(_fit(p, (FEED_W, round(FEED_W * 9 / 16))), (16 + k * (w + 16), 60 + h + 24))
+        return sheet
+
+
+Side = Storyboard | Thumbnails
+
+
+def _clock(t: float) -> str:
+    return f"{int(t + 0.5) // 60}:{int(t + 0.5) % 60:02d}"
+
+
+def _font(px: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(fonts.BOLD if bold else fonts.REGULAR), px)
+
+
+def _label(sheet: Image.Image, label: str) -> None:
+    if label:
+        ImageDraw.Draw(sheet).text((16, 10), label, font=_font(36, True), fill=INK)
+
+
+def _fit(im: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """The whole picture in this box, on a dark ground when it has another shape."""
+    return ImageOps.pad(im.convert("RGB"), size, Image.Resampling.LANCZOS, color=(17, 18, 21))
+
+
+def _no_picture() -> Image.Image:
+    im = Image.new("RGB", (640, 360), (60, 63, 70))
+    ImageDraw.Draw(im).text((320, 180), "no picture yet", font=_font(40), fill=(200, 203, 210), anchor="mm")
+    return im
+
+
+def jpeg(im: Image.Image, quality: int = 88) -> bytes:
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=quality)  # drawn anew: nothing the version wrote into its file comes along
+    return out.getvalue()
+
+
+# ------------------------------------------------------------------------------------------------- what a version made
+def _still(path: Path, t: float, kept: Path) -> Image.Image | None:
+    """One frame of a recording, kept for the next time."""
+    if path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+        with Image.open(path) as im:
+            return ImageOps.exif_transpose(im).convert("RGB")
+    dst = kept / f"{path.parent.name}-{hashlib.sha256(path.name.encode()).hexdigest()[:8]}-{round(t * 100)}.jpg"
+    if not dst.is_file():
+        kept.mkdir(parents=True, exist_ok=True)
+        for at in (t, max(0.0, t - 1.0), 0.0):  # the last moment of a file often has no frame of its own
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{at:.2f}", "-i", str(path), "-frames:v", "1"]
+            got = subprocess.run([*cmd, "-vf", "scale=768:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"],
+                                 capture_output=True).stdout  # fmt: skip
+            if got:
+                part = dst.with_suffix(f".{random.getrandbits(32):08x}.part")
+                part.write_bytes(got)
+                part.replace(dst)
+                break
+        else:
+            return None
+    with Image.open(dst) as im:
+        return im.convert("RGB")
+
+
+def _shown(seen: dict, at: dict, take: Path, seconds: float) -> tuple[str, Path | None, float]:
+    """(in words, the file it comes from, the second in it) of what a part shows."""
+    kind = str(seen.get("kind") or "speaker")
+    shows = " ".join(str(seen.get("shows") or "").split()).rstrip(".")
+    if kind == "missing":
+        until = _shown(seen.get("until_then") or {"kind": "speaker"}, at, take, seconds)
+        return f"a shot that still has to be filmed: {str(seen.get('say') or '').rstrip('.')}; until then {until[0]}", *until[1:]
+    if kind in ("clip", "still", "screen") and seen.get("file"):
+        name = Path(str(seen["file"])).name
+        what = shows or f"another recording: {re.sub(r'[-_]+', ' ', Path(name).stem)}"
+        later = [_shown(m, at, take, seconds)[0] for m in seen.get("more") or [] if isinstance(m, dict)]
+        hold = float(seen.get("hold") or seconds)
+        return "; then ".join([what, *later]), take / name, float(seen.get("from") or 0.0) + min(1.0, hold / 2)
+    if kind == "sound":
+        return "no picture", None, 0.0
+    what = "the speaker on camera" if kind == "speaker" else "what was filmed at that moment"
+    return what + (f": {shows}" if shows else ""), take / Path(str(at["file"])).name, float(at["t0"]) + seconds / 2
+
+
+def storyboard(doc: dict, take: Path, kept: Path) -> Storyboard:
+    def part(b: dict, seconds: float) -> Part:
+        text, file, t = _shown(b.get("seen") or {"kind": "speaker"}, b["at"], take, seconds)
+        if b.get("camera"):
+            text += "; the picture moves in slowly"
+        cards = " / ".join(x for c in b.get("cards") or [] for x in (c.get("text"), c.get("sub")) if x)
+        join = JOINS.get(str((b.get("next") or {}).get("join") or ""), "")
+        heard = " ".join(str((b.get("heard") or {}).get("text") or "").split())
+        return Part(seconds, heard, text, cards, join, _still(file, t, kept) if file and file.is_file() else None)
+
+    parts = tuple(part(b, float(b["plays"]["s"])) for b in doc["beats"])
+    out = tuple(part({**b, "seen": None}, float(b.get("s") or 1.0)) for b in doc.get("left_out") or [] if b["heard"]["text"])
+    return Storyboard(parts, out)
+
+
+def side(what: str, made: dict, take: Path, kept: Path) -> Side:
+    folder = Path(made["folder"])
+    if what == "storyboards":
+        return storyboard(load(folder / made["files"][0]), take, kept)
+    pictures = []
+    for name in made["files"]:
+        with Image.open(folder / name) as im:
+            pictures.append(im.convert("RGB"))
+    return Thumbnails(tuple(pictures))
+
+
+def same(a: Side, b: Side) -> bool:
+    """Nothing to choose between: the two are the same to somebody who looks."""
+    if isinstance(a, Storyboard) or isinstance(b, Storyboard):
+        return a == b
+    return [(p.size, p.tobytes()) for p in a.pictures] == [(p.size, p.tobytes()) for p in b.pictures]
+
+
+# --------------------------------------------------------------------------------------------- deliberately worse copies
+# Each of these is worse whatever it starts from. (A changed order is not among them: it can repair a poor one.)
+STRANGE = (
+    "Please hold the line, somebody will be with you shortly.",
+    "And that is how you get the stain out of the carpet.",
+    "So the second bus was late as well, and it had started to rain.",
+)
+
+
+def _lines_mixed(s: Storyboard) -> Storyboard:
+    """Every part starts with its own words and goes on with the end of another part."""
+    halves = [(w[: max(1, len(w) // 2)], w[max(1, len(w) // 2) :]) for w in (p.heard.split() for p in s.parts)]
+    if len(halves) < 2:
+        return _cut_off(s)
+    ends = [end for _, end in halves[1:] + halves[:1]]
+    return replace(s, parts=tuple(replace(p, heard=" ".join(h[0] + e)) for p, h, e in zip(s.parts, halves, ends, strict=True)))
+
+
+def _strangers_in(s: Storyboard) -> Storyboard:
+    """Lines that belong to other recordings stand between its own."""
+    parts = list(s.parts)
+    for k, line in enumerate(STRANGE):
+        at = min(len(parts), 1 + k * 2)
+        parts.insert(at, replace(parts[at - 1], heard=line, words="", join=""))
+    return replace(s, parts=tuple(parts))
+
+
+def _slips_kept(s: Storyboard) -> Storyboard:
+    """What was rightly left out is back in at the start, or lines are simply said twice."""
+    slips = s.left_out[:3]
+    if len(slips) >= 2:
+        return replace(s, parts=(*slips, *s.parts))
+    return replace(s, parts=tuple(x for k, p in enumerate(s.parts) for x in ((p, p) if k % 2 == 0 else (p,))))
+
+
+def _cut_off(s: Storyboard) -> Storyboard:
+    """Sentences start and stop in the middle, and the end is missing."""
+
+    def half(p: Part) -> Part:
+        words = p.heard.split()
+        return replace(p, heard=" ".join(words[len(words) // 3 : -max(1, len(words) // 4)]) or p.heard, seconds=p.seconds * 0.45)
+
+    return replace(s, parts=tuple(half(p) for p in s.parts[: max(1, len(s.parts) * 2 // 3)]))
+
+
+def _dark_and_blurred(t: Thumbnails) -> Thumbnails:
+    def spoil(im: Image.Image) -> Image.Image:
+        im = im.filter(ImageFilter.GaussianBlur(im.width / 110))
+        return ImageEnhance.Contrast(ImageEnhance.Brightness(im).enhance(0.45)).enhance(0.6)
+
+    return Thumbnails(tuple(spoil(p) for p in t.pictures))
+
+
+def _words_nobody_reads(t: Thumbnails) -> Thumbnails:
+    """Many small grey words across the middle, over whatever is there."""
+
+    def spoil(im: Image.Image) -> Image.Image:
+        im = im.copy()
+        d, size = ImageDraw.Draw(im), max(8, im.width // 34)
+        for k, line in enumerate(("in this video we are going to talk about a number of", "different things that you may or may not find useful",
+                                  "so please watch until the end to learn more about it")):  # fmt: skip
+            d.text(
+                (im.width / 2, im.height / 2 + (k - 1) * size * 1.3), line, font=_font(size), fill=(128, 128, 128), anchor="mm"
+            )
+        return im
+
+    return Thumbnails(tuple(spoil(p) for p in t.pictures))
+
+
+def _nothing_to_see(t: Thumbnails) -> Thumbnails:
+    """A corner of the picture, blown up: no subject and cut-off words."""
+
+    def spoil(im: Image.Image) -> Image.Image:
+        w, h = im.size
+        return im.crop((0, h - h // 5, w // 5, h)).resize(im.size, Image.Resampling.BILINEAR)
+
+    return Thumbnails(tuple(spoil(p) for p in t.pictures))
+
+
+WORSE = {
+    "storyboards": {
+        "half sentences are swapped": _lines_mixed,
+        "slips and repeats are in": _slips_kept,
+        "sentences are cut off": _cut_off,
+        "lines of another recording are in": _strangers_in,
+    },
+    "thumbnails": {
+        "dark and blurred": _dark_and_blurred,
+        "words nobody can read": _words_nobody_reads,
+        "a corner without a subject": _nothing_to_see,
+    },
+}
