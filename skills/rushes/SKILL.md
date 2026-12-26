@@ -59,7 +59,8 @@ The take folder holds the media. Output goes to `./take/_rushes/my-show/` (`work
 Exit code 0 means every stage passed, including the QA gate. Every `--json` output is one envelope on stdout
 (`rushes_json`, `command`, `ok`, `data`, `error`, `warnings`); on failure `error` has `kind`, `message`, `stage`, `fix`
 (do the `fix`). Exit codes: 1 stage/gate failed, 2 usage or profile error, 4 publish refused, 6 the run
-waits for a person to approve the storyboard (nothing failed), 127 missing tool.
+waits for a person to approve the storyboard (nothing failed), 127 missing tool. A run that waits for a sign-off ends
+with 1 and `data.waits_for`: nothing failed there either.
 `rushes contract --json` lists all commands, flags, error kinds and exit codes.
 
 For a folder of many clips, read `rushes log ./rushes --json` (per clip: length, speech, pauses, repeated attempts,

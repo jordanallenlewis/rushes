@@ -350,7 +350,7 @@ export function waitsForSignoff(e: { kind?: string; message?: string } | null | 
   return e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message ?? ''));
 }
 
-/** The step was held because a person has not approved the storyboard yet (review.storyboard). Runs of Rushes up to 0.4
+/** The step was held because a person has not approved the storyboard yet (review.storyboard). Runs of older versions
  * said it as a failed check with a title of its own. */
 export function waitsForBoard(e: { kind?: string; title?: string } | null | undefined): boolean {
   return e?.kind === 'needs_answer' || (e?.kind === 'gate_failed' && e.title === 'The storyboard comes first');

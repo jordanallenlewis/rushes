@@ -33,7 +33,7 @@ export function events(end: End): Ev[] {
   const gate = (gate: string, ok: boolean): Ev => ({ type: 'gate', stage: 'qa', gate, ok, warn_only: false });
   const failed: Ev[] = [...upTo('qa'), { type: 'start', stage: 'qa', index: 9, of: 11 }, gate('no_black', true), gate('av_sync', true), ...CHECKS.map((c) => gate(c.id, false)),
     { type: 'error', stage: 'qa', kind: 'gate_failed', title: 'The final check failed', detail: 'The result did not pass a quality check.', message: 'gates failed', fix: '', failed_checks: CHECKS }, { type: 'run_end', stage: null, ok: false, failed: 'qa', secs: 60 }];
-const wait = (stage: string, waits: Record<string, unknown>): Ev[] => [...upTo(stage), { type: 'start', stage, index: STAGES.indexOf(stage), of: STAGES.length }, { type: 'held', stage, secs: 0, ...waits }, { type: 'run_end', stage: null, ok: false, failed: null, secs: 40, ...waits }];
+  const wait = (stage: string, waits: Record<string, unknown>): Ev[] => [...upTo(stage), { type: 'start', stage, index: STAGES.indexOf(stage), of: STAGES.length }, { type: 'held', stage, secs: 0, ...waits }, { type: 'run_end', stage: null, ok: false, failed: null, secs: 40, ...waits }];
   const held = wait('render', { waits_for: 'signoff', group: 'cut', message: 'review.signoff is on and the final render needs cut, look and package signed', fix: '' });
   // the render is held while the thumbnails, which are made beside it, fail: the run names the one that failed
   const hold = held.find((e) => e.type === 'held')!;

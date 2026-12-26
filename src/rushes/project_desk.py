@@ -138,7 +138,7 @@ def steps_of(doc: Any) -> dict[str, Any]:
 
 def _asks(step: dict[str, Any]) -> bool:
     """Whether a step was held for a person. One that was held because the storyboard could not be made or read is a
-    fault: nothing a person approves or signs ends it. Runs of Rushes up to 0.4 wrote both waits as ``gate_failed``."""
+    fault: nothing a person approves or signs ends it. Older versions wrote both waits as ``gate_failed``."""
     return step.get("status") == "held" and step.get("kind") in (None, "needs_answer", "gate_failed")
 
 
@@ -168,7 +168,7 @@ def _held(stages: dict[str, Any], *, still: bool = False) -> tuple[str, str] | N
     video = held[1] in VIDEOS
     # a video is only held once the steps before it are finished: one of them that failed did so since
     needed = STAGE_NAMES[: STAGE_NAMES.index(GATED_STAGE)] if video else ()
-    # when the build that was held began; runs of Rushes up to 0.4 did not say it
+    # when the build that was held began; older versions did not say it
     since = began if isinstance(began := stages[held[1]].get("since"), str) else held[0]
     if ended_at(held[1], {held[1]}, [n for n in failed_steps(stages) if at[n] >= since or n in needed]) != held[1]:
         return None  # the rule by which the run itself says where it ended
@@ -228,7 +228,7 @@ def _follows(stages: dict[str, Any], run: Path) -> bool | None:
             return now in (made_for, render.get("instead_of"))  # or somebody went back to it in spite of this approval
         if "instead_of" in render:  # an earlier version put back that did not say it: the rest is about the one it replaced
             return None
-        # Rushes up to 0.4 did not say it. The final check did, when it passed: it compares the video with the storyboard
+        # An older version made it and did not say it. The final check did, when it passed: it compares the video with the storyboard
         at, qa = str(render.get("at") or ""), finished_record(stages.get("qa"))
         checked = (qa.get("inputs") or {}).get(approve.FILE)
         if checked and str(qa.get("at") or "") >= at:
@@ -375,7 +375,8 @@ def _put_back(ctx: Any) -> str:
     src = next((t.get("version") for t in turns if back is not None and t["n"] == back), None)
     if not src:
         return ""
-    if str(projects._read_json(ctx.outdir / "storyboard.json").get("at") or "") > str(turns[-1].get("at") or ""):  # noqa: SLF001
+    late = str(projects._read_json(ctx.outdir / "storyboard.json").get("at") or "") > str(turns[-1].get("at") or "")  # noqa: SLF001
+    if late and _follows(_state(ctx.outdir), ctx.outdir) is not True:
         return ""  # a storyboard approved since then is not in it
     # by what they say: a list that is empty says the same as one that is not there
     now, then = (
@@ -492,12 +493,14 @@ def _next(d: dict) -> tuple[str, str]:
         return "approve", "Look at the storyboard, change it, then approve it."
     if board == "changed":
         return "approve", "The storyboard changed after it was approved. Approve it again."
+    if d["ready"] == "storyboard":  # also after going back: what was approved since is another video
+        return "run", "The storyboard is approved. Run it."
     if d.get("put_back") and video:
         return "done", "The version you went back to is there. Look at it, and ask for changes."
     if stop and stop["interrupted"]:
         return "run", "The last run was stopped. Run it again: the finished steps are kept."
     if d["ready"]:
-        return "run", "The storyboard is approved. Run it." if d["ready"] == "storyboard" else "All three are signed. Run it."
+        return "run", "All three are signed. Run it."
     if stop and stop["state"] == "failed":
         return "fix", f"The step {stop['stage']} failed. Read why, fix it and run again."
     if stop and stop["stage"] in ("render", "shorts") and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):

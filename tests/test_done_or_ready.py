@@ -87,6 +87,7 @@ class World:
         elif event == "go back":
             before = str(history.load(self.run.out)["turns"][-2]["n"])
             assert main(["version", "revert", str(self.run.take), before, "--profile", PROF, "--json"]) == 0
+            time.sleep(1.1)  # as below
         elif event == "approve":
             assert approve_cli(self.run) == 0
         elif event == "run, sign first":

@@ -1144,10 +1144,10 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
 def _render_follows(ctx: Ctx, made: bool) -> None:
     """The render's record says which approved storyboard its video was made for (``board``, the version of the approval;
     "" for none, or for steps of several), and the project list compares that with the one that stands (``project_desk``).
-    It is a fact about the file, so only what puts another file there changes it: the render, or going back to an earlier
-    version (``history.revert``); not a draft, not a step made again on its own.
-    ``made``: the video is new; one that was reused keeps what it says, unless the storyboard of this run asks for the
-    same video. Nothing is said where the records of an older version do not tell."""
+    Only what puts another file there changes it: the render, or going back to an earlier version (``history.revert``).
+    A draft does not, nor does a step made again on its own.
+    ``made``: the video is new. A reused one keeps its mark, unless this run's storyboard asks for the same video: then it
+    is the video of that one too. Where the records of an older version do not tell, nothing is said."""
     gate = ctx._shared.get("storyboard")
     if (rev := getattr(gate, "follows", None)) is None:
         if gate is not None or not made:
