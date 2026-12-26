@@ -607,14 +607,13 @@ if (argv.includes('--idea')) {
     take, path: path.join(SHOWN, take), hidden: hiddenTakes.has(take), videos: s.shown ? s.shown.map((l) => file(l.n)) : [], sources: [], profiles: ['idea'],
     runs: [{ profile: 'idea', outdir: path.join(SHOWN, take, '_rushes', 'idea'), status: 'none', master: false, draft: false, running: null, storyboard: !!s.shown, updated: s.started / 1000, name: s.lines[0].say, name_source: 'title', title: s.lines[0].say }],
   }));
-  const wrong = (s, l) => { const odd = (l.say.match(/\d+/g) ?? []).find((n) => !s.idea.includes(n)); return odd && !l.source ? [`the number ${odd} is not in your idea. Say where it comes from (source), or take it out`] : []; };
+  const wrong = (s, l) => { const odd = (l.say.match(/\d+/g) ?? []).find((n) => !s.idea.includes(n)); return odd && !l.source ? [`the number ${odd} is not in your idea. Look whether it is right, or say where it comes from (source)`] : []; };
   const lineView = (s) => s.lines.map((l, i) => ({ line: i + 1, ...l, seconds: 3, why: '', picture: { kind: 'auto' }, shows: 'the words, large', problems: wrong(s, l) }));
-  const scriptView = (s) => { const lines = lineView(s); return { state: 'ready', idea: s.idea, title: s.lines[0].say, point: '', by: 'rules', seconds: 3 * lines.length, lines, problems: [], ready: lines.every((l) => !l.problems.length) }; };
+  const scriptView = (s) => { const lines = lineView(s); return { state: 'ready', idea: s.idea, title: s.lines[0].say, point: '', by: 'rules', seconds: 3 * lines.length, lines, problems: [], ready: true }; };
   const making = (s) => {
-    const bad = lineView(s).findIndex((l) => l.problems.length);
-    const state = s.stopped ? 'stopped' : Date.now() - s.started < MAKE_MS ? 'running' : bad >= 0 ? 'failed' : 'done';
+    const state = s.stopped ? 'stopped' : Date.now() - s.started < MAKE_MS ? 'running' : 'done'; // the person's own words are never refused
     if (state === 'done') s.shown = s.lines.map((l) => ({ ...l }));
-    return { state, step: state === 'done' ? 'done' : 'files', started: s.started / 1000, files: [], improved: 0, problems: [], error: state === 'failed' ? `The script is not ready: Line ${bad + 1}: ${lineView(s)[bad].problems[0]}.` : '', idea: true };
+    return { state, step: state === 'done' ? 'done' : 'files', started: s.started / 1000, files: [], improved: 0, problems: [], error: '', idea: true };
   };
   const start = (s) => { Object.assign(s, { started: Date.now(), stopped: false }); return making(s); };
   const file = (n) => `line-${String(n).padStart(4, '0')}.mov`;

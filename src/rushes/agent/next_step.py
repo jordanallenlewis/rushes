@@ -474,7 +474,7 @@ class Guide:
             return [new] if self._folder(args) is None else self._stand(own)
         if do == "film" and (d.get("film") or {}).get("video"):
             return [step("rushes_qa_result", own, "The video is made. Read its check.")]
-        script = d.get("script") if isinstance(d.get("script"), dict) else d
+        script = d["script"] if isinstance(d.get("script"), dict) else d
         if script.get("ready") is False:
             why = "Something in the script has to be mended before it is spoken: `problems` of the script and of its lines say what."
             return [step("rushes_idea", {**own, "action": "change"}, why, ("changes",))]

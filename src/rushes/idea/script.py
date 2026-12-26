@@ -224,7 +224,13 @@ def problems(doc: dict, take: Path | None = None, language: str = "en") -> list[
         said.setdefault(same, k)
         if (odd := unsourced(ln["say"], doc["idea"], language)) and not ln.get("source"):
             # a person is their own source, and may still have mistyped; anybody else has to name one
-            tell(k, f"{odd} is not in your idea. Say where it comes from (source), or take it out", writer(doc, ln) != "person")
+            own = writer(doc, ln) == "person"
+            ways = (
+                "Look whether it is right, or say where it comes from (source)"
+                if own
+                else "Say where it comes from (source), or take it out"
+            )
+            tell(k, f"{odd} is not in your idea. {ways}", must=not own)
         if ln.get("record") and ln.get("recorded", ln["say"]) != ln["say"]:
             tell(k, f"your recording says “{ln['recorded']}”. Record the line again, or let the voice speak it", must=False)
         for why in _picture_problems(ln, take, language):

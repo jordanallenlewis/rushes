@@ -8,7 +8,7 @@ import type { IdeaScript, ScriptLine } from '../../../src/lib/types';
 
 const line = (more: Partial<ScriptLine> = {}): ScriptLine => ({ line: 2, n: 200, say: 'The water went down.', seconds: 2, why: '', picture: { kind: 'auto' }, shows: '', problems: [], ...more });
 const script = (l: ScriptLine) => ({ state: 'ready', lines: [line({ line: 1, n: 100 }), l] }) as IdeaScript;
-const odd = 'the number 42 is not in your idea. Say where it comes from (source), or take it out';
+const odd = 'the number 42 is not in your idea. Look whether it is right, or say where it comes from (source)';
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 function open(l: ScriptLine) {
@@ -57,7 +57,7 @@ it('waits while the storyboard is being made, and keeps what was typed', async (
 
 it('says what is wrong with the line and takes the source of a number', async () => {
   const { change } = open(line({ say: 'It fell by 42 metres.', problems: [odd] }));
-  expect(screen.getByText('The number 42 is not in your idea. Say where it comes from, or take it out.')).toBeVisible();
+  expect(screen.getByText('The number 42 is not in your idea. Look whether it is right, or say where it comes from.')).toBeVisible();
   await fireEvent.input(screen.getByLabelText('Where it comes from'), { target: { value: 'The log' } });
   await fireEvent.click(send());
   expect(change).toHaveBeenCalledWith('boat', 'idea', [{ do: 'say', line: 2, text: 'It fell by 42 metres.', source: 'The log' }]);

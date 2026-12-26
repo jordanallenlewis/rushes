@@ -135,12 +135,12 @@ def change(
 
 def again(take: Path, name: str, prof: str, makers: story_mod.Makers) -> list[str] | None:
     """What makes the storyboard of this project again when it comes from an idea; None: its recordings are the person's."""
-    from .. import project_desk  # noqa: PLC0415
+    from ..idea import script  # noqa: PLC0415
 
     if _has(take):
         return ["idea", "make", name]
     last = makers.last(name, prof)  # it stopped before the script was written: the sentence is only there
-    return last if last and not project_desk.sources(take) else None
+    return last if last and not script.in_the_way(take) else None
 
 
 def make(take: Path, name: str, prof: str, flags: list[str], makers: story_mod.Makers) -> Any:

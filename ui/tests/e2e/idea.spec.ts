@@ -22,11 +22,12 @@ test('a sentence becomes a storyboard, and a line says something else', async ({
   await page.locator('[data-part]').nth(1).click();
   await expect(says).toHaveValue('Two tractors pulled it out.');
 
-  // a number that is not in the idea: the line says what is wrong and asks for its source
+  // a number that is not in the idea: it is said, and the line asks whether it is right and where it comes from
   await says.fill('Two tractors pulled it out in 42 minutes.');
   await send.click();
   await expect(page.getByText('The number 42 is not in your idea.')).toBeVisible();
   await expect(send).toBeDisabled();
+  await expect(page.locator('.panel-body h2')).toHaveText(/42 minutes/);
   await page.getByLabel('Where it comes from').fill('The log of the harbour');
   await send.click();
   await expect(page.locator('.panel-body h2')).toHaveText(/42 minutes/);
