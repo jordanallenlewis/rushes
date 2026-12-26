@@ -48,7 +48,8 @@ def save(  # noqa: PLR0913
     directory: Path | None = None,
     paths: list[str] | None = None,
 ) -> dict:
-    """Write the profile and its look file; ``{name, path, open, kept, settings}``. ``paths``: where ``extends`` is looked for too."""
+    """Write the profile and its look file; ``{name, path, open, kept, settings, brand}``. ``paths``: where ``extends`` is
+    looked for too. ``brand``: the parts that a brand file of ``extends`` decides, whatever this profile says."""
     from ..profile_builder import ProfileBuilderError, ProfileExistsError, profile_slug, publish_text, user_profiles_dir  # noqa: PLC0415
 
     try:
@@ -67,6 +68,9 @@ def save(  # noqa: PLR0913
         raise RushesError("locked", f"you have a profile {slug} already", fix="choose another name") from e
     except ProfileBuilderError as e:
         raise RushesError("usage", str(e), fix="choose another folder") from e
+    now = profiles.load(str(path), [*(paths or []), str(folder)]).get
+    lost = {k for k, v in info["keys"].items() if k.startswith("brand_values.") and now(k) != v}
+    decided = [x["title"] for x in doc["rows"] if lost & {*x.get("sets", []), *(k for c in x["choices"] for k in c["keys"])}]
     kept = kept_on_purpose(doc, info)
     asked = {x["id"]: x["guess"] for x in doc["rows"] if x["ask"]}
     seen = {n for row, a in (answers or {}).items() if asked.get(row) == a for n in FROM.get(row, [])}
@@ -76,7 +80,7 @@ def save(  # noqa: PLR0913
     held = {"schema": SCHEMA, "id": key, "reading": reading, "kept": kept, "set": info["rows"]}
     with atomic_write(look_file(path)) as tmp:
         Path(tmp).write_text(json.dumps(held, indent=1), encoding="utf-8")
-    return {"name": slug, "path": str(path), "open": info["open"], "kept": kept, "settings": info["keys"]}
+    return {"name": slug, "path": str(path), "open": info["open"], "kept": kept, "settings": info["keys"], "brand": decided}
 
 
 def look_file(profile: Path) -> Path:

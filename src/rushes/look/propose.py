@@ -523,6 +523,8 @@ def merged(keys: dict[str, Any], base: Callable[[str], Any] | None = None) -> di
             out |= {f"{k}.{m}": {**had.get(m, {}), **t} for m, t in v.items()}
         else:
             out[k] = v
+    if "brand_values.font" in out and base and base("brand_values.font_dir"):
+        out["brand_values.font_dir"] = ""  # the base's folder is for its own font: these faces come with Rushes
     return out
 
 

@@ -6,6 +6,7 @@ import copy
 import json
 import shutil
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -275,3 +276,58 @@ def test_what_is_not_sure_is_not_said_as_a_fact():
     d["values"]["order.parts"] = _v([{"kind": "filmed", "from": 0.0, "to": 8.0}, {"kind": "drawn", "from": 8.0, "to": 20.0}], 0.5)
     said = [c["what"] for c in P.propose(d)["cannot"] if c["part"] is None]
     assert len(said) == 4 and all(x.startswith("Perhaps: ") for x in said), said
+
+
+def test_a_font_folder_of_the_base_does_not_win_over_the_copied_letters(tmp_path):
+    """#1049: with a base that has a font folder, choosing Anton was drawn in plain Inter, without a word."""
+    from types import SimpleNamespace
+
+    from rushes import fonts
+    from rushes.stages.render import burn_fontsdir
+
+    (tmp_path / "faces").mkdir()
+    shutil.copy(fonts.BUNDLED["abril fatface"], tmp_path / "faces" / "house.ttf")
+    (tmp_path / "house.toml").write_text(
+        f'extends = "talking-head"\n[brand_values]\nfont = "House"\nfont_dir = {json.dumps(str(tmp_path / "faces"))}\n'
+    )
+
+    def drawn_with(name: str) -> tuple[str, set[str]]:
+        prof = profiles.load(name, [str(tmp_path)])
+        ctx = SimpleNamespace(p=prof.get, w=lambda x: tmp_path / name / x)
+        return prof.get("brand_values.font"), {f.name for f in Path(burn_fontsdir(ctx)).iterdir()}
+
+    for face, (family, bold, *_) in P.FACES.items():
+        save.save(CAPTIONS, f"of-{face}", "house", {"letters": face}, tmp_path)
+        named, files = drawn_with(f"of-{face}")
+        assert named == family and P._file(family, bold).name in files, face
+    save.save(CAPTIONS, "left", "house", {"letters": "leave"}, tmp_path)
+    assert drawn_with("left") == ("House", {"house.ttf", fonts.REGULAR.name, fonts.BOLD.name})
+    save.save(CAPTIONS, "plain", "talking-head", {"letters": "narrow"}, tmp_path)
+    assert "font_dir" not in (tmp_path / "plain.toml").read_text()  # nothing to undo, nothing said
+
+
+def test_a_face_of_rushes_is_drawn_beside_a_font_folder_without_it(tmp_path):
+    """A profile that names Anton and has a folder of other fonts was measured in Anton and drawn in Inter."""
+    from types import SimpleNamespace
+
+    from rushes import fonts
+    from rushes.stages.render import burn_fontsdir
+
+    (tmp_path / "faces").mkdir()
+    shutil.copy(fonts.BUNDLED["abril fatface"], tmp_path / "faces" / "house.ttf")
+    values = {"brand_values.font": "Anton", "brand_values.font_dir": str(tmp_path / "faces")}
+    folder = Path(burn_fontsdir(SimpleNamespace(p=values.get, w=lambda x: tmp_path / "work" / x)))
+    assert {"house.ttf", "Anton-Regular.ttf"} <= {f.name for f in folder.iterdir()}
+
+
+def test_a_brand_file_that_decides_is_named(tmp_path, capsys, monkeypatch):
+    """A brand file has the last word in every profile built on it: what the look cannot set there is said."""
+    (tmp_path / "brand.toml").write_text('[brand]\nfont = "House"\naccent_color = "#123456"\n')
+    (tmp_path / "house.toml").write_text('extends = "talking-head"\nbrand = "brand.toml"\n')
+    got = save.save(CAPTIONS, "mine", "house", None, tmp_path)
+    assert got["brand"] == ["Letters", "Second colour"]
+    monkeypatch.setattr(R, "read", lambda p, stop=None: CAPTIONS)
+    argv = ["profile", "suggest", "v.mp4", "--look", "--extends", "house", "--dir", str(tmp_path), "--as"]
+    assert main([*argv, "again"]) == 0
+    assert "brand file" in capsys.readouterr().out
+    assert save.save(CAPTIONS, "other", "talking-head", None, tmp_path)["brand"] == []

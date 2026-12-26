@@ -63,8 +63,8 @@ def caption_fontsdir(ctx: Ctx) -> str:
 
 
 def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
-    """libass accepts one folder. Include the same Inter fallback used for measurement. A brand folder is copied into
-    ``folder`` (the render's own scratch by default; a stage that runs beside the render names one of its own)."""
+    """libass accepts one folder. Include the same Inter fallback used for measurement, and the named face of Rushes where the
+    brand's folder does not have it. A brand folder is copied into ``folder`` (the render's own scratch by default; a stage that runs beside the render names one of its own)."""
     from ..captions_place import font_file  # noqa: PLC0415
 
     brand = Path(caption_fontsdir(ctx)).expanduser()
@@ -77,8 +77,10 @@ def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
     for face in brand.iterdir():
         if face.is_file() and face.suffix.lower() in {".ttf", ".otf", ".ttc"}:
             shutil.copyfile(face, folder / face.name)
-    for bold, face in ((False, REGULAR), (True, BOLD)):
-        if font_file("Inter", bold, str(brand)) == str(face):
+    family = str(ctx.p("brand_values.font") or "")
+    ours = [(family, False, BUNDLED[family.casefold()])] if family.casefold() in BUNDLED else []
+    for name, bold, face in (("Inter", False, REGULAR), ("Inter", True, BOLD), *ours):
+        if font_file(name, bold, str(brand)) == str(face):
             target = folder / face.name
             while target.exists():
                 target = target.with_name("fallback-" + target.name)

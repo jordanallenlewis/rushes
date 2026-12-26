@@ -2687,6 +2687,9 @@ def _profile_look(args: argparse.Namespace) -> int:
         lines += ["", f"saved: {d['saved']['path']}", f"use it: rushes run <take> --profile {d['saved']['name']}{where}"]
         if d["saved"]["open"]:
             lines.append("left as they were, because nobody answered: " + ", ".join(d["saved"]["open"]))
+        if d["saved"]["brand"]:
+            said = ", ".join(d["saved"]["brand"])
+            lines.append(f"not as in the video, because the brand file of {args.extends} decides: {said}")
     else:
         lines += ["", "nothing was written: add --as NAME to make a profile of it"]
     _out(args, d, "\n".join(lines))
