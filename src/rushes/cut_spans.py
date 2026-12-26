@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
+from typing import TypeVar
 
 FIELDS = ("cut_spans", "keep_spans")
 PATTERN = re.compile(r"^([A-Za-z0-9_-]+):(\d+)-(\d+)$")
@@ -32,6 +33,7 @@ PATTERN = re.compile(r"^([A-Za-z0-9_-]+):(\d+)-(\d+)$")
 SHORTEST_S = 0.12  # a shorter piece plays as a stutter (the cut's validator refuses it)
 
 Span = tuple[int, int]  # whole milliseconds of the recording
+T = TypeVar("T", int, float)
 
 
 def name(rush: str, a: int, b: int) -> str:
@@ -45,7 +47,7 @@ def parse(text: str) -> tuple[str, int, int]:
     return m[1], int(m[2]), int(m[3])
 
 
-def minus(spans: Iterable[Span], cut: Iterable[Span]) -> list[Span]:
+def minus(spans: Iterable[tuple[T, T]], cut: Iterable[tuple[T, T]]) -> list[tuple[T, T]]:
     out = list(spans)
     for a, b in cut:
         out = [q for s0, s1 in out for q in ((s0, min(s1, a)), (max(s0, b), s1)) if q[1] > q[0]]
@@ -94,7 +96,8 @@ def frames(edits: dict, field: str, fps: float, rush: str = "main") -> list[Span
 
 
 ATTACK_S = 0.3  # a sentence can be heard this much before and after its written times
-FOOTAGE_S = 3.0  # quiet for longer than this is no pause: somebody shows something, or the place is seen
+FOOTAGE_S = 8.0  # quiet for longer than this is no wait between two sentences: somebody shows something, or the place is seen
+BREATH_S = 0.1  # taken along on a side whose long quiet stays: the end of the last sound of the sentence
 
 
 def with_quiet(
@@ -135,7 +138,9 @@ def with_quiet(
         out.append((lo, hi))
     if footage:
         quiet = [q for lo, hi in out for q in minus([(lo, hi)], gone)]
-        return [*gone, *((a, b) for a, b in quiet if b - a <= FOOTAGE_S)]
+        beside = [q for a, b in quiet for q in ([(a, b)] if b - a <= FOOTAGE_S else [(a, a + BREATH_S), (b - BREATH_S, b)])]
+        starts, ends = {a for a, _ in gone}, {b for _, b in gone}
+        return [*gone, *((a, b) for a, b in beside if b - a > BREATH_S + 1e-6 or a in ends or b in starts)]
     return out
 
 

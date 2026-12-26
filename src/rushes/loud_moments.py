@@ -104,6 +104,15 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
     return out
 
 
+def measured_by(y: np.ndarray, rate: int, words: list[dict], sure: list[dict]) -> list[dict]:
+    """The words the moments are found by: those a voice was surely heard under (``sure``), whose level is the voice's. If
+    another one lies in such a moment, all ``words``: somebody speaks there, and the moment is what lies around it."""
+    there = {id(w) for w in sure}
+    others = [w for w in words if id(w) not in there]
+    spans = [span for span, _ in find(y, rate, sure)] if others else []
+    return words if any(w["t0"] < b and a < w["t1"] for w in others for a, b in spans) else sure
+
+
 def held(y: np.ndarray, rate: int, span: Span, most: float) -> float:
     """Where a moment ends in the edit: its own end, or for one longer than ``most`` seconds the quietest instant in the
     last second before that."""

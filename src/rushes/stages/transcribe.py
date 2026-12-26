@@ -1158,6 +1158,7 @@ def transcribe(ctx: Ctx) -> None:
             **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
             **({"dtw": dtw_preset(_whisper_cpp_model(ctx))} if eng == "whisper.cpp" and amode != "ctc" else {}),
             "unheard": unheard,
+            **({"voice_checked": True} if eng in ("whisper.cpp", "faster-whisper") else {}),
             **({"speech_gaps": gaps} if gaps else {}),
             **from_board,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),

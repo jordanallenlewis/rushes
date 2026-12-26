@@ -42,7 +42,7 @@ LOOK_ROOM_S = 1.5  # the detector needs some sound before a word to find its fee
 LOOK_LEVEL = 0.1  # the loudest twentieth of the stretch is raised or lowered to this level (-20 dBFS)
 LOOK_RUMBLE_HZ = (0, 150, 300)  # and the detector asked again without the rumble under these
 LOOK_SURE, LOOK_S = 0.2, 0.3  # a voice is there when it is at least this sure for this long in all
-LOUDER_DB = 2.0  # a sound this far over the take's voice, with no voice in it, is what a recogniser makes words up over
+LOUDER_DB = 1.0  # a sound this far over the take's voice, with no voice in it, is what a recogniser makes words up over
 STILL_DB, UNDER_DB = 3.0, 10.0  # a stretch whose level stays within this, this far under the voice, is an empty room
 NOTHING_DB = -100.0  # there is no sound at all: even the last bit of a 16-bit file is louder
 NO_TIME_S, LEAST_S = 0.04, 0.06  # nobody says a word in the first; and the voice of a line lasts the second for every word
@@ -85,6 +85,11 @@ def _ends(w: dict) -> bool:
     return bool(re.search(r"[.?!…][\"')\]]*$", w["w"]))
 
 
+def _found(line: list[dict]) -> bool:
+    """The aligner found the letters of most words."""
+    return sum(bool(w.get("aligned")) for w in line) > len(line) / 2
+
+
 def spoken(
     words: list[dict],
     spans: list[tuple[float, float]] | None,
@@ -110,12 +115,11 @@ def spoken(
             n += 1
         run = words[k:n]
         goes_on = (k > 0 and not _ends(words[k - 1])) or (n < len(words) and not _ends(run[-1]))
-        found = sum(bool(w.get("aligned")) for w in run) > len(run) / 2
-        if id(run[0]) in there or found or (len(run) <= 2 and goes_on):
+        if id(run[0]) in there or _found(run) or (len(run) <= 2 and goes_on):
             out.append(run)
         else:
             parts = lines(run)
-            lost += range(len(out), len(out) + len(parts))
+            lost += [len(out) + j for j, line in enumerate(parts) if stays is None or not _found(line)]
             out += parts
         k = n
     said = stays([out[j] for j in lost]) if stays is not None and lost else [False] * len(lost)

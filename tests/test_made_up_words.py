@@ -214,6 +214,28 @@ def take(tmp_path, monkeypatch):
     return ctx
 
 
+@pytest.fixture
+def roar_at(take):
+    """The take with its roar at another level against the voice (dB)."""
+
+    def change(db):
+        y, _ = sf.read(take.w("voice.wav"), dtype="float32")
+        a, b = (round(t * RATE) for t in ROAR)
+        voice = np.sqrt(np.mean(y[RATE : round(2.9 * RATE)] ** 2))
+        y[a:b] *= voice * 10 ** (db / 20) / np.sqrt(np.mean(y[a:b] ** 2))
+        for path in (take.w("voice.wav"), take.take / "a.wav"):
+            sf.write(path, y, RATE)
+        return take
+
+    return change
+
+
+@pytest.mark.parametrize("db", [3.0, 10.0])
+def test_none_stay_over_sound_a_little_louder_than_the_voice(roar_at, db):
+    edl = _edit(roar_at(db))
+    assert all(p["src1"] < ROAR[0] or p["src0"] > ROAR[1] for p in edl["pieces"] if p["sids"])
+
+
 def _edit(ctx):
     T.transcribe(ctx.for_stage("transcribe"))
     plan(ctx.for_stage("plan"))
@@ -235,19 +257,28 @@ def test_an_edit_plays_writes_and_names_none_of_them(take):
     assert len(record["no_voice"]) == len(INVENTED)  # and it says so
 
 
-def test_the_same_parts_of_the_roar_play_with_and_without_a_storyboard(take):
+@pytest.mark.parametrize("real", [False, True], ids=["nobody in it", "somebody calls in it"])
+def test_the_same_parts_of_the_roar_play_with_and_without_a_storyboard(take, monkeypatch, real):
+    if real:  # the detector misses the line, the aligner finds its letters: it stays, and both go around it
+        line = _rows([("Mind", 20.0, 20.3), ("your", 20.4, 20.6), ("head.", 20.7, 21.0)], aligned=True)
+        both = sorted([*_rows([*SAID, *INVENTED[:9]]), *line], key=lambda w: w["t0"])
+        engine = type("Hears", (), {"run": lambda self, req, ctx: asr.AsrRes([dict(w) for w in both], "en", version="1")})
+        monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: engine(), raising=False)
     edl = _edit(take)
-    (moment,) = [p for p in edl["pieces"] if p.get("loud")]
+    moments = [p for p in edl["pieces"] if p.get("loud")]
     folder = take.take / "_rushes"
     r = read.look_at_file(take.take / "a.wav", take.take, folder / "hashes.json", folder / read.LOOK_DIR)
     words = read.hear_words(r, take.for_stage("storyboard"), 1)["words"]
-    assert [w["w"] for w in words] == [w for w, _, _ in SAID]
+    assert [w["w"] for w in words] == [w["w"] for w in read_artifact(take.w("words.json"), "words")]
+    assert len(words) == len(SAID) + 3 * real
     r |= {"words": [dict(w, i=i) for i, w in enumerate(words)]}
     talk = row("a.wav", "talk", r["words"], [shot(0.0, 44.0, 0.0)], 44.0, kind="sound", loud=read.loud_parts(r, 8.0))
     look, prof = {"files": [talk], "library": []}, profile()
     units = board.units_of(look, prof)
     doc = board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
-    (part,) = [b for b in doc["beats"] if not b["heard"]["text"]]
-    assert (part["at"]["t0"], part["at"]["t1"]) == pytest.approx((moment["src0"], moment["src1"]), abs=0.1)
+    parts = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["beats"] if not b["heard"]["text"]]
+    assert len(parts) == 1 + real
+    # beside a line the cut leaves the word its room, up to a few frames more than the storyboard says
+    assert parts == [pytest.approx((x["src0"], x["src1"]), abs=0.4) for x in moments]
     rest = [(b["at"]["t0"], b["at"]["t1"]) for b in doc["left_out"] if not b["heard"]["text"]]
-    assert rest == [pytest.approx((x["src0"], x["src1"]), abs=0.1) for x in edl["left_out"]]
+    assert rest == [pytest.approx((x["src0"], x["src1"]), abs=0.4) for x in edl["left_out"]]

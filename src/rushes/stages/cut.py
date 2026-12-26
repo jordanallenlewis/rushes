@@ -1986,6 +1986,12 @@ def _copy_in_front(
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
+def _voice_checked(ctx: Ctx) -> bool:
+    """Whether transcribe left out the words that nobody said; an older or a supplied transcript was not looked through."""
+    path = ctx.w("transcribe.json")
+    return path.exists() and bool(read_artifact(path, "transcribe").get("voice_checked"))
+
+
 def check_missing_speech(
     gaps: list[dict], pieces: list[dict], words: list[dict], seen: Sequence[tuple[float, float]] = ()
 ) -> None:
@@ -2463,6 +2469,8 @@ def build_edl(
     hear_loud = eng == "words" and bool(words) and voice is not None and ctx.p("cut.loud_moments", True)
     # words made up over an engine or a crowd would hide the loud moment they lie on
     heard_words = (voiced(words, speech_spans(ctx.w("voice.wav"))) or words) if hear_loud else []
+    if hear_loud and _voice_checked(ctx):  # none of them is made up: a line in the loud part is somebody who speaks there
+        heard_words = loud_moments.measured_by(*voice, words, heard_words)
     if board is None and eng == "words" and pieces:
         fps = float(ing["fps"])
         if hear_loud:

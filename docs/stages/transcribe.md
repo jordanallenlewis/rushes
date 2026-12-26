@@ -78,7 +78,7 @@ so a line goes only when all of this is true:
 - the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
   long enough for these words (0.06 s for each);
 - one thing more says that it is made up: the aligner looked and found nothing, most words last 0.04 s or less, it is the
-  same few words over and over, the sound there is 2 dB or more over the voice of the recording, nothing moves in it (an
+  same few words over and over, the sound there is 1 dB or more over the voice of the recording (its median level), nothing moves in it (an
   empty room), or nobody is heard in the whole recording.
 
 Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long

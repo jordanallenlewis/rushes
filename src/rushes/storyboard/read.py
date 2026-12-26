@@ -189,10 +189,8 @@ def loud_parts(row: dict, most: float) -> list[dict]:
     y, rate = sf.read(str(wav), dtype="float32")
     black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
-    words = voiced(row["words"], speech_spans(wav)) or row["words"]  # as the cut measures the voice, with the words it is sure of
+    words = loud_moments.measured_by(y, rate, row["words"], voiced(row["words"], speech_spans(wav)) or row["words"])
     found = loud_moments.moments(y, rate, words, most, black)
-    if any(w["t0"] < m.span[1] and m.span[0] < w["t1"] for m in found for w in row["words"]):
-        found = loud_moments.moments(y, rate, row["words"], most, black)  # a line in the loud part is a part of its own here
     return [{"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]} for m in found]
 
 
