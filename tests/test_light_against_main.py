@@ -246,7 +246,7 @@ def test_no_case_is_worse_than_before(group):
     assert not found, "\n" + "\n".join(found)
 
 
-def varied_room(seed):
+def varied_room(seed, details=False):
     rng = np.random.default_rng(seed)
     first, rest, _ = made_up(seed)
     cut = 5 if seed % 4 else 10
@@ -263,6 +263,17 @@ def varied_room(seed):
     y = 30 if seed % 2 else 60
     flash = int(rng.choice([1, cut // 2, cut - 1, cut, 13]))
     rgb[flash, y : y + 4, 78:82] = rng.integers(206, 251, 3)
+    if details:
+        size = 2 + seed % 5
+        rgb[:, 18:42, 67:80] = np.maximum(0, rgb[:, 18:42, 67:80].astype(int) - rng.integers(12, 36))
+        rgb[:, 56 : 56 + size, 70 : 70 + size] = (209, 220, 214)
+        rgb[:cut, 62 : 62 + size, 80 : 80 + size] = 195
+        rgb[:cut, 62 + size : 62 + 2 * size, 80 : 80 + size] = 215
+        rgb[:, :30, 128:] = np.maximum(0, rgb[:, :30, 128:].astype(int) - 20)
+        rgb[:, :, 141:147] = 240
+        rgb[:, :24, :24] = 230
+        rgb[:, 24:50, 4:28] = (144, 174, 210)
+        rgb[cut:, 24:50, 4:28, seed % 3] = 255
     return rgb, cut, flash
 
 
@@ -284,7 +295,8 @@ def render_rooms(planner, rooms):
             i = len(pictures)
             spans.extend((i, i + 1, p) for a, b, p in changes if a <= k * FPS // 2 < b)
             pictures.append(rgb[k])
-    film = through(np.stack(pictures), planner.filters(spans, 0, len(pictures)))
+    # Both batches must make the same RGB to YUV round trip, even when all corrections were declined.
+    film = through(np.stack(pictures), planner.filters(spans, 0, len(pictures)) or ",null")
     return film.reshape(len(rooms), 3, H, W, 3), records
 
 
@@ -300,14 +312,20 @@ def visible_steps(film):
 
 
 @pytest.mark.parametrize("group", range(20))
-def test_no_flash_or_larger_unreported_step_in_200_rooms(group):
+@pytest.mark.parametrize("details", [False, True])
+def test_no_flash_or_larger_unreported_step_in_200_rooms(group, details):
     seeds = range(group * 10, group * 10 + 10)
-    rooms = [varied_room(seed) for seed in seeds]
+    rooms = [varied_room(seed, details) for seed in seeds]
     old, _ = render_rooms(before, rooms)
     new, records = render_rooms(today, rooms)
     for i, (seed, (_, cut, flash)) in enumerate(zip(seeds, rooms, strict=True)):
         steady = new[i, 0 if flash < cut else 2]
         assert np.array_equal(steady[:, :50], new[i, 1, :, :50]), seed
+        if details:
+            size = 2 + seed % 5
+            assert new[i, 0, 57, 71].max() < 255, seed
+            print_ = new[i, 0, [62 + size // 2, 62 + size + size // 2], 80 + size // 2].astype(int)
+            assert print_[1].mean() - print_[0].mean() > 2, seed
         warned = any(cut / 2 in (step["src0"], step["src1"]) for step in records[i]["steps"])
         old_steps, new_steps = visible_steps(old[i]), visible_steps(new[i])
         for name, was, now in zip(SURFACES, old_steps, new_steps, strict=True):

@@ -210,7 +210,7 @@ def test_the_tint_of_the_room_is_measured_beside_the_window():
     rgb = film(look((190, 225, 232)), look((255, 255, 255)))
     rgb[:, :80, :30] = rgb[:, 20:21, 10:11]
     rows = planned(rgb)[1]
-    first, last = np.median(rows[2:28], axis=0), np.median(rows[32:88], axis=0)
+    first, last = np.median([r[:20] for r in rows[2:28]], axis=0), np.median([r[:20] for r in rows[32:88]], axis=0)
     assert abs(first[2:5] - last[2:5]).max() <= 0.5  # brightness and tint of the room
     assert first[17] < 220 and last[17] > 230 and abs(first[18:20]).max() > 3  # the window by itself
 
@@ -351,7 +351,7 @@ def test_a_window_that_fills_the_side_does_not_tint_the_room():
     rgb[:, :70, :32] = rgb[:, 20:21, 10:11]
     rgb[:, :70, 128:] = rgb[:, 20:21, 10:11]
     rows = planned(rgb)[1]
-    assert abs(np.median(rows[2:28], axis=0)[3:5]).max() <= 0.5
+    assert abs(np.median([r[:20] for r in rows[2:28]], axis=0)[3:5]).max() <= 0.5
 
 
 def through(rgb, params, pix, tags="setparams=colorspace=bt709:range=tv,setsar=1"):
@@ -935,6 +935,44 @@ def test_the_plan_bends_into_white_like_the_filter():
     assert max(abs(_level(float(y), params) - got[y]) for y in range(17, 235)) <= 1
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        (0, 0.96, -3, 1, 1.33, 1.05),
+        (0.53, 1.01, 3, 4, 1.0, 1.05),
+        (0, 0.955, 0, 0, 1.16, 1.05, True),
+        (0, 0.96, 0, 0, 0.84, 0.9),
+        (0, 0.985, 0, 0, 1.39, 1.05),
+        (0, 0.985, 2, 3, 1.38, 1.05),
+    ],
+)
+def test_the_picture_check_matches_the_filter_at_every_level(params):
+    from rushes.exposure_match import _preview
+
+    y = np.tile(np.arange(16, 236), (32, 1))
+    frame = np.stack([y, *np.random.default_rng(4).integers(16, 241, size=(2, *y.shape))]).astype(np.uint8)
+    cmd = [
+        *FF,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv444p",
+        "-s",
+        "220x32",
+        "-i",
+        "-",
+        "-vf",
+        filters([(0, 1, params)], 0, 1)[1:],
+        "-f",
+        "rawvideo",
+        "-",
+    ]
+    rendered = np.frombuffer(subprocess.check_output(cmd, input=frame.tobytes()), np.uint8).reshape(frame.shape)
+    neutral = [0, 128, 128]
+    planned = _preview(frame.transpose(1, 2, 0).astype(float) - neutral, params[:6], len(params) > 6)
+    assert np.array_equal(rendered.transpose(1, 2, 0), planned + neutral)
+
+
 def in_good_light(rgb):
     x = np.array(rgb) / 255
     return tuple(np.power((x + 0.099) / 1.099, 1 / 0.45))
@@ -1162,6 +1200,136 @@ def test_a_brief_reflection_never_changes_the_light(y, start, spot):
     out = delivered(rgb, rec)
     assert np.ptp(out[:60, 70, 40], axis=0).max() == 0
     assert apart(out)["wall"] <= NEAR and not rec["steps"]
+
+
+@pytest.mark.parametrize("shade", [12, 18, 24, 30, 36])
+@pytest.mark.parametrize("width", [10, 12, 13, 15])
+def test_a_highlight_cannot_hide_a_shaded_cheek(shade, width, monkeypatch):
+    wears(monkeypatch, "mid", "white")
+    for surface in ("wall", "window"):
+        monkeypatch.setitem(LIGHT, surface, (0.86,) * 3)
+    rgb = film(lambda s: seen(s, 1 if s == "skin" else 0.55), seen)
+    rgb[:, 18:42, 67 : 67 + width] -= shade
+    rgb[60:, 34:37, 75:85] = (216, 209, 195)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    for x in (72, 86):
+        assert abs(out[20, 26, x].astype(int) - out[150, 26, x]).max() <= 2
+    assert rec["steps"][0]["protected"] == "skin"
+
+
+def test_a_small_patch_on_the_face_cannot_move_even_one_level_further_away():
+    rgb = darker(0.55)
+    rgb[:60, 26:30, 84:88] = 100
+    rgb[60:, 26:30, 84:88] = 119
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert abs(out[20, 26, 86].astype(int) - out[150, 26, 86]).max() <= 19
+    assert rec["steps"][0]["protected"] == "skin"
+
+
+@pytest.mark.parametrize("size", range(2, 7))
+@pytest.mark.parametrize("start", [0, 10, 20, 40])
+def test_a_print_visible_for_only_two_seconds_keeps_both_shades(start, size):
+    rgb = darker(0.55)
+    rgb[start : start + 20, 60 : 60 + size, 78:90] = 195
+    rgb[start : start + 20, 60 + size : 60 + 2 * size, 78:90] = 215
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    light, dark = out[start + 10, [60 + size + size // 2, 60 + size // 2], 82].astype(int)
+    assert light.max() < 255 and (light - dark).min() >= 15
+    assert np.ptp(out[:60, 70, 40], axis=0).max() == 0
+    assert rec["steps"][0]["protected"] == "shirt"
+
+
+def test_a_print_can_lose_detail_before_either_shade_turns_white():
+    rgb = darker(0.55)
+    rgb[:20, 60:65, 78:90] = 189
+    rgb[:20, 65:70, 78:90] = 190
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert out[10, 62, 82, 0] < out[10, 67, 82, 0]
+    assert rec["steps"][0]["protected"] == "shirt"
+
+
+@pytest.mark.parametrize("size", range(2, 7))
+@pytest.mark.parametrize("x,y", [(78, 60), (70, 54), (85, 64), (75, 68)])
+def test_a_button_keeps_its_colour_even_at_two_pixels(size, x, y):
+    rgb = darker(0.55)
+    rgb[:, y : y + size, x : x + size] = (209, 220, 214)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert out[20, y + 1, x + 1].max() < 255
+    assert rec["steps"][0]["protected"] == "shirt"
+
+
+@pytest.mark.parametrize("channel", [0, 2])
+@pytest.mark.parametrize("width", [18, 21, 24, 26, 28])
+@pytest.mark.parametrize("height", [30, 45])
+def test_shade_and_a_board_cannot_hide_wall_tint(channel, width, height):
+    def look(value):
+        wall = [value] * 3
+        wall[channel] = 230
+        return lambda s: seen(s) if s in ("skin", "shirt") else wall
+
+    rgb = film(look(190), look(210))
+    rgb[:, :, :width] = rgb[:, :, 141:147] = 240
+    rgb[:60] = np.rint(rgb[:60] * 0.75)
+    for a, b in ((width, 67), (93, 141), (147, 160)):
+        rgb[:60, :height, a:b] -= 15
+        rgb[60:, :height, a:b] -= 20
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    wall = colours(out[20])["wall"] - colours(out[150])["wall"]
+    shift = (wall[channel] - wall @ [0.2126, 0.7152, 0.0722]) * (0.473 if channel == 2 else 0.558)
+    assert abs(shift) <= 6 or any("room_tint" in step["differs"] for step in rec["steps"])
+
+
+@pytest.mark.parametrize("width", [19, 22, 25, 28, 30])
+@pytest.mark.parametrize("colour", [(144, 174, 210), (210, 174, 144), (170, 210, 156), (160, 164, 213)])
+def test_a_window_with_one_full_channel_is_never_wall(width, colour):
+    rgb = film(seen, seen)
+    rgb[:, :, :width] = colour
+    rgb[60:, :, :width, np.argmax(colour)] = 255
+    rec, rows = planned(rgb)
+    assert np.allclose(rows[0][2:5], rows[-1][2:5], atol=0.5)
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert "window_tint" in step["differs"] and "room_tint" not in step["differs"] and "protected" not in step
+
+
+def test_the_whole_stretch_gets_the_earlier_curve_if_it_keeps_the_detail(monkeypatch):
+    import json
+
+    from rushes.exposure_match import step_text
+    from tests import light_before
+
+    monkeypatch.setitem(LIGHT, "window", LIGHT["wall"])
+    rgb = film(someone("light", "blue", 0.55), someone("mid", "blue"))
+    rgb[:60, 60:63, 78:81] = 212
+    faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)]
+    rows = json.loads(json.dumps(samples(rgb[::2], faces, 5, 0)))
+    earlier = light_before.samples(rgb[::2], faces, 5, 0)
+    rec = plan_match(rows, "auto", 1, 0.9, 0, FPS)
+    old = light_before.plan_match(earlier, "auto", 1, 0.9, 0, FPS)
+    (step,) = rec["steps"]
+    assert step["fallback"] and "shirt" in step_text(step)
+    assert (step["src0"], step["src1"]) == (0, 6)
+    assert all(s["start"][:5] == s["end"][:5] == old["stretches"][0]["start"] for s in rec["stretches"] if s["src0"] < 6)
+    assert delivered(rgb, rec)[:60, 61, 79].max() < 255
+
+
+def test_a_single_pixel_in_any_checked_picture_can_stop_the_lift():
+    rgb = darker(0.55)
+    _, rows = planned(rgb)
+    kept = [i for i, row in enumerate(rows[:30]) if row[-2]]
+    assert len(kept) == 5
+    for i in kept:
+        sample = rgb.copy()
+        sample[i * 2, 67, 85] = 215
+        rec, _ = planned(sample)
+        assert not rec["matched"]
+        assert rec["steps"][0]["protected"] == "shirt"
 
 
 def test_a_small_bright_detail_on_a_shirt_does_not_turn_white():

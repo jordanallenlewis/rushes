@@ -84,6 +84,7 @@ const RULES: Rule[] = [
   { on: /^analyze: no face engine/, say: 'I couldn’t look for faces, because a model is missing. The camera can’t follow you.' },
   { on: /^skin passes every piece through unretouched/, say: SKIN_LEFT },
   { on: /^The light in this recording was measured by an older Rushes/, say: 'I didn’t even out dark and bright parts, because the light was measured by an older version.' },
+  { on: /^From (\S+) to (\S+) Rushes left the light unchanged because it had no pictures to check/, say: (m) => `I left the light as recorded from ${m[1]} to ${m[2]}, because there were no pictures to check.` },
   { on: /^From (\S+) to (\S+) Rushes left the room light unchanged/, say: (m) => `I left the light as recorded from ${m[1]} to ${m[2]}, because I couldn’t find the same wall in both parts.` },
   { on: /^From (\S+) to (\S+) of the recording .+ to protect the (face|shirt)\./, say: (m) => `I left the light as recorded from ${m[1]} to ${m[2]}, because changing it would spoil the look of the ${m[3]}.` },
   { on: /^From (\S+) to (\S+) of the recording .+ The light was not matched, because a plain backdrop/, say: (m) => `The light is different from ${m[1]} to ${m[2]}. I didn’t match it, because a plain background doesn’t show whether it is the same place.` },

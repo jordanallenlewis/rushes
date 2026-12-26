@@ -842,6 +842,10 @@
   ],
   "exposure_match.py::step_text": [
    {
+    "message": "From 0:10 to 0:20.5 Rushes left the light unchanged because it had no pictures to check.",
+    "say": "I left the light as recorded from 0:10 to 0:20.5, because there were no pictures to check."
+   },
+   {
     "message": "From 0:10 to 0:20.5 Rushes left the room light unchanged because it could not find the same wall in both parts.",
     "say": "I left the light as recorded from 0:10 to 0:20.5, because I couldn’t find the same wall in both parts."
    },
