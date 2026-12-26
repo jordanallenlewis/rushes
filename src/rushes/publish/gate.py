@@ -82,9 +82,8 @@ class Shorts:
         from ..profiles import from_anywhere  # noqa: PLC0415
 
         sets, hardware = newest_run(self.run)
-        self.sets = list(dict.fromkeys(reversed([*sets, *from_anywhere(list(self.sets))])))[
-            ::-1
-        ]  # the last of two equal ones: the last one wins
+        self._own = from_anywhere(list(self.sets))  # of this command
+        self.sets = list(dict.fromkeys(reversed([*sets, *self._own])))[::-1]  # the last of two equal ones: the last one wins
         self.hardware = self.hardware or hardware
         self._first = ""  # what a person has to do before the command helps
 
@@ -99,7 +98,7 @@ class Shorts:
         words += ["--hardware", hardware] if hardware else []
         words += [w for v in sets for w in ("--set", v)]
         words += ["--out", self.out] if self.out else []
-        return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+        return pasteable(words)
 
     def outdated(self) -> dict[str, str] | None:
         """Why they are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix``. None when they
@@ -152,10 +151,10 @@ class Shorts:
 
     def _gone(self) -> list[str]:
         """Files and folders that a --set names in full and that are not there any more."""
-        from ..profiles import PATH_KEYS, setting  # noqa: PLC0415
+        from ..profiles import PATH_KEYS, is_there, setting  # noqa: PLC0415
 
         named = [str(v) for k, v in dict(map(setting, self.sets)).items() if k in PATH_KEYS and v]  # the last one wins
-        return [v for v in named if not Path(v).expanduser().exists()]
+        return [v for v in named if not is_there(v)]
 
     def _ctx(self, plain: bool = False) -> Ctx:
         """The run as it is given again; ``plain``: with the profile alone."""
@@ -216,7 +215,9 @@ class Shorts:
             if not sources(ctx.take):
                 why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
                 return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
-            if gone := self._gone():
+            if (gone := self._gone()) and any(text.endswith(gone[0]) for text in self._own):
+                return {"why": f"{gone[0]}, which this command names, is not there", "fix": "name a file that is there"}
+            if gone:
                 why = f"{gone[0]}, which the last run was told to use, is no longer there"
                 return {"why": why, "fix": "put it back and try again, or make the video again with another one"}
             why = "the Shorts are not up to date: " + (
@@ -296,11 +297,20 @@ class Shorts:
         if not (items := self.items()):  # they were switched off, or no part of the video was fit for one
             again = self._judged(lambda state: True)
             none = "drop --short, or choose other sentences for the Shorts: none could be made of this video"
-            raise RushesError("usage", "there are no Shorts in this run", fix=again["fix"] if again else none)
+            fix = again["fix"] if again else none
+            raise RushesError("usage", f"there are no Shorts in this run. To make it right: {fix}", fix=fix)
         if not 1 <= n <= len(items):
             have = "only --short 1" if len(items) == 1 else f"--short 1 to {len(items)}"
-            raise RushesError("usage", f"there is no Short {n} in this run", fix=f"this run has {have}")
+            raise RushesError("usage", f"there is no Short {n} in this run: it has {have}", fix=f"this run has {have}")
         return items[n - 1]
+
+
+def pasteable(words: Sequence[str], windows: bool = os.name == "nt") -> str:
+    """A command as a person can paste it: on Windows also in quotes where only the shell there reads a sign (``R&D``)."""
+    if not windows:
+        return shlex.join(words)
+    said = [subprocess.list2cmdline([w]) for w in words]
+    return " ".join(f'"{w}"' if re.search(r"[&|<>^()%]", w) and '"' not in w else w for w in said)
 
 
 def newest_run(run: Path) -> tuple[list[str], str | None]:
@@ -352,6 +362,8 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
     memo: dict = {}
     mine, records["shorts"] = records["shorts"].get("key"), {**records["shorts"], "status": "done"}
     runs = [made for made in reversed(kept._states(ctx).values()) if mine and made.get("shorts") == mine]  # noqa: SLF001
+    if isinstance(made := records["shorts"].get("made_from"), dict):
+        runs.insert(0, made)
     return any(kept.will_stand(ctx, stages, chain, records, made, asks, memo) for made in runs)
 
 

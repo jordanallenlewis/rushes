@@ -149,6 +149,8 @@ def sent(monkeypatch, capsys):
     """Every way a finished video leaves Rushes: ``sent(run)`` gives what each says, ``sent(run, "publish")`` one."""
     bodies: list[dict] = []
     monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _outdir: None)
+    # whether a Short is of the edit as it is now is another question: no step ran in this project
+    monkeypatch.setattr("rushes.publish.gate.Shorts.outdated", lambda _shorts: None)
 
     def upload(meta, privacy=None, confirm_public=False):
         from rushes.publish.youtube import build_body

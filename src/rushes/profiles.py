@@ -496,9 +496,18 @@ def from_anywhere(sets: list[str]) -> list[str]:
     out = []
     for text in sets:
         k, v = setting(text)
-        near = k in PATH_KEYS and isinstance(v, str) and v and not Path(v).expanduser().is_absolute() and Path(v).exists()
+        near = k in PATH_KEYS and isinstance(v, str) and v and is_there(v) and not Path(v).expanduser().is_absolute()
         out.append(f"{k}={Path(v).absolute()}" if near else text)
     return out
+
+
+def is_there(name: str) -> bool:
+    """Whether a setting names a file or folder of this computer. What cannot be looked up (an unknown ``~name``, a name
+    too long) is not there: the step that needs it says so."""
+    try:
+        return Path(name).expanduser().exists()
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def file_from_anywhere(name: str | None) -> str | None:

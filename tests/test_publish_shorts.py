@@ -14,7 +14,7 @@ import pytest
 from rushes import cache, kept, pipeline
 from rushes.cli import build_parser, main
 from rushes.profiles import PATH_KEYS, file_from_anywhere, from_anywhere, load
-from rushes.publish.gate import Shorts, newest_run
+from rushes.publish.gate import Shorts, newest_run, pasteable
 
 P = "talking-head"
 CODE = functools.lru_cache(None)(cache.code_fingerprint)
@@ -221,7 +221,7 @@ def test_still_right_when_a_step_ran_on_the_device_that_was_free(publish, projec
     project.state(other_device)
     project.finish(but=("matte",))
     assert publish("--short", "1") is None
-    project.state(lambda d: d["stages"]["matte"].update(planned_key="of-older-settings"))
+    project.state(lambda d: d["stages"]["matte"].update(planned_key="of-older-settings", own_key="of-older-settings"))
     refused(publish("--short", "1"))
 
 
@@ -755,6 +755,26 @@ def test_a_path_that_is_a_link_stays_the_link(tmp_path, monkeypatch):
     assert file_from_anywhere("hw.toml") == str(tmp_path / "hw.toml")
 
 
+@pytest.mark.parametrize("odd", ["~nobodyx/m.wav", "x" * 300, "a\\u0000b"])
+def test_a_path_that_cannot_be_looked_up_is_left_as_it_is(odd):
+    assert from_anywhere([f'audio.music="{odd}"']) == [f'audio.music="{odd}"']
+    assert load(P, overrides=[f'audio.music="{odd}"']).get("audio.music")
+
+
+def test_a_file_that_this_command_names_and_that_is_not_there(publish):
+    """The last run was told nothing of it."""
+    said = publish("--short", "1", "--set", "audio.music=typo.wav")
+    refused(said, "typo.wav, which this command names, is not there")
+    assert "last run" not in said["message"]
+
+
+def test_the_command_can_be_pasted_on_windows():
+    words = ["rushes", "run", "C:\\R&D\\my take", "C:\\R&D\\take", "--set", 'stages.skip=["broll"]', "audio.music=C:\\a&b\\m.wav"]
+    got = pasteable(words, windows=True)
+    assert got == 'rushes run "C:\\R&D\\my take" "C:\\R&D\\take" --set stages.skip=[\\"broll\\"] "audio.music=C:\\a&b\\m.wav"'
+    assert shlex.split(pasteable(words, windows=False)) == words
+
+
 def test_every_path_setting_is_noted_in_full(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "x").mkdir()
@@ -841,6 +861,20 @@ def test_still_right_after_a_stopped_run_and_an_undone_edit(publish, project, st
     before = (project.run / "out/short_1.mp4").read_bytes()
     assert "shorts" not in project.finish()
     assert (project.run / "out/short_1.mp4").read_bytes() == before and publish("--short", "1") is None
+
+
+def test_still_right_when_no_whole_run_made_it(publish, project):
+    """Made by `--only shorts` after a run to the check: thumbnails and the package were never finished with that edit."""
+    project.edits(cut=[2])
+    project.finish(but=QA)
+    project.finish("shorts", force=False)
+    assert publish("--short", "1") is None
+    project.edits(cut=[6])
+    project.finish(but=QA)
+    refused(publish("--short", "1"))
+    project.edits(cut=[2])
+    assert publish("--short", "1") is None
+    assert "shorts" not in project.finish() and publish("--short", "1") is None
 
 
 def test_a_cut_plan_that_was_half_written(publish, project):
@@ -930,7 +964,7 @@ def test_the_command_is_the_one_that_makes_them_again(project, capsys):
 @pytest.mark.parametrize("n", ["0", "-1", "3", "99"])
 def test_a_number_that_does_not_exist(publish, project, n):
     said = publish(f"--short={n}")
-    assert said["kind"] == "usage" and f"Short {n}" in said["message"] and "--short 1" in said["fix"]
+    assert said["kind"] == "usage" and f"Short {n}" in said["message"] and "--short 1" in said["message"]
     project.edits(cut=[3])
     assert publish(f"--short={n}")["kind"] == ("usage" if int(n) < 1 else "gate_failed")
 
@@ -938,7 +972,7 @@ def test_a_number_that_does_not_exist(publish, project, n):
 def test_a_number_when_there_are_no_shorts(publish, project):
     (project.run / "out/shorts.json").write_text('{"schema": "rushes.shorts/2", "items": []}')
     said = publish("--short", "1")
-    assert said["kind"] == "usage" and "no Shorts" in said["message"]
+    assert said["kind"] == "usage" and "no Shorts" in said["message"] and said["fix"] in said["message"]
     if os.name != "nt":
         project.obey(said["fix"])
         assert publish("--short", "1") is None

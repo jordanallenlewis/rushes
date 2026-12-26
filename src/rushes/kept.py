@@ -28,7 +28,6 @@ import importlib
 import json
 import os
 import shutil
-from collections.abc import Set
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -268,7 +267,7 @@ def will_stand(
             memo[n, was, bool(record)] = was == p.own_key(ctx, stages[n], record, asks)
         return bool(was) and memo[n, was, bool(record)]
 
-    def reads_again(n: str, inputs: dict[str, str], handed: Set[str] = frozenset()) -> bool:
+    def reads_again(n: str, inputs: dict[str, str], handed: set[str]) -> bool:
         for rel, was in inputs.items():
             root = where.get(rel, Path(ctx.outdir))
             if rel in gone or not file(rel).is_file() or p.run_file_fp(root, rows, file(rel), n) != was:
@@ -281,7 +280,7 @@ def will_stand(
         st, record, key = stages[n], p.finished_record(records.get(n)), made.get(n)
         if record and all((ctx.outdir / o).exists() for o in [*st.outputs, *(record.get("made") or [])]):
             read = _not_pins(record.get("inputs"))
-            if read is not None and as_today(n, record.get("own_key"), record) and reads_again(n, read):
+            if read is not None and as_today(n, record.get("own_key"), record) and reads_again(n, read, set()):
                 continue
         man = _whole(ctx, st, key) if key and n != order[-1] else None
         read = _not_pins(man["inputs"]) if man else None

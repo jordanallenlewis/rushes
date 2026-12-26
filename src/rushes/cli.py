@@ -2078,7 +2078,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
 
     short = args.short is not None  # 0 is a wrong number, never the main video
     if short and args.short < 1:
-        raise RushesError("usage", f"there is no Short {args.short}: they are numbered from 1", fix="pass --short 1 or higher")
+        raise RushesError("usage", f"there is no Short {args.short}: pass --short 1 or higher", fix="pass --short 1 or higher")
     take = Path(args.take).resolve()
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
