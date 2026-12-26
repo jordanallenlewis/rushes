@@ -116,7 +116,9 @@ class Project:
 def _base(tmp_path_factory):
     take = tmp_path_factory.mktemp("in-step") / "my take"
     shutil.copytree(Path(__file__).parents[1] / "examples" / "sample-take", take)
-    Project(take).make()
+    with pytest.MonkeyPatch.context() as mp:  # as in each test: the models of this computer would change what is made
+        mp.setenv("RUSHES_CACHE", str(tmp_path_factory.mktemp("cache")))
+        Project(take).make()
     return take
 
 
@@ -705,11 +707,37 @@ def test_captions_of_another_edit(publish, project):
     assert publish() is None
 
 
-def test_captions_with_other_words(publish, project):
+@pytest.mark.parametrize("correct", [False, True])
+def test_separate_captions_can_be_updated(publish, project, correct):
+    settings = {"captions.burn": "false"}
+    project.make(**settings)
+    master = project.run / "out/master.json"
+    master.write_text(json.dumps({**json.loads(master.read_text()), "captions_burned": False}))
+    if correct:
+        project.edits(captions=[{"t": 0.0, "text": "Other words"}])
+        assert publish() is None and publish.waits
+    settings["captions.vtt"] = "false"
+    assert project.make("captions", **settings) == ["captions"]
+    assert (project.run / "work/captions.ass").exists()
+    assert publish("--set", "captions.burn=false", "--set", "captions.vtt=false") is None
+    assert publish.waits is None
+    assert publish("--set", "captions.burn=true") is None
+    project.edits(cut=[3])
+    assert publish() is None and publish.waits
+    project.make(to="captions", **settings)
+    refused(publish(), "the captions")
+
+
+@pytest.mark.parametrize("burned", [True, None, "false"])
+def test_captions_with_other_words(publish, project, burned):
     """The same cut, but the video shows the words from before."""
+    if burned is not None:
+        (project.run / "out/master.json").write_text(json.dumps({"runtime": 60, "captions_burned": burned}))
     project.edits(captions=[{"t": 0.0, "text": "Other words"}])
     project.make("captions")
-    fix = refused(publish(), "the captions", "were made again after the finished video")["fix"]
+    error = refused(publish(), "the captions", "were made again after the finished video")
+    assert publish("--set", "captions.burn=false")["kind"] == "gate_failed"
+    fix = error["fix"]
     project.command(fix)
     assert publish() is None
 
@@ -823,10 +851,44 @@ def test_a_change_of_the_text(publish, project):
     assert publish() is None and publish.waits is None
 
 
+def older_edits(doc):
+    for record in doc["stages"].values():
+        record["edits"] = record["edits"][:32]
+    doc["stages"]["render"].pop("made_for")
+
+
+@pytest.mark.parametrize(
+    ("change", "what"),
+    [
+        ({"profile": {"package.title": "My first week at sea"}}, "the title, the description and the chapters"),
+        ({"profile": {"package.tags": ["Travel"]}, "cut": [3]}, "the title, the description and the chapters"),
+        ({"thumbnail": {"text": "New words"}, "redact": BLUR}, "the thumbnails"),
+    ],
+)
+def test_an_older_run_still_checks_the_text_and_thumbnails(publish, project, change, what):
+    project.state(older_edits)
+    project.edits(**change)
+    fix = refused(publish(), what, "were made before your last change to them")["fix"]
+    project.command(fix)
+    assert publish() is None
+
+
+def test_an_older_cover_can_change_alongside_a_blur(publish, project, versions):
+    project.edits(thumbnail={"text": "First words"}, profile={"picture.layout": "pip"})
+    project.make()
+    project.state(older_edits)
+    versions.keep()
+    project.edits(thumbnail={"text": "First words"}, redact=BLUR)
+    assert publish() is None and publish.waits
+    project.edits(thumbnail={"text": "New words"}, redact=BLUR)
+    refused(publish(), "the thumbnails", "were made before your last change to them")
+    (project.run / "versions/1/edits.json").unlink()
+    refused(publish(), "the thumbnails", "may not include your latest changes")
+
+
 def test_a_project_from_before_does_not_guess(publish, project):
-    """Its records do not say which part of the edits a step was asked for: then nothing is refused for it."""
-    project.state(lambda d: [r.update(edits=r["edits"][:32]) for r in d["stages"].values()])
-    project.state(lambda d: d["stages"]["render"].pop("made_for"))
+    """A blur alone still waits, even though the thumbnails read it too."""
+    project.state(older_edits)
     project.edits(redact=BLUR)
     assert publish() is None and publish.waits
     project.edits(thumbnail={"text": "Other words"})
@@ -1005,6 +1067,20 @@ def test_what_waits_is_said_on_the_terminal_and_in_the_status(project, capsys):
     assert "publish_outdated" not in data and data["publish_waits"]["why"] == WAITS
 
 
+def test_the_warning_comes_before_the_upload(project, capsys, monkeypatch):
+    project.edits(redact=BLUR)
+    warning = WAITS.capitalize()
+
+    def upload(meta, privacy, confirm_public):
+        assert capsys.readouterr().out.count(warning) == 1
+        return {"video_id": "v", "requested": privacy, "read_back": privacy}
+
+    monkeypatch.setattr("rushes.publish.youtube.upload", upload)
+    assert main(["publish", str(project.take), "-p", P, "--set", "publish.synthetic_media=false"]) == 0
+    after = capsys.readouterr().out
+    assert "uploaded v" in after and warning not in after
+
+
 # --------------------------------------------------------------------------------- a killed run, and damaged versions
 
 
@@ -1133,6 +1209,15 @@ def test_a_command_typed_on_windows_keeps_its_words(words):
 
 def test_a_command_typed_elsewhere():
     assert shlex.split(typed(["a b", "x&y", "it's"], windows=False)) == ["a b", "x&y", "it's"]
+
+
+def test_the_storyboard_command_keeps_the_take_and_output_folders(publish, project, tmp_path):
+    project.state(lambda d: d["stages"]["thumbnails"].update(status="failed"))
+    out = project.run.rename(tmp_path / "first cut & notes")
+    fix = publish("--out", str(out), "--set", "review.storyboard=ask")["fix"]
+    command = fix.split("`")[1]
+    words = _as_cmd_reads(command) if os.name == "nt" else shlex.split(command)
+    assert words == ["rushes", "storyboard", "make", str(project.take), "--profile", P, "--out", str(out)]
 
 
 @pytest.mark.e2e

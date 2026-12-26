@@ -12,6 +12,8 @@ the text or the thumbnails alone? Then those are not what was asked for, and ``o
 Invariants:
 - Text and thumbnails that belong to the video are not refused because the video alone was made again, or because an edit waits that no run has made. Test: tests/test_publish_in_step.py::test_still_right_when_only_the_video_was_made_again
 - A change that waits is said until a run has made it, and refuses only what it alone is about. Test: tests/test_publish_in_step.py::test_a_change_that_waits_is_said_and_refuses_nothing
+- A request for the title still counts when a video step reads it too. Test: tests/test_publish_in_step.py::test_an_older_run_still_checks_the_text_and_thumbnails
+- Only captions the render put in the picture have to stay in step with that picture. Test: tests/test_publish_in_step.py::test_separate_captions_can_be_updated
 - A step that ended early is not finished, also when it took its file with it. Test: tests/test_publish_in_step.py::test_a_step_that_ended_early_took_its_file_with_it
 - The command in the answer can be run as it is, and ends the refusal. Test: tests/test_publish_in_step.py::test_the_command_ends_the_refusal
 - What an older Rushes left without records is never called right because nothing speaks against it. Test: tests/test_publish_in_step.py::test_an_older_project_whose_cut_moved_on
@@ -47,7 +49,7 @@ EDL = "work/edl.json"
 # clips. Not the cards and the camera moves. A step that was made again counts as changed, also when it came out the same
 # (the added clips are laid around the captions): then one short command too many, never a clip that is no longer there.
 EDIT = [f"work/{n}.json" for n in ("edl", "words", "ingest", "redact", "picture", "broll")]
-BURNED = "work/captions.ass"  # the captions as the video shows them, made together with their file
+BURNED = "work/captions.ass"
 OTHER = "are from a different edit than the finished video"
 MAYBE = "may be from a different edit than the finished video"
 AGAIN = "were made again after the finished video"
@@ -113,11 +115,13 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             faults[name] = UNFINISHED
     if not (out / FILES["package"]).is_file() and "package" not in faults:
         return None  # nothing is written about the video yet: publish says that itself
-    if "package" not in faults and not _is_record(out / FILES["package"]):
+    meta = _report(out / FILES["package"])
+    if "package" not in faults and meta is None:
         faults["package"] = UNREADABLE
     known = [now, *_versions(out)]
     film, film_known = _film(out, known)
-    text_s, film_s = _runtime(out / FILES["package"]), _runtime(out / "out/master.json")
+    master = _report(out / "out/master.json") or {}
+    text_s, film_s = _runtime(meta or {}), _runtime(master)
     same_length = text_s is None or film_s is None or abs(text_s - film_s) <= SAME_S
     if not film_known:  # a version that was kept without its records: the lengths say it
         if not same_length:
@@ -135,7 +139,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             continue
         state, found = _state_of(out, rel, known)
         why = _fault(ctx, now, film, state, name, video, moved)
-        if name == "captions" and not why:
+        if name == "captions" and not why and master.get("captions_burned") is not False:
             made = (state.get("files") or {}).get(rel) if found else None
             burned = str(video.get(BURNED, "")).rpartition(":")  # "captions.ass:captions:<key>"
             if burned[0] == "captions.ass:captions" and burned[2] != (made or _record(state, name)).get("key"):
@@ -152,7 +156,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             left = left or (state is not now and kept.finished(ctx, pipeline.load_stages()[name]))
     if not faults:
         return None
-    if whole := moved or "captions" in faults:  # the captions are in the picture: only a new video has the same
+    if whole := moved or "captions" in faults:
         force = left or ((film is not now or EDL not in video or "captions" in faults) and _stands(ctx))
     return _answer(ctx, {n: faults[n] for n in PARTS if n in faults}, command, only=not whole, force=force)
 
@@ -163,15 +167,19 @@ def _waits(ctx: Ctx) -> dict | None:
     film, known_film = _film(run, known)
     if not known_film:
         return None
+    caption_edits = None
+    if (_report(run / "out/master.json") or {}).get("captions_burned") is False:
+        track, _ = _state_of(run, FILES["captions"], known)
+        caption_edits = _record(track, "captions").get("edits")
     # two versions can have the same video, made for different edits: it waits for nothing when one of them fits
     films = _matching(run, VIDEO, known) or [film]
-    if all(_asks(ctx, state, state is now) for state in films):
+    if all(_asks(ctx, state, state is now, caption_edits) for state in films):
         # the runner goes by the steps and does not see that an earlier video was put back
         return {"why": WAITS, "force": film is not now and _stands(ctx)}
     return None
 
 
-def _asks(ctx: Ctx, state: dict, last: bool) -> bool:
+def _asks(ctx: Ctx, state: dict, last: bool, caption_edits: str | None) -> bool:
     """Whether the edits or the approved storyboard ask something that the video of the records ``state`` does not have.
     ``last``: they are those of the last run, not of a version that was put back."""
     stages, render = pipeline.load_stages(), _record(state, "render")
@@ -183,6 +191,8 @@ def _asks(ctx: Ctx, state: dict, last: bool) -> bool:
         read = _inputs(render)
         if last and EDL in read and read[EDL] != _now(ctx.outdir, state, EDL):
             return True
+    if caption_edits:
+        edits = {**edits, "captions": caption_edits}
     if any(pipeline.still_asks(ctx, stages[n], {"edits": e}) for n, e in edits.items() if n in needed):
         return True
     if not (last or isinstance(made_for, dict)) or not (approve.run_folder(ctx) / approve.FILE).is_file():
@@ -347,11 +357,12 @@ def _unclear(run: Path, state: dict, rel: str, a: str, b: str) -> bool:
     return {a, b} == {f"{Path(rel).name}:{made.get('stage')}:{made.get('key')}", pipeline.fhash([run / rel])}
 
 
-def _is_record(p: Path) -> bool:
+def _report(p: Path) -> dict | None:
     try:
-        return isinstance(jload(p), dict)
+        doc = jload(p)
+        return doc if isinstance(doc, dict) else None
     except (OSError, *DAMAGED):
-        return False
+        return None
 
 
 def _at(state: dict, name: str) -> str:
@@ -390,8 +401,8 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
         text, _ = _state_of(ctx.outdir, FILES["package"], [now, *_versions(ctx.outdir)])
         if title.rpartition(":")[2] != _record(text, "package").get("key"):
             return "were made before the title"
-    if _wish(ctx, state, name, record):
-        return WISH
+    if why := _wish(ctx, name, record):
+        return why
     if state is not now:
         return ""
     # what the video does not read itself: the topic, and what the storyboard asks of the step
@@ -403,19 +414,33 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
     return ""
 
 
-def _wish(ctx: Ctx, state: dict, name: str, record: dict) -> bool:
-    """Whether the edits ask something of the step itself that it has not made. A change it shares with the video (a blur,
-    the layout) is not one: ``waits`` says that."""
-    stages = pipeline.load_stages()
-    if len(str(record.get("edits") or "")) > 32:
-        return pipeline.still_asks(ctx, stages[name], record, alone=True)
-    # an older Rushes did not record it apart: it is one when the video needs nothing
-    shared = any(pipeline.still_asks(ctx, stages[n], state["stages"].get(n) or {}) for n in _needed(ctx, stages))
-    return not shared and pipeline.still_asks(ctx, stages[name], record)
+def _wish(ctx: Ctx, name: str, record: dict) -> str:
+    """Why the step's own edits need a run. A blur or layout change alone only gives a warning."""
+    stage, then = pipeline.load_stages()[name], str(record.get("edits") or "")
+    separate = len(then) > 32
+    if not pipeline.still_asks(ctx, stage, record, alone=separate):
+        return ""
+    # All per-take edits read by package are its own, including the title used to spell names in the video.
+    if separate or name == "package":
+        return WISH
+    # Older thumbnail records combined the cover with the blur and layout. Recover the cover alone
+    # only from edits whose full request matches the one the step recorded.
+    cover = pipeline.edits_asked(ctx, stage)[32:48]
+    if then[:16] == cover:
+        return ""
+    if then[:16] == pipeline.edits_asked(ctx, stage, {})[:16]:
+        return WISH
+    for path in (ctx.outdir / "versions").glob("*/edits.json"):
+        saved = _report(path)
+        if saved and isinstance(saved.get("profile", {}), dict):
+            earlier = pipeline.edits_asked(ctx, stage, saved)
+            if earlier[:16] == then[:16]:
+                return WISH if earlier[32:48] != cover else ""
+    return "may not include your latest changes"
 
 
-def _runtime(p: Path) -> float | None:
+def _runtime(doc: dict) -> float | None:
     try:
-        return float(jload(p)["runtime"])
-    except (OSError, *DAMAGED):
+        return float(doc["runtime"])
+    except DAMAGED:
         return None

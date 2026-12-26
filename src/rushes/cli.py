@@ -2154,8 +2154,10 @@ def cmd_publish(args: argparse.Namespace) -> int:
     choice = generated_media.chosen(meta, generated_media.told(prof))
     meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
     generated = meta["generated"]
-    told = [*([generated["text"]] if generated["text"] else []), *([_waiting(waiting)] if waiting else [])]
+    told = [generated["text"]] if generated["text"] else []
     dry = args.dry_run or prof.get("publish.target") == "none"
+    if dry and waiting:
+        told.append(_waiting(waiting))
     if generated["answer"] == generated_media.NOT_KNOWN:
         if not dry:
             raise RushesError("publish_refused", f"{generated['text']} {generated_media.SAY_IT}", fix=generated_media.SAY_IT)
@@ -2172,6 +2174,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
                 "\n".join([json.dumps({"part": part, "body": body}, indent=1), *told, *checklist(screen)]),
             )
             return 0
+        if waiting:
+            print(_waiting(waiting), file=sys.stderr if args.json else sys.stdout, flush=True)
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
         raise RushesError(
