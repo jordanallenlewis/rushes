@@ -555,6 +555,89 @@ def test_a_changed_plan_never_loses_a_change_that_is_told_as_done(root):
     assert [a["id"] for a in w["result"]["applied"]] == [c["id"]]
 
 
+def test_a_message_about_something_else_is_not_stopped_by_a_card_that_is_gone(root):
+    """The feedback file still names the card; the message is about the captions."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    during(box, no(box.graphic()))
+    say(box, "captions at the top")
+    plan_another_card(box)
+    finished(box)
+    assert [w["state"] for w in box.waiting()] == ["refused", "applied"]
+    assert box.edits()["profile"]["captions.position"] == 0.2
+
+
+def test_a_message_about_a_card_that_is_gone_changes_nothing_else(root):
+    """ "Remove this" meant the card. It never takes out what is said at that moment instead."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    say(box, "remove this", box.graphic()["id"])
+    plan_another_card(box)
+    finished(box)
+    assert not box.edits() and box.waiting()[0]["result"]["reply"]["status"] == "unchanged"
+
+
+@pytest.mark.parametrize("before", ["done", "sent"])
+@pytest.mark.parametrize("meanwhile", [None, "C"])
+def test_a_text_that_left_the_list_and_came_back_is_newer_than_the_message(root, before, meanwhile):
+    """It is chosen again after the message, whether it was in the edit before or still waited."""
+    box = Box(root, [["transcribe"], []])
+    c = pack_of(box)["captions"][0]
+    if before == "done":
+        save(box, hand(c, text="A"))
+        assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+        box.start()
+    else:
+        box.start()
+        during(box, hand(c, text="A"))
+    say(box, 'change this caption to "B"', c["id"])
+    save(box, *([hand(c, text=meanwhile)] if meanwhile else []))
+    during(box, hand(c, text="A"))
+    finished(box)
+    assert box.edits()["captions"][0]["text"] == "A"
+    assert not left_to_do(box)["edits_changed"]
+
+
+def test_an_edge_and_a_place_that_are_taken_back_are_not_made(root):
+    """The end of a piece dragged over the sentence after it, and a card put elsewhere; its length stays."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    g, cut = box.graphic(), pack_of(box)["cuts"][1]
+    gone = pack_of(box)["removed"][0]
+    during(box, hand(cut, edges={"src1": gone["src1"]}))
+    assert box.waiting()  # that alone brings the sentence back
+    during(box, hand(cut, edges={"src1": gone["src1"]}), hand(g, place="top-left", hold=3.0))
+    during(box, hand(g, hold=3.0))
+    finished(box)
+    ed = box.edits()
+    assert not ed.get("keep") and "place" not in ed["graphics"][0] and ed["graphics"][0]["hold"] == 3.0
+
+
+def test_an_apply_made_in_several_turns_is_told_as_one(root):
+    """Before the message, between two and after them: the page hears of all of it, once each."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    a, b = pack_of(box)["captions"][:2]
+    g = box.graphic()
+    during(box, hand(a, text="Typed"), no(g))
+    say(box, "captions at the top")
+    during(box, hand(a, text="Typed"), hand(b, hold=1.5), no(g))
+    say(box, 'change this caption to "Said"', b["id"])
+    during(box, hand(a, text="Typed", hold=2.5), hand(b, hold=1.5), no(g), profile={"captions.position": 0.5})
+    plan_another_card(box)
+    finished(box)
+    w = next(w for w in box.waiting() if w["kind"] == "review")
+    r = w["result"]
+    assert sorted(x["id"] for x in r["applied"]) == sorted([a["id"], b["id"]])
+    assert [x["id"] for x in r["conflicts"]] == [g["id"]] and "no longer the same" in w["why"]
+    assert {c["path"] for c in r["changes"]} == {"captions", "profile.captions.position"} and r["rerun_from"] == "broll"
+    assert [d["id"] for d in r["sent"]["decisions"]] == [a["id"], b["id"], g["id"]]
+    rows = {c["t"]: c for c in box.edits()["captions"]}
+    assert (rows[a["src"]]["text"], rows[a["src"]]["hold"]) == ("Typed", 2.5)
+    assert (rows[b["src"]]["text"], rows[b["src"]]["hold"]) == ("Said", 1.5)
+    assert box.edits()["profile"]["captions.position"] == 0.5
+
+
 @pytest.mark.parametrize("times", [1, 9])
 def test_a_refused_apply_is_not_told_as_done(root, patch, times):
     """Whatever stops a part of an Apply: what is not in the edit is not in the log, and can be asked for again. What only

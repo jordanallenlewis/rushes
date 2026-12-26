@@ -924,6 +924,18 @@ def test_what_stays_in_the_file_when_a_message_asks_for_the_same_thing():
     assert fb.stay(old, {"id": "caption:1", "action": "reject"}, True, all_) is None
 
 
+def test_a_decision_is_told_as_applied_only_when_no_turn_of_it_was_stopped():
+    lists = ("applied", "approved", "already", "conflicts", "changes", "notes", "always", "history", "warnings")
+    base = {k: [] for k in lists} | {"profile_changes": {}, "edits_changed": True, "next": "rushes run", "rerun_from": "render"}
+    base["for_agent"] = {"notes": [], "unmapped": [], "text": None}
+    row = lambda i: {"id": f"caption:{i}"}  # noqa: E731
+    one = base | {"applied": [row(1), row(2), row(3)], "rerun_from": "captions"}
+    two = base | {"applied": [row(1), row(4)], "conflicts": [row(2)], "for_agent": {**base["for_agent"], "unmapped": [row(3)]}}
+    got = fb.together([one, two], {"caption:4"})
+    assert got["applied"] == [row(1)] and got["conflicts"] == [row(2)] and got["rerun_from"] == "captions"
+    assert fb.together([two], {"caption:1"})["applied"] == [row(4)]
+
+
 def test_two_changes_of_one_decision_add_up_as_in_the_studio():
     change = lambda **f: {"id": "cut:1", "rev": "r", "action": "change", **f}  # noqa: E731
     one = change(words={"out": ["w1"], "back": ["w9"]}, edges={"src0": 1.0}, hold=1.0)

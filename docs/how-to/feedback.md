@@ -229,7 +229,8 @@ the mark. The marked notes show again on the frame they were drawn on.
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
   decision has since left the pack (a rejected piece). An entry is applied again only when you ask for it anew: it was
   gone from the file at a later apply, and the edit does not have its value any more. A file you keep never writes over
-  what was changed since. `rushes feedback save` (the studio's save) skips those entries
+  what was changed since, except for the edges and words of a piece (`edges`, `words`): those are made again when the edit
+  does not have them. `rushes feedback save` (the studio's save) skips those entries
   too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
   studio drops what was applied from its proposed edits and from `feedback.json`. A note about
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
