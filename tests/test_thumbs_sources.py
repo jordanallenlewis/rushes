@@ -116,7 +116,7 @@ def test_a_4k_rush_gives_full_resolution_frames_and_never_the_draft(ctx_factory,
     rush = Path(ingest["main"])
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=10:duration=12"]
-        + ["-pix_fmt", "yuv420p", str(rush)],
+        + ["-preset", "ultrafast", "-pix_fmt", "yuv420p", str(rush)],
         check=True,
     )
     ingest.update(width=3840, height=2160)

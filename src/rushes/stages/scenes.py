@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import overlays
 from ..artifacts import read_artifact, write_artifact
+from ..cache import discard
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..ffpipe import Pipe
@@ -242,11 +243,11 @@ def _draw(
                 proc.stdin.write(waiting.popleft().result().tobytes())  # type: ignore[union-attr]
     except BaseException:
         proc.abort()
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
     code, err = proc.finish()
     if code != 0 or count_frames(tmp) != n:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise RuntimeError(f"its clip could not be written: {err[-300:]}")
     put_in_place(tmp, clip)
 

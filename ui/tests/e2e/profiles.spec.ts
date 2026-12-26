@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
-import { faint } from './util';
+import { drawn, faint } from './util';
 
 // The profile editor, against a mock of its own: these tests save profiles, and every profile picker lists them.
 
@@ -262,6 +262,7 @@ test('build from questions: the answers and the sliders are one profile, and sav
 
 test('the screen is reachable and usable from the keyboard', async ({ page }) => {
   await page.goto('#/');
+  await drawn(page);
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Command' }).fill('profiles style');
   await expect(page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').first()).toHaveText(/Profiles: the style of your videos/);

@@ -48,6 +48,7 @@ from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_ke
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
+from .skill_guides import one_look
 from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
 if TYPE_CHECKING:
@@ -685,6 +686,7 @@ def _retried(ctx: Ctx, record: dict) -> bool:
     return ctx.retry_model and bool(record.get("without_model"))
 
 
+@one_look()
 def _standing(
     ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], of: Callable[[str], bool] | None = None
 ) -> set[str]:
@@ -1122,6 +1124,7 @@ def add_note(ctx: Ctx, note: str) -> None:
         write_artifact(state_path(ctx), "state", cur)
 
 
+@one_look()
 def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None) -> bool:
     prev_running = running_stage()
     _RUNNING.stage = st.name
@@ -2068,9 +2071,10 @@ def _run(
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it; neither does one whose
         # earlier result is still kept (an undone edit, #850)
-        if not force:
-            _bring_back(ctx, stages, names, deps)
-        done = set() if force else _standing(ctx, stages, names, deps)
+        with one_look():
+            if not force:
+                _bring_back(ctx, stages, names, deps)
+            done = set() if force else _standing(ctx, stages, names, deps)
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:
             gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
