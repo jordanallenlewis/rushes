@@ -449,12 +449,12 @@ test('a saved level shows no error on any tab, and the style is still changed an
   });
   await duplicate(page, 'vlog');
   await saveAs(page, 'keeps-level');
-  await page.getByRole('tab', { name: 'Style' }).click();
+  await page.getByRole('tab', { name: 'Details' }).click();
   // the server's own check of the same choices, which the bar at the bottom reports
   const checked = page.waitForResponse((r) => r.url().includes('/api/profile/draft') && r.request().postDataJSON().set?.['review.level'] === 'hands-on');
   await page.getByLabel('How much it asks at first').selectOption('Hands-on');
   expect((await (await checked).json()).data?.errors).toEqual([]);
-  for (const name of ['Style', 'Preview', 'Questions', 'File']) {
+  for (const name of ['Details', 'Preview', 'Questions', 'File']) {
     await page.getByRole('tab', { name, exact: true }).click();
     await expect(status(page)).toContainText('Saved');
     await expect(status(page).locator('.bad')).toHaveCount(0);
@@ -462,7 +462,7 @@ test('a saved level shows no error on any tab, and the style is still changed an
   await expect(page.getByTestId('profile-file')).toContainText('[review]\nlevel = "hands-on"');
   if (process.env.SHOTS) for (const [width, height] of [[3840, 2160], [390, 844]]) {
     await page.setViewportSize({ width, height });
-    await page.getByRole('tab', { name: 'Style' }).click();
+    await page.getByRole('tab', { name: 'Details' }).click();
     await page.getByLabel('How much it asks at first').scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${process.env.SHOTS}/level-${width}.png` });
   }
