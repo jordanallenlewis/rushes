@@ -2011,6 +2011,8 @@ def _models_fetch_core(args: argparse.Namespace) -> int:
     shown: dict[str, int] = {}
 
     def progress(mid: str, name: str, done: int, total: int) -> None:
+        if not name:  # another program fetches this one now
+            return
         pct = int(100 * done / total) if total else 100
         if pct >= shown.get(name, -10) + 10 or done >= total:
             shown[name] = pct

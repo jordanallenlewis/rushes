@@ -832,11 +832,12 @@ def test_both_devices_know_when_one_is_kept_out(two, monkeypatch):
     desk.tick()
     desk.tick()
     assert desk.files.kept_out() == ["tower"] and news == [("tower", False)], "said once"
-    assert desk.keeper.kept_out() == ["tower"]
     tower.stop()  # switched off: it is not kept out, it is not there
     desk.tick()
-    assert desk.keeper.kept_out() == [] and desk.files.kept_out() == ["tower"]
+    assert desk.files.kept_out() == [] and len(news) == 1
     tower.share()
+    desk.tick()
+    assert desk.files.kept_out() == ["tower"]  # back, and still kept out
     out[0] = False
     desk.tick()
     assert desk.files.kept_out() == [] and news[-1] == ("tower", True)

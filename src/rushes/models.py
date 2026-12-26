@@ -41,7 +41,8 @@ if TYPE_CHECKING:
 CHUNK = 1 << 20
 TIMEOUT_S = 60
 CORE_CMD = "rushes models fetch --core"
-# progress(model id, file name, bytes so far, file size): called per chunk while a file downloads
+# progress(model id, file name, bytes so far, file size): called per chunk while a file downloads, and with an empty name
+# while another program fetches the same model
 Progress = Callable[[str, str, int, int], None]
 
 
@@ -145,12 +146,13 @@ def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
 
 
 @contextlib.contextmanager
-def _one_at_a_time(id: str) -> Iterator[None]:
-    """Two downloads of one model would write into the same ``.part``: the second waits, then finds the file. Where no lock
-    can be had it goes on without one; a file of the wrong size is never used."""
+def _one_at_a_time(id: str, waiting: Callable[[], None] = lambda: None) -> Iterator[None]:
+    """Two downloads of one model would write into the same ``.part``: the second waits (and can be stopped: ``waiting``
+    may raise), then finds the file. Where no lock can be had it goes on without one; a file of the wrong size is never
+    used."""
     with contextlib.ExitStack() as held:
         with contextlib.suppress(OSError):
-            held.enter_context(file_lock(user_cache_dir() / "locks" / f"model-{id}.lock"))
+            held.enter_context(file_lock(user_cache_dir() / "locks" / f"model-{id}.lock", waiting))
         yield
 
 
@@ -261,7 +263,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
             "engine_unavailable", f"{id}: upstream removed this file; the registry marks it unavailable", fix="use another model"
         )
     if not all(_intact(p, f, deep=True) for p, f in zip(_files(m), m["files"], strict=True)):
-        with _one_at_a_time(id):
+        with _one_at_a_time(id, lambda: progress(id, "", 0, 0) if progress else None):
             for p, f in zip(_files(m), m["files"], strict=True):
                 if not _intact(p, f, deep=True):
                     retry_download(partial(_download, f, p, id, progress, resume=True), f"{id}: {f['name']}")
@@ -319,6 +321,8 @@ def degraded(ctx: Ctx, ids: list[str], what: str, *, fix: str | None = None) -> 
                 last = [-1.0]
 
                 def tell(m: str, name: str, done: int, total: int, _last: list[float] = last) -> None:
+                    if not name:  # another program fetches this one now
+                        return
                     frac = done / total if total else 1.0
                     if frac - _last[0] >= 0.05 or done >= total:
                         _last[0] = frac

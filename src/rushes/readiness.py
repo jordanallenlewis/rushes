@@ -109,6 +109,7 @@ UPDATES = {
     "python": "Run python -m pip install -U 'rushes[serve,lan]' and restart Rushes.",
 }
 _LOCK = threading.Lock()
+_GOING: dict[int, list[str]] = {}  # each download of this process, paused ones too -> its models
 
 
 @functools.lru_cache(maxsize=1)
@@ -442,16 +443,31 @@ class Preparation:
         with self.lock:
             if not self.automatic or not self.worker:
                 return self.automatic
-            now = {p["id"] for p in self.worker.pairing.pairs()}
+            now = self._paired()
             before = now if self.known is None else self.known
-            if not now & before:
+            if now is None or before is None or now == before:
+                self.known = before
+            elif before and not now & before:
                 with contextlib.suppress(Refused):
                     self.allow_all(False)
-            elif self.known != now:
+            else:
                 self.known = now
                 with contextlib.suppress(Refused):
                     self._save()
             return self.automatic
+
+    def _paired(self) -> set[str] | None:
+        """The paired computers now; None when their file cannot be read at this moment, which says nothing."""
+        from . import lan  # noqa: PLC0415
+
+        now = {p["id"] for p in self.worker.pairing.pairs()}
+        if not now and self.kept is not None:
+            try:
+                lan.read_doc(self.kept.with_name("pairs.json"))
+            except OSError:
+                return None
+            now = {p["id"] for p in self.worker.pairing.pairs()}
+        return now
 
     def _save(self) -> None:
         from . import lan  # noqa: PLC0415
@@ -552,7 +568,7 @@ class Preparation:
                 raise ValueError(SAY["other"])
             if len(parts) != len(ids):
                 raise ValueError(SAY["choose"])
-            if pair and not self.standing() and time.monotonic() - self.refused.get(pair, float("-inf")) < QUIET_S:
+            if pair and time.monotonic() - self.refused.get(pair, float("-inf")) < QUIET_S:
                 raise ValueError(SAY["later"])
             self.job = dict(
                 key=secrets.token_hex(8), pair=pair, ids=ids, parts=parts, done=0, total=sum(p["size"] for p in parts), need=0
@@ -654,6 +670,7 @@ class Preparation:
                     raise Full(need)
 
         counts: dict = {}
+        _GOING[id(counts)] = self.job["ids"]
         looked = time.monotonic()
         at = [""]
         waits = 0
@@ -683,8 +700,10 @@ class Preparation:
                 filters.discard()
             gone = [] if self.job.get("keep") else [i for i in self.job["ids"] if i != filters.ID]
             self._state("failed", str(e))
+            others = [mid for me, ids in list(_GOING.items()) if me != id(counts) for mid in ids]
             for mid in gone:
-                models.drop_partial(mid)
+                if mid not in others:  # another download, perhaps a paused one, goes on from it
+                    models.drop_partial(mid)
         except (Refused, filters.Unusable) as e:
             self._state("failed", str(e))
         except Exception as e:  # noqa: BLE001 - keep file paths and upstream errors off the wire
@@ -692,6 +711,8 @@ class Preparation:
             if isinstance(e, RushesError) and e.kind == "locked":
                 reason = SAY["locked"]
             self._state("failed", reason)
+        finally:
+            _GOING.pop(id(counts), None)
 
     def _fetch_all(self, progress: Any, at: list[str], *, resumed: bool) -> None:
         """Fetch what is still missing of this request; ``at`` names the part it is at."""

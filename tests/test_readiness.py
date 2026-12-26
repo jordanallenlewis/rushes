@@ -760,3 +760,68 @@ def test_pairing_in_a_terminal_says_what_both_can_do(parts, monkeypatch, capsys)
     said = capsys.readouterr().out
     assert "That device: Ready to help. It can smooth skin.\n" in said
     assert "This device: Not ready yet. rushes worker prepare local" in said
+
+
+def test_stop_is_heard_while_another_program_fetches_the_same(parts, upstream):
+    with models._one_at_a_time(MODEL):  # `rushes models fetch` in a terminal
+        parts.request([MODEL])
+        time.sleep(0.05)
+        parts.cancel()
+        assert until(parts, "failed")["message"] == "Download cancelled."
+    assert upstream == []
+
+
+def test_stop_leaves_what_another_download_goes_on_from(parts, shared, monkeypatch):
+    f = models._files(models._entry(MODEL, None))[0]
+    part = f.with_name(f.name + ".part")
+
+    def full(mid, progress):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b"xyz")
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(models, "fetch", full)
+    mine = readiness.Preparation()
+    mine.request([MODEL])
+    until(mine, "paused")
+    parts.allow_all(True)
+    parts.request([MODEL], "one")
+    until(parts, "paused")
+    parts.cancel("one")
+    until(parts, "failed")
+    time.sleep(0.1)
+    assert part.read_bytes() == b"xyz"
+    mine.cancel()
+    until(mine, "failed")
+    gone_within(lambda: not part.exists())
+
+
+def test_the_standing_permission_and_a_file_that_cannot_be_read(parts, shared, tmp_path, monkeypatch):
+    shared.ids.clear()
+    parts.keep(tmp_path / "parts.json")
+    parts.allow_all(True)
+    assert parts.standing(), "switched on before the first device is paired"
+    shared.ids.append("one")
+    assert parts.standing() and json.loads((tmp_path / "parts.json").read_text())["pairs"] == ["one"]
+    with monkeypatch.context() as m:  # Windows: another program holds pairs.json open for a moment
+        m.setattr(lan, "read_doc", Mock(side_effect=PermissionError("in use")))
+        m.setattr(shared.pairing, "pairs", list)
+        assert parts.standing()
+    assert parts.standing() and (tmp_path / "parts.json").exists()
+
+
+def test_stop_holds_with_the_standing_permission_too(parts, shared, monkeypatch):
+    monkeypatch.setattr(models, "fetch", Mock(side_effect=OSError(errno.ENOSPC, "full")))
+    parts.allow_all(True)
+    key = parts.request([MODEL], "one")["key"]
+    until(parts, "paused")
+    parts.stop(key)
+    until(parts, "failed")
+    parts.last.clear()
+    with pytest.raises(ValueError, match="ten minutes"):
+        parts.request([MODEL], "one")
+    parts.allow_all(True)  # the owner's newer word
+    parts.last.clear()
+    assert parts.request([MODEL], "one")["state"] == "downloading"
+    parts.cancel()
+    until(parts, "failed")

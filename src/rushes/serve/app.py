@@ -2427,7 +2427,7 @@ def build_app(cfg: Config) -> Starlette:
 
     def kept_out() -> list[str]:
         try:
-            return keeper.kept_out()
+            return keeper.files.kept_out()
         except OSError:  # it cannot be read now: the next look
             return []
 
