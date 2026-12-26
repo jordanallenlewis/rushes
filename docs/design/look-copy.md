@@ -118,12 +118,13 @@ repository, so they prove less than the table.
 What it does not show: these videos are made, not published ones; the footage is without people; all words are English. Lean of the
 letters, colour of drawn paper, how far a step goes, share and order of drawn parts are read, but judged in no table.
 
-**Other scripts.** 156 more clips, 26 for each script, were drawn whole lines at a time with the fonts of one Linux computer: Arabic
-and Hebrew (DejaVu Sans), Hindi (FreeSans), Thai (Loma), Chinese and Korean (WenQuanYi Zen Hei), in one line, two lines and one word at a
-time, on flat grounds, drawings and footage. The captions were read in 129, asked about in 27, and "no words" was sure in none (before the
-second look: in 15, of them 11 Arabic). How the letters look is not read as well as for Latin: where captions were read,
-the colour of the words was wrong and sure in 27 clips, 14 of them Hindi with a dark edge, and the weight in 20. Of 120 clips
-without words, 34 were questions or misread before the second look, and as many after it.
+**Other scripts.** 156 more clips, 26 for each script, were drawn whole lines at a time with the fonts of one Linux computer: Arabic and
+Hebrew (DejaVu Sans), Hindi (FreeSans), Thai (Loma), Chinese and Korean (WenQuanYi Zen Hei), in one line, two lines and one word at a
+time, on flat grounds, drawings and footage. Words were found in 129, in 39 of these with a question how they are shown; in 27 more
+Rushes asked whether there are words, and "no words" was sure in none (before the second look: in 15, of them 11 Arabic). How the
+letters look is not read as well as for Latin: where captions were read, the colour of the words was wrong and sure in 27 clips, 14 of
+them Hindi with a dark edge, and the weight in 20. Of 120 clips without words, 34 were questions or misread before the second look, and
+as many after it.
 
 ## The match
 
