@@ -147,6 +147,11 @@ def _delta(before: dict, after: dict) -> dict:
     return result
 
 
+def _unmarked(row: dict) -> dict:
+    """A row of the applied log without the marks of its entry leaving or entering the feedback file: those change later."""
+    return {k: v for k, v in row.items() if k not in ("left", "given")}
+
+
 def _restore(doc: dict, delta: dict) -> None:
     for key, change in delta.items():
         if key == "profile":
@@ -157,16 +162,24 @@ def _restore(doc: dict, delta: dict) -> None:
         old, new = change
         if isinstance(new.get(key), list) and isinstance(doc.get(key), list) and doc[key] != new[key]:
             # Preserve later, unrelated entries (including later rows in the applied log).
-            added = list(new[key])
-            missing = []
+            bare = _unmarked if key in ("applied", "settings") else lambda row: row
+            added, missing = [bare(row) for row in new[key]], []
             for row in old.get(key, []):
-                if row in added:
-                    added.remove(row)
+                if bare(row) in added:
+                    added.remove(bare(row))
                 else:
                     missing.append(row)
-            if all(row in doc[key] for row in added):
+            now = [bare(row) for row in doc[key]]
+            if all(row in now for row in added):
                 for row in added:
-                    doc[key].remove(row)
+                    at = now.index(row)
+                    del now[at], doc[key][at]
+                if key == "applied":  # what this change took out of the feedback file is in it again
+                    here = {row["entry"] for row in old.get(key, []) if not row.get("left")}
+                    gone = {row["entry"] for row in new[key] if row.get("left")}
+                    for row in doc[key]:
+                        if row["entry"] in here & gone:
+                            row.pop("left", None)
                 doc[key].extend(missing)
                 if not doc[key] and not old:
                     doc.pop(key)
@@ -175,6 +188,26 @@ def _restore(doc: dict, delta: dict) -> None:
             raise RushesError("usage", "A newer edit changed this choice.", fix="Undo the newer change first.")
         doc.pop(key, None)
         doc.update(old)
+
+
+def _put_back(doc: dict, delta: dict) -> None:
+    """The feedback file without what a message wrote into it. What Apply or a later choice took out of it is gone already:
+    whether the change can be undone is for the edit to say."""
+    for key, change in delta.items():
+        if key == "profile":
+            now = doc.setdefault(key, {})
+            for k, (old, new) in change.items():
+                if now.get(k) == new.get(k):
+                    now.pop(k, None)
+                    now.update(old)
+            if not now:
+                doc.pop(key)
+        elif key in ("decisions", "notes"):
+            old, new = (side.get(key) or [] for side in change)
+            rows = [r for r in doc.get(key) or [] if r not in new or r in old]
+            there = {r.get("id") for r in rows}
+            took = [r for r in old if r not in new and r not in rows and (key == "notes" or r["id"] not in there)]
+            doc[key] = [*rows, *took]
 
 
 def _undo(ctx: Any, reply: dict) -> None:
@@ -190,9 +223,11 @@ def _undo(ctx: Any, reply: dict) -> None:
         docs = {}
         for kind, delta in changes["delta"].items():
             doc = _read(files[kind], kind)
-            _restore(doc, delta)
+            (_put_back if kind == "feedback" else _restore)(doc, delta)
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
+        if "feedback" in docs and "feedback_log" in docs:
+            feedback.put_back(docs["feedback_log"], docs["feedback"], feedback.read_doc(ctx.take), ctx.take)
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
             raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
@@ -270,7 +305,8 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                asked = feedback._entry_keys(scoped)
+                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile, said=asked)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None

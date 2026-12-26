@@ -230,7 +230,13 @@ the mark. The marked notes show again on the frame they were drawn on.
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
   decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
   too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
-  studio drops what was applied from its proposed edits and from `feedback.json`. A note about
+  studio drops what was applied from its proposed edits and from `feedback.json`.
+- **An answer about a transition counts once, when it is given.** One that was applied and still stands in the file
+  never overturns a newer choice, whether you made that in Review, in the chat, with undo, by going back to a version or
+  by hand in `edits.json`. To ask for the same again, give it again: in Review or in the chat, or take the entry out of
+  `feedback.json`, save or apply, and put it back. After **Apply**, the studio takes the reject of a transition out of
+  the file too.
+- **A note keeps its answer.** A note about
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
   answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.
   Delete the log to apply everything again.

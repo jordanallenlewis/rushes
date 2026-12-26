@@ -192,8 +192,11 @@ def test_two_answers_in_a_row_both_count() -> None:
 
 def _file(pack: dict, edits: dict, log: dict, *entries: dict, profile: dict | None = None) -> dict:
     """One Apply of the feedback file, as ``apply_to_run`` does it: the next edits and the log go into ``edits``, ``log``."""
-    got = fb.apply(pack, {"schema": "rushes.feedback/1", "decisions": list(entries), "profile": profile or {}}, edits, log=log)
+    doc = {"schema": "rushes.feedback/1", "decisions": list(entries), "profile": profile or {}}
+    fb.mark_left(log, doc)
+    got = fb.apply(pack, doc, edits, log=log)
     log.setdefault("applied", []).extend(got["applied"] + got["approved"])
+    log.setdefault("settings", []).extend(got["settings"])
     edits.clear(), edits.update(got["edits"])
     return got
 

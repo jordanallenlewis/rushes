@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.feedback_log/1",
   "title": "Applied-feedback log (<run>/feedback_log.json)",
-  "description": "Which feedback entries rushes feedback apply has applied (or recorded as approved), at which rev of the decision, with the edits they made. An entry in the log is not applied again; delete the file to apply everything again.",
+  "description": "Which feedback entries rushes feedback apply has applied (or recorded as approved), at which rev of the decision, with the edits they made. An entry in the log is not applied again (one about a transition: until it is given again); delete the file to apply everything again.",
   "type": "object",
   "required": [
     "schema",
@@ -42,6 +42,14 @@
           "rev": {
             "type": "string",
             "description": "the decision's rev when it was applied"
+          },
+          "left": {
+            "type": "boolean",
+            "description": "a later feedback file did not hold the entry: one that holds it again asks for it anew"
+          },
+          "given": {
+            "type": "string",
+            "description": "the moment the entry was put into the feedback file (feedback_by.json given)"
           },
           "section": {
             "type": "string"
@@ -84,7 +92,7 @@
           },
           "edit": {
             "type": "string",
-            "description": "the operation of edit-log.ndjson that holds what it changed; once that is undone the entry can be applied again"
+            "description": "the operation of edit-log.ndjson that holds what it changed; once that is undone the entry can be applied again (one about a transition only when it is given again)"
           },
           "at": {
             "type": "string"
@@ -104,6 +112,8 @@
           "value": {},
           "source": {"type": "string"},
           "by": {"enum": ["person", "agent", "model"], "description": "who made it (rushes.origin); absent: not known"},
+          "left": {"type": "boolean", "description": "a later feedback file did not hold the value"},
+          "given": {"type": "string", "description": "the moment the value was put into the feedback file"},
           "at": {"type": "string"}
         },
         "additionalProperties": false
