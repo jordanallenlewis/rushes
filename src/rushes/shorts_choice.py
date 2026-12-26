@@ -23,7 +23,7 @@ from .artifacts import read_artifact
 from .cache import read_text_shared
 from .contract import RushesError
 from .stages.captions import caption_skip
-from .util import vhash
+from .util import cut_mark
 
 FRAGMENT_S = 0.15  # less of a sentence than this in a piece is the breath around its neighbour, not the sentence
 SAID = 60  # characters of a sentence a message quotes
@@ -35,7 +35,7 @@ def edited_words(work: Path, edl: dict) -> list[list]:
     were made from this very cut, else the transcript's own."""
     try:
         doc = read_artifact(work / "words_out.json", "words_out", unwrap=False)
-        if isinstance(doc, dict) and doc.get("cut_hash") == vhash(edl) and doc["words"]:
+        if isinstance(doc, dict) and doc.get("cut_hash") == cut_mark(edl) and doc["words"]:
             return [[float(a), float(b), str(w)] for a, b, w in doc["words"]]
     except (OSError, ValueError, KeyError, TypeError, RushesError):
         pass  # the captions come later in this run, or belong to an older one
@@ -80,7 +80,7 @@ def verified(item: dict, work: Path) -> bool:
             return False
         edl = read_artifact(work / "edl.json", "edl")
         words = edited_words(work, edl)
-        return item["cut_hash"] == vhash(edl) and text == text_in(words, item["t0"], item["t1"])
+        return item["cut_hash"] == cut_mark(edl) and text == text_in(words, item["t0"], item["t1"])
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError):
         return False
 

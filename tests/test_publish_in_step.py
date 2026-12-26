@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 from pathlib import Path
@@ -103,7 +104,10 @@ class Project:
 
     def command(self, fix):
         """Does what the command in an answer says; the button of the studio does the same."""
-        args = build_parser().parse_args(shlex.split(fix[fix.index("rushes run") :])[1:])
+        line = fix[fix.index("rushes run") :]
+        if os.name == "nt":  # shlex reads a line as Linux does, where a backslash is no part of a path
+            line = re.sub(r"\\(?=\w)", "/", line)
+        args = build_parser().parse_args(shlex.split(line)[1:])
         if said := before_publishing(self.ctx(), "rushes run x").get("publish_outdated"):
             if "run" in said:
                 assert said["run"] == {k: v for k, v in (("only", args.only), ("force", args.force)) if v}
@@ -1196,7 +1200,7 @@ def _as_cmd_reads(line):
         [r"D:\R&D"],
         [r"D:\R&D" + "\\"],
         [r"D:\my takes" + "\\"],
-        [r"C:\Users\me\take", "--only", "package"],
+        [r"D:\takes\harbour", "--only", "package"],
         [r"D:\a (1)", r"E:\a(1)", "x^y", "a|b", "a<b>c", ""],
         ["stages.skip=['thumbnails']", 'stages.skip=["thumbnails"]', "package.title=R&D"],
         ['package.title=The "R & D" film', 'a"&|<>^()"b', "end\\"],
@@ -1205,7 +1209,7 @@ def _as_cmd_reads(line):
 def test_a_command_typed_on_windows_keeps_its_words(words):
     line = typed(words, windows=True)
     assert _as_cmd_reads(line) == words
-    if words == [r"C:\Users\me\take", "--only", "package"]:
+    if words == [r"D:\takes\harbour", "--only", "package"]:
         assert '"' not in line
 
 

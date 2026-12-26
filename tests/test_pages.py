@@ -32,7 +32,7 @@ browser = pytest.mark.skipif(not _browser(), reason="needs the browser of rushes
         ("https://example.org/?X-Amz-Signature=abc", "sign-in or a key"),
         ("http://localhost/", "private network"),
         ("http://printer.local/", "private network"),
-        ("http://10.0.0.8/", "private network"),
+        ("http://192.0.2.8/", "private network"),
         ("http://2130706433/", "private network"),
         ("http://[::1]/", "private network"),
         ("https://example.org:8443/", "usual ports"),
@@ -53,7 +53,7 @@ def test_an_address_is_kept_as_it_is_opened():
 
 
 def _private(host, port, **_):
-    return [(2, 1, 6, "", ("192.168.1.4", port))]
+    return [(2, 1, 6, "", ("192.0.2.4", port))]
 
 
 def _site(status=200, kind="text/html", body=b"<p>x</p>", **more):
@@ -69,7 +69,7 @@ def _site(status=200, kind="text/html", body=b"<p>x</p>", **more):
         (_site(500), resolver, "answers with an error"),
         (_site(kind="application/pdf"), resolver, "a file, not a page"),
         (_site(body=b" "), resolver, "empty"),
-        (_site(302, location="http://10.0.0.1/"), resolver, "private network"),
+        (_site(302, location="http://192.0.2.1/"), resolver, "private network"),
         (_site(302, location=ARTICLE), resolver, "in circles"),
         (_site(body=b"x" * (C.MAX_RESPONSE_BYTES + 1)), resolver, "too large"),
         (_site(302, location="/in?access_token=x"), resolver, "sign-in or a key"),
@@ -157,9 +157,7 @@ def test_a_shot_is_sharp_and_fetches_nothing(tmp_path, size, monkeypatch):
 
 @browser
 def test_a_piece_that_is_refused_is_left_out_and_the_page_stays(tmp_path):
-    body = (
-        b"<html><body><h1>Harbour lights</h1><img src='http://10.0.0.1/x.png'><p>Twelve lamps burn all night.</p></body></html>"
-    )
+    body = b"<html><body><h1>Harbour lights</h1><img src='http://169.254.1.1/x.png'><p>Twelve lamps burn all night.</p></body></html>"
     site = _site(body=body)
     doc = P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver)
     assert doc["missing"] == 1 and [x["text"] for x in doc["lines"]] == ["Harbour lights", "Twelve lamps burn all night."]
@@ -486,7 +484,7 @@ def test_a_page_that_forwards_at_once_is_followed(tmp_path):
     )
     doc = P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver)
     assert _said(doc) == ["Here it is"] and doc["landed"].endswith("/other")
-    site.pages[ARTICLE] = (200, {"content-type": "text/html"}, b"<meta http-equiv=refresh content='0;url=http://10.0.0.1/'>")
+    site.pages[ARTICLE] = (200, {"content-type": "text/html"}, b"<meta http-equiv=refresh content='0;url=http://192.0.2.1/'>")
     with pytest.raises(P.PageError, match="private network"):
         P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver, fresh=True)
 
@@ -554,6 +552,7 @@ def test_a_kept_page_of_an_unknown_kind_is_not_used(tmp_path, change):
         P.take_shot(tmp_path, doc["id"], (1920, 1080))
 
 
+@browser
 def test_a_page_without_what_was_sent_is_opened_again(tmp_path):
     doc = _look(tmp_path, "<h1>Tide</h1>")
     (tmp_path / P.KEPT / doc["id"] / "sent.json").unlink()
@@ -755,7 +754,7 @@ def test_the_box_around_the_page_is_never_the_notice(tmp_path, body):
 
 # --------------------------------------------------------------------------------- faults an independent review found
 def test_a_screenshot_goes_without_an_address_that_was_refused(tmp_path):
-    for address in ("http://192.168.1.4/", "https://example.org/?token=abc", "tides of the bay"):
+    for address in ("http://192.0.2.4/", "https://example.org/?token=abc", "tides of the bay"):
         doc = P.own(tmp_path, _screenshot(), address=address)
         assert doc["address"] == "" and "address was not kept" in doc["note"] and doc["title"] == "Your screenshot"
         assert "192.168" not in (tmp_path / P.KEPT / doc["id"] / "look.json").read_text()

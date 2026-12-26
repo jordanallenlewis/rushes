@@ -708,11 +708,11 @@ class Preparation:
             if filters.ID in self.job["ids"] and filters.ready() is None:
                 filters.discard()
             gone = [] if self.job.get("keep") else [i for i in self.job["ids"] if i != filters.ID]
-            self._state("failed", str(e))
             others = [mid for me, ids in list(_GOING.items()) if me != id(counts) for mid in ids]
             for mid in gone:
                 if mid not in others:  # another download, perhaps a paused one, goes on from it
                     models.drop_partial(mid)
+            self._state("failed", str(e))  # after that: the next download starts at once, and what it brings is its own
         except (Refused, filters.Unusable) as e:
             self._state("failed", str(e))
         except Exception as e:  # noqa: BLE001 - keep file paths and upstream errors off the wire

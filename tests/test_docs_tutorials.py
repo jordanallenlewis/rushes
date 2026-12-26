@@ -91,7 +91,10 @@ def test_shown_output_is_compared():
 
 
 @pytest.mark.e2e
-@pytest.mark.skipif(not has_ffmpeg() or not shutil.which("bash"), reason="needs ffmpeg and bash")
+@pytest.mark.skipif(
+    not has_ffmpeg() or not shutil.which("bash") or os.name == "nt",  # bash there can be the empty one of Windows
+    reason="needs ffmpeg and the bash of Linux or macOS",
+)
 def test_first_video(tmp_path):
     home = tmp_path / "work"
     home.mkdir()
@@ -114,7 +117,10 @@ def test_first_video(tmp_path):
 
 
 @pytest.mark.e2e
-@pytest.mark.skipif(not has_ffmpeg() or not shutil.which("bash"), reason="needs ffmpeg and bash")
+@pytest.mark.skipif(
+    not has_ffmpeg() or not shutil.which("bash") or os.name == "nt",  # bash there can be the empty one of Windows
+    reason="needs ffmpeg and the bash of Linux or macOS",
+)
 def test_your_own_style(tmp_path):
     home = tmp_path / "work"
     home.mkdir()

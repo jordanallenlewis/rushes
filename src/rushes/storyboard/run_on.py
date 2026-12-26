@@ -14,42 +14,17 @@ Invariants:
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..broll import FLASH_S
+from .follow import close as close  # there, so that the sound step reads no more than that
+from .follow import window as window
 
 ROUND_S = 0.1  # the build counts in frames and hears the words a little earlier or later than the quick read did
 Place = Callable[[int, dict, float, float], float | None]  # (beat, picture, seconds into the part, how long): its start
 MOST = 200  # rounds: every one closes a gap or takes a picture out
-
-
-def window(start: float | Callable[[float], float | None], hold: float, gap: float, length: float) -> tuple[float | None, float]:
-    """Clip bounds after filling a short gap. A fixed start stays. A start chosen by the words depends on the whole
-    time shown. If the words say nothing, leave the start undecided."""
-    shown = min(length, hold + (gap if 0 < gap < FLASH_S - 1e-6 else 0.0))
-    first = start if isinstance(start, (int, float)) else start(shown)
-    return first, min(length, (first or 0.0) + shown)
-
-
-def close(shown: list[dict], length: dict[str, float], gaps: list[tuple[float, float]] | None = None) -> list[dict]:
-    """Set the output and clip bounds in seconds. A section break keeps its gap. Where the file runs out, the next
-    picture starts early for the rest."""
-    for i, a in enumerate(shown):
-        b = shown[i + 1] if i + 1 < len(shown) else None
-        gap = b["at"] - a["end"] if b else 0.0
-        if b and any(a["end"] <= x and y <= b["at"] for x, y in gaps or ()):
-            gap = 0.0
-        seconds = math.inf if a["still"] else length.get(a["file"], a["from"] + a["end"] - a["at"])
-        a["from"], a["to"] = window(a["from"], a["end"] - a["at"], gap, seconds)
-        if b and 1e-6 < gap < FLASH_S - 1e-6:
-            b["at"] = a["end"] = max(a["end"], min(b["at"], a["at"] + a["to"] - a["from"]))
-            if not b["still"]:
-                room = length.get(b["file"], math.inf) - (b["end"] - b["at"])
-                b["from"] = max(0.0, min(b["from"], room))
-    return shown
 
 
 def played(spans: list[list[float]], t: float) -> float:

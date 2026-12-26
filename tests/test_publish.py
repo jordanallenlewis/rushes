@@ -104,7 +104,7 @@ def test_thumbnail_for_upload_shrinks_only_an_oversize_file(tmp_path):
 def short_cut(work, words, duration=5):
     from rushes.artifacts import read_artifact, write_artifact
     from rushes.stages.cut import timeline
-    from rushes.util import vhash
+    from rushes.util import cut_mark
 
     pieces = [{"src0": 0.0, "src1": duration}]
     edl = {"engine": "words", "fps": 30, "out_fps": 30, "source": "talk.mp4", "runtime": timeline(pieces, 30)}
@@ -120,7 +120,7 @@ def short_cut(work, words, duration=5):
     write_artifact(work / "edl.json", "edl", edl)
     if words:
         write_artifact(work / "words.json", "words", [{"t0": i, "t1": i + 1, "w": w} for i, w in enumerate(words, 1)])
-    return vhash(read_artifact(work / "edl.json", "edl"))
+    return cut_mark(read_artifact(work / "edl.json", "edl"))
 
 
 @pytest.mark.parametrize(("number", "why"), [("5", "no short 5"), ("0", "no short 0"), ("-1", "no short -1"), ("2", None)])

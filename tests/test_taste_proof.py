@@ -847,7 +847,7 @@ def test_own_recordings_reach_the_judge_as_own(run, tmp_path, monkeypatch, capsy
 
 
 def test_an_address_in_a_list_of_your_own_is_yours(tmp_path, monkeypatch):
-    row = {"id": "a", "kind": "talk", "profile": "p", "about": "A.", "url": "https://me:hunter22@nas.example.com/a.mp4", "size": 5, "sha256": "0" * 64,
+    row = {"id": "a", "kind": "talk", "profile": "p", "about": "A.", "url": "https://me:hunter22@example.com/a.mp4", "size": 5, "sha256": "0" * 64,
            "parts": [[0, 5]], "words": "words/talk-globe.json"}  # fmt: skip
     private, public = (recordings._row(row | more, Path()) for more in ({}, {"licence": "CC0-1.0"}))
     assert private.own and not public.own and "hunter22" not in private.source
@@ -899,8 +899,7 @@ def test_clean_finds_every_form(text):
     tidy = clean.cleaner({"base_url": "http://me:secret-word@h/v1", "api_key_env": ""})
     assert "secret-word" not in tidy(text) and tidy("a plain text about me") == "a plain text about me"
     assert (
-        clean.cleaner()("see https://x:y@h.example.com/a and user@example.com")
-        == "see https://h.example.com/a and user@example.com"
+        clean.cleaner()("see https://x:y@example.com/a and user@example.com") == "see https://example.com/a and user@example.com"
     )
     assert clean.cleaner({"base_url": "http://sk-abcdef@h/v1"})("no sk-abcdef") == "no ***"
 

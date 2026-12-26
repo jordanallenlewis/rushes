@@ -40,7 +40,7 @@ from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
 from ..timeline import edited_words, from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
-from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, vhash, which
+from ..util import cut_mark, filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
 def splice_graph(pieces: list[dict], fade_ms: int) -> str:
@@ -591,7 +591,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
     rep["pass"] = not failed
     _record_versions(rep)
-    rep["cut_hash"] = vhash(edl)
+    rep["cut_hash"] = cut_mark(edl)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     v = rep["voice"]
     log(
@@ -973,7 +973,7 @@ def _audio(ctx: Ctx) -> None:
     }
     rep["pass"] = all(rep["gates"].values())
     _record_versions(rep)
-    rep["cut_hash"] = vhash(edl)
+    rep["cut_hash"] = cut_mark(edl)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     log(
         f"audio: {before['I']:.1f} -> {fin['I']:.1f} LUFS, TP {fin['TP']:.1f} dBTP, crest {fin.get('crest')} dB, steps {rep['steps']}"

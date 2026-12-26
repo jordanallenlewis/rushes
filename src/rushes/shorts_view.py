@@ -14,7 +14,7 @@ from .artifacts import read_artifact
 from .contract import RushesError
 from .pipeline import Ctx
 from .shorts_choice import edited_words, places, windows
-from .util import vhash
+from .util import cut_mark
 
 
 def _read(path: Path, name: str, kind: type, **how: bool) -> Any:
@@ -50,7 +50,7 @@ def overview(ctx: Ctx) -> dict:
         out["chosen"] = windows(choices, out["sentences"], sents)
         if choices and not out["changed"]:
             items = done.get("items") or []
-            cut_hash = vhash(edl)
+            cut_hash = cut_mark(edl)
             out["changed"] = any(i.get("cut_hash") != cut_hash for i in items) or _passages(items) != _passages(
                 c for c in out["chosen"] if "t0" in c
             )
