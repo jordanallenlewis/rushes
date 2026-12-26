@@ -398,9 +398,12 @@ class Gate:
         return self.mode != "auto" and not self.closed and not (load(self.run) or {}).get("unsupported")
 
     def _error(self, ctx: Ctx, message: str, *, make: bool = False) -> RushesError:
-        where = f"{ctx.take} --profile {ctx.profile.name}"
+        from ..publish.in_step import typed  # noqa: PLC0415
+
+        args = [str(ctx.take), "--profile", ctx.profile.name]
         if self.run.resolve() != (Path(ctx.take) / "_rushes" / ctx.profile.name).resolve():
-            where += f" --out {self.run}"
+            args += ["--out", str(self.run)]
+        where = typed(args)
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
         if make:
             fix = f"make it in the studio, or `rushes storyboard make {where}`, then approve it"

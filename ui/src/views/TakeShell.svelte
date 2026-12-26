@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CopilotLevel } from '../lib/types';
+  import type { CopilotLevel, RunRequest } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -8,7 +8,7 @@
   import { commands } from '../lib/commands.svelte';
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, runRequestFor, updateRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
@@ -32,6 +32,7 @@
   import RenameDialog from '../components/RenameDialog.svelte';
   import KeepStyle from '../components/KeepStyle.svelte';
   import OutputsView from './OutputsView.svelte';
+  import PublishNote from '../components/PublishNote.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
   import StoryboardView from './StoryboardView.svelte';
@@ -135,6 +136,9 @@
   // Off the list, a step says in one line what it did; the list says it itself.
   const listShown = $derived(shell.phone ? pastOpen : inspectorOpen && historyTab && shell.tab(undefined, 'agent') === 'history');
   let told = '';
+  // What publish says of the video: read again when a page that shows it opens, when a run ends and when the edit changes.
+  const shownFor = $derived((onOutputs || onRun) && !s.active ? JSON.stringify([onOutputs, s.edits.view?.waiting ?? null]) : null);
+  $effect(() => { if (shownFor !== null) untrack(() => void s.refreshStatus()); });
   $effect(() => {
     const line = s.edits.said;
     void s.edits.view;
@@ -225,6 +229,16 @@
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = asked = false; }
+  }
+  /** What `rushes publish` names (#1117): mostly the title, the description and the thumbnails only. */
+  async function update(what: RunRequest) {
+    busy = true;
+    try {
+      await autonomy.ready(app.client);
+      await app.client.run(take, { ...updateRequestFor(profile, what, autonomy.level, app.caps.signoff), ...(app.caps.stage_devices ? { set: deviceSet(take) } : {}) });
+      await s.refreshRun(); app.go({ view: 'run' });
+    } catch (error) { app.error(error, 'Could not start the run'); }
+    finally { busy = false; }
   }
   async function startFromHeader() {
     if (hasRun) {
@@ -349,6 +363,7 @@
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
+{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} waiting={onOutputs} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>

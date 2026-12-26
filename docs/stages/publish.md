@@ -22,6 +22,25 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
+**Only what belongs together goes up.** The title, the description, the chapters, the captions and the thumbnails must be made from the edit of the finished video. When a run made only a part of them (`--to`, `--only`), publish and its dry run refuse with `kind: gate_failed`, say what is wrong and name the one command that puts it right, most often `rushes run <take> --profile <profile> --only package thumbnails`. Give that command the same `--set` values as the run before.
+
+| What | Refused when |
+|---|---|
+| All of them | They were made from another cut or other words than the video. |
+| Title, description, chapters, thumbnails | They were made with another recording, other blurred places, another picture or other added clips than the video. The text also has to be of the topic and the storyboard that are there, and the thumbnails of the title. |
+| Title, description, chapters, thumbnails | You asked for something else in the edits that is only about them, such as another title or other words on the thumbnail, and no run has made it yet. |
+| Captions | The video shows earlier captions. If the render recorded that it left captions out of the picture, you can update the separate subtitles for the same cut and words without making the video again. |
+| Title, description, chapters | `out/meta.json` is damaged. |
+| All of them | Their step failed, was stopped or still runs, also when that left no file at all. To go without a thumbnail, delete `out/thumbnail_1.jpg` and switch the step off for publish: `--set 'stages.skip=["thumbnails"]'`. |
+
+Older projects sometimes recorded a thumbnail change together with a blur or layout change. If Rushes cannot tell which changed from the saved edits, it asks you to update the thumbnails before publishing.
+
+**A change that waits is said, and refuses nothing.** A change of the video that no run has made yet (a cut, a blur, a caption, a setting of this video) does not stop publish: the video goes up as it was before, with the text, captions and thumbnails that belong to it. Before the upload starts, publish says which command will apply your changes. Use `--dry-run` to see that warning before deciding to upload, especially if you just added a blur (`waits` in the JSON answer). For a project of an older Rushes this line can be missing until its next run, because it did not note which edits each step was made for. After another title it can stay until a whole run, also when the text has it already, because steps that write words into the picture read the title too; the same goes for the first blur after a run that began in the middle (`--from`).
+
+How they are compared: by what each step read (`inputs` in `state.json`), not by the times. So nothing is refused because the video alone was made again or because the cards look different. A step that was made again counts as changed even when it came out the same: after an update of Rushes, or for the thumbnails after another caption size (added clips are laid around the captions), the command can be needed once although nothing looks different. In a copied project, and after you changed a file in `work/` by hand, it cannot always tell; then it says that they may be from a different edit. A version that was put back (`rushes version revert`) is judged by the records kept with it; for one kept by an older Rushes, or with damaged records, only the length of the video and of the edit can be compared. A file that you changed by hand is yours and is judged by the step that made it (a video only when every kept version has its records, because it could be one of them).
+
+The studio says a refusal on the Run and Outputs pages and a change that waits on the Outputs page, each with a button. `rushes run` and `rushes status` have them in `publish_outdated` and `publish_waits`. Two answers are more than one command, and have no button. While a storyboard waits for your approval a run stops there, so the approval is named first. When `state.json` or `out/qa.json` is damaged, nothing can be compared, so the answer is to delete that file and run again.
+
 Alternatives:
 
 | Tool | Licence | Note |

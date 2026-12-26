@@ -306,6 +306,16 @@ def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(cap
     assert cue["text"] == expected and cue["t0"] == 0.3 and cue["word_t0"] == 0.3
 
 
+def test_a_caption_file_that_is_no_longer_wanted_goes_away(caption_take):
+    """`rushes publish` uploads the one that is there."""
+    from rushes.stages.captions import captions
+
+    captions(caption_take)
+    caption_take.profile.values |= {"captions.srt": False, "captions.vtt": False}
+    captions(caption_take)
+    assert not caption_take.o("captions.srt").exists() and not caption_take.o("captions.vtt").exists()
+
+
 @settings(max_examples=100, deadline=None)
 @given(st.lists(st.sampled_from(["and", "the", "look", "work", "had", "that"]), min_size=1, max_size=40))
 def test_only_closed_list_immediate_duplicates_collapse(tokens):

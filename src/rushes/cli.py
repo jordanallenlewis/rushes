@@ -234,6 +234,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if ok:
+        from .publish.in_step import before_publishing  # noqa: PLC0415
+
+        summary |= before_publishing(ctx, _run_again(args))
+        if old := summary.get("publish_outdated"):
+            log(f"not ready to publish: {old['why']}. To bring them up to date: {old['fix']}")
+        if more := summary.get("publish_waits"):
+            log(_waiting(more))
     if "copilot" in ctx._shared:
         summary["copilot"] = ctx._shared["copilot"]
     if missed := {k: v["without_model"] for k, v in st["stages"].items() if v.get("without_model")}:
@@ -302,6 +310,17 @@ def cmd_run(args: argparse.Namespace) -> int:
         rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
     _report_usage(args, ctx, human)
     return rc
+
+
+def _ctx(take: Path, outdir: Path, prof: Any) -> Any:
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    return Ctx(take=take, outdir=outdir, profile=prof)
+
+
+def _waiting(waits: dict) -> str:
+    """What `rushes publish` says of a change that no run has made yet."""
+    return f"{waits['why'][0].upper()}{waits['why'][1:]}. To make them: {waits['fix']}"
 
 
 def _report_usage(args: argparse.Namespace, ctx: Any, human: bool) -> None:
@@ -573,6 +592,8 @@ def cmd_style_audio(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state, qa_inputs  # noqa: PLC0415
+    from .publish.in_step import before_publishing  # noqa: PLC0415
+    from .serve.runs import _lock_held  # noqa: PLC0415
 
     take = Path(args.take).resolve()
     if not take.is_dir():
@@ -587,6 +608,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     if previous and not missing:  # the stand-in defaults are not the run's profile: no claim that the inputs changed
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
+    if not missing and not _lock_held(outdir):  # not by the steps: one is marked "running" for ever after a killed run
+        st.update(before_publishing(ctx, _run_again(args)))
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
     from .work_report import work_report  # noqa: PLC0415
 
@@ -2079,11 +2102,24 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_again(args: argparse.Namespace) -> str:
+    """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
+    from .publish.in_step import typed  # noqa: PLC0415
+
+    words = ["rushes", "run", args.take, "--profile", args.profile]
+    words += [w for d in args.profile_path for w in ("--profile-path", d)]
+    words += ["--hardware", args.hardware] if args.hardware else []
+    words += [w for v in args.set for w in ("--set", v)]
+    words += ["--out", args.out] if args.out else []
+    return typed(words)
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
     from . import generated_media  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
+    from .publish.in_step import waits  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
@@ -2091,7 +2127,10 @@ def cmd_publish(args: argparse.Namespace) -> int:
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
     meta_p = outdir / "out" / "meta.json"
-    check_publishable(outdir)  # gate_failed unless qa passed after the latest render (DESIGN 10.15)
+    # gate_failed unless qa passed after the latest render (DESIGN 10.15); a Short brings its own words
+    ctx = None if args.short else _ctx(take, outdir, prof)
+    check_publishable(outdir, ctx, _run_again(args))
+    waiting = waits(ctx, _run_again(args)) if ctx else None  # said, and no reason to refuse
     if not meta_p.exists():
         raise RushesError(
             "usage",
@@ -2117,6 +2156,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
     generated = meta["generated"]
     told = [generated["text"]] if generated["text"] else []
     dry = args.dry_run or prof.get("publish.target") == "none"
+    if dry and waiting:
+        told.append(_waiting(waiting))
     if generated["answer"] == generated_media.NOT_KNOWN:
         if not dry:
             raise RushesError("publish_refused", f"{generated['text']} {generated_media.SAY_IT}", fix=generated_media.SAY_IT)
@@ -2129,10 +2170,12 @@ def cmd_publish(args: argparse.Namespace) -> int:
             data = {"dry_run": True, "part": part, "body": body, "generated": generated}
             _out(
                 args,
-                {**data, **({"end_screen": screen} if screen else {})},
+                {**data, **({"waits": waiting} if waiting else {}), **({"end_screen": screen} if screen else {})},
                 "\n".join([json.dumps({"part": part, "body": body}, indent=1), *told, *checklist(screen)]),
             )
             return 0
+        if waiting:
+            print(_waiting(waiting), file=sys.stderr if args.json else sys.stdout, flush=True)
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
         raise RushesError(
@@ -2140,7 +2183,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
         ) from e
     if screen:
         res = {**res, "end_screen": screen}
-    res = {**res, "generated": generated}
+    res = {**res, "generated": generated, **({"waits": waiting} if waiting else {})}
     lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *told, *checklist(screen)]
     _out(args, res, "\n".join(lines))
     return 0
