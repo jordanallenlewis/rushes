@@ -31,7 +31,8 @@ export interface BoardDoc {
   alternative_titles?: string[];
   thumbnail?: { file: string; time: number; idea: string } | null;
 }
-export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
+export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
+export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
 export type Words = Record<string, Said>;
 export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[]; found?: boolean; source?: PictureSource }
 /** Whose a found picture is, and its terms. */
@@ -166,7 +167,9 @@ export interface Part {
   /** Only when somebody decided it: the camera of the proposal holds otherwise. */
   camera?: 'push-in' | 'still';
 }
-export interface Resolved { title: string; seconds: number; parts: Part[]; lost: string[] }
+/** The video has no clean start or end by the rule of the final check; `near`: the nearest line that has one. */
+export interface EdgeNote { side: 'start' | 'end'; id: string; why: NoEdge; near: { id: string; t: number } | null }
+export interface Resolved { title: string; seconds: number; parts: Part[]; lost: string[]; edges?: EdgeNote[] }
 
 const r3 = (x: number) => Math.floor(x * 1000 + 0.5) / 1000;
 type Row = Record<string, unknown>;
@@ -211,7 +214,60 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
   });
   const known = new Set(parts.map((p) => p.id));
   const lost = Object.keys(entries).filter((k) => /^(beats|order)\//.test(k) && !known.has(k.split('/')[1])).sort();
-  return { title: (entries.title as string | undefined) ?? doc.title, seconds: r3(clock), parts, lost };
+  const edges = edgeNotes(doc, words, kept);
+  return { title: (entries.title as string | undefined) ?? doc.title, seconds: r3(clock), parts, lost, ...(edges.length && { edges }) };
+}
+
+const SAME_EDGE_S = 0.02;
+const NEAR_WORDS = 6;
+const SENTENCE = /[.?!…]["')\]]*$/;
+const whyNot = (said: Said | undefined, side: 'start' | 'end', t: number): NoEdge | null =>
+  said?.[`no_${side}`]?.find(([x]) => Math.abs(x - t) < SAME_EDGE_S)?.[1] ?? null;
+
+function edgeNotes(doc: BoardDoc, words: Words, kept: Part[]): EdgeNote[] {
+  const beats = beatsOf(doc);
+  const out: EdgeNote[] = [];
+  for (const side of kept.length ? (['start', 'end'] as const) : []) {
+    const start = side === 'start';
+    const field = start ? 't0' : 't1';
+    const p = start ? kept[0] : kept[kept.length - 1];
+    const own = beats.find((b) => b.id === p.id)!;
+    const said = words[p.id];
+    const why = whyNot(said, side, p[field]);
+    if (!why) continue;
+    const inside = (said?.words ?? []).filter(([, a, c]) => !takenOut(a, c, own.heard.trims));
+    let spots = inside
+      .filter(([w, a, c], i) => (start ? i === 0 || SENTENCE.test(inside[i - 1][0]) : SENTENCE.test(w))
+        && (start ? p.t1 - a : c - p.t0) >= PART_MIN_S && !whyNot(said, side, start ? a : c))
+      .map(([, a, c]) => ({ id: p.id, t: start ? a : c }));
+    if (!spots.length) {
+      spots = beats
+        .filter((b) => b.id !== p.id && b.at.file === own.at.file && words[b.id]?.words.length && !whyNot(words[b.id], side, b.at[field]))
+        .map((b) => ({ id: b.id, t: b.at[field] }));
+    }
+    const near = spots.reduce<{ id: string; t: number } | null>((best, s) => (best && Math.abs(best.t - p[field]) <= Math.abs(s.t - p[field]) ? best : s), null);
+    out.push({ side, id: p.id, why, near });
+  }
+  return out;
+}
+
+const STUMBLE_AIR_S = 0.15 / 2 + 0.005;
+/** Whether a word goes with one of a part's cuts (`taken_out` in edits.py). */
+const takenOut = (t0: number, t1: number, trims: [number, number][]) =>
+  trims.some(([a, b]) => (a <= (t0 + t1) / 2 && (t0 + t1) / 2 <= b) || (a - STUMBLE_AIR_S <= t0 && t1 <= b + STUMBLE_AIR_S));
+
+/** A note about the start or the end, in words; the same as `edge_text` in edits.py. */
+export function edgeText(note: EdgeNote, words: Words): string {
+  const start = note.side === 'start';
+  const said = start ? 'The video cannot start here: there is no pause before the first word.'
+    : note.why === 'source_ends' ? 'The end may sound cut off: the recording stops right after the last word.'
+    : note.why === 'unfinished' ? 'The end will sound cut off: the sentence is not finished.'
+    : 'The end will sound cut off: there is no pause after the last word.';
+  const { near } = note;
+  if (!near) return said;
+  let line = words[near.id].words.filter(([, a, c]) => (start ? a >= near.t - EPS : c <= near.t + EPS)).map(([w]) => w);
+  if (line.length > NEAR_WORDS) line = start ? [...line.slice(0, NEAR_WORDS), '…'] : ['…', ...line.slice(-NEAR_WORDS)];
+  return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${line.join(' ')}”`;
 }
 
 function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number, number][]): [number, number][] {

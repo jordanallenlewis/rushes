@@ -43,7 +43,7 @@ from .child import AGENT_ENV
 
 NO_TAKE = frozenset(
     {"rushes_contract", "rushes_stages", "rushes_doctor", "rushes_profile_show", "rushes_profile_validate"}
-    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_devices"}
+    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_style_from_video", "rushes_devices"}
 )
 NAMES = frozenset({"rushes_projects"})  # of no single take: only names, numbers and states, and those are read
 STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff"})
@@ -56,7 +56,7 @@ FIX = (
     "go on without this result and tell the user; they can run the same `rushes` command in a terminal to read it, "
     "or take the finding out of the footage"
 )
-# Cache keys and digests: 16 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
+# Cache keys and digests: 16, 32 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
 _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})")
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
 # phone or card number (20261221T152738-04717cc9 holds "152738-0471"), so it is not text the take could leak.
@@ -100,7 +100,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                 if _RUN_ID.fullmatch(v):
                     continue
                 if (
-                    field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "rev", "digest", "sha256"}
+                    field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "edits", "rev", "digest", "sha256"}
                 ) and _DIGEST.fullmatch(v):
                     continue
                 if field == "inputs" or k == "input":

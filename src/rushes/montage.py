@@ -42,7 +42,7 @@ import math
 import random
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -50,6 +50,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import made_facts
 from .contract import RushesError
 from .ffpipe import Pipe
 from .footage import owed
@@ -616,7 +617,7 @@ def _yuv420(im: Image.Image) -> bytes:
     return b"".join(np.clip(np.rint(p), 0, 255).astype(np.uint8).tobytes() for p in planes)
 
 
-def _encode(plan: Plan, pictures, n: int, out: Path) -> None:  # noqa: ANN001 - an iterable of yuv420p frames (bytes)
+def _encode(plan: Plan, pictures, n: int, out: Path, tags: Sequence[str] = ()) -> None:  # noqa: ANN001 - an iterable of yuv420p frames (bytes)
     """H.264 of ``n`` yuv420p ``pictures`` into ``out``, with a silent stereo track. Coding is causal (no B-frames, no
     lookahead, no scene-cut keyframes): each frame's bits depend only on the frames before it, so two encodes that share
     their first frames code them alike."""
@@ -628,7 +629,20 @@ def _encode(plan: Plan, pictures, n: int, out: Path) -> None:  # noqa: ANN001 - 
     cmd += [*colour, "-i", "-", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v", "-map", "1:a"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-bf", "0", "-x264-params", "rc-lookahead=0:sync-lookahead=0:mbtree=0:scenecut=0"]
     cmd += ["-pix_fmt", "yuv420p", *colour]
-    cmd += ["-c:a", "aac", "-b:a", "128k", "-frames:v", str(n), "-t", f"{n / fps:.6f}", "-movflags", "+faststart", str(out)]
+    cmd += [
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-frames:v",
+        str(n),
+        "-t",
+        f"{n / fps:.6f}",
+        "-movflags",
+        "+faststart",
+        *tags,
+        str(out),
+    ]
     enc = Pipe(cmd, stdin=True)
     assert enc.stdin is not None
     try:
@@ -691,10 +705,12 @@ def render(plan: Plan, out: Path) -> dict:
         for k, im in enumerate(frames(plan)):
             yield _yuv420(im) if k <= h else rebuilt
 
+    made = made_facts.of_files(sorted({Path(t.source) for s in plan.steps for t in s.tiles}))
     try:
-        _encode(plan, pictures(), n, tmp)
+        _encode(plan, pictures(), n, tmp, made_facts.mark(made))  # known again without its manifest
         result = gates(plan, hold_hashes(tmp, plan.hold_start))
         data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
+        data["generated"] = made.record(tmp)
         data |= {"sources_shown": shown} if shown else {}  # a video that opens with this clip reads them here
         with owed.goes_along(out, shown, data) as said:
             put_in_place(tmp, out)

@@ -98,7 +98,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1732,13 +1732,24 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     return "", None
 
 
-def caption_alignment_errors(subs, words: list, active: str, single: bool, aside: list | tuple = ()) -> list[str]:
+def caption_alignment_errors(
+    subs,
+    words: list,
+    active: str,
+    single: bool,
+    aside: list | tuple = (),
+    plain: Sequence[tuple[float, bool]] = (),
+    text: str = "#FFFFFF",
+) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words. ``aside``: times
-    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``)."""
+    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``). ``plain``: the
+    captions in order, ``(start, whether it keeps the plain colour)``: there the spoken word is marked in the ``text``
+    colour, and its times count like any other's."""
     from .captions import ONSET_BACK_S  # noqa: PLC0415
 
-    colour = active.lstrip("#")
-    tag = "{\\1c&H00" + colour[4:] + colour[2:4] + colour[:2] + "&}"
+    tag_of = lambda h: "{\\1c&H00" + h[5:7] + h[3:5] + h[1:3] + "&}"  # noqa: E731
+    lit, unlit = tag_of(active) if active else "", tag_of(text)
+    in_plain = lambda ev: next((p for t, p in reversed(plain) if 1000 * t <= (ev.start + ev.end) / 2), False)  # noqa: E731
     errors = []
     runs = []
     previous = None
@@ -1757,7 +1768,10 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool, aside
         if single and "\n" in ev.plaintext:
             errors.append(f"{ev.start} ms: multiple rows")
         if active:
-            found = re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I)
+            tag = unlit if (kept := in_plain(ev)) else lit
+            found = [x for x in re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I) if not x.startswith("\\N")]
+            if kept and lit.casefold() in ev.text.casefold() and lit.casefold() != unlit.casefold():
+                errors.append(f"{ev.start} ms: a highlight in a caption that keeps the plain colour")
             if not found and lit_before == (ev.start, ev.plaintext):
                 errors.append(f"{ev.start} ms: the highlight goes out before the next word")
             lit_before = (ev.end, ev.plaintext) if found else None
@@ -1850,12 +1864,20 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
         if highlight_mode(C) in ("spoken", "both") and C.get("show") != "word"
         else ""
     )
+    brand = ctx.profile.section("brand_values")
+    plain = [(float(c["t0"]), c.get("highlight") == "plain") for c in (cj.get("placement") or {}).get("cues") or []]
     errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
     path = ctx.w("captions.ass")
     if path.exists():
         errors.extend(
             caption_alignment_errors(
-                pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single, cj.get("aside") or ()
+                pysubs2.load(str(path)),
+                cj.get("display_words", r.words_out),
+                active,
+                single,
+                cj.get("aside") or (),
+                plain if any(p for _, p in plain) else (),
+                str(brand.get("text_color") or "#FFFFFF"),
             )
         )
     else:
@@ -2480,7 +2502,7 @@ def disfluency_family(r: QARun) -> None:
     are heard (``speech_words``), so captions that show a phrase once (``captions.clean_repeats``) never hide one.
     ``edit_no_repeats``: no phrase of 3+ words twice in a row and, with the matching key on, no false start or repeated
     phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them.
-    Words an edits.json ``keep_trims`` veto keeps are allowed. So are the ones the cut found and refused to take out
+    Words an edits.json ``keep_trims`` veto keeps are allowed, and those the approved storyboard shows. So are the ones the cut found and refused to take out
     (trims.json ``action: keep`` with a ``why`` of ``trims.NO_ROOM``): no setting or second run removes them, so they
     are a notice with that reason (``info.disfluency.kept``), not a failure. ``unaligned`` counts only where the aligner
     ran: without it the times can still be had. A take with no trim key on has none of these gates."""
@@ -2496,6 +2518,7 @@ def disfluency_family(r: QARun) -> None:
     def leftovers(ow: list, skip: set[int], written: bool = False) -> tuple[dict, set[int]]:
         words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
         allowed = _trim_positions(r, len(words), skip, ("veto",) if written else ("veto", *refused))
+        allowed |= _shown_positions(r, len(words), skip)
         left = trimlib.leftovers(
             words,
             str(ctx.p("transcribe.language", "en")),
@@ -2803,6 +2826,20 @@ def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> 
     kept = trimlib.kept_words(items, words)
     idx = source_indices(words, r.edl["pieces"], skip)
     return {p for p, i in enumerate(idx) if i in kept} if len(idx) == n else set()
+
+
+def _shown_positions(r: QARun, n: int, skip: set[int]) -> set[int]:
+    """Positions in ``n`` output words (as ``_trim_positions``) of the words the approved storyboard shows."""
+    from ..storyboard import pins  # noqa: PLC0415
+    from .captions import source_indices  # noqa: PLC0415
+
+    shown = {i for a in pins.asks(r.ctx, "cut") for i in a.get("sure") or []}
+    if not shown or not (r.ctx.outdir / "work/words.json").exists():
+        return set()
+    words = r.art("work/words.json", "words", [])
+    words = words.get("words", []) if isinstance(words, dict) else words
+    idx = source_indices(words, r.edl["pieces"], skip)
+    return {p for p, i in enumerate(idx) if i in shown} if len(idx) == n else set()
 
 
 def _caption_sentences(r: QARun, n: int, skip: set[int]) -> dict[int, int] | None:
@@ -4008,12 +4045,13 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
     pictures and caption-layer entries aside) enters the band while a caption is on screen. A cut-out is checked
     against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate).
 
-    One move is the captions stage's own and is not drift: a cue it raised clear of text inside the B-roll under it
-    (``lifted = "broll_text"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
-    hide), at most ``MAX_LIFT`` above the band's baseline, never lower. Those cues are listed in ``lifted`` and
+    One move is the captions stage's own and is not drift: a cue it raised clear of what the B-roll under it shows
+    (``lifted = "broll_text"`` or ``"broll_data"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
+    hide), at most ``MAX_LIFT`` above the band's baseline or at the top of the frame (``slot = "top"``: the upper third),
+    never lower. Those cues are listed in ``lifted`` and
     their actual boxes are checked for overlays as well as the band (the room above the band is not reserved, so an
     overlay placed there after the lift would cover them). ``caption_broll_text`` judges the lift itself."""
-    from ..broll_text import MAX_LIFT  # noqa: PLC0415
+    from ..broll_text import LIFTED, MAX_LIFT, TOP_THIRD  # noqa: PLC0415
 
     if not placement.get("band"):
         return None, {}
@@ -4022,7 +4060,10 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
 
     def text_lift(c: dict) -> bool:
         rise = band.baseline - float(c["baseline"])
-        return c.get("lifted") == "broll_text" and bool(c.get("box")) and 0 < rise * H <= MAX_LIFT * H + tol
+        if c.get("lifted") not in LIFTED or not c.get("box") or rise <= 0:
+            return False
+        at_top = c.get("slot") == "top" and float(c["box"][1]) + float(c["box"][3]) <= TOP_THIRD
+        return at_top or rise * H <= MAX_LIFT * H + tol
 
     cues = [c for c in placement.get("cues") or [] if "baseline" in c]
     off = [c for c in cues if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6]
@@ -4156,32 +4197,40 @@ def caption_legibility_check(
     text: float = 255.0,
     scrim: float = 16.0,
     edge_contrast: float = 0.0,
+    look: Any = None,  # caption_scrim.WordLook: how the coloured words are drawn
+    colours: Callable[[dict], list[str]] = lambda c: [],
 ) -> tuple[bool | None, dict]:
     """``caption_legibility``: at each cue's sample times (``caption_scrim.sample_times``; over a B-roll span, its start,
     middle and end) the picture under the cue's box (``frame_at``: the composited picture without the captions) is
     darkened by the scrim the cue was given (``scrim`` opacity in the placement record, only inside ``scrim_t0``..``scrim_t1``
     when the scrim lives with part of the cue, none without) and measured: a
     cue fails when that background is busy (strong-edge share above ``busy_max``) and its brightest detail comes within
-    ``min_contrast`` of the text (``caption_scrim.illegible``). ``(None, info)`` when no picture could be read."""
+    ``min_contrast`` of the text (``caption_scrim.illegible``). The words painted in another colour (``colours(cue)``,
+    drawn as ``look`` says) are measured with their own (``WordLook.fault``): a word also fails when the picture under it
+    has nearly its colour. ``(None, info)`` when no picture could be read."""
     from .. import caption_scrim as cs  # noqa: PLC0415
 
     bad, looked = [], 0
     for c in cues:
         if not c.get("box"):
             continue
-        full = float(c.get("scrim") or 0.0)
-        s0, s1 = float(c.get("scrim_t0", c["t0"])), float(c.get("scrim_t1", c["t1"]))  # the scrim may live with part of the cue
         for t in cs.sample_times(float(c["t0"]), float(c["t1"]), windows):
             g = frame_at(t)
             if g is None:
                 continue
             looked += 1
-            op = full if s0 <= t < s1 else 0.0
+            op = cs.scrim_at(c, t)
             leg = cs.legibility(cs.crop(g, tuple(c["box"])), op, text, scrim)
             if c.get("style") != "halo":
                 leg["contrast"] = max(leg["contrast"], edge_contrast)
             if cs.illegible(leg, busy_max, min_contrast):
                 bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **leg})
+                break
+            in_colour = getattr(frame_at, "colour", None)
+            rgb = in_colour(t) if look is not None and in_colour is not None else None
+            faults = (look.fault(g, rgb, c, x, op, busy_max, min_contrast) for x in (colours(c) if rgb is not None else []))
+            if fault := next((f for f in faults if f), None):
+                bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **fault})
                 break
     if not looked:
         return None, {"note": "no picture under the captions could be read"}
@@ -4203,7 +4252,7 @@ def caption_legibility_family(r: QARun) -> None:
     """``caption_legibility`` on the burned running captions (`caption_legibility_check`)."""
     from .. import caption_scrim as cs  # noqa: PLC0415
     from .broll import load_spans  # noqa: PLC0415
-    from .captions import picture_frames  # noqa: PLC0415
+    from .captions import picture_frames, word_colours, word_look  # noqa: PLC0415
 
     if not r.master_json.get("captions_burned", False):
         return
@@ -4214,21 +4263,22 @@ def caption_legibility_family(r: QARun) -> None:
     if not cues:
         return
     spans = load_spans(r.ctx)
-    frame_at = picture_frames(r.ctx, cues, from_dicts(r.edl["pieces"], r.fps), spans)
+    brand = r.ctx.profile.section("brand_values")
+    C = r.ctx.profile.section("captions")
+    # what each caption paints, as the profile asks and the captions stage recorded it (its marked words; a caption it
+    # left in the plain colour paints nothing: ``caption_alignment`` checks that in the burned track)
+    marked = {round(float(c["t0"]), 3): bool(c.get("accents")) for c in cj.get("cues") or []}
+    paints = lambda c: (  # noqa: E731
+        [] if c.get("highlight") == "plain" else word_colours(C, brand, marked.get(round(float(c["t0"]), 3), False))
+    )
+    frame_at = picture_frames(r.ctx, cues, from_dicts(r.edl["pieces"], r.fps), spans, any(paints(c) for c in cues))
     if frame_at is None:
         r.info["caption_legibility"] = {"note": "no picture under the captions could be read"}
         return
-    brand = r.ctx.profile.section("brand_values")
-    C = r.ctx.profile.section("captions")
-    from .captions import active_colour, highlight_mode  # noqa: PLC0415
-
     edge = _gray_of(brand.get("outline_color"), 16.0)
     ink = _gray_of(brand.get("text_color"), 255.0)
-    colours = [ink]
-    if highlight_mode(C) in ("spoken", "both"):
-        colours.append(_gray_of(active_colour(brand), ink))
-    stroke = float(C.get("outline", 0)) * float(C.get("size", 0)) * r.size[1]
-    contrast = min(cs.contrast(c, edge) for c in colours) if stroke >= 1 and not C.get("box") else 0
+    look = word_look(C, brand, r.size[1])
+    contrast = cs.contrast(ink, edge) if look.crisp else 0
     ok, info = caption_legibility_check(
         cues,
         frame_at,
@@ -4238,6 +4288,8 @@ def caption_legibility_family(r: QARun) -> None:
         ink,
         edge,
         contrast,
+        look,
+        paints,
     )
     r.info["caption_legibility"] = info
     if ok is not None:
@@ -4396,7 +4448,7 @@ def tools_family(r: QARun) -> None:
     for row in unexpected:
         message = f"{row['best']}: {toolreport.line(row)}"
         r.notices.append(message)
-        ctx.events.notice("warning", message, fix=row["fix"])
+        ctx.events.notice("warning", message, fix=row["fix"], video_t=row.get("at"))
         log(f"qa: {message}")
     if failures or lost:
         jobs = [f"{row['job']} ({row['best']})" for row in failures] + [f"{label} (editing skills)" for label in lost]
@@ -4920,7 +4972,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics"),
-    version=16,
+    version=17,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

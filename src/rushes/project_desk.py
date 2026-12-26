@@ -57,7 +57,7 @@ def new(folder: Path, *, example: bool = False) -> dict:
     files = []
     if example:
         src = spec.example_source()
-        files = [src / n for n in ("take.mp4", "transcript.json", "MANIFEST.md")]
+        files = [src / n for n in ("take.mp4", "take.mp4.json", "transcript.json", "MANIFEST.md")]
         if not files[0].is_file():
             raise RushesError("missing_tool", "the example is not part of this installation", fix="add footage of your own")
     try:
@@ -212,8 +212,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
         out["outputs"] = [
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
         ]
-    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages)) if stages else []
-    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
+    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages), signoff.waiting(ctx)) if stages else []
+    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "waiting", "changed")} for r in signed]
     out["next"] = _next(out)
     return out
 

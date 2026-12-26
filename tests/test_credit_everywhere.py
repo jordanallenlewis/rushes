@@ -287,14 +287,25 @@ def test_a_build_that_stops_at_the_second_short_loses_no_credit(stops, tmp_path,
 
 @needs_ffmpeg
 @pytest.mark.parametrize("count", [0, 1])
-def test_a_short_left_from_an_earlier_build_keeps_its_text(count, tmp_path):
+def test_a_short_no_build_makes_any_more_goes_with_its_text_and_entry(count, tmp_path, monkeypatch):
+    """Left there it would pass for one of the new build. The video goes first: a stop leaves none without its credit."""
     ctx = _two_shorts(tmp_path)
     was = ctx.o("short_2.txt").read_text(encoding="utf-8")
     ctx.profile.values["shorts.count"] = count
+    real = Path.unlink
+
+    def full(path, **k):  # noqa: ANN001, ANN003, ANN202
+        if path.name == "short_2.mp4":
+            raise PermissionError("open in another program")
+        real(path, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", full)
+        with pytest.raises(PermissionError):
+            load_stages()["shorts"].fn(ctx)
+    assert ctx.o("short_2.txt").read_text(encoding="utf-8") == was and _said(ctx, 2)[0] in was  # it keeps all of it
     assert len(_run_shorts(ctx)) == count
-    assert ctx.o("short_2.mp4").is_file() and ctx.o("short_2.txt").read_text(encoding="utf-8") == was
-    with pytest.raises(RushesError, match="nobody knows where short_2.mp4"):  # no list says any more what it shows
-        _wall(ctx, "short_2.mp4")
+    assert not ctx.o("short_2.mp4").exists() and not ctx.o("short_2.txt").exists()
 
 
 @needs_ffmpeg

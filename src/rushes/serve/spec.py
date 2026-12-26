@@ -68,6 +68,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/notes", "profile notes"),
+    ("PUT", "/api/look/video/{name}", "profile suggest"),
+    ("POST", "/api/look/picture", None),
+    ("POST", "/api/look/save", "profile suggest"),
     ("POST", "/api/profiles/{profile}/update", "profile update"),
     ("POST", "/api/profiles/{profile}/back", "profile restore"),
     ("POST", "/api/profiles/{profile}/remove", "profile remove"),
@@ -86,9 +89,16 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/hub/styles/{handle}/{name}/get", "profile get"),
     ("POST", "/api/hub/styles/{handle}/{name}/fork", "profile fork"),
     ("POST", "/api/hub/styles/{handle}/{name}/try", "profile try"),
+    ("POST", "/api/hub/styles/{handle}/{name}/look", None),
+    ("GET", "/api/hub/looks/{id}", None),
+    ("POST", "/api/hub/looks/{id}/stop", None),
+    ("GET", "/api/hub/looks/{id}/video.mp4", None),
+    ("GET", "/api/hub/saved", None),
+    ("POST", "/api/hub/saved", None),
     ("POST", "/api/hub/styles/{handle}/{name}/rating", "profile rate"),
     ("POST", "/api/hub/styles/{handle}/{name}/rating/remove", None),
     ("POST", "/api/hub/styles/{handle}/{name}/report", "profile report"),
+    ("POST", "/api/hub/styles/{handle}/{name}/describe", None),
     ("POST", "/api/hub/styles/{handle}/{name}/withdraw", "profile withdraw"),
     ("GET", "/api/hub/updates", "profile update"),
     ("GET", "/api/hub/account", None),
@@ -182,6 +192,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "thread": "thread" in sub.choices,  # GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40)
         "versions": "version" in sub.choices,  # GET versions, versions/compare, POST versions/{n}/revert (#43)
         "edits": "edits" in sub.choices,  # GET/POST /api/takes/{take}/edits, GET .../edits/compare: undo anything (#850)
+        "shorts": "edits" in sub.choices,  # GET/POST /api/takes/{take}/shorts: choose them by sentence (#1074)
         "outputs": True,  # GET /outputs and /media/.../file/{name}
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)
         # the camera's corner can be pinned from the studio once camoverlay.corner is a reviewed key (SAFE_SET_KEYS)
@@ -208,6 +219,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "profile_keys": True,
         "profile_preview": True,
         "hardware_live": True,
+        "look": True,  # PUT /api/look/video/{name}, POST /api/look/picture and /save; style-match?look=1 (#1049)
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,

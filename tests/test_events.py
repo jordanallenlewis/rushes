@@ -229,6 +229,15 @@ def test_check_sequence_rejects_bad():
     assert check_sequence([rs, _start(1, "a"), {**re_, "seq": 2}])  # start without a terminal event
     assert check_sequence([rs, _start(1, "a"), _done(2, "a"), _done(3, "a"), {**re_, "seq": 4}])  # two terminals
     assert check_sequence([rs, _ev(1, "progress", "a"), {**re_, "seq": 2}])  # progress outside a stage
+    early = _ev(1, "notice", "a", kind="warning", message="slow here", fix="")
+    assert check_sequence([rs, early, _start(2, "a"), _done(3, "a"), {**re_, "seq": 4}]) == []  # a warning ahead of the work
+    late = _ev(3, "notice", "a", kind="warning", message="slow here", fix="")
+    assert (
+        "outside its stage" in check_sequence([rs, _start(1, "a"), _done(2, "a"), late, {**re_, "seq": 4}])[0]
+    )  # a notice after the stage ended
+    assert (
+        "outside its stage" in check_sequence([rs, {**early, "stage": "b"}, _start(2, "a"), _done(3, "a"), {**re_, "seq": 4}])[0]
+    )  # not in this run
     assert check_sequence([rs, _start(1, "a"), _start(2, "b"), _done(3, "b"), {**re_, "seq": 4}])  # overlap
     assert check_sequence([rs, _start(1, "a"), _done(1, "a"), {**re_, "seq": 3}])  # seq not increasing
     assert check_sequence([_start(0, "a"), _done(1, "a")])  # no run_start / run_end
@@ -755,3 +764,79 @@ def test_internal_error_keeps_the_innermost_traceback_frames(tmp_path, monkeypat
     tb = err["message"]
     assert "Traceback" in tb and "line" in tb and "in deep" in tb
     assert tb.index("raise IndexError") > tb.index("in deep")  # the raising line is there, after its frames
+
+
+# ------------------------------------------------------------------------------------------------ waiting for a person
+def test_a_real_failure_beside_a_held_stage_is_the_failure(tmp_path):
+    """The render waits for a sign-off while a stage beside it fails: the run failed, and it says at which one."""
+    ev, buf = _run_events(tmp_path)
+    ev.stage_start("ingest")
+    ev.held("signoff", "cut (not signed)", "rushes signoff cut", group="cut")
+    ev.stage_start("render")
+    ev.error("stage_failed", "no space left", stage="render")
+    assert ev.really_failed("ingest") == "render" and ev.waits_for("ingest") == {"waits_for": "signoff", "group": "cut"}
+    ev.end_run(False, "render")
+    got = _lines(buf)
+    assert got[-1]["failed"] == "render" and "waits_for" not in got[-1]
+    assert check_sequence(got) == []
+
+
+def test_check_sequence_knows_a_held_run(tmp_path):
+    ev, buf = _run_events(tmp_path)
+    ev.stage_start("ingest")
+    ev.held("storyboard", "The storyboard is waiting for your approval.", "rushes storyboard approve")
+    ev.end_run(False, "ingest")
+    got = _lines(buf)
+    assert check_sequence(got) == [] and got[-1]["waits_for"] == "storyboard" and "group" not in got[-1]
+    silent = [*got[:-1], {k: v for k, v in got[-1].items() if k != "waits_for"}]
+    assert any("does not say what ingest waits for" in p for p in check_sequence(silent))
+    assert any("ok although" in p for p in check_sequence([*got[:-1], {**got[-1], "ok": True}]))
+    with pytest.raises(RushesError):
+        validate({k: v for k, v in got[-2].items() if k != "waits_for"})
+    with pytest.raises(RushesError):  # a sign-off names its group
+        validate({**got[-2], "waits_for": "signoff"})
+
+
+@pytest.mark.parametrize("how", ["ctrl-c", "in the step"])
+def test_an_interrupt_beside_a_held_render_names_the_interrupted_step(tmp_path, monkeypatch, how):
+    """Ctrl-C while the Shorts are made and the render waits for a sign-off: the run ends at the Shorts, not at the render
+    that only waits."""
+    import _thread
+    import time
+
+    from rushes import pipeline
+    from rushes.profiles import Profile
+
+    def shorts(ctx):
+        end = time.monotonic() + 20
+        while "render" not in ctx.events._held:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        if how == "in the step":
+            raise KeyboardInterrupt
+        _thread.interrupt_main()
+        while not pipeline.cancelled(ctx) and time.monotonic() < end:
+            time.sleep(0.01)
+
+    stages = {n: pipeline.Stage(n, fn, [], [], [], n) for n, fn in (("render", lambda ctx: None), ("shorts", shorts))}
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    (tmp_path / "take").mkdir()
+    values = {"review.signoff": True, "hardware.accel": "cpu", "hardware.parallel": 2}
+    prof = Profile(name="t", path=tmp_path / "t.toml", values=values)
+    ctx = pipeline.Ctx(take=tmp_path / "take", outdir=tmp_path / "out", profile=prof)
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.run(ctx, only=list(stages))
+    evs = _read_events(ctx.outdir)
+    assert check_sequence(evs) == []
+    assert (evs[-1]["failed"], evs[-1].get("waits_for"), ctx.failed) == ("shorts", None, "shorts")
+    assert [e["type"] for e in evs if e["stage"] == "render"][-1] == "held"
+
+
+def test_a_step_that_never_finished_is_the_failure_not_the_one_that_waits(tmp_path):
+    ev, buf = _run_events(tmp_path)
+    ev.stage_start("ingest")
+    ev.held("signoff", "cut (not signed)", "rushes signoff cut", group="cut")
+    ev.stage_start("render")
+    ev.end_run(False, "ingest")
+    got = _lines(buf)
+    assert got[-1]["failed"] == "render" and "waits_for" not in got[-1] and check_sequence(got) == []

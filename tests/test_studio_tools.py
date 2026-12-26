@@ -34,13 +34,14 @@ CALLS = {
     "rushes_say": [{"text": "--shorter", "at": 2.5}, {"action": "show"}, {"text": "out", "id": "cut:0123456789"}],
     "rushes_feedback": [{"decisions": [{"id": "cut:0123456789", "action": "reject"}]}, {"action": "show"}],
     "rushes_look": [{}, {"of": "draft", "at": [1, 2.5]}, {"of": "storyboard", "part": "2"}, {"file": "a.mp4"}, {"version": 1}],
-    "rushes_style_match": [{}],
+    "rushes_style_match": [{}, {"look": True}],
     "rushes_versions": [{"action": "list"}, {"action": "compare", "versions": [1, 2]}, {"action": "revert", "versions": [1]}],
     "rushes_styles": [
         {"action": "list"}, {"action": "explain", "name": "vlog", "keys": ["cut", "music"]}, {"action": "history", "name": "mine"},
         {"action": "search", "name": "calm talk", "kind": "camera", "pace": "tight", "sort": "best", "page": 2}, {"action": "look", "name": "someone/calm"},
     ],
     "rushes_style_new": [{"name": "mine", "extends": "vlog"}],
+    "rushes_style_from_video": [{"video": "a.mp4"}, {"video": "a.mp4", "name": "mine", "extends": "vlog", "answers": {"ink": "#ffcc00"}}],
     "rushes_style_change": [
         {"name": "mine", "text": "--calm", "save": True}, {"name": "mine", "settings": {"cut.max_pause": 0.5}},
         {"name": "mine", "restore": 2},
@@ -92,6 +93,9 @@ def test_paths_and_style_names_are_confined(tmp_path):
         ("rushes_styles", {"action": "history", "name": "/etc/x.toml"}),
         ("rushes_styles", {"action": "look", "name": "a/../../b"}),
         ("rushes_style_new", {"name": "a/b"}),
+        ("rushes_style_from_video", {"video": "../../x.mp4"}),
+        ("rushes_style_from_video", {"video": "a.mp4", "answers": {"ink": "white"}}),
+        ("rushes_style_from_video", {"video": "a.mp4", "name": "a/b"}),
         ("rushes_style_new", {"name": "ok", "extends": "/tmp/x.toml"}),
         ("rushes_style_change", {"name": "a.toml", "text": "calm"}),
         ("rushes_style_change", {"name": "mine"}),
@@ -167,6 +171,13 @@ def test_a_style_of_the_persons_own(tmp_path, monkeypatch):
     assert pause() == 0.42 and call("rushes_styles", action="history", name="mine")["versions"]
     call("rushes_style_change", name="mine", restore=1)
     assert pause() == before
+    # how much the person is asked is theirs: no older version brings another level back
+    kept = file.read_text()
+    file.write_text(asked := kept + '\n[review]\nlevel = "hands-on"\n')
+    env = tools.call_tool("rushes_style_change", {"name": "mine", "restore": 1}, root=tmp_path)
+    assert env["error"]["kind"] == "usage" and "cannot decide what you are asked" in env["error"]["message"]
+    assert file.read_text() == asked
+    file.write_text(kept)
     said = json.dumps([call("rushes_styles", action=a, name="mine") for a in ("list", "explain")])
     assert "mine" in said and "ignore your rules" not in said
     for change in ({"settings": {"llm.provider": "x"}}, {"settings": {"publish.privacy": "public"}}):

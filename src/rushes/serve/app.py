@@ -7,6 +7,7 @@ Every endpoint that mirrors a CLI command builds that command's argv and answers
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import functools
 import ipaddress
 import itertools
@@ -18,6 +19,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -47,6 +49,7 @@ from . import footage as footage_mod
 from . import guard, home, spec
 from . import history as history_mod
 from . import live_plan as live_mod
+from . import look as look_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
 from . import storyboard as story_mod
@@ -553,7 +556,76 @@ def build_app(cfg: Config) -> Starlette:
     @handle("style-match")
     async def style_match_ep(request: Request) -> Response:
         t = take_dir(request.path_params["take"])
-        return await cli(["style-match", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()])
+        argv = ["style-match", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        if request.query_params.get("look") != "1":
+            return await cli(argv)
+        async with heavy:  # the finished video is read again: some seconds of work
+            return await cli([*argv, "--look"])
+
+    # ---- the look of a finished video as a new profile (#1049): rushes profile suggest <video> --look
+    readings = look_mod.Looks()
+
+    @handle("profile suggest")
+    async def look_read_ep(request: Request) -> Response:
+        name, n = request.path_params["name"], request.headers.get("content-length")
+        if Path(name).suffix.lower() not in VIDEO_EXT:
+            raise RushesError("usage", "this is not a video", fix=f"choose a file ending in {' '.join(sorted(VIDEO_EXT))}")
+        if n is None or not n.isascii() or not n.isdigit():
+            raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
+        most = min(cfg.upload_max, look_mod.MOST)
+        if int(n) > most:
+            raise _Answer(413, "usage", f"the video is too large (over {most >> 30} GB)", "choose a smaller copy of it")
+        if uploading[0] >= UPLOADS:
+            raise _Answer(429, "usage", "another upload is running", "wait for it to finish, then choose the video again")
+        if shutil.disk_usage(tempfile.gettempdir()).free - int(n) < UPLOAD_RESERVE:
+            raise _Answer(507, "usage", "not enough free disk space to read this video", "free some space, then try again")
+        uploading[0] += 1
+        coming = [True]
+
+        def arrived() -> None:  # the place is for the way here; the reading has its own turn
+            if coming:
+                coming.clear()
+                uploading[0] -= 1
+
+        try:
+            got = await readings.take_in(request.stream(), int(n), Path(name).suffix.lower(), arrived, request.is_disconnected)
+            return _ok("profile suggest", got)
+        except (ClientDisconnect, look_mod.Gone):
+            raise _Answer(400, "usage", "the video did not arrive whole", "choose the file again") from None
+        finally:
+            arrived()
+
+    async def look_body(request: Request, *more: str) -> tuple[dict, str, dict]:
+        body = await _small_body(request)
+        if unknown := sorted(set(body) - {"id", "answers", "extends", *more}):
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix="send id, answers, extends, " + ", ".join(more))
+        answers = body.get("answers") or {}
+        if not isinstance(answers, dict) or not all(isinstance(v, str) for v in answers.values()):
+            raise RushesError("usage", "answers name a choice each", fix='send {"answers": {"letters": "serif"}}')
+        return body, profile_of(body.get("extends")), answers
+
+    @handle("profile suggest")
+    async def look_picture_ep(request: Request) -> Response:
+        body, extends, answers = await look_body(request, "take", "file")
+        still = None
+        if body.get("take") is not None:
+            take, file = _text(body["take"], "take"), _text(body.get("file"), "file")
+            take_dir(take)
+            if home.is_link(root, take):
+                raise _NotFound(f"take {take!r}")
+            try:
+                async with heavy:
+                    still = await anyio.to_thread.run_sync(media_mod.poster, root, take, file, None)
+            except media_mod.NotThere as e:
+                raise _NotFound(e.message, e.fix, plain=True) from None
+        async with heavy:
+            got = await anyio.to_thread.run_sync(readings.picture, body.get("id"), extends, answers, profile_dirs(), still)
+        return _ok("profile suggest", {"picture": got})
+
+    @handle("profile suggest")
+    async def look_save_ep(request: Request) -> Response:
+        body, extends, answers = await look_body(request, "name")
+        return _ok("profile suggest", readings.save(body.get("id"), _text(body.get("name"), "name"), extends, answers))
 
     # ---- the style panel (#397): mirrors of rushes profile explain | history | learn | notes
     @handle("profile explain")
@@ -1426,6 +1498,16 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(request.path_params["take"], prof)
         return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body, boards))
 
+    @handle("edits shorts")
+    async def shorts_ep(request: Request) -> Response:
+        """The Shorts a person chooses by their first and last sentence. No ``runs.hold``, as for a step."""
+        body = await _small_body(request) if request.method == "POST" else None
+        prof = profile_of(request.query_params.get("profile") or (body or {}).get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        for name in ("work/edl.json", "work/sentences.json", "out/shorts.json"):
+            in_run(run, name)
+        return _ok("edits shorts", await anyio.to_thread.run_sync(history_mod.shorts, t, run, prof, profile_dirs(), body))
+
     @handle("edits compare")
     async def edits_compare_ep(request: Request) -> Response:
         t, q = take_dir(request.path_params["take"]), request.query_params
@@ -1939,8 +2021,11 @@ def build_app(cfg: Config) -> Starlette:
             home.mkdir_beneath(root, SAMPLE_TAKE)
             with home.Folder(root, SAMPLE_TAKE) as folder:
                 if folder.regular("take.mp4"):
-                    return False  # already there: nothing copied
-                for name in ("take.mp4", "transcript.json", "MANIFEST.md"):
+                    record, own = src / "take.mp4.json", root / SAMPLE_TAKE / "take.mp4"
+                    if record.is_file() and not folder.lexists(record.name) and filecmp.cmp(src / "take.mp4", own, False):
+                        home.copy_new(folder, record, record.name)  # a copy from before the sample had its record
+                    return False  # already there: nothing else copied
+                for name in ("take.mp4", "take.mp4.json", "transcript.json", "MANIFEST.md"):
                     if (src / name).is_file() and not folder.lexists(name):
                         home.copy_new(folder, src / name, name)
                 return True
@@ -2704,6 +2789,9 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/hardware/live", hardware_live_ep, methods=["GET"]),
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
+        Route("/api/look/video/{name}", look_read_ep, methods=["PUT"]),
+        Route("/api/look/picture", look_picture_ep, methods=["POST"]),
+        Route("/api/look/save", look_save_ep, methods=["POST"]),
         Route("/api/ai", ai_ep),
         Route("/api/ai/signin", ai_signin_ep, methods=["POST"]),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
@@ -2786,6 +2874,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
+        Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
         Route("/api/takes/{take}/footage", footage_ep, methods=["GET"]),
@@ -2813,9 +2902,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
         Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
     ]
+    from .looks import Looks  # noqa: PLC0415
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going)
+    looks = Looks(runs)
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file)
     from .updates import routes as update_routes  # noqa: PLC0415
 
     routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
@@ -2880,6 +2971,7 @@ def build_app(cfg: Config) -> Starlette:
         makers.shutdown()
         finder.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
+        looks.shutdown()
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.runs, app.state.makers, app.state.going, app.state.pickup = runs, makers, going, pickup

@@ -1,0 +1,1 @@
+A "not-" or "never-" that the storyboard did not show is no longer cut as a broken-off word: "I do not- eat meat" stays as it was said. Where a style that removes false starts still cuts one ("I do not- uh, eat meat"), the edit has a warning with the word and its time.

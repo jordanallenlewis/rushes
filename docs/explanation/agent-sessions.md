@@ -44,6 +44,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
 | `rushes_look`, `rushes_style_match` | `rushes look <take> ... --json`, `rushes style-match <take> ... --json` |
+| `rushes_style_from_video` | `rushes profile suggest <video> --look [--as ...] --json` |
 | `rushes_styles`, `rushes_style_new`, `rushes_style_change` | `rushes profile list\|explain\|history\|search\|look\|new\|notes --write\|restore ... --json` |
 | `rushes_devices` | `rushes worker list --json` (without the addresses) |
 

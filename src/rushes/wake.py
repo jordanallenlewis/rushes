@@ -26,13 +26,15 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from . import llm
+from .artifacts import chosen_shorts
 from .job_report import STAGE_JOBS
 from .util import is_loopback, log
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
 
-QUIET_S = 2.0  # a model that is awake answers one token within this: nothing is said
+# a model that is awake answers one token within this, and Windows takes 2 s to say that nobody listens: nothing is said
+QUIET_S = 3.0
 RETRY_S = 2.0  # between two tries at a server that says it is loading (HTTP 503)
 LOAD_MAX_S = 1800.0  # the longest a load is followed
 IDLE_S = 120.0  # after this long without a question the model may be asleep again
@@ -237,7 +239,7 @@ def asks(ctx: Ctx, stage: str) -> bool:
         parts = ("thumbnails.creative.provider", "thumbnails.judge.provider")
         return ctx.p("thumbnails.count", 0) != 0 and any(ctx.p(k) == "auto" for k in parts)
     if stage == "shorts":
-        return routing and ctx.p("shorts.count", 0) != 0
+        return routing and ctx.p("shorts.count", 0) != 0 and not chosen_shorts(ctx.take)  # chosen: nobody is asked
     return stage in STAGE_JOBS and bool(ctx.p(f"{stage}.llm") or (routing and stage == "retakes"))
 
 
