@@ -206,6 +206,10 @@ def test_plain_backgrounds_and_a_page_that_scrolls_are_clean(tmp_path):
         if y % 308 < 220:  # paragraphs with room between them
             for x in range(80, int(rng.integers(W // 2, W - 80)), 22):
                 page[y : y + 18, x : x + int(rng.integers(8, 18))] = 30
+    pattern = tmp_path / "stripes.mp4"  # stripes that something crosses now and then
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=10:duration=6"]
+    subprocess.run([*command, "-pix_fmt", "yuv420p", str(pattern)], check=True)
+    assert [t for t in (1.0, 2.0, 3.0, 4.0, 4.5) if frame_fault(pattern, t)] == []
     path = _film(tmp_path / "page.mp4", [page[6 * i : 6 * i + H] for i in range(150)])
     assert [t for t in (1.0, 2.0, 3.0, 4.0, 5.0) if frame_fault(path, t) == BLOCKS_WRONG] == []
 
@@ -270,6 +274,127 @@ def test_somebody_who_walks_past_and_a_short_dark_shot_are_clean(tmp_path):
     assert [frame_fault(path, 2 + t) for t in (0.2, 0.75, 1.3)] == [None] * 3, "a lamp in the dark between two bright shots"
 
 
+ROOT = Path(__file__).parents[1]
+EFFECTS = {
+    "slide": 10,
+    "slide up": 10,
+    "cover": 10,
+    "colour bar": 10,
+    "wipe": 10,
+    "white flash": 10,
+    "dip to black": 10,
+    "fade": 25,
+}
+
+
+def _speaker(name: str, n: int) -> list[np.ndarray]:
+    """``n`` frames with fresh grain of one of two shots of the same speaker in the same room."""
+    with Image.open(ROOT / "docs" / "assets" / "thumbs-target" / name / "subject.jpg") as image:
+        wide = image.convert("RGB").resize((W, round(W * image.height / image.width)), Image.Resampling.BOX)
+    base, rng = np.asarray(wide.crop((0, 0, W, H)), np.int16), np.random.default_rng(n)
+    return [np.clip(base + rng.normal(0, 2.5, base.shape), 0, 255).astype(np.uint8) for _ in range(n)]
+
+
+def _middle(a: np.ndarray, b: np.ndarray, effect: str, x: float) -> np.ndarray:
+    """The frame of a transition from ``a`` to ``b`` when the share ``x`` of it is done."""
+    at, down = round(x * W), round(x * H)
+    if effect == "slide":
+        return np.concatenate([a[:, at:], b[:, :at]], axis=1)
+    if effect == "slide up":
+        return np.concatenate([a[down:], b[:down]])
+    if effect == "cover":
+        return np.concatenate([a[:, : W - at], b[:, :at]], axis=1)
+    if effect == "wipe":
+        return np.concatenate([b[:, :at], a[:, at:]], axis=1)
+    if effect == "colour bar":
+        left = round(x * W * 1.18 - 0.18 * W)
+        frame = np.concatenate([b[:, : max(0, left)], a[:, max(0, left) :]], axis=1)
+        frame[:, max(0, left) : left + round(0.18 * W)] = (240, 90, 40)
+        return frame
+    if effect == "fade":
+        return np.uint8(a * (1 - x) + b * x)
+    full = 1 - abs(2 * x - 1)
+    return np.uint8((a if x < 0.5 else b) * (1 - full) + (255 if effect == "white flash" else 0) * full)
+
+
+def _joined(path: Path, effect: str, before: int = 60) -> Path:
+    n = EFFECTS[effect]
+    a, b = _speaker("nasa-2-degrees", before + n), _speaker("nasa-finding-out", n + 60)
+    middle = [_middle(a[before + i], b[i], effect, (i + 1) / (n + 1)) for i in range(n)]
+    return _film(path, [*a[:before], *middle, *b[n:]])
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("effect", EFFECTS)
+def test_an_effect_between_two_shots_of_the_same_speaker_is_refused(tmp_path, effect):
+    """Both pictures look alike, which was taken for one shot in which something passes."""
+    from rushes.thumbs.clean import frame_fault
+
+    path, n = _joined(tmp_path / "joined.mp4", effect), EFFECTS[effect]
+    # nobody sees the first twenty-sixth of a cross-fade, nor a picture that is a little darker
+    seen = range(1, n - 1) if effect in ("fade", "dip to black") else range(n)
+    assert [i for i in seen if not frame_fault(path, (60 + i) / FPS)] == []
+    assert [i for i in (20, 45, 57, 59, 60 + n, 63 + n, 80 + n) if frame_fault(path, i / FPS)] == []
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("seconds", [2.0, 5.0])
+def test_a_slow_cross_fade_between_two_shots_of_the_same_speaker_is_refused(tmp_path, seconds):
+    from rushes.thumbs.clean import frame_fault
+
+    n = round(seconds * FPS)
+    a, b = _speaker("nasa-2-degrees", 60), _speaker("nasa-finding-out", 60)
+    fade = [_middle(a[i % 60], b[i % 60], "fade", (i + 1) / (n + 1)) for i in range(n)]
+    path = _film(tmp_path / "fade.mp4", [*a, *fade, *b])
+    assert [x for x in (0.2, 0.35, 0.5, 0.65, 0.8) if not frame_fault(path, 60 / FPS + x * seconds)] == []
+
+
+@ffmpeg_only
+def test_a_speaker_who_moves_before_a_still_camera_is_clean(tmp_path):
+    """Ten seconds of a real interview: hands, arms and head move all the time."""
+    from rushes.thumbs.clean import frame_fault
+
+    pictures, times = [], []
+    with Image.open(ROOT / "docs" / "assets" / "demo" / "before-after.webp") as film:
+        for i in range(film.n_frames):
+            film.seek(i)
+            film.load()
+            if 13.4 <= sum(times) / 1000 < 23.2:
+                pictures.append(np.asarray(film.convert("RGB").crop((0, 0, 800, 440)).resize((W, H))))
+            times.append(film.info["duration"])
+    path = _film(tmp_path / "speech.mp4", [frame for frame in pictures for _twice in range(2)])  # 12 frames a second
+    seconds = 2 * len(pictures) / FPS
+    assert seconds > 8 and [t for t in np.linspace(0.2, seconds - 0.2, 20) if frame_fault(path, float(t))] == []
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("move", ["zoom", "tilt", "new framing", "light"])
+@pytest.mark.parametrize("scene", [machine, person])
+def test_a_small_move_of_the_camera_and_changing_light_are_clean(tmp_path, scene, move):
+    """What moved by a hair lies between the pictures beside it as well, like a cross-fade."""
+    from rushes.thumbs.clean import frame_fault
+
+    big, rng = scene().resize((2 * W, 2 * H)), np.random.default_rng(3)
+    frames = []
+    for i in range(100):
+        t = i / FPS - 2
+        zoom, down, light = 1.25, 0.0, 1.0
+        if move == "zoom":
+            zoom *= 1.01**t
+        elif move == "tilt":
+            down = 0.02 * t
+        elif move == "new framing":
+            down = 0.03 * np.tanh(t / 0.25)
+        else:
+            light = 0.85 + 0.15 * np.sin(2 * t)
+        w, h = 2 * W / zoom, 2 * H / zoom
+        left, top = W - w / 2, H - h / 2 + down * 2 * H
+        view = np.asarray(big.resize((W, H), Image.Resampling.BILINEAR, (left, top, left + w, top + h)), np.float32)
+        frames.append(np.clip(view * light + rng.normal(0, 2.5, view.shape), 0, 255).astype(np.uint8))
+    path = _film(tmp_path / "move.mp4", frames)
+    assert [t for t in (0.8, 1.3, 1.8, 2.0, 2.4, 2.9) if frame_fault(path, t)] == []
+
+
 def _head(cut: str = "") -> tuple[np.ndarray, list[float]]:
     """The matte of a head and shoulders, and the face box in it."""
     y, x = np.mgrid[0:720, 0:1280]
@@ -329,6 +454,29 @@ def test_the_stage_never_uses_a_broken_frame_or_one_outside_the_edit(ctx_factory
     times = [card["source_t"] for card in _doc(ctx)["items"]]
     assert times and all(t is not None and t < 7.4 for t in times)
     assert not any(2.0 <= t < 2.4 or 4.5 < t < 5.3 for t in times)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("effect", ["slide", "fade"])
+def test_the_stage_makes_none_from_an_effect_between_two_shots_of_a_speaker(ctx_factory, tmp_path, monkeypatch, effect):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=5.0, **{"thumbnails.style": "poster"})
+    joined, end = _joined(tmp_path / "joined.mp4", effect, 62), 2.48 + EFFECTS[effect] / FPS
+    _parts(ctx, joined, [(0.0, 4.8)], 4.8)
+    pick_scores = stage.pick_frame_scores
+
+    def favourites(analysis, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        good = pick_scores(analysis, *args, **kwargs)
+        return [{"t": t, "total": 99.0} for t in (2.55, 2.74, end - 0.1)] + good
+
+    monkeypatch.setattr(stage, "pick_frame_scores", favourites)
+    stage.thumbnails(ctx)
+    doc = _doc(ctx)
+    assert doc["items"] and not [t for t in (card["source_t"] for card in doc["items"]) if 2.48 <= t < end]
+    assert doc["frames"] and not [row["t"] for row in doc["frames"] if 2.48 <= row["t"] < end]
+    write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"candidates": [{"candidate": 2, "frame": 2.7}]}})
+    stage.thumbnails(ctx)
+    card = _doc(ctx)["items"][1]
+    assert card["source_t"] == 2.7 and any(stage.OWN_FAULT in why for why in card["needs_a_look_reasons"])
 
 
 def test_the_portrait_search_stays_inside_the_edit(tmp_path, monkeypatch):

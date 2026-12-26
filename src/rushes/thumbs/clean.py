@@ -12,6 +12,12 @@ A broken picture can stand still for a second or two, and a cross-fade can take 
 looks like a scene. Where a frame gives reason for doubt (`_doubtful`), it is held against the scenes further away as well
 (`_far_fault`).
 
+Two shots of the same speaker look alike, and so does one shot in which the speaker moved: there none of this tells a
+transition from speech. What tells it is how the frame is made (`_made_of_both`): one share of both pictures in every
+place, pieces of both, a piece that comes from the other edge of a picture, a bar across, or all of it paler than both.
+A body that moves makes none of these. What it cannot tell: a cross-fade or a wipe between two moments of one camera
+position, where only the speaker differs and moves on meanwhile, and effects between two moving cameras.
+
 A cut is no fault: the frame looks like the pictures on its own side of it. A moving camera is none either, because then
 nothing around the frame is steady.
 
@@ -23,6 +29,9 @@ Invariants:
 - A broken picture that stands still for a while is no scene, also at the start and the end. Test: tests/test_thumbs_clean.py::test_a_broken_picture_that_stands_still_is_refused
 - Empty rows and a grid of wrong blocks are refused, in one shot and between two. Test: tests/test_thumbs_clean.py::test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused
 - Somebody who walks past is no effect, and a short dark shot is no broken one. Test: tests/test_thumbs_clean.py::test_somebody_who_walks_past_and_a_short_dark_shot_are_clean
+- A slide, a wipe, a bar, a flash and a cross-fade between two shots of the same speaker are refused. Test: tests/test_thumbs_clean.py::test_an_effect_between_two_shots_of_the_same_speaker_is_refused
+- A speaker who moves in front of a still camera is clean. Test: tests/test_thumbs_clean.py::test_a_speaker_who_moves_before_a_still_camera_is_clean
+- A camera that moves a little and light that changes are clean. Test: tests/test_thumbs_clean.py::test_a_small_move_of_the_camera_and_changing_light_are_clean
 - A cut to another picture and back is clean, with all its straight lines. Test: tests/test_thumbs_clean.py::test_a_cut_away_and_back_is_clean
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
 """
@@ -31,6 +40,7 @@ from __future__ import annotations
 
 import itertools
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -60,6 +70,22 @@ EMPTY = 0.6  # grey levels within a block without any picture: even a plain wall
 CUT_OUT, CUT_RUN = 25.0, 15  # grey levels between a black block and what is beside it, and rows or columns of such an edge
 BLACK, FLAT = 14.0, 3.0  # a block this dark without any grain
 BLOCKS = 0.08  # of the picture: black blocks that neither side has
+# between two shots that look alike (`_made_of_both`)
+STANDS, STANDS_SHARE = 0.35, 0.5  # of a block's detail that changes at most in 0.16 s, and in how many: a still camera
+NEAR, NOT_NEAR = 2, 0.8  # pixels a small movement goes, and what a cross-fade leaves of what such a movement leaves
+LOOKS = (3, 6, 9, 15)  # pictures away on each side at which the frame is held against both
+DETAIL = 8.0  # grey levels: how far the detail of a block differs when the two pictures show different things there
+ONE_SHARE = 0.35  # what a cross-fade may leave unexplained in a block, of the distance to the nearer picture
+SEEN = 1.5  # grey levels of the weaker picture in a block: less cannot be seen
+FADED = (0.1, 0.25)  # of the picture, and of the blocks that differ: blocks that all hold one share of both
+PIECES = (0.3, 0.85, 0.013)  # of the picture that differs, of that explained by the one or the other, and by each at least
+SIDES = 0.1  # of the picture on each side of a straight line: blocks of the one here and of the other there
+SLID, SLID_MORE = 0.35, 0.2  # how well a part that slid in fits at least, and how much better than what lies there
+SLID_BLOCKS = 0.4  # of its blocks, and of the others, that fit one by one: a speaker who moves spoils only some
+PALER, DIMMER = 0.88, 0.7  # contrast left of both pictures in a flash, and in a dip: a lamp or a cloud dims as well
+PALER_SHARE = 0.2  # of the blocks, that lost the same contrast
+BAR, BAR_FLAT, BAR_OVER = 0.03, 3.0, 8.0  # of the width: a bar; grey levels along it, and along the pictures under it
+BESIDE_BAR = 0.4  # of the blocks that show something: they are of the pictures the bar parts
 FACE_COVER, CROWN_COVER = 0.93, 0.75  # how much of the face and of the hair above it a cut-out holds
 STRAIGHT = 0.6  # of the face height: a natural outline is never straight for so long
 
@@ -149,6 +175,202 @@ def _is_mix(frame: np.ndarray, a: np.ndarray, b: np.ndarray) -> bool:
     return bool(min(old.sum(), new.sum()) >= MIXED * changed.sum() and (old | new).sum() >= EXPLAINED * changed.sum())
 
 
+def _detail(frame: np.ndarray) -> np.ndarray:
+    """Every block without its own brightness, one row each: a lamp or the camera's exposure changes no detail."""
+    cells = _cells(cv2.GaussianBlur(frame.astype(np.float32), (0, 0), 0.7)).reshape(-1, 100)
+    return cells - cells.mean(axis=1, keepdims=True)
+
+
+def _rms(cells: np.ndarray) -> np.ndarray:
+    return np.sqrt((cells**2).mean(axis=1))
+
+
+def _found_near(frame: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    """How far each block of the frame is from the most similar place in ``ref`` at most `NEAR` pixels away."""
+    f, there = (cv2.GaussianBlur(x.astype(np.float32), (0, 0), 0.7) for x in (frame, ref))
+    best = np.full(HEIGHT * WIDTH // 100, np.inf, np.float32)
+    for y, x in itertools.product(np.arange(-NEAR, NEAR + 0.1, 0.5), repeat=2):  # between two pixels as well
+        by = np.array([[1, 0, x], [0, 1, y]], np.float32)
+        moved = cv2.warpAffine(there, by, (WIDTH, HEIGHT), borderMode=cv2.BORDER_REPLICATE)
+        best = np.minimum(best, _cells(f - moved).std(axis=(2, 3)).ravel())
+    return best
+
+
+def _one_share(f: np.ndarray, a: np.ndarray, b: np.ndarray, other: np.ndarray, near: Callable[[], np.ndarray]) -> bool:
+    """Whether many of the blocks that differ (``other``) hold the same share of both pictures: a cross-fade. What moves is
+    at another place in the frame, and holds no share of what was there before and after; when it moved a little only, it
+    is found close by in one of them (``near``: `_found_near`)."""
+    moved, now = (b - a)[other], (f - a)[other]
+    size = _rms(moved)
+    shares = (now * moved).mean(axis=1) / size**2
+    order = np.argsort(shares)
+    weight = np.cumsum(size[order])
+    share = float(shares[order][np.searchsorted(weight, weight[-1] / 2)])
+    if not 0.05 < share < 0.95:
+        return False
+    left = _rms(now - share * moved)
+    less = min(share, 1 - share) * size  # what the frame holds of the picture it has less of
+    fits = (left < np.maximum(ONE_SHARE * less, 1.5)) & (less > SEEN)
+
+    def many() -> bool:
+        return bool(fits.sum() >= FADED[0] * len(f) and fits.mean() >= FADED[1])
+
+    if not many():
+        return False
+    fits &= left < NOT_NEAR * near()[other]
+    return many()
+
+
+def _pieces(f: np.ndarray, a: np.ndarray, b: np.ndarray, other: np.ndarray) -> bool:
+    """Whether the frame is put together from blocks of both pictures: nearly all of it, or on two sides of a line."""
+    size, to_a, to_b = _rms(b - a), _rms(f - a), _rms(f - b)
+    old, new = other & (to_a < 0.4 * size) & (to_b > 0.6 * size), other & (to_b < 0.4 * size) & (to_a > 0.6 * size)
+    if other.mean() < PIECES[0]:
+        return False  # somebody moves
+    if (old | new).sum() >= PIECES[1] * other.sum() and min(old.mean(), new.mean()) >= PIECES[2]:
+        return True
+    grids = [x.reshape(HEIGHT // 10, WIDTH // 10) for x in (old, new)]
+    for axis in (0, 1):
+        one, two = (np.cumsum(grid.sum(axis=axis)) for grid in grids)
+        for here, there in ((one, two), (two, one)):
+            right = np.minimum(here, there[-1] - there)
+            wrong = there + here[-1] - here
+            if ((right >= SIDES * len(f)) & (wrong <= 0.1 * (here + there[-1] - there))).any():
+                return True
+    return False
+
+
+def _alike(one: np.ndarray, other: np.ndarray) -> float:
+    """How well two parts of pictures without their coarse light fit, 0 to 1; 0 where there is nothing to see."""
+    x, y = one.ravel(), other.ravel()
+    a, b = float(x @ x), float(y @ y)
+    return float(x @ y) / (a * b) ** 0.5 if min(a, b) > 16 * x.size else 0.0
+
+
+def _there(frame: np.ndarray, ref: np.ndarray, at: int) -> float:
+    """How well the frame from row ``at`` on fits the same place in ``ref``, also when all of the frame lies a small movement
+    away from ``ref``: then the rows before fit there as well."""
+    found, size = [0.0], len(ref)
+    for by in range(-8, 9, 2):
+        start, end = max(0, -by), min(size, size - by)
+        if by == 0 or _alike(frame[start:at], ref[start + by : at + by]) >= 0.6:
+            found.append(_alike(frame[at:end], ref[at + by : end + by]))
+    return max(found)
+
+
+def _blocks_alike(one: np.ndarray, other: np.ndarray) -> float:
+    """The share of the blocks with some detail in which two parts of pictures show the same."""
+    rows, cols = (n // 10 for n in one.shape)
+    cut = [x[: 10 * rows, : 10 * cols].reshape(rows, 10, cols, 10).swapaxes(1, 2).reshape(-1, 100) for x in (one, other)]
+    a, b = (x - x.mean(axis=1, keepdims=True) for x in cut)
+    size, theirs = _rms(a), _rms(b)
+    seen = np.maximum(size, theirs) > 5
+    if seen.sum() < 3:
+        return 0.0
+    return float(((a * b).mean(axis=1)[seen] > 0.75 * size[seen] * theirs[seen]).mean())
+
+
+def _slid(frame: np.ndarray, a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether the picture ``b`` comes in from any side, and pushes ``a`` out or covers it: then the part of the frame at one
+    edge is what lies at the other edge of ``b``. A camera that turns and somebody who walks show something else there."""
+    fine = [x.astype(np.float32) for x in (frame, a, b)]
+    fine = [x - cv2.GaussianBlur(x, (0, 0), 10) for x in fine]
+    for turned in (fine, [x.T for x in fine], [x[::-1] for x in fine], [x.T[::-1] for x in fine]):
+        f, old, new = map(np.ascontiguousarray, turned)
+        for by in range(10, len(f) - 9):
+            at = len(f) - by
+            comes = _alike(f[at:], new[:by])
+            if comes < SLID:
+                continue
+            fits, rest = max(((_alike(f[:at], x), i) for i, x in enumerate((old[by:], old[:at]))))
+            if fits < SLID or comes - SLID_MORE < max(_there(f, x, at) for x in (old, new)):
+                continue
+            if min(_blocks_alike(f[at:], new[:by]), _blocks_alike(f[:at], (old[by:], old[:at])[rest])) >= SLID_BLOCKS:
+                return True
+    return False
+
+
+def _paler(frame: np.ndarray, a: np.ndarray, b: np.ndarray, beside: list[np.ndarray]) -> bool:
+    """Whether the frame has less contrast than both pictures, and is one of them all the same: a flash, or a dip to black
+    or white. Only one side needs to show the same: the other one may be the next shot. Light alone makes a picture
+    brighter with more contrast, never with less. A plain card is the same in the pictures right ``beside`` it."""
+    f, known = _detail(frame), False
+    changes = all(abs(float(frame.mean()) - float(x.mean())) > SAME for x in beside)
+    now = _rms(f)
+    for ref in (a, b):
+        known_as = _detail(ref)
+        was = _rms(known_as)
+        there = was > 6
+        if there.sum() < 20:
+            return False
+        limit = PALER if frame.mean() > ref.mean() + 2 else DIMMER
+        left = now[there] / was[there]
+        if np.median(left) >= limit:
+            return False
+        same = (f * known_as).mean(axis=1)[there] > 0.9 * was[there] * now[there]
+        usual = float(np.median(left[same])) if same.sum() >= 10 else 1.0
+        known |= usual < limit and np.mean(same & (np.abs(left - usual) < 0.12 * max(usual, 0.3))) >= PALER_SHARE
+        known |= changes and np.mean(left < 0.3) >= 0.9  # hardly anything is left
+    return bool(known)
+
+
+def _bar(frame: np.ndarray, refs: list[np.ndarray]) -> bool:
+    """Whether a bar in one colour goes from edge to edge where ``refs`` have a picture. A page has such margins too, but
+    nothing of ``refs`` beside them."""
+    f = _detail(frame)
+    size, theirs = _rms(f), np.zeros(len(f), bool)
+    for ref in map(_detail, refs):
+        theirs |= _rms(f - ref) < 0.5 * np.maximum(size, _rms(ref))
+    if not (size > DETAIL).any() or theirs[size > DETAIL].mean() < BESIDE_BAR:
+        return False
+    for turn in (np.asarray, np.transpose):
+        f, *old = (turn(x).astype(np.float32) for x in (frame, *refs))
+        flat = np.logical_and.reduce([f.std(axis=0) < BAR_FLAT, *(x.std(axis=0) > BAR_OVER for x in old)])
+        for x in old:  # it covers what was there: a plain wall that somebody's hand crossed is the same wall
+            flat &= np.median(np.abs(f - x), axis=0) > BAR_OVER
+        step = np.abs(np.diff(f.mean(axis=0), prepend=f[:, 0].mean())) < BAR_FLAT
+        run = longest = 0
+        for on, goes_on in zip(flat, step, strict=True):
+            run = (run + 1 if goes_on else 1) if on else 0
+            longest = max(longest, run)
+        if longest >= BAR * f.shape[1]:
+            return True
+    return False
+
+
+def _stands(picture: np.ndarray, next_to_it: np.ndarray) -> bool:
+    """Whether the camera stands still there: most of what can be seen stays where it is. A speaker may move."""
+    one, other = _detail(picture), _detail(next_to_it)
+    size = np.maximum(_rms(one), _rms(other))
+    seen = size > DETAIL
+    return not seen.any() or float((_rms(one - other)[seen] < STANDS * size[seen]).mean()) >= STANDS_SHARE
+
+
+def _made_of_both(frame: np.ndarray, before: np.ndarray, after: np.ndarray, reach: int) -> str | None:
+    """What transition the frame is a part of, also when the pictures ``reach`` steps before and after it look alike."""
+    i, j = min(reach, len(before)) - 1, min(reach, len(after)) - 1
+    if min(i, j) < 2:
+        return None
+    a, b = before[i], after[j]
+    if _paler(frame, a, b, [before[0], after[0]]):
+        return EFFECT
+    if not (_stands(a, before[i - 2]) and _stands(b, after[j - 2])):
+        return None  # a moving camera shows other things all the time
+    f, one, two = (_detail(x) for x in (frame, a, b))
+    along = (one * two).mean(axis=1) / np.maximum((one * one).mean(axis=1), 1)
+    other = _rms(two - along[:, None] * one) > DETAIL
+    if other.sum() >= 15:
+        other &= _found_near(b, a) > DETAIL / 2  # a little drift makes other blocks, too
+    if other.sum() >= 15:
+
+        def near() -> np.ndarray:
+            return np.minimum(_found_near(frame, a), _found_near(frame, b))
+
+        if _one_share(f, one, two, other, near) or _pieces(f, one, two, other):
+            return TWO_PICTURES
+    return EFFECT if _bar(frame, [a, b]) or _slid(frame, a, b) else None
+
+
 def _strips(frame: np.ndarray, refs: list[np.ndarray]) -> bool:
     """Whether the frame has many full-width edges that none of ``refs`` has."""
     rows = damage._features(_narrow(np.stack([frame, *refs])))[2]
@@ -170,6 +392,9 @@ def fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | Non
             continue
         if _is_mix(frame, before[i], after[j]):
             return TWO_PICTURES
+    for reach in LOOKS:
+        if why := _made_of_both(frame, before, after, reach):
+            return why
     own = [side[min(count, len(side)) - 1] for side, count in zip((before, after), held, strict=True) if count >= need]
     refs = own or [side[at] for side, at in zip((before, after), scenes, strict=True) if at is not None]
     refs = refs or [side[-1] for side in (before, after) if len(side)]
@@ -287,9 +512,12 @@ def _far_fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str 
         if _wrong_blocks(frame, before, after):
             return BLOCKS_WRONG
         same = bool(damage._same_view(views[0][-1:], views[1][-1])[0])  # what differs only passes through the shot
-        for reach in () if same else (1.6, 2.4, FAR_S):  # a slow fade: each picture looks like the ones beside it
-            if _is_mix(frame, *(side[min(round(reach / FAR_STEP_S), len(side)) - 1] for side in (before, after))):
+        for reach in (1.6, 2.4, FAR_S):  # a slow fade: each picture looks like the ones beside it
+            steps = round(reach / FAR_STEP_S)
+            if not same and _is_mix(frame, *(side[min(steps, len(side)) - 1] for side in (before, after))):
                 return TWO_PICTURES
+            if why := _made_of_both(frame, before, after, steps):
+                return why
     need, whole = round(HOLD_S / FAR_STEP_S) + 1, round(FAR_S / FAR_STEP_S) - 1
     refs = []
     for side, seen in zip((before, after), views, strict=True):
