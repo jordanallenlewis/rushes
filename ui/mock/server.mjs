@@ -1487,9 +1487,9 @@ const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/f
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');
 // The rushes.feedback/1 shape (schema/artifacts/feedback.json), checked as strictly as the real file: no unknown keys.
 const FB_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
-const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'time']);
+const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'words', 'time']);
 const FB_PLACES = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center', 'bottom-center', 'center']);
-const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges'], broll: ['hold', 'time'] };
+const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges', 'words'], broll: ['hold', 'time'] };
 // rushes.feedback.move_params_errors: a move's framing is {centre: [x, y] (0-1), scale (1-3)}
 const MOVE_SCALE_MAX = 3;
 function moveParamsErrors(p) {
@@ -1523,7 +1523,7 @@ function feedbackErrors(b, pack = null) {
     if (!FB_ID.test(d.id ?? '')) errs.push(`decision ${i}: id ${d.id} is not a review-pack id`);
     if (!['approve', 'reject', 'change'].includes(d.action)) errs.push(`decision ${i}: action ${d.action}`);
     if (d.place !== undefined && !FB_PLACES.has(d.place)) errs.push(`decision ${i}: place ${d.place}`);
-    const given = ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'].filter((f) => f in d);
+    const given = ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time'].filter((f) => f in d);
     if (d.action === 'change') {
       const allowed = FB_CHANGE[String(d.id).split(':', 1)[0]] ?? [];
       if (!given.length || given.some((f) => !allowed.includes(f))) errs.push(`decision ${i}: change ${given.join(',') || '(nothing)'} not taken by ${d.id}`);
@@ -1627,7 +1627,7 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
     if (d.action !== 'approve') log.add(JSON.stringify(d));
     if (d.action === 'approve') continue;
     if (d.id.startsWith('overlay:') && !ownerOf(d.id)) return fail(res, 400, 'feedback apply', 'usage', `unknown decision id ${JSON.stringify(d.id)}`, 'use the ids of the current pack: rushes review-pack <take>');
-    const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
+    const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges', 'words'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
     for (const c of ch) c.source = d.id;
     applied.push({ id: d.id, action: d.action, changes: ch });
     pastOf(p.take).rows.push(pastRow('person', { say: d.action === 'reject' ? `Left out ${d.id.split(':')[0]}` : `Changed ${d.id.split(':')[0]}`, set: [d.id], section: d.id.startsWith('caption') ? 'captions' : 'profile' }));

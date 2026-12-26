@@ -15,6 +15,7 @@
   import { openBoard } from '../lib/openBoard';
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
+  import { fonts } from '../lib/fonts.svelte';
   import { takeSources } from '../lib/sources';
   import { whileVisible } from '../lib/whileVisible';
   import DeleteDialog from '../components/DeleteDialog.svelte';
@@ -197,8 +198,8 @@
   </div>
 {/if}
 <main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
-  {#if takes === null && !failed}
-    <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
+  {#if (takes === null || !fonts.ready) && !failed}
+    <div class="grid grey" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
     <EmptyState icon="warn" title={failed === 'away' ? 'Rushes is not reachable' : 'Your projects could not be loaded'}><p>{failed === 'away' ? 'Start Rushes again, then press Try again. Your projects are safe.' : 'Rushes is running but had a problem. Press Try again; if it stays, restart Rushes. Your projects are safe.'}</p><button class="btn" onclick={load}>Try again</button></EmptyState>
   {:else if takes?.length === 0 && behind}

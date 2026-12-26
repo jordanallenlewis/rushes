@@ -9,9 +9,9 @@
   // The heading of the Run page and, when something failed, what is known about it. What to do about a run is in the line
   // under the toolbar (RunLine), the same on every page.
   let {
-    summary, detailsOpen = false, busy = false, ontoggle, onremedy, onreview, onoutputs, master = false, changed = false, onretry, readOnly = false,
+    summary, detailsOpen = false, allSigned = false, busy = false, ontoggle, onremedy, onreview, onoutputs, master = false, changed = false, onretry, readOnly = false,
   }: {
-    summary: RunSummary; detailsOpen?: boolean; busy?: boolean;
+    summary: RunSummary; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onreview: () => void; onoutputs: () => void;
     master?: boolean; changed?: boolean; onretry?: () => void;
     /** #352: the run's profile is not installed here: nothing here re-runs or signs it */
@@ -70,6 +70,7 @@
 <section class="status-strip {summary.kind}" class:sr-only={said}>
   <div class="top">
     <h1 role={summary.failure ? 'alert' : undefined} aria-live="polite">{summary.headline}</h1>
+    {#if summary.kind === 'done'}<button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>{/if}
     {#if summary.failure}<button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>{/if}
   </div>
   {#if summary.failure && !detailsOpen}<p class="why">{summary.failure.why}</p>{/if}

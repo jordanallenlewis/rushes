@@ -20,7 +20,7 @@ test('messages that wait in line survive a reload and go out once the run has en
     await route.fulfill({ json: { rushes_json: 1, command: 'thread', ok: true, data, warnings: [] } });
   });
   await page.goto('#/take/sample-take/talking-head/run');
-  await expect(page.locator('.status-pill')).toContainText('Running');
+  await expect(page.locator('.status-pill')).toContainText('Building');
   const box = page.getByLabel('Message to Rushes');
   for (const text of ['No music', 'Shorter opening']) {
     await box.fill(text);

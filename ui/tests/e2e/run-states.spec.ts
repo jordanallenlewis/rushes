@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { phoneBarDistinct, resetFeedback } from './util';
+import { phoneBarDistinct, resetFeedback, runLine, standing } from './util';
 
 async function startRun(page: Page) {
   await page.goto('#/take/sample-take/talking-head/run');
@@ -45,13 +45,11 @@ test.describe('phone, finished run', () => {
       rushes_json: 1, command: 'serve runs', ok: true, warnings: [], data: [active],
     } }));
     await page.goto('#/take/sample-take/talking-head/run');
-    await expect(page.locator('.status-pill')).toContainText('Running');
+    await expect(page.locator('.status-pill')).toContainText('Building');
     const bar = page.getByRole('navigation', { name: 'Project controls' });
-    await expect(page.locator('.status-strip').getByRole('button', { name: 'Pause' })).toBeVisible();
-    // The sentence has the whole width, so a longer one does not push the picture down.
-    const line = page.locator('.status-strip h1');
-    const strip = (await page.locator('.status-strip').boundingBox())!;
-    expect((await line.boundingBox())!.width).toBeGreaterThan(strip.width - 2);
+    await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
+    // The line has one height, so a longer sentence does not push the picture down.
+    expect((await runLine(page).boundingBox())!.height).toBe(56);
     expect(await phoneBarDistinct(page)).toBe('');
     const answer = page.getByRole('button', { name: /^Agent, / });
     await answer.click();
@@ -163,7 +161,7 @@ test('the Details panel of a finished run fits its column at 1920x1080', async (
 
 test('running and paused states keep one clear action', async ({ page }) => {
   await startRun(page);
-  const pill = page.getByRole('status').filter({ hasText: 'Running' });
+  const pill = standing(page).filter({ hasText: 'Building' });
   await expect(pill).toBeVisible();
   await expect(page.locator('.status-strip h1')).not.toHaveText('Starting the run', { timeout: 20_000 });
   // Evidence from the new run's own stream, not the earlier recorded one.
@@ -193,7 +191,7 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await expect(page.locator('.run-view section .step').first()).toBeVisible();
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   await page.getByRole('button', { name: 'Pause' }).first().click();
-  await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Paused' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume' }).first()).toHaveClass(/primary/);
   expect(await page.locator('.btn.primary:visible').count()).toBe(1);
 });
@@ -213,10 +211,10 @@ test.describe('phone', () => {
   // #236: the run the test above paused: paused, then running, each with one name per item
   test('paused and running keep one name per item in the bar', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/run');
-    await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+    await expect(standing(page).filter({ hasText: 'Paused' })).toBeVisible();
     expect(await phoneBarDistinct(page)).toBe('');
-    await page.locator('.status-strip').getByRole('button', { name: 'Resume' }).click();
-    await expect(page.locator('.status-strip').getByRole('button', { name: 'Pause' })).toBeVisible();
+    await runLine(page).getByRole('button', { name: 'Resume' }).click();
+    await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
     expect(await phoneBarDistinct(page)).toBe('');
   });
 });

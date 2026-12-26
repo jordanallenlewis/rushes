@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openMode, waitIdle } from './util';
+import { openMode, waitIdle, standing } from './util';
 
 async function startExistingRun(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
@@ -94,21 +94,21 @@ test('run view follows a live run: stages, frame, device, pause and cancel', asy
   const req = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
   await startExistingRun(page);
   expect((await req).postDataJSON()).toEqual({ profile: 'talking-head', signoff: true });
-  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Building' })).toBeVisible();
   // Pause and resume first: the replay is fast, so the run must still be going when the button is pressed.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Paused' })).toBeVisible();
   await page.getByRole('button', { name: 'Resume' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Building' })).toBeVisible();
   await page.keyboard.press('P');
   await expect(page.getByRole('alertdialog')).toContainText('Pause this run?');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Keep running' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Building' })).toBeVisible();
   // The mock replays the recorded run: a picture stage starts and reports its device and frames.
   await expect(page.getByAltText('Latest preview')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByLabel('Video preview').locator('img').first()).toBeVisible();
   await cancelLiveRun(page);
-  await expect(page.getByRole('status').filter({ hasText: 'Stopped' })).toBeVisible({ timeout: 10_000 });
+  await expect(standing(page).filter({ hasText: 'Stopped' })).toBeVisible({ timeout: 10_000 });
 });
 
 test('agent panel: deciding between, and pick this instead', async ({ page }) => {
@@ -149,7 +149,7 @@ test('live scrub: scrub back through rendered frames, then go live with the phas
   await expect(slider).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => slider.locator('i.tick').count(), { timeout: 20_000 }).toBeGreaterThan(1);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Paused' })).toBeVisible();
   // Touch first: a 44 px strip. While it follows the newest frame there is nothing to jump to.
   const edge = page.getByRole('button', { name: /^Jump to live/ });
   await expect(edge).toHaveCount(0);
@@ -178,5 +178,5 @@ test('live scrub: scrub back through rendered frames, then go live with the phas
   // cancelled while it is paused: a resumed mock run can finish before the menu opens
   await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
   await cancelLiveRun(page);
-  await expect(page.getByRole('status').filter({ hasText: 'Stopped' })).toBeVisible({ timeout: 10_000 });
+  await expect(standing(page).filter({ hasText: 'Stopped' })).toBeVisible({ timeout: 10_000 });
 });

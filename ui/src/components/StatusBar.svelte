@@ -11,7 +11,7 @@
 <footer class="statusbar">
   <div class="left">
     {#if st}
-      <span class="state {st.tone ?? 'neutral'}" role="status">{#if st.icon}<Icon name={st.icon} size={12} />{/if}{st.text}{#if st.detail}<span class="detail">{' · '}{st.detail}</span>{/if}</span>
+      <span class="state {st.tone ?? 'neutral'}" role={st.quiet ? undefined : 'status'}>{#if st.icon}<Icon name={st.icon} size={12} />{/if}{st.text}{#if st.detail}<span class="detail">{' · '}{st.detail}</span>{/if}</span>
       {#if st.note}<span class="note">{st.note}</span>{/if}
     {:else if shell.lastMessage}
       <span class="note" aria-hidden="true">{shell.lastMessage}</span>

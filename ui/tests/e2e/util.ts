@@ -105,3 +105,19 @@ export const faint = (area: Locator): Promise<string[]> => area.evaluate((panel)
     return ratio < 4.5 ? [`${el.textContent!.trim().slice(0, 40)}: ${ratio.toFixed(2)}`] : [];
   });
 });
+
+// The one word for how the open project stands: in the status bar, and on a phone in the toolbar.
+export const standing = (page: Page): Locator => page.locator('.statusbar .state, .status-pill').locator('visible=true');
+// The one line under a project's toolbar, with everything that can be done about its run.
+export const runLine = (page: Page): Locator => page.locator('.run-line');
+/** The server asks for a sign-off, as with a hands-on style: only then Review shows how far it is. */
+export async function asksForSignoff(page: Page): Promise<void> {
+  await page.route(/\/signoff(\?|$|\/)/, async (route) => {
+    const r = await route.fetch();
+    const j = await r.json();
+    if (j.data) j.data.enforced = true;
+    await route.fulfill({ response: r, json: j });
+  });
+}
+/** Everything decided so far is stored: the page says so by itself. */
+export const stored = (page: Page): Promise<void> => expect(page.getByTestId('save-state')).toHaveText('Saved');

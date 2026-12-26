@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { phoneBarDistinct } from './util';
+import { phoneBarDistinct, runLine } from './util';
 
 test('both final checks and the video come before details on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -20,7 +20,9 @@ test('both final checks and the video come before details on a phone', async ({ 
   expect(await phoneBarDistinct(page)).toBe(''); // the strip keeps the fixes
   await watch.click();
   await expect(page).toHaveURL(/\/outputs$/);
-  expect(await phoneBarDistinct(page)).toBe('Checks');
+  expect(await phoneBarDistinct(page)).toBe('');
+  await expect(runLine(page)).toContainText('2 checks failed'); // the line above has the way back to them
+  await expect(runLine(page).getByRole('button', { name: 'See why' })).toBeVisible();
 });
 
 test('a failed check explains the problem and sends the named repair', async ({ page }) => {
@@ -30,14 +32,14 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
   // #684: two checks failed, and the card says so
-  await expect(page.getByRole('status').filter({ hasText: /^2 checks failed|but 2 checks failed$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(runLine(page).getByRole('status').filter({ hasText: /^2 checks failed|but 2 checks failed$/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('alert')).toContainText('2 checks failed');
   await page.locator('.status-strip').getByRole('button', { name: 'Details' }).click();
   const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');
   await expect(groups).toHaveCount(2);
   await expect(groups.nth(1).getByRole('button', { name: 'Review' })).toBeVisible();
   await expect(page.locator('.status-strip')).not.toContainText('Nothing was published');
-  await expect(page.getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
+  await expect(page.locator('.status-strip').getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Turn blur off and re-run' })).toBeVisible();
   // The body adds only what is new; the headline is not said twice.
   const headline = (await page.getByRole('alert').innerText()).trim();
@@ -62,7 +64,7 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await expect(final.locator('li').first()).toContainText('failed');
   expect(await page.locator('.btn.primary:visible').count()).toBe(1);
   const request = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run/.test(r.url()));
-  await page.getByRole('button', { name: 'Re-run with softer blur' }).click();
+  await page.locator('.status-strip').getByRole('button', { name: 'Re-run with softer blur' }).click();
   expect((await request).postDataJSON()).toEqual({ profile: 'talking-head', from: 'bokeh', set: ['bokeh.strength=0.3'] });
 });
 

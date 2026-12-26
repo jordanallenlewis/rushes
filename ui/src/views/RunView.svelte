@@ -112,7 +112,7 @@
       {#if s.sources.length}<div class="sources" aria-label="Footage of this project"><SourceList sources={s.sources} /></div>{/if}
     {:else}
       <StatusStrip {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
-        {summary} detailsOpen={failureOpen} {busy} ontoggle={() => (failureOpen = !failureOpen)} {onremedy}
+        {summary} detailsOpen={failureOpen} {busy} allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')} ontoggle={() => (failureOpen = !failureOpen)} {onremedy}
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })}
       />
     {/if}

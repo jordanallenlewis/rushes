@@ -365,8 +365,8 @@
   $effect(() => {
     const tone = own ? 'running' : altered ? 'neutral' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
     if (s.loadError) { shell.status = null; return; }
-    if (app.lost && (app.lostFor ?? 0) >= LOST_AFTER) { shell.status = { text: 'Connection lost', tone: 'danger', icon: 'warn' }; return; }
-    shell.status = { text: said ? said.text : pill.main, detail: said ? undefined : pill.detail || undefined, tone, icon: statusIcon, note: undefined };
+    if (app.lost && (app.lostFor ?? 0) >= LOST_AFTER) { shell.status = { text: 'Connection lost', tone: 'danger', icon: 'warn', quiet: true }; return; }
+    shell.status = { text: said ? said.text : pill.main, detail: said ? undefined : pill.detail || undefined, tone, icon: statusIcon, quiet: true };
   });
 </script>
 
@@ -374,7 +374,7 @@
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
-  {#snippet badge()}{#if !s.loadError}<span class="status-pill {altered ? 'neutral' : summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
+  {#snippet badge()}{#if !s.loadError}<span class="status-pill {altered ? 'neutral' : summary.pill.tone}"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -418,7 +418,7 @@
   {/snippet}
 </Toolbar>
 
-{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} plain={(onReview && s.toApply > 0) || (onRun && failureOpen)} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
+{#if !s.loadError}<RunLine {line} busy={off && !app.lost} save={app.caps.feedback ? s.saver.state : 'idle'} plain={(onReview && s.toApply > 0) || (onRun && failureOpen && !!(summary.failure?.remedy || summary.failure?.checks))} onact={lineAct} ontheirs={() => void s.loadTheirs()} />{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 

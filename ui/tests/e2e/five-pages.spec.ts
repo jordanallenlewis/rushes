@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { asksForSignoff } from './util';
 
 // The five pages that were still hard to use in a small window: what a person came for is on the screen first, every
 // profile and file can be reached, and no step is shown by the server's own name.
@@ -142,6 +143,7 @@ test('no page shows a step by the name the server uses', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Where steps run' })).toContainText('Person cut-out');
   await clean('Where steps run');
   await page.keyboard.press('Escape');
+  await asksForSignoff(page);
   await page.goto(`${run}/review`);
   await expect(page.locator('li.dec').first()).toBeVisible();
   await page.getByRole('tab', { name: 'Before / after' }).click();

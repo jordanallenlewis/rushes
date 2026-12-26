@@ -41,7 +41,7 @@
     </div>
   {/if}
   <span class="save" class:bad={['failed', 'refused', 'theirs'].includes(save)} role="status" data-testid="save-state">{SAVE[save] ?? ''}{#if save === 'theirs' && ontheirs}{' '}<button class="btn sm" onclick={ontheirs}>Load theirs</button>{/if}</span>
-  {#if line.bar !== null}<div class="meter" class:off={line.id === 'lost'} role="progressbar" aria-label="Progress of the video" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(line.bar * 100)}><i style="transform:scaleX({line.bar})"></i></div>{/if}
+  {#if line.bar !== null}<div class="meter" class:off={line.id === 'lost'} role="progressbar" aria-label="Edit progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(line.bar * 100)}><i style="transform:scaleX({line.bar})"></i></div>{/if}
 </section>
 
 <style>
@@ -69,12 +69,12 @@
   }
   /* a phone: the words take two lines beside the buttons, and what comes after them stands under them */
   @media (max-width: 600px) {
-    .run-line { height: var(--w-runline-touch); padding: 0 max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
+    .run-line { height: max(var(--w-runline-touch), 4.3em); /* larger text: room for the same two lines */ padding: 0 max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
     .say { flex: 1; display: block; white-space: normal; line-height: var(--lh-sm); }
     .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
     .more { display: block; font-size: var(--fs-sm); white-space: nowrap; }
     .say:has(+ .acts > :nth-child(2)) .more { display: none; }
     .save { margin-left: 0; max-width: 9em; white-space: normal; text-align: right; line-height: var(--lh-sm); }
-    .acts .btn { max-width: 40vw; padding: 0 var(--s-5); overflow: hidden; text-overflow: ellipsis; }
+    .acts .btn { min-height: var(--h-touch); height: auto; white-space: normal; line-height: var(--lh-sm); max-width: 40vw; padding: 0 var(--s-5); overflow: hidden; text-overflow: ellipsis; }
   }
 </style>

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { runLine, standing } from './util';
 
 // On the second mock (its own fixture state), so starting a run here never shows up in the other workers' views.
 // It also has no outputs listing nor file endpoint, like today's serve (GUI2 asks A1, A4).
@@ -7,12 +8,13 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
   await page.goto('#/take/sample-take/screen-tutorial/run');
   const strip = page.locator('.status-strip');
   await expect(strip).toContainText('Stopped · Separating you from the background');
+  await expect(runLine(page)).toContainText('Stopped at “separating you from the background”');
   const resume = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
-  await strip.getByRole('button', { name: 'Resume' }).click();
+  await runLine(page).getByRole('button', { name: 'Resume' }).click();
   const sent = (await resume).postDataJSON();
   expect(sent).toMatchObject({ profile: 'screen-tutorial' });
   expect(sent.from, 'every step is looked at again: an update may have changed one before the stop').toBeUndefined();
-  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Building' })).toBeVisible();
 
   // Another profile's view of the same take points at the live run.
   await page.goto('#/take/sample-take/talking-head/review');
@@ -32,7 +34,7 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: 'Cancel run' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel run' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Stopped' })).toBeVisible();
+  await expect(standing(page).filter({ hasText: 'Stopped' })).toBeVisible();
 });
 
 test('outputs without the listing: probes media by name and names the text files it cannot send', async ({ page }) => {

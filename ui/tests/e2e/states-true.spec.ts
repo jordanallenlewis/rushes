@@ -67,7 +67,7 @@ test.describe('touch', () => {
       await page.goto('about:blank');
       await lay(page, { end, name: 'Go', board: true });
       await page.goto(RUN);
-      const button = page.locator('.status-strip .btn.primary');
+      const button = page.locator('.run-line .btn.primary');
       await button.waitFor();
       await twice(page);
       expect(await wide(page), end).toBeLessThanOrEqual(0);
@@ -126,7 +126,7 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
         if (phone) await expect(page.getByRole('tab', { name: 'Storyboard, waiting for you' })).toBeVisible();
         else await expect(page.locator('.statusbar .state')).toHaveText('Waiting for your storyboard');
         expect(await page.locator('body').innerText()).not.toMatch(/\bfailed\b|stopped/i);
-        await page.locator('.status-strip').getByRole('button', { name: button }).click();
+        await page.locator('.run-line').getByRole('button', { name: button }).click();
         await expect(page).toHaveURL(/\/storyboard$/);
         expect(made).toEqual(end === 'board' ? [] : ['POST']);
       });
@@ -142,7 +142,7 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
         await page.goto(RUN);
         await expect(page.locator('.status-strip h1')).toHaveText('Rushes could not create the thumbnails');
         if (phone) await expect(page.locator('.status-pill')).toHaveText('Failed');
-        await expect(page.locator('.status-strip').getByRole('button', { name: 'Try again', exact: true })).toBeInViewport();
+        await expect(page.locator('.run-line').getByRole('button', { name: 'Try again', exact: true })).toBeInViewport();
         expect(await page.locator('body').innerText()).not.toMatch(/waiting for your sign-off|waits for your sign-off|review\.signoff|stage keys/i);
       });
     }
@@ -172,7 +172,7 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       if (!phone) await expect(page.locator('.statusbar .state')).toHaveText('All signed');
       expect(await page.locator('body').innerText()).not.toMatch(/\bfailed\b|stopped|went wrong|could not/i);
       const start = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/run'));
-      await page.locator('.status-strip').getByRole('button', { name: 'Make the video' }).click();
+      await page.locator('.run-line').getByRole('button', { name: 'Make the video' }).click();
       expect((await start).postDataJSON()).not.toHaveProperty('from');
     });
 
@@ -183,12 +183,13 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       await page.goto(RUN);
       const strip = page.locator('.status-strip');
       await expect(strip.getByRole('alert')).toHaveText('Rushes could not create the thumbnails');
-      await expect(strip.getByRole('button', { name: 'Try again' })).toBeInViewport({ ratio: 1 });
+      const again = page.locator('.run-line').getByRole('button', { name: 'Try again' });
+      await expect(again).toBeInViewport({ ratio: 1 });
       await expect(strip.locator('.why')).toContainText('Try this step again. If it stops again, copy the report and open an issue.');
       await expect(strip.locator('.why')).toBeInViewport({ ratio: 1 });
       expect(await page.locator('body').innerText()).not.toMatch(/Traceback|site-packages|KeyError/);
       await strip.getByRole('button', { name: 'Details' }).click();
-      await expect(strip.getByRole('button', { name: 'Try again' })).toBeInViewport({ ratio: 1 });
+      await expect(again).toBeInViewport({ ratio: 1 });
       await expect(strip.getByRole('link', { name: 'Open an issue' })).toHaveAttribute('href', /^https:\/\/github\.com\/.+\/issues\/new\/choose$/);
       const technical = strip.locator('.technical');
       await expect(technical).not.toHaveAttribute('open', '');
@@ -203,9 +204,9 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       expect(await text.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono/i);
       expect(await text.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       expect(await wide(page)).toBeLessThanOrEqual(0);
-      const again = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/run'));
-      await strip.getByRole('button', { name: 'Try again' }).click();
-      expect((await again).postDataJSON()).toMatchObject({ from: 'thumbnails' });
+      const asked = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/run'));
+      await again.click();
+      expect((await asked).postDataJSON()).toMatchObject({ from: 'thumbnails' });
     });
   });
 }

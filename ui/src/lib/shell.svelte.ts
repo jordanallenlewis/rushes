@@ -23,8 +23,10 @@ export interface StatusLine {
   detail?: string;
   tone?: 'neutral' | 'running' | 'success' | 'warning' | 'danger';
   icon?: string;
-  /** A second, quieter remark ("Reconnecting"). */
+  /** A second, quieter remark. */
   note?: string;
+  /** The page says it aloud itself (RunLine): a screen reader does not hear it twice. */
+  quiet?: boolean;
 }
 
 const STORE = { sidebar: 'rushes.sidebar', inspector: 'rushes.inspector', width: 'rushes.inspector.width', tab: 'rushes.inspector.tab' };

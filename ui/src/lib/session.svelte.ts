@@ -400,7 +400,23 @@ export class Session {
     this.changes = changes;
     this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
     this.keepDraft();
+    this.keepSteps();
     this.saver.touch();
+  }
+  /** The last steps back, kept in this tab with the file they lead away from: a reload does not take Undo away. */
+  private get stepsKey(): string { return `rushes.steps.${this.take}.${this.profile}`; }
+  private keepSteps(): void {
+    const steps = this.undoStack.slice(-20);
+    try {
+      if (steps.length) sessionStorage.setItem(this.stepsKey, JSON.stringify({ now: this.feedbackFile(), steps }));
+      else sessionStorage.removeItem(this.stepsKey);
+    } catch { /* they last as long as the page */ }
+  }
+  private stepsTo(now: string): Session['undoStack'] {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem(this.stepsKey) ?? 'null') as { now: Feedback; steps: Session['undoStack'] } | null;
+      return kept && JSON.stringify(kept.now) === now ? kept.steps : [];
+    } catch { return []; }
   }
   /** What is not saved yet, kept in this browser so nothing loses it (never a cookie: it is the person's words). */
   private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
@@ -518,6 +534,8 @@ export class Session {
           this.undoStack = this.redoStack = [];
           this.canUndo = this.canRedo = false;
         }
+        const steps = first ? this.stepsTo(this.savedKey) : [];
+        if (steps.length) [this.undoStack, this.canUndo] = [steps, true];
         this.settle(saved, changes);
         if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
       }
@@ -620,6 +638,7 @@ export class Session {
   /** A run took a change that was made while it worked, or could not. */
   private async pickedUp(w: Waiting): Promise<void> {
     if (w.kind === 'review' && w.result) await this.written(w.result as FeedbackApplied);
+    if (w.state === 'refused') this.apply(null); // it is in no video that comes
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
     void this.edits.refresh();

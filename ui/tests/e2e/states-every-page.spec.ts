@@ -60,10 +60,10 @@ async function look(page: Page, name: string, hash: string, w: World, late = fal
   if (late) await page.waitForLoadState('networkidle').catch(() => undefined);
   await lay(page, w);
   if (!late) await page.goto(hash);
-  if (late) await expect(page.getByText('Rushes is not reachable.', { exact: true })).toBeVisible({ timeout: 15_000 });
+  if (late) await expect(page.locator('p.lost, .run-line').getByText('Connection to Rushes lost. Trying again…')).toBeVisible({ timeout: 15_000 });
   else if (w.answer === 'offline') await expect(page.getByRole('heading', { name: 'Rushes is not reachable' })).toBeVisible();
   else if (w.answer === 'error') await expect(page.getByRole('heading', { name: 'Rushes had a problem' })).toBeVisible();
-  else if (w.answer === 'never') { await expect(page.getByText('Rushes is starting')).toBeVisible(); expect.soft(await faults(page), name).toEqual([]); await expect(page.locator('.app')).toBeVisible({ timeout: 6000 }); }
+  else if (w.answer === 'never') { await expect(page.locator('.app .toolbar').first()).toBeVisible({ timeout: 2000 }); expect.soft(await faults(page), name).toEqual([]); await expect(page.locator('p.lost')).toContainText('Connecting to Rushes…', { timeout: 6000 }); }
   if (!w.answer) await settled(page);
   if (process.env.RUSHES_SHOTS) await page.screenshot({ path: `${process.env.RUSHES_SHOTS}/${page.viewportSize()!.width}-${name}.png` });
   expect.soft(await faults(page), name).toEqual([]);
@@ -149,10 +149,10 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
         const lost: World = { answer: 'offline' };
         await lay(next, lost);
         await next.evaluate((h) => { location.hash = h; }, hash);
-        await expect(next.locator('p.lost')).toContainText('It goes on by itself', { timeout: 15_000 });
+        await expect(next.locator('p.lost, .run-line[data-line="lost"]')).toContainText('Trying again…', { timeout: 15_000 });
         lost.over = true;
         await next.unrouteAll();
-        await expect(next.locator('p.lost')).toHaveCount(0, { timeout: 15_000 });
+        await expect(next.locator('p.lost, .run-line[data-line="lost"]').getByText('Connection to Rushes lost')).toHaveCount(0, { timeout: 15_000 });
         await expect(next.locator('#app')).toContainText(words, { timeout: 15_000 });
         await expect(next.locator('main, .view').getByText(/could not (be )?(load|list)|is not (running|reachable)/i)).toHaveCount(0);
         await next.close();
