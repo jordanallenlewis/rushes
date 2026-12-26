@@ -97,7 +97,7 @@ On doubt nothing is done: the patch stays half see-through, exactly as without t
 That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long
 enough on both sides of a moving arm, when the arm turns or moves fast or shows a side that was not seen, when a hand moves over the
 gap and the model never gets sure of it, when a gap opens and shuts again within the doubt, when the camera moves or a screen
-plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is somewhere within about 20 of 255 steps
+plays behind the gap, when a shadow falls on the room, and when a sleeve that moves is somewhere within about 30 of 255 steps
 of the room behind it. Two mistakes are left. If the model is surely wrong for 8 frames or more, the patch follows it. And a
 sleeve within about 1 of 255 steps of the room behind it, a little more in a noisy or strongly compressed picture, cannot be
 told from that room; a gap that a sleeve of nearly the room's colour leaves can open some frames late.

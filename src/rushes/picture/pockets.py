@@ -25,7 +25,7 @@ real thing looks like that: each point of the patch shows either the subject or 
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So these are left half
 see-through: a doubt of more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), one
 with no lasting answer beside it, something in front of a gap that the model never gets sure of, an arm that turns or moves fast or
-shows a side nobody saw, a sleeve that is somewhere within about 20 of 255 steps of the room behind it and moves, and a room
+shows a side nobody saw, a sleeve that is somewhere within about 30 of 255 steps of the room behind it and moves, and a room
 that moves (a moving camera, a screen).
 
 What nothing here can tell is a model that is surely wrong for longer than `BLIP` frames, and a sleeve that is within about 1
