@@ -105,6 +105,8 @@ def test_every_fix_of_the_code_is_said_in_tools():
         ('pip install "rushes[ocr]"', '`pip install "rushes[ocr]"` (only the person can run this: ask them)'),
         ("ask the person to start `rushes mcp --sign-off all`", "ask the person to start `rushes mcp --sign-off all`"),
         ("review, then `rushes signoff cut /x`, or pass --no-signoff", 'review, then rushes_signoff {"take": "harbour", "action": "cut"}'),
+        ("see `rushes storyboard pictures`", 'see rushes_storyboard_picture {"take": "harbour", "action": "list"}'),
+        ("see `rushes storyboard picture <take> --part 3 --plan`", 'see rushes_storyboard_picture {"take": "harbour", "action": "plan", "part": "3"}'),
         ("Reload the page.", "Read it again: it changed, or the id is not one of these."),
         ("nothing to change in rushes itself", "nothing to change in rushes itself"),
     ],
@@ -206,6 +208,9 @@ def test_the_way_to_a_made_picture(ways):
     rows = [{"file": f"made-00{n}-a.mp4", "part": "beat:0123456789", "doubts": d} for n, d in ((1, []), (2, [{"say": "x"}]))]
     show = next(s for s in after("make", {"pictures": rows}, part="3") if s.get("tool") == "rushes_storyboard_edit")
     assert show["args"]["changes"] == [{"do": "picture", "part": "3", "file": "made-001-a.mp4"}]
+    listed = after("list", {"pictures": rows, "going": []})  # what shows now is a choice somebody made: it is not replaced
+    assert not [s for s in listed if "changes" in s.get("args", {})]
+    assert after("list", {"pictures": rows, "going": [1]}) == after("list", {"pictures": [], "going": [1]})  # that comes first
     for action, data in (("make", {"pictures": rows}), ("list", {"pictures": rows, "going": []}), ("list", {"pictures": [], "going": [1]}),
                          ("list", {}), ("stop", {}), ("delete", {}), ("restore", {})):  # fmt: skip
         _can_be_called(after(action, data))

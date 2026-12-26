@@ -229,6 +229,10 @@ def _with_more(clip, how):
         return raw + _box(b"uuid", generate.C2PA + text)
     if how == "more picture data":
         return raw + _box(b"mdat", text)
+    if how == "empty pieces":
+        return raw + _box(b"moof", b"") * 2 + _box(b"mdat", text)
+    if how == "another first part":
+        return raw + _box(b"styp", b"isom\0\0\0\0" + text + b" ")
     if how == "the first part":
         size = int.from_bytes(raw[:4], "big")
         return _box(b"ftyp", raw[8:size] + b"\0\0\0\0" + text + b" ") + raw[size:]
@@ -266,6 +270,8 @@ LOADED = [
     "an unknown part",
     "second credentials",
     "more picture data",
+    "empty pieces",
+    "another first part",
     "the first part",
     "before the first part",
 ]

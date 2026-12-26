@@ -509,21 +509,23 @@ class Guide:
             more = {k: args[k] for k in ("part", "seconds") if k in args}
             why = "Make a few versions, with your own words for what is to be seen."
             return [step(tool, {**own, "action": "make", **more, "kind": kind, "background": True}, why, ("request",))]
-        if do in ("make", "list") and (made := d.get("pictures")):
+        if do == "make" and (made := d.get("pictures")):
             best = min(reversed(made), key=lambda r: len(r["doubts"]))
             change = [{"do": "picture", "part": str(args.get("part") or best["part"]), "file": best["file"]}]
+            why = "Read the doubts, then show the version you choose. This one has the fewest."
             return [
-                step(
-                    "rushes_storyboard_edit",
-                    {**own, "changes": change},
-                    "Read the doubts, then show the version you choose. This one has the fewest.",
-                ),
+                step("rushes_storyboard_edit", {**own, "changes": change}, why),
                 step("rushes_look", {**own, "of": "storyboard"}, "After that look at it in its place."),
             ]
         if do == "list" and d.get("going"):
             return [
                 step(tool, {**own, "action": "stop"}, "It is still being made. Stop it when nobody needs it."),
                 step("rushes_storyboard", own, "Or read the storyboard meanwhile."),
+            ]
+        if do == "list" and d.get("pictures"):  # which of them shows already is a choice somebody made: it is read first
+            return [
+                step("rushes_storyboard", own, "It says which of them shows, and where."),
+                step("rushes_storyboard_edit", own, "Show another one: picture, with the part and the file.", ("changes",)),
             ]
         if do == "list":
             return [step("rushes_storyboard", own, "Nothing was made yet. Read the storyboard and choose a part.")]

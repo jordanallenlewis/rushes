@@ -6,7 +6,7 @@ answers whether both go together. It knows the parts such a file is made of, and
 something else. It does not check the signature: that says who made the clip, not that opening it is safe.
 
 Two places can still hold more than they should, and no step reads either: the credentials themselves, whose text is not read
-or checked, and bytes that no picture uses inside the one block of picture data or inside another part it knows.
+or checked, and bytes that no picture uses inside a block of picture data or inside another part it knows.
 """
 
 from __future__ import annotations
@@ -88,9 +88,10 @@ def _parts(f: BinaryIO, parent: str, at: int, end: int, seen: Counter[bytes]) ->
         seen[kind] += 1
         if len(head) < 8 or size < inside - at or at + size > end or seen.total() > MOST:
             return UNREADABLE
-        if at == 0 and (kind != b"ftyp" or size > 4096 or not BRANDS.fullmatch(f.read(size - 8)[8:])):
+        named = size <= 4096 and BRANDS.fullmatch(f.read(size - 8)[8:]) if kind in (b"ftyp", b"styp") else at > 0
+        if not named or (at == 0 and kind != b"ftyp"):
             return UNREADABLE  # it could be taken for a file of another kind, such as a play list
-        if seen[b"uuid"] > 1 or seen[b"mdat"] > max(1, seen[b"moof"]):
+        if seen[b"uuid"] > 1 or seen[b"mdat"] > max(1, min(seen[b"moof"], seen[b"traf"])):
             return "a second block of data"  # a clip in pieces has one for each
         if kind not in PARTS[parent] or (kind == b"uuid" and f.read(16) != CONTENT):
             return "a part that Rushes does not know"
