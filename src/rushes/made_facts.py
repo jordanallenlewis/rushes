@@ -270,12 +270,12 @@ def _may_come_from(file: Path, record: _Record, filmed: bool) -> bool:
 def _finished(path: Path) -> Facts | None:
     """For a file Rushes finished itself (an earlier master, Short or thumbnail, a montage): what its record says."""
     made = path.with_suffix(".json")  # rushes montage writes opener.json beside opener.mp4
-    if _class(path) == "video" and made.is_file():
+    if (kind := _class(path)) in ("video", "still") and made.is_file():
         try:
             doc = jload(made)
         except ValueError:  # its own first words tell a damaged manifest from the sidecar of another program
             start = made.read_bytes()[:64].lstrip(b"{ \r\n\t")
-            if not start or start.startswith(b'"clip"'):
+            if kind == "video" and (not start or start.startswith(b'"clip"')):
                 return Facts(unsure=[f"{made.name} cannot be read"])
             doc = None
         listed = isinstance(doc, dict) and doc.get("sources_shown") is not None  # a reel, or a copy of a run's output
