@@ -448,7 +448,7 @@ def named(story: Story, doc: dict) -> list[dict] | None:
     hidden = unknown(story)
     options = {k: v for k, v in story.options().items() if v["file"] not in hidden}
     ask = (
-        f' When it can only be one of {", ".join(hidden[:12])}, of which nobody knows what is on them: better = "ask".'
+        f' When it can only be one of {", ".join(hidden[:12])}, of which nobody knows what is on them: better = "ask". Not where the speaker stands at the place itself, because the camera may well show it.'
         if hidden
         else ""
     )
