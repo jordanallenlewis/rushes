@@ -310,6 +310,25 @@ describe('the last answer about a decision counts, whatever it is about (#394)',
     expect(s.feedbackFile().decisions).toEqual([no('removed:0123456789')]);
   });
 
+  it('Redo does not bring back what the chat took back, and a message a run picked up is read', async () => {
+    const [id, fields] = KINDS[0];
+    const { s, read } = await open({ decisions: [change(id, fields)], rev: 'a' });
+    vote(s, 'removed:0123456789', 'reject');
+    vote(s, 'removed:9876543210', 'reject');
+    s.undo();
+    read.mockResolvedValue({ decisions: [], notes: [], rev: 'b' } as never);
+    await (s as unknown as { pickedUp(w: object): Promise<void> }).pickedUp({ id: 'w', kind: 'chat', state: 'applied' });
+    s.redo();
+    expect(s.feedbackFile().decisions?.map((d) => d.id)).toEqual(['removed:0123456789', 'removed:9876543210']);
+  });
+
+  it('Keep on a transition takes back the look chosen before it', async () => {
+    const { s } = await open();
+    s.edit((fb, changes) => ({ fb, changes: [...changes, as(T, { style: 'whip' })] }));
+    vote(s, T, 'approve');
+    expect(s.feedbackFile().decisions).toEqual([{ id: T, rev: '1', action: 'approve' }]);
+  });
+
   it('a note the chat took back goes, and mine stays', async () => {
     const { s, read } = await open({ decisions: [], notes: [{ t: 1, text: 'from the chat' }] });
     s.edit((fb, changes) => ({ fb: { ...fb, notes: [...fb.notes, { t: 2, text: 'mine' }] }, changes }));

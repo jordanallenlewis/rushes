@@ -398,6 +398,22 @@ def test_an_answer_an_agent_applied_directly_can_be_given_in_the_file(video) -> 
     assert v.looks()["cut"] == NONE
 
 
+def test_a_suggestion_leaves_a_look_chosen_by_hand(video) -> None:
+    v = video
+    v.by_hand("cut", SHORT)
+    feedback.apply_to_run(v.ctx, v.profile, decisions=[v.answer("cut", NONE)])
+    assert v.looks()["cut"] == SHORT
+
+
+def test_a_value_that_only_stands_in_the_file_is_reported_as_applied_already(video) -> None:
+    """So the page takes it off its list."""
+    v = video
+    v.write([], profile={"transitions.bumper": SHORT})
+    v.apply()
+    got = v.apply()
+    assert [a["id"] for a in got["already"]] == ["profile:transitions.bumper"] and not got["changes"]
+
+
 def test_the_same_message_twice_counts_twice(video) -> None:
     v = video
     v.chat(v.answer("cut", NONE))
