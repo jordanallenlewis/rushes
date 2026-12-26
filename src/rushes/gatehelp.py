@@ -954,7 +954,7 @@ GATE_HELP: dict[str, GateHelp] = {
     "sfx_speech_band": GateHelp(
         "A sound effect may make a nearby word hard to hear.",
         "sound.sfx",
-        "During a word, the change in speech-band audio came within 12 dB of the original mix.",
+        "During a word, the sound changed by too much in the range where speech is clearest.",
         'Remove the nearby sound in Studio or set sound.sfx = "off" and run the sfx stage again.',
         rerun_from="sfx",
     ),
@@ -962,7 +962,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "The sound effects do not follow their own rules.",
         "sound.sfx_family",
         "The sounds of a family were measured on the finished mix and at least one rule is broken (same sound for the same "
-        "kind of moment, loudness by weight, on its frame, quiet around the main message, under the voice, mono); "
+        "kind of moment, loudness by weight, on its frame, quiet around the main message, 12 dB under every word, off the "
+        "beginning of stressed words, mono); "
         "qa.json info.sfx_family lists the broken rules with the numbers of every sound.",
         'Run the sfx stage again. If it stays, set sound.sfx_family = "off" or remove the sound in Studio.',
         rerun_from="sfx",

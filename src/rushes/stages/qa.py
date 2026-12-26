@@ -70,6 +70,7 @@ Invariants:
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Fail a job a model did without its editing skills. Test: tests/test_toolreport.py::test_a_job_without_its_skills_fails_the_proof
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
+- Measure family effects against the voice alone. Test: tests/test_sfx_family.py::test_a_family_needs_the_voice_alone_even_without_a_music_dip
 - Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
@@ -546,8 +547,14 @@ def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list)
     return round(float(np.median(gains[-n:]) - np.median(gains[:n])), 2)
 
 
-def accent_offset(master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: int, event: float) -> float | None:
-    """Locate the isolated effect in the delivered AAC by correlation, then measure its peak relative to picture."""
+NEXT_ACCENT_S = 0.3  # s: an effect is looked for this far around its place
+
+
+def accent_offset(
+    master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: int, event: float, span: tuple[float, float] | None = None
+) -> float | None:
+    """Locate the isolated effect in the delivered AAC by correlation, then measure its peak relative to picture.
+    ``span``: where the effect plays; another one beside it is not taken for it, however loud."""
     from scipy.signal import correlate
 
     from ..audio.soundscape import accent_peak
@@ -557,12 +564,20 @@ def accent_offset(master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: i
     if b <= a or len(master) < b:
         return None
     effect = mixed[a:b] - base[a:b]
+    if span is not None:
+        near = np.zeros_like(effect)
+        own = slice(max(0, round((span[0] - 0.02) * sr) - a), max(0, round((span[1] + 0.02) * sr) - a))
+        near[own] = effect[own]
+        effect = near
     peak = accent_peak(effect, sr)
     # A short fingerprint around the peak also works when an opening effect has no pre-roll.
     lo, hi = max(0, peak - sr // 20), min(len(effect), peak + sr // 20)
     ref = effect[lo:hi]
     energy = float(ref @ ref)
     corr = correlate(master[a:b] - base[a:b], ref, mode="valid")
+    if span is not None:  # the next sound may be as near as 0.6 s, and the same one
+        corr[: max(0, lo - round(NEXT_ACCENT_S * sr))] = 0
+        corr[lo + round(NEXT_ACCENT_S * sr) :] = 0
     if energy < 1e-10 or corr.max() < 0.2 * energy:
         return None
     return round(1000 * (a + int(corr.argmax()) + peak - lo - centre) / sr, 3)
@@ -614,11 +629,15 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
             r.info["accent_offsets_ms"] = "missing reference mix"
             return
         offsets = []
+        stays = _family_voice(r, doc)
         for event in doc["events"]:
             t = event["t"]
             start = max(0, round(t * sr) - sr)
-            before = sfxfamily.hushed(mono(base, start), sr, doc.get("hushes") or [], start / sr)
-            offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr))
+            before = mono(base, start)
+            keep = None if stays is None else stays[start : start + len(before)]
+            before = sfxfamily.hushed(before, sr, doc.get("hushes") or [], start / sr, keep)
+            span = (event["span"][0] - start / sr, event["span"][1] - start / sr) if event.get("span") else None
+            offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr, span))
         r.info["accent_offsets_ms"] = offsets
         r.gates["accent_sync"] = all(v is not None and abs(v) <= 80 for v in offsets)
 
@@ -855,17 +874,19 @@ def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tupl
     spans = [e for e in events if e.get("span")]
     if not spans:
         return None, {}
-    on = []
+    on, measured = [], 0
     for e in spans:
         a, b = float(e["span"][0]), float(e["span"][1])
         hit = next((w for w in words if float(w[0]) < b - tol and a + tol < float(w[1])), None)
-        if hit is not None:
+        if hit is not None and e.get("under"):  # a family's sound under words: `sfx_family_gate` measures it against each
+            measured += 1
+        elif hit is not None:
             on.append({"id": e.get("id"), "ref": e.get("ref"), "span": e["span"], "word": str(hit[2]) if len(hit) > 2 else ""})
-    return not on, {"sounds": len(spans), "on_speech": on[:10]}
+    return not on, {"sounds": len(spans), "on_speech": on[:10], **({"under_words": measured} if measured else {})}
 
 
-def _sfx_band_change(ctx: Ctx, events: list[dict], words: list) -> float | None:
-    """Worst speech-band residual relative to the pre-effects mix during words near an accent."""
+def _sfx_band_change(ctx: Ctx, events: list[dict], words: list, voice: sfxfamily.File | None = None) -> float | None:
+    """Worst speech-band change during words near an accent, relative to the voice for a family."""
     import soundfile as sf
     from scipy import signal
 
@@ -887,6 +908,10 @@ def _sfx_band_change(ctx: Ctx, events: list[dict], words: list) -> float | None:
             after.seek(start)
             x = before.read(n, always_2d=True).mean(axis=1)
             delta = after.read(n, always_2d=True).mean(axis=1) - x
+            if voice is not None:
+                x = voice[start : start + n]
+                if len(x) != n:
+                    return None
             ref, diff = signal.sosfilt(band, np.stack([x, delta]))
             # Ignore inaudible changes below -60 dBFS.
             power = np.mean(diff**2)
@@ -906,25 +931,35 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
     r.gates["sfx_clear_of_speech"] = ok
     r.info["sfx_clear_of_speech"] = info
     if any("frame" in e for e in doc["events"]):
-        change = _sfx_band_change(r.ctx, doc["events"], r.speech_words)
+        voice = _family_voice(r, doc)
+        if doc.get("family") and voice is None:
+            return
+        change = _sfx_band_change(r.ctx, doc["events"], r.speech_words, voice)
         if change is not None:
             r.gates["sfx_speech_band"] = change <= -12
             r.info["sfx_speech_band_db"] = round(change, 2)
 
 
+def _family_voice(r: QARun, doc: dict) -> sfxfamily.File | None:
+    """The voice as it is in the mix, which stays while the music goes down for a sound of a family."""
+    bus = r.ctx.w("voice_bus.wav")
+    if doc.get("voice_gain") is not None and bus.exists():
+        voice = sfxfamily.File(bus, float(doc["voice_gain"]))
+        if r.ctx.w("mix.wav").exists() and voice.rate == sfxfamily.File(r.ctx.w("mix.wav")).rate:
+            return voice
+    return None
+
+
 def sfx_family_gate(r: QARun) -> None:
     """``sfx_family``: the rules of a sound family, measured on the finished mix (`sfxfamily.check`)."""
-    import soundfile as sf
-
     doc = r.art("work/sfx.json", "sfx", {}) or {}
     if "sfx" in (r.ctx.p("stages.skip") or []) or not doc.get("family") or not doc.get("events"):
         return
     base, mixed = r.ctx.w("mix.wav"), r.ctx.w("mix_sfx.wav")
     if not base.exists() or not mixed.exists():
         return  # accent_sync fails for a missing mix
-    done, sr = sf.read(mixed, dtype="float32", always_2d=True)
-    fps = output_fps(r.edl)
-    kept, info = sfxfamily.check(done, sf.read(base, dtype="float32", always_2d=True)[0], sr, doc, r.speech_words, fps)
+    done, before = sfxfamily.File(mixed), sfxfamily.File(base)
+    kept, info = sfxfamily.check(done, before, done.rate, doc, r.speech_words, output_fps(r.edl), _family_voice(r, doc))
     r.gates["sfx_family"] = all(kept.values())
     r.info["sfx_family"] = {"rules": kept, **info}
 
