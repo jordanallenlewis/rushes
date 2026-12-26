@@ -93,6 +93,7 @@ def load(profile: Path, now: Callable[[str], Any] | None = None) -> dict | None:
     profile = Path(profile)
     try:
         doc = json.loads(look_file(profile).read_text(encoding="utf-8"))
+        json.dumps(doc, ensure_ascii=False).encode()  # half a character, which nothing can print
         said = " ".join(map(str, tomllib.loads(profile.read_text(encoding="utf-8")).get("changelog") or []))
     except (OSError, ValueError, TypeError, RecursionError):
         return None

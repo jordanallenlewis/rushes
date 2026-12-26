@@ -33,7 +33,7 @@ SHARP = Levels(48, 18, 40, 40, 30)
 FAINT = Levels(20, 8, 12, 20, 8)  # soft copies and pale words, where nothing else in the picture stirs
 CALM = 0.002  # a picture that stirs less from look to look, share of its points
 CUT = 0.5  # with more of the picture changed than this, all of it is another one
-LONGEST = 40  # looks a thing stands at most
+LONGEST = 150  # looks a thing stands at most
 POINTS = 60  # of a thing at least, in a look of 540 lines
 OVERLAP = 1  # looks: one thing may still be going when the next is there
 EDGES = 5  # along a line of a thing at least: two letters have as many
@@ -54,12 +54,11 @@ class Thing:
     points: int
     edges: int  # along one line of it
 
-    def like(self, o: Thing) -> bool:
-        """On one line with ``o``, of its height and colour."""
+    def like(self, o: Thing, anywhere: bool = False) -> bool:
+        """On one line with ``o`` (or ``anywhere``), of its height and colour."""
         return (
-            abs(self.foot - o.foot) <= 0.02
+            (anywhere or (abs(self.foot - o.foot) <= 0.02 and min(self.x1, o.x1) > max(self.x0, o.x0)))
             and 0.5 <= (self.foot - self.top) / (o.foot - o.top) <= 2
-            and min(self.x1, o.x1) > max(self.x0, o.x0)
             and any(max(abs(p - q) for p, q in zip(a, b)) <= 36 for a in self.inks for b in o.inks)
         )
 
@@ -83,7 +82,7 @@ def things(pics: Iterable[np.ndarray], lv: Levels = SHARP) -> list[Thing]:
     """All of them in pictures ``1 / STEP_FPS`` s apart. Only four pictures are held at a time."""
     out: list[Thing] = []
     held: list[np.ndarray] = []  # the two before, this one and the next
-    changed = [1.0]  # share of each picture that is not as in the one before
+    changed = [0.0]  # share of each picture that is not as in the one before
     state: list[np.ndarray] = []
     at = 0
 
@@ -114,10 +113,18 @@ def things(pics: Iterable[np.ndarray], lv: Levels = SHARP) -> list[Thing]:
         elif held:
             step(pic)
         else:
-            state = [pic.copy(), np.zeros(pic.shape[:2], np.int32), np.zeros(pic.shape[:2], np.uint8)]
+            state = [
+                pic.copy(),
+                np.zeros(pic.shape[:2], np.int32),
+                np.full(pic.shape[:2], 255, np.uint8),
+            ]  # what is there at the start has come
         held = [*held[-2:], pic]
     if len(held) > 1:
         step(held[-1])
+        ref, since, came = state  # and what came and is there at the end goes with it; the ground was always there
+        last = cv2.bitwise_and(came, cv2.bitwise_not(_over(_far(held[-1], ref), lv.still))) > 0
+        changed.append(0.0)
+        out.extend(_together(last & (since > 0) & (since <= at - 2), since, at, held[-1], changed, lv))
     return out
 
 
@@ -127,7 +134,7 @@ def _together(went: np.ndarray, since: np.ndarray, at: int, pic: np.ndarray, cha
     least = POINTS * (side / SIDE) ** 2
     if max(changed[at : at + 2]) >= CUT or np.count_nonzero(went) < least:
         return
-    first = max(1, at - LONGEST)
+    first = max(0, at - LONGEST)
     count = np.bincount(np.clip(since[went], first - 1, at) - first + 1, minlength=at - first + 2)[1:]
     while count.max() >= least:
         k = int(count.argmax())
@@ -189,13 +196,13 @@ def _along(on: np.ndarray) -> int:
     return int(np.percentile(np.count_nonzero(on, axis=1), 70)) if on.size else 0
 
 
-def in_turns(found: list[Thing]) -> list[Thing]:
+def in_turns(found: list[Thing], anywhere: bool = False) -> list[Thing]:
     """The longest row of different things that follow each other in one place, in one colour. The same shape again and again
-    is a lamp that blinks, and counts once."""
+    is a lamp that blinks, and counts once. With ``anywhere`` they may each stand in another place."""
     best: list[Thing] = []
     for a in found:
         mine: list[Thing] = []
-        for o in sorted((o for o in found if o.like(a)), key=lambda o: o.went):
+        for o in sorted((o for o in found if o.like(a, anywhere)), key=lambda o: o.went):
             if not mine or (o.came >= mine[-1].went - OVERLAP and o.came >= mine[-1].came + 2):
                 mine.append(o)
         kinds = {(round(o.x0 / 0.015), round(o.x1 / 0.015), round(6 * o.points / a.points)) for o in mine}
@@ -231,6 +238,9 @@ def _row(v: Video, size: tuple[int, int], lv: Levels, stirs: list[float]) -> lis
         starts.append(a)
         found += [replace(t, came=t.came + off, went=t.went + off) for t in things(watched(v.each(a, b, STEP_FPS, size)), lv)]
     row = in_turns(found)
-    if len(row) < 2:
+    if len(row) < 2:  # single words that look for their place
+        row = in_turns(found, anywhere=True)
+        row = row if len(row) >= 3 else []
+    if not row:
         row = [t for t in found if t.edges >= LINE[0] and t.went - t.came >= LINE[1]][:1]
     return [starts[t.came // 10_000] + (t.came + t.went) % 20_000 / 2 / STEP_FPS for t in row]

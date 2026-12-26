@@ -59,7 +59,10 @@ MAX_RUNS = 8  # pieces (open decoders) per window part
 def caption_fontsdir(ctx: Ctx) -> str:
     """The primary caption font directory: the brand's own faces, else the folder of a face that comes with Rushes."""
     face = BUNDLED.get(str(ctx.p("brand_values.font") or "").casefold())
-    return ctx.p("brand_values.font_dir") or str(face.parent if face else INTER_DIR)
+    folder = str(ctx.p("brand_values.font_dir") or "")
+    if folder and (face is None or Path(folder).expanduser().is_dir()):
+        return folder
+    return str(face.parent if face else INTER_DIR)
 
 
 def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:

@@ -44,7 +44,8 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
   questions, also when Rushes finds no words in it.
 - **Scripts.** The reader was made with Latin letters. Captions in Arabic, Hebrew, Hindi, Thai, Chinese and Korean were tried as well, on
   made clips. In every one tried, Rushes either found the captions or asked whether there are words; it did not say for sure that there
-  are none. In a copy so blurred that the words can hardly be read, in any script, it still can. What it says about such letters is less reliable: their colour, weight and place can be wrong even without a question mark,
+  are none. In a very blurred copy, or where a single
+  short word is all there is, it may still say so, in any script. What it says about such letters is less reliable: their colour, weight and place can be wrong even without a question mark,
   so look through these rows before you save. Other scripts were not tried.
 - The letters are matched to a free face that comes with Rushes: Inter, Instrument Serif, Anton or Abril Fatface.
 - What Rushes has no setting for yet, such as black bars, leaning letters or a box behind the word being said, is listed with what happens instead.

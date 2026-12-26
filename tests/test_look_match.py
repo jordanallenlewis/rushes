@@ -203,14 +203,14 @@ def test_no_damage_to_a_look_file_stops_the_comparison(tmp_path):
     good, now = json.loads(held.read_text()), _settings(file)
     good["reading"]["values"] |= {"text.plate": _v("#ffe14a"), "text.edge_colour": _v("#101010"), "text.big.pen": _v(0.2)}
     assert good["kept"] and good["set"]
-    odd = [None, True, 7, -1.5, float("nan"), float("inf"), 10**400, "", "x", "#12", "#zzzzzz", [], [1], {}, {"a": 1}]
+    odd = [None, True, 7, -1.5, float("nan"), float("inf"), 10**400, "", "x", "#12", "#zzzzzz", "\ud800", [], [1], {}, {"a": 1}]
 
     def tried(doc) -> None:
         held.write_text(json.dumps(doc))
         look = save.load(file, now)
         if look is not None:
             for a, b in ((look["reading"], CAPTIONS), (look["reading"], OTHER)):
-                assert text_report(compare(a, b, look["kept"]))
+                assert text_report(compare(a, b, look["kept"])).encode()
 
     def spots(node, way=()):
         yield way

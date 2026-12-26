@@ -80,6 +80,44 @@ def test_one_line_alone_is_asked_about():
     assert len(at) == 1 and 0.5 < at[0] < 2
 
 
+def _drawn(tmp_path, spans: list[tuple[float, float]], seconds: float, cuts: bool = False, spots=None):
+    """Arabic lines that stand from one time to another; with ``cuts`` the ground is another colour for each."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    file, why = W.font_of("arabic")
+    if file is None:
+        pytest.skip(why)
+    font, says = ImageFont.truetype(str(file), 34), W.SCRIPTS["arabic"][1].split("|")
+    grounds = ["#404040", "#28506e", "#6e4632", "#325a37"]
+    out = cv2.VideoWriter(str(tmp_path / "a.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (960, 540))
+    for n in range(round(seconds * 10)):
+        k = next((k for k, (a, b) in enumerate(spans) if a <= n / 10 < b), None)
+        im = Image.new("RGB", (960, 540), grounds[(k or 0) % 4] if cuts else grounds[0])
+        if k is not None:
+            text = says[k].split()[0] if spots else says[k]
+            ImageDraw.Draw(im).text(spots[k] if spots else (480, 460), text, font=font, fill="#ffffff", anchor="ms")
+        out.write(cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR))
+    out.release()
+    return R.read(tmp_path / "a.mp4")["values"]["text.kind"]
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        {"spans": [(0, 2), (2, 4), (4, 6), (6, 8)], "seconds": 8, "cuts": True},  # they change with the picture
+        {"spans": [(0.5, 9.5), (10, 19)], "seconds": 20},  # they stand long
+        {"spans": [(0, 9)], "seconds": 10.5},  # one, there from the start
+        {"spans": [(0, 3), (3, 6)], "seconds": 6},  # one is there at the start, the other at the end
+        {"spans": [(0.5, 2), (2.5, 4), (4.5, 6), (6.5, 8)], "seconds": 9, "spots": [(300, 200), (700, 380), (250, 420), (600, 150)]},
+    ],
+    ids=["on-cuts", "long", "from-the-start", "to-the-end", "single-words-in-many-places"],
+)  # fmt: skip
+def test_however_words_come_and_go_no_words_is_not_sure(how, tmp_path):
+    """What an independent check found: each of these was still "No words are on screen", 100 % sure."""
+    kind = _drawn(tmp_path, **how)
+    assert kind["value"] != "none" or kind["sure"] < R.SURE, kind
+
+
 @pytest.mark.parametrize("ground", ["#808080", "soft", "busy", "cuts", "rocket-frost.webm", "weld-90.webm"])
 def test_a_video_without_words_is_asked_no_more_than_before(ground):
     """Things pass, melt, flicker and are cut in these, and none is a question."""

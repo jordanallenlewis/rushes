@@ -318,6 +318,9 @@ def test_a_face_of_rushes_is_drawn_beside_a_font_folder_without_it(tmp_path):
     values = {"brand_values.font": "Anton", "brand_values.font_dir": str(tmp_path / "faces")}
     folder = Path(burn_fontsdir(SimpleNamespace(p=values.get, w=lambda x: tmp_path / "work" / x)))
     assert {"house.ttf", "Anton-Regular.ttf"} <= {f.name for f in folder.iterdir()}
+    values["brand_values.font_dir"] = str(tmp_path / "moved")  # a folder that is not there any more
+    folder = Path(burn_fontsdir(SimpleNamespace(p=values.get, w=lambda x: tmp_path / "work" / x)))
+    assert "Anton-Regular.ttf" in {f.name for f in folder.iterdir()}
 
 
 def test_a_brand_file_that_decides_is_named(tmp_path, capsys, monkeypatch):

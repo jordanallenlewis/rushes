@@ -23,7 +23,7 @@ hand on 4 cores, an hour of 720p took 76 s and 450 MB.
 
 | Part | How | Sure when | Settings |
 |---|---|---|---|
-| Captions or large words | captions share one baseline; large words change place and mix sizes. A row is writing when its shapes stand on one foot, at two heights, drawn with one pen in one or two colours | many phrases, all of one kind; "no words" only in a picture sharp enough to show them, in which nothing came and went in one place | `graphics.type.where`, `captions.mode`, `captions.burn` |
+| Captions or large words | captions share one baseline; large words change place and mix sizes. A row is writing when its shapes stand on one foot, at two heights, drawn with one pen in one or two colours | many phrases, all of one kind; "no words" only in a picture sharp enough to show them, in which nothing like words was seen to come and go | `graphics.type.where`, `captions.mode`, `captions.burn` |
 | Letters | widths of upright and level strokes at one size, and feet on the baseline: thin level strokes and feet mean serifs; thick upright ones, bold; narrow letters, a poster face; the lean, italics | far from the line between two kinds, all lines agree, strokes over two edge widths thick | `brand_values.font`, `captions.bold`, `graphics.type.fonts` |
 | Capitals | letters of one height only | all lines agree | `captions.case` |
 | Size, place, lines | height of a capital between the half-strength points of its edges, baseline, letters in a line | little spread, sharp edges | `captions.size`, `.position`, `.lines`, `.max_chars`, `.show`; `graphics.type.size`, `.side` |
@@ -40,8 +40,9 @@ hand on 4 cores, an hour of 720p took 76 s and 450 MB.
 
 Letters that join, hang from a line or fill a square can escape a reader of shapes. So where no words were read, the pictures are gone
 through once more without looking for letters (`passing.py`): points that jump, stand still for a moment and jump again together, as thin
-strokes side by side in one colour. Where nothing else in the picture stirs, faint points count too, so that a blurred copy is not missed. Two such things after each other in one place, or one as long as a line, make "no words" a
-question. Captions are never switched off from it: a question stays open until the person answers.
+strokes side by side in one colour. Where nothing else in the picture stirs, faint points count too, so that a blurred copy is not missed. Two such things after each other in one place, three in any places, or one as long as a line, make "no
+words" a question, and so do poor rows of letters that follow each other on one line, as captions that change with the picture leave.
+A very blurred copy and a single short word in the whole video can still be missed. Captions are never switched off from it: a question stays open until the person answers.
 
 Text that is there all the time (a camera's clock, a name in a corner) is left out: the same letters in the same place. The colours of an
 HDR video are always asked, because its brightness is coded in another way.

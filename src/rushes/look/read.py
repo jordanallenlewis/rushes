@@ -8,7 +8,7 @@ Invariants:
 - Text that stays in one place for most of the video (a clock, a logo's name) is not the look of its captions.
   Test: tests/test_look_read.py::test_a_clock_in_the_footage_is_no_caption
 - A video without text says so and guesses no letters. Test: tests/test_look_read.py::test_a_video_without_text_guesses_nothing
-- That there are no words is only sure where nothing came, stood in one place and went, in whatever script.
+- That there are no words is only sure where nothing like them was seen to come, stand and go, in whatever script.
   Test: tests/test_look_scripts.py::test_captions_in_other_scripts_are_never_surely_none
 """
 
@@ -696,6 +696,33 @@ def _rows_in(pics: Iterator[np.ndarray], pool: ThreadPoolExecutor) -> Iterator[t
         yield pic, rows.result()
 
 
+def _on_one_line(tracks: list[Track]) -> bool:
+    """Whether rows that were not taken for writing follow each other on one line, in one colour and of one height, each from
+    another place to another: letters that join make poor rows, and captions that change with the picture leave no other trace."""
+    rows = [(k, k.row, _ink(k)) for k in tracks if L.worth(k.row) >= 0.8 and k.t1 - k.t0 >= 0.4]
+    for _, r, ink in rows:
+        on = sorted(
+            (
+                (k.t0, k.t1, round(o.x0 / r.cap), round(o.x1 / r.cap))
+                for k, o, c in rows
+                if abs(o.base - r.base) <= 0.3 * r.cap
+                and 0.62 <= o.cap / r.cap <= 1.6
+                and max(abs(a - b) for a, b in zip(c, ink)) <= 24
+                and min(o.x1, r.x1) > max(o.x0, r.x0)
+            ),
+            key=lambda x: x[1],
+        )
+        for lasts, need in ((0.4, 3), (1.2, 2)):
+            end, places = -1.0, []
+            for t0, t1, x0, x1 in on:
+                if t1 - t0 >= lasts and t0 >= end:
+                    end = t1
+                    places.append((x0, x1))
+            if len(places) >= need and len(set(places)) >= need:
+                return True
+    return False
+
+
 def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video, left_out: list[L.Row] | None = None) -> None:
     """No words were found: how sure that is depends on whether words could have been seen."""
     sure, seen = out["text.kind"]["sure"], "no text was found"
@@ -712,7 +739,7 @@ def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video, left_
         (len({round(o.row.x0 / o.row.cap) for o in some if abs(o.row.base - k.row.base) <= 0.3 * k.row.cap}) for k in some),
         default=0,
     )
-    if turns >= 3:
+    if turns >= 3 or _on_one_line(tracks):
         sure, seen = min(sure, 0.55), "something on one line could be words"
     _put(out, "text.kind", "none", sure, [], seen)
 
