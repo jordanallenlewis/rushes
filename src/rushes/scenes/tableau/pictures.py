@@ -108,7 +108,7 @@ def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, i
         raise NoPictures("made scenes are for wide (16:9) and upright (9:16) pictures")
     if other := sorted({s["do"] for s in resolved["steps"]} - DOES):
         raise NoPictures(f"a made scene has no {' and no '.join(other)} yet")
-    typed = [s["do"] for s in doc["steps"] if any(isinstance(s.get(k), dict) for k in ("number", "label"))]
+    typed = [s["do"] for s in doc.get("steps", ()) if any(isinstance(s.get(k), dict) for k in ("number", "label"))]
     if set(typed) - {"bar"}:  # a chart has a place for its source, under what it is of
         raise NoPictures(SOURCED)
     doing = [s["do"] for s in resolved["steps"]]
