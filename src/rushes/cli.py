@@ -910,14 +910,14 @@ def _agent_keeps_guards(now: dict[str, Any], then: dict[str, Any]) -> None:
         )
 
 
-def _style_name(file: Path) -> str:
-    """The profile name of a shared file: its file name without the ending, however that is written. ``x.toml`` with an
-    ending behind it is ``x`` too: that is what the lock of such a file is called since there are shared files."""
+def _style_name(file: Path, *, exact: bool = False) -> str:
+    """Older exports stripped only lowercase endings, including a second .toml before the shared ending."""
     from .profiles import SHARED_SUFFIXES  # noqa: PLC0415
 
     name = file.name
     for endings in (SHARED_SUFFIXES, (".toml",)):
-        name = next((name[: -len(x)] for x in endings if name.lower().endswith(x)), name)
+        match = name if exact else name.lower()
+        name = next((name[: -len(x)] for x in endings if match.endswith(x)), name)
     return name
 
 
@@ -1038,6 +1038,59 @@ def _lock_lines(check, today: bool) -> list[str]:  # noqa: ANN001 - rushes.share
     return lines
 
 
+def _import_lock(src: Path, style, given: str | None, dest_dir: Path):  # noqa: ANN001 - rushes.share.Shared
+    """Choose the lock and the name it was exported under together."""
+    from . import share  # noqa: PLC0415
+
+    name, old = _style_name(src), _style_name(src, exact=True)
+    version = style.share["version"]
+    current = src.with_name(share.lock_name(name, version))
+    legacy = src.with_name(share.lock_name(old, version))
+    old_name = name if old.lower().endswith(".toml") else old
+    if given:
+        lock = Path(given).expanduser()
+        if not lock.is_file():
+            raise RushesError("usage", f"lock file not found: {lock}", fix="leave --lock out, or pass the .lock.json file")
+        paths = {lock: old_name if lock.name == legacy.name else name}
+    else:
+        paths = {p: n for p, n in ((current, name), (legacy, old_name)) if p.is_file()}
+        if legacy != current and legacy in paths:
+            # A longer file such as x.TOML.toml has first claim on x.TOML@1.lock.json.
+            for other in src.parent.iterdir():
+                if other == src or not other.name.startswith(name) or not other.name.lower().endswith(".toml"):
+                    continue
+                owner = _style_name(other)
+                if owner not in (name, old) or not (pair := _same_version(other, version)):
+                    continue
+                if owner == old:
+                    paths.pop(legacy, None)
+                elif pair[1] != style.share["values_sha256"]:
+                    paths.pop(current, None)
+    if not paths:
+        if name != old_name and (dest_dir / f"{name}.toml").exists():
+            raise RushesError(
+                "usage",
+                "Without a lock, Rushes cannot tell which style to replace, so nothing changed.",
+                fix="give the lock with --lock or rename the file",
+            )
+        return name, None
+    found = {}
+    for path, installed in paths.items():
+        try:
+            made = share.read_lock(share._file_bytes(path))
+            share.match_lock(style, made)
+        except share.ShareError:
+            if len(paths) == 1:
+                raise
+            continue
+        if name == old_name:
+            return installed, made
+        found[installed] = made
+    if len(found) != 1:
+        raise RushesError("usage", "Nothing changed because Rushes needs you to choose a lock with --lock.")
+    return found.popitem()
+
+
 def _profile_import(args: argparse.Namespace) -> int:
     """``rushes profile import``: check a shared file, compare it with its lock, and write it from its values."""
     from . import profile_history as H  # noqa: PLC0415
@@ -1051,30 +1104,23 @@ def _profile_import(args: argparse.Namespace) -> int:
     if not src.is_file():
         raise RushesError("usage", f"style file not found: {src}", fix="rushes style import <file.rushes-style.toml>")
 
-    def raw(f: Path) -> bytes:
-        with f.open("rb") as h:
-            return h.read(share.MAX_BYTES + 1)  # one byte more than allowed is enough to refuse it
-
-    name = _style_name(src)
-    if why := share.name_problem(name, dest_dir):
-        raise RushesError("usage", f"the file name {share.clean(name)[:80]!r} {why}", fix="rename the file and its lock file")
     check = None
     try:
-        style = share.read(raw(src))
-        lock = Path(args.lock).expanduser() if args.lock else src.with_name(share.lock_name(name, style.share["version"]))
-        # an ending in capitals was once taken for a part of the name
-        if not args.lock and not lock.is_file() and not src.name.endswith(".toml"):
-            whole = src.with_name(share.lock_name(src.name, style.share["version"]))
-            lock = whole if whole.is_file() else lock
-        if args.lock and not lock.is_file():
-            raise RushesError("usage", f"lock file not found: {lock}", fix="leave --lock out, or pass the .lock.json file")
+        style = share.read(share._file_bytes(src))
+        name, made = _import_lock(src, style, args.lock, dest_dir)
+        if why := share.name_problem(name, dest_dir):
+            raise RushesError("usage", f"the file name {share.clean(name)[:80]!r} {why}", fix="rename the file and its lock file")
+        dest = dest_dir / f"{name}.toml"
         text = style.installed()
-        if lock.is_file():
-            made = share.read_lock(raw(lock))
-            share.match_lock(style, made)
+        if made:
             check = share.check_lock(share.load_text(text), made)
             text = text if args.keep == "today" else style.installed(made)
         incoming = share.load_text(text)
+        if P.shared_file(dest):
+            # An old name can keep the shared ending, which cannot hold the local [share.made] table.
+            kept = share.filled(style, made) if made and args.keep != "today" else {}
+            text = share.Shared({**style.values, **kept}, style.share).text()
+            share.read(text.encode())
     except share.ShareError as e:
         raise RushesError("profile_invalid", f"{src.name} is not a valid style: {e.message}", fix=e.fix) from None
     except P.ProfileError as e:
@@ -1099,7 +1145,6 @@ def _profile_import(args: argparse.Namespace) -> int:
     )
     usual = P.load(str(style.values["extends"]))
     said += [f"this check follows the style: {k} = {json.dumps(v)}" for k, v in checked["checks"].items() if v != usual.get(k)]
-    dest = dest_dir / f"{name}.toml"
     rows: list = []
     if dest.exists():
         rows = P.diff(P.load(str(dest.resolve()), args.profile_path, validate_it=False), incoming)

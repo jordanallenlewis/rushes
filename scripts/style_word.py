@@ -327,7 +327,8 @@ def toml(src: str) -> Iterator[Span]:
 def yaml(src: str) -> Iterator[Span]:
     text = blank(src, r"^\s*(- )?[\w./{}\"-]+:(?=\s)|[{,]\s*[\w-]+:(?=\s)|\[[\w:, -]*\]|^\s*- [\w./-]+$", re.M, END)
     for m in re.finditer(r"^([ \t]*)options:[ \t]*(\[[^\]]*\]|(?:#[^\n]*)?\n(?:\1[ \t]*- [^\n]*(?:\n|$))+)", src, re.M):  # what a form lets people choose
-        text = text[: m.start(2)] + m[2] + text[m.end(2) :]
+        options = re.sub(r"""(["'])(profiles?)\1""", r" \2 ", m[2])
+        text = text[: m.start(2)] + options + text[m.end(2) :]
     yield 0, fields(blank(text, r"(?<=[:|] )[a-z][\w|-]*(?=\s*([,}|]|$))|\$ref|\"#/[^\"]*\"", re.M, END))
 
 
@@ -772,7 +773,9 @@ def doubt(path: str, src: str, at: int, text: str, m: re.Match, code: list[tuple
 
 
 # the same in a program: title: "profile". Not a type (title: 'profile' | 'preset'). Another line may compare it: a person decides
-ONE_TITLE = re.compile(r"""\b(title|label|description|summary|placeholder|alt)["']?\s*(?P<is>[:=])\s*(["'])(?P<word>profiles?)\3(?!\s*(\||[=!]=))""")
+ONE_TITLE = re.compile(
+    r"""\b(title|label|description|summary|placeholder|alt)["']?\s*(?P<is>[:=])\s*(["'`])(?P<word>profiles?)\3(?!\s*(\||[=!]=))"""
+)
 
 
 def spans(path: str, src: str) -> Iterator[Span | int]:
@@ -783,6 +786,11 @@ def spans(path: str, src: str) -> Iterator[Span | int]:
             before = src[max(0, m.start() - 200) : m.start()].rpartition("\n")[2]
             if re.search(r"\b(type|interface)\s+\w+\b[^=;]*[={]", before) or not code and src.rfind("<!--", 0, m.start()) > src.rfind("-->", 0, m.start()):
                 continue
+            if not code and in_tag(src, m.start(), "script"):
+                start = src.rfind("<script", 0, m.start())
+                body = src[start : behind(src, "</script>", start)]
+                if bare(body, "")[0][m.start("is") - start] != m["is"]:
+                    continue
             if not code or code[m.start("is")] == m["is"]:  # not in a comment, or in a text about it
                 yield m.start("word"), m["word"]
         for m in ONE_OR_MORE.finditer(src):

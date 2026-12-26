@@ -123,6 +123,8 @@ def test_every_kind_of_text_people_read_is_found(name, text):
         ("a.sh", '# the profile\nrushes run "$take" --profile "$profile"  # of a profile'),
         ("a.md", 'The field `"profile"`, `{"title": "profile"}`, `a_profile_b` and `_profile_`.\n\n```json\n"profile"\n```'),
         ("a.ts", "// title: 'profile'\nconst a = `label: \"profile\"`;"),
+        ("a.svelte", "<script lang='ts'>\n// title: 'profile'\n</script>"),
+        ("a.svelte", "<script>/* label: 'profiles' */</script>"),
         ("a.py", 'def f():\n    """Gives title="profile"."""'),
         ("a.ts", "type A = { title: 'profile' | 'preset' }; if (x.title === 'profile') go();"),
         ("a.ts", "type B = { label: 'profile'; n: 1 }\nexport interface C { label: 'profile' }"),
@@ -243,6 +245,9 @@ UNSURE = [
     ("docs/a.md", "Put the link in your profile on `x.y`, or your profile on <https://x.y>."),
     ("docs/a.md", "Put the link in your profile page."),
     ("ui/src/a.ts", "const a = [{ id: 'x', title: 'profile' }];"),
+    ("ui/src/a.ts", "const t = { title: `profile` };"),
+    (".github/ISSUE_TEMPLATE/a.yml", 'options: ["profile", "Other"]'),
+    (".github/ISSUE_TEMPLATE/a.yaml", "options:\n  - Other\n  - 'profiles'"),
     ("ui/src/a.ts", "const tabs = [{ id: 1, label: 'profile' }];\nif (tabs[0].label === 'profile') go();"),
     ("ui/src/a.svelte", "{#each [{ label: 'profile' }] as t}{#if t.label === 'profile'}x{/if}{/each}"),
     ("ui/src/a.ts", "if (s.startsWith('<!--')) go();\nconst a = [{ title: 'profile' }];"),
@@ -959,6 +964,68 @@ def test_a_pair_an_older_rushes_named_twice_still_opens(mine, capsys):
     ]
 
 
+@pytest.mark.parametrize("ending", [".Rushes-Profile", ".RUSHES-STYLE"])
+@pytest.mark.parametrize("other_lock", [False, True])
+def test_an_older_export_keeps_its_lock_and_its_name(mine, capsys, monkeypatch, ending, other_lock):
+    name = "my-show" + ending
+    file = name + ".toml"
+    received(mine, capsys, file, 1)
+    (mine / "my-show@1.lock.json").rename(mine / f"{name}@1.lock.json")
+    own = mine / "profiles/my-show.toml"
+    own.write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    if other_lock:
+        assert call(capsys, "style", "export", "my-show", "-o", "my-show.toml")[0] == 0
+    opened = []
+    real = Path.open
+
+    def record(path, *args, **kwargs):
+        if path.name.endswith(".lock.json"):
+            opened.append(path.name)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", record)
+    before = own.read_bytes()
+    code, env = call(capsys, "profile", "import", file, "--dir", "profiles", "--yes")
+    assert code == 0 and env["data"]["lock"] and env["data"]["profile"] == name, env
+    assert opened == [f"{name}@1.lock.json"]
+    assert own.read_bytes() == before
+    assert profiles.load(str(own.with_name(file))).get("cut.max_pause") == 0.5
+
+
+def test_two_matching_locks_with_different_names_need_a_choice(mine, capsys):
+    file = "my-show.Rushes-Style.toml"
+    received(mine, capsys, file, 1)
+    old = "my-show.Rushes-Style@1.lock.json"
+    shutil.copyfile("my-show@1.lock.json", old)
+    argv = ["style", "import", file, "--dir", "profiles", "--yes"]
+    before = {p: p.read_bytes() for p in (mine / "profiles").iterdir()}
+    code, env = call(capsys, *argv)
+    assert code == 2 and "--lock" in env["error"]["message"], env
+    assert {p: p.read_bytes() for p in (mine / "profiles").iterdir()} == before
+    code, env = call(capsys, *argv, "--lock", old)
+    assert code == 0 and env["data"]["profile"] == "my-show.Rushes-Style", env
+
+
+def test_an_uncertain_name_cannot_replace_a_style_without_a_lock(mine, capsys):
+    file = "my-show.Rushes-Profile.toml"
+    received(mine, capsys, file, 1)
+    (mine / "my-show@1.lock.json").unlink()
+    own = mine / "profiles/my-show.toml"
+    before = own.read_bytes()
+    code, env = call(capsys, "style", "import", file, "--dir", "profiles", "--yes")
+    assert code == 2 and "nothing changed" in env["error"]["message"].lower(), env
+    assert own.read_bytes() == before and list(own.parent.iterdir()) == [own]
+
+
+def test_a_plain_export_left_behind_does_not_hide_the_new_lock(mine, capsys):
+    received(mine, capsys, "my-show.toml", 1)
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    file = "my-show.Rushes-Style.toml"
+    assert call(capsys, "style", "export", "profiles/my-show.toml", "-o", file, "--yes")[0] == 0
+    code, env = call(capsys, "style", "import", file, "--dir", "got")
+    assert code == 0 and env["data"]["lock"] and env["data"]["profile"] == "my-show", env
+
+
 def test_a_lock_an_older_rushes_named_after_the_whole_file_is_found(mine, capsys):
     assert call(capsys, "style", "export", "my-show", "-o", "Loud.RUSHES-PROFILE.TOML")[0] == 0
     (mine / "Loud@1.lock.json").rename(mine / "Loud.RUSHES-PROFILE.TOML@1.lock.json")
@@ -970,12 +1037,13 @@ def test_a_lock_an_older_rushes_named_after_the_whole_file_is_found(mine, capsys
     assert code == 0 and env["data"]["lock"], env  # the new lock comes first
 
 
-def test_the_lock_of_a_longer_name_is_not_taken_for_this_file(mine, capsys):
-    assert call(capsys, "style", "export", "my-show", "-o", "x.toml.toml")[0] == 0  # its lock is x.toml@1.lock.json
+@pytest.mark.parametrize("file", ["x.toml", "x.TOML", "x.Rushes-Style.Toml", "x.RUSHES-PROFILE.TOML"])
+def test_the_lock_of_a_longer_name_is_not_taken_for_this_file(mine, capsys, file):
+    assert call(capsys, "style", "export", "my-show", "-o", file + ".toml")[0] == 0
     (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
-    assert call(capsys, "style", "export", "my-show", "-o", "x.toml")[0] == 0
+    assert call(capsys, "style", "export", "my-show", "-o", file)[0] == 0
     (mine / "x@1.lock.json").unlink()
-    code, env = call(capsys, "style", "import", "x.toml", "--dir", str(mine / "got"))
+    code, env = call(capsys, "style", "import", file, "--dir", str(mine / "got"))
     assert code == 0 and env["data"]["lock"] is None, env
 
 

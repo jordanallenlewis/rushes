@@ -20,8 +20,8 @@ rushes style import my-show.rushes-style.toml     # checks both files, then writ
 |---|---|---|
 | `-o FILE` | export | The file to write. The lock goes beside it |
 | `--yes` | export, import | Replace files that exist. Export then also renews the same style (same name, same version) with the other ending, because both share one lock, and warns when a plain `<name>.toml` export beside it no longer fits the lock. Any other file beside it stays as it is. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
-| `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
-| `--keep made` | import | Write out every setting as it was made, the ones the author left alone in a table of their own (`[share.made]`). Later versions of Rushes do not change the look (default). What you write above that table wins |
+| `--lock FILE` | import | Choose a lock if two names fit or you keep the lock elsewhere |
+| `--keep made` | import | Write out every setting as it was made. Later versions of Rushes do not change the look (default). In an ordinary style file, the settings the author left alone go in `[share.made]`. What you write above that table wins |
 | `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |
 | `--dir DIR` | import | The folder to write into (default: your styles folder) |
 
@@ -144,6 +144,12 @@ A shared style is short because it builds on a built-in one. The built-in ones c
 change with them. So `<name>@<version>.lock.json` keeps the value of every shared setting on the day the style was made. Send it together
 with the style.
 
+Older exports sometimes kept a mixed-case ending as part of the name. For example, if `my-show.Rushes-Style.toml`
+came with `my-show.Rushes-Style@1.lock.json`, import keeps the name `my-show.Rushes-Style` and leaves `my-show.toml`
+alone. The imported file still has a shared ending, so the locked settings go alongside the author's settings.
+If two locks fit different names, choose one with `--lock FILE`. Without a lock, import stops if it cannot tell
+which style it would replace, even with `--yes`.
+
 By default import writes all these values into your style, also the ones that are the same today. A later Rushes then
 changes nothing. `--keep today` writes only what the file names; the rest follows the installed Rushes. Import lists:
 
@@ -157,8 +163,8 @@ table, equalizer, music and its folder, B-roll folder, intro, outro, watermark (
 template folder. No number or name of yours is in it. An equalizer curve, for example, would tell your microphone and
 voice.
 
-A lock is refused when it belongs to another version, or when it says another value than the file. Without a lock the
-import works, and says that settings the file does not name change with Rushes.
+Rushes refuses a lock for another version or one that disagrees with the file. When the name is clear, import works
+without a lock and says that settings the file does not name change with Rushes.
 
 ## Styles kept by version
 
