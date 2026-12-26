@@ -257,6 +257,28 @@ def test_a_right_answer_is_used(monkeypatch):
     assert "decades" in seen["user"] and "1880" in seen["user"]
 
 
+@pytest.mark.parametrize("extra", ["notes", "remarks", "other notes", "internal use"])
+@pytest.mark.parametrize(
+    "request_text,columns,first,second",
+    [
+        ("sales as bars", "town,sales", "Lima,10", "Riga,20"),
+        ("sales as bars", "date,sales", "2022-05-10,2", "2022-05-11,4"),
+        ("sales and costs as lines", "year,sales,costs", "2021,10,6", "2022,20,11"),
+        ("the record so far", "year,sales", "2021,10", "2022,20"),
+        ("on a map", "year,lat,lon", "2021,35,139", "2022,37,140"),
+        ("on a globe", "year,lat,lon,reach (km)", "2021,35,139,25", "2022,37,140,35"),
+    ],
+)
+def test_only_the_drawn_columns_supply_samples(monkeypatch, extra, request_text, columns, first, second):
+    raw = f"{columns},{extra}\n{first},unpublished\n{second},confidential\n"
+    seen = _answers(monkeypatch, None)
+    write.write({}, f"{request_text}, source Town", T.parse("sample.csv", raw.encode()), [])
+    assert "unpublished" not in seen["user"] and "confidential" not in seen["user"]
+    about = json.loads(seen["user"].split("Table: ")[1].split("\n")[0])
+    assert set(about["columns"].values()) <= {"year", "number", "text"}
+    assert about["first"] == [dict(zip(columns.split(","), row.split(","))) for row in (first, second)]
+
+
 @pytest.mark.parametrize(
     "change",
     [

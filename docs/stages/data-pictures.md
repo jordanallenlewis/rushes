@@ -30,7 +30,11 @@ Open the storyboard, choose a part and press **Show numbers here**.
    **Fill in the fields**.
 3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why. There is a field
    for everything in [the document](#the-document).
-4. Press **Show it** to save the picture and its table. Cancel keeps neither. Undo removes the picture and leaves its table in the project.
+4. Press **Show it** to save the picture and its table. Cancel saves neither in the project. Undo removes the picture and leaves its table in the project.
+
+When you press **Make the picture**, a service outside this computer may read your request, the words in this part and the
+first version of the picture. It gets every column’s name and kind, but sample values only from columns you name or the picture
+uses, from the first five rows. Cancel cannot take back that request. **Fill in the fields** works without a service.
 
 The rest of this page does the same on the command line. An agent has the same change.
 
@@ -162,7 +166,10 @@ something always moves a little while you speak. Bars with names are all named, 
 A picture that breaks a rule is refused where you ask for it, with the reason:
 
 - every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file. Each bar must stand over its own row;
-- a number in a title, a note or a label is in the columns that are shown, or it was said. The `unit` and the `source` are yours;
+- a number in a title must match a value or label in the columns shown, including its sign. You can write “down 5” for −5.
+  A dash with a space after it separates words from numbers, as in “Sales – 2023”. Rushes checks individual rows in
+  `label: value` and `label = value` pairs, including lists. In a note or label you can also use a number you said.
+  The `unit` and the `source` are yours;
 - the file is the one you looked at. When it was changed, look at the picture again;
 - a unit is the one the file gives its column, beside the values or in the name (`rain (mm)`): °C there is refused, and so are figures in a unit;
 - text is readable (4.5 : 1, at least `qa.min_text_px`), stays in the frame, keeps clear of other text and of the captions;

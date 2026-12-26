@@ -28,12 +28,11 @@ def test_no_number_of_its_own():
     assert "3" in wrong(title="It is 3 degrees warmer")[0]
     assert wrong(title="CO2 warms the world") == []  # part of a name
     assert wrong(title="Warmer since 1980") == []  # in the file
-    words, data = case("bars", title="Warmer for 45 years")
-    from tests.scene_words import timed
-
-    assert D.problems(data, table("temperature.csv"), words) and not D.problems(
-        data, table("temperature.csv"), [*words, *timed("for forty five years, for 45 years")]
-    )
+    words, data = case("bars", note="Warmer for 45 years")
+    t = table("temperature.csv")
+    heard = [*words, *timed("for forty five years, for 45 years")]
+    assert D.problems(data, t, words) and not D.problems(data, t, heard)
+    assert D.problems(data | {"title": data["note"]}, t, heard)
 
 
 def test_the_source_is_required():
@@ -936,9 +935,80 @@ def test_another_rows_measurement_cannot_supply_the_value():
     doc = {"kind": "bars", "file": t.name, "title": "Change", "source": "Town"}
     for year, correct, wrong in [(2022, "+7", "-7"), (2023, "−7", "+7")]:
         for value, ok in [(correct, True), (wrong, False), ("-5", False)]:
-            for field in [{"title": f"Change in {year} was {value}"}, {"marks": [{"x": year, "label": value}]}]:
+            for field in [{"title": f"{year}: {value}"}, {"marks": [{"x": year, "label": value}]}]:
                 assert (D.problems(doc | field, t) == []) == ok
-    assert D.problems(doc | {"title": "Change in 2022 – 2023"}, t) == []
+            assert not D.problems(doc | {"title": f"Change in {year} was {value}"}, t)
+
+
+SALES = "year,sales\n2021,5\n2022,6\n2023,7\n"
+CHANGES = "year,change\n2021,-5\n2022,7\n2023,-7\n"
+
+
+@pytest.mark.parametrize("dash", [" – ", " - ", " — ", "–", "-", "– ", "- ", " − ", "—", " "])
+@pytest.mark.parametrize("prefix", ["Sales", "Sales in 2021"])
+def test_a_separator_is_no_sign(prefix, dash):
+    assert not numbers_of(SALES, title=f"{prefix}{dash}2023")[0]
+
+
+@pytest.mark.parametrize("before", ["", " ", "(", "[", "{", ":", "=", "/", ",", ";", "|", "&", "s", ")", "]"])
+def test_only_a_sign_in_the_right_place_counts(before):
+    title = f"Sales{before}-2023" if before else "-2023"
+    assert bool(numbers_of(SALES, title=title)[0]) == (before in ("", " ", "(", "[", "{", ":"))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Since 2021, sales rose to 7", "Sales hit 7 after 2021", "From 5 to 7", "2021 to 2023", "7 after 6",
+        "Before 2023 sales were 5", "Sales after 2021: 7", "2021: sales later hit 7", "Sales in 2021 – 2023",
+        "Sales were 5 before 2022", "By 2023 sales had passed 6", "Sales: 5, 6 and 7", "Sales: 2021–2023",
+        "2021: 5", "2022 = 6", "2023: +7", "2021: 5, 2022: 6, 2023: 7", "2021 = 5 and 2022 = 6",
+        "Sales (2021–2023)", "In 2023, sales climbed from 6 to 7",
+    ],
+)  # fmt: skip
+def test_only_a_label_and_value_name_a_row(title):
+    assert not numbers_of(SALES, title=title)[0]
+
+
+@pytest.mark.parametrize("join", [", ", ",", "; ", " and ", " | ", " / "])
+@pytest.mark.parametrize("op", [": ", " = "])
+@pytest.mark.parametrize("labels", [("2022", "2023"), ("North", "South")])
+def test_each_pair_in_a_title_keeps_its_sign(join, op, labels):
+    a, b = labels
+    raw = CHANGES if a == "2022" else "region,change\nNorth,7\nSouth,-7\n"
+    assert not numbers_of(raw, title=f"{a}{op}+7{join}{b}{op}−7")[0]
+    assert "wrong value" in numbers_of(raw, title=f"{a}{op}−7{join}{b}{op}+7")[0]
+    assert "wrong value" in numbers_of(raw, title=f"{a}{op}+7{join}{b}{op}+7")[0]
+    assert "wrong value" in numbers_of(raw, title=f"{a}{op}+7{join}{b}{op}+7.")[0]
+
+
+def test_a_title_can_compare_with_a_row_outside_the_picture():
+    assert not numbers_of(CHANGES, title="2022: +7, 2023: −7", to=2022)[0]
+    assert "wrong value" in numbers_of(CHANGES, title="2022: +7, 2023: +7", to=2022)[0]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Down 5", "Fell by 5", "A drop of 5%", "5% decline", "Lost 5", "A 5% fall", "Change:−5", "(-5)", "[–5]", "{-5}",
+        "A 5 percent drop", "Sales falling 5%", "Down by 5", "Loss of 5", "5% lower", "A decrease of 5",
+        "Change dropped by 5%", "A fall of 5", "A loss of 5%", "Falling by 5",
+    ],
+)  # fmt: skip
+def test_a_fall_can_give_the_size_of_a_loss(title):
+    assert not numbers_of(CHANGES, title=title)[0]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Change 5", "Up 5", "Down +5", "Fell by +5", "A +5% decline", "Down 7, then 5", "5 after a fall",
+        "Change - 5", "Change–5", "Change-5", "2021: 7", "2023 = 7", "2023: 2023", "2022: -5",
+        "2021: -5, 2022: 7, 2023: +7", "Change 8", "Change since 2020", "(-2022)", "–2023", "Change:−2021",
+    ],
+)  # fmt: skip
+def test_a_title_cannot_invent_a_number_or_its_sign(title):
+    assert "title" in numbers_of(CHANGES, title=title)[0]
 
 
 def test_a_measurement_that_needs_more_digits_is_refused():

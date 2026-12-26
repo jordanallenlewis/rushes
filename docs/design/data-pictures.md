@@ -62,8 +62,9 @@ moment is the next word that is still there. The row's `t` and `until` are the f
 `file` (of the row) names the recording those times belong to; without it they are the take's.
 
 **What may be written.** A value is never written into the document. It says which row; the figure is read from the file.
-A number inside the title, the note or a label must be in the columns that are shown or be said in the words the picture covers. The checksum has to match: a file that was changed is a
-picture somebody has to look at again.
+A title takes its numbers from the columns shown. Only explicit pairs such as “2022: +7, 2023: −7” tie a value to a row.
+A note or label can also use a number spoken during the picture. The checksum has to match. If the file changes, somebody
+has to look at the picture again.
 
 **What was read.** `1,234` is a thousand in one country and a little more than one in another. A column is read by what its
 own cells prove (`1,234,567`, `1.234,5`, `0,25`), then by what the other columns prove; coordinates prove nothing, and a decimal point

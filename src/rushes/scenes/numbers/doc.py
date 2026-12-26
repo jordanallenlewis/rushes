@@ -6,7 +6,7 @@ on which word. No value is ever written in it: a row is named, and its figure is
 Invariants:
 - An average covers the whole stretch it names. Test: tests/test_numbers_doc.py::test_an_average_never_loses_rows_outside_the_picture
 - A unit is only written beside the column it belongs to. Test: tests/test_numbers_doc.py::test_a_unit_belongs_to_its_column
-- A number in a title, a note or a label is in the file or was said. Test: tests/test_numbers_doc.py::test_no_number_of_its_own
+- A title uses numbers from the table. Notes and labels can also use spoken numbers. Test: tests/test_numbers_doc.py::test_no_number_of_its_own
 - A file that is not the one the document was made for is refused. Test: tests/test_numbers_doc.py::test_a_changed_file_is_refused
 - The source is always named. Test: tests/test_numbers_doc.py::test_the_source_is_required
 - A column nobody named is drawn only when it is sure which one is meant, and never one the title does not name while it names
@@ -650,16 +650,25 @@ def same(table: Table, row: int, column: str, x: Any) -> bool:
         return False
 
 
-def figures(text: str) -> list[set[float]]:
-    """The numbers written in a text, each with all it can mean (1,234 can be two things, 1,5 only one); the 2 of CO2 is
-    part of a name."""
-    text = re.sub(r"(?<=\d)(?:[-–]|\s+[-–]\s+)(?=\d)", " ", text)
+_NUMBER = r"(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[Ee][+-]?\d{1,3})?"
+_SIGN = r"(?<![^\s(\[{:])[+−–-]"
+_FALL = r"\b(?:down|fell|fall(?:s|en|ing)?|drop(?:s|ped|ping)?|lost|loss|declines?|declined|decreases?|decreased|lower|minus|negative)\b"
+
+
+def figures(text: str, *, title: bool = False) -> list[set[float]]:
+    """Each figure with its possible readings. The 2 of CO2 is part of a name."""
     out = []
-    for found in re.findall(r"(?<![^\W\d_])(?:(?<!\d)[+−–-]\s*[$£€¥₹]?\s*)?(?:\d[\d.,]*|[.,]\d+)(?:[Ee][+-]?\d{1,3})?", text):
-        if c := cell(found.rstrip(".,")):
-            out.append({float(c.point), float(c.comma)})
+    sign = _SIGN + (r"(?=\d)" if title else "")
+    for m in re.finditer(rf"(?<![^\W\d_])({sign})?{_NUMBER}", text):
+        if c := cell(m[0]):
+            values = {float(c.point), float(c.comma)}
+            if title and not m[1]:
+                left, right = text[: m.start()], text[m.end() :]
+                if re.search(rf"{_FALL}(?:\s+(?:by|of))?\s+$", left, re.I) or re.match(rf"(%| percent)?\s+{_FALL}", right, re.I):
+                    values |= {-v for v in values}
+            out.append(values)
         else:
-            out += [{float(v)} for v in re.findall(r"[-+]?\d+", found.replace("−", "-"))]
+            out += [{float(v)} for v in re.findall(r"[-+]?\d+", m[0].replace("−", "-"))]
     return out
 
 
@@ -767,42 +776,28 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         found.append(f"the file has only {max((table.decimals(c) for c in y), default=0)} decimals")
     if len(s.groups) == 2 and set(s.groups[0]["rows"]) & set(s.groups[1]["rows"]):
         found.append("the two groups share rows")
-    known = (
-        spoken(words)
-        | _all((x, *y, doc.get("name", ""), doc.get("reach", "")))
-        | in_file(table, {x, *y, *([doc["name"]] if "name" in doc else [])})
-    )
-    texts = [
-        ("title", doc["title"], None),
-        ("note", doc.get("note", ""), None),
-        *(("label", m.get("label", ""), m.get("k")) for m in [*s.marks, *s.groups]),
-    ]
+    columns = [c for c in (x, *y, doc.get("name"), doc.get("reach")) if c]
+    known = in_file(table, columns) | _all(columns)
+    for part in re.split(r"(?<=[\d%])\s*(?:[,;|/&]|\band\b)(?=\s|[\w ]+[:=])", doc["title"], flags=re.I):
+        amounts = figures(part, title=True)
+        if odd := next((v for v in amounts if not v & known), None):
+            return [*found, f"the title says {max(odd):g}, which is missing from the table"]
+        if y and (pair := re.fullmatch(rf"(.+?)\s*[:=]\s*[+−–-]?{_NUMBER}%?\.?", part.strip())):
+            for r in range(len(table.rows)):
+                if same(table, r, x, pair[1]) and not amounts[-1].intersection(table.number(r, c) for c in y):
+                    return [*found, f"the title gives the wrong value for {pair[1]}"]
+    known |= spoken(words)
+    texts = [("note", doc.get("note", ""), None), *(("label", m.get("label", ""), m.get("k")) for m in [*s.marks, *s.groups])]
     for name, text, k in texts:
-        amounts = figures(text)
-        if strange := [v for v in amounts if not v & known]:
-            found.append(f"the {name} says {min(strange[0]):g}, which is neither in the file nor said here")
-        elif amounts and (why := _wrong_row(s, amounts, k)):
-            found.append(f"the {name} {why}")
+        for choices in figures(text):
+            if not choices & known:
+                found.append(f"the {name} says {min(choices):g}, which is neither in the file nor said here")
+                break
+            if k is not None and not choices.intersection(s.value(k, c) for c in [x, *y]):
+                if any(-v == s.value(k, c) or v in table.column(c).values for c in y for v in choices):
+                    found.append(f"the {name} gives the wrong value for {s.names[k]}")
+                    break
     return found[:8]
-
-
-def _wrong_row(s: Series, amounts: list[set[float]], k: int | None) -> str:
-    """A figure beside one row cannot come from another row."""
-    if k is None:
-        if len(amounts) != 2 or s.table.kind(s.x) != "number":
-            return ""
-        named = [(i, v) for i, r in enumerate(s.rows) for v in amounts if s.table.number(r, s.x) in v]
-        if len(named) != 1:
-            return ""
-        ((k, label),) = named
-        amounts = [v for v in amounts if v != label]
-    actual = {s.value(k, c) for c in s.y}
-    for choices in amounts:
-        if choices & actual or s.table.number(s.rows[k], s.x) in choices:
-            continue
-        if any(-v in actual for v in choices) or any(choices.intersection(s.table.column(c).values) for c in s.y):
-            return f"gives the wrong value for {s.names[k]}"
-    return ""
 
 
 def _side_or_unit(table: Table, c: str) -> str:

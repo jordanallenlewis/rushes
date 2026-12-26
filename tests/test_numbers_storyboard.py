@@ -417,6 +417,36 @@ def test_a_table_is_private_until_show_it(board, client):  # noqa: F811
     assert "internal" not in json.dumps(board.ops())
 
 
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "cli:claude-code", "cli:codex", "openai-compatible"])
+def test_a_preview_sends_only_the_columns_it_uses(board, client, monkeypatch, provider):  # noqa: F811
+    from rushes import llm
+    from rushes.artifacts import write_artifact
+
+    sent = []
+    monkeypatch.setattr("rushes.serve.storyboard._profile", lambda *_: board.prof)
+    monkeypatch.setitem(board.prof.values, "llm.provider", provider)
+    monkeypatch.setitem(board.prof.values, "llm.routing", "")
+    monkeypatch.setattr(llm, "detect_local", lambda cfg: (None, None, "off"))
+    monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "local"))
+    monkeypatch.setattr(llm.Provider, "_send", lambda self, *args: sent.append(args) or "{}")
+    work = board.run / "work/storyboard/work"
+    work.mkdir()
+    write_artifact(work / "sentences.json", "sentences", [{"id": 0, "text": "Yearly change", "t0": 0.0, "t1": 2.0}])
+    table = {"text": "year,change,notes,budget\n2021,1,internal,81234\n2022,2,private,83456\n2023,3,hold until Friday,84567"}
+    file = client.post(URL, json={"table": table}).json()["data"]["file"]
+    assert not sent
+    ask = {"part": A, "table": table, "file": file, "text": "show the yearly change as bars, source NASA"}
+    assert client.post(URL, json=ask).json()["data"]["scene"]
+    ((who, system, user, schema),) = sent
+    assert who == provider
+    assert all(v not in json.dumps(sent) for v in ("internal", "private", "hold until Friday", "81234", "83456", "84567"))
+    assert json.loads(user.split("Table: ")[1].split("\n")[0]) == {
+        "columns": {"year": "year", "change": "number", "notes": "text", "budget": "number"},
+        "first": [{"year": str(2020 + i), "change": str(i)} for i in range(1, 4)],
+    }
+    assert file not in numbers.T.names(board.take) and not rows(board.take)
+
+
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "cli:claude-code", "cli:codex"])
 def test_the_provider_checks_the_storyboard_transcript(board, monkeypatch, provider):
     from rushes import disclosure, llm, origin

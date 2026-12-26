@@ -128,6 +128,7 @@ describe('numbers on a part', () => {
     await fireEvent.input(screen.getByLabelText('Paste a table'), { target: { value: pasted.text } });
     await fireEvent.click(screen.getByText('Use this table'));
     await fireEvent.input(await screen.findByLabelText('What should it show?'), { target: { value: 'bars, source Harbour' } });
+    expect(screen.getByText(/service outside this computer/i).textContent).toContain('only from columns you name or the picture uses');
     await fireEvent.click(screen.getByText('Make the picture'));
     await screen.findByLabelText('The picture as it will play');
     expect(asked[1]).toMatchObject({ table: pasted, file: table.file });

@@ -211,6 +211,7 @@
         {#if table && !table.problem}
           <label class="field"><span class="label">What should it show?</span>
             <textarea rows="2" maxlength="2000" bind:value={text} placeholder="The yearly change as bars, mark 2024, source NASA"></textarea></label>
+          <p class="muted small">When you press Make the picture, a service outside this computer may read your request, the words in this part and each column’s name and kind. It gets sample values only from columns you name or the picture uses.</p>
           <div class="row">
             <button class="btn" class:primary={!doc} disabled={!text.trim() || busy || open} onclick={() => void ask()}>Make the picture</button>
             {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...told }; void attempt(); }}>Fill in the fields</button>{/if}

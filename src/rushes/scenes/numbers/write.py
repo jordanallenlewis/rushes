@@ -6,6 +6,7 @@ and what the table holds. `write` lets a model improve that (``llm``: a local on
 answer passes the same check, and without one the rules' document stands.
 
 Invariants:
+- Only columns the picture uses supply sample values. Test: tests/test_numbers_storyboard.py::test_a_preview_sends_only_the_columns_it_uses
 - A spoken year keeps the position where it was heard. Test: tests/test_numbers_write.py::test_a_repeated_word_stays_on_the_year_it_names
 - What the request asked for in so many words stays as it was asked, whatever a model answers. Test: tests/test_numbers_write.py::test_a_model_cannot_change_what_was_asked_for
 - No model, no answer or a wrong one: the rules' document stays. Test: tests/test_numbers_write.py::test_a_wrong_answer_leaves_the_rules_document
@@ -30,8 +31,8 @@ BEFORE_S, AFTER_S = 1.3, 2.9  # a mark needs as long before it, and after it to 
 SYSTEM = (
     "You turn a request into the document of one animated chart or map for a video. Reply with JSON only, the same fields as the "
     "first version you are given. Rules: one idea. title: the idea in at most seven plain words, no colon. note: what is measured. "
-    "Never write a value: a row is named by its x, and its figure is read from the file. A number in title, note or label must be "
-    "in the table or in the words. marks: the rows of the first version, no other ones, each with "
+    "Never write a value: a row is named by its x, and its figure is read from the file. Title numbers must be in the table. "
+    "A note or label can also use a number in the words. marks: the rows of the first version, no other ones, each with "
     "the word it is said on, taken from the words. averages needs two groups from .. to and no marks. map and globe need columns "
     "of latitude and longitude. Do not change file, source, nor what the request asks for: its kind, columns, stretch and rows."
 )
@@ -146,7 +147,17 @@ def write(cfg: dict[str, Any] | None, text: str, table: Table, words: Sequence[Y
         kept = {k: start[k] for k in ("source", "decimal") if k in start}
         return _times({**got, "file": table.name, **kept}, words)
 
-    about = {k: v for k, v in table.told(start.get("decimal")).about().items() if k in ("columns", "rows", "first")}
+    def kind(column: str) -> str:
+        if table.kind(column) != "number":
+            return "text"
+        return "year" if wish.steps(table, column) == "year" else "number"
+
+    table = table.told(start.get("decimal"))
+    used = [start[k] for k in ("x", "lat", "lon", "reach") if k in start] + start.get("y", [])
+    about = {
+        "columns": {c: kind(c) for c in table.columns},
+        "first": [{c: table.text(r, c) for c in used} for r in range(min(5, len(table.rows)))],
+    }
     said = " ".join(w.text for w in words)
     user = (
         f"Request: {text}\n\nWords said while it is shown: {said}\n\nTable: {json.dumps(about, ensure_ascii=False)}\n\n"
