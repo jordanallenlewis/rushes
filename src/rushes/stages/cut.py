@@ -1368,7 +1368,7 @@ def chapters_out(
     private: Collection[int] = (), named: bool = True, said: Callable[[dict, bool], str] = lambda s, _plays: str(s["text"]),
 ) -> tuple[list[dict], list[str]]:  # fmt: skip
     """The chapters of the edit, or what is wrong with them. A title is not told when one of the ``private`` sentences is in
-    its chapter: it may be made of it. ``named``: a person chose the titles; one of the plan's that is made of a sentence
+    its chapter: it may be made of it. ``named``: a person chose the titles (but for the ones marked ``planned``); one of the plan's that is made of a sentence
     that does not play gives way to a phrase of the chapter that does (``plan_id`` then says which chapter of the plan it is).
     ``said(sentence, True)``: its words that play, ``False``: the ones that do not."""
     S = {s["id"]: s for s in sents}
@@ -1377,6 +1377,7 @@ def chapters_out(
     start = float(body[0]["out0"]) if body and len(body) < len(pieces) else 0.0  # chapter 1 starts after a cold open
     chs: list[dict] = []
     planned: list[int] = []  # the sentence the plan opens each of them on, also one that is out
+    ours: list[bool] = []  # whose title the plan chose
     for c in plan.get("chapters", []):
         title = " ".join(str(c["title"]).split())
         if chs and title.casefold() == chs[-1]["title"].casefold():
@@ -1398,14 +1399,15 @@ def chapters_out(
             continue
         chs.append({"t": t, "title": title, "id": sid})
         planned.append(int(c["id"]))
+        ours.append(not named or bool(c.get("planned")))
     if chs and total - chs[-1]["t"] < gap and len(chs) > 1:
         chs.pop()
-    if not named:
+    if any(ours):
         text = {s["id"]: said(s, True) for s in sents if s["id"] in kept}
         gone = [t for s in sents if (t := said(s, False) if s["id"] in kept else str(s["text"]))]
         out_of_it = lambda title: only_in_what_is_out(title, text.values(), gone)  # noqa: E731
         for k, c in enumerate(chs):
-            if out_of_it(c["title"]):
+            if ours[k] and out_of_it(c["title"]):
                 after = chs[k + 1]["id"] if k + 1 < len(chs) else math.inf
                 # all of that chapter is out and this is where the next one starts: that one's title, if it has a good one
                 there = [p for p in plan["chapters"] if planned[k] < int(p["id"]) <= c["id"] and not out_of_it(str(p["title"]))]
@@ -1413,9 +1415,9 @@ def chapters_out(
                 title = title or chapter_title([t for i, t in text.items() if c["id"] <= i < after], k + 1)
                 planned[k] = int(there[-1]["id"]) if there else planned[k]
                 chs[k] = c | {"title": title, "plan_id": planned[k]}
-        same = {k for k in range(1, len(chs)) if chs[k]["title"].casefold() == chs[k - 1]["title"].casefold()}
-        chs = [c for k, c in enumerate(chs) if k not in same]
-        planned = [i for k, i in enumerate(planned) if k not in same]
+        for k in range(1, len(chs)):
+            if ours[k] and "plan_id" in chs[k] and chs[k]["title"].casefold() == chs[k - 1]["title"].casefold():
+                chs[k]["title"] = f"Part {k + 1}"  # dropping it could leave too few, and then none is published
     t0 = chs[0]["t"] if chs else 0.0  # the rules count from the first chapter (timeline.master_chapters publishes 0:00)
 
     def told(k: int) -> str:

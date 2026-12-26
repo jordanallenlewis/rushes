@@ -77,7 +77,8 @@ words of a spoken sentence always stay. Any other line is left out here (`spoken
 a [loud moment](cut.md#loud-moments-without-words), or, in a recording in which nobody is heard at all, where it is 20 dB
 louder than its quiet parts. The detector misses real voices there, so the line stays in the transcript and `made_up`
 judges it: only the recogniser's own hint written back is left out, listed, and can be brought back; everything else plays
-and you are asked about it (in Review, or by a note in the storyboard). Under an even noise all through a recording, a
+and you are asked about it (in Review, or by a note in the storyboard). In a take joined from clips the voice of the other clips counts too: a clip that is
+loud from start to end is listened to once more, and what the edit then hears in addition is named. Under an even noise all through a recording, a
 voice the detector and the aligner both miss is still left out, with the notice. Without the detector (it comes with
 faster-whisper) everything stays.
 

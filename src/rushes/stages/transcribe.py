@@ -828,18 +828,18 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
     return vhash([HEAR, engine, model, amode, context, *asked])[:12]
 
 
-def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False) -> dict:
+def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False, over: float | None = None) -> dict:
     """Listen to one sound: ``{words, gaps, left, record, ran}``. The storyboard and the full edit both listen with this, so
     both have the same words. ``gaps``: speech that was not understood (``t0``, ``t1``, ``speech_s``). ``local``: on this
     computer only, not on a worker. Words are never taken from sound in which nobody speaks: a recogniser makes them up
     there (engines, wind, music); ``left`` are the words left out for this. Where something much louder than the voice
     hides it (``loud_moments``), nobody heard is no proof: those lines stay, and the cut and the storyboard judge them by
-    ``voice_activity.made_up``."""
+    ``voice_activity.made_up``. ``over``: the level (dB) that counts as loud, for a clip of a take whose voice is known."""
     from ..engines.asr import kept_loaded  # noqa: PLC0415
 
     spans = voice_activity.speech_spans(wav16) if wav16.is_file() else None
     with kept_loaded(), _Letters(wav16) if amode == "ctc" and wav16.is_file() else contextlib.nullcontext() as letters:
-        return _hear(ctx, wav16, engine, amode, local, spans, letters)
+        return _hear(ctx, wav16, engine, amode, local, spans, letters, over)
 
 
 def _hear(
@@ -850,6 +850,7 @@ def _hear(
     local: bool,
     spans: list[tuple[float, float]] | None,
     letters: _Letters | None,
+    over: float | None = None,
 ) -> dict:
     """``hear`` in sound where somebody speaks (``spans``)."""
     prompt = verbatim_prompt(ctx, amode)
@@ -883,7 +884,7 @@ def _hear(
         import soundfile as sf  # noqa: PLC0415
 
         y, rate = sf.read(str(wav16), dtype="float32")
-        loud = loud_moments.hides_a_voice(y, rate, voice_activity.near(words, spans))
+        loud = loud_moments.hides_a_voice(y, rate, voice_activity.near(words, spans), over)
     said = voice_activity.spoken(words, spans, loud)  # after the aligner, which hears a voice too quiet for the detector
     left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
     words, gaps = said, []
@@ -915,7 +916,9 @@ def _in_time(words: list[dict], end: float) -> list[dict]:
     return kept
 
 
-def _hear_from(ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end: float | None) -> dict:
+def _hear_from(
+    ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end: float | None, over: float | None = None
+) -> dict:
     """``hear`` one clip of a joined take: the sound from ``start`` to ``end`` (s), with its times on the take's clock."""
     import tempfile  # noqa: PLC0415
 
@@ -925,8 +928,30 @@ def _hear_from(ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end
         clip = Path(tmp) / "voice16.wav"
         x, rate = sf.read(str(wav16), start=round(start * 16000), stop=None if end is None else round(end * 16000), dtype="int16")
         sf.write(clip, x, rate)
-        got = hear(ctx, clip, engine, amode)
+        got = hear(ctx, clip, engine, amode, over=over)
     return got | {k: hearing.moved(got[k], start) for k in ("words", "gaps", "left")}
+
+
+def _hidden_lines(wav16: Path, got: dict, listen: Callable[[float, float | None, float], dict]) -> dict:
+    """The kept transcripts of the clips of a take with what they left out only because each was judged by itself: a clip that
+    is loud from start to end has nothing of its own to be loud against, but the take has the voice of its other clips."""
+    import soundfile as sf  # noqa: PLC0415
+
+    spans = voice_activity.speech_spans(wav16)
+    heard = voice_activity.near(got["words"], spans)
+    if spans is None or not heard or not (got["left"] or got["skipped"]):
+        return got
+    y, rate = sf.read(str(wav16), dtype="float32")
+    over = loud_moments.over_the_voice(y, rate, heard)
+    for start, end in got["skipped"]:
+        part = y[round(start * rate) : None if end is None else round(end * rate)]
+        if loud_moments.hides_a_voice(part, rate, [], over):
+            one = listen(start, end, over)
+            got = got | {k: got[k] + one[k] for k in ("words", "gaps", "left")}
+    back = voice_activity.spoken(got["left"], [], loud_moments.hides_a_voice(y, rate, heard, over))
+    there = {id(w) for w in back}
+    words = sorted([*got["words"], *map(dict, back)], key=lambda w: w["t0"])
+    return got | {"words": words, "left": [w for w in got["left"] if id(w) not in there]}
 
 
 def _voice_seconds(ctx: Ctx) -> float | None:
@@ -1079,6 +1104,8 @@ def transcribe(ctx: Ctx) -> None:
         else:
             log("transcribe: this is the sound the storyboard was made from; its transcript is used")
             from_board = {"from": "storyboard", "board_said": hearing.kept_said(ctx, hear_key(ctx, eng, amode))}
+            if len(hearing.sources(ctx)) > 1:
+                got = _hidden_lines(wav16, got, partial(_hear_from, ctx, wav16, eng, amode))
             if got["again"]:  # clips it kept no transcript of
                 from_board["listened_to"] = names = [hearing.sources(ctx)[n][0].name for n in got["again"]]
                 log(f"transcribe: listened to {', '.join(names)} here")

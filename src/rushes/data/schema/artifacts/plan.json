@@ -22,6 +22,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "planned": {
+            "const": true,
+            "description": "edits.json has the title the plan chose: the cut may rename the chapter when it is made of a sentence that does not play"
           }
         },
         "required": [

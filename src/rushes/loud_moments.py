@@ -78,8 +78,8 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict], over: float | None = N
         spoken[int(w["t0"] / HOP) : int(w["t1"] / HOP) + 1] = True
     if not len(level):
         return []
-    if over is None:
-        over = float(np.median(level[spoken] if spoken.any() else level)) + OVER_DB  # nobody speaks: louder than the rest
+    if over is None:  # nobody speaks: louder than the rest
+        over = float(np.median(level[spoken] if spoken.any() else level)) + OVER_DB
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
     ends, gaps = 0.0, []
     for w in sorted(words, key=lambda w: w["t0"]):
@@ -107,12 +107,21 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict], over: float | None = N
     return out
 
 
-def hides_a_voice(y: np.ndarray, rate: int, heard: Sequence[dict]) -> list[Span]:
+def over_the_voice(y: np.ndarray, rate: int, heard: Sequence[dict]) -> float:
+    """The level (dB) a loud moment reaches beside the voice of ``heard``."""
+    at = [_levels(y[int(w["t0"] * rate) : int(w["t1"] * rate) + round(HOP * rate)], rate) for w in heard]
+    return float(np.median(np.concatenate(at))) + OVER_DB
+
+
+def hides_a_voice(y: np.ndarray, rate: int, heard: Sequence[dict], over: float | None = None) -> list[Span]:
     """Where it is so loud that the speech detector can miss somebody. ``heard``: the words with a voice under them. With
-    none there is no voice to measure against: then it is what stands far over the quiet of the recording itself."""
+    none there is no voice to measure against: then it is what stands far over the quiet of the recording itself. ``over``: the level that is loud beside the voice of
+    the take this recording is a clip of; then it counts by itself."""
     level = _levels(y, rate)
     if not len(level):
         return []
+    if over is not None:
+        return [span for span, _ in find(y, rate, [], over)]
     return [span for span, _ in find(y, rate, heard, None if heard else float(np.percentile(level, 10)) + OVER_QUIET_DB)]
 
 

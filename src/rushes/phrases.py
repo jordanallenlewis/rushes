@@ -329,8 +329,9 @@ def chapter_title(texts: list[str], n: int) -> str:
 
 def only_in_what_is_out(title: str, plays: Iterable[str], out: Iterable[str]) -> bool:
     """Whether a title is made of what the edit left out (``out``) and not of what plays: it stands there word for word,
-    whatever hesitations lie between, or most of its words are said nowhere else. The plan names things before the cut
-    decides what plays."""
+    whatever hesitations lie between, or most of its words, or a name in it, are said nowhere else. The plan names things
+    before the cut decides what plays."""
+    out = list(out)
     said = lambda text: [w.lower() for w in tokens(text) if w.lower() not in FILLERS]  # noqa: E731
     line = lambda text: f" {' '.join(said(text))} "  # noqa: E731
     want, played, gone = line(title), [line(t) for t in plays], [line(t) for t in out]
@@ -340,7 +341,8 @@ def only_in_what_is_out(title: str, plays: Iterable[str], out: Iterable[str]) ->
         return True
     heard, lost = ({stem(w) for t in texts for w in t.split()} for texts in (played, gone))
     words = [stem(w) for w in want.split() if not is_function(w)]
-    return 2 * sum(w in lost - heard for w in words) > len(words)
+    names = {stem(w) for t in out for w in tokens(t)[1:] if w[:1].isupper() and not is_function(w)}
+    return bool(names & (lost - heard) & set(words)) or 2 * sum(w in lost - heard for w in words) > len(words)
 
 
 def human_title(name: str) -> str | None:

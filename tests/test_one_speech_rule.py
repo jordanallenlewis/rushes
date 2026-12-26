@@ -6,6 +6,7 @@ import json
 import sys
 import types
 
+import numpy as np
 import pytest
 import soundfile as sf
 
@@ -195,6 +196,62 @@ def test_the_storyboard_hears_a_clip_in_which_nobody_is_heard_like_the_edit(tmp_
     got, doc = _storyboard(tmp_path, ctx)
     assert _text(got["words"]) == _text(full["words"]) != ""
     assert any("tower" in b["heard"]["text"] for b in doc["beats"])
+
+
+def test_a_line_the_noise_hides_at_the_end_is_not_cut_off(tmp_path, heard):
+    """A recogniser often leaves the full stop out there: the recording goes on for 20 s, and the launch stays."""
+    ctx, _ = heard(_said("Here we go", 13.5, 0.4, 0.35))
+    _, doc = _storyboard(tmp_path, ctx)
+    assert "Here we go" in " ".join(b["heard"]["text"] for b in doc["beats"])
+    assert any(not b["heard"]["text"] for b in doc["beats"]) and len(_silent(build_edl(ctx))) >= 1
+
+
+@pytest.mark.parametrize("voice", [[], [(8.0, 8.3)]], ids=["nobody", "one word"])
+@pytest.mark.parametrize("roar", [(6.0, 26.0), (11.0, 23.0)], ids=["all of the clip", "a part of it"])
+def test_a_loud_clip_joined_to_talk_keeps_its_lines_with_a_storyboard_too(tmp_path, heard, monkeypatch, roar, voice):
+    """By itself a clip that is loud all through has nothing to be loud against; the take has the voice of the other clip."""
+    from rushes import hearing
+
+    talk = [("We", 1.0, 1.9), ("start", 2.0, 2.9), ("now.", 3.0, 3.9)]
+    at = 8.0 if voice else 12.0
+    line = _said("Watch out it is coming down now.", at, 0.4, 0.35)
+    y = _noise([roar], 26.0, [(a, b) for _, a, b in talk])
+    y[6 * RATE :] += 0.02 * _noise([(0.0, 20.0)], 20.0, [])  # a loud room under it
+    y = np.convolve(y, np.ones(8) / 4, "same").astype("float32")  # nothing near the end of the band, as in a real recording
+    ctx, _ = heard(line, spans=[(1.0, 3.9), *voice], count=talk)
+    clips = {"a.wav": (0.0, 6.0), "b.wav": (6.0, 26.0)}
+
+    def where(wav):
+        frames = sf.info(str(wav)).frames
+        a, b = next((s for s in clips.values() if frames == int((s[1] - s[0]) * RATE)), (0.0, 26.0))
+        return a, [(max(x, a) - a, min(z, b) - a) for x, z in [(1.0, 3.9), *voice] if x < b and z > a]
+
+    def recognise(_ctx, wav, *_, **__):
+        a, b = where(wav)[0], where(wav)[0] + sf.info(str(wav)).duration
+        return [{"w": w, "t0": t0 - a, "t1": t1 - a} for w, t0, t1 in [*talk, *line] if a <= t0 < b]
+
+    for module in ("rushes.voice_activity.speech_spans", "rushes.transcript_fit.speech_spans"):
+        monkeypatch.setattr(module, lambda wav: where(wav)[1])
+    monkeypatch.setattr(T, "faster_whisper", recognise)
+    for name, (a, b) in clips.items():
+        sf.write(ctx.take / name, y[int(a * RATE) : int(b * RATE)], RATE)
+        r = read.look_at_file(
+            ctx.take / name, ctx.take, ctx.take / "_rushes" / "hashes.json", ctx.take / "_rushes" / read.LOOK_DIR
+        )
+        read.hear_words(r, ctx.for_stage("storyboard"), 1)
+    sf.write(ctx.w("voice.wav"), y, RATE)
+    ctx.w("voice16.wav").unlink()
+    write_artifact(ctx.w("ingest.json"), "ingest", {
+        "main": str(ctx.take / "a.wav"), "duration": 26.0, "width": 1280, "height": 720, "fps": 25.0,
+        "clips": [{"file": n, "t0": a, "t1": b} for n, (a, b) in clips.items()],
+    })  # fmt: skip
+    assert hearing._looked(ctx)
+    T.transcribe(ctx.for_stage("transcribe"))
+    record = json.loads(ctx.w("transcribe.json").read_text(encoding="utf-8"))
+    words = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
+    assert record["from"] == "storyboard"
+    assert _text(words) == "We start now. Watch out it is coming down now."
+    assert words[3]["t0"] == pytest.approx(at, abs=0.01)
 
 
 @pytest.mark.parametrize(

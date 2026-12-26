@@ -272,7 +272,7 @@ def _starts(rows: list[tuple[Path, float, float | None]], wav16: Path) -> list[f
 
 def kept(ctx: Ctx, wav16: Path, key: str, listen: Callable[[float, float | None], dict]) -> dict | None:
     """The transcript the storyboard kept of this take's sound (``stages.transcribe.hear``), on the take's clock, or None:
-    no storyboard, another sound track or other settings. Clips of a joined take without one are listened to by
+    no storyboard, another sound track or other settings. ``skipped``: from and to of the clips nobody listened to. Clips of a joined take without one are listened to by
     ``listen(from, to)``, but only when it is known where every clip lies; ``again`` holds their numbers."""
     rows = _looked(ctx)
     docs = [_heard(own, key) for own, _, _ in rows]
@@ -281,11 +281,13 @@ def kept(ctx: Ctx, wav16: Path, key: str, listen: Callable[[float, float | None]
     starts = _starts(rows, wav16)
     if starts is None:
         return None
-    out: dict[str, Any] = {"words": [], "gaps": [], "left": [], "record": {}, "ran": {}, "again": []}
+    out: dict[str, Any] = {"words": [], "gaps": [], "left": [], "record": {}, "ran": {}, "again": [], "skipped": []}
     for n, (doc, start) in enumerate(zip(docs, starts)):
         end = starts[n + 1] if n + 1 < len(starts) else None
         if doc is None:
             out["again"].append(n)
+        elif doc.get("engine") == "none":
+            out["skipped"].append((start, end))  # nobody was heard in it, so no recogniser was asked
         one = listen(start, end) if doc is None else _placed(doc, start, end)
         for k in ("words", "gaps", "left"):
             out[k] += one[k]

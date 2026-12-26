@@ -142,6 +142,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             int(prof.get("retakes.min_shared_words", 3)),
         ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
         gone, made_up = removed_words(r, sents, prof), set(r.get("made_up") or [])
+        unvoiced = set(r.get("unvoiced") or [])
         # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
         no_start, no_end = (
             {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
@@ -153,7 +154,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             if not idx:
                 continue
             flag = "made_up" if made_up.issuperset(range(s["w0"], s["w1"] + 1)) else (flags.get(s["id"]) or [None])[0]
-            if s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
+            # words the noise hides often come without a full stop: that says nothing about how the recording ends
+            if s is sents[-1] and not unvoiced.issuperset(range(s["w0"], s["w1"] + 1)) and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
             whole = _apart(words, idx, r.get("unclear") or [])
             parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]

@@ -193,6 +193,13 @@ def plan(ctx: Ctx) -> None:
         log("plan: rules chapters and topic (plan.llm = false)")
     if ed.get("chapters"):
         chs = [{"id": int(c["id"]), "title": str(c["title"])} for c in ed["chapters"]]
+        # Review writes the whole list when one title changes: the others are still the plan's, and the cut may rename them
+        ours = rule_chapters(sents, cut, float(ctx.p("plan.chapter_every", 120)), float(ctx.p("plan.chapter_min_gap", 10)))
+        if ctx.w("plan_llm.json").exists():
+            asked = read_artifact(ctx.w("plan_llm.json"), "plan_llm").get("chapters") or []
+            ours += [{"id": c["id"], "title": clean(str(c["title"]), "chapter")} for c in asked]
+        own = {(int(c["id"]), " ".join(str(c["title"]).split()).casefold()) for c in ours}
+        chs = [c | ({"planned": True} if (c["id"], str(c["title"]).casefold()) in own else {}) for c in chs]
         src = "edits.json"
         tier = {"tier": "edits.json", "why": "chapters set by hand in edits.json", "attempts": []}
     elif not ctx.p("plan.chapters", True):

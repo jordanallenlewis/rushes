@@ -57,10 +57,24 @@ def test_a_chapter_is_named_after_what_plays_of_it(tmp_path, monkeypatch):
 
 
 def test_a_title_a_person_wrote_stays(tmp_path, monkeypatch):
-    own = [{"id": 0, "title": "Intro"}, {"id": 1, "title": "Secret merger numbers"}]
+    own = [{"id": 0, "title": "Intro"}, {"id": 1, "title": "Merger numbers, twice"}]
     edits = {"schema": "rushes.edits/2", "cut": [1, 2], "chapters": own}
     _, edl, title = _made(tmp_path, monkeypatch, edits, **{"package.title": "Secret merger numbers"})
-    assert [c["title"] for c in edl["chapters"]] == ["Intro", "Secret merger numbers"] and title == "Secret merger numbers"
+    assert [c["title"] for c in edl["chapters"]] == ["Intro", "Merger numbers, twice"] and title == "Secret merger numbers"
+
+
+def test_one_renamed_chapter_does_not_freeze_the_plans_other_titles(tmp_path, monkeypatch):
+    """Review writes the whole list of chapters when one title changes. The others are still the plan's."""
+    (tmp_path / "plan").mkdir()
+    ctx, _, _ = _made(tmp_path / "plan", monkeypatch, {})
+    planned = read_artifact(ctx.w("plan.json"), "plan")["chapters"]
+    assert any("merger" in c["title"].lower() for c in planned[1:])
+    written = [planned[0] | {"title": "How it all began"}, *planned[1:]]
+    (tmp_path / "again").mkdir()
+    edits = {"schema": "rushes.edits/2", "cut": [1, 2], "chapters": written}
+    _, edl, _ = _made(tmp_path / "again", monkeypatch, edits)
+    titles = [c["title"] for c in edl["chapters"]]
+    assert titles[0] == "How it all began" and not any(w in t.lower() for t in titles for w in OUT)
 
 
 def _chapters(tmp_path, monkeypatch, planned, edits):
@@ -107,5 +121,6 @@ def test_what_makes_a_title_one_of_a_line_that_is_out():
     assert only_in_what_is_out("Use the data", plays, out)  # word for word but for the "uh", though "data" plays
     assert only_in_what_is_out("The merger master's rain", plays, out)  # most of it is said nowhere else
     assert not only_in_what_is_out("Master of rain and weather", plays, out)  # one word of an aside does not spoil it
+    assert only_in_what_is_out("Rain and weather in Oslo", plays, [*out, "I was in Oslo then."])  # but a name does
     assert not only_in_what_is_out("Rain data", plays, [*out, "Rain data is late."])  # what plays says it too
     assert not only_in_what_is_out("Intro", plays, out) and not only_in_what_is_out("", plays, out)
