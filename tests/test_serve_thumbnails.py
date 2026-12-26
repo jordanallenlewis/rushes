@@ -157,3 +157,48 @@ def test_the_single_entry_stays_under_the_changes():
     got = changed(now, {"candidate": 2, "text": "ONLY THIS ONE"})
     assert got == {**now, "candidates": [{"candidate": 2, "text": "ONLY THIS ONE"}]}
     assert changed(got, {"candidate": 2, "text": None}) == now
+
+
+def _designed(box: Box) -> None:
+    """The run has made two thumbnails from ideas, and an older one without."""
+    run = box.take / "_rushes" / "talking-head"
+    (run / "out").mkdir(exist_ok=True)
+    items = [{"file": f"thumbnail_{n}.jpg", "design": {"format": "statement"}} for n in (1, 2)] + [{"file": "thumbnail_3.jpg"}]
+    doc = {"items": items, "ideas": [{"id": "i1"}, {"id": "i4"}], "layouts": [{"id": "statement"}, {"id": "number"}]}
+    doc["formats"] = {"chart": {"fits": False, "why": "no numbers are said that make a line"}}
+    (run / "out" / "thumbnails.json").write_text(json.dumps(doc))
+
+
+def test_a_layout_and_an_idea_can_be_chosen(root):  # noqa: F811
+    box = _box(root, [[]] * 4)
+    _designed(box)
+    assert _post(box, candidate=1, text="WHY ICE MELTS", frame=2).status_code == 202
+    assert _post(box, candidate=2, format="number").status_code == 202
+    first, second = box.edits()["thumbnail"]["candidates"]
+    assert second == {"candidate": 2, "format": "number"}
+    _designed(box)
+    assert _post(box, candidate=2, idea="i4").status_code == 202
+    assert box.edits()["thumbnail"]["candidates"] == [first, {"candidate": 2, "idea": "i4"}], "an idea brings its own layout"
+    _designed(box)
+    assert _post(box, candidate=1, idea="i1").status_code == 202
+    assert box.edits()["thumbnail"]["candidates"][0] == {"candidate": 1, "frame": 2.0, "idea": "i1"}, "and its own words"
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ({"candidate": 1, "format": "poster"}, "The layout is one of"),
+        ({"candidate": 1, "idea": "../i1"}, "The idea is one of"),
+        ({"candidate": 1, "format": "chart"}, "no numbers are said that make a line"),
+        ({"candidate": 1, "format": "before_after"}, "does not fit this video"),
+        ({"candidate": 1, "idea": "i9"}, "not one of this video"),
+        ({"candidate": 3, "format": "number"}, ""),
+    ],
+)
+def test_a_layout_or_an_idea_that_cannot_be_is_refused(root, body, said):  # noqa: F811
+    box = _box(root, [])
+    _designed(box)
+    before = box.edits()
+    r = box.c.post(URL, json=body, headers=AUTH)
+    assert r.status_code == 400 and said in r.text
+    assert box.edits() == before and box.starts() == []
