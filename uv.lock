@@ -4078,7 +4078,7 @@ provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag",
 
 [package.metadata.requires-dev]
 desktop-cuda = [
-    { name = "nvidia-cublas", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = "<13.4.3" },
+    { name = "nvidia-cublas", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = "<13.4.2" },
     { name = "nvidia-cublas-cu12", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = "<12.9.3" },
     { name = "nvidia-cuda-nvrtc", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "nvidia-cuda-runtime", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
