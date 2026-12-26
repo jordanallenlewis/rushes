@@ -28,6 +28,8 @@ You get three things in the folder it names at the end:
 3. **Fresh judges compare.** Three for every pair, each with another way of looking. A judge gets two things called P and Q
    and is never told that there are versions. Every question is new and remembers nothing. Each judge is asked twice, with
    the places swapped; an opinion that changes with the order counts as a tie. More than half of the judges decide a recording.
+   Storyboard pictures come from footage the edit keeps. When a clip covers part of a beat, the preview shows what
+   comes before it, the clip and what comes after it, in order.
 4. **The judges are checked.** Between the real pairs are pairs whose answer is known: a result of either version beside a
    deliberately spoiled copy. The spoiled one has to lose at least 8 times out of 10 and may never win. The copies are
    spoiled in many ways that pull in opposite directions: one is brighter, one darker, one longer, one shorter. So a judge
@@ -44,6 +46,7 @@ You get three things in the folder it names at the end:
 
 - a version made nothing: it crashed twice, the computer stopped it, it took too long or did not know a setting;
 - its result cannot be read;
+- the edits differ but the words and pictures in the preview do not show the difference;
 - one side was made without the model that the other side had, even in part;
 - the service refused a question about it, or no more than half of the judges gave a usable answer.
 
@@ -64,8 +67,8 @@ report then says which one and why. A key is used only for the service your sett
 holds another one with `--judge api_key_env=NAME`. When your settings say that nothing leaves this computer
 (`llm.routing = local`), that holds for the judge as well, unless you add `--judge routing=`. And when Rushes picks
 a service per job (`llm.routing = first` or `best`), only services you approved (`llm.services`) are asked, and none when
-you keep judging here (`llm.pins` with `judge=local` or `judge=off`). Naming a service with `--judge provider=` approves it
-for this run.
+you keep judging here (`llm.pins` with `judge=local`). Naming a service with `--judge provider=` approves it
+for this run. With `judge=off`, no model is asked to judge, even on this computer.
 
 **Pictures are shown only when you allow it**: with `llm.frames` in your settings, or for the judge alone with `--judge
 frames=true`. Signed-in programs get words only, as everywhere in Rushes, until you add that to the command. Then it is
@@ -85,7 +88,7 @@ The command ends with:
 
 The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
 `--set llm.provider=none` compares the built-in rules alone. The judge stays the connected model whatever you set here;
-only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`, a service left out of `llm.services`)
+only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`, `judge=off`, a service left out of `llm.services`)
 holds for it as well.
 
 Ten recordings need about 200 to 230 short questions. A model on your computer gets them one at a time, a service four at a
@@ -112,12 +115,14 @@ command ends with 3. After your last vote you can look at what the judges said.
 
 `--recordings FILE` takes a list like [`examples/taste/recordings.toml`](../../examples/taste/recordings.toml), with
 `folder` instead of `url`. Each has to be another recording: two that hold the same film, whatever its name, are
-refused. A jingle in both is fine.
+refused. Shared project notes and metadata are fine. A shared jingle is fine when both folders contain video.
 
 Your own recordings are **judged** only by a model on this computer, never by a service. **Making** the storyboards or
 thumbnails is something else: that is done by the model your Rushes is connected to, as always. If that is a service, it
-gets the words of your recordings, and the pictures too if you allowed them. The command says so before it starts;
-`--set llm.provider=none` keeps everything here. An entry with a `url` counts as your own, too, unless its `licence` starts
+can get the words of your recordings, and the pictures too if you allowed them. The command lists those services before
+it starts, even with `--no-judge`. To use the rules alone, set `--set llm.provider=none`. For thumbnails, also set
+`--set thumbnails.creative.provider=none` if you chose a separate program for them.
+An entry with a `url` counts as your own, too, unless its `licence` starts
 with `CC0` or `public domain`.
 
 ## What it does not tell

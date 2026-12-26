@@ -19,6 +19,7 @@ from typing import Any
 
 from rushes import examples
 from rushes.cache import atomic_write, file_lock
+from rushes.media import AUDIO_EXT, VIDEO_EXT
 
 from . import made
 from .clean import cleaner
@@ -127,33 +128,15 @@ def digest(folder: Path) -> str:
     return h.hexdigest()
 
 
-BESIDE = {
-    ".json",
-    ".toml",
-    ".txt",
-    ".md",
-    ".srt",
-    ".vtt",
-    ".csv",
-    ".pdf",
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".webp",
-    ".gif",
-    ".heic",
-    ".svg",
-}
-
-
-SOUNDS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff"}
+SOUNDS = AUDIO_EXT | {".aif", ".aiff"}
 
 
 def _films(folder: Path) -> dict[str, str]:
     """{checksum: name} of every film of a take, whatever the files are called; of its sounds when there is no film."""
-    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() not in BESIDE]
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")]
     out = {}
-    for p in [p for p in files if p.suffix.lower() not in SOUNDS] or files:
+    films = [p for p in files if p.suffix.lower() in VIDEO_EXT]
+    for p in films or [p for p in files if p.suffix.lower() in SOUNDS]:
         with p.open("rb") as f:
             out[hashlib.file_digest(f, "sha256").hexdigest()] = p.name
     return out

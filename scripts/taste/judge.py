@@ -27,7 +27,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from rushes import llm, procs
+from rushes import llm, procs, roles
 from rushes.agent import claude_code, codex, detect
 from rushes.util import extract_json, is_loopback
 
@@ -303,9 +303,7 @@ def question(what: str, about: str, p: Side, q: Side, number: int, pictures: boo
         if pictures:
             shown.append(jpeg(side.sheet(name)))
     if pictures:
-        kind = (
-            "one still per part, with its number" if isinstance(p, Storyboard) or isinstance(q, Storyboard) else "the thumbnails"
-        )
+        kind = "stills in order, numbered by part" if isinstance(p, Storyboard) or isinstance(q, Storyboard) else "the thumbnails"
         lines.append(f"\nThe first picture belongs to P, the second to Q: {kind}.")
     return system, "\n".join([*lines, "\nWhich one is better?"]), shown
 
@@ -404,6 +402,12 @@ def named(cfg: dict[str, Any], usual: dict[str, Any], given: list[str]) -> dict[
 
 def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
     """(settings of every connected model, one service each, in the order Rushes would ask them; why there is none)."""
+    pin = roles.pins(cfg).get("judge")
+    if cfg.get("job", "judge") == "judge" and pin == "off":
+        return [], "judging is switched off"
+    if cfg.get("job"):
+        tiers, why = llm.tiers(cfg)
+        return [tier.provider.cfg for tier in tiers], why
     skip = ("routing", "services", "pins", "job", "images", "named", "programs_see")
     plain = {k: v for k, v in cfg.items() if k not in skip}
     provider, out, why = str(cfg.get("provider") or "auto"), [], ""
@@ -416,8 +420,7 @@ def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
     if provider != "auto":
         out.append({**plain, "provider": provider})
     if cfg.get("routing") in ("first", "best"):  # only services the person approved in the settings
-        # a job the person pinned to this computer, or switched off, goes to no service
-        approved = [] if {"judge=local", "judge=off"} & set(cfg.get("pins") or []) else cfg.get("services") or []
+        approved = [] if pin == "local" else cfg.get("services") or []
         out = [
             r
             for r in out
@@ -426,7 +429,7 @@ def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
         why = why or "llm.services approves none"
         names = [s for s in approved if not cfg.get("named") and s in detect.TEXT_PROGRAMS and s != provider]
         out += [{**plain, "provider": s, "model": "", "base_url": "", "api_key_env": ""} for s in names]
-    if cfg.get("routing") == "local":  # the person's rule: nothing leaves this computer
+    if cfg.get("routing") == "local":
         here = [c for c in out if c["provider"] == "openai-compatible" and is_loopback(str(c.get("base_url") or ""))]
         if len(here) < len(out) or not out:
             why = "llm.routing = local: nothing leaves this computer, and no model that may judge is on it"

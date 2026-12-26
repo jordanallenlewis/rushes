@@ -95,10 +95,11 @@ def measure(side: Side) -> dict[str, float]:
         return _of_pictures(side.pictures) | {"pictures": len(side.pictures)}
     parts, seconds = len(side.parts), sum(p.seconds for p in side.parts)
     words = sum(len(p.heard.split()) for p in side.parts)
-    drawn = {id(p.picture): p.picture or _no_picture() for p in side.parts}  # a picture shown twice is measured once
+    pictures = [pic for p in side.parts for pic in p.pictures]
+    drawn = {id(pic): pic or _no_picture() for pic in pictures}  # a picture shown twice is measured once
     one = {k: _of_pictures([im]) for k, im in drawn.items()}
-    shown = [one[id(p.picture)] for p in side.parts]
-    return {k: sum(row[k] for row in shown) / parts for k in shown[0]} | {
+    shown = [one[id(pic)] for pic in pictures]
+    return {k: sum(row[k] for row in shown) / len(shown) for k in shown[0]} | {
         "seconds": seconds,
         "parts": parts,
         "words": words,

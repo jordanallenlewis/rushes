@@ -35,6 +35,8 @@ def _side(s: Side) -> dict:
         when = f"{_clock(at)}, {p.seconds:.0f} s"
         parts.append({"when": when, "heard": p.heard, "seen": p.seen, "words": p.words, "join": p.join,
                       "picture": _data(p.picture or _no_picture(), 400, 72)})  # fmt: skip
+        if p.more:
+            parts[-1]["more"] = [_data(pic or _no_picture(), 400, 72) for pic in p.more]
         at += p.seconds
     return {"parts": parts, "long": f"{_clock(at)} long"}
 

@@ -710,6 +710,138 @@ def test_other_pictures_are_another_storyboard():
     assert a == b and not views.same(a, b) and views.same(a, board(["one"]))
 
 
+def test_stills_come_from_the_parts_that_play(tmp_path, monkeypatch):
+    (tmp_path / "take.mp4").touch()
+    times = []
+    monkeypatch.setattr(views, "_still", lambda file, t, kept, room: times.append(t))
+    for start in range(10):
+        for kind in ("scene", "speaker"):
+            beat = {
+                "at": {"file": "take.mp4", "t0": start, "t1": start + 12},
+                "heard": {"text": "Here.", "trims": [[start + 1, start + 2], [start + 3, start + 6]]},
+                "plays": {"s": 8},
+                "seen": {"kind": kind},
+            }
+            views.storyboard({"beats": [beat]}, (tmp_path,), tmp_path)
+            assert times.pop() == start + 8
+    beat["heard"]["trims"] = [[0, 100]]
+    with pytest.raises(views.Unknown):
+        views.storyboard({"beats": [beat]}, (tmp_path,), tmp_path)
+
+
+def test_a_missing_frame_is_never_replaced_by_an_earlier_one(tmp_path, monkeypatch):
+    film = tmp_path / "take.mp4"
+    film.touch()
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(stdout=b""))
+    assert views._still(film, 7, tmp_path) is None
+    assert len(calls) == 1
+
+
+@needs_ffmpeg
+def test_a_seek_cannot_land_in_the_cut_after_it(tmp_path):
+    film = tmp_path / "slow.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x36:d=2:r=2", str(film)], check=True)
+    beat = {
+        "at": {"file": film.name, "t0": 0.1, "t1": 1.1},
+        "heard": {"text": "Here.", "trims": [[0.4, 1]]},
+        "plays": {"s": 0.4},
+    }
+    assert views.storyboard({"beats": [beat]}, (tmp_path,), tmp_path).parts[0].picture is None
+
+
+def test_every_change_of_picture_is_shown_in_order(tmp_path, monkeypatch):
+    times = []
+    for name in ("take.mp4", "bread.mp4", "oven.mp4"):
+        (tmp_path / name).touch()
+
+    def still(file, t, kept, room):
+        times.append((file.name, t))
+        return Image.new("RGB", (64, 36), (len(times) * 40, 0, 0))
+
+    monkeypatch.setattr(views, "_still", still)
+    beat = {
+        "at": {"file": "take.mp4", "t0": 10, "t1": 22},
+        "plays": {"s": 10},
+        "heard": {"text": "The first loaf.", "trims": [[11, 13]]},
+        "seen": {
+            "kind": "clip",
+            "file": "bread.mp4",
+            "from": 3,
+            "start": {"t": 14},
+            "hold": 2,
+            "more": [{"kind": "clip", "file": "oven.mp4", "from": 6, "start": {"t": 18}, "hold": 2}],
+            "otherwise": {"kind": "speaker"},
+        },
+    }
+    result = views.storyboard({"beats": [beat]}, (tmp_path,), tmp_path)
+    assert times == [("take.mp4", 13), ("bread.mp4", 4), ("take.mp4", 17), ("oven.mp4", 7), ("take.mp4", 21)]
+    assert result.text().count("speaker") == 3 and result.text().count("first loaf") == 1
+    assert result.sheet("").height > board(["one"]).sheet("").height
+    assert json.dumps(page._side(result)).count("data:image") == 5
+    beat["seen"] = {"kind": "missing", "say": "SECRET", "until_then": {"kind": "scene"}}
+    assert "SECRET" not in views.storyboard({"beats": [beat]}, (tmp_path,), tmp_path).text()
+    beat["seen"] = {"kind": "clip", "file": "take.mp4", "from": 30}
+    views.storyboard({"beats": [beat]}, (tmp_path,), tmp_path)
+    assert times[-1] == ("take.mp4", 35)
+
+
+def test_matching_stills_do_not_make_different_edits_the_same(tmp_path):
+    def build(name, **changes):
+        def edit(beats):
+            beats[0]["seen"] = {"kind": "clip", "file": "loaf.mp4", "from": 1, "hold": 2, **changes}
+
+        return made_by(tmp_path / name, lines=["Bread."], change=edit)
+
+    original = build("original")
+    assert settled(tmp_path, build("copy"), original)["outcome"] == "same"
+    for i in range(1, 21):
+        pair = settled(tmp_path, build(str(i), hold=2 + i / 10), original)
+        assert not pair["settled"] and pair["new"].text() != pair["old"].text()
+    for i, change in enumerate(({"from": 2}, {"file": "cake.mp4"}, {"start": {"t": 1}})):
+        assert settled(tmp_path, build(f"other{i}", **change), original).get("outcome") != "same"
+
+
+def test_the_judge_only_gets_the_finished_views(tmp_path):
+    Image.new("RGB", (64, 36), "red").save(tmp_path / "SECRET.png")
+    beat = {
+        "at": {"file": "take.mp4", "t0": 0, "t1": 5},
+        "plays": {"s": 4},
+        "heard": {"text": "Bread.", "trims": [[2, 3]]},
+        "seen": {"kind": "still", "file": "SECRET.png", "why": "a note"},
+    }
+    doc = {"beats": [beat, dict(beat, keep=False, heard={"text": "SECRET"})]}
+    first = views.storyboard(doc, (tmp_path,), tmp_path)
+    assert "SECRET" not in first.text()
+    beat["seen"]["why"] = "other words"
+    assert views.same(first, views.storyboard(doc, (tmp_path,), tmp_path))
+    beat["heard"]["trims"] = [[1, 2]]
+    assert not views.same(first, views.storyboard(doc, (tmp_path,), tmp_path))
+
+
+@pytest.mark.parametrize("field", ["at", "heard", "camera", "cards", "next", "plays"])
+def test_a_decision_that_cannot_be_seen_is_not_a_tie(tmp_path, field):
+    changes = {
+        "at": {"file": "other.mp4", "t0": 0, "t1": 4},
+        "heard": {"text": GOOD[0], "trims": [[1, 1.1]]},
+        "camera": {"kind": "push-in", "amount": 2},
+        "cards": [{"text": "Bread", "t": 1}],
+        "next": {"join": "dissolve", "s": 1},
+        "plays": {"from": 0, "s": 4.01},
+    }
+    old = made_by(
+        tmp_path / "old",
+        change=lambda b: b[0].update(camera={"kind": "push-in"}, cards=[{"text": "Bread"}], next={"join": "dissolve"}),
+    )
+    doc = recordings.load(tmp_path / "old/storyboard.json")
+    doc["beats"][0][field] = changes[field]
+    new = made_by(tmp_path / "new", change=lambda b: b.__setitem__(0, doc["beats"][0]))
+    pair = settled(tmp_path, new, old)
+    assert pair.get("outcome") != "same"
+    if pair["new"].text() == pair["old"].text():
+        assert pair["settled"] and pair["outcome"] is None
+
+
 @needs_ffmpeg
 def test_a_still_belongs_to_its_film_and_not_to_a_name(tmp_path):
     seen = []

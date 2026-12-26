@@ -86,7 +86,9 @@ function side(name, s, chosen) {
   const list = el("ol");
   s.parts.forEach((p, k) => {
     const row = el("li"), text = el("div");
-    row.append(image(p.picture, "Picture of part " + (k + 1)), text);
+    const pictures = el("div");
+    for (const pic of [p.picture, ...(p.more || [])]) pictures.append(image(pic, "Picture of part " + (k + 1)));
+    row.append(pictures, text);
     text.append(el("p", "when", p.when), el("p", "", p.heard || "No words"));
     if (p.words) text.append(el("p", "words", p.words));
     text.append(el("p", "soft", "Seen: " + p.seen));

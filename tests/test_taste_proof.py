@@ -636,6 +636,83 @@ def test_only_approved_services_are_asked(mine):
     ] == ["openai"]
 
 
+@pytest.mark.parametrize("routing", ["first", "best", "local", ""])
+@pytest.mark.parametrize("provider", ["auto", "openai-compatible", "openai", "anthropic", PROGRAM])
+def test_judge_off_stops_before_any_connection(mine, tmp_path, monkeypatch, routing, provider):
+    cfg = settings_for((), provider=provider, routing=routing, pins=["judge=off"], frames=True)
+    monkeypatch.setattr(llm, "detect_local", lambda *a, **kw: pytest.fail("looked for a judge"))
+    monkeypatch.setattr(judge, "_models", lambda row: pytest.fail("contacted a judge"))
+    for pictures in (True, False):
+        with pytest.raises(judge.NoJudge, match="off"):
+            judge.find(cfg, tmp_path, False, pictures, 1, QUIET)
+    assert not judge.services({**cfg, "job": "judge"})[0]
+
+
+def test_another_restriction_cannot_revive_a_disabled_judge(mine):
+    cfg = settings_for(["provider=openai"], provider="auto", routing="first", pins=["judge=off"])
+    restricted = bench._forbidden(cfg, {"pins": ["judge=local"]}, [])
+    assert judge.services(restricted)[0] == []
+
+
+@pytest.mark.parametrize("routing", ["first", "best"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize(
+    "pins, warned",
+    [
+        (["judge=local"], True),
+        (["judge=off"], True),
+        (["storyboard=local"], False),
+        (["storyboard=off"], False),
+        (["storyboard=auto", "judge=off"], True),
+    ],
+)
+def test_warning_follows_the_storyboard_job(mine, take, tmp_path, monkeypatch, routing, provider, pins, warned):
+    settings_for((), provider=provider, routing=routing, services=[provider], pins=pins)
+    monkeypatch.setattr(llm, "detect_local", lambda *a, **kw: (None, None, "none here"))
+    monkeypatch.setattr(bench.examples, "_safe_destination", lambda p: Path(p).resolve())
+    monkeypatch.setattr(versions, "freeze", lambda *a: SimpleNamespace(key="version"))
+    messages = []
+    monkeypatch.setattr(bench, "say", messages.append)
+
+    def compare(args, recs, own, both, cfg, model, work, out, notes, tidy):
+        assert model == warned
+        assert any(provider in line for line in notes if line in messages) == warned
+        return 0
+
+    monkeypatch.setattr(bench, "_compare", compare)
+    bench.main(["storyboards", "a", "b", "--recordings", str(take), "--work", str(tmp_path), "--no-judge"])
+
+
+def test_thumbnail_warning_includes_the_jobs_before_judging(mine, take, tmp_path, monkeypatch):
+    settings_for((), provider="openai", routing="first", services=["openai"], pins=["judge=off", "storyboard=local"])
+    monkeypatch.setattr(bench.examples, "_safe_destination", lambda p: Path(p).resolve())
+    monkeypatch.setattr(versions, "freeze", lambda *a: SimpleNamespace(key="version"))
+    notes = []
+    monkeypatch.setattr(bench, "_compare", lambda *a: notes.extend(a[-2]) or 0)
+    args = ["thumbnails", "a", "b", "--recordings", str(take), "--work", str(tmp_path), "--no-judge"]
+    bench.main(args)
+    assert "openai" in notes[0] and "pictures" not in notes[0]
+    notes.clear()
+    bench.main([*args, "--set", "plan.llm=false", "--set", "thumbnails.creative.provider=none"])
+    assert not notes
+
+
+def test_a_skipped_thumbnail_step_cannot_send_words(mine):
+    settings_for((), provider="openai", routing="first", services=["openai"], pins=["concept=off", "judge=off"])
+    profile = bench.profiles.load("talking-head", overrides=['stages.skip=["plan"]'])
+    assert all(row["provider"] != "openai" for row in bench._makers("thumbnails", profile))
+
+
+def test_the_warning_names_only_services_that_can_get_pictures(mine, take, tmp_path, monkeypatch):
+    settings_for((), provider="openai", routing="best", services=["openai", PROGRAM], frames=True, pins=["judge=off"])
+    monkeypatch.setattr(bench.examples, "_safe_destination", lambda p: Path(p).resolve())
+    monkeypatch.setattr(versions, "freeze", lambda *a: SimpleNamespace(key="version"))
+    notes = []
+    monkeypatch.setattr(bench, "_compare", lambda *a: notes.extend(a[-2]) or 0)
+    bench.main(["storyboards", "a", "b", "--recordings", str(take), "--work", str(tmp_path)])
+    assert PROGRAM in notes[0] and "pictures only to openai," in notes[0]
+
+
 def test_settings_for_making_by_rules_do_not_drop_a_restriction(mine, monkeypatch, tmp_path):
     """``--set llm.provider=none`` leaves the judge connected; every other ``--set llm.`` still holds for it."""
     got = {}
@@ -952,6 +1029,18 @@ def test_a_malformed_list_of_recordings_is_said_plainly(tmp_path, text, why):
     for path in (file, tmp_path / "none.toml"):
         with pytest.raises(SystemExit, match="cannot be read"):
             recordings.listed(path)
+
+
+def test_only_shared_recordings_count_as_duplicates(take):
+    rows = [(r, Path(r.raw["folder"])) for r in recordings.listed(take)[:2]]
+    for _, folder in rows:
+        for ext in "xmp XMP xml prproj edl fcpxml drp db nfo srt ini yml log cue lrc sbv ass aae thm bak".split():
+            (folder / f"project.{ext}").write_text("same notes")
+    assert recordings.twice(rows) is None
+    for _, folder in rows:
+        (folder / "take.mp4").unlink()
+        (folder / "voice.WAV").write_bytes(b"same sound")
+    assert "voice.WAV" in recordings.twice(rows)
 
 
 def test_one_recording_under_two_names_is_refused(run, tmp_path):

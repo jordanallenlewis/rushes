@@ -35,7 +35,7 @@ from pathlib import Path
 from taste import clean, count, page, plain, pool, recordings, versions, views
 from taste import judge as judging
 
-from rushes import examples, profiles
+from rushes import examples, profiles, roles
 from rushes.cache import atomic_write, file_lock
 from rushes.contract import RushesError
 from rushes.util import user_cache_dir
@@ -110,6 +110,8 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
             }
         elif views.same(sides["new"], sides["old"]):
             pair |= {"settled": "both made exactly the same", "outcome": "same"}
+        elif views.same_preview(sides["new"], sides["old"]):
+            pair |= {"settled": "not measured because the words and pictures do not show how the edits differ", "outcome": None}
         if not pair["settled"]:
             pair["differ"] = plain.differ(plain.measure(sides["new"]), plain.measure(sides["old"]), 0.25)
         if pair["settled"]:
@@ -345,12 +347,43 @@ def _forbidden(cfg: dict, maker: dict, given: list[str]) -> dict:
     keys = {j.split("=")[0].strip() for j in given}
     if "services" not in keys:
         cfg = {**cfg, "services": [s for s in cfg.get("services") or [] if s in (maker.get("services") or [])]}
-    if "pins" not in keys:
-        cfg = {
-            **cfg,
-            "pins": [*(cfg.get("pins") or []), *(p for p in maker.get("pins") or [] if p in ("judge=local", "judge=off"))],
-        }
+    if "pins" not in keys and roles.pins(cfg).get("judge") != "off":
+        pin = roles.pins(maker).get("judge")
+        if pin in ("local", "off"):
+            cfg = {**cfg, "pins": [*cfg.get("pins", []), f"judge={pin}"]}
     return cfg
+
+
+def _makers(what: str, profile: profiles.Profile) -> list[dict]:
+    """The jobs that can use a model while making this result, including the steps before thumbnails."""
+    cfg = profile.section("llm")
+    routed = cfg.get("routing")
+    rows = []
+    jobs = {"storyboard": cfg.get("frames")}
+    if what == "thumbnails":
+        skip = profile.get("stages.skip") or []
+        jobs = {}
+        if "retakes" not in skip and profile.get("retakes.enabled") and (routed or profile.get("retakes.llm")):
+            jobs["retakes"] = False
+        if "plan" not in skip:
+            if profile.get("plan.llm"):
+                jobs["plan"] = False
+            if routed:
+                jobs["ideas"] = False
+        if "package" not in skip and profile.get("package.llm"):
+            jobs["package"] = False
+        if "thumbnails" not in skip:
+            creative = profile.get("thumbnails.creative.provider")
+            if not routed and creative in judging.detect.TEXT_PROGRAMS:
+                rows.append({"provider": creative, "frames": False})
+            elif creative != "none":
+                jobs["concept"] = not routed and profile.get("thumbnails.creative.send_frames")
+            if profile.get("thumbnails.judge.provider") == "auto" and profile.get("thumbnails.count") > 1:
+                jobs["judge"] = cfg.get("frames") if routed else profile.get("thumbnails.judge.send_frames")
+    for job, frames in jobs.items():
+        for row in judging.services({**cfg, "job": job})[0]:
+            rows.append({**row, "frames": frames and roles.SERVICES[row["provider"]].frames})
+    return rows
 
 
 def compare(args: argparse.Namespace) -> int:
@@ -359,6 +392,8 @@ def compare(args: argparse.Namespace) -> int:
     own = any(r.own for r in recs)
     say(f"{some(len(recs), 'recording')} of {some(len({r.kind for r in recs}), 'kind')}")
     maker = profiles.load("talking-head", overrides=args.set).section("llm")
+    if args.what == "thumbnails" and not maker.get("routing") and roles.pins(maker).get("judge") == "off":
+        args.set = [*args.set, "thumbnails.judge.provider=none"]
     # --set is about making: it neither chooses the judge nor allows it anything, but what it forbids holds for both
     sets = [s for s in args.set if not s.strip().startswith("llm.")]
     sets += [
@@ -368,21 +403,35 @@ def compare(args: argparse.Namespace) -> int:
     ]
     usual = profiles.load("talking-head", overrides=sets).section("llm")
     cfg = _forbidden(_judge_settings(args, usual, sets), maker, args.judge)
-    tidy = clean.cleaner(maker, usual, cfg)
     both = {"old": versions.freeze(args.old, work, say), "new": versions.freeze(args.new, work, say)}
-    connected = judging.services(maker)[0]
+    makers = {
+        name: _makers(args.what, profiles.load(name, hardware=args.hardware, overrides=args.set))
+        for name in dict.fromkeys(r.profile for r in recs)
+    }
+    connected = any(makers.values())
+    tidy = clean.cleaner(maker, usual, cfg, *(row for rows in makers.values() for row in rows))
     notes = []
-    if own and (far := [j for j in (judging.Judge(r, work) for r in connected) if not j.here]):
-        what = "words, and pictures," if any(j.cfg.get("frames") for j in far) else "words"
-        notes.append(f"Making the {args.what} sends the {what} of your own recordings to {' or '.join(j.name for j in far)}, as your settings allow. "
-                     "--set llm.provider=none keeps them on this computer.")  # fmt: skip
+    private = {r.profile for r in recs if r.own}
+    services = (judging.Judge(row, work) for name, rows in makers.items() if name in private for row in rows)
+    far = [j for j in services if not j.here]
+    if far:
+        names = " or ".join(dict.fromkeys(j.name for j in far))
+        pictures = " or ".join(dict.fromkeys(j.name for j in far if j.cfg.get("frames")))
+        what = "words and pictures" if pictures == names else "words"
+        if pictures and pictures != names:
+            names += f" and pictures only to {pictures}"
+        local = "--set llm.provider=none"
+        if args.what == "thumbnails":
+            local += " --set thumbnails.creative.provider=none"
+        notes.append(tidy(f"Making the {args.what} sends the {what} of your own recordings to {names}, as your settings allow. "
+                          f"{local} keeps them on this computer."))  # fmt: skip
         say(notes[-1])
     choice = json.dumps([[r.id for r in recs], args.set, args.hardware, sorted(args.judge), args.judges, args.no_judge])
     name = f"{args.what}-{both['old'].key[:8]}-{both['new'].key[:8]}-{hashlib.sha256(choice.encode()).hexdigest()[:6]}"
     out = examples._safe_destination(args.out) if args.out else work / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
     with alone(out):
-        return _compare(args, recs, own, both, cfg, bool(connected), work, out, notes, tidy)
+        return _compare(args, recs, own, both, cfg, connected, work, out, notes, tidy)
 
 
 def _compare(
@@ -415,7 +464,9 @@ def _compare(
 
     judge, stopped, open_ = None, None, [p for p in pairs if not p["settled"]]
     if args.no_judge:
-        notes.append("No model was asked, as you wished. The page is there for your own votes.")
+        notes.append("No model was asked to judge, as you wished. The page is there for your own votes.")
+    elif roles.pins(cfg).get("judge") == "off":
+        notes.append("Judging is switched off, so you can vote on the page yourself.")
     elif any(not p["known"] for p in open_):
         judge = _find(args, cfg, work, own, notes)
     if judge and not judge.pictures:

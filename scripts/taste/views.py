@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import random
 import re
 import subprocess
@@ -21,6 +22,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from rushes import fonts
+from rushes.storyboard import edits, run_on
 
 from .recordings import load
 
@@ -44,11 +46,17 @@ class Part:
     words: str = ""  # on the screen
     join: str = ""  # how it goes over into the next one; a plain cut is not worth a word
     picture: Image.Image | None = field(default=None, compare=False)
+    more: tuple[Image.Image | None, ...] = field(default=(), compare=False)
+
+    @property
+    def pictures(self) -> tuple[Image.Image | None, ...]:
+        return (self.picture, *self.more)
 
 
 @dataclass(frozen=True)
 class Storyboard:
     parts: tuple[Part, ...]
+    decisions: tuple = field(default=(), repr=False)
 
     def text(self) -> str:
         rows, at = [f"{len(self.parts)} parts, {_clock(sum(p.seconds for p in self.parts))} long"], 0.0
@@ -62,18 +70,19 @@ class Storyboard:
         return "\n".join(rows)
 
     def sheet(self, label: str) -> Image.Image:
-        """One still per part, numbered, in reading order."""
-        cols = 4 if len(self.parts) > 3 else max(1, len(self.parts))
+        """One still per view, numbered by part, in reading order."""
+        cells = [(n, pic) for n, p in enumerate(self.parts, 1) for pic in p.pictures]
+        cols = min(4, len(cells))
         w = (SHEET_W - 16) // 4
-        cells = [_fit(p.picture or _no_picture(), (w - 16, round((w - 16) * 9 / 16))) for p in self.parts]
-        h = cells[0].height + 44
+        size = (w - 16, round((w - 16) * 9 / 16))
+        h = size[1] + 44
         sheet = Image.new("RGB", (16 + cols * w, 64 + h * -(-len(cells) // cols)), GREY)
         _label(sheet, label)
         d = ImageDraw.Draw(sheet)
-        for k, cell in enumerate(cells):
+        for k, (n, picture) in enumerate(cells):
             x, y = 16 + k % cols * w, 60 + k // cols * h
-            d.text((x, y), str(k + 1), font=_font(22, True), fill=INK)
-            sheet.paste(cell, (x, y + 28))
+            d.text((x, y), str(n), font=_font(22, True), fill=INK)
+            sheet.paste(_fit(picture or _no_picture(), size), (x, y + 28))
         return sheet
 
 
@@ -144,51 +153,47 @@ def _checksum(path: Path, _size: int, _changed: int) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()[:20]
 
 
-def _still(path: Path, t: float, kept: Path) -> Image.Image | None:
+def _still(path: Path, t: float, kept: Path, room: float = 1.0) -> Image.Image | None:
     """One frame of a recording, kept for the next time."""
     if path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         with Image.open(path) as im:
             return ImageOps.exif_transpose(im).convert("RGB")
     info = path.stat()
-    dst = kept / f"{_checksum(path, info.st_size, info.st_mtime_ns)}-{round(t * 100)}.jpg"
+    dst = kept / f"{_checksum(path, info.st_size, info.st_mtime_ns)}-{t:.6f}-{room:.6f}.jpg"
     if not dst.is_file():
         kept.mkdir(parents=True, exist_ok=True)
-        for at in (t, max(0.0, t - 1.0), 0.0):  # the last moment of a file often has no frame of its own
-            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{at:.2f}", "-i", str(path), "-frames:v", "1"]
-            got = subprocess.run([*cmd, "-vf", "scale=768:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"],
-                                 capture_output=True).stdout  # fmt: skip
-            if got:
-                part = dst.with_suffix(f".{random.getrandbits(32):08x}.part")
-                part.write_bytes(got)
-                part.replace(dst)
-                break
-        else:
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.6f}", "-i", str(path), "-frames:v", "1"]
+        got = subprocess.run([*cmd, "-vf", f"trim=end={room:.6f},scale=768:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"],
+                             capture_output=True).stdout  # fmt: skip
+        if not got:
             return None
+        part = dst.with_suffix(f".{random.getrandbits(32):08x}.part")
+        part.write_bytes(got)
+        part.replace(dst)
     with Image.open(dst) as im:
         return im.convert("RGB")
 
 
-def _shown(seen: dict, at: dict, folders: tuple[Path, ...], seconds: float) -> tuple[str, Path | None, float]:
+def _shown(seen: dict, at: dict, folders: tuple[Path, ...], middle: float) -> tuple[str, Path | None, float]:
     """(in words, the file it comes from, the second in it) of what a part shows."""
     kind = _one_line(seen.get("kind") or "speaker")
     shows = _one_line(seen.get("shows")).rstrip(".")
-    if kind == "missing":
-        until = _shown(seen.get("until_then") or {"kind": "speaker"}, at, folders, seconds)
-        return f"a shot that still has to be filmed: {_one_line(seen.get('say')).rstrip('.')}; until then {until[0]}", *until[1:]
     if kind == "sound":
         return "no picture", None, 0.0
     if kind in ("speaker", "scene"):
         what = "the speaker on camera" if kind == "speaker" else "what was filmed at that moment"
-        return what + (f": {shows}" if shows else ""), _found(at["file"], folders), float(at["t0"]) + seconds / 2
+        return what + (f": {shows}" if shows else ""), _found(at["file"], folders), middle
     # a clip, a still, or a kind of picture this file does not know yet: what it shows and what it is made from
     named = next((str(seen[k]) for k in ("file", "picture", "image", "path") if isinstance(seen.get(k), str)), "")
     file = _found(named, folders)
-    stem = _one_line(re.sub(r"[-_]+", " ", Path(named).stem)) if file and file.parent == folders[0] else ""
+    stem = (
+        _one_line(re.sub(r"[-_]+", " ", Path(named).stem))
+        if file and file.parent == folders[0] and kind not in edits.PICTURES
+        else ""
+    )
     # the name of a recording says something; the name a version gave its own picture could tell which version it is
     what = shows or _one_line(seen.get("say") or seen.get("text")) or (f"another recording: {stem}" if stem else f"a {kind}")
-    later = [_shown(m, at, folders, seconds)[0] for m in seen.get("more") or [] if isinstance(m, dict)]
-    hold = float(seen.get("hold") or seconds)
-    return "; then ".join([what, *later]), file, float(seen.get("from") or 0.0) + min(1.0, hold / 2)
+    return what, file, middle
 
 
 def _found(name: object, folders: tuple[Path, ...]) -> Path | None:
@@ -207,24 +212,93 @@ class Unknown(Exception):
     """The result has another shape than this file knows: that says nothing about how good it is."""
 
 
+def _filmed(seen: dict, spans: list[list[float]], start: float, stop: float) -> tuple[dict, float, float, float]:
+    """At a cut the next frame belongs to the stretch after the cut."""
+    played = (start + stop) / 2
+    duration = stop - start
+    for a, b in spans:
+        if played < b - a - 1e-6:
+            return seen, duration, a + played, min(b - a - played, duration / 2)
+        played = max(0.0, played - (b - a))
+    raise Unknown("the storyboard gives no kept footage for this moment")
+
+
+def _moments(b: dict, seconds: float) -> list[tuple[dict, float, float, float]]:
+    """Each view, its length, where to seek and how long until the next cut."""
+    at, seen = b["at"], b.get("seen") or {"kind": "speaker"}
+    if seen.get("kind") == "missing":
+        seen = seen.get("until_then") or {"kind": "speaker"}
+    t0 = float(at["t0"])
+    t1 = float(at.get("t1", t0 + seconds))
+    trims = b["heard"].get("trims", [])
+    if not (0 <= t0 < t1 < math.inf and 0 < seconds < 86400) or any(not 0 <= a < z < math.inf for a, z in trims):
+        raise Unknown("the times of this part cannot be read")
+    spans = edits._spans(None, t0, t1, sorted(trims))
+    end = round(sum(z - a for a, z in spans), 6)
+    if not end:
+        raise Unknown("the storyboard leaves no footage in this part")
+    own = (
+        seen.get("file") == at["file"]
+        and seen.get("from", t0) == t0
+        and not any(k in seen for k in ("hold", "otherwise", "start", "more"))
+    )
+    if own or seen.get("kind", "speaker") in ("speaker", "scene", "sound"):
+        return [_filmed(seen, spans, 0, end)]
+    behind = seen.get("otherwise") or {"kind": "speaker"}
+    inserts = [seen, *seen.get("more", [])]
+    starts = [edits.r3(run_on.played(spans, item["start"]["t"])) if item.get("start") else 0.0 for item in inserts]
+    result = []
+    cursor = 0.0
+    for item, start, stop in zip(inserts, starts, [*starts[1:], end], strict=True):
+        hold, offset = float(item.get("hold", end)), float(item.get("from", 0))
+        if not (cursor <= start < stop and 0 < hold < math.inf and 0 <= offset < math.inf):
+            raise Unknown("the storyboard gives no usable times for a picture")
+        if cursor < start:
+            result.append(_filmed(behind, spans, cursor, start))
+        cursor = min(round(start + hold, 9), stop)
+        half = (cursor - start) / 2
+        result.append((item, cursor - start, offset + half, half))
+    if cursor < end:
+        result.append(_filmed(behind, spans, cursor, end))
+    return result
+
+
+def _decisions(value: Any) -> Any:
+    """Keep the exact choices separate from their explanations and from the rounded preview."""
+    if isinstance(value, dict):
+        return {k: _decisions(v) for k, v in value.items() if k != "why"}
+    if isinstance(value, list):
+        return tuple(map(_decisions, value))
+    return value
+
+
 def storyboard(doc: dict, folders: tuple[Path, ...], kept: Path) -> Storyboard:
     def part(b: dict, seconds: float) -> Part:
-        text, file, t = _shown(b.get("seen") or {"kind": "speaker"}, b["at"], folders, seconds)
+        moments = _moments(b, seconds)
+        descriptions, pictures = [], []
+        for seen, duration, middle, room in moments:
+            text, file, t = _shown(seen, b["at"], folders, middle)
+            descriptions.append(f"{text} for {duration:g} s" if len(moments) > 1 else text)
+            pictures.append(_still(file, t, kept, room) if file else None)
+        text = ", then ".join(descriptions)
         if b.get("camera"):
             text += "; the picture moves in slowly"
         cards = " / ".join(_one_line(x) for c in b.get("cards") or [] for x in (c.get("text"), c.get("sub")) if x)
         join = JOINS.get(str((b.get("next") or {}).get("join") or ""), "")
-        return Part(seconds, _one_line(b["heard"]["text"], 4000), text, cards, join, _still(file, t, kept) if file else None)
+        return Part(seconds, _one_line(b["heard"]["text"], 4000), text, cards, join, pictures[0], tuple(pictures[1:]))
 
     try:
-        parts = tuple(part(b, float(b["plays"]["s"])) for b in doc["beats"])
-        if not all(0 <= p.seconds < 86400 for p in parts):
-            raise ValueError("a part without a length")
-        if not 0 < len(parts) <= PARTS_MOST:
-            raise ValueError(f"{len(parts)} parts")
+        beats = [b for b in doc["beats"] if b.get("keep", True)]
+        parts = tuple(part(b, float(b["plays"]["s"])) for b in beats)
+        if not 0 < sum(len(p.pictures) for p in parts) <= PARTS_MOST:
+            raise Unknown("the storyboard has no pictures or too many to show")
+    except Unknown:
+        raise
     except Exception as e:  # noqa: BLE001 - whatever a version may write, it is not a reason to end the comparison
-        raise Unknown(f"its storyboard has a shape that cannot be read ({type(e).__name__}: {str(e)[:120]})") from e
-    return Storyboard(parts)
+        raise Unknown("its storyboard cannot be read") from e
+    fields = ("at", "plays", "heard", "seen", "camera", "cards", "type", "next", "chapter")
+    decisions = [{k: b.get(k) for k in fields} for b in beats]
+    return Storyboard(parts, _decisions([decisions, doc.get("music"), doc.get("chapters"), doc.get("spelling")]))
 
 
 def side(what: str, made: dict, take: Path, kept: Path) -> Side:
@@ -244,12 +318,18 @@ def side(what: str, made: dict, take: Path, kept: Path) -> Side:
     return Thumbnails(tuple(pictures))
 
 
-def _drawn(p: Part) -> tuple | None:
-    return (p.picture.size, p.picture.tobytes()) if p.picture else None
+def _drawn(p: Part) -> list:
+    return [(im.size, im.tobytes()) if im else None for im in p.pictures]
 
 
 def same(a: Side, b: Side) -> bool:
-    """Nothing to choose between: the two are the same to somebody who looks."""
+    if isinstance(a, Storyboard) and isinstance(b, Storyboard) and a != b:
+        return False
+    return same_preview(a, b)
+
+
+def same_preview(a: Side, b: Side) -> bool:
+    """Whether a judge would see the same words and pictures."""
     if isinstance(a, Storyboard) or isinstance(b, Storyboard):
         both = isinstance(a, Storyboard) and isinstance(b, Storyboard)
         return both and a.text() == b.text() and all(_drawn(p) == _drawn(q) for p, q in zip(a.parts, b.parts, strict=True))
@@ -378,7 +458,11 @@ def _one_three_times(t: Thumbnails) -> Thumbnails:
 
 
 def _tones(s: Storyboard, spoil: Callable[[Image.Image], Image.Image]) -> Storyboard:
-    return replace(s, parts=tuple(replace(p, picture=spoil((p.picture or _no_picture()).convert("RGB"))) for p in s.parts))
+    def changed(p: Part) -> Part:
+        first, *more = (spoil((im or _no_picture()).convert("RGB")) for im in p.pictures)
+        return replace(p, picture=first, more=tuple(more))
+
+    return replace(s, parts=tuple(map(changed, s.parts)))
 
 
 def _lines_mixed(s: Storyboard) -> Storyboard:
@@ -468,7 +552,7 @@ def _loud_screen(s: Storyboard) -> Storyboard:
 def _bare(s: Storyboard) -> Storyboard:
     """The first picture stands all the time, with nothing on it."""
     one = replace(s.parts[0], seen=s.parts[0].seen.partition("; the picture moves")[0])
-    return replace(s, parts=tuple(replace(p, seen=one.seen, picture=one.picture, words="", join="") for p in s.parts))
+    return replace(s, parts=tuple(replace(p, seen=one.seen, picture=one.picture, more=(), words="", join="") for p in s.parts))
 
 
 def worse(what: str, s: Side, number: int) -> tuple[str, Side, Side]:
