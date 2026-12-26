@@ -60,9 +60,9 @@ rushes run ./my-take --set llm.provider=openai-compatible --set llm.base_url=htt
 rushes run ./my-take --set llm.provider=none
 ```
 
-When the model and Rushes share one graphics card, the model's memory is freed after the last question of a run, and
-you can make that question an early one. A
-llama.cpp server with a single model cannot do that: use its router mode or a short idle sleep
+When the model and Rushes share one graphics card, a model that Rushes loaded is freed after the last question of a run,
+unless another program uses it, and you can make that question an early one. For a server that works for Rushes alone, set
+`llm.release = "always"`. A llama.cpp server with a single model cannot free it: use its router mode or a short idle sleep
 ([how](../models.md#give-the-memory-back)).
 
 ## Local generation

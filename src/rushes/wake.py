@@ -57,6 +57,7 @@ _MODELS: dict[str, "Model"] = {}
 def reset() -> None:
     with _LOCK:
         _MODELS.clear()
+    llm_release.reset()
 
 
 class Model:
@@ -131,7 +132,9 @@ class Model:
                 llm.forget(self.base)
                 up, model = llm.probe(self.base, llm.detect_timeout(self.cfg), strict=False)
             if up:
-                self._one_token(model, end)
+                self.name = self.cfg.get("model") or model or "local"
+                with llm_release.question(self.cfg, self.base, self.name, self.run):
+                    self._one_token(end)
                 state = "ready"
         except urllib.error.HTTPError:
             state = "ready"  # it answers; what it has against the request, the first real question will tell
@@ -140,8 +143,7 @@ class Model:
         llm.forget(self.base)  # the name of the model may only be known now
         self._end(state)
 
-    def _one_token(self, model: str | None, end: float) -> None:
-        self.name = self.cfg.get("model") or model or "local"
+    def _one_token(self, end: float) -> None:
         body = {
             "model": self.name,
             "messages": [{"role": "user", "content": "Hi"}],
@@ -259,8 +261,9 @@ def asks(ctx: Ctx, stage: str) -> bool:
     if stage in (ctx.p("stages.skip") or []) or ctx.p("llm.provider", "auto") == "none":
         return False
     if stage == "thumbnails":
-        parts = ("thumbnails.creative.provider", "thumbnails.judge.provider")
-        return ctx.p("thumbnails.count", 0) != 0 and any(ctx.p(k) == "auto" for k in parts)
+        concept, judge = ctx.p("thumbnails.creative.provider"), ctx.p("thumbnails.judge.provider")
+        concept = "auto" if routing and concept != "none" else concept  # as thumbs.creative does: the services decide
+        return ctx.p("thumbnails.count", 0) != 0 and "auto" in (concept, judge)
     if stage == "shorts":
         return routing and ctx.p("shorts.count", 0) != 0 and not chosen_shorts(ctx.take)  # chosen: nobody is asked
     return stage in STAGE_JOBS and bool(ctx.p(f"{stage}.llm") or (routing and stage == "retakes"))

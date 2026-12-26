@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from .. import procs
+from .. import llm_release, procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
 from ..events import TERMINAL
@@ -370,6 +370,7 @@ class Runs:
                 self._signal(run, signal.SIGKILL)
             run.reaped = True
             procs.close_job(run.proc)  # Windows: what the run left behind ends here
+        llm_release.wake_left(run.proc.pid)  # a killed run could not do it: other programs may want the model
         rc = run.proc.wait()
         for t in readers:
             t.join(timeout=10)
@@ -422,6 +423,8 @@ class Runs:
             self._need_live(run, "pause")
             self._signal(run, signal.SIGSTOP)
             run.state = "paused"
+        # it cannot wake the model server it put to sleep, and the pause may be long
+        threading.Thread(target=llm_release.wake_left, args=(run.proc.pid,), daemon=True).start()
         return run
 
     def resume(self, run: Run) -> Run:

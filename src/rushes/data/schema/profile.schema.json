@@ -4417,15 +4417,16 @@
     },
     "release": {
      "type": "string",
-     "description": "After the last step of a run that asks a local model: auto = ask its server to free the model's memory (Ollama, a llama.cpp router, vLLM in sleep mode, else llm.release_url or llm.release_cmd). The steps that come after have it (docs/models.md). The server is never stopped and one on another computer is never asked. off = leave the model in memory.",
+     "description": "After the last step of a run that asks a local model, ask its server to free the model's memory for the steps that come after (Ollama, a llama.cpp router, vLLM in sleep mode, else llm.release_url or llm.release_cmd; docs/models.md). auto = only a model that Rushes loaded itself, that nobody else is seen to use and that is loaded again when somebody asks; a run that cannot tell leaves it and says so in its log. always = the server works for Rushes alone: free any model that is not busy, also on a server that has to be woken afterwards (vLLM, a router with --no-models-autoload). off = never. The server is never stopped, and one on another computer is never asked.",
      "enum": [
       "auto",
+      "always",
       "off"
      ]
     },
     "release_url": {
      "type": "string",
-     "description": "For a server that llm.release = auto cannot ask by itself: an address on this computer that frees its model (an empty POST), e.g. http://127.0.0.1:8080/unload.",
+     "description": "For a server that has no request Rushes knows: an address on this computer that frees its model (an empty POST), e.g. http://127.0.0.1:8080/unload. Set it only when no other program uses the server: Rushes cannot tell there.",
      "x-rushes-connection": true
     },
     "release_cmd": {

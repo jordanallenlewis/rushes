@@ -79,7 +79,7 @@ Alternatives:
 | `plan.chapter_min_gap` | `10.0` | Minimum seconds between chapters (YouTube needs 10). Also read by `cut`. |
 | `plan.min_chapters` | `3` | Fewer chapters than this means none are published (YouTube needs 3). Also read by `cut`; a model proposal with fewer is re-asked when the take holds that many. |
 | `plan.llm` | `true` | Let the model tier propose 3 to 8 chapters and a topic. With nothing detected or configured, the rules result is used. |
-| `llm.*` | see [models](../models.md#text-model-tier) | Tier settings: `provider` (`auto` by default), `base_url`, `detect`, `local_urls`, `local_model`, `detect_timeout`; `release` [frees the model](../models.md#give-the-memory-back) after the last question. |
+| `llm.*` | see [models](../models.md#text-model-tier) | Tier settings: `provider` (`auto` by default), `base_url`, `detect`, `local_urls`, `local_model`, `detect_timeout`; `release` [frees a model that Rushes loaded](../models.md#give-the-memory-back) after the last question. |
 
 ## Inputs and outputs
 

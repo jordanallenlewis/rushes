@@ -27,7 +27,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import overlays
+from . import llm_release, overlays
 from .artifacts import read_artifact, write_artifact
 from .caption_band import reserved
 from .contract import ERROR_KINDS, RushesError
@@ -35,7 +35,7 @@ from .draft_held import DIR, HELD, draft_dir
 from .fonts import BOLD, REGULAR, covering_font
 from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
-from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_state, run_lock, state_path
+from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_stages, load_state, run_lock, state_path
 from .profiles import Profile
 from .util import jsave, log, now, put_in_place
 
@@ -371,10 +371,14 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
     cpu: dict[str, float] = {}
     c0 = cpu_seconds()
     # an interrupted _run's straggling threads keep the run locks until they end; edits.json is held shared throughout
-    with run_lock(ctx.outdir, sctx, dctx), _edits_lock(ctx):
+    late = ("review",) if reviewer is None else ("copilot", "critic")  # who looks at the finished draft
+    reviews = bool(ctx.p("llm.routing")) and any(llm_release.local(ctx, job) for job in late)
+    # one draft, one time the model goes: after its last question, which may come after the last step
+    with run_lock(ctx.outdir, sctx, dctx), llm_release.in_a_row() as row, _edits_lock(ctx):
         for stale in (VIDEO, RECORD, "qa.json"):  # a failed draft leaves no older proxy (or its record) behind as if current
             (dctx.outdir / stale).unlink(missing_ok=True)
         t, c = time.perf_counter(), cpu_seconds()
+        row.more = reviews or llm_release.asks(dctx, load_stages(), "scenes")
         ok = _run(sctx, None, None, force, list(SHARED_STAGES))
         ctx.failed = sctx.failed
         if not ok:
@@ -389,6 +393,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
             full_size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
             ctx.failed = "draft:graphics"  # a failure below is reported under this name (the envelope's stage)
             placeholders = place_placeholders(dctx, full_size)
+            row.more = reviews
             if not _run(dctx, None, None, force, ["chapterstrip", "scenes", "spokentype", "captions"]):
                 _raise_failed(dctx, dctx.failed, ctx)
             timings["subtree"] = round(time.perf_counter() - t, 2)

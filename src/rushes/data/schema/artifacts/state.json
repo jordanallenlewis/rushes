@@ -34,7 +34,7 @@
     },
     "llm_release": {
       "type": "object",
-      "description": "The last time a run asked a local model server to free its memory: after which step, each model with how it was asked and why not when it stayed, and MemAvailable before and after in MiB (null where the system does not say). Other steps that run meanwhile are in those numbers too.",
+      "description": "The last time a run could free the memory of a local model server: after which step, each model with how the server is asked and why not when it stayed, and MemAvailable before and after in MiB (null where the system does not say). Other steps that run meanwhile are in those numbers too.",
       "required": ["at", "released", "models"],
       "properties": {
         "at": { "type": "string" },

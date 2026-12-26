@@ -18,6 +18,7 @@ import subprocess
 import threading
 from typing import Any
 
+from .. import llm_release
 from .. import procs as jobs
 
 GRACE_S = 10.0  # the agent adapter's grace: SIGTERM to the agent's group, SIGKILL after this
@@ -65,6 +66,7 @@ def stop_group(p: subprocess.Popen, grace: float = GRACE_S, *, whole: bool = Fal
             pass
         _signal(p, getattr(signal, "SIGKILL", signal.SIGTERM))
         p.wait()
+        llm_release.wake_left(p.pid)  # a killed run could not do it: other programs may want the model
     finally:
         forget(p)
 
@@ -86,6 +88,8 @@ def hold(p: subprocess.Popen, on: bool) -> bool:
     if not hasattr(signal, "SIGSTOP"):  # pragma: no cover - Windows
         return False
     _signal(p, signal.SIGSTOP if on else signal.SIGCONT)
+    if on:  # it cannot wake the model server it put to sleep, and the pause may be long
+        threading.Thread(target=llm_release.wake_left, args=(p.pid,), daemon=True).start()
     return True
 
 

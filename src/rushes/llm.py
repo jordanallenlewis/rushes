@@ -234,15 +234,15 @@ class Provider:
         }
         return {"chosen_by": "model", **a, "prompt": a.get("prompt") or prompt_digest(self.system or system, user, schema)}
 
-    def release(self, note: Callable[[dict], None] = lambda undo: None) -> dict[str, Any]:
+    def release(self, note: Callable[[dict], None] = lambda undo: None, **known: Any) -> dict[str, Any]:
         """Ask the provider to free its model's memory: ``{model, released, how, why}``. Only a server on this computer
-        is asked (`rushes.llm_release`); a hosted service and another computer never are. ``note`` hears what
-        has to be undone later, before the server is asked."""
+        is asked (`rushes.llm_release.free`, which takes ``known``); a hosted service and another computer never are.
+        ``note`` hears what has to be undone later, before the server is asked."""
         from . import llm_release  # noqa: PLC0415
 
         if self.cfg.get("provider") != "openai-compatible":
             return {"model": self.cfg.get("model"), "released": False, "how": None, "why": "it is not a local server"}
-        return llm_release.free(self.cfg, note)
+        return llm_release.free(self.cfg, note, **known)
 
     def _content(self, user: str, *, anthropic: bool = False) -> str | list[dict]:
         if not self.cfg.get("images"):
@@ -678,6 +678,13 @@ def is_silent(base_url: str) -> bool:
     with _PROBE_LOCK:
         hit = _PROBES.get((base_url.rstrip("/"), False))
         return bool(hit and hit[3])
+
+
+def is_down(base_url: str) -> bool:
+    """The last look at this server found nobody there."""
+    with _PROBE_LOCK:
+        hit = _PROBES.get((base_url.rstrip("/"), False))
+        return bool(hit and not hit[1] and not hit[3]) and base_url.rstrip("/") not in _LOADING
 
 
 def forget(base_url: str) -> None:

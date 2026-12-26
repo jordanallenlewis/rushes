@@ -29,6 +29,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import llm_release
 from .contract import RushesError
 
 CORPUS_SCHEMA = "rushes.corpus/1"
@@ -186,12 +187,13 @@ def evaluate(corpus: Corpus, out: Path, replay: str = "record", force: bool = Fa
     if only and (unknown := set(only) - {c.id for c in corpus.clips}):
         raise RushesError("usage", f"unknown clip ids {sorted(unknown)}", fix="use ids from the corpus file")
     clips: dict[str, dict] = {}
-    for clip in corpus.clips:
-        if only and clip.id not in only:
-            continue
-        res = run_clip(corpus, clip, out / clip.id, replay, force)
-        v = clip_vector(res, replay)
-        clips[clip.id] = {"take": clip.take, "profile": clip.profile, **v, "replay": res["replay"]}
+    todo = [c for c in corpus.clips if not only or c.id in only]
+    with llm_release.in_a_row() as row:
+        for clip in todo:
+            row.more = clip is not todo[-1]  # a local model stays in memory for the clips that follow
+            res = run_clip(corpus, clip, out / clip.id, replay, force)
+            v = clip_vector(res, replay)
+            clips[clip.id] = {"take": clip.take, "profile": clip.profile, **v, "replay": res["replay"]}
     doc = {"schema": SCHEMA, "corpus": corpus.name, "replay": replay, "clips": clips, "summary": summary(clips)}
     out.mkdir(parents=True, exist_ok=True)
     (out / "eval.json").write_text(json.dumps(doc, indent=1, sort_keys=False) + "\n", encoding="utf-8")

@@ -111,37 +111,70 @@ without the model, the built-in rules do that part, the result names it, and **R
 
 A local server keeps its model in memory after the last answer: about 19 GB for a 35B model. On a machine whose
 graphics card shares its memory with everything else, the other steps then have that much less. So after
-the last step of a run that asks a local model, Rushes asks the server to free it (`llm.release = "auto"`, the default).
-The server itself is never stopped, and one on another computer is never asked. What is asked depends on what answers:
+the last step of a run that asks a local model, Rushes asks the server to free it. The server itself is never stopped, and
+one on another computer is never asked.
+
+**Other programs may use the same server.** With `llm.release = "auto"` (the default) a model goes only when Rushes can
+tell that it takes it from nobody:
+
+- Rushes loaded it. A model that was in memory before the first question stays, and so does one that another program
+  asked something between two questions of Rushes, or since.
+- Nobody is asking it something at that moment.
+- The server loads it again by itself when somebody asks.
+
+When one of these is not certain, the model stays and the run's log says why, once.
+
+| `llm.release` | What goes |
+|---|---|
+| `"auto"` | only a model that Rushes loaded and that nobody else is seen to use |
+| `"always"` | any model Rushes asked that is not busy, also on a server that has to be woken afterwards. For a server that works for Rushes alone |
+| `"off"` | nothing |
+
+What is asked depends on what answers:
+
+| Server | What is asked | Under `"auto"` | Afterwards |
+|---|---|---|---|
+| Ollama | `POST /api/generate` with `keep_alive: 0` | yes. An empty request before it shows whether another one is open | it loads the model again when it is asked |
+| llama.cpp `llama-server` in router mode | `POST /models/unload` | yes, when it shows its slots (`--slots`, on by default) or its `--metrics` | the same |
+| the same with `--no-models-autoload` | the same | no: other programs could not load it again | with `"always"` Rushes loads it again when the run is over |
+| vLLM with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` | `POST /sleep?level=1` | no: other programs could not wake it | with `"always"` Rushes wakes it when the run is over. The weights move to main memory: this helps a card with memory of its own, not one that shares it |
+| anything else | an empty POST to `llm.release_url`, else the command `llm.release_cmd` | yes, once you set one of them. Rushes cannot see there who loaded the model, so set it only for a server that no other program uses | up to you |
+
+`llm.release_url` must be on this computer. `llm.release_cmd` is a list, run without a shell: `["lms", "unload", "--all"]`.
+With neither, nothing happens and the run's log says so once.
+
+**What Rushes cannot see.** A program that asked its question and got its answer while a question of Rushes was open leaves
+no trace. It waits once for the model to load again. A few milliseconds lie between the last look and the request: a
+question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
+
+**Several runs** of the same user can share a server: the last one frees the model. `rushes draft`, the co-pilot with the run
+after it and the clips of `rushes eval` load it once and free it once, after the last question. Freeing takes at most
+10 seconds, also when the server hangs, and only steps that wait for the step before it wait for that.
+
+**A stopped run** frees the model it loaded. A run that is killed leaves it, and the next run still knows whose it is. With
+`"always"`, a sleeping server is woken when a run is stopped or paused in the studio or by an agent, also when the run has to
+be killed. If a run in a terminal is paused or killed, the server sleeps until the run goes on or Rushes asks its next question.
+A model that is still loading when a run ends on the command line stays: nobody is there to free it.
+
+**A tunnel** (`ssh -L`) makes a server on another computer look like one here. Rushes leaves it alone where the system shows
+which program listens at the address: on Linux and macOS, for programs of your own user. Elsewhere use `llm.release = "off"`.
 
 **Which steps have the memory then** depends on the last one that asks. By default that is the thumbnails, and the
 matte, skin and blur steps do not wait for them: they mostly run beside the model. Neither does the render, which has
-the memory only when the thumbnails are done by then (never with `--serial`, where they come after it). On a small machine, let only the plan ask. Then the model is gone before the matte starts, and titles and thumbnails
-come from the built-in rules:
+the memory only when the thumbnails are done by then (never with `--serial`, where they come after it). On a small machine,
+let only the plan ask. Then the model is gone before the matte starts, and titles and thumbnails come from the built-in rules:
 
 ```bash
 rushes run <take> --set package.llm=false --set thumbnails.creative.provider=none --set thumbnails.judge.provider=none
 ```
-
-| Server | What is asked | Afterwards |
-|---|---|---|
-| Ollama | `POST /api/generate` with `keep_alive: 0` | it loads the model again when it is asked |
-| llama.cpp `llama-server` in router mode | `POST /models/unload` | the same; with `--no-models-autoload` Rushes loads it again when the run is over |
-| vLLM with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` | `POST /sleep?level=1` | Rushes wakes it when the run is over. The weights move to main memory: this helps a card with memory of its own, not one that shares it |
-| anything else | an empty POST to `llm.release_url`, else the command `llm.release_cmd` | up to you |
-
-`llm.release_url` must be on this computer. `llm.release_cmd` is a list, run without a shell: `["lms", "unload", "--all"]`.
-With neither, nothing happens and the run's log says so once. Several runs can share a server: the last one frees the
-model. A model that is still loading when a run ends on the command line stays: nobody is there to free it.
-`llm.release = "off"` leaves it in memory, for example when other programs use it all day.
 
 A llama.cpp server started with one model (`-m`) has no request for this. On a machine that shares its memory with
 Rushes, start it in router mode (`llama-server --models-dir <folder>`, without `-m`) or give it a short idle sleep
 (`--sleep-idle-seconds 60`).
 
 `state.json` `llm_release` records which model went, how, after which step, and the memory that was available before and
-after. `rushes bench llm --runs <folder>` shows it for finished runs. Steps that run at the same time are in those
-numbers too.
+after, or why the model stayed. `rushes bench llm --runs <folder>` shows it for finished runs. Steps that run at the same
+time are in those numbers too.
 
 `plan.json` `text_tier` and `copy.json`
 `text_tier` / `title_source` record which tier produced the text and why, and the stages emit
@@ -155,7 +188,7 @@ numbers too.
 | `RUSHES_AGENT_DETECT=0` | Rushes starts no agent program for detection or text requests (the test suite sets it; agent sessions skip it too) |
 | `llm.provider = "openai-compatible"` | the server at `llm.base_url` (any host you name) |
 | `plan.llm = false`, `package.llm = false` | that stage keeps its rules text |
-| `llm.release = "off"` | the local model stays in memory after a run ([above](#give-the-memory-back)) |
+| `llm.release = "off"` | a local model stays in memory after a run, also one that Rushes loaded ([above](#give-the-memory-back)) |
 | `llm.thinking = true` | let a reasoning model think first (off by default: requests send `chat_template_kwargs.enable_thinking = false`, so Qwen3-style models on llama.cpp or vLLM answer directly instead of spending `llm.max_tokens` on reasoning; a reasoning-only reply is reported as such and falls through) |
 
 A small instruct model is enough for chapter titles and title variants; for example, llama.cpp:

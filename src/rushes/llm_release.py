@@ -1,14 +1,28 @@
 """Free the memory of a local model once a run has asked its last question (#462).
 
 A local model server keeps its model in memory after the last answer, on a small machine memory that other steps would
-work with. After the last step of a run that asks a model, the server is asked to let go of it. The
-server itself is never stopped, and one on another computer is never asked. What to ask is told by what the server
-answers: Ollama (``keep_alive: 0``), llama.cpp in router mode (``POST /models/unload``), vLLM in sleep mode
-(``POST /sleep``), else ``llm.release_url`` or ``llm.release_cmd``.
+work with. After the last step of a run that asks a model, the server is asked to let go of it. The server itself is never
+stopped, and one on another computer is never asked, nor one behind a tunnel where that can be seen.
+
+Other programs use such a server too. With ``llm.release = "auto"`` a model goes only when all of this is certain:
+
+- Rushes loaded it: it was not in memory before the question, and nobody else asked it anything between two questions
+  of Rushes, or since. What the server shows of its last request (`Look.stamp`) is kept on file for that, for every
+  Rushes process of this user and for the run after one that was killed.
+- Nobody is asking it something now, as far as the server shows (`Server.idle`).
+- It comes back by itself when somebody asks.
+
+When one of them is not certain the model stays, and the log says why, once. ``"always"`` is for a server that works for
+Rushes alone: it frees any model that is not seen to be busy, also in a server that others would have to wake. Between the
+look and the request a few milliseconds pass; no server offers both in one.
+
+What is asked depends on what answers: Ollama (``keep_alive: 0``), llama.cpp in router mode (``POST /models/unload``), vLLM
+in sleep mode (``POST /sleep``), else ``llm.release_url`` or ``llm.release_cmd``: setting one of those is the permission.
 
 Two of them do not take their model back by themselves: vLLM sleeps until ``/wake_up``, and a llama.cpp router started
-with ``--no-models-autoload`` until ``/models/load``. Rushes undoes that when the run is over, or before the next question
-of any Rushes process. That it is due is kept in a file, so it also happens after a crash.
+with ``--no-models-autoload`` until ``/models/load``. Only ``"always"`` frees those. Rushes wakes them when the run is over,
+stopped or paused, and before the next question of any Rushes process. That it is due is kept on file, so the studio
+does it for a run that was killed, and the next question after any other crash.
 
 Several Rushes processes can use one server. Each holds a lock file while it does, and only the last one frees the model.
 
@@ -19,7 +33,11 @@ Invariants:
 - With only the plan asking, the matte, skin and blur steps have the memory. Test: tests/test_llm_release.py::test_in_the_real_order_the_frame_steps_have_the_memory_when_only_the_plan_asks
 - A server on another computer is never asked. Test: tests/test_llm_release.py::test_another_computer_is_never_asked
 - A model that another run still uses stays. Test: tests/test_llm_release.py::test_the_last_of_two_runs_frees_the_model
+- A model that was there before the first question stays. Test: tests/test_llm_release.py::test_a_model_that_was_there_before_stays
+- A model that another program is asking stays. Test: tests/test_llm_release.py::test_a_model_that_another_program_is_asking_stays
+- "auto" never puts to sleep what others could not wake. Test: tests/test_llm_release.py::test_auto_never_puts_a_server_to_sleep_that_others_could_not_wake
 - What was put to sleep is awake again after the run. Test: tests/test_llm_release.py::test_a_sleeping_engine_is_awake_after_the_run
+- A server that hangs holds up no step that does not wait for the freed memory. Test: tests/test_llm_release.py::test_a_server_that_hangs_holds_up_no_other_step
 """
 
 from __future__ import annotations
@@ -28,14 +46,18 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Iterable
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,14 +69,32 @@ if TYPE_CHECKING:
     from .pipeline import Ctx, Stage
 
 ASK_S = 5.0  # for a server on this computer to say what it is
-FREE_S = 30.0  # for it to let go of a model
+LOOK_S = 2.0  # for it to say, before and after a question, what is in memory
+FREE_S = 10.0  # for all of it, from the first look until the model is gone: the next step may wait for that
+STOP_S = 3.0  # the same when the run was stopped: the studio ends a run that takes longer than 5 s
 LOAD_S = 120.0  # for a model to come back before a question
 UNDO_S = 10.0  # the same at the end of a run: it goes on without us
 GATE_S = 60.0  # to wait for another Rushes process that is freeing or waking the model
 SETTLE_S = 5.0  # for the freed memory to show; no longer than it keeps growing
 AGAIN_S = 60.0  # after one wait in vain, how long nobody in this process waits again for the same server
+QUIET_S = 0.3  # between the two looks that find nobody asking
+KNOWN_S = 60.0  # how long the kind of a server is not asked again
 KEYS = ("release", "release_url", "release_cmd")  # profile keys of [llm]
 HELP = "docs/models.md#give-the-memory-back"
+
+STILL = "it is still in memory"
+ABSENT = "it was not in memory"
+ASLEEP = "it was asleep already"
+BUSY = "another Rushes run uses it"
+GONE = "the server does not answer"
+FAR = "the model is on another computer"
+TUNNEL = "its address leads through a tunnel to another computer"
+FOREIGN = "it was there before Rushes asked, or another program used it since"
+OPEN = "another program is asking it something"
+UNSURE = "the server does not show whether another program uses it"
+NO_WAKE = "other programs could not wake this server again (llm.release = always allows it)"
+OVER = "the run is over"
+QUIET = (BUSY, GONE, "llm.release = off", FAR, ABSENT, ASLEEP, OVER)
 
 
 # ------------------------------------------------------------------------------------------------ the servers
@@ -62,63 +102,36 @@ def root_of(base_url: str) -> str:
     return base_url.rstrip("/").removesuffix("/v1")
 
 
-def _ask(base_url: str, path: str, body: dict | None = None, *, key: str | None = None, timeout: float = ASK_S) -> Any:
-    """The JSON a server on this computer answers, {} for an answer that is none. ``OSError`` without an answer or with an
-    error (``HTTPError``). ``body``: sent with POST."""
+def _ask(
+    base_url: str, path: str, body: dict | None = None, *, key: str | None = None, timeout: float = ASK_S, text: bool = False
+) -> Any:
+    """The JSON a server on this computer answers, {} for an answer that is none (``text``: the answer as it is).
+    ``OSError`` without an answer or with an error (``HTTPError``). ``body``: sent with POST."""
     if not is_loopback(base_url):
         raise PermissionError("only a server on this computer is asked")
     from .llm import _DIRECT  # noqa: PLC0415
 
+    if timeout <= 0:
+        raise TimeoutError
     headers = {"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})}
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(root_of(base_url) + path, data=data, headers=headers)
     with _DIRECT.open(request, timeout=timeout) as r:
         raw = r.read(1 << 22)
+    if text:
+        return raw.decode(errors="replace")
     try:
         return json.loads(raw)
     except ValueError:
         return {}
 
 
-def _doc(base_url: str, path: str, key: str | None) -> dict:
-    """GET ``path``, {} when the server does not know it."""
-    try:
-        doc = _ask(base_url, path, key=key)
-    except urllib.error.HTTPError:
-        return {}
-    return doc if isinstance(doc, dict) else {}
-
-
-def kind_of(base_url: str, key: str | None = None) -> str | None:
-    """``ollama``, ``llama.cpp`` (router mode) or ``vllm`` (sleep mode): the servers that can free a model. None for any
-    other one, a llama.cpp server with a single model among them: it has no such request."""
-    if isinstance(_doc(base_url, "/api/version", key).get("version"), str) and "models" in _doc(base_url, "/api/ps", key):
-        return "ollama"
-    if _doc(base_url, "/props", key).get("role") == "router":
-        return "llama.cpp"
-    if isinstance(_doc(base_url, "/is_sleeping", key).get("is_sleeping"), bool):
-        return "vllm"
-    return None
-
-
-def _until(done: Callable[[], bool], seconds: float) -> bool:
-    end = time.monotonic() + seconds
+def _until(done: Callable[[], bool], end: float, step: float = 0.1) -> bool:
     while not done():
         if time.monotonic() >= end:
             return False
-        time.sleep(0.1)
+        time.sleep(step)
     return True
-
-
-def _router_state(base_url: str, model: str, key: str | None) -> str | None:
-    """What a llama.cpp router says of ``model``: loaded, loading, sleeping, unloaded; None when it has no such model."""
-    for row in _doc(base_url, "/models", key).get("data") or []:
-        if isinstance(row, dict) and (row.get("id") == model or model in (row.get("aliases") or ())):
-            return str((row.get("status") or {}).get("value") or "")
-    return None
-
-
-Note = Callable[[dict], None]  # hears what is to be undone, before the request that makes it so
 
 
 def _ollama_name(name: object) -> str:
@@ -127,84 +140,257 @@ def _ollama_name(name: object) -> str:
     return short if ":" in short.rpartition("/")[2] else f"{short}:latest"
 
 
-def _free_ollama(base: str, model: str, key: str | None, note: Note) -> str:
-    def there() -> bool:
-        rows = _doc(base, "/api/ps", key).get("models") or []
-        return _ollama_name(model) in [_ollama_name(m.get("name")) for m in rows]
+@dataclass(frozen=True)
+class Look:
+    """What a server shows of one model. ``None``: it does not say."""
 
-    was = there()
-    # also when it is not there: it may be loading just now
-    _ask(base, "/api/generate", {"model": model, "keep_alive": 0, "stream": False}, key=key, timeout=FREE_S)
-    if not _until(lambda: not there(), FREE_S):
-        return STILL
-    return "" if was else ABSENT
+    loaded: bool | None = None
+    open: bool | None = None  # somebody is asking it something now
+    stamp: str | None = None  # changes with every request, whoever sends it
+    asleep: bool = False  # it is there, but gave its memory back by itself
 
 
-def _free_router(base: str, model: str, key: str | None, note: Note) -> str:
-    if (state := _router_state(base, model, key)) in (None, "unloaded"):
-        return ABSENT if state else "the server does not know this model"
-    if _doc(base, "/props", key).get("models_autoload") is False:  # it does not load the model again when asked
-        note({"how": "llama.cpp", "model": model})
-    _ask(base, "/models/unload", {"model": model}, key=key, timeout=FREE_S)
-    return "" if _until(lambda: _router_state(base, model, key) in (None, "unloaded"), FREE_S) else STILL
+Note = Callable[[dict], None]  # hears what is to be undone, before the request that makes it so
+_KINDS: dict[str, tuple[float, str | None]] = {}  # base URL -> until when it is taken for this kind of server
 
 
-def _free_vllm(base: str, model: str, key: str | None, note: Note) -> str:
-    if _doc(base, "/is_sleeping", key).get("is_sleeping"):
-        return "it was asleep already"
-    note({"how": "vllm"})
-    _ask(base, "/sleep?level=1", {}, key=key, timeout=FREE_S)
-    return "" if _until(lambda: _doc(base, "/is_sleeping", key).get("is_sleeping") is True, FREE_S) else STILL
+class Server:
+    """A model server on this computer. Every answer is there by ``end`` (of ``time.monotonic``) or not at all."""
+
+    def __init__(self, base: str, key: str | None, seconds: float):
+        self.base, self.key, self.end = base, key, time.monotonic() + seconds
+
+    def ask(self, path: str, body: dict | None = None, *, text: bool = False) -> Any:
+        left = self.end - time.monotonic()
+        return _ask(self.base, path, body, key=self.key, timeout=left if body is not None else min(left, ASK_S), text=text)
+
+    def doc(self, path: str) -> dict:
+        """GET ``path``, {} when the server does not know it."""
+        try:
+            doc = self.ask(path)
+        except urllib.error.HTTPError:
+            return {}
+        return doc if isinstance(doc, dict) else {}
+
+    def kind(self) -> str | None:
+        """``ollama``, ``llama.cpp`` (router mode) or ``vllm`` (sleep mode): the servers that can free a model. None for
+        any other one, a llama.cpp server with a single model among them: it has no such request."""
+        until, known = _KINDS.get(self.base, (0.0, None))
+        if time.monotonic() < until:
+            return known
+        kind = None
+        if isinstance(self.doc("/api/version").get("version"), str) and "models" in self.doc("/api/ps"):
+            kind = "ollama"
+        elif self.doc("/props").get("role") == "router":
+            kind = "llama.cpp"
+        elif isinstance(self.doc("/is_sleeping").get("is_sleeping"), bool):
+            kind = "vllm"
+        _KINDS[self.base] = (time.monotonic() + (KNOWN_S if kind else 1.0), kind)  # none: it may only be starting
+        return kind
+
+    # ------------------------------------------------------------------------------------- what is in memory
+    def look(self, model: str) -> Look:
+        return {"ollama": self._look_ollama, "llama.cpp": self._look_router, "vllm": self._look_vllm}[self.kind() or ""](model)
+
+    def _look_ollama(self, model: str) -> Look:
+        rows = self.doc("/api/ps").get("models")
+        if not isinstance(rows, list):
+            return Look()
+        for row in rows:
+            if isinstance(row, dict) and _ollama_name(row.get("name")) == _ollama_name(model):
+                # moves when the last open request of the model ends; before the first one ends it is another every time
+                ends = row.get("expires_at")
+                return Look(True, None, f"{row.get('digest')} {row.get('context_length')} {ends}" if ends else None)
+        return Look(False)
+
+    def router_state(self, model: str) -> str | None:
+        """What a llama.cpp router says of ``model``: loaded, loading, sleeping, unloaded; None when it has none such."""
+        return self._router_row(model)[0]
+
+    def _router_row(self, model: str) -> tuple[str | None, str]:
+        for row in self.doc("/models").get("data") or []:
+            if isinstance(row, dict) and (row.get("id") == model or model in (row.get("aliases") or ())):
+                status = row.get("status")
+                status = status if isinstance(status, dict) else {}
+                return str(status.get("value") or ""), json.dumps(status.get("args"))
+        return None, ""
+
+    def _look_router(self, model: str) -> Look:
+        state, args = self._router_row(model)
+        if state != "loaded":
+            return Look(
+                {"unloaded": False, "downloaded": False}.get(state or "", True if state else None), asleep=state == "sleeping"
+            )
+        # never the reason that a model is loaded: another program may have unloaded it this moment
+        busy, last = self.requests(f"?model={urllib.parse.quote(model, safe='')}&autoload=false")
+        return Look(True, busy, None if last is None else hashlib.sha256(f"{args} {last}".encode()).hexdigest()[:16])
+
+    def _look_vllm(self, model: str) -> Look:
+        sleeps = self.doc("/is_sleeping").get("is_sleeping")
+        if not isinstance(sleeps, bool):
+            return Look()
+        return Look(False, asleep=True) if sleeps else Look(True, self.requests("")[0])
+
+    def requests(self, query: str) -> tuple[bool | None, str | None]:
+        """Whether a request is open, and what tells the last one from those before it: from llama.cpp's slots, else the
+        counters for monitoring. None where the server shows neither."""
+        with contextlib.suppress(urllib.error.HTTPError):
+            slots = self.ask(f"/slots{query}")
+            if isinstance(slots, list) and slots and all(isinstance(s, dict) and "is_processing" in s for s in slots):
+                last = [s.get("id_task") for s in slots]
+                known = any(isinstance(n, int) and n >= 0 for n in last)
+                return any(s["is_processing"] for s in slots), f"slots {last}" if known else None
+        with contextlib.suppress(urllib.error.HTTPError):
+            text = self.ask(f"/metrics{query}", text=True)
+            now_, ever = (_counters(text, names) for names in (_NOW, _EVER))
+            if now_:
+                return any(now_.values()), f"counters {sorted(ever.items())}" if ever else None
+        return None, None
+
+    def idle(self, model: str, seen: Look) -> bool | None:
+        """Whether nobody asks ``model`` anything, looked at for a moment; None when the server does not show it."""
+        if self.kind() == "ollama":  # it does not list its requests. An empty one of our own ends at once, and
+            self.ask("/api/generate", {"model": model, "stream": False})  # moves the time only if it was the last open one
+
+            def moved() -> bool:
+                at = self.look(model)
+                return bool(at.loaded) and at.stamp != seen.stamp and self.look(model).stamp == at.stamp
+
+            return None if seen.stamp is None else _until(moved, min(self.end, time.monotonic() + 1.0), 0.03)
+        if seen.open is None:
+            return None
+        time.sleep(QUIET_S)
+        again = self.look(model)
+        return again.open is False and seen.open is False and again.stamp == seen.stamp
+
+    # ----------------------------------------------------------------------------------------- free and wake
+    def wakes_itself(self) -> bool:
+        """Whether a model that was freed is there again for anybody who asks."""
+        return self.kind() == "ollama" or (self.kind() == "llama.cpp" and self.doc("/props").get("models_autoload") is True)
+
+    def free(self, model: str, note: Note) -> str:
+        """Ask for ``model`` to go; why it did not, or ""."""
+        kind = self.kind()
+        if kind == "ollama":
+            self.ask("/api/generate", {"model": model, "keep_alive": 0, "stream": False})
+        elif kind == "llama.cpp":
+            if not self.wakes_itself():
+                note({"how": "llama.cpp", "model": model})
+            self.ask("/models/unload", {"model": model})
+        else:
+            note({"how": "vllm"})
+            self.ask("/sleep?level=1", {})
+        return "" if _until(lambda: self.look(model).loaded is False, self.end) else STILL
+
+    def wake(self, undo: dict) -> bool | None:
+        """Undo what freeing the model did. True when nothing is left to undo, False when the server said no, None when
+        it gave no answer."""
+        try:
+            if undo.get("how") == "vllm":
+                self.ask("/wake_up", {})
+            elif undo.get("how") == "llama.cpp":
+                model = str(undo.get("model"))
+                self.ask("/models/load", {"model": model})
+                _until(lambda: self.router_state(model) != "loading", self.end)
+        except urllib.error.HTTPError as e:
+            # awake already, or another server by now. Not when the key is missing or the server has no time: tried again
+            return e.code < 500 and e.code not in (401, 403, 408, 429)
+        except Exception:  # noqa: BLE001 - whatever answers there: the question itself will tell
+            return None
+        return True
 
 
-FREE = {"ollama": _free_ollama, "llama.cpp": _free_router, "vllm": _free_vllm}
+_NOW = ("requests_processing", "requests_deferred", "num_requests_running", "num_requests_waiting")
+_EVER = ("prompt_tokens_total", "tokens_predicted_total")
 
 
-def _wake(base: str, undo: dict, key: str | None, timeout: float) -> bool | None:
-    """Undo what freeing the model did. True when nothing is left to undo, False when the server said no, None when it
-    gave no answer."""
+def _counters(text: str, names: tuple[str, ...]) -> dict[str, float]:
+    """The sums of the counters ``names`` in a page for monitoring (``llamacpp:requests_processing 0``)."""
+    out: dict[str, float] = {}
+    for name, value in re.findall(r"^\w+:(\w+)(?:\{.*\})?\s+([0-9.eE+-]+)\s*$", text, re.M):
+        if name in names:
+            with contextlib.suppress(ValueError):
+                out[name] = out.get(name, 0.0) + float(value)
+    return out
+
+
+# ---------------------------------------------------------------------------------- a tunnel to another computer
+TUNNELS = ("ssh", "sshd", "sshd-session", "autossh", "plink", "socat", "stunnel", "kubectl", "cloudflared", "tailscaled")
+
+
+def tunnelled(base_url: str) -> bool:
+    """Whether the program that listens at this local address passes everything on (``ssh -L``). Only where the system
+    shows it: Linux and macOS, and only programs of this user."""
     try:
-        if undo.get("how") == "vllm":
-            _ask(base, "/wake_up", {}, key=key, timeout=timeout)
-        elif undo.get("how") == "llama.cpp":
-            model = str(undo.get("model"))
-            _ask(base, "/models/load", {"model": model}, key=key, timeout=ASK_S)
-            _until(lambda: _router_state(base, model, key) != "loading", timeout)
-    except urllib.error.HTTPError as e:
-        # awake already, or another server by now. Not when the key is missing or the server has no time: tried again
-        return e.code < 500 and e.code not in (401, 403, 408, 429)
-    except Exception:  # noqa: BLE001 - whatever answers there: the question itself will tell
-        return None
-    return True
+        parts = urllib.parse.urlsplit(base_url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        names = (
+            _listeners(port) if sys.platform.startswith("linux") else _listeners_lsof(port) if sys.platform == "darwin" else []
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return any(n in TUNNELS for n in names)
 
 
-def free(cfg: dict[str, Any], note: Note = lambda undo: None) -> dict[str, Any]:
+def _listeners(port: int, proc: Path = Path("/proc")) -> list[str]:
+    """The names of the programs that listen on ``port`` (Linux)."""
+    sockets = set()
+    for table in ("tcp", "tcp6"):
+        with contextlib.suppress(OSError):
+            for line in (proc / "net" / table).read_text(encoding="ascii", errors="replace").splitlines()[1:]:
+                f = line.split()
+                if len(f) > 9 and f[3] == "0A" and int(f[1].rpartition(":")[2], 16) == port:
+                    sockets.add(f"socket:[{f[9]}]")
+    names = []
+    for p in proc.iterdir() if sockets else ():
+        with contextlib.suppress(OSError):  # another user's, or it has just ended
+            if p.name.isdigit() and any(os.readlink(fd) in sockets for fd in (p / "fd").iterdir()):
+                names.append((p / "comm").read_text(encoding="utf-8", errors="replace").strip())
+    return names
+
+
+def _listeners_lsof(port: int) -> list[str]:
+    said = subprocess.run(
+        ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fc"], capture_output=True, text=True, timeout=ASK_S, check=False
+    )
+    return [line[1:] for line in said.stdout.splitlines() if line.startswith("c")]
+
+
+# ----------------------------------------------------------------------------------------------- free one model
+def free(
+    cfg: dict[str, Any],
+    note: Note = lambda undo: None,
+    *,
+    mine: str | None = None,
+    seconds: float | None = None,
+    last: bool = False,
+) -> dict[str, Any]:
     """Ask the server of ``cfg`` (openai-compatible: ``base_url``, ``model``) to let go of its model: ``{model, released,
-    how, why}``. ``note`` hears what has to be undone afterwards, when the server does not take the model back by
-    itself, before it is asked. Never raises, never stops a server."""
+    how, why}``. ``mine``: what the server showed after the last question of Rushes, when Rushes loaded the model. ``note``
+    hears what has to be undone afterwards, when the server does not take the model back by itself, before it is asked.
+    ``last``: the run is over, so nothing is put to sleep that would be woken at once. Never raises, never stops a server."""
     base, model = str(cfg.get("base_url") or ""), str(cfg.get("model") or "")
     row: dict[str, Any] = {"model": model, "released": False, "how": None, "why": ""}
     if not is_loopback(base):
-        return row | {"why": "the model is on another computer"}
+        return row | {"why": FAR}
     if cfg.get("release", "auto") == "off":
         return row | {"why": "llm.release = off"}
+    if tunnelled(base):
+        return row | {"why": TUNNEL}
     try:
-        from .llm import api_key  # noqa: PLC0415
-
-        key = api_key(cfg)
-        if how := kind_of(base, key):
+        server = Server(base, _key(cfg), FREE_S if seconds is None else seconds)
+        if how := server.kind():
             row["how"] = how
-            why = FREE[how](base, model, key, note)
+            why = _free_known(server, model, note, mine, cfg.get("release") == "always", last)
         elif url := str(cfg.get("release_url") or ""):
             row["how"] = "url"
             why = "" if is_loopback(url) else "llm.release_url is not on this computer"
+            why = why or (OPEN if server.requests("")[0] else "")
             if not why:
-                _post(url)
+                _post(url, server.end - time.monotonic())
         elif cmd := [str(x) for x in cfg.get("release_cmd") or []]:
             row["how"] = "cmd"
-            quiet = subprocess.DEVNULL  # no pipe: a program it leaves in the background would keep that open
-            code = subprocess.run(cmd, stdin=quiet, stdout=quiet, stderr=quiet, timeout=FREE_S, check=False).returncode
-            why = f"llm.release_cmd ended with {code}" if code else ""
+            why = OPEN if server.requests("")[0] else _command(cmd, server.end - time.monotonic())
         else:
             why = "this server has no request for it"
     except urllib.error.HTTPError as e:
@@ -216,10 +402,41 @@ def free(cfg: dict[str, Any], note: Note = lambda undo: None) -> dict[str, Any]:
     return row | {"released": not why, "why": why}
 
 
-def _post(url: str) -> None:
+def _free_known(server: Server, model: str, note: Note, mine: str | None, always: bool, last: bool) -> str:
+    seen = server.look(model)
+    if seen.asleep:
+        return ASLEEP
+    if seen.loaded is not True:
+        return ABSENT if seen.loaded is False else "the server does not know this model"
+    if not server.wakes_itself():
+        if not always:
+            return NO_WAKE
+        if last:
+            return OVER
+    if seen.open:
+        return OPEN
+    ours = mine is not None and seen.stamp == mine
+    if not ours and not always:
+        return UNSURE if seen.stamp is None else FOREIGN
+    # an empty request could load another program's model anew, with settings of its own: only our own is asked one
+    idle = server.idle(model, seen) if ours or server.kind() != "ollama" else None
+    if idle is False:
+        return OPEN
+    if idle is None and not always:
+        return UNSURE
+    return server.free(model, note)
+
+
+def _command(cmd: list[str], timeout: float) -> str:
+    quiet = subprocess.DEVNULL  # no pipe: a program it leaves in the background would keep that open
+    code = subprocess.run(cmd, stdin=quiet, stdout=quiet, stderr=quiet, timeout=timeout, check=False).returncode
+    return f"llm.release_cmd ended with {code}" if code else ""
+
+
+def _post(url: str, timeout: float) -> None:
     from .llm import _DIRECT  # noqa: PLC0415
 
-    with _DIRECT.open(urllib.request.Request(url, data=b""), timeout=FREE_S) as r:
+    with _DIRECT.open(urllib.request.Request(url, data=b""), timeout=timeout) as r:
         r.read(1 << 16)
 
 
@@ -232,14 +449,16 @@ def _file(base_url: str, end: str) -> Path:
 
 
 @contextlib.contextmanager
-def _gate(base_url: str) -> Generator[int | None]:
+def _gate(base_url: str, wait: float | None = None) -> Generator[int | None]:
     """One Rushes process at a time frees, wakes or begins to use the model of a server. Yields the open file, which
-    holds what is to be undone; None when there can be none (then nothing is freed either)."""
+    holds what is to be undone and which models Rushes loaded; None when there can be none (then nothing is freed either)."""
     fd, path = None, _file(base_url, ".lock")
     try:
         lease._private_dir(lease.lease_dir())  # noqa: SLF001
         fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        locked = _until(lambda: _try_lock(fd), GATE_S if time.monotonic() >= _AGAIN.get(str(path), 0.0) else 1.0)
+        wait = GATE_S if wait is None else wait
+        wait = wait if time.monotonic() >= _AGAIN.get(str(path), 0.0) else min(wait, 1.0)
+        locked = _until(lambda: _try_lock(fd), time.monotonic() + wait, 0.02)
         if not locked:  # held for very long, or a file system that knows no locks
             _AGAIN[str(path)] = time.monotonic() + AGAIN_S
     except OSError:
@@ -253,7 +472,9 @@ def _gate(base_url: str) -> Generator[int | None]:
             os.close(fd)
 
 
-def _undo_read(fd: int) -> list[dict]:
+def _rows(fd: int) -> list[dict]:
+    """``{how, ...}``: to be undone. ``{mine, stamp}``: a model that Rushes loaded, and what the server showed after the
+    last question of Rushes."""
     os.lseek(fd, 1, 0)  # byte 0 is the Windows lock region
     try:
         rows = json.loads(os.read(fd, 1 << 16) or b"[]")
@@ -262,28 +483,64 @@ def _undo_read(fd: int) -> list[dict]:
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
-def _undo_write(fd: int, rows: list[dict]) -> None:
+def _write(fd: int, rows: list[dict]) -> None:
     os.ftruncate(fd, 1)
     if rows:
         os.lseek(fd, 1, 0)
         os.write(fd, json.dumps(rows).encode())
 
 
+def _mine(fd: int, model: str) -> str | None:
+    return next((str(r.get("stamp") or "") for r in _rows(fd) if r.get("mine") == model), None)
+
+
+def _set_mine(fd: int, model: str, stamp: str | None) -> None:
+    """``stamp`` None: the model is not Rushes' own (any more)."""
+    old = _rows(fd)
+    rows = [r for r in old if r.get("mine") != model]
+    if stamp is not None:
+        kept = [r for r in rows if "mine" in r][-15:]
+        rows = [*(r for r in rows if "mine" not in r), *kept, {"mine": model, "stamp": stamp}]
+    if rows != old:
+        _write(fd, rows)
+
+
 _AGAIN: dict[str, float] = {}  # a file of `_file` -> until when nobody waits for it again
 
 
-def _awake(fd: int, base_url: str, key: str | None, timeout: float, by: str | None = None) -> None:
-    """Undo what is due (``by``: only what that run did). One that hangs is waited for once: the questions behind the
-    first one go on without it."""
+def reset() -> None:
+    """Forget what this process knows of the servers (tests)."""
+    _KINDS.clear()
+    _AGAIN.clear()
+    _FAR.clear()
+
+
+def _awake(fd: int, base_url: str, key: str | None, timeout: float, of: Callable[[dict], bool] = lambda row: True) -> None:
+    """Undo what is due (``of``: only these rows). One that hangs is waited for once: the questions behind the first one
+    go on without it."""
     me = str(_file(base_url, ""))
-    if time.monotonic() >= _AGAIN.get(me, 0.0) and (rows := _undo_read(fd)):
-        due = [r for r in rows if by is None or r.get("by") == by]
-        said = [_wake(base_url, r, key, timeout) for r in due]
-        if due:
-            done = [r for r, s in zip(due, said, strict=True) if s]
-            _undo_write(fd, [r for r in rows if r not in done])
+    if time.monotonic() >= _AGAIN.get(me, 0.0) and (due := [r for r in _rows(fd) if "how" in r and of(r)]):
+        said = [Server(base_url, key, timeout).wake(r) for r in due]
+        done = [r for r, s in zip(due, said, strict=True) if s]
+        _write(fd, [r for r in _rows(fd) if r not in done])
         if None in said:
             _AGAIN[me] = time.monotonic() + AGAIN_S
+
+
+def _lock_file(path: Path) -> int | None:
+    with contextlib.suppress(OSError):
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        _try_lock(fd)
+        return fd
+    return None
+
+
+def _drop_file(fd: int | None, path: Path) -> None:
+    if fd is not None:
+        _unlock(fd)
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            path.unlink()
 
 
 class Hold:
@@ -296,24 +553,20 @@ class Hold:
         with _gate(base_url) as gate:
             if gate is None:
                 return
-            with contextlib.suppress(OSError):
-                self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-                _try_lock(self.fd)
+            self.fd = _lock_file(self.path)
             with contextlib.suppress(OSError):  # a full disk: it stays due, and the question is asked all the same
                 _awake(gate, base_url, key, LOAD_S)
 
     def drop(self) -> None:
         fd, self.fd = self.fd, None
-        if fd is not None:
-            _unlock(fd)
-            os.close(fd)
-            with contextlib.suppress(OSError):
-                self.path.unlink()
+        _drop_file(fd, self.path)
 
 
-def _others(base_url: str) -> bool:
+def _others(base_url: str, kind: str = ".*.use", but: Path | None = None) -> bool:
     """Whether a Rushes process uses this server now. Called behind the gate, where nobody can begin to."""
-    for p in lease.lease_dir().glob(_file(base_url, ".*.use").name):
+    for p in lease.lease_dir().glob(_file(base_url, kind).name):
+        if p == but:
+            continue
         try:
             fd = os.open(p, os.O_RDWR)
         except OSError:
@@ -327,6 +580,86 @@ def _others(base_url: str) -> bool:
         with contextlib.suppress(OSError):  # its process ended without a word
             p.unlink()
     return False
+
+
+class Asking:
+    """The questions of one asker to one model, from the first that is open to the last. Before it and after it the server
+    is looked at: was the model there, and did anybody else ask it something since Rushes last did?"""
+
+    def __init__(self, base_url: str, model: str, key: str | None):
+        self.base, self.model, self.key = base_url, model, key
+        self.any = f"-{hashlib.sha256(model.encode()).hexdigest()[:8]}.*.ask"
+        self.path = _file(base_url, self.any.replace("*", f"{os.getpid()}-{secrets.token_hex(4)}"))
+        self.fd: int | None = None
+        self.before: str | None = None
+        from .llm import is_down  # noqa: PLC0415
+
+        with contextlib.suppress(Exception), _gate(base_url, ASK_S) as gate:  # the question itself will tell what is wrong
+            if gate is None:
+                return
+            self.fd = _lock_file(self.path)
+            if is_down(base_url):  # nobody was there a moment ago. Should the question be answered, nobody saw what was there
+                _set_mine(gate, model, None)
+                return
+            server = Server(base_url, key, LOOK_S)
+            if server.kind() not in ("ollama", "llama.cpp"):  # vLLM has its model from the start: never Rushes' own
+                return
+            seen = server.look(model)
+            others = _others(base_url, self.any, self.path)  # their questions count as ours, and the last one looks
+            if seen.loaded is False:
+                _set_mine(gate, model, "")  # loaded by this question
+            elif not others and (seen.stamp is None or _mine(gate, model) != seen.stamp):
+                _set_mine(gate, model, None)
+            self.before = seen.stamp
+
+    def done(self) -> None:
+        with contextlib.suppress(Exception):
+            self._look()
+        fd, self.fd = self.fd, None
+        _drop_file(fd, self.path)
+
+    def _look(self) -> None:
+        with _gate(self.base, ASK_S) as gate:
+            if gate is None or self.fd is None or _mine(gate, self.model) is None:
+                return
+        server = Server(self.base, self.key, LOOK_S)
+        seen, stamp = Look(), None
+        end = time.monotonic() + 1.0  # a server ends a request a moment after its answer
+        while True:
+            last, seen = seen, server.look(self.model)
+            if seen.loaded is False:
+                break
+            if seen.stamp not in (None, self.before) and seen.stamp == last.stamp and not seen.open:
+                stamp = seen.stamp
+                break
+            unknown = seen.stamp is None and seen.open is None  # it never shows it
+            if unknown or time.monotonic() >= end:  # our question changed nothing (it was refused), or another one is still open
+                stamp = seen.stamp if seen.stamp == self.before and not seen.open else None
+                break
+            time.sleep(0.02)
+        with _gate(self.base, ASK_S) as gate:
+            if gate is not None and not _others(self.base, self.any, self.path):
+                _set_mine(gate, self.model, stamp)
+
+
+def wake_left(group: int) -> None:
+    """Wake what a run put to sleep, for the program that paused or ended it (``group``: its process group). A run that is
+    killed or paused cannot do it, and other programs would find the server asleep. Never raises."""
+    with contextlib.suppress(Exception):
+        for path in lease.lease_dir().glob("llm-*.lock"):
+            with open(path, "rb") as f:
+                f.seek(1)
+                text = f.read(1 << 16)
+            rows = json.loads(text or b"[]")
+            of = [r for r in rows if "how" in r and r.get("group") == group]
+            for base, env in {(str(r.get("base")), str(r.get("key") or "")) for r in of}:
+                key = os.environ.get(env) if env else None
+                with _gate(base, 2.0) as gate:
+                    if gate is not None:
+                        _awake(gate, base, key, LOAD_S, lambda r: r.get("group") == group)
+                    else:  # paused while it held the gate: what is due stays on file, and waking twice does no harm
+                        for r in of:
+                            Server(base, key, LOAD_S).wake(r)
 
 
 # ------------------------------------------------------------------------------------------------------ a run
@@ -368,9 +701,17 @@ def asks(ctx: Ctx, stages: dict[str, Stage], name: str) -> bool:
     if not any(r == "llm" or r.startswith("llm.") for r in st.reads):
         return False
     if name in STAGE_JOBS:
-        return woken_for(ctx, name)
+        return woken_for(ctx, name) and any(local(ctx, job) for job in STAGE_JOBS[name])
     off = ctx.p("llm.provider", "auto") == "none" or name in (ctx.p("stages.skip") or [])
     return not off and stage_enabled(ctx, st) and bool(ctx.p(f"{name}.llm", True))
+
+
+def local(ctx: Ctx, job: str) -> bool:
+    """Whether the AI job ``job`` may ask a model on this computer: always, unless ``llm.routing`` leaves it to others."""
+    from .roles import order  # noqa: PLC0415
+
+    cfg = ctx.profile.section("llm")
+    return not cfg.get("routing") or bool({"local", "openai-compatible"} & set(order({**cfg, "job": job})))
 
 
 @contextlib.contextmanager
@@ -380,6 +721,46 @@ def _harmless() -> Generator[None]:
         yield
     except Exception as e:  # noqa: BLE001
         log(f"llm: freeing the local model did not work ({type(e).__name__}); the run goes on")
+
+
+class Row:
+    """Runs one after the other, or a run with a question after its last step. While ``more`` is set another one is to
+    come: a run that ends frees nothing, and the next one finds the model there."""
+
+    def __init__(self, outer: Row | None):
+        self.outer = outer
+        self.last: Run | None = outer.last if outer else None
+        self.wanted = True
+
+    @property
+    def more(self) -> bool:
+        return self.wanted or (self.outer is not None and self.outer.more)
+
+    @more.setter
+    def more(self, on: bool) -> None:
+        self.wanted = on
+
+
+_ROW: ContextVar[Row | None] = ContextVar("rushes_llm_row", default=None)
+
+
+@contextlib.contextmanager
+def in_a_row() -> Generator[Row]:
+    """Runs that follow each other: the model is freed once, after the last one (``Row.more``), however it ends."""
+    row = Row(_ROW.get())
+    token = _ROW.set(row)
+    try:
+        yield row
+    finally:
+        _ROW.reset(token)
+        row.wanted = False
+        if row.last is not None:
+            if row.outer is not None and row.outer.more:
+                row.outer.last = row.last
+            else:
+                row.last.end()
+                if row.last.ctx._shared.get("llm_release") is not row.last:  # its own end left everything to this one
+                    row.last.close()
 
 
 class Run:
@@ -392,26 +773,49 @@ class Run:
         self.busy = 0
         self.said = False
         self.closed = False
+        self.row: Row | None = None
         self.id = secrets.token_hex(8)
-        self._lock = threading.RLock()
+        self._lock = threading.RLock()  # never kept while a server is asked anything
         self._taking = threading.Lock()  # one hold at a time; never taken inside ``_lock``
         self._used: dict[str, dict[str, Any]] = {}  # base URL and model -> its settings
         self._holds: dict[str, Hold] = {}
         self._undo: dict[str, dict[str, Any]] = {}  # base URL -> settings of a server to wake at the end
+        self._asking: dict[str, tuple[int, Asking]] = {}  # base URL and model -> its open questions
 
     @contextlib.contextmanager
     def using(self, cfg: dict[str, Any]) -> Generator[None]:
         """A question to the server of ``cfg`` is going on."""
-        base = cfg["base_url"]
         with self._lock:
             self.busy += 1
-            self._used[f"{base} {cfg.get('model')}"] = cfg
+            self._used[f"{cfg['base_url']} {cfg.get('model')}"] = cfg
         try:
-            self._take(base, cfg, lambda: True)
-            yield
+            self._take(cfg["base_url"], cfg, lambda: True)
+            with self.question(cfg):
+                yield
         finally:
             with self._lock:
                 self.busy -= 1
+
+    @contextlib.contextmanager
+    def question(self, cfg: dict[str, Any]) -> Generator[None]:
+        """The server is looked at before the first and after the last of the questions that are open at once."""
+        base, model = cfg["base_url"], str(cfg.get("model") or "")
+        if cfg.get("release", self.ctx.p("llm.release")) == "off" or not _here(base):
+            yield
+            return
+        me = f"{base} {model}"
+        with self._taking:
+            n, asking = self._asking.get(me) or (0, Asking(base, model, _key(cfg)))
+            self._asking[me] = (n + 1, asking)
+        try:
+            yield
+        finally:
+            with self._taking:
+                n, asking = self._asking.pop(me)
+                if n > 1:
+                    self._asking[me] = (n - 1, asking)
+                else:
+                    asking.done()
 
     def hold(self, model: Any) -> None:
         """Keep other runs from freeing ``model`` (a ``wake.Model``) from the moment this run loads it."""
@@ -432,18 +836,26 @@ class Run:
                     return
             hold.drop()
 
+    @property
+    def _more(self) -> bool:
+        return self.row is not None and self.row.more
+
     def after(self, stage: str) -> None:
-        """``stage`` is over. When no step that asks is left the models are freed, before the next step starts."""
-        with self._lock, _harmless():
-            self.waiting.discard(stage)
-            if not self.waiting and not self.busy:
-                self._free(stage)
+        """``stage`` is over. When no step that asks is left the models are freed, before a step that waits for this one
+        starts. The other steps go on meanwhile."""
+        with _harmless():
+            with self._lock:
+                self.waiting.discard(stage)
+                targets = [] if self.waiting or self.busy or self._more else self._targets()
+            self._free(stage, targets)
 
     def end(self) -> None:
         """No step runs any more: a run that failed before its last question frees its model too."""
-        with self._lock, _harmless():
-            self.waiting.clear()
-            self._free(None)
+        with _harmless():
+            with self._lock:
+                self.waiting.clear()
+                targets = [] if self._more else self._targets()
+            self._free(None, targets)
 
     def _targets(self) -> list[dict[str, Any]]:
         woken, self.woken = self.woken, None
@@ -459,32 +871,32 @@ class Run:
 
     def late(self, model: Any) -> None:
         """``model`` finished loading, or did not, after the last question that could have used it."""
-        with self._lock, _harmless():
-            if self.busy or self.waiting:
-                return
-            if model.state != "ready":
-                self._drop_holds()
-            elif model.name:
-                self._used[f"{model.base} {model.name}"] = _settings(model.cfg, model.base, model.name)
-                self._free(None)
-                if self.closed or self.ctx._shared.get("llm_release") is None:  # the last pass of the run is over
-                    self._undo_mine()
+        with _harmless():
+            with self._lock:
+                if self.busy or self.waiting or self._more:
+                    return
+                if model.state == "ready" and model.name:
+                    self._used[f"{model.base} {model.name}"] = _settings(model.cfg, model.base, model.name)
+                targets = self._targets() if model.state == "ready" else []
+                if not targets:
+                    self._drop_holds()
+            self._free(None, targets)
+            if self.closed or self.ctx._shared.get("llm_release") is None:  # the last pass of the run is over
+                self._undo_mine()
 
     def _drop_holds(self) -> None:
         for hold in self._holds.values():
             hold.drop()
         self._holds.clear()
 
-    def _free(self, stage: str | None) -> None:
-        targets = self._targets()
+    def _free(self, stage: str | None, targets: list[dict[str, Any]], seconds: float | None = None, last: bool = False) -> None:
+        """Outside ``_lock``: a server that hangs is waited for by nobody but the step that is over, for ``seconds``."""
         if not targets:
             return
-        t0, before, rows = time.monotonic(), available_mib(), []
-        for cfg in targets:
-            rows.append(self._free_one(cfg))
-        self._drop_holds()
+        t0, before = time.monotonic(), available_mib()
+        rows = [self._free_one(cfg, t0 + (FREE_S if seconds is None else seconds), last) for cfg in targets]
         done = [r for r in rows if r["released"]]
-        after = _settled() if done else before
+        after = _settled() if done and not last else available_mib() if done else before
         doc = {"at": now(), "after": stage, "released": bool(done), "secs": round(time.monotonic() - t0, 1), "models": rows}
         freed = None if before is None or after is None else after - before
         doc |= {"before_mib": before, "after_mib": after, "freed_mib": freed}
@@ -498,47 +910,82 @@ class Run:
                 self.said = True
                 log(f"llm: the local model {r['model']} stays in memory: {r['why']} ({HELP})")
 
-    def _free_one(self, cfg: dict[str, Any]) -> dict[str, Any]:
+    def _free_one(self, cfg: dict[str, Any], end: float, last: bool) -> dict[str, Any]:
         from .llm import Provider  # noqa: PLC0415
 
-        base = cfg["base_url"]
+        base, model = cfg["base_url"], str(cfg.get("model") or "")
         provider = Provider(cfg)
+        with self._lock:
+            hold = self._holds.pop(base, None)
         if not is_loopback(base) or cfg.get("release") == "off":
+            if hold:
+                hold.drop()
             return provider.release()  # says why not, and asks nobody
-        with _gate(base) as gate:
-            if hold := self._holds.pop(base, None):
+        with _gate(base, max(0.0, end - time.monotonic())) as gate:
+            if hold:
                 hold.drop()
             if gate is None or _others(base):
                 why = BUSY if gate is not None else f"nothing can be locked in {lease.lease_dir()}"
-                return {"model": cfg["model"], "released": False, "how": None, "why": why}
+                return {"model": model, "released": False, "how": None, "why": why}
 
             def note(undo: dict) -> None:  # on file before the server is asked: this process may end any moment
-                self._undo[base] = cfg
-                _undo_write(gate, [*_undo_read(gate), {**undo, "by": self.id}])
+                with self._lock:
+                    self._undo[base] = cfg
+                due = {**undo, "by": self.id, "group": _group(), "base": base, "key": cfg.get("api_key_env")}
+                _write(gate, [*_rows(gate), due])
 
-            return provider.release(note)
+            row = provider.release(note, mine=_mine(gate, model), seconds=end - time.monotonic(), last=last)
+            if row["released"]:
+                _set_mine(gate, model, None)
+            return row
+
+    def stopping(self) -> None:
+        """The run was stopped, and its steps may take a while to end. Whoever finds the server asleep is not to wait for
+        that, and the studio may end this process first."""
+        threading.Thread(target=self._undo_mine, name="rushes-llm-wake", daemon=True).start()
 
     def close(self) -> None:
-        """The run is over, also an interrupted one: a server that waits to be woken is woken, for whoever asks next."""
-        with self._lock, _harmless():
-            self.closed, self.woken = True, None
-            self._drop_holds()
+        """The run is over, also an interrupted one: that one frees what it loaded, and a server that waits to be woken
+        is woken, for whoever asks next."""
+        with _harmless():
+            if self._more:
+                return
+            with self._lock:
+                targets = [] if self.busy or self.closed else self._targets()
+            self._free(None, targets, STOP_S, last=True)
+            with self._lock:
+                self.closed, self.woken = True, None
+                self._drop_holds()
             self._undo_mine()
 
     def _undo_mine(self) -> None:
         """Only what this run did: another one that put the model to sleep since needs the memory now."""
-        for base, cfg in self._undo.items():
-            with _gate(base) as gate:
-                if gate is not None:
-                    _awake(gate, base, _key(cfg), UNDO_S, by=self.id)
-        self._undo.clear()
+        with _harmless():
+            with self._lock:
+                due = dict(self._undo)
+                self._undo.clear()
+            for base, cfg in due.items():
+                with _gate(base) as gate:
+                    if gate is not None:
+                        _awake(gate, base, _key(cfg), UNDO_S, lambda r: r.get("by") == self.id)
 
 
-STILL = "it is still in memory"
-ABSENT = "it was not in memory"
-BUSY = "another Rushes run uses it"
-GONE = "the server does not answer"
-QUIET = (BUSY, GONE, "llm.release = off", "the model is on another computer", ABSENT, "it was asleep already")
+def _group() -> int:
+    """What the studio knows a run by: its process group, on Windows its process."""
+    return os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
+
+
+_FAR: dict[str, tuple[float, bool]] = {}  # base URL -> until when what `tunnelled` found is not looked at again
+
+
+def _here(base_url: str) -> bool:
+    if not is_loopback(base_url):
+        return False
+    until, far = _FAR.get(base_url, (0.0, False))
+    if time.monotonic() >= until:
+        far = tunnelled(base_url)
+        _FAR[base_url] = (time.monotonic() + KNOWN_S, far)
+    return not far
 
 
 def _key(cfg: dict[str, Any]) -> str | None:
@@ -563,12 +1010,18 @@ def _record(ctx: Ctx, doc: dict[str, Any]) -> None:
 
 def open_run(ctx: Ctx, waiting: Iterable[str]) -> Run:
     """The run's own view of its model servers. ``waiting``: the steps of it that may ask."""
-    before: Run | None = ctx._shared.get("llm_release")
+    row = _ROW.get()
+    before: Run | None = ctx._shared.get("llm_release") or (row.last if row is not None else None)
     run = ctx._shared["llm_release"] = Run(ctx, waiting)
-    if before is not None:
-        # the second pass of a run (a QA repair): one holder, and what is to be woken is woken once, at its end
-        run.id, run._lock, run._taking = before.id, before._lock, before._taking
-        run._holds, run._undo = before._holds, before._undo
+    if before is not None and not before.closed:
+        # the second pass of a run (a QA repair), or the next one in a row: one holder, and what is to be woken is woken
+        # once, at the end
+        run.id, run._lock, run._taking, run.said = before.id, before._lock, before._taking, before.said
+        run._holds, run._undo, run._used, run._asking = before._holds, before._undo, before._used, before._asking
+        run.woken, before.woken = before.woken, None
+    if row is not None:
+        run.row, row.last = row, run
+    ctx._shared.setdefault("cancel_hooks", []).append(run.stopping)
     return run
 
 
@@ -585,6 +1038,21 @@ def rouse(cfg: dict[str, Any], base_url: str) -> None:
 
 
 @contextlib.contextmanager
+def question(cfg: dict[str, Any], base_url: str, model: str, run: Run | None) -> Generator[None]:
+    """A question to ``model`` that ``run``, or nobody, frees again: what the server shows of it is noted."""
+    if run is not None:
+        with run.question(_settings(cfg, base_url, model)):
+            yield
+        return
+    asking = Asking(base_url, model, _key(cfg)) if cfg.get("release") != "off" and _here(base_url) else None
+    try:
+        yield
+    finally:
+        if asking is not None:
+            asking.done()
+
+
+@contextlib.contextmanager
 def using(cfg: dict[str, Any], base_url: str, model: str) -> Generator[None]:
     """A question to ``model`` at ``base_url`` is going on: by a step of a run, or by anything else in Rushes."""
     from .disclosure import current  # noqa: PLC0415
@@ -597,7 +1065,8 @@ def using(cfg: dict[str, Any], base_url: str, model: str) -> Generator[None]:
         return
     hold = Hold(base_url, _key(cfg)) if is_loopback(base_url) else None
     try:
-        yield
+        with question(cfg, base_url, model, None):
+            yield
     finally:
         if hold is not None:
             hold.drop()

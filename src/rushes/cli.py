@@ -215,12 +215,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         from .events import Events, open_target  # noqa: PLC0415
 
         ctx.events = Events(sinks=[open_target(args.events)])
-    try:
-        if mode != "off":
-            from .copilot import prepare  # noqa: PLC0415
+    from .llm_release import in_a_row  # noqa: PLC0415
 
-            prepare(ctx, prof, mode, force=args.force)
-        ok = run(ctx, args.from_, args.to, args.force, args.only)
+    try:
+        with in_a_row() as row:  # the co-pilot's drafts and the run: one local model, loaded once
+            if mode != "off":
+                from .copilot import prepare  # noqa: PLC0415
+
+                prepare(ctx, prof, mode, force=args.force)
+            row.more = False
+            ok = run(ctx, args.from_, args.to, args.force, args.only)
     except KeyboardInterrupt:
         raise RushesError(
             "interrupted", "interrupted (Ctrl-C)", stage=ctx.failed, fix="re-run; finished stages stay cached"

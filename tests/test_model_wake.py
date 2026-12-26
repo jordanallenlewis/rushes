@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from rushes import llm, pipeline, reply_cache, skill_guides, wake
+from rushes import llm, llm_release, pipeline, reply_cache, skill_guides, wake
 from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
@@ -420,3 +420,23 @@ def test_steps_beside_the_edit_have_a_wait_of_their_own(sleeper):
     assert time.monotonic() - t0 < 20, "the steps before the cut share one wait"
     threading.Timer(0.1, server.loaded.set).start()
     assert wake.settle(server.url, 30, "package") == "ready"
+
+
+@pytest.mark.parametrize(
+    ("concept", "judge", "routing", "asks"),
+    [
+        ("auto", "none", "", True),
+        ("cli:codex", "none", "", False),
+        ("cli:codex", "none", "local", True),
+        ("none", "none", "local", False),
+        ("none", "auto", "local", True),
+        ("cli:codex", "auto", "", True),
+    ],
+)
+def test_the_thumbnails_ask_whom_their_concepts_ask(tmp_path, concept, judge, routing, asks):
+    """With the services on they decide, whatever program the thumbnails name (``thumbs.creative``)."""
+    prof = load("talking-head")
+    prof.values |= {"llm.routing": routing, "thumbnails.creative.provider": concept, "thumbnails.judge.provider": judge}
+    ctx = pipeline.Ctx(take=tmp_path, outdir=tmp_path, profile=prof)
+    assert wake.asks(ctx, "thumbnails") is asks
+    assert llm_release.asks(ctx, pipeline.load_stages(), "thumbnails") is asks
