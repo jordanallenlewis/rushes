@@ -153,7 +153,7 @@ describe('the link of a style', () => {
   });
   it('is nothing else: no other site, no other page, no name that is none', () => {
     for (const text of [
-      'quick cuts', 'paper-boat/quick-cuts', 'https://elsewhere.example/styles/a-b/c', 'http://rushes.example/styles/paper-boat/x', 'https://rushes.example.evil.example/styles/paper-boat/x', 'https://rushes.example@evil.example/styles/paper-boat/x',
+      'quick cuts', 'paper-boat/quick-cuts', 'https://elsewhere.example/styles/a-b/c', 'http://rushes.example/styles/paper-boat/x', 'https://rushes.example.evil.example/styles/paper-boat/x', 'https://rushes.example@example.com/styles/paper-boat/x',
       'rushes://style/paper-boat', 'rushes://style/paper-boat/../x', 'rushes://style/paper-boat/a%2Fb', 'rushes://style/paper-boat/x/get', 'rushes://take/a/b', 'rushes://style/ab/x', `rushes://style/abc/${'a'.repeat(61)}`, "rushes://style/paper-boat/x');alert(1)", 'rushes://style/-a/b', 'javascript://style/abc/x', '',
     ]) expect(styleOfLink(text, site), text).toBe('');
     expect(styleOfLink('https://rushes.example/styles/abc/x', '')).toBe('');

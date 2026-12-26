@@ -1,7 +1,7 @@
 """``matte/birefnet``: BiRefNet (MIT code and weights) on ONNX Runtime, plus the Rushes temporal alpha filter.
 
-``matte.params.model``: ``auto`` (default; chosen from the backend and the GPU's total memory, `auto_model`, ADR 0009
-addendum), or one named explicitly, which always wins: ``hr-matting`` (2048 px square input, the best hair),
+``matte.params.model``: ``auto`` (default; the best one that fits the backend and the GPU's total memory, `auto_model`,
+ADR 0009 addendum, and is downloaded, `downloaded_model`), or one named explicitly, which always wins: ``hr-matting`` (2048 px square input, the best hair),
 ``portrait`` (1024 px) or ``general-lite`` (1024 px, swin-tiny, fastest). They are the registry's ``birefnet-<name>``
 ONNX exports (``rushes models fetch birefnet-general-lite``). rembg is not used: its default model (BRIA RMBG) is
 non-commercial and it downloads its own weights; neither may ever happen implicitly (ADR 0009).
@@ -24,6 +24,7 @@ really run on is ``unavailable`` (`rushes.hardware.ort_session`), never a silent
 
 Invariants:
 - Automatic model selection uses general-lite on CPU and honours explicit overrides. Test: tests/test_matte.py::test_birefnet_auto_model_follows_backend_and_gpu_memory
+- It takes the best model that fits and is downloaded, and says when a better one would fit. Test: tests/test_matte_auto_model.py::test_a_large_card_takes_the_best_model_that_is_there
 - Enable low-memory session options only on CPU. Test: tests/test_matte.py::test_birefnet_low_memory_session_only_on_cpu
 """
 
@@ -120,8 +121,9 @@ PARAMS = {
         "enum": ["auto", *MODELS],
         "default": "auto",
         "description": "BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more "
-        "-> portrait; 24 GB or more -> hr-matting), or one named explicitly (always wins): hr-matting (2048 px input, best "
-        "hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>.",
+        "-> portrait; 24 GB or more -> hr-matting; where that one is not downloaded, the next smaller one that is), or one named "
+        "explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, "
+        "fastest). Fetch it first: rushes models fetch birefnet-<model>.",
     },
     "precision": {
         "type": "string",
@@ -156,11 +158,11 @@ def _model(name: str) -> Path:
 
 
 def missing_model(model: str = "auto", backend: str = "cpu") -> str | None:
-    """The registry id of the BiRefNet model ``model`` (``auto``: what `auto_model` picks on ``backend``) when
+    """The registry id of the BiRefNet model ``model`` (``auto``: what `downloaded_model` picks on ``backend``) when
     onnxruntime is installed here but the model is not downloaded (a download fixes it); None otherwise."""
     if importlib.util.find_spec("onnxruntime") is None:
         return None
-    name = auto_model(backend)[0] if model == "auto" else model
+    name = downloaded_model(backend)[0] if model == "auto" else model
     try:
         _model(name)
     except EngineError:
@@ -169,10 +171,10 @@ def missing_model(model: str = "auto", backend: str = "cpu") -> str | None:
 
 
 def unavailable_reason(model: str = "auto", backend: str = "cpu") -> str:
-    """Why ``matte/birefnet`` with ``model`` (``auto``: what `auto_model` picks on ``backend``) cannot run here (with
+    """Why ``matte/birefnet`` with ``model`` (``auto``: what `downloaded_model` picks on ``backend``) cannot run here (with
     the fix), or ""."""
     if model == "auto":
-        model = auto_model(backend)[0]
+        model = downloaded_model(backend)[0]
     if importlib.util.find_spec("onnxruntime") is None:
         return "matte/birefnet needs onnxruntime: install the matte extra (pip install 'rushes[matte]')"
     try:
@@ -783,7 +785,7 @@ def birefnet_infer(sess, default_size: int = 1024) -> tuple[Infer, int]:  # noqa
 def _name(ctx: EngineCtx) -> str:
     name = str(ctx.params.get("model") or "")
     if name == "auto":  # BoundEngine.params resolves it; a direct call (tests, plugins) resolves here
-        name = auto_model(ctx.backend)[0]
+        name = downloaded_model(ctx.backend)[0]
     if name not in MODELS:
         raise EngineError(
             "bad_input",
@@ -982,11 +984,54 @@ def auto_model(backend: str, vram_gb: float | None = None) -> tuple[str, str]:
     return "general-lite", f"auto on {dev}: {mem:.1f} GB < {AUTO_PORTRAIT_VRAM_GB:.0f} GB, so general-lite"
 
 
-def _resolve_values(params: dict, backend: str, *, remote_precision: str | None = None) -> tuple[dict, str]:
-    """Resolve model and precision once for the backend; a remote worker may supply its own converter capability."""
+def _on_disk(name: str) -> bool:
+    try:
+        _model(name)
+    except EngineError:
+        return False
+    return True
+
+
+def downloaded_model(backend: str) -> tuple[str, str]:
+    """``(model, why)`` for ``model = "auto"`` on this computer: the best one that fits ``backend`` (`auto_model`) and
+    is downloaded. With none of those that fit there it is the best one, so that the run stops and names it. Another
+    computer's models are not looked at here: a worker that lacks its model is left out (docs/remote-workers.md)."""
+    best, why = auto_model(backend)
+    names = list(MODELS)  # best first: whatever comes after one that fits, fits too
+    there = next((name for name in names[names.index(best) :] if _on_disk(name)), best)
+    if there == best:
+        return best, why
+    return there, f"{why}; that one is not downloaded, so {there} (rushes models fetch {MODELS[best]})"
+
+
+def _better_model(params: dict, backend: str) -> dict[str, object] | None:
+    """The notice of a run whose ``model = "auto"`` had to do with less than what fits: which one would fit and how to
+    get it. None when it has the best one, when none is there (the run stops), and for a model the profile names."""
+    if params.get("model", "auto") != "auto":
+        return None
+    best, used = auto_model(backend)[0], downloaded_model(backend)[0]
+    if used == best:
+        return None
+    return {
+        "kind": "better_model",
+        "from": best,
+        "to": used,
+        "models": [MODELS[best]],
+        "fix": f"rushes models fetch {MODELS[best]}",
+        "message": f"The person is cut out with the {used} model. The better {best} model fits this graphics card too, "
+        "but it is not downloaded",
+    }
+
+
+birefnet.better_model = _better_model  # type: ignore[attr-defined]
+
+
+def _resolve_values(params: dict, backend: str, *, remote: bool = False, remote_precision: str | None = None) -> tuple[dict, str]:
+    """Resolve model and precision once for the backend. ``remote``: for a worker, whose downloaded models and converter
+    (``remote_precision``) are its own."""
     out, reasons = dict(params), []
     if out.get("model", "auto") == "auto":
-        out["model"], why = auto_model(backend)
+        out["model"], why = auto_model(backend) if remote else downloaded_model(backend)
         reasons.append(why)
     requested = str(out.get("precision") or "auto")
     effective = _effective_precision(requested, backend, auto=remote_precision)
@@ -1009,7 +1054,8 @@ def _resolve(params: dict, backend: str) -> tuple[dict, str]:
 def _remote_resolve(params: dict, backend: str, advertised: dict[str, object]) -> tuple[dict, str]:
     """Resolve ``precision = auto`` against the worker's converter capability advertised by health."""
     remote_precision = str(advertised.get("precision") or "")
-    return _resolve_values(params, backend, remote_precision=remote_precision if remote_precision in ("fp16", "fp32") else None)
+    known = remote_precision if remote_precision in ("fp16", "fp32") else None
+    return _resolve_values(params, backend, remote=True, remote_precision=known)
 
 
 birefnet.remote_resolve_params = _remote_resolve  # type: ignore[attr-defined]
@@ -1017,7 +1063,8 @@ birefnet.remote_resolve_params = _remote_resolve  # type: ignore[attr-defined]
 
 @birefnet.models
 def _required_models(params: dict, backend: str) -> tuple[str, ...]:
-    """The one concrete registry model selected after ``model = auto`` resolution."""
+    """The one concrete registry model selected after ``model = auto`` resolution. Unresolved: the one that fits, which
+    is what a client asks a worker for."""
     name = str(params.get("model") or "auto")
     if name == "auto":
         name = auto_model(backend)[0]

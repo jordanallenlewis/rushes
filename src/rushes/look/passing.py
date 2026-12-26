@@ -146,7 +146,7 @@ def _together(went: np.ndarray, since: np.ndarray, at: int, pic: np.ndarray, cha
         # letters and words of one line stand close: they are one thing
         whole = cv2.morphologyEx(mine.view(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         whole = cv2.dilate(whole, np.ones((max(3, round(0.012 * side)), max(3, round(0.05 * side))), np.uint8))
-        n, names, stats, _ = cv2.connectedComponentsWithStats(whole)
+        n, names, stats, _ = cv2.connectedComponentsWithStats(whole, connectivity=8)
         for i in range(1, n):
             x, y, w, h, area = stats[i].tolist()
             if area < least or w < 0.6 * h:

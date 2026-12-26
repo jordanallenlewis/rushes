@@ -114,8 +114,10 @@ retries. If it answers inside that window, its GPU lane is used. The worker heal
 registry models are actually fetched; Rushes resolves `model = "auto"` separately for the worker and each possible
 local fallback, then verifies all of them. A worker missing its selected model is skipped with the worker-side fix
 (`rushes models fetch <id>`), and the local lane is planned. A missing local model is fetched before ingest only when
-`models.auto_fetch_core = true`; otherwise the run fails immediately with that same exact command. Model absence is
-never first discovered after a heavy stage has started.
+`models.auto_fetch_core = true`; otherwise the run fails immediately with that same exact command. On this computer `auto` goes on
+with the best downloaded model that fits ([stages/matte.md](stages/matte.md)); a worker is asked for the model that fits
+its card. One case does not stop the run: the graphics card here has its model and only the CPU behind it lacks the
+smaller one. The run says so at its start, and stops at that step should the card fail.
 
 The resulting engine, concrete model, lane, candidates, decision and cold-start wait are in the `run_start` event and
 `work/schedule.json`, beside the plan of the whole run (`plan`: the device mesh, expected and real seconds per step, the

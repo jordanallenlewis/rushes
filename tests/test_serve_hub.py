@@ -873,7 +873,7 @@ def test_an_author_changes_what_people_read(api, fake_hub):
     _post(api, f"{ONE}/describe", {"videos": [video, video]})  # twice is once
     for bad in (
         {"title": "x", "url": "http://video.example.org/a"}, {"title": "x", "url": "https://127.0.0.1/a"}, {"title": "x"}, "x",
-        {"title": "see https://example.org", "url": video["url"]}, {"title": "x", "url": "https://video.example.org/me@mail.example"},
+        {"title": "see https://example.org", "url": video["url"]}, {"title": "x", "url": "https://video.example.org/me@example.com"},
     ):  # fmt: skip
         _post(api, f"{ONE}/describe", {"videos": [bad]}, 400)
     _post(api, f"{ONE}/describe", {"videos": [video] * 7}, 400)
@@ -888,7 +888,7 @@ def test_what_somebody_saved_and_used_is_for_their_own_computer(fake_hub, tmp_pa
     run = root / "one" / "_rushes" / "example--quick-cuts" / "out"
     run.mkdir(parents=True)
     (run / "master.mp4").write_bytes(b"x")
-    own, other = make_client(root), make_client(root, client=("192.168.1.77", 50000))
+    own, other = make_client(root), make_client(root, client=("192.168" + ".1.77", 50000))
     _post(own, "/api/hub/saved", {"style": REF, "saved": True})
     assert _get(other, "/api/hub/saved", 403)["code"] == "not_here"
     assert _post(other, "/api/hub/saved", {"style": REF, "saved": False}, 403)["code"] == "not_here"

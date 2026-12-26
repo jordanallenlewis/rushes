@@ -215,6 +215,9 @@ def test_binary_and_media_files_fail_unless_allowed():
     assert run(p=pr(labels=["binary-ok"]), files=files).ok
     big = GOOD_FILES + [f("docs/data.json", patch=None) | {"patch": None}]
     assert "1.5 MB" in joined(run(files=big, sizes={"docs/data.json": 1_500_000}).must)
+    lock = GOOD_FILES + [f("uv.lock", add=3)]  # written by a tool: over 1 MB is normal for it
+    assert run(files=lock, sizes={"uv.lock": 1_500_000}).ok
+    assert "6.0 MB): no binaries, media or files over 5 MB" in joined(run(files=lock, sizes={"uv.lock": 6_000_000}).must)
 
 
 def test_a_text_file_with_no_patch_is_a_truncated_diff_not_a_binary():
