@@ -36,8 +36,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .. import agent_rights, project_desk, projects
 from .. import hidden as hidden_mod
-from .. import project_desk, projects
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
@@ -3231,8 +3231,8 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         rows = []
         for prof, od in runs_dirs.items():
             live = runs.live_for(od)
-            standing = _standing(od)
             elsewhere = live is None and runs.lock_held(prof, entry.name)
+            standing = _standing(od, working=bool(live or elsewhere))
             if live or elsewhere:  # it is being made now
                 standing.pop("ready", None)
             rows.append(
@@ -3355,11 +3355,13 @@ def _updated(od: Path) -> float | None:
         return None
 
 
-def _standing(od: Path) -> dict:
+def _standing(od: Path, *, working: bool = False) -> dict:
     """How a run folder stands: ``status``; ``waits_for`` while it waits for a person (``storyboard`` or ``signoff``);
     ``ready`` with the same words once that person has done it and the video can be made; with ``failed``, whether it was
     ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the finished video did not pass, when
-    nothing else failed. A video that is newer than the check that failed has not been checked: ``partial``."""
+    nothing else failed. A video that is newer than the check that failed has not been checked: ``partial``. ``working``: a
+    run works on it now; without one, a step that still says it is running was killed. What the steps say of a version that
+    somebody went back from is not said of the one that is there."""
     p = _inside(od, "state.json")
     if p is None or not p.is_file():
         return {"status": "none"}
@@ -3368,10 +3370,16 @@ def _standing(od: Path) -> dict:
     except (OSError, ValueError, RecursionError):
         return {"status": "none"}
     what, over = project_desk.hold(stages, od)
+    failed = project_desk.failed_steps(stages)
+    if (failed or what == "signoff") and agent_rights.put_back_steps(od) is not None:
+        failed, what, stages = [], None if what == "signoff" else what, {}
     if what and not over:
         return {"status": "waiting", "waits_for": what}
     ready = {"ready": what} if what else {}
-    if failed := project_desk.failed_steps(stages):
+    killed = not working and any(s.get("status") == "running" for s in stages.values())
+    if killed and (not failed or failed == ["qa"]):  # a check of the video before it says nothing about what was stopped
+        return {"status": "failed", "interrupted": True} | ready
+    if failed:
         checks = stages["qa"].get("failed_checks") if failed == ["qa"] else None
         last = max(failed, key=lambda n: str(stages[n].get("at") or ""))
         cut_short = stages[last].get("kind") == "interrupted"

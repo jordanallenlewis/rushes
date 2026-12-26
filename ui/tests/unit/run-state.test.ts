@@ -147,6 +147,14 @@ describe('run summaries', () => {
     expect(summarize(baseInput(waits('gate_failed', 'The plan failed', 'x'))).kind).toBe('failed');
   });
 
+  it('asks for the storyboard first when it changed while the video waited for a sign-off', () => {
+    seq = 0;
+    const r = fold([start(['render']), begin('render'), event('held', 'render', { waits_for: 'signoff', group: 'cut', message: 'review.signoff is on', fix: '' }), end(false, null, { waits_for: 'signoff', group: 'cut' })]);
+    const signed = signoff(['signed', 'signed', 'signed']);
+    expect(summarize({ ...baseInput(r), signoff: signed, waitsFor: 'storyboard', hasBoard: true })).toMatchObject({ headline: 'Waiting for your storyboard', needsYou: { next: 'board', board: 'open' } });
+    expect(summarize({ ...baseInput(r), signoff: signed, waitsFor: 'signoff', hasBoard: true }).headline).toBe('All signed');
+  });
+
   it('names the step that failed in an old log, where the hold beside it was written as an error too', () => {
     // versions before this one said a hold as an error of the step; the render comes before the thumbnails in every run
     const old = (hold: Record<string, unknown>) => {

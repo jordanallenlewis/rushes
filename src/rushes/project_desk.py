@@ -15,6 +15,7 @@ Invariants:
 from __future__ import annotations
 
 import contextlib
+import functools
 import shutil
 from pathlib import Path
 from typing import Any
@@ -192,6 +193,23 @@ def _approved(run: Path, take: Path) -> bool:
     return False
 
 
+def _approval(run: Path) -> tuple[str, str]:
+    """The version of the approved storyboard, and when it was approved."""
+    from .storyboard import approve  # noqa: PLC0415
+
+    st = (Path(run) / approve.FILE).stat()
+    return _approval_of(Path(run), st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+@functools.lru_cache(maxsize=1024)
+def _approval_of(run: Path, *_same_file: int) -> tuple[str, str]:
+    """Read once for each state of the file: the project list asks every few seconds, and a long film has much in it."""
+    from .storyboard import approve  # noqa: PLC0415
+
+    approved = approve.load(run) or {}
+    return approve.said_rev(approved), str(approved.get("at") or "")
+
+
 def _follows(stages: dict[str, Any], run: Path) -> bool | None:
     """Whether the finished video is the one of the storyboard as it is approved: the approval it was made for against the
     one that stands. The steps before it are not asked: a draft or a build of a part makes them again and leaves the video
@@ -205,15 +223,17 @@ def _follows(stages: dict[str, Any], run: Path) -> bool | None:
     if not render or not (run / "out/master.mp4").is_file():
         return False
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
-        approved = approve.load(run) or {}
+        now, when = _approval(run)
         if isinstance(made_for := render.get("board"), str):
-            return made_for == approve.said_rev(approved)
+            return now in (made_for, render.get("instead_of"))  # or somebody went back to it in spite of this approval
+        if "instead_of" in render:  # an earlier version put back that did not say it: the rest is about the one it replaced
+            return None
         # Rushes up to 0.4 did not say it. The final check did, when it passed: it compares the video with the storyboard
         at, qa = str(render.get("at") or ""), finished_record(stages.get("qa"))
         checked = (qa.get("inputs") or {}).get(approve.FILE)
         if checked and str(qa.get("at") or "") >= at:
-            return checked == f"{approve.FILE}:{approve.said_rev(approved)}"
-        if str(approved.get("at") or "") > at:  # approved after the video was made
+            return checked == f"{approve.FILE}:{now}"
+        if when > at:  # approved after the video was made
             return False
     return None
 
@@ -243,6 +263,8 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
         return ("storyboard", True) if rest and _approved(run, take or run.parent.parent) else (None, False)
     name = held[1]
     if name in signoff.VIDEOS and signoff.SAYS in str(stages[name].get("error") or ""):
+        if run is not None and (run / "storyboard.json").is_file() and not _approved(run, take or run.parent.parent):
+            return "storyboard", False  # it changed since: what there was to sign is not the video any more
         return "signoff", run is not None and _signed(stages, run)
     if run is None or not _approved(run, take or run.parent.parent):
         return "storyboard", False

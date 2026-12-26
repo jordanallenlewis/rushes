@@ -1,0 +1,1 @@
+A run whose process was killed is shown as stopped in the project list and on its page, not as done. After going back to an earlier version, the project list speaks of the video that is there, not of the one you left. When the storyboard changed while the final video waited for your sign-off, the project asks for the storyboard first.

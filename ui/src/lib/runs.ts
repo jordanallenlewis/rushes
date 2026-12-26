@@ -56,7 +56,8 @@ export interface Interrupted {
  */
 export function interrupted(status: Status | null | undefined): Interrupted | null {
   const stages = Object.entries(status?.stages ?? {}).filter(([name]) => !status?.unneeded?.[name]);
-  const hit = stages.find(([, s]) => s.status === 'failed' && (s.kind === 'interrupted' || s.error === 'interrupted'));
+  // a step that still says it is running was killed: this is asked only while nothing works on the project
+  const hit = stages.find(([, s]) => s.status === 'failed' && (s.kind === 'interrupted' || s.error === 'interrupted')) ?? stages.find(([, s]) => s.status === 'running');
   if (!hit) return null;
   const at = hit[1].at ? Date.parse(hit[1].at) / 1000 : NaN;
   return { stage: hit[0], at: Number.isNaN(at) ? null : at, done: stages.filter(([, s]) => s.status === 'done').length };

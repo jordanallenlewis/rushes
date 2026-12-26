@@ -211,6 +211,7 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     turn |= {"outputs": cards, "log_n": len(applied)}
     turn["keys"] = agent_rights.video_steps(run, take) or {}  # what a sign-off of this video covers
     turn["cut_keys"] = agent_rights.video_steps(run, take, "vertical") or {}
+    turn |= {"board": board} if isinstance(board := _video_record(run)[1].get("board"), str) else {}
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:
         turn["version"] = keep(run, Path(take), n)
@@ -327,6 +328,38 @@ def compare(run: Path, a: int, b: int) -> dict:
     return {"a": side(ta), "b": side(tb), "edits_changed": changed}
 
 
+def _video_record(run: Path) -> tuple[dict, dict]:
+    """``state.json`` and what it says of the finished video (its render, also while that is held); empty: not known."""
+    from .pipeline import finished_record  # noqa: PLC0415
+
+    try:
+        doc = json.loads((Path(run) / "state.json").read_text(encoding="utf-8"))
+        return doc, finished_record(doc["stages"].get("render"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}, {}
+
+
+def _say_whose(run: Path, board: str | None) -> None:
+    """The video of an earlier version is there now: for which storyboard it was made (None: not known), and in place of
+    which approval somebody chose it. The project list goes by that (``project_desk``)."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
+    from .storyboard import approve  # noqa: PLC0415
+
+    doc, render = _video_record(run)
+    if not render:
+        return
+    try:
+        approved = approve.load(run)
+        render["instead_of"] = approve.said_rev(approved) if approved else ""
+    except (RushesError, OSError, ValueError, KeyError, TypeError):
+        render["instead_of"] = ""
+    render.pop("board", None)
+    if board is not None:
+        render["board"] = board
+    write_artifact(Path(run) / "state.json", "state", doc)
+
+
 def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
     """Go back to version ``n``: its ``edits.json`` and its outputs replace the current ones, as a new turn that points
     at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
@@ -372,9 +405,11 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
         turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
         turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
         turn |= {k: target.get(k) or {} for k in ("keys", "cut_keys")}
+        turn |= {"board": target["board"]} if "board" in target else {}
         turn["summary"] = (
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )
         write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+        _say_whose(run, turn.get("board"))
         _prune(run, [*turns, turn])
     return {"turn": public(turn), "restored": target["version"], "edits_before": str(before) if before.is_file() else None}

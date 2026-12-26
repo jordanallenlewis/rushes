@@ -363,7 +363,8 @@ const boardNeed = (board: 'open' | 'make', covers = board === 'make' ? MAKE_FIRS
 function boardHold(r: RunView, hasBoard?: boolean, approved = false, waiting = false): NeedsYou | null {
   // some steps were made on their own: the project still stands as the list says
   if (r.ended && r.ok && approved) return build('The storyboard is approved');
-  if (r.ended && r.ok && waiting) return boardNeed(hasBoard === false ? 'make' : 'open');
+  // or the storyboard changed while the video waited for a sign-off: it comes first
+  if (r.ended && waiting && (r.ok || r.waitsFor?.waits_for === 'signoff')) return boardNeed(hasBoard === false ? 'make' : 'open');
   if (!r.ended || r.ok !== false) return null;
   // the step the run ended at, by its own word; runs of before said the wait as an error of that step
   const error = r.waitsFor?.waits_for === 'storyboard' ? r.waitsFor : [r.failed ? r.stages[r.failed]?.error : null, r.endError].find(waitsForBoard);

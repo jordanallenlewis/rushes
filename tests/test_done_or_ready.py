@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import history, pipeline
+from rushes import history, pipeline, signoff
 from rushes.cache import RunLock
 from rushes.cli import main
 from rushes.contract import RushesError
@@ -82,12 +82,21 @@ class World:
             self._edit("profile/cut.max_pause", 0.25 if event == "edit" else None)
         elif event in ("change", "undo change"):
             self._edit(self.end, {"t1": self.t1} if event == "change" else None)
+        elif event == "other change":
+            self._edit("title", "Another title")
         elif event == "go back":
             before = str(history.load(self.run.out)["turns"][-2]["n"])
             assert main(["version", "revert", str(self.run.take), before, "--profile", PROF, "--json"]) == 0
         elif event == "approve":
             assert approve_cli(self.run) == 0
-        elif event == "fail check":
+        elif event == "run, sign first":
+            assert go(self.run, self.capsys, "--set", "review.signoff=true")[0] == 1
+        elif event == "sign":
+            for group in signoff.ORDER:
+                assert main(["signoff", group, str(self.run.take), "--profile", PROF, "--json"]) == 0
+        elif event == "a run that is killed":  # nobody holds the folder any more, and the step still says that it runs
+            pipeline.mark(ctx_of(self.run), "qa", "running")
+        elif event in ("fail check", "a run whose check fails"):
 
             def check(ctx):
                 said = [{"id": "pauses", "sentence": "A pause is too long."}]
@@ -95,7 +104,8 @@ class World:
 
             with self.monkeypatch.context() as m:
                 m.setattr(pipeline.REGISTRY["qa"], "fn", check)
-                assert go(self.run, self.capsys, "--only", "qa", "--force")[0] == 1
+                alone = ("--only", "qa", "--force") if event == "fail check" else ()
+                assert go(self.run, self.capsys, *alone)[0] == 1
             time.sleep(1.1)  # times are kept in whole seconds: the next build begins after this one
         elif event in ("older", "much older"):  # as a version before this one left it, or one that did not keep inputs
             new = {"board", "since"} | ({"inputs"} if event == "much older" else set())

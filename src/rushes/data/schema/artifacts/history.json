@@ -153,6 +153,10 @@
               "type": "string"
             }
           },
+          "board": {
+            "type": "string",
+            "description": "the version of the approved storyboard the main cut was made for (empty: of none). Not there: not known."
+          },
           "reverted_to": {
             "type": "integer",
             "minimum": 1,

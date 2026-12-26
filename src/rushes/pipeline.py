@@ -1118,6 +1118,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "without_model",
             "since",
             "board",
+            "instead_of",
         ):
             s.pop(attr, None)
         if status == "held":  # when this build began: what failed in it counts for more than the wait (project_desk)
@@ -1143,7 +1144,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
 def _render_follows(ctx: Ctx, made: bool) -> None:
     """The render's record says which approved storyboard its video was made for (``board``, the version of the approval;
     "" for none, or for steps of several), and the project list compares that with the one that stands (``project_desk``).
-    It is a fact about the file, so nothing but the render changes it: not a draft, not a step made again on its own.
+    It is a fact about the file, so only what puts another file there changes it: the render, or going back to an earlier
+    version (``history.revert``); not a draft, not a step made again on its own.
     ``made``: the video is new; one that was reused keeps what it says, unless the storyboard of this run asks for the
     same video. Nothing is said where the records of an older version do not tell."""
     gate = ctx._shared.get("storyboard")
@@ -1161,6 +1163,7 @@ def _render_follows(ctx: Ctx, made: bool) -> None:
         record = state["stages"].get("render") or {}
         if says is not None and record.get("status") == "done" and record.get("board") != says:
             record["board"] = says
+            record.pop("instead_of", None)
             write_artifact(state_path(ctx), "state", state)
 
 
@@ -1432,7 +1435,7 @@ def finished_record(record: dict | None) -> dict:
     record = record or {}
     if record.get("status") == "held":
         record = record.get("before") or {}
-    return record if record.get("status") == "done" else {}
+    return record if isinstance(record, dict) and record.get("status") == "done" else {}
 
 
 def _unhold(ctx: Ctx, name: str) -> None:

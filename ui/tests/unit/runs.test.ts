@@ -27,6 +27,8 @@ describe('runs (#16, #18)', () => {
     expect(interrupted(st)).toEqual({ stage: 'matte', at: Date.parse('2026-12-08T17:21:04Z') / 1000, done: 2 });
     expect(interrupted({ ...st, stages: { a: { status: 'failed', kind: 'stage_failed' } } })).toBeNull();
     expect(interrupted(null)).toBeNull();
+    // its process was killed: the step had no time to say that it stopped
+    expect(interrupted({ ...st, stages: { a: { status: 'done' }, matte: { status: 'running', at: '2026-12-08T17:21:04Z' } } })).toMatchObject({ stage: 'matte', done: 1 });
   });
 
   it('says how long ago', () => {

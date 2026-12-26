@@ -169,7 +169,7 @@
   });
   // a run that was started in a terminal works on it: it is followed like any other, but only there it can be stopped
   const elsewhere = $derived(!s.active && !!row?.elsewhere);
-  const stopped = $derived(!s.active && !elsewhere && !(run.ended && run.ok) ? (interrupted(s.status) ?? interruptedEvent) : null);
+  const stopped = $derived(!s.active && !elsewhere && runs.loaded && !(run.ended && run.ok) ? (interrupted(s.status) ?? interruptedEvent) : null);
   const live = $derived(!!s.active);
   // The mode the live run really has: read from how it was started (any browser, the CLI), else what this page asked for.
   const runMode = $derived.by(() => {

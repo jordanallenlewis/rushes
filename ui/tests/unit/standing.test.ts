@@ -5,8 +5,8 @@ import table from '../../../tests/data/standing.json';
 import { projectState } from '../../src/lib/home';
 import { runDot, runStatusText, viewOf, type RunRow } from '../../src/lib/runs';
 
-const DOTS: Record<string, string> = { Done: 'done', 'Storyboard approved': 'ask', 'Waiting for your storyboard': 'ask', '1 check failed': 'warning', Running: 'live' };
-const VIEWS: Record<string, string> = { Open: 'review', 'Open storyboard': 'storyboard', 'Make the video': 'run', 'See the checks': 'run', 'Watch progress': 'run' };
+const DOTS: Record<string, string> = { Done: 'done', 'Storyboard approved': 'ask', 'Waiting for your storyboard': 'ask', '1 check failed': 'warning', Running: 'live', 'Waiting for you': 'ask', 'All signed': 'ask', Stopped: 'warning' };
+const VIEWS: Record<string, string> = { Open: 'review', 'Open storyboard': 'storyboard', 'Make the video': 'run', 'See the checks': 'run', 'Watch progress': 'run', Review: 'review', Resume: 'run' };
 
 describe('how a project stands after what happened to it', () => {
   it.each(table.rows.map((r) => [r.after.join(' > ') || 'finished', r] as const))('%s', (_, r) => {
