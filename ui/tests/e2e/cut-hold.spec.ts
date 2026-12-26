@@ -60,7 +60,7 @@ test('on a phone the way on is in the bar', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.locator('.primary-control')).toHaveText('Sign off', { timeout: 40_000 });
   // the run before waits for the look by now: signed in the menu, the package is next, and then nothing
-  for (const [group, next] of [['Look', 'Sign off'], ['Package', 'Continue']]) {
+  for (const [group, next] of [['Look', 'Sign off'], ['Package', 'Build']]) {
     await page.getByRole('button', { name: /^Signed/ }).click();
     await page.getByRole('group', { name: `Sign off ${group}` }).getByRole('button', { name: 'Sign', exact: true }).click();
     await page.keyboard.press('Escape');

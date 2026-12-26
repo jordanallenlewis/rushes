@@ -106,10 +106,12 @@ export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neut
 export interface NeedsYou {
   title: string;
   covers: string;
-  /** null: the storyboard waits for the person, not a sign-off, or the question is answered. */
+  /** The sign-off to give; null when something else comes first. */
   group: SignoffGroupName | null;
-  /** What the run asked for is signed already, in Review or elsewhere, or cannot be signed yet: nothing is left but to go on. */
-  answered?: true;
+  /** The one thing to do: sign the group off, approve the storyboard, or build (changes come first, or all is signed). */
+  next: 'sign' | 'board' | 'build';
+  /** The question is answered in Review or elsewhere, or cannot be answered yet: nothing is left but to go on. */
+  resumes?: true;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -157,6 +159,12 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
   const order: SignoffGroupName[] = ['cut', 'look', 'package'];
   const groups = [...signoff.groups].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const target = groups.find((group) => group.state !== 'signed');
+  // What a change makes again comes first, also when everything was signed before it: the sign-off asks about the result,
+  // not about what it replaces.
+  const changed = groups.slice(0, target ? groups.indexOf(target) + 1 : groups.length).find((group) => group.waiting?.length);
+  if (changed) {
+    return { title: 'Your changes come first', covers: `Rushes makes them, then you sign off the ${changed.group}.`, group: null, next: 'build', steps: [] };
+  }
   if (!target) return null;
   let seen = false;
   const steps = groups.map((group) => {
@@ -172,6 +180,7 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
     title: `Waiting for you to sign off the ${target.group}`,
     covers: GROUP_COVERS[target.group],
     group: target.group,
+    next: 'sign',
     steps,
   };
 }
@@ -183,12 +192,9 @@ function answered(group: SignoffGroupName, signoff: SignoffStatus | null): Needs
   return {
     title: signed ? `The ${group} is signed off` : `The ${group} is not ready to sign off`,
     covers: signed ? 'Nothing is left to answer here. Continue, and the edit goes on.' : 'Some steps before it have not run yet. Continue, and Rushes asks you again.',
-    group: null, answered: true, steps: [],
+    group: null, next: 'build', resumes: true, steps: [],
   };
 }
-
-/** What the run asks, before the sign-offs themselves are read. */
-const asked = (group: SignoffGroupName): NeedsYou => ({ title: `Waiting for you to sign off the ${group}`, covers: GROUP_COVERS[group], group, steps: [] });
 
 /** A check's short plain name, for one row per check (#132); the server's sentence says the rest. */
 export function checkName(name: string): string {
@@ -272,13 +278,13 @@ function runSeconds(r: RunView): number | null {
 }
 
 function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | null {
-  if (r.waitsFor) return null;
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
   const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
   // A cancelled or killed run ends with an `interrupted` error: that is a stop, not a failure.
   const interruptedEnd = r.endError?.kind === 'interrupted' || errored?.error?.kind === 'interrupted';
   if (!bad.length && interruptedEnd) return null;
+  if (r.waitsFor) return null;
   if (!bad.length && !errored && !(r.ended && r.ok === false && (r.failed || r.endError))) return null;
 
   const stageName = bad.length ? bad[0].stage : (errored?.name ?? r.failed);
@@ -319,8 +325,13 @@ function capitalize(text: string): string {
 // The one-run signoff flag does not change the saved profile returned by signoff status.
 // Only a held render or an explicit sign-off error proves the gate actually stopped this run.
 function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): NeedsYou | null {
-  if (r.waitsFor === 'storyboard') return null;
-  if (r.waitsFor) return isAnswered(signoff) ? answered(r.waitsFor, signoff) : signoffNeed(signoff) ?? asked(r.waitsFor);
+  if (r.waitsFor?.waits_for === 'signoff') {
+    const group = r.waitsFor.group;
+    if (!signoff && group) return { title: `Waiting for you to sign off the ${group}`, covers: GROUP_COVERS[group], group, next: 'sign', steps: [] };
+    const need = signoffNeed(signoff);
+    if (need?.next === 'sign' && group && isAnswered(signoff)) return answered(group, signoff);
+    return need ?? { title: 'Everything is signed off', covers: 'The finished video can be made now.', group: null, next: 'build', steps: [] };
+  }
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
   const gate = [r.endError, r.stages.render?.error].some(e =>
     e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message)));
@@ -330,10 +341,10 @@ function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): 
 /** The run stopped before the first heavy step because the storyboard is not approved (review.storyboard). */
 const BOARD_FIRST = 'The storyboard comes first';
 function boardHold(r: RunView): NeedsYou | null {
-  if (r.waitsFor === 'storyboard') return { title: 'Waiting for you to approve the storyboard', covers: 'Nothing heavy starts before you have looked at it.', group: null, steps: [] };
   if (!r.ended || r.ok !== false) return null;
+  if (r.waitsFor?.waits_for === 'storyboard') return { title: 'Waiting for you to approve the storyboard', covers: r.waitsFor.message, group: null, next: 'board', steps: [] };
   const error = r.order.map((name) => r.stages[name]?.error).find((e) => e?.kind === 'gate_failed' && e.title === BOARD_FIRST);
-  return error ? { title: 'Waiting for you to approve the storyboard', covers: error.message, group: null, steps: [] } : null;
+  return error ? { title: 'Waiting for you to approve the storyboard', covers: error.message, group: null, next: 'board', steps: [] } : null;
 }
 
 function pieceText(stage: StageView | null): string {
@@ -362,6 +373,8 @@ const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
 export function summarize(i: {
   r: RunView;
   active: boolean;
+  /** A run was asked for, or works already and has not said anything yet: what is on the page is the one before it. */
+  starting?: boolean;
   paused: boolean;
   lastSecs: Record<string, number>;
   now: number;
@@ -373,11 +386,13 @@ export function summarize(i: {
   const { r } = i;
   const detectedFailure = makeFailure(r, i.lastSecs);
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
-  const failure = detectedFailure;
-  const hold = boardHold(r) ?? signoffHold(r, i.signoff, !!i.renderHeld);
+  const failure = i.starting ? null : detectedFailure;
+  const hold = i.starting ? null : boardHold(r) ?? signoffHold(r, i.signoff, !!i.renderHeld);
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
-  if (hold) {
+  if (i.starting) {
+    kind = 'starting';
+  } else if (hold) {
     kind = 'needs-you';
     needsYou = hold;
   } else if (failure) {

@@ -49,11 +49,11 @@ async def _look_and_sign(call: Client, run: dict) -> None:
     the other sign-offs."""
     take = {"take": run["take"]}
     held = await call.job("rushes_run", **run)
-    assert not held["ok"] and held["data"]["waits_for"] == "cut", held["error"]
+    assert not held["ok"] and held["data"]["group"] == "cut", held["error"]
     assert "look at the cut and sign it off" in (await call("rushes_project", action="show", **take))["next"]
     await call("rushes_signoff", action="cut", note="looked at the cut", **take)
     held = await call.job("rushes_run", **run)
-    assert held["data"]["waits_for"] == "look" and held["data"]["stages"]["render"] == "held", held["error"]
+    assert held["data"]["group"] == "look" and held["data"]["stages"]["render"] == "held", held["error"]
     assert "sign it off" in (await call("rushes_project", action="show", **take))["next"]
     draft = await call.job("rushes_run", tier="draft", **run)
     assert draft["ok"], draft["error"]

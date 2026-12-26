@@ -7,7 +7,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
-  import { autonomy } from '../lib/autonomy.svelte';
+  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -170,8 +170,7 @@
   const activeId = $derived(s.active?.run_id);
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
   // the sign-off the run stopped for: signed here it goes on, and a change made here is asked about again
-  const asks = $derived(s.run.ended && s.run.waitsFor && s.run.waitsFor !== 'storyboard' ? s.run.waitsFor : null);
-  const asksAgain = $derived(asks || (autonomy.level === 'hands-on' && app.caps.signoff) ? { signoff: true as const } : {});
+  const asks = $derived(s.run.ended && s.run.waitsFor?.waits_for === 'signoff' ? s.run.waitsFor.group ?? null : null);
   // signed in the menu already: the next one that can be signed, or none, and then only the run is left to go on
   const toSign = $derived(!asks || isAnswered(signoff) ? null : nextToSign(signoff?.groups ?? [])?.group ?? asks);
   let signing = $state(false);
@@ -566,7 +565,10 @@
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
-        await app.client.run(s.take, { profile: s.profile, ...asksAgain });
+        await autonomy.ready(app.client);
+        // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
+        const request = runRequestFor(s.profile, autonomy.level, app.caps.signoff);
+        await app.client.run(s.take, asks && !request.no_signoff ? { ...request, signoff: true } : request);
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');

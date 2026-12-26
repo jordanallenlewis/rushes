@@ -25,6 +25,7 @@ from typing import Any, Iterator
 from .. import procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
+from ..events import TERMINAL
 from ..lease import STUDIO_ENV
 from .left import TimeLeft
 
@@ -344,7 +345,7 @@ class Runs:
                     unneeded = set(ev.get("unneeded") or {})
                 if ev.get("type") == "start":
                     run.going = {*run.going, ev.get("stage")}
-                elif ev.get("type") in ("done", "error", "held"):
+                elif ev.get("type") in TERMINAL:
                     run.going = run.going - {ev.get("stage")}
                 if ev.get("type") == "done" and self.on_done is not None:
                     self.on_done(run, str(ev.get("stage")))

@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
@@ -456,6 +456,7 @@ class Ctx:
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
+    own: dict = field(default_factory=dict, repr=False)  # this video's own settings in force, as edits.json has them
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
@@ -476,6 +477,7 @@ class Ctx:
                 from .profiles import with_take_values  # noqa: PLC0415
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
+                self.own = own_values(self, {"profile": values})
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
@@ -612,8 +614,9 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
-    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on."""
-    return ctx.p(f"{st.name}.enabled", True) is not False
+    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
+    are Shorts that somebody chose."""
+    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
 
 
 def _will_run(ctx: Ctx, st: Stage) -> bool:
@@ -796,13 +799,13 @@ def _maker(ctx: Ctx, produced: dict, p: Path, consumer: str | None) -> str | Non
     return None
 
 
-def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
+def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None) -> str:
     """The key of the take's edits.json for a stage that reads ``sections`` of it (None: all). With nothing in force
     there it is the key of no file at all, so undoing the last edit finds the results from before it; two orders of a
     list whose order means nothing are the same. A file that does not parse is keyed whole, so the stage that reads it
-    reports the error."""
+    reports the error. ``data``: what the file will hold, in place of what it holds."""
     try:
-        data = json.loads(read_text_shared(p))
+        data = json.loads(read_text_shared(p)) if data is None else data
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
@@ -820,6 +823,36 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
     if not view:
         return fhash([p.with_name(".none") / p.name])
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def own_values(ctx: Ctx, edits: dict) -> dict:
+    """This video's own settings that ``edits`` puts in force: a lock of the style refuses one."""
+    return {k: v for k, v in (edits.get("profile") or {}).items() if k not in (ctx.p("locks") or [])}
+
+
+def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
+    """What the take's edits.json asks of ``st``, as two digests of 16 digits, one after the other. *Said*: the sections it reads, and
+    this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
+    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
+    stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
+    without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
+    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
+    had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
+    had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
+    values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
+    # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
+    values = {k: v for k, v in values.items() if not k.startswith("review.")}
+    said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
+    return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
+
+
+def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
+    """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
+    then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
+    if not (then := str(record.get("edits") or "")):
+        return False
+    now = edits_asked(ctx, st, coming)
+    return then[:16] != now[:16] and then[16:] != now[16:]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
@@ -1117,12 +1150,13 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "waits_for",
             "made_with",
             "stands",
-            "unsure",
         ):
             s.pop(attr, None)
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
+            if name in REGISTRY:
+                s["edits"] = edits_asked(ctx, REGISTRY[name])
         s.update(status=status, at=now(), **info)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
@@ -1130,6 +1164,16 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st["history"] = st["history"][-500:]
         st["schema"] = STATE_SCHEMA
         write_artifact(state_path(ctx), "state", st)
+
+
+def _edits_seen(ctx: Ctx, st: Stage) -> None:
+    """A reused result is the answer to the edits as they are now: a change that changes nothing waits no longer."""
+    with STATE_LOCK:
+        state, asked = load_state(ctx), edits_asked(ctx, st)
+        record = state["stages"].get(st.name) or {}
+        if record.get("status") == "done" and record.get("edits") != asked:
+            record["edits"] = asked
+            write_artifact(state_path(ctx), "state", state)
 
 
 def add_note(ctx: Ctx, note: str) -> None:
@@ -1208,6 +1252,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if not force and prev.get("status") == "done" and prev.get("key") == key and have_outputs:
         if st.name not in ctx.events.unneeded():
             log(f"{st.name}: cached")
+        _edits_seen(ctx, st)
         if st.idle:
             st.idle(ctx)
         _stage_done(ctx, st, "hit")
@@ -1294,6 +1339,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             info["made_with"] = _before_render(ctx)
         info["made_of"] = _open_edit().made_of(st, tool_fingerprint(st.tool), _key_settings(ctx, st, st.reads))
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
+        if st.name == "render":
+            _a_new_video(ctx)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
             from . import stage_store  # noqa: PLC0415
@@ -1305,6 +1352,14 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     else:
         _stage_failure(ctx, st.name, secs, err or "", info)
     return ok
+
+
+def _a_new_video(ctx: Ctx) -> None:
+    """What the video before it was held for says nothing about this one."""
+    with STATE_LOCK:
+        st = load_state(ctx)
+        if st.pop("unsure", None):
+            write_artifact(state_path(ctx), "state", st)
 
 
 def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> None:
@@ -1362,12 +1417,14 @@ def _ended(record: dict) -> dict | None:
 
 def _unhold(ctx: Ctx, name: str) -> None:
     """A step that was finished before it was held is finished again when it may start. The video is not free by that: the
-    steps before it may still wait to be looked at (``unsure``, until ``_same_video`` says that it is the right one)."""
+    steps before it may still wait to be looked at (``unsure`` in ``state.json``: a result that is brought back goes over the
+    record of the step)."""
     with STATE_LOCK:
         st = load_state(ctx)
         if (old := st["stages"].get(name, {})).get("status") == "held" and old.get("before"):
-            sure = name != "render" or old.get("stands") is True
-            st["stages"][name] = old["before"] if sure else {**old["before"], "unsure": True}
+            if name == "render" and old.get("stands") is not True:
+                st["unsure"] = True
+            st["stages"][name] = old["before"]
             write_artifact(state_path(ctx), "state", st)
 
 
@@ -1450,17 +1507,24 @@ def _hold(ctx: Ctx, name: str, err: RushesError, waits_for: str | None, **info: 
     """``name`` may not start: its person has to answer first (``waits_for``: cut, look, package or storyboard)."""
     mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, waits_for=waits_for, **info)
     log(f"{name}: waits: {err.message}")
-    ctx.events.held(waits_for, err.message, err.fix)
+    board = waits_for == "storyboard"
+    ctx.events.held("storyboard" if board else "signoff", err.message, err.fix, group=None if board else waits_for)
+
+
+def _with_what_they_use(ctx: Ctx, names: set[str]) -> set[str]:
+    """``names`` and every step they are made from."""
+    graph, todo, found = stage_graph(ctx.profile), list(names), set(names)
+    while todo:
+        new = graph.get(todo.pop(), set()) - found
+        found |= new
+        todo += new
+    return found
 
 
 def _before_render(ctx: Ctx) -> dict[str, str | None]:
     """Every step the video is made from, with its key now ("skipped" for one that is left out, None for one that has no
     result): what ``render`` keeps as ``made_with``, for publishing to see that nothing changed since."""
-    graph, todo, found = stage_graph(ctx.profile), ["render"], set()
-    while todo:
-        new = graph.get(todo.pop(), set()) - found
-        found |= new
-        todo += new
+    found = _with_what_they_use(ctx, {"render"}) - {"render"}
     records = load_state(ctx)["stages"]
     return {n: result_key(standing_record(records.get(n))) for n in sorted(found)}
 
@@ -1533,7 +1597,8 @@ def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
     A video that was held is looked at as a whole: the run that held it may have stopped before it came to every change.
     What this run made or found in place needs no second look.
     A change that no run has seen yet is not known here."""
-    records = load_state(ctx)["stages"]
+    state = load_state(ctx)
+    records = state["stages"]
     render = finished_record(records.get("render"))
     if not isinstance(render.get("made_with"), dict):
         return False
@@ -1548,7 +1613,7 @@ def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
         return False
     stages, skip = load_stages(), ctx.p("stages.skip") or []
     waited = {n for n in held if not records[n].get("stands")}
-    whole = "render" in waited or render.get("unsure")
+    whole = "render" in waited or state.get("unsure")
     look = {*before, "render"} if whole else waited | ({*before, "render"} & set(names))
     look -= ctx._shared.get("judged", set()) - held
     for n in look & stages.keys():
@@ -1573,11 +1638,9 @@ def _answered(ctx: Ctx) -> None:
         st = load_state(ctx)
         stages, board = st["stages"], ctx._shared.get("storyboard")
         old = {n: r for n, r in stages.items() if r.get("status") == "held"}
-        unsure = (stages.get("render") or {}).get("unsure")
-        if not (old or unsure) or not _same_video(ctx, []):
+        if not (old or st.get("unsure")) or not _same_video(ctx, []):
             return
-        if unsure:
-            del stages["render"]["unsure"]
+        st.pop("unsure", None)
         settled = board is None or board.settled()
         for n, r in old.items():
             if r.get("waits_for") == "storyboard":
@@ -1589,7 +1652,7 @@ def _answered(ctx: Ctx) -> None:
                     r["stands"] = True  # it still waits, and the video has it as it is
                 continue
             if was := r.get("before"):
-                stages[n] = {k: v for k, v in was.items() if k != "unsure"}
+                stages[n] = was
             else:
                 del stages[n]
         write_artifact(state_path(ctx), "state", st)
@@ -1605,6 +1668,7 @@ def _rest_waits(ctx: Ctx, asks: str, names: list[str]) -> None:
     else:
         signoff = importlib.import_module(".signoff", __package__)
         mended = {n for g in signoff.ORDER[: signoff.ORDER.index(asks) + 1] for n in signoff.GROUPS[g]}
+        mended = _with_what_they_use(ctx, mended)
     _note_made_with(ctx, ran=True)
     with STATE_LOCK:
         same = _same_video(ctx, names, asks)
@@ -1615,8 +1679,10 @@ def _rest_waits(ctx: Ctx, asks: str, names: list[str]) -> None:
                 st["stages"][n] = r["before"]
             elif r.get("status") == "held" and finished_record(r):
                 r["stands"] = same
-            elif n == "render" and same:
-                r.pop("unsure", None)
+        if finished_record(st["stages"].get("render")):
+            st["unsure"] = True
+            if same:
+                del st["unsure"]
         write_artifact(state_path(ctx), "state", st)
         for n, old in st["stages"].items():
             if old.get("status") == "failed" and n not in mended:
@@ -1661,17 +1727,26 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             try:
                 ok = _run_and_repair(ctx, start, stop, force, only, names)
             finally:  # also after Ctrl-C: what it made until then is made
+                _settle_the_video(ctx)  # while the edit is open: what an earlier Rushes made counts as finished
                 if _edit_is_over(ctx, names, ok):
                     _open_edit().end(ctx)
-            if not ctx.waits_for:
-                _note_made_with(ctx, ran=True)
-                _answered(ctx)
-            _note_made_with(ctx, ran=True)  # also when a step after the video failed
             return ok
     finally:
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
+
+
+def _settle_the_video(ctx: Ctx) -> None:
+    """After a run, also one in which a step after the video failed or that was stopped: which results the video on disk is
+    made with, and whether anything still waits."""
+    try:
+        _note_made_with(ctx, ran=True)
+        if not ctx.waits_for:
+            _answered(ctx)
+            _note_made_with(ctx, ran=True)
+    except (OSError, RushesError) as e:  # the run has its own result; what is not settled stays held
+        log(f"publish: whether the video is that of the edit was not noted ({e})")
 
 
 def _edit_is_over(ctx: Ctx, names: list[str], ok: bool) -> bool:
@@ -2489,7 +2564,7 @@ def _run(
         plan.watch(back.extend)
     try:
         out = ex.run()
-        ctx.failed = out.failed
+        ctx.failed = ctx.events.really_failed(out.failed)
         ok = out.ok
         if not ok and (asks := waiting_for(ctx, ctx.failed, out.states)):
             ctx.waits_for = asks
@@ -2548,6 +2623,7 @@ def _run(
                 mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
                      kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
         ctx.events.abort(e)
+        ctx.failed = ctx.events.really_failed(ctx.failed)  # not the step that only waited for a person
         raise
     finally:
         if plan is not None:
@@ -2565,4 +2641,4 @@ def _run(
                         log(f"WARNING: utilization report disabled while writing ({type(e).__name__}: {e})")
                         ctx._shared["utilization_warning"] = True
             ctx._shared.pop("utilization_recorder", None)
-        ctx.events.end_run(ok, ctx.failed, waits_for=ctx.waits_for)
+        ctx.events.end_run(ok, ctx.failed)

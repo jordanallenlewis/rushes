@@ -68,9 +68,11 @@ def _steps(path: Path) -> dict:
         elif kind == "progress" and name in now:
             got = {"part_done": e.get("fraction"), "seconds_left": e.get("eta_s")}
             now[name] |= {k: round(float(v), 2) for k, v in got.items() if isinstance(v, (int, float))}
-        elif kind in ("done", "error", "held"):
+        elif kind in ("done", "error"):
             now.pop(name, None)
             over.add(name)
+        elif kind == "held":  # it waits for a person: neither under way nor over
+            now.pop(name, None)
     return {"steps_done": len(over), "steps": of, "now": list(now.values())}
 
 

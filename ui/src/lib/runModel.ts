@@ -70,7 +70,7 @@ export interface RunView {
   failed: string | null;
   secs: number | null;
   endError: RunError | null;
-  /** What the person is asked: the run stopped for the answer. */
+  /** The run stopped without a failure: it waits for a person. */
   waitsFor?: WaitsFor | null;
   /** The local model, once its server said something about it: `since` is when the run asked it (event time). */
   model?: { state: 'loading' | 'ready' | 'down'; since: number } | null;
@@ -139,11 +139,11 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     next.ended = true;
     next.ok = ev.ok;
     next.failed = ev.failed;
-    next.waitsFor = ev.waits_for ?? null;
     next.secs = ev.secs ?? null;
     next.current = null;
     if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
-    next.log = log(s, ev, ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : ev.waits_for ? 'the run waits for you' : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
+    next.waitsFor = ev.waits_for ? { waits_for: ev.waits_for, group: ev.group, message: ev.message ?? '', fix: ev.fix ?? '' } : null;
+    next.log = log(s, ev, ev.waits_for ? 'the run waits for you' : ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
     return next;
   }
   if (ev.type === 'model') {
@@ -241,7 +241,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       if (ev.secs !== undefined) st.secs = ev.secs;
       next.log = log(s, ev, ev.title ?? 'The edit stopped');
       break;
-    case 'held':
+    case 'held': // not started: it waits for a person, and nothing failed
       st.status = 'waiting';
       st.started = null;
       st.fraction = null;

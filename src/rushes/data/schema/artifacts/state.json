@@ -39,7 +39,11 @@
         "properties": {
           "title": { "type": "string" },
           "detail": { "type": "string" },
-          "reportable": { "type": "boolean" }
+          "reportable": { "type": "boolean" },
+          "edits": {
+            "type": "string",
+            "description": "Digests of what edits.json asked of the stage when it finished, or when its result was last reused: a change that is not in it yet comes before a sign-off."
+          }
         },
         "additionalProperties": true
       }
@@ -52,6 +56,10 @@
       "items": {
         "type": "string"
       }
+    },
+    "unsure": {
+      "type": "boolean",
+      "description": "The video was held for a change, and not every step before it was looked at since: it is not published."
     },
     "files": {
       "type": "object",

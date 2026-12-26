@@ -31,24 +31,25 @@ rushes run my-take --profile talking-head                  # the render starts
 ```
 
 You can leave out `--to`: `rushes run` stops by itself after the cut, and once the cut is signed before the render. It
-says `WAITING FOR YOU` and what it waits for (exit 1, `gate_failed`, and `data.waits_for` in the JSON); the fix names the
-next command. Nothing failed, and the run is not recorded as failed: the event stream ends with `waits_for` and the
-studio shows the run as waiting. Before you sign the cut, watch it: the studio plays it with its sound from a small copy
+says `WAITING FOR YOU` and what it waits for (exit 1, `gate_failed`); the fix names the next command. Nothing failed, and
+the run is not recorded as failed: its events end with `held` and `waits_for: "signoff"`, also in `data` of the JSON, with the
+`group` to sign ([events](../reference/events.md#a-run-that-waits-for-a-person)), and the studio shows the run as waiting.
+Before you sign the cut, watch it: the studio plays it with its sound from a small copy
 of the recording, or make a file with `rushes draft`. When you change the cut, only the cut is made again and you are
 asked again. The first steps that wait are `held` in `rushes status`; those after them follow.
 
-A video that is already on disk can be published as long as it is the video of your edit. Whether something else waits,
-failed or was signed does not matter: with new shorts or covers that wait for your sign-off, `rushes publish` still takes
-the finished video. It refuses when a step the video was made from changed, waits to be made again or failed since, also
-after you signed, until the new video is made. Take the change back and run again: when every result is there again, the
+A video that is on disk and passed its final check can be published as long as it is the video of your edit. Whether
+another step waits, failed or was signed does not matter: with new shorts or covers that wait for your sign-off,
+`rushes publish` still takes the finished video. It refuses when a step the video was made from changed or failed since,
+or waits to be made for a change, also after you signed, until the new video is made. Take the change back and run again: when every result is there again, the
 video on disk is the right one and may be published. A change counts once a run has seen it; after an edit, run first and
 then publish. A storyboard you approved and then changed counts as a change as well.
 
-While the run waits for you, a failure of an earlier run is not shown, unless it is in the steps you are asked to sign:
-those have to work before you can sign them.
+While the run waits for you, a failure of an earlier run is not shown, unless it is in the steps you are asked to sign or
+in a step they are made from: those have to work before you can sign.
 
 In the studio you sign in **Run** or in **Review**. When you signed in the menu of Review, press **Continue** there or in
-Run, and the edit goes on.
+Run (**Build** when everything is signed), and the edit goes on.
 
 `rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
 render, and why.
@@ -65,7 +66,7 @@ render gate: on (review.signoff)
 
 Every command takes `--json` and answers with the v1 envelope; `data` holds `path`, `enforced`, `signed` (the
 group just signed, or null) and `groups`, one entry per sign-off with `state` (`unsigned`, `signed`, `stale`),
-`changed`, `missing`, `drafts_changed`, `can_sign`, `at`, `note` and `sample`.
+`changed`, `missing`, `waiting`, `drafts_changed`, `can_sign`, `at`, `note` and `sample`.
 
 ## What each sign-off covers
 
@@ -99,9 +100,14 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
   through the files stages read, so a changed cut also re-keys the picture and caption stages that read the EDL, and
   all three re-open: the pieces themselves changed.
 - **The gate checks a step that would run.** A cached master is not re-checked; a render whose inputs changed is.
-- **You approve the last run, not pending edits.** Signing records the keys in `state.json`: the stages as they last
-  ran. A profile change (`--set`, an edited profile file) or an edited `edits.json` that has not been run yet is not
-  part of what you sign; the next run re-keys the stages it touches and those sign-offs go stale then.
+- **Your changes come first.** When `edits.json` changed since the stages of a sign-off ran, those stages are listed as
+  `waiting` and the sign-off (and every later one) is refused: run first, then sign the result. The studio offers the
+  build instead of the sign-off. A change that changes nothing (a default asked for again, a change taken
+  back before a build made it) holds up nothing; at most one build, which makes nothing again, ends the waiting. Stages finished by an older
+  Rushes do not say which edits they were made with, so nothing waits for them until the next build.
+- **Style changes are not looked for.** Signing records the keys in `state.json`: the stages as they last ran. A profile
+  change (`--set`, an edited profile file) that has not been run yet is not part of what you sign; the next run re-keys
+  the stages it touches and those sign-offs go stale then.
 
 ## After the last sign-off
 

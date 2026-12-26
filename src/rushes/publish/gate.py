@@ -33,7 +33,8 @@ def check_publishable(outdir: Path) -> None:
 
     qa = jload(qa_p)
     st_p = Path(outdir) / "state.json"
-    stages = jload(st_p).get("stages", {}) if st_p.exists() else {}
+    state = jload(st_p) if st_p.exists() else {}
+    stages = state.get("stages", {})
     r, q = standing_record(stages.get("render")), finished_record(stages.get("qa")) or stages.get("qa", {})
     noted = isinstance(r.get("made_with", {}), dict)
     changed = changed_since(stages, r) if noted else []
@@ -52,7 +53,7 @@ def check_publishable(outdir: Path) -> None:
         why = "the record of what the master was made from is damaged"
     elif changed:
         why = f"{', '.join(changed)} changed or failed after the master was rendered"
-    elif r.get("unsure"):
+    elif state.get("unsure"):
         why = "the edit changed after the master was rendered, and not every step before it was looked at again"
     elif str(q.get("at", "")) < str(r.get("at", "")):
         why = "qa ran before the latest render: the master on disk was never gated"

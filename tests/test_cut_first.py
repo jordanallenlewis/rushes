@@ -96,8 +96,8 @@ def test_a_run_that_waits_is_recorded_as_waiting(desk):
     said = stream(desk)
     assert not [e for e in said if e["type"] == "error"]
     held = [e for e in said if e["type"] == "held"]
-    assert held and {e["waits_for"] for e in held} == {"cut"} and "sign-off" in held[0]["message"]
-    assert (said[-1]["ok"], said[-1]["failed"], said[-1]["waits_for"]) == (False, None, "cut")
+    assert held and {(e["waits_for"], e["group"]) for e in held} == {("signoff", "cut")} and "sign-off" in held[0]["message"]
+    assert (said[-1]["ok"], said[-1]["failed"], said[-1]["waits_for"], said[-1]["group"]) == (False, None, "signoff", "cut")
     ctx = desk.ctx()
     state = load_state(ctx)["stages"]
     assert not [n for n, r in state.items() if r["status"] == "failed"]
@@ -106,7 +106,7 @@ def test_a_run_that_waits_is_recorded_as_waiting(desk):
     assert not [n for n, s in schedule.items() if s["state"] == "failed"]
     desk.sign("cut")
     desk.go()
-    assert stream(desk)[-1]["waits_for"] == "look" and load_state(ctx)["stages"]["render"]["waits_for"] == "look"
+    assert stream(desk)[-1]["group"] == "look" and load_state(ctx)["stages"]["render"]["waits_for"] == "look"
 
 
 def test_a_step_that_fails_beside_the_question_is_a_failure(desk):
@@ -538,6 +538,64 @@ def test_one_of_two_changes_taken_back_does_not_free_the_video(desk, monkeypatch
     check_publishable(desk.take / "_rushes/t")
 
 
+def held_for_two_changes(desk) -> None:
+    """A finished video, and a run that stopped at a new cut with new captions behind it. The cut is taken back since."""
+    desk.stages["captions"].inputs = ["work/cut.json", "work/matte.json", pipeline.TAKE_EDITS]
+    desk.stages["render"].reads.append("render.crf")
+    desk.own |= {"captions.max_chars", "render.crf"}
+    desk.values["render.crf"] = 18
+    with_extras(desk)
+    desk.values["render.crf"] = 19
+    assert run(desk.ctx())
+    desk.sign(*signoff.ORDER)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9, "captions.max_chars": 21}
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.values["cut.fade_ms"] = 5
+
+
+def test_an_earlier_video_that_is_brought_back_is_held_as_well(desk, monkeypatch):
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    held_for_two_changes(desk)
+    assert run(desk.ctx(), stop="cut")
+    desk.values["render.crf"] = 18
+    desk.ran.clear()
+    assert run(desk.ctx(), only=["render", "qa"]) and "render" not in desk.ran
+    refused(desk)
+
+
+def test_a_full_run_after_an_update_frees_a_video_of_a_version_that_noted_nothing(desk, monkeypatch):
+    """The results of the version before count as finished while the edit is open, and the video is settled before that ends."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    held_for_two_changes(desk)
+    desk.values["captions.max_chars"] = 30
+
+    def older(stages):
+        for r in stages.values():
+            for x in (r, r.get("before") or {}):
+                x.pop("made_with", None), x.pop("stands", None)
+
+    rewrite(desk, older)
+    desk.update()
+    desk.ran.clear()
+    assert run(desk.ctx()) and desk.ran == []
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_run_stopped_after_the_video_was_found_right_frees_it(desk, monkeypatch):
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    held_for_two_changes(desk)
+    desk.values["captions.max_chars"] = 30
+
+    def stop(ctx):
+        raise KeyboardInterrupt
+
+    desk.stages["shorts"].fn, desk.stages["shorts"].version = stop, 7
+    with pytest.raises(KeyboardInterrupt):
+        run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
 def test_a_video_made_past_a_failed_step_is_not_published(desk):
     """The cut-out failed and only the render was run: the new video has the cut-out of before."""
     with_extras(desk)
@@ -688,6 +746,19 @@ def test_a_failed_step_of_the_group_that_is_asked_for_stays_failed(desk, group, 
     assert stopped(records(desk))["stage"] == step
 
 
+def test_a_failed_step_that_the_group_is_made_from_stays_failed(desk):
+    """The arrangement is in no group, but without it there is no cut-out to sign."""
+    desk.stages["layout"] = desk.step("layout", ["layout"], ["work/cut.json"])
+    desk.stages["matte"].inputs = ["work/layout.json"]
+    desk.mp.setattr(pipeline, "STAGE_NAMES", ["cut", "layout", "matte", "captions", "render"])
+    desk.go()
+    desk.sign("cut")
+    desk.fail = {"layout"}
+    desk.go()
+    run(desk.ctx(), start="render")
+    assert records(desk)["layout"]["status"] == "failed"
+
+
 def test_a_failure_that_waited_is_one_again_when_its_group_is_asked_for(desk):
     """The cut-out failed, then the cut was asked for: signing the cut does not mend the cut-out."""
     desk.values["review.signoff"] = False
@@ -719,7 +790,7 @@ def test_the_studio_plays_the_cut_when_it_asks_for_it(sample_run, tmp_path, caps
     args = ["run", str(sample_run.take), *SAMPLE_ARGS, "--out", str(run), "--json", *HANDS_ON]
     assert main(args) == 1
     env = json.loads(capsys.readouterr().out)
-    assert env["data"]["waits_for"] == "cut" and env["error"]["kind"] == "gate_failed"
+    assert env["data"]["group"] == "cut" and env["error"]["kind"] == "gate_failed"
     done = {n for n, s in env["data"]["stages"].items() if s == "done"}
     assert done == set(signoff.GROUPS["cut"])
     assert "failed" not in env["data"]["stages"].values()

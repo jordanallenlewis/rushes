@@ -111,7 +111,7 @@
   const sentenceOf = (t: string) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
   const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
-    if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : summary.needsYou.answered ? 'Press Continue and the edit goes on.' : 'Approve the storyboard to continue.', waiting: true };
+    if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : summary.needsYou.resumes ? 'Press Continue and the edit goes on.' : summary.needsYou.next === 'build' ? `${summary.needsYou.title}.` : 'Approve the storyboard to continue.', waiting: true };
     if (s.board?.busy) return { text: 'Making the storyboard', detail: '', waiting: false };
     if (summary.kind === 'paused') return { text: 'Paused', detail: 'Your work is saved.', waiting: true };
     if (!live) return null;

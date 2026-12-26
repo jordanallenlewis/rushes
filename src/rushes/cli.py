@@ -42,6 +42,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -228,8 +229,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
-    if ctx.waits_for:
-        summary["waits_for"] = ctx.waits_for
     if "copilot" in ctx._shared:
         summary["copilot"] = ctx._shared["copilot"]
     if missed := {k: v["without_model"] for k, v in st["stages"].items() if v.get("without_model")}:
@@ -243,6 +242,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     if util is not None:
         summary["utilization"] = util
     ran_text = _ran_where(ctx, prof, summary)
+    from .shorts_choice import to_say  # noqa: PLC0415
+
+    if ctx.events.made("shorts"):  # not of an earlier choice: this run ended before the step
+        warns += to_say(ctx.o("shorts.json"))  # a chosen Short that could not be made as asked
     if ok:
         from . import history  # noqa: PLC0415
 
@@ -268,6 +271,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     name = ctx.failed or "?"  # the stage that failed in this run, never an older failure left in state.json
     f = st["stages"].get(name, {})
     summary["error"] = f.get("error")
+    waits = ctx.events.waits_for(name)  # nothing failed: a person signs off, or approves the storyboard, first
+    summary.update(waits or {})
     if f.get("failed_checks"):
         summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
@@ -283,7 +288,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
         else:
             print(
-                f"{'WAITING FOR YOU' if ctx.waits_for else 'FAILED'}: {ctx.outdir}\n{name}: {err.message}"
+                f"{'WAITING FOR YOU' if waits else 'FAILED'}: {ctx.outdir}\n{name}: {err.message}"
                 + (f"\nfix: {err.fix}" if err.fix else ""),
                 file=sys.stderr,
             )
@@ -2535,7 +2540,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     if group:
         agent_rights.check(ctx.outdir, f"sign off the {group}")
         with RunLock(ctx.outdir):
-            fps = signoff.fingerprints(load_state(ctx)["stages"])
+            fps, waits = signoff.fingerprints(load_state(ctx)["stages"]), signoff.waiting(ctx)
             doc = signoff.sign(
                 signoff.load(ctx.outdir),
                 group,
@@ -2546,12 +2551,13 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                 review_pack=signoff.review_pack_hash(ctx.outdir),
                 run_args=at,
                 by=origin.AGENT if origin.guarded() else origin.PERSON,
+                waits=waits,
             )
             signoff.save(ctx.outdir, doc)
     else:
-        fps = signoff.fingerprints(load_state(ctx)["stages"])
+        fps, waits = signoff.fingerprints(load_state(ctx)["stages"]), set() if missing else signoff.waiting(ctx)
         doc = signoff.load(ctx.outdir)
-    rows = signoff.group_status(doc, fps)
+    rows = signoff.group_status(doc, fps, waits)
     data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
     if missing:
         data["profile_missing"] = missing
@@ -2562,6 +2568,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             if r["changed"]
             else (f"not run: {', '.join(r['missing'])}" if r["missing"] else "")
         )
+        if r["waiting"]:
+            why = (why + "; " if why else "") + f"your changes come first: {', '.join(r['waiting'])}"
         if r["drafts_changed"]:
             why = (why + "; " if why else "") + f"drafts changed: {', '.join(r['drafts_changed'])}"
         lines.append(f"  {r['group']:<8} {r['state']:<9} {r['at'] or '':<21} {why}")
@@ -2906,6 +2914,8 @@ def cmd_edits(args: argparse.Namespace) -> int:
         lines += [f"{v['op'][:8]} {v['at']} {v['by']:<6} named   {v['name']}" for v in shown["versions"]]
         _out(args, shown, "\n".join(lines) or "no edits yet")
         return 0
+    if args.action == "shorts":
+        return _edits_shorts(args, take)
     known = [r["op"] for r in edit_log.load(take)["operations"]]
 
     def full(op: str) -> str:
@@ -2939,6 +2949,47 @@ def cmd_edits(args: argparse.Namespace) -> int:
         lines.append(got["effect"]["say"])
     _out(args, got, "\n".join(lines))
     return 0
+
+
+def _edits_shorts(args: argparse.Namespace, take: Path) -> int:
+    """`rushes edits shorts <take> [FROM-TO ... | auto]`: choose the Shorts, or show the sentences to choose from."""
+    from . import edit_history, origin, shorts_view  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    words = [] if args.what == ["auto"] else args.what
+    wanted = [{"from": int(m[1]), "to": int(m[2])} for x in words if (m := re.fullmatch(r"(\d{1,6})-(\d{1,6})", x))]
+    if len(wanted) < len(words):
+        raise RushesError("usage", "a Short is its first and its last sentence", fix="rushes edits shorts <take> 3-10 14-20")
+    written = True
+    if args.what and not args.dry_run:
+        written = edit_history.choose_shorts(take, wanted, origin.who())
+    got: dict[str, Any] = shorts_view.overview(ctx) | {"written": written}
+    lines = [f"{p['id']:>5}  {_clock(p['t0'])}  {p['text']}{'  (the opening)' if p['opening'] else ''}" for p in got["sentences"]]
+    lines += ["", *(f"Short {c['from']}-{c['to']}: " + (f"{c['message']} Fix: {c['fix']}" if "message" in c
+              else f"{c['dur']:.1f} s" if "dur" in c else "chosen") for c in got["chosen"])]  # fmt: skip
+    lines += [f"  {c['note']}" for c in got["chosen"] if "note" in c]
+    lines.append(_shorts_stand(got))
+    _out(args, got, "\n".join(lines).strip("\n"))
+    return 0
+
+
+def _shorts_stand(got: dict) -> str:
+    """The last line of `rushes edits shorts`: what is made, and what a run would make."""
+    chosen, lost = got["chosen"], [c for c in got["chosen"] if "message" in c]
+    if got["off"]:
+        return "This style leaves Shorts out (stages.skip), so none is made."
+    if not chosen:
+        return ("The next run lets Rushes pick them. " if got["changed"] else "") + "Choose with FROM-TO."
+    if len(lost) == len(chosen):
+        return "None can be made."
+    who = "the others" if lost else "them"
+    return f"The next run makes {who}." if got["changed"] else "The others are made." if lost else "They are made."
+
+
+def _clock(t: float) -> str:
+    return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
 def cmd_contract(args: argparse.Namespace) -> int:
@@ -3498,11 +3549,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "edits",
         help="the history of every edit of a take: list, undo (the last change, or one by its id), redo, back (to a change, "
-        "a named version or `start`), name a version, compare two, forget a name, or table (what each edit makes again)",
+        "a named version or `start`), name a version, compare two, forget a name, shorts (the sentences in the order of the "
+        "finished video; choose the Shorts by first and last sentence), or table (what each edit makes again)",
     )
-    p.add_argument("action", choices=["list", "undo", "redo", "back", "name", "compare", "forget", "table"])
+    p.add_argument("action", choices=["list", "undo", "redo", "back", "name", "compare", "forget", "shorts", "table"])
     p.add_argument("take", nargs="?", help="the take folder (not for table)")
-    p.add_argument("what", nargs="*", help="an id from list (its first characters are enough), `start`, or the new name")
+    p.add_argument(
+        "what",
+        nargs="*",
+        help="an id from list (its first characters are enough), `start`, or the new name; "
+        "shorts: FROM-TO for each Short, or `auto`",
+    )
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--together", action="store_true", help="undo: also undo the later changes that need it")

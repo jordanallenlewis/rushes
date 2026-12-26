@@ -373,7 +373,9 @@ def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
     digest = "a2125551234bcdef"  # holds a ten-digit run
     made = {
         "cuts": [{"id": "cut:2125551234", "ref": "music:2125551234"}],
-        "stages": {"cut": {"asked_key": digest, "inputs": {"work/sentences.json": f"sentences.json:{digest}"}}},
+        "stages": {
+            "cut": {"asked_key": digest, "edits": digest * 2, "inputs": {"work/sentences.json": f"sentences.json:{digest}"}}
+        },
         "made": {"made_of": {"code": digest, "own": {"llm.guidance": {"plan": digest}}}},
     }
     assert "2125551234" not in gate.outgoing_text({"data": made})
