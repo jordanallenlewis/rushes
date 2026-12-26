@@ -19,6 +19,8 @@ const BASES = {
   vlog: [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'auto', 1.1, 0.35, 0.5, 12, 1920, 1080],
   gameplay: [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'none', 1.5, 0.25, 0.32, 12, 1920, 1080],
   'short-vertical': [0.708, 'highlight', 'spoken', 'rounded', 'auto', 'auto', 'auto', 0.45, 0.12, 0.18, 12, 1080, 1920],
+  'news-explainer': [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'none', 0.35, 0.15, 0.2, 12, 1920, 1080],
+  'voiceover-essay': [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'auto', 0.9, 0.12, 0.3, 8, 1920, 1080],
 };
 const BASE_KEYS = [
   'captions.position',

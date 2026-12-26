@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import AiChoice from '../../src/components/AiChoice.svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { serviceGroups, testText } from '../../src/lib/aiServices';
+import { serviceGroups, serviceInUse, testText } from '../../src/lib/aiServices';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { AiAgent, AiProvider, AiServices } from '../../src/lib/types';
 
@@ -34,6 +34,21 @@ describe('AI services rows', () => {
     expect(byId(services({ own: false }), 'none').step).toMatchObject({ kind: 'choose', label: 'Keep AI off' });
     expect(byId(d, 'none').step).toMatchObject({ kind: 'use', copy: '[llm]\nprovider = "none"' });
     expect(byId(services({ none: { sends: 'nothing', in_use: true } }), 'none').step.kind).toBe('none');
+  });
+
+  it('does not say nothing is sent when a program can answer a routed job', () => {
+    const program = 'cli:claude-code';
+    const d = services({ own: false, routing: {
+      mode: 'best', frames: false, services: [program], available: [program], pins: {},
+      jobs: [{ id: 'notes', label: 'Notes', default: 'auto', services: [program], sends: ['text'], active: true }],
+    } });
+    const { current, models } = serviceGroups(d);
+    expect(current.sends).toBe('text');
+    expect(models[0].state).toBe('Available');
+    expect(serviceInUse(d, 'notes')).toBe(true);
+    expect(serviceInUse(d, 'storyboard')).toBeUndefined();
+    d.routing!.jobs[0].active = false;
+    expect(serviceInUse(d, 'notes')).toBe(false);
   });
 
   it('the local server: not found, found, in use', () => {

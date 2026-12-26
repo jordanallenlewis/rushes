@@ -101,15 +101,15 @@
   $effect(() => { if (s) autonomy.profile = s.styleNow; });
 
   // ---- one quiet line: what would make the result better
-  let noService = $state(false);
+  let hasService = $state<boolean | null | undefined>(null);
   $effect(() => {
     const profile = s?.styleNow;
-    noService = false;
+    hasService = null;
     if (!profile || !app.caps.ai_services) return;
     let current = true;
     app.client.aiServices(profile).then(data => {
-      if (current) noService = !serviceInUse(data);
-    }).catch(() => {});
+      if (current) hasService = serviceInUse(data, 'storyboard');
+    }).catch(() => { if (current) hasService = undefined; });
     return () => { current = false; };
   });
 
@@ -232,7 +232,8 @@
       <p class="quiet" role="status">
         {#if waits && waitsFor}<span>It starts by itself when {waitsFor} is here{left ? `, ${left}` : ''}. You can look around meanwhile.</span> <button class="btn sm ghost" onclick={() => take && starting.takeBack(take)}>Don’t start yet</button>
         {:else if why}{why}
-        {:else if noService}This profile has no service for the storyboard. <a href="#/profiles/{encodeURIComponent(s.styleNow)}">Choose one</a>{/if}
+        {:else if hasService === undefined}Rushes could not check which service can make the storyboard.
+        {:else if hasService === false}This profile has no service for the storyboard. <a href="#/profiles/{encodeURIComponent(s.styleNow)}">Choose one</a>{/if}
       </p>
       <span class="saved" data-testid="saved">{s.saving}</span>
       {#if forBoard}<button class="btn primary" disabled={sending || !listed} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>

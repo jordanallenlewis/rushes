@@ -34,6 +34,26 @@ describe('ThreadPanel', () => {
     expect(onrun).toHaveBeenCalledOnce();
   });
 
+  it('checks the job for questions even when the storyboard is off', async () => {
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: saved });
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue({
+      profile: 'vlog', provider: 'auto', none: { sends: 'nothing', in_use: false },
+      local: { url: null, model: null, why: '', sends: 'text', in_use: false },
+      agents: [], providers: [], agent_terms_issue: 589,
+      routing: { mode: 'best', services: ['cli:claude-code'], pins: { storyboard: 'off' }, frames: false, available: [],
+        jobs: [
+          { id: 'storyboard', label: 'Storyboard', default: 'auto', services: ['cli:claude-code'], sends: ['text'], active: false },
+          { id: 'notes', label: 'Notes', default: 'auto', services: ['cli:claude-code'], sends: ['text'], active: true },
+        ] },
+    });
+    app.caps.ai_services = true;
+    try {
+      render(ThreadPanel, { take: 't', profile: 'vlog' });
+      expect(await screen.findByText('no music')).toBeVisible();
+      expect(screen.queryByText(/Choose a service in/)).toBeNull();
+    } finally { delete app.caps.ai_services; }
+  });
+
   it('points to the project profile when questions are off', async () => {
     vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
     const check = vi.spyOn(app.client, 'aiServices').mockResolvedValue({

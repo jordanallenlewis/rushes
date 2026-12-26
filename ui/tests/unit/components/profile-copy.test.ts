@@ -57,22 +57,22 @@ it('opens a choice in the saved profile and updates its summary after saving', a
   expect(app.route.view).toBe('profiles');
 });
 
-it('leaves the built-in selected after cancelling a copy for services', async () => {
-  app.route = parseHash('#/profiles/vlog');
+it.each(['vlog', 'news-explainer', 'voiceover-essay'])('keeps %s selected after cancelling a copy for services', async (name) => {
+  app.route = parseHash(`#/profiles/${name}`);
   Object.assign(app.caps, { ai_services: true, profile_keys: false });
   shell.setInspector(true, 'profiles');
   vi.spyOn(app, 'go').mockImplementation((route) => { app.route = { ...app.route, ...route }; });
-  vi.spyOn(app.client, 'profiles').mockResolvedValue([]);
+  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name, description: '' }]);
   vi.spyOn(app.client, 'profileQuestions').mockResolvedValue(PROFILE_QUESTIONS);
   vi.spyOn(app.client, 'aiServices').mockResolvedValue({
-    profile: 'vlog', own: false, provider: 'none', none: { sends: 'nothing', in_use: true },
+    profile: name, own: false, provider: 'none', none: { sends: 'nothing', in_use: true },
     local: { url: null, model: null, why: '', sends: 'text', in_use: false },
     agents: [], providers: [], agent_terms_issue: 589,
   });
   render(Profiles);
   await fireEvent.click(await screen.findByRole('button', { name: /services for this profile/i }));
   await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-  expect(app.route.section).toBe('vlog');
+  expect(app.route.section).toBe(name);
 });
 
 it('ignores a slow summary or service check after turning a profile off', async () => {

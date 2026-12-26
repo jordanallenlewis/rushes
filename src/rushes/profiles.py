@@ -556,6 +556,28 @@ def links(path: Path, extra: list[str] | None = None) -> Iterator[Path]:
             p = None
 
 
+def editable_service_keys(path: Path, extra: list[str]) -> list[str]:
+    """Which service settings a change for this profile alone may replace."""
+    data = _read(path)
+    keys = [key for key in SERVICE_KEYS if key.removeprefix("llm.") in data.get("llm", {})]
+    if all(data.get("provenance", {}).get(key) == PROFILE_ONLY for key in keys):
+        return keys
+    # A hand-written setting would disappear from every child when replaced by a profile-only choice.
+    try:
+        for directory in search_path(extra):
+            for file in directory.iterdir():
+                if file.suffix != ".toml":
+                    continue
+                candidate = file.resolve()
+                if candidate != path and path in links(candidate, extra):
+                    raise RushesError("usage", "Save a copy first because other profiles use these service settings.")
+    except (OSError, ProfileError, RuntimeError, ValueError):
+        raise RushesError(
+            "usage", "Nothing changed because Rushes could not check which other profiles use these settings."
+        ) from None
+    return keys
+
+
 def check_base(path: Path, text: str, extra: list[str] | None = None) -> None:
     """Refuse the text of a profile that would build on itself, or on one that cannot be read, before it is written. A base
     that is not on this computer is left to the caller."""
@@ -590,9 +612,14 @@ def load(
             data, kept = _share().parted(data)
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
-        if f != path and "llm" in data and "provenance" in data:
-            inherited = {k: v for k, v in data["llm"].items() if data["provenance"].get(f"llm.{k}") != PROFILE_ONLY}
-            data = {**data, "llm": inherited}
+        if "llm" in data and "provenance" in data:
+            llm, marks = data["llm"], data["provenance"]
+            if f != path:
+                data = {**data, "llm": {k: v for k, v in llm.items() if marks.get(f"llm.{k}") != PROFILE_ONLY}}
+            elif marks.get("llm.provider") == PROFILE_ONLY and isinstance(llm, dict) and llm.get("provider") == "none":
+                # The file needs only the opt-out. Clear inherited choices without writing guarded keys.
+                off = dict(model="", api_key_env="", detect=True, routing="", services=[], pins=[], frames=False)
+                data = {**data, "llm": {**off, **llm}}
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):

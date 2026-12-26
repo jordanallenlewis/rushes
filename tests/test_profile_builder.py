@@ -50,6 +50,15 @@ def test_builder_makes_a_valid_minimal_commented_profile():
     assert profiles.validate(merged) == []
 
 
+@pytest.mark.parametrize("base", sorted(p.stem for p in profiles.BUILTIN.glob("*.toml") if p.stem != "base"))
+def test_every_builtin_can_be_copied_from_the_studio(base):
+    from rushes.profile_builder import build_profile, questions
+
+    choices = next(q["choices"] for q in questions() if q["id"] == "base_profile")
+    assert base in choices
+    assert tomllib.loads(build_profile(answers(base_profile=base)))["extends"] == f"builtin:{base}"
+
+
 def test_builder_pins_its_named_built_in_base(tmp_path, monkeypatch):
     from rushes.profile_builder import build_profile
 

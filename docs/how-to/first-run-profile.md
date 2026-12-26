@@ -28,8 +28,11 @@ The sample stays on this computer. The check also asks paired devices whether th
 In **Profiles**, open the profile and choose **Services for this profile** in the inspector. For a built-in
 profile, give the copy a name and save it first. You can also open **Services** on a saved profile.
 
-Choose a service or turn services off. The change is saved right away. Choosing one service replaces the
-job choices for that profile and turns off sharing pictures. The storyboard and answers to your questions
+If other profiles inherit service settings written in this file, Rushes leaves the file alone.
+Save a copy under a new name and choose the service there.
+
+Choose a service or turn services off. Rushes saves your choice right away. Choosing one service replaces
+the job choices for that profile and turns off sharing pictures. The storyboard and answers to your questions
 use the service you chose. Every project using that profile gets the same choice, so use a separate profile
 for private recordings.
 

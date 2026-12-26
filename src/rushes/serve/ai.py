@@ -171,8 +171,9 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     off = provider == "none" or (provider != "openai-compatible" and cfg.get("detect", True) is False)
     # also looked for when it is switched off, so it can be switched on again; `in_use` says whether a run would ask it
     local = detect.local_model({**cfg, "provider": "auto", "detect": True} if off else cfg)
+    local_in_use = local["url"] is not None and not off
     return {
-        "routing": job_settings(cfg),
+        "routing": job_settings(cfg, local_in_use),
         "profile": profile,
         "provider": provider,
         "none": {"sends": "nothing", "in_use": provider == "none"},
@@ -180,7 +181,7 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
             **local,
             "sends": SENDS_TEXT,
             # llm.tiers asks a detected local server first, also before a hosted one
-            "in_use": local["url"] is not None and not off,
+            "in_use": local_in_use,
         },
         "providers": [_provider_row(p, cfg) for p in PROVIDERS],
         "agents": [_agent_row(row) for row in detect.agents()],
@@ -226,16 +227,25 @@ def choose_profile(name: str, dirs: list[str], service: str, model: str | None) 
         or path.stat().st_nlink != 1
     ):
         raise RushesError("usage", "This profile cannot be changed here.", fix="Save your own copy first.")
+    keys = profiles.editable_service_keys(path, dirs)
     if service == "inherit":
-        keys = [k for k in profiles.SERVICE_KEYS if p.source.get(k) == str(path)]
         if keys:
             profile_edit.unset_keys(path, keys, reason="Use the inherited service")
+        return
+    if service == "none":
+        profile_edit.set_keys(
+            path,
+            [("llm.provider", "none", profiles.PROFILE_ONLY)],
+            remove=tuple(k for k in keys if k != "llm.provider"),
+            lock=False,
+            reason="Turn off services for this profile",
+        )
         return
     # A missing key would inherit permissions, job choices or a model from another layer.
     values = _choice(service, model, p.section("llm"))
     # Explicitly allow only this service on text jobs, including project questions and co-pilot.
     # Detection would put a local server ahead of the one chosen here.
-    outside = service not in ("none", "local")
+    outside = service != "local"
     values.update(
         {
             "llm.detect": not outside,
@@ -311,11 +321,14 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
     return {"service": service, "ok": True, "sent": True, "message": f"answered in {took:g} s", "reply": text}
 
 
-def job_settings(cfg: dict) -> dict:
+def job_settings(cfg: dict, local_in_use: bool) -> dict:
     available = ["local", *detect.TEXT_PROGRAMS]
     p = cfg.get("provider")
     if p in roles.SERVICES and p not in available and not (p == "openai-compatible" and is_loopback(cfg.get("base_url", ""))):
         available.append(p)
+    if cfg.get("routing") and p == "openai-compatible" and p in available:
+        # A remote endpoint is not the local server a job kept on this computer may use.
+        local_in_use = bool(llm.detect_local(cfg, announce=False)[0])
     return {
         "mode": cfg.get("routing", ""),
         "frames": cfg.get("frames", False),
@@ -329,6 +342,7 @@ def job_settings(cfg: dict) -> dict:
                 "sends": job.sends,
                 "default": job.default,
                 "hard": job.hard,
+                "active": any(s != "local" or local_in_use for s in roles.order({**cfg, "job": k})),
                 "services": [s for s in available if roles.SERVICES[s].supports(job)],
             }
             for k, job in roles.JOBS.items()

@@ -20,6 +20,7 @@ from rushes.agent.detect import AgentCLI  # noqa: E402
 from rushes.contract import RushesError  # noqa: E402
 from rushes.serve import ai  # noqa: E402
 
+from .programs import set_home  # noqa: E402
 from .test_agent_detect import program  # noqa: E402
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
@@ -109,6 +110,23 @@ def test_lists_every_kind_the_same_way_and_never_a_key(setup, server, monkeypatc
     assert agents["demo"]["installed"] and agents["demo"]["login"] == "signed-out" and agents["demo"]["version"] == "3.1.4"
     assert agents["absent"]["installed"] is False and all(a["sends"] == "text and frames" for a in agents.values())
     assert d["agent_terms_issue"] == 589
+
+
+@pytest.mark.parametrize(
+    ("mode", "pins", "expected"),
+    [
+        ("best", [], (True, True)),
+        ("first", [], (True, False)),
+        ("local", [], (False, False)),
+        ("first", ["notes=cli:claude-code", "storyboard=off"], (False, True)),
+        ("best", ["notes=local"], (True, False)),
+    ],
+)
+def test_service_report_follows_the_jobs_without_a_local_server(mode, pins, expected):
+    cfg = {"provider": "auto", "routing": mode, "services": ["cli:claude-code"], "pins": pins}
+    jobs = ai.services(cfg, "vlog")["routing"]["jobs"]
+    active = {job["id"]: job["active"] for job in jobs}
+    assert (active["storyboard"], active["notes"]) == expected
 
 
 def test_no_ai_and_a_named_key_variable(setup, monkeypatch):
@@ -359,6 +377,74 @@ def test_profile_choices_can_be_changed_and_removed_without_touching_settings(tm
         assert cfg["detect"] is (service != "cli:claude-code")
         assert c.get("/api/ai?profile=aitest", headers=AUTH).json()["data"]["own"] == (service != "inherit")
     assert not settings.exists()
+
+
+@pytest.mark.parametrize("choice", ["openai", "local", "none", "inherit"])
+@pytest.mark.parametrize(
+    "original", ['provider = "none"', "detect = false", 'pins = ["notes=off"]', 'model = "private"', "frames = false"]
+)
+def test_do_not_replace_service_settings_a_child_inherits(tmp_path, monkeypatch, original, choice):
+    from rushes import profiles, settings
+
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    settings.write({"llm.provider": "openai", "llm.model": "default", "llm.frames": True})
+    write_profile(tmp_path, original)
+    (folder / "child.toml").write_text('extends = "aitest"\n')
+    (folder / "private.toml").write_text('extends = "child"\n')
+    dirs = [str(folder)]
+    before = profiles.load("private", dirs).section("llm")
+    path = folder / "aitest.toml"
+    saved = path.read_bytes()
+    with pytest.raises(RushesError, match="other profiles"):
+        ai.choose_profile("aitest", dirs, choice, "another" if choice == "openai" else None)
+    assert path.read_bytes() == saved
+    assert profiles.load("private", dirs).section("llm") == before
+
+
+def test_leave_a_shared_choice_alone_when_inheritance_cannot_be_checked(tmp_path):
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    write_profile(tmp_path, 'provider = "none"')
+    (folder / "other.toml").write_text('extends = "missing"\n')
+    path = folder / "aitest.toml"
+    before = path.read_bytes()
+    with pytest.raises(RushesError, match="Nothing changed"):
+        ai.choose_profile("aitest", [str(folder)], "local", None)
+    assert path.read_bytes() == before
+
+
+def test_turning_services_off_still_clears_inherited_job_choices(tmp_path):
+    from rushes import profiles, settings
+
+    (tmp_path / "profiles").mkdir()
+    write_profile(tmp_path, "")
+    dirs = [str(tmp_path / "profiles")]
+    settings.write({"llm.routing": "best", "llm.frames": True, "llm.services": ["cli:claude-code"], "llm.model": "demo"})
+    ai.choose_profile("aitest", dirs, "none", None)
+    cfg = profiles.load("aitest", dirs).section("llm")
+    assert not cfg["routing"] and not cfg["frames"] and not cfg["services"] and not cfg["model"]
+    ai.choose_profile("aitest", dirs, "inherit", None)
+    assert profiles.load("aitest", dirs).get("llm.frames")
+
+
+@pytest.mark.parametrize("previous", [None, "local", "cli:claude-code"])
+def test_turning_services_off_keeps_profiles_usable_in_agent_sessions(tmp_path, monkeypatch, previous):
+    from rushes import profiles
+    from rushes.profile_builder import save_profile
+
+    folder = tmp_path / ".config" / "rushes" / "profiles"
+    set_home(monkeypatch, tmp_path)
+    save_profile({"name": "Garden"}, directory=folder)
+    (folder / "child.toml").write_text('extends = "garden"\n')
+    if previous:
+        ai.choose_profile("garden", [], previous, None)
+    ai.choose_profile("garden", [], "none", None)
+    monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert profiles.load("garden").get("llm.provider") == "none"
+    assert profiles.load("child").get("llm.provider") == "auto"
 
 
 def test_profile_choice_is_not_copied_or_lost_on_replace(tmp_path):

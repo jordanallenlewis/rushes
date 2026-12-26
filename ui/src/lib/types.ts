@@ -107,7 +107,7 @@ export interface JobChoice {
   mode: string; frames: boolean; services: string[]; pins: Record<string,string>;
 }
 export interface AiServices {
-  routing?: JobChoice & { available: string[]; jobs: {id:string;label:string;sends:string[];default:string;hard?:boolean;services:string[]}[] };
+  routing?: JobChoice & { available: string[]; jobs: {id:string;label:string;sends:string[];default:string;hard?:boolean;active?:boolean;services:string[]}[] };
   profile: string; provider: string;
   none: { sends: AiSends; in_use: boolean };
   local: AiLocal; providers: AiProvider[]; agents: AiAgent[]; agent_terms_issue: number;

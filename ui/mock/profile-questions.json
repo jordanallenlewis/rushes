@@ -17,7 +17,9 @@
    "podcast-2cam",
    "vlog",
    "gameplay",
-   "short-vertical"
+   "short-vertical",
+   "news-explainer",
+   "voiceover-essay"
   ],
   "default": "talking-head",
   "help": "The built-in format closest to the videos you make."

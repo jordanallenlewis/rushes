@@ -55,7 +55,7 @@
   let box = $state<HTMLTextAreaElement>();
   let following = true;
   let fresh = $state(false);
-  let noService = $state(false);
+  let hasService = $state<boolean | null | undefined>(null);
   const rows = $derived(merge(items, messages, join));
   const seconds = $derived(s ? estimate(s.run, s.lastSecs) : 0);
   const point = $derived(s?.point);
@@ -98,12 +98,12 @@
   }
   $effect(() => { void take; void enabled; untrack(() => void load()); });
   $effect(() => {
-    noService = false;
+    hasService = null;
     if (!enabled || !app.caps.ai_services) return;
     let current = true;
     app.client.aiServices(profile).then(data => {
-      if (current) noService = !serviceInUse(data);
-    }).catch(() => {});
+      if (current) hasService = serviceInUse(data, 'notes');
+    }).catch(() => { if (current) hasService = undefined; });
     return () => { current = false; };
   });
   // A change said while a run works: when the run has picked it up, the message and its answer are in the conversation.
@@ -382,7 +382,8 @@
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
-    {#if noService && !target}<small>Choose a service in <a href="#/profiles/{encodeURIComponent(profile)}">this profile</a> for questions.</small>{/if}
+    {#if hasService === undefined && !target}<small>Rushes could not check which service can answer questions.</small>
+    {:else if hasService === false && !target}<small>Choose a service in <a href="#/profiles/{encodeURIComponent(profile)}">this profile</a> for questions.</small>{/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}

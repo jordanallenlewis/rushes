@@ -151,6 +151,25 @@ it('leaves the length alone and says why when a clock has no length wording', as
   expect(screen.getByRole('radio', { name: /As needed/ })).toBeChecked();
 });
 
+it('does not suggest a service when the storyboard can use a signed-in program', async () => {
+  server();
+  app.caps.ai_services = true;
+  const check = vi.spyOn(app.client, 'aiServices').mockResolvedValue({
+    profile: 'vlog', provider: 'auto', none: { sends: 'nothing', in_use: false },
+    local: { url: null, model: null, why: '', sends: 'text', in_use: false },
+    agents: [], providers: [], agent_terms_issue: 589,
+    routing: { mode: 'best', services: ['cli:claude-code'], pins: { notes: 'off' }, frames: false, available: [],
+      jobs: [
+        { id: 'storyboard', label: 'Storyboard', default: 'auto', services: ['cli:claude-code'], sends: ['text'], active: true },
+        { id: 'notes', label: 'Notes', default: 'auto', services: ['cli:claude-code'], sends: ['text'], active: false },
+      ] },
+  });
+  render(NewProject, { take: 'take' });
+  await fireEvent.click(await screen.findByRole('radio', { name: /Vlog/ }));
+  await waitFor(() => expect(check).toHaveBeenLastCalledWith('vlog'));
+  expect(screen.queryByText(/no service for the storyboard/)).toBeNull();
+});
+
 it('checks the service of the style picked for the storyboard', async () => {
   server();
   app.caps.ai_services = true;

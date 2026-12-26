@@ -166,12 +166,15 @@ export function serviceGroups(d: AiServices, editingProfile = false): ServiceGro
   // In the profile editor even a saved choice can be changed.
   if (editingProfile) d = { ...d, own: false };
   const all = d.agents.map((a) => agentRow(d, a));
-  const none = noneRow(d, all.some((r) => r.tone === 'on'));
+  const routed = !!d.routing?.mode && d.routing.jobs.some(j => j.active);
+  const none = noneRow(d, routed || all.some((r) => r.tone === 'on'));
   const models = [none, localRow(d), ...d.providers.map((p) => providerRow(d, p))];
-  // With llm.provider = auto and no local server, the deterministic rules are what runs.
   // An agent program in use here answers the text steps only; its row also covers sessions, which can share frames.
   const agent = all.find((r) => r.state === 'In use');
-  const current = models.find((r) => r.state === 'In use') ?? (agent && { ...agent, sends: 'text' as const }) ?? { ...models[0], state: 'In use', tone: 'on' as const };
+  const current: ServiceRow = models.find((r) => r.state === 'In use') ?? (agent && { ...agent, sends: 'text' as const }) ??
+    (routed ? { id: 'jobs', name: 'Job choices', state: 'In use', tone: 'on', detail: 'The service depends on the job.',
+      sends: 'text', step: { kind: 'none', label: 'In use', text: 'Nothing to do.' } }
+      : { ...none, state: 'In use', tone: 'on' });
   return { current, models, agents: all.filter((r) => r.state !== 'Not installed'), missing: all.filter((r) => r.state === 'Not installed') };
 }
 
@@ -180,5 +183,8 @@ export function testText(r: { ok: boolean; sent: boolean; message: string; reply
   return r.sent ? `Failed: ${r.message}` : `Not sent: ${r.message}`;
 }
 
-/** Whether anything answers questions for Rushes now: a model server, a provider or an agent program. */
-export const serviceInUse = (d: AiServices): boolean => serviceGroups(d).current.id !== 'none';
+export function serviceInUse(d: AiServices, job: 'storyboard' | 'notes'): boolean | undefined {
+  if (d.none.in_use) return false;
+  if (d.routing?.mode) return d.routing.jobs.find(j => j.id === job)?.active;
+  return serviceGroups(d).current.id !== 'none';
+}
