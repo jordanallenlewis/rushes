@@ -299,9 +299,9 @@ The client and the API description live in this repository. The hub implements t
 
 **Signatures.** The snapshot and each download come with an index signed by an Ed25519 key. The index holds the date,
 the hash of every profile version, and the **block list**. The client refuses a wrong signature, an index older than
-one it has already seen, and a blocked version. After 14 days without a newer index it shows the index date. Rushes
-carries two public keys, the current one and the next one, so a key can be replaced without an urgent update. Checking
-uses `cryptography` from the `pair` extra ([home-computers.md](home-computers.md) section 3), which the studio
+one it has already seen, and a blocked version. When no newer index came for 3 days it says how old the index is, and
+after the index's end date it takes nothing new from it. Rushes carries two public keys, the current one and the next one,
+so a key can be replaced without an urgent update. Checking uses `cryptography` from the `hub` extra, which the studio
 includes.
 
 ```text

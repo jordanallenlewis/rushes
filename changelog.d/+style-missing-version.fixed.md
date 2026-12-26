@@ -1,1 +1,1 @@
-On a new computer, or after a file was damaged, `rushes profile update my-style` fetches the shared style your profile builds on again. Before, it said you had the newest version while the profile did not load.
+On a new computer, or after a file was damaged, `rushes profile update my-style` fetches the shared style your profile builds on again, as long as the hub has it. Before, it said you had the newest version while the profile did not load.

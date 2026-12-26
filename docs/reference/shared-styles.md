@@ -186,7 +186,8 @@ there. A run never downloads a style. The run folder of a style used directly is
 `state.json` records the version in `shared_styles`.
 
 `rushes profile get` and `try` put styles into this folder. On a new computer that has your profiles but not this folder,
-or after a file in it was damaged, `rushes profile update my-cuts` fetches the same version again.
+or after a file in it was damaged, `rushes profile update my-cuts` fetches the same version again, if the hub can be reached and still has it. Without the hub that
+works for the newest version of a style, from the copy on this computer.
 
 ## On the internet
 
@@ -230,8 +231,7 @@ people wrote. It can also `get` one when you start it with `rushes mcp --shared-
 - The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
   not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
   three days old. A list past its date is refused, and nothing new is installed until there is a newer one. A list older than three days still counts, but Rushes says how
-  old it is: a site without the key could hold back a newer one that blocks a style. **Until the key
-  exists, Rushes refuses every list and installs nothing.**
+  old it is: a site without the key could hold back a newer one that blocks a style.
 - A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
 - The list also names blocked versions, with a reason. `get`, `try` and `update` say it and stop. A version whose author
   has left is known by its SHA-256. One you have keeps working, offline too, and
@@ -256,15 +256,16 @@ copy both and offer them elsewhere:
 rushes profile hub copy my-copy      # checks both, then writes my-copy/hub/v1/index.json and one file of styles
 ```
 
-Put the folder on any web site as it is, the `.gz` file unpacked by nobody on the way. `RUSHES_HUB_URL` with the address of
-the folder then finds, shows and gets styles there. No key is needed for that: the copy holds the hub's own signature, so
-Rushes refuses one that somebody changed. Run the command again every day, since a list is good for a limited time. A copy
-has no ratings to add, no accounts, no previews, and of each style only the newest version.
+Put the folder on any web site. The site must send the `.gz` file as it is, not unpacked. With `RUSHES_HUB_URL` set to the
+address of the folder, Rushes finds, shows and gets styles there. The copy holds the hub's own signature, so Rushes refuses
+one that somebody changed. (For a copy of another hub, set `RUSHES_HUB_KEY` to that hub's public key.) Run the command again
+every day, since a list is good for a limited time. On a copy nobody can sign in, rate or publish. There are no previews,
+and of each style there is only the newest version.
 
 ### A hub of your own
 
 What a hub answers is described in [hub-api.yaml](hub-api.yaml). `tests/test_hub_contract.py` in the repository holds any
-hub to it, and says at its top how. The program here is held to the same description. Checking the list needs the `hub`
+hub to it, and says at its top how; without test accounts it checks only the reading half. The program here is held to the same description. Checking the list needs the `hub`
 [extra](../how-to/install.md).
 
 ## In the studio

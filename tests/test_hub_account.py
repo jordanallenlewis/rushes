@@ -460,6 +460,8 @@ def test_the_person_sees_all_of_it_and_only_that_is_sent(fake_hub):
     text = "\n".join(plan.lines)
     assert all(row in text for row in plan.data["file"].splitlines()) and "scan.words" in text and "first one" in text
     assert "zanzibar" not in text + json.dumps(plan.data) and "somebody" not in text + json.dumps(plan.data)
+    n = len(json.loads(plan.data["lock"])["shared"])
+    assert f"With it goes its lock: all {n} look settings" in text and "Licence CC0-1.0: anyone may use and change it" in text
     assert _posts(fake_hub) == []
     d = plan.do()
     assert d["created"] and d["page"].endswith(f"/styles/{REF}") and not d["note"]
@@ -467,6 +469,17 @@ def test_the_person_sees_all_of_it_and_only_that_is_sent(fake_hub):
     assert sent == {"file": plan.data["file"], "lock": plan.data["lock"], "base": 0, "licence": "CC0-1.0",
                     "changes": "first one", "good_for": "talks"}  # fmt: skip
     assert not [1 for m, p, _, b in fake_hub.asked if b"zanzibar" in b or b"somebody" in b or TOKEN.encode() in b]
+
+
+def test_a_setting_that_only_the_lock_mentions_is_shown(fake_hub):
+    """The lock says that you had music of your own, never which: the person reads that before it is public."""
+    signed_in(fake_hub)
+    _mine(text='extends = "talking-head"\n[cut]\nmax_pause = 1.4\n[sound]\nlibrary = "my-own-sounds"\n')
+    plan = hub_styles.publish("my-show")
+    said = "\n".join(plan.lines)
+    assert plan.data["lock_says_you_set"] == ["sound.library"]
+    assert "The lock also says that you set, without the value: sound.library" in said
+    assert "my-own-sounds" not in said + json.dumps(plan.data)
 
 
 def test_publishing_needs_what_was_shown(fake_hub, monkeypatch, capsys):

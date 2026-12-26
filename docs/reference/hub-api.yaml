@@ -146,6 +146,7 @@ paths:
 
         A hub refuses the same 200 bad files as the client, with the same `code` and `key` in `problems`.
         `tests/fixtures/share/make_bad_files.py` writes them; it needs only Python's standard library.
+        Three of them are not UTF-8, so no JSON can hold them: a hub answers such a request with a 4xx.
 
         `base` is the version the client saw last, 0 for a new style. If it is not the newest any more, the answer is
         409 `version_conflict` with `latest`. Sending the same request again after a lost answer gives 200 and

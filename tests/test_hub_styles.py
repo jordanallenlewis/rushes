@@ -292,6 +292,32 @@ def test_a_draft_and_a_run_with_a_style_ask_nobody(fake_hub, sample_take, capsys
     assert fake_hub.asked == []
 
 
+def test_a_run_and_a_draft_say_that_a_style_was_blocked(fake_hub, sample_take, monkeypatch, capsys):
+    _got_and_changed(fake_hub)
+    fake_hub.blocked = {share.sha256(fake_hub.styles[REF][1][0]): "loud flashes"}
+    fake_hub.sequence += 1
+    hub.index()
+    fake_hub.close()
+    monkeypatch.setattr("rushes.util.QUIET", False)  # an earlier --json command of this process set it
+    monkeypatch.setattr("rushes.draft.run_draft", lambda *_a: (_ for _ in ()).throw(RushesError("usage", "far enough", fix="x")))
+    for line in (
+        ["run", str(sample_take), "--profile", "mine", "--to", "ingest"],
+        ["draft", str(sample_take), "--profile", "mine"],
+    ):
+        capsys.readouterr()
+        main(line)
+        assert "was blocked by the people who run the hub (loud flashes)" in capsys.readouterr().err, line
+
+
+@pytest.mark.e2e
+def test_a_whole_run_asks_nobody(fake_hub, sample_take):
+    """Every stage to the finished video, with the programs they start: none of them asks the hub."""
+    _got_and_changed(fake_hub)
+    fake_hub.asked.clear()
+    call(["run", str(sample_take), "--profile", "mine", "--no-signoff"])
+    assert (sample_take / "_rushes" / "mine" / "out" / "master.mp4").is_file() and fake_hub.asked == []
+
+
 # ---- fork, remove
 def test_a_fork_follows_nobody(fake_hub):
     hub_styles.fork(REF, "own").do()

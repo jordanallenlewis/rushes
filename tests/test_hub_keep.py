@@ -1,7 +1,6 @@
 """A shared style after Rushes, or the computer, changed (#824): a changed built-in profile is noticed and the person
 chooses which values count, and a version that is missing here comes back."""
 
-import json
 import os
 import shutil
 import tomllib
@@ -9,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from rushes import hub_styles, share
+from rushes import hub, hub_styles, share
 from rushes import profile_history as H
 from rushes import profiles as P
 from rushes.cli import call, main
@@ -322,7 +321,21 @@ def test_a_missing_version_that_was_withdrawn_or_blocked(fake_hub):
 def test_a_missing_version_while_the_hub_is_down(fake_hub):
     _do("get", REF, "mine", "--yes")
     _wipe()
-    copy = fake_hub.url
     fake_hub.close()
-    assert copy and _do("update", "mine")["fetched_again"]  # from the file of all styles on this computer
-    assert json.dumps(P.load("mine").get("cut.max_pause")) == "1.5"
+    assert _do("update", "mine")["fetched_again"]  # from the file of all styles on this computer
+    assert P.load("mine").get("cut.max_pause") == 1.5
+
+
+def test_an_older_missing_version_while_the_hub_is_down(fake_hub):
+    """The copy here has only the newest version: that one is offered, and nothing is done before a yes."""
+    _do("get", REF, "mine", "--yes")
+    fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
+    (hub._copies() / "asked").unlink()  # the copy is brought up to date once an hour, and that hour is over
+    _do("get", REF, "other", "--yes")
+    _wipe()
+    before = _file("mine").read_bytes()
+    fake_hub.close()
+    plan = hub_styles.update("mine")
+    assert "Version 1 is not here and cannot be fetched now" in "\n".join(plan.lines) and _file("mine").read_bytes() == before
+    plan.do()
+    assert P.load("mine").get("cut.max_pause") == 1.8

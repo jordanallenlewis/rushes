@@ -537,7 +537,7 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
     lines = [
         f"{name}: {ref} version {had} -> {to}" + (f" (the version you have was blocked: {why})" if why is not None else ""),
         *([f"  {data['description']}"] if data["description"] else []),
-        *([] if whole else [f"Version {had} cannot be fetched any more, so this compares with the built-in profile:"]),
+        *([] if whole else [f"Version {had} is not here and cannot be fetched now, so this compares with the built-in profile:"]),
         f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
         *(f"  {label(k)}: {say(a)} -> {say(b)}" + (f"  (yours stays: {say(own[k])})" if k in own else "") for k, a, b in rows),
         f"Your own settings stay: {', '.join(own)}" if own else "You changed nothing yourself.",

@@ -228,6 +228,32 @@ def test_device_flow_before_anyone_says_yes(site):
     assert code == 400 and json.loads(body)["error"] in ("expired_token", "invalid_grant")
 
 
+def test_reports_and_the_list_of_blocked_files(site, sent):
+    ok(None, site.call("GET", "/hub/v1/blocks"))
+    if site.fake:  # on a real hub a person would have to read it
+        report = {"type": "style", "target": "sam/tall-talk", "reason": "spam", "note": "A test"}
+        assert ok(None, site.call("POST", "/hub/v1/reports", report, site.one), 201)["ok"] is True
+
+
+def test_what_only_the_hubs_own_page_may_do(site, sent):
+    """A token publishes and rates. It neither takes a handle nor reads all that the hub keeps about a person."""
+    with site.odd("a token is sent where none belongs"):
+        for method, path, body in (("PUT", "/hub/v1/me/handle", {"handle": "somebody"}), ("GET", "/hub/v1/me/export", None)):
+            assert site.call(method, path, body, site.one)[0] in (401, 403)
+
+
+def test_a_sign_in_the_person_confirms(site):
+    if not site.fake:
+        pytest.skip("nobody is here to confirm the code in a browser")
+    d = ok("Device", site.call("POST", "/hub/v1/device", {"system": "linux", "version": "0.4.0"}))
+    waiting, site.fake.pending, site.fake.give = site.fake.pending, 0, ["rht_" + "n" * 43]  # the person says yes
+    got = ok(None, site.call("POST", "/hub/v1/device/token", {"device_code": d["device_code"]}))
+    site.fake.pending = waiting
+    assert (got["scope"], got["token_type"]) == ("hub", "Bearer")
+    assert ok(None, site.call("GET", "/hub/v1/me", token=got["access_token"]))["handle"]
+    ok(None, site.call("DELETE", "/hub/v1/device/token", token=got["access_token"]))
+
+
 def test_signed_index(site):
     code, body, headers = site.call("GET", "/hub/v1/index.json")
     if code == 503:

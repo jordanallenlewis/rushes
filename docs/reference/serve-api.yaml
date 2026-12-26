@@ -1017,7 +1017,7 @@ paths:
   /api/profiles/{profile}/update:
     post:
       tags: [cli]
-      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer; fetched_again: the version was missing or damaged on this computer and is back"
+      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes and seen (the version whose changes were shown) it takes that one, or answers 409 changed with data.latest. {current: true} when there is nothing newer; fetched_again is true when the version was missing or damaged on this computer and was fetched again"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
