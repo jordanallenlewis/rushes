@@ -88,6 +88,13 @@ TRAPS = [  # drawn by a tester who tried to have a page's own words taken away, 
     "The café is closed until Monday – we use cookies to remember your basket. <button>OK</button>",
     "<p>We use cookies.</p><p>The service to the island may be late because of heavy traffic.</p><button>OK</button>",
     "<p>Your browser is out of date and this shop will stop working in May.</p><p>We use cookies.</p><button>OK</button>",
+    "We use cookies. Last week personal data of some customers was stolen. <button>OK</button>",
+    "We use cookies. We have moved to improve our service on the island. <button>OK</button>",
+    "Vi använder kakor. Trafiken på bron är avstängd till måndag. <button>OK</button>",
+    "Wir verwenden Cookies. Wir verarbeiten nur Holz aus der Region. <button>OK</button>",
+    "Używamy plików cookie. Reklamacje przyjmujemy tylko w kasie. <button>OK</button>",
+    "<p>We use cookies.</p><p>The minister lost her case on privacy in court</p><button>OK</button>",
+    "Wir verwenden Cookies. Statistik und Analyse: Vortrag im Rathaus heute Abend <button>OK</button>",
     "We use cookies. <a href='/n'>Housing policy: ministers at odds over rents</a> <button>OK</button>",
     "Notre nouveau traceur GPS vous aide à retrouver votre chien. <button>En savoir plus</button>",
     "Scout cookies help girls learn to lead. <button>Find cookies</button>",
@@ -103,6 +110,22 @@ TRAPS = [  # drawn by a tester who tried to have a page's own words taken away, 
 def test_other_words_about_cookies_stay(tmp_path, words):
     doc = _look(tmp_path, f"{MAIN}<div style='position:fixed;bottom:0'>{words}</div>")
     assert doc["notices"] == 0 and len(_said(doc)) >= 3
+
+
+@browser
+def test_a_notice_is_not_cut_in_two(tmp_path):
+    """Its words do not go while its buttons stay."""
+    parts = "<h3>Hungry?</h3><div>We use cookies on this site. <button>OK</button></div><button>Accept all</button>"
+    doc = _look(tmp_path, f"{MAIN}<div style='position:fixed;bottom:0'>{parts}</div>")
+    assert doc["notices"] == 0 and doc["notice_left"] and _has(doc, "We use cookies")
+
+
+@browser
+@pytest.mark.parametrize("style", ["", "position:fixed;bottom:0"])
+def test_a_foot_with_the_links_of_the_page_stays(tmp_path, style):
+    links = "<a href='/p'>Privacy policy</a> <a href='/l'>Legal notice</a>"
+    doc = _look(tmp_path, f"{MAIN}<footer style='{style}'><div>{BAR} {links}</div></footer>")
+    assert doc["notices"] == 0 and doc["notice_left"] and _has(doc, "Legal notice")
 
 
 @browser
@@ -181,6 +204,13 @@ def test_a_page_that_scrolls_in_a_box_says_that_its_end_is_missing(tmp_path, bod
 
 
 @browser
+def test_a_page_whose_window_scrolls_is_whole(tmp_path):
+    style = "<style>body{margin:0;height:100vh;overflow:auto}</style>"
+    doc = _look(tmp_path, style + MAIN + "<div style='height:3000px'></div><p>The end of the page.</p>")
+    assert not doc["cut_off"] and _has(doc, "The end of the page.")
+
+
+@browser
 def test_a_small_box_that_scrolls_is_not_the_page(tmp_path):
     side = "<div style='height:100vh;width:260px;overflow:auto'><p>Men</p><div style='height:3000px'></div></div>"
     code = "<pre style='height:400px;overflow:auto'>one<div style='height:3000px'></div></pre>"
@@ -206,7 +236,7 @@ def _drawn(module):
 
 
 @browser
-@pytest.mark.parametrize(("part", "taken"), [("first", 21), ("second", 15), ("third", 15)])
+@pytest.mark.parametrize(("part", "taken"), [("first", 20), ("second", 15), ("third", 15)])
 def test_drawn_pages(part, taken):
     """No words of a page are lost, no notice stays in silence, and at least so many are taken off."""
     lost, silent, went = {}, {}, 0

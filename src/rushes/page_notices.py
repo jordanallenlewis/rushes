@@ -1,7 +1,8 @@
 """Which boxes of a page are nothing but a cookie notice (``rushes.cards_browser._page``).
 
-A box goes only when all it holds belongs to a notice and it stands where notices stand. Every sentence, every link and
-every button in it is held against words notices use; one that says something else keeps the box, and then a smaller box
+A box goes only when all it holds reads like a notice and it stands where notices stand. Every sentence, every link and
+every button in it is held against words notices use, and one such word is not enough: "the bridge is closed to traffic".
+One that says something else keeps the box, and then a smaller box
 inside it may still go: the strip in the head of a shop, not the head. Its name decides nothing by itself. Nothing is
 pressed, so nothing is accepted.
 
@@ -12,11 +13,12 @@ Where a box may stand:
 - in the flow of the page: there it also needs an answer to give, a name or a role that says what it is (or two answers, to
   accept and to refuse), and a place before or after the text, not in the middle of it or under a heading about cookies.
 
-And it has to ask: with a button that answers or closes it, or with words that say how to agree. "Analytics without cookies"
+And it has to ask: with a button or a link that answers or closes it, or with words that say how to agree. "Analytics without cookies"
 over a button "Learn more" is news.
 
 What looks like a notice and stays is said (``left``): the person sees it, and is told that it may be one. That is also said
-now and then where there is none: better than a silence, and much better than a page without its menu.
+now and then where there is none: better than a silence, and much better than a page without its menu. A bar about a new
+privacy policy that names no cookies is no cookie notice: it stays, and nothing is said.
 
 Invariants:
 - What stands beside a notice stays. Test: tests/test_page_notices.py::test_only_the_strip_goes_and_what_stands_beside_it_stays
@@ -155,8 +157,8 @@ POLICY = {
 # what else a notice talks about, in a sentence of its own: what it is for, whose choice it is, the reader's data. A
 # sentence about anything else belongs to the page. So "your visit" and "our shop" alone say nothing: a museum writes them.
 TALK = {
-    "en": "‹(preferences|(your|these|privacy|browser) (choices?|settings?|preferences?)|change your mind|withdraw (your )?(consent|permission|it)|(change|withdraw|revoke|update|manage|adjust|review|turn).{0,60}(at any time|any time|whenever)|by (continuing|clicking|browsing|using|closing|accepting|pressing|selecting|scrolling|staying)|you (agree|accept|consent) to|opt.?(out|in)|(value|respect|care about|protect)s? your (privacy|choices?|data)|your privacy|your (consent|permission)|privacy (policy|notice|statement|settings?|choices?|preferences?)|before you (continue|go on)|browsing (experience|behaviou?r|habits)|(on|from|of) (your|a|this) device|your device|personal data|data protection|third.part(y|ies)|legitimate interests?|strictly (necessary|needed)|personali[sz](e|es|ing|ation)|personali[sz]ed (ads|adverts|advertising|content|offers)|(site|web|our) traffic|analy[sz](e|es|ing) .{0,30}(traffic|use|usage|visits?|site)|analytics|(anonymous|usage|visitor) statistics|relevant (ads|adverts|content)|(targeted|embedded) (ads|advertising|content|videos?)|advertisers|(audience|ad) measurement|(measure|see|learn|know|understand|count|find out) (the |our )?(audience|performance|how (our |the |this |people |visitors |you |it )|which (pages|parts|shows))|remembers? (you|your (settings|choices?|preferences?|login|basket|cart|visit|language))|(this|our|the) (site|website|page) (is used|to (work|run|function))|(improve|enhance|optimi[sz]e).{0,40}(experience|site|website|service|content)|(better|best|smooth|good).{0,20} experience|(needed|necessary|required|essential) (for|to) .{0,30}(site|website|work|function|run)|always (on|active)|(these|some|others)( of them)? (help|let|allow) us|hosted elsewhere|social (media|sharing)|(no|without) (adverts|ads)|(precise )?geolocation|scan device|device (characteristics|scanning)|(no|never|not)( \\p{L}+){0,3} (data|details) (is |are )?(sold|shared)|(sell|share)( \\p{L}+){0,2} (data|details)|is that (ok(ay)?|all right|alright|fine)|are you (ok(ay)?|happy|fine) with (that|this))›|‹partners›.{0,60}?(data|device|information)|(data|device|information).{0,60}?‹partners›",
-    "de": "datenschutz|stimm(st|en) .{0,30}‹zu›|jederzeit|widerruf|privatsphäre|nutzererlebnis|nutzungserlebnis|zugriffe|analys|statisti|personalisier|werbung|drittanbieter|einstellungen|(ihre|deine) (auswahl|wahl|entscheidung)|standortdaten|unter 16 jahre|erziehungsberechtigt|‹partner›.{0,60}(daten|interesse)|personalisierte anzeigen|geräteeigenschaften|endgerät|browser|weitersurfen|essenziell|(notwendig|erforderlich) (für|um)|technisch (notwendig|erforderlich)|ihre daten|personenbezogen|verarbeit|‹zwecken?›|(website|webseite|seite|angebot).{0,40}(verbesser|optimal|optimier|funktionier|betrieb|weiter)|(verbesser|optimal|optimier|funktionier|betrieb).{0,40}(website|webseite|seite|angebot)|berechtigte\\p{L}* interesse",
+    "en": "‹(preferences|(your|these|privacy|browser) (choices?|settings?|preferences?)|change your mind|withdraw (your )?(consent|permission|it)|(change|withdraw|revoke|update|manage|adjust|review|turn).{0,60}(at any time|any time|whenever)|by (continuing|clicking|browsing|using|closing|accepting|pressing|selecting|scrolling|staying)|you (agree|accept|consent) to|opt.?(out|in)|(value|respect|care about|protect)s? your (privacy|choices?|data)|your privacy|your (consent|permission)|privacy (policy|notice|statement|settings?|choices?|preferences?)|before you (continue|go on)|browsing (experience|behaviou?r|habits)|(on|from|of) (your|a|this) device|your device|ip address(es)?|personal data|data protection|third.part(y|ies)|legitimate interests?|strictly (necessary|needed)|personali[sz](e|es|ing|ation)|personali[sz]ed (ads|adverts|advertising|content|offers)|(site|web|our) traffic|analy[sz](e|es|ing) .{0,30}(traffic|use|usage|visits?|site)|analytics|(anonymous|usage|visitor) statistics|relevant (ads|adverts|content)|(targeted|embedded) (ads|advertising|content|videos?)|advertisers|(audience|ad) measurement|(measure|see|learn|know|understand|count|find out) (the |our )?(audience|performance|how (our |the |this |people |visitors |you |it )|which (pages|parts|shows))|remembers? (you|your (settings|choices?|preferences?|login|basket|cart|visit|language))|(this|our|the) (site|website|page) (is used|to (work|run|function))|(improve|enhance|optimi[sz]e).{0,40}(experience|site|website|service|content)|(better|best|smooth|good).{0,20} experience|(needed|necessary|required|essential) (for|to) .{0,30}(site|website|work|function|run)|always (on|active)|(these|some|others)( of them)? (help|let|allow) us|hosted elsewhere|social (media|sharing)|(no|without) (adverts|ads)|(precise )?geolocation|scan device|device (characteristics|scanning)|(no|never|not)( \\p{L}+){0,3} (data|details) (is |are )?(sold|shared)|(sell|share)( \\p{L}+){0,2} (data|details)|is that (ok(ay)?|all right|alright|fine)|are you (ok(ay)?|happy|fine) with (that|this))›|‹partners›.{0,60}?(data|device|information)|(data|device|information).{0,60}?‹partners›",
+    "de": "datenschutz|ip-adresse|stimm(st|en) .{0,30}‹zu›|jederzeit|widerruf|privatsphäre|nutzererlebnis|nutzungserlebnis|zugriffe|analys|statisti|personalisier|werbung|drittanbieter|einstellungen|(ihre|deine) (auswahl|wahl|entscheidung)|standortdaten|unter 16 jahre|erziehungsberechtigt|‹partner›.{0,60}(daten|interesse)|personalisierte anzeigen|geräteeigenschaften|endgerät|browser|weitersurfen|essenziell|(notwendig|erforderlich) (für|um)|technisch (notwendig|erforderlich)|ihre daten|personenbezogen|verarbeit|‹zwecken?›|(website|webseite|seite|angebot).{0,40}(verbesser|optimal|optimier|funktionier|betrieb|weiter)|(verbesser|optimal|optimier|funktionier|betrieb).{0,40}(website|webseite|seite|angebot)|berechtigte\\p{L}* interesse",
     "fr": "confidentialité|vie privée|(vos|votre) (choix|préférences|consentement|expérience|appareil|terminal|navigation)|à tout moment|en naviguant|navigateur|expérience (utilisateur|de navigation)|meilleure expérience|statisti|personnalis|publicit|fréquentation|mesur\\p{L}* .{0,20}(audience|performance)|partenaires.{0,60}(données|informations|stock)|données (personnelles|de navigation)|nécessaires? (au|à|pour)|bon fonctionnement|(améliorer|optimiser).{0,40}(site|service|contenu)|en (continuant|poursuivant|cliquant)|finalités|intérêt légitime|géolocalisation|caractéristiques (de l'appareil|du terminal)",
     "es, pt, ca": "privaci|privad|preferenc|preferênc|en cualquier momento|a qualquer momento|cuando quiera|quando quiser|autorizaci|autorizaç|si (sigues|seguís|continúas?|siguen) (leyendo|navegando)|(la|a|su|tu|sua) navega|navegando|navegador|(su|tu|mejor|sua|melhor) experi|experi[eê]ncia (de|do) (usuario|usuário|navega)|estad[ií]stic|estatístic|personaliz|publicid|tráfico|tráfego|analizar|analisar|analítica|terceros|terceiros|dispositivo|(datos|dados) (personales|pessoais)|(necesari|necessári)\\p{L}* (para|por)|(mejorar|melhorar).{0,40}(sitio|web|site|servicio|serviço|contenido|conteúdo)|al (continuar|hacer clic|seguir)|ao (continuar|clicar)|(su|tu|o? ?seu) (consentimiento|consentimento|elección|escolha)|finalidad|configurac|configuraç|ajustes|geolocali|localización geográfica|localização geográfica|características (del|do) dispositivo",
     "it": "preferenze|qualsiasi momento|navigando|esperienza (di navigazione|utente)|(tua|sua|vostra|migliore) (esperienza|scelta|privacy|navigazione)|statistic|personalizz|pubblicit|traffico|analizzar|terze parti|dispositivo|dati personali|necessari\\p{L}* (per|al)|(migliorare|ottimizzare).{0,40}(sito|servizi|contenut)|(continuando|proseguendo|cliccando|chiudendo)|finalità|impostazioni|revocare|geolocalizz|caratteristiche del dispositivo",
@@ -175,6 +177,8 @@ TALK = {
     "ar, fa": "إعدادات|في أي وقت|خصوصيت|الخصوصية|تجربتك|تجربة (المستخدم|التصفح|استخدام|أفضل)|التصفح|إحصائ|إحصاء|تخصيص|الإعلانات|إعلانات|حركة (المرور|الزيارات)|تحليل|أطراف ثالثة|جهازك|بياناتك|البيانات الشخصية|تحسين (الموقع|موقعنا|خدماتنا|أداء|تجربة)|بالمتابعة|بمتابعة|باستمرارك|اختيارات?ك|تفضيلات",
     "he": "הגדרות|בכל עת|פרטיות|חוויי?ת (ה)?(משתמש|גלישה|שימוש)|גלישה|סטטיסטי|התאמה אישית|מותאמ\\p{L}* אישית|פרסומ|תעבור|לנתח|ניתוח|צד שלישי|צדדים שלישיים|מכשיר(ך|כם)|מידע אישי|הכרחי|דפדפן|(לשפר|שיפור).{0,40}(אתר|שירות|חווי)|בחירת(ך|כם)|העדפות",
 }
+# whole phrases that only a notice says: one of them is enough
+SURE = "^\\W*before you continue(?!\\p{L}).{0,40}$|‹change your mind›|‹opt.?out›|‹(no|never sell your) (\\p{L}+ )?data( is sold)?›|‹(is that|are you) (ok(ay)?|all right|alright|fine|happy) with (that|this|you)›|‹if you (decline|refuse|reject)›|unter 16 jahre|(mit|per) klick auf|stimm(st|en) .{0,20}‹zu›|votre choix est|kies .{0,12}instellen|privacy (policy|notice|statement)|cookie policy|datenschutzerklärung|politique de confidentialité|política de privaci|informativa (sulla )?privacy|privacy(beleid|verklaring)|integritetspolicy|personvernerklæring|privatlivspolitik|tietosuojaseloste|polity\\p{L}+ prywatno|zásad\\p{L}* ochrany|adatvédelmi (tájékoztató|nyilatkozat|szabályzat)|gizlilik politika|aydınlatma metni|(політик|политик)\\p{L} конф|πολιτικ\\p{L} απορρ|プライバシーポリシー|隐私政策|隱私政策|개인정보 ?처리방침|سياسة الخصوصية|מדיניות ה?פרטיות"
 FOOD = (
     "‹(bak(e|es|ed|er|ery|ing)|butter|chocolate|oats?|oatmeal|dough|recipes?|flour|sugar|oven|jars?|tins?|dozen|eat|delicious|crumbs?|biscuits?|vanilla|cinnamon|ginger|almonds?|nuts?|raisins?|gluten|vegan|"
     "b[aä]ck(en|t|e|er|erei)|gebacken|schoko\\p{L}*|rezepte?|zucker|mehl|lecker|teig|recettes?|beurre|farine|sucre|chocolat|recetas?|horno|harina|azúcar|receitas?|forno|farinha|"
@@ -192,7 +196,7 @@ MAY_WE = "‹(may|can|could) we›|‹(dürfen|können) wir›|pouvons-nous|‹p
 SHOWS = "banner|notice|popup|pop-up|dialog|consent|component|pattern|hinweis|bandeau|bannière|aviso|avviso|melding|meldung|baner|баннер|банер|バナー|横幅|배너"
 
 
-PURPOSE = "^\\P{L}*(in order to|to|so (that )?|for|like|as|with|when|um|zur?|für|damit|wie|mit|pour|afin|comme|avec|para|con|a fin|al fine|per|come|om|voor|net als|för|för att|for|som|efterso?m|jotta|aby|żeby|w celu|dla|jak|pro|chcete|annak|azért|hogy|pentru|ca să|чтобы|для|щоб|как|για|προκειμένου|من أجل|لكي|ل|כדי|על מנת)(?!\\p{L})"
+PURPOSE = "^\\P{L}*(in order to|to|so (that )?|for|like|as|with|when|if|by|um|wenn|indem|durch|zur?|für|damit|wie|mit|pour|afin|comme|avec|para|con|a fin|al fine|per|utilizzando|come|om|voor|net als|för|för att|for|som|efterso?m|jotta|aby|żeby|w celu|dla|jak|pro|chcete|annak|azért|hogy|pentru|ca să|чтобы|для|щоб|как|για|προκειμένου|من أجل|لكي|ل|כדי|על מנת)(?!\\p{L})"
 # a number is about the page (a price, a time, a date), unless it counts who gets the data, or how long a choice is kept
 COUNTS = "\\d[\\d.,]*\\+?[\\s-]*((\\p{L}+[\\s-]){0,2}(partner|vendor|anbieter|dienst|service|socio|proveedor|partenair|fournisseur|fornitor|terz|parceir|fornecedor|leverancier|leverantör|leverandør|udbyder|kumppan|partnerů|cookie)|(months?|days?|monate?n?|tage?n?|mois|jours|meses|días|mesi|giorni|maand(en)?|dagen|månader|måneder|dagar|dage|miesi|dni|měsíc)(?!\\p{L}))|unter 16|under 1[368]|(art|§|2016/|eu|lgpd|rgpd|gdpr)\\.? ?\\d+"
 
@@ -209,7 +213,7 @@ def words() -> dict[str, str]:
     """What ``NOTICE_JS`` is called with."""
     rows = {
         "cookie": _any(COOKIE), "use": _any(USE), "answer": _any(ANSWER), "consent": CONSENT, "track": TRACK,
-        "policy": _any(POLICY), "talk": _any(TALK), "food": FOOD, "asks": ASKS, "may_we": MAY_WE, "denies": DENIES,
+        "policy": _any(POLICY), "talk": _any(TALK), "food": FOOD, "asks": ASKS, "may_we": MAY_WE, "denies": DENIES, "sure": SURE,
         "purpose": PURPOSE, "counts": COUNTS, "shows": SHOWS,
     }  # fmt: skip
     return {**{k: _whole(v) for k, v in rows.items()}, "short": f"^[^\\p{{L}}]*({_any(SHORT)})[^\\p{{L}}]*$"}
@@ -265,26 +269,31 @@ rows => {
   };
   const numbers = t => /\d/.test(t.replace(new RegExp(say.counts.source, 'giu'), ' '));
   // ``apart``: it does not stand in one paragraph with a sentence about cookies, so one word of its kind is not enough
-  const often = t => new Set((t.match(new RegExp(say.talk.source, 'giu')) || []).map(x => x.toLowerCase())).size > 1;
+  const kinds = new RegExp(`${say.talk.source}|${say.answer.source}`, 'giu');
+  const often = t => new Set((t.match(kinds) || []).map(x => x.toLowerCase().slice(0, 4))).size > 1;
+  const title = t => t.length < 32 && !/[.!?。…]\s*$/.test(t) && say.talk.test(t);  // Audience measurement
   const private_ = new RegExp(`${rows.consent}|privacy|(ihre|deine) daten|privatsphäre|datenschutz|vie privée|privacidad|privacidade|la tua privacy|riservatezza|integritet|personvern|privatliv|yksityisy|prywatno|soukromí|adatvédel|gizlili|конфиденц|приватн|απ[οό]ρρ[ηή]τ|プライバシー|隐私|隱私|개인정보|خصوصي|פרטיות|\btracking\b|your (choices?|data|preferences)`, 'iu');
+  const yours = /\b(your|you|ihre?[rmn]?|deine?[rmn]?|vos|votre|su|sus|tu|tus|sua|seus?|tua|vostr[ao]|uw|je|jouw|din|ditt|dina|dine|sinun|yksityisyytesi|twoj\p{L}*|państwa|vaš\p{L}*|vašeho|az ön|gizliliğiniz)\b|ваш|сво[йїеё]|σας|お客様|您|你|당신|귀하|ك(\s|$|[.،])|שלך|שלכם/iu;
   const known = (t, apart) => {
     if (blank(t)) return true;
     if (numbers(t)) return false;
     if (short(t)) return true;
     if (say.cookie.test(t) && !say.denies.test(t) && (!say.food.test(t) || states(t))) return true;
     if (say.food.test(t)) return false;
-    return apart ? often(t) || (private_.test(t) && t.length < 200) || (t.length < 40 && say.talk.test(t)) : say.talk.test(t) || say.consent.test(t) || (say.denies.test(t) && say.cookie.test(t));
+    // one word of a notice stands in other sentences, too: "The bridge is closed to traffic". It takes two of them, or one
+    // about consent, or the reader's own privacy
+    return say.sure.test(t) || often(t) || title(t) || (!apart && say.consent.test(t)) || (say.denies.test(t) && say.cookie.test(t)) || (private_.test(t) && (t.length < 32 || yours.test(t)));
   };
   // a sentence about something else that goes on with cookies: "We close on Sunday, and this site uses cookies"
   const mixed = t => {
     const part = t.split(/\s[–—-]+\s|;|,/), at = part.findIndex(x => say.cookie.test(x));
-    const own = x => x.trim().length < 12 || say.purpose.test(x) || known(x);
+    const own = x => x.trim().length < 12 || say.purpose.test(x) || known(x) || (say.talk.test(x) && !numbers(x));
     if (at > 0 && !part.slice(0, at).every(own)) return true;
     if (english(t)) return !t.split(/\s[–—-]+\s|;|,\s(?:and|but|so)\s/i).every(x => own(x) || (x.length < 60 && !/\b(is|are|was|were|will|has|have|had|can|closes?|opens?|starts?|ends?|begins?)\b/i.test(x)));
     return !t.split(/\s[–—-]+\s|;|,\s(?:and|und|et|y|e|og|och|en|и|та)\s/iu).every(own);
   };
   const sentences = t => {
-    const out = [], ends = /[.!?…]+["'”’»)\]]*(?=\s|$)|[。！？؟।]|[\n•|]/gu;
+    const out = [], ends = /[.!?…]+["'”’»)\]]*(?=\s|$)|:(?=\s)|[。！？؟।]|[\n•|]/gu;
     const text = t.replace(/\b(e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|p\.\s?ex|o\.\s?a|bl\.\s?a|m\.\s?m|t\.\s?ex|f\.\s?eks|np|tzv|ggf|bzw|incl|inkl|etc|No)\./gi, x => x.replace(/\./g, '_'));
     let from = 0;
     for (const m of text.matchAll(ends)) { out.push([from, m.index + m[0].length]); from = m.index + m[0].length; }
@@ -467,7 +476,7 @@ rows => {
   };
   const only = e => {
     if (!shown(e) || e.matches('body, h1, ' + text.split(', ').slice(0, 4).join(', '))) return false;
-    const got = read(e, (e.matches(foot) || up(e, p => p.matches(foot))) && !e.closest('header') && !over(e) && !up(e, over));
+    const got = read(e, (e.matches(foot) || up(e, p => p.matches(foot))) && !e.closest('header'));
     if (!got || !got.states) return false;
     // without a button: it has to say how to agree ("by going on you accept"), and no other box may hold its buttons
     const quiet = () => got.agrees && (over(e) || edge(e)) && ![...document.querySelectorAll(`a, ${press}`)].some(b => !e.contains(b) && seen(b) && say.answer.test(label(b)) && (over(b.parentElement) || up(b, over)));

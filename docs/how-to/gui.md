@@ -204,8 +204,8 @@ two Rushes knows only the name in the address, and says so. It suggests nothing 
 one person's place on a shared site: `ann.example.org`, `example.org/@ann`, or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
 too, with a note that it was only heard. Nothing is opened until you ask for it.
 
-Many cookie notices are taken off the picture; nothing in them is accepted. A box goes only when everything in it belongs to
-the notice. A menu, a cart or a sentence about something else beside it stays, and where Rushes is not sure the whole box
+Many cookie notices are taken off the picture; nothing in them is accepted. A box goes only when every sentence, link and
+button in it reads like a part of the notice. A menu or a cart beside it stays, and where Rushes is not sure the whole box
 stays: it then tells you that a notice may still be there, now and then also where there is none. A page longer than 12,000
 pixels, or one that scrolls inside a box of its own, is kept without its end; the window says that too. Rushes does not run a page's programs and never signs in, so some pages stay empty. It says so in one sentence:
 **Use my own screenshot** takes a picture of yours instead. An address Rushes refuses, such as one in your own network, is not

@@ -210,7 +210,7 @@
         <p><b>{page.title}</b><br /><span class="muted">{page.kind === 'page' ? `Opened on ${page.day}` : page.address ? 'Your screenshot' : `Added on ${page.day}`}{#if page.notices}. A cookie notice was taken off the picture; nothing was accepted{/if}{#if page.missing}. Some pictures of the page did not arrive{/if}</span></p>
         {#if page.note}<p class="muted">{page.note}</p>{/if}
         {#if page.notice_left}<p class="muted">A cookie notice may still be in the picture. Choose a part without it, or use a screenshot of your own.</p>{/if}
-        {#if page.cut_off}<p class="muted">The page is longer than Rushes keeps: its end is missing here.</p>{/if}
+        {#if page.cut_off}<p class="muted">The page is longer than Rushes keeps, or scrolls in a box of its own: its end is missing here.</p>{/if}
         <div class="line" role="group" aria-label="How much of the page shows"><span>Part</span>
           <button class="btn" disabled={closer >= page.zoom - 0.01} onclick={() => zoom(1.25)}>Closer</button>
           <button class="btn" disabled={closer <= 1.01} onclick={() => zoom(0.8)}>Wider</button></div>
