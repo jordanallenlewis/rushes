@@ -97,6 +97,8 @@
  "cut.selector",
  "cut.selector_target_s",
  "cut.silence_db",
+ "cut.split_edits",
+ "cut.straight_joins",
  "cut.tail",
  "cut.target_s",
  "graphics.avoid_text",
