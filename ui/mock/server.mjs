@@ -166,11 +166,13 @@ function sendFile(req, res, file, extraHeaders = {}) {
 }
 
 // ---------------------------------------------------------------- state
+let ideaTakes = () => []; // projects made from a sentence (--idea): listed from the start, before any line is spoken
 function listTakes() {
   const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
     const items = [...c.files.values()];
     return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
   });
+  for (const row of ideaTakes()) made.push(row);
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
     .readdirSync(ROOT, { withFileTypes: true })
@@ -595,6 +597,77 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
 });
 Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
 const partials = new Map();
+// A video from one sentence (#904), as a newer serve has it (capabilities.idea and .storyboard): off unless --idea. The
+// script is the sentence taken apart; its storyboard is there after a moment and has no media, so nothing plays.
+if (argv.includes('--idea')) {
+  Object.assign(CAPS, { idea: true, storyboard: true, storyboard_approval: true });
+  const MAKE_MS = 1200;
+  const scripts = new Map(); // take -> { idea, lines: [{ n, say, source? }], started, stopped, failed }
+  ideaTakes = () => [...scripts].map(([take, s]) => ({
+    take, path: path.join(SHOWN, take), hidden: hiddenTakes.has(take), videos: s.shown ? s.shown.map((l) => file(l.n)) : [], sources: [], profiles: ['idea'],
+    runs: [{ profile: 'idea', outdir: path.join(SHOWN, take, '_rushes', 'idea'), status: 'none', master: false, draft: false, running: null, storyboard: !!s.shown, updated: s.started / 1000, name: s.lines[0].say, name_source: 'title', title: s.lines[0].say }],
+  }));
+  const wrong = (s, l) => { const odd = (l.say.match(/\d+/g) ?? []).find((n) => !s.idea.includes(n)); return odd && !l.source ? [`the number ${odd} is not in your idea. Say where it comes from (source), or take it out`] : []; };
+  const lineView = (s) => s.lines.map((l, i) => ({ line: i + 1, ...l, seconds: 3, why: '', picture: { kind: 'auto' }, shows: 'the words, large', problems: wrong(s, l) }));
+  const scriptView = (s) => { const lines = lineView(s); return { state: 'ready', idea: s.idea, title: s.lines[0].say, point: '', by: 'rules', seconds: 3 * lines.length, lines, problems: [], ready: lines.every((l) => !l.problems.length) }; };
+  const making = (s) => {
+    const bad = lineView(s).findIndex((l) => l.problems.length);
+    const state = s.stopped ? 'stopped' : Date.now() - s.started < MAKE_MS ? 'running' : bad >= 0 ? 'failed' : 'done';
+    if (state === 'done') s.shown = s.lines.map((l) => ({ ...l }));
+    return { state, step: state === 'done' ? 'done' : 'files', started: s.started / 1000, files: [], improved: 0, problems: [], error: state === 'failed' ? `The script is not ready: Line ${bad + 1}: ${lineView(s)[bad].problems[0]}.` : '', idea: true };
+  };
+  const start = (s) => { Object.assign(s, { started: Date.now(), stopped: false }); return making(s); };
+  const file = (n) => `line-${String(n).padStart(4, '0')}.mov`;
+  const boardOf = (take, profile, lines) => ({
+    schema: 'rushes.storyboard/1', take, profile, title: lines[0].say.replace(/[.!?]$/, ''), point: '', seconds: 3 * lines.length, left_out: [], chapters: [], music: null, spelling: [], unused: [], problems: [], questions: [], review: [], made: { by: 'script' },
+    beats: lines.map((l, i) => ({ id: `beat:${String(l.n).padStart(10, '0')}`, units: [i + 1], keep: true, at: { file: file(l.n), t0: 0.3, t1: 3.3 }, plays: { from: 3 * i, s: 3 }, title: l.say, heard: { text: l.say, trims: [] }, seen: { kind: 'speaker' }, next: { join: i < lines.length - 1 ? 'none' : 'end' }, cards: [], camera: null, why: 'a line of the script', from: 'script', open: [], rank: i, rev: '00000000' })),
+  });
+  const wordsOf = (l) => { const all = l.say.split(/\s+/); const s = 3 / all.length; return { words: all.map((w, i) => [w, 0.3 + s * i, 0.3 + s * (i + 0.9)]), before: null, after: null }; };
+  const refuse = (res, status, message) => fail(res, status, 'idea', status === 409 ? 'locked' : 'usage', message, '');
+  route('GET', '/api/takes/{take}/idea', (req, res, { take }) => { if (takeOk(res, take)) send(res, 200, env('idea show', scripts.has(take) ? scriptView(scripts.get(take)) : { state: 'none' })); });
+  route('POST', '/api/takes/{take}/idea', async (req, res, { take }) => {
+    if (!takeOk(res, take)) return;
+    const idea = String((await body(req))?.idea ?? '').trim();
+    if (!idea || idea.length > 2000) return refuse(res, 400, idea ? 'The idea is longer than 2000 characters.' : 'The idea is empty.');
+    if (scripts.has(take)) return refuse(res, 400, 'This project has a script already.');
+    if (filesOf(take).length) return refuse(res, 400, 'This project holds recordings.');
+    const s = { idea, lines: idea.split(/(?<=[.!?])\s+/).map((say, i) => ({ n: 100 * (i + 1), say })) };
+    scripts.set(take, s);
+    send(res, 202, env('idea new', { making: start(s) }));
+  });
+  route('POST', '/api/takes/{take}/idea/change', async (req, res, { take }) => {
+    if (!takeOk(res, take)) return;
+    const s = scripts.get(take);
+    if (!s) return refuse(res, 400, 'This project has no script.');
+    if (making(s).state === 'running') return refuse(res, 409, 'The storyboard is being made right now.');
+    const changes = (await body(req))?.changes ?? [];
+    if (!changes.length || changes.some((c) => c.do !== 'say' || !s.lines[c.line - 1] || !c.text?.trim())) return refuse(res, 400, 'The mock only knows other words for a line.');
+    for (const c of changes) s.lines[c.line - 1] = { n: s.lines[c.line - 1].n, say: c.text.trim(), ...(c.source ? { source: c.source } : {}) };
+    send(res, 202, env('idea change', { changed: changes.map((c) => `Line ${c.line} says: “${c.text}”`), script: scriptView(s), making: start(s) }));
+  });
+  route('GET', '/api/takes/{take}/storyboard', (req, res, { take }, url) => {
+    if (!takeOk(res, take)) return;
+    const s = scripts.get(take);
+    const now = s ? making(s) : null;
+    if (!s?.shown) return send(res, 200, env('storyboard show', { state: 'none', stamp: '', making: now }));
+    const rev = Buffer.from(JSON.stringify(s.shown)).reduce((h, c) => (h * 31 + c) >>> 0, 7).toString(16).padStart(8, '0');
+    if (url.searchParams.get('stamp') === rev) return send(res, 200, env('storyboard show', { same: true, stamp: rev, making: now }));
+    const board = boardOf(take, prof(url), s.shown);
+    send(res, 200, env('storyboard show', {
+      state: 'ready', stamp: rev, making: now, rev, newest: rev, board, captions: {}, pictures: [], offers: [], log: { start: {}, operations: [] },
+      words: Object.fromEntries(s.shown.map((l, i) => [board.beats[i].id, wordsOf(l)])),
+      files: Object.fromEntries(s.shown.map((l) => [file(l.n), { key: String(l.n), kind: 'video', duration: 3.6, width: 1920, height: 1080, fps: 30, voice: false, light: [false] }])),
+      approval: { state: 'none', seen: rev, at: null, by: null, changes: [] },
+    }));
+  });
+  route('POST', '/api/takes/{take}/storyboard/make', async (req, res, { take }) => {
+    if (!takeOk(res, take)) return;
+    const s = scripts.get(take);
+    if (!s) return refuse(res, 400, 'There are no recordings here.');
+    if ((await body(req))?.stop) { s.stopped = making(s).state === 'running'; return send(res, 200, env('storyboard make', { making: making(s) })); }
+    send(res, 202, env('storyboard make', { making: making(s).state === 'running' ? making(s) : start(s) }));
+  });
+}
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, take)) return;

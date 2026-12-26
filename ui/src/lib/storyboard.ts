@@ -21,6 +21,8 @@ export interface Beat {
   cards?: BeatCard[]; camera?: { kind: string } | null; from?: string; open?: string[];
 }
 export interface BoardDoc {
+  /** Who made it; ``script``: the lines of a script are its parts (#904). */
+  made?: { by: string; note?: string };
   title: string; point: string; seconds: number;
   beats: Beat[]; left_out: Beat[];
   questions: { beat: number; ask: string }[];
@@ -41,6 +43,8 @@ export interface Making {
   started: number;
   files: { name: string; kind: string; duration: number; words: number | null; pictures: boolean }[];
   improved: number; problems: string[]; error: string;
+  /** It starts with a script, not with the person's recordings (#904). */
+  idea?: boolean;
 }
 export interface BoardAnswer {
   /** problem: why a storyboard that is there cannot be shown (`none`). */

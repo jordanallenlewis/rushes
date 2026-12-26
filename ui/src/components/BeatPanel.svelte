@@ -3,11 +3,15 @@
   import Icon from './Icon.svelte';
   import BeatPictures from './BeatPictures.svelte';
   import LargeWords from './LargeWords.svelte';
+  import LineWords from './LineWords.svelte';
+  import type { IdeaSession } from '../lib/ideaSession.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { laidOver, nameOf, seconds, seenLines, step, tokens } from '../lib/storyboard';
 
-  let { b, id, head = true, onremove, onback, onmove, onstep, onfootage }: {
+  let { b, id, idea, head = true, onremove, onback, onmove, onstep, onfootage }: {
     b: BoardSession; id: string;
+    /** The script the parts were spoken from, when there is one (#904). */
+    idea?: IdeaSession;
     /** false: the row above says the title already (a phone). */
     head?: boolean;
     onremove: (id: string) => void; onback: (id: string) => void;
@@ -20,6 +24,7 @@
   const count = $derived(b.now!.parts.filter((p) => p.keep).length);
   const said = $derived(b.answer!.words[id]);
   const words = $derived(part.cut ? tokens(b.doc!, beat, said, part) : []);
+  const line = $derived(idea?.lineOf(beat.at.file) ?? null);
   const laid = $derived(part.keep ? laidOver(beat, part).length : 0);
   /** The pictures have rows of their own below. */
   const seen = $derived.by(() => { const all = seenLines(beat, b.now!.title); return laid ? { missing: false, lines: all.lines.slice(laid) } : all; });
@@ -37,7 +42,9 @@
     </header>
   {/if}
   <dl>
-    {#if beat.heard.text}
+    {#if idea && line}<LineWords {idea} {line} />{/if}
+    {#if line && !words.some((w) => w.out)}<!-- the line says it already -->
+    {:else if beat.heard.text}
       <div><dt>Heard</dt>
         <dd class="heard">{#if words.length}{#each words as w (w.t0)}<span class:cut={w.out}>{w.text}</span>{' '}{/each}{:else}{beat.heard.text}{/if}</dd></div>
     {:else}

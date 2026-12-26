@@ -7,11 +7,13 @@
   import BoardStrip from '../components/BoardStrip.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import LineWords from '../components/LineWords.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
   import { app } from '../lib/app.svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
   import { BoardSession } from '../lib/boardSession.svelte';
   import { commands } from '../lib/commands.svelte';
+  import { IdeaSession } from '../lib/ideaSession.svelte';
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
@@ -25,6 +27,8 @@
     s.board = b;
     return () => { if (s) s.board = null; };
   });
+  const idea = new IdeaSession(b); // the script, when the video was made from a sentence (#904)
+  $effect(() => { if (app.caps.idea && b.loaded) { void b.busy; void idea.refresh(); } });
   let selected = $state<string | null>(null);
   let pane = $state<'part' | 'out' | 'history'>('part');
   let time = $state(0);
@@ -212,7 +216,9 @@
     files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
-  const doing = $derived(STEPS[b.making?.step ?? 'files']);
+  const fromIdea = $derived(!!idea.script || !!b.making?.idea);
+  const FROM_IDEA: Record<string, string> = { files: 'Writing the script and speaking it', reading: 'Listening to the lines' };
+  const doing = $derived((b.making?.idea && FROM_IDEA[b.making.step]) || STEPS[b.making?.step ?? 'files']);
   $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
@@ -249,7 +255,7 @@
 </script>
 
 {#snippet panel(id: string, head: boolean)}
-  <BeatPanel {b} {id} {head} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} />
+  <BeatPanel {b} {id} idea={readOnly ? undefined : idea} {head} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} />
 {/snippet}
 {#snippet leftOut()}
   {#if out.length}
@@ -302,10 +308,12 @@
   <div class="centre">
     <div class="start enter">
       <h1>See your video before it is made</h1>
-      <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
+      {#if fromIdea}<p>Rushes speaks the script and lays its lines out as a story you can play. Change anything you like: nothing is rendered.</p>
+      {:else}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>{/if}
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
+      {#if idea.script && !idea.script.ready && !readOnly}<dl>{#each idea.script.lines as line (line.n)}<LineWords {idea} {line} title="Line {line.line}" />{/each}</dl>{/if}
       {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
-      <p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>
+      {#if !fromIdea}<p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>{/if}
     </div>
   </div>
 {:else}
@@ -380,6 +388,7 @@
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
     <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    {#if b.doc.made?.by === 'script' && b.doc.made.note}<p class="honest">{b.doc.made.note}</p>{/if}
   </div>
 {/if}
 
@@ -389,7 +398,8 @@
   h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; text-wrap: balance; }
   .start p { font-size: var(--fs-lg); line-height: var(--lh-xl); color: var(--c-muted); }
   .start .faint { font-size: var(--fs-sm); color: var(--c-faint); }
-  .start .btn { margin: var(--s-2) 0; }
+  .start dl { display: flex; flex-direction: column; gap: var(--s-5); width: 100%; margin: 0; text-align: left; }
+  .start > .btn { margin: var(--s-2) 0; }
   .trouble { display: inline-flex; align-items: center; gap: var(--s-3); color: var(--c-warning); }
   .reading { grid-template-rows: 1fr auto; align-items: end; }
   .read { display: flex; flex-direction: column; gap: var(--s-5); width: min(520px, 100%); align-self: center; align-items: flex-start; }

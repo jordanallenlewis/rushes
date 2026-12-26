@@ -17,6 +17,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ImportFrom from '../components/ImportFrom.svelte';
+  import IdeaStart from '../components/IdeaStart.svelte';
   import { copying, type HereFile } from '../lib/imports';
   import ModeChip from '../components/ModeChip.svelte';
 
@@ -90,6 +91,7 @@
     let timer: ReturnType<typeof setTimeout> | undefined; let stopped = false; const loop = async () => { await poll(); if (!stopped) timer = setTimeout(loop, 2000); }; void loop();
     return () => { stopped = true; clearTimeout(timer); };
   });
+  const NOT_FOR_FOOTAGE = new Set(['base', 'idea', 'idea-tall']); // made from a sentence, not from recordings
   const MEDIA = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
   async function send(list: FileList | File[]) {
     if (!take || !app.caps.upload) return;
@@ -125,7 +127,7 @@
     try {
       const rows = await app.client.profiles();
       autonomy.know(rows);
-      profiles = rows.filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
+      profiles = rows.filter((p) => !NOT_FOR_FOOTAGE.has(p.name)).sort((a, b) => compareProfiles(a.name, b.name));
       if (!profiles.some((p) => p.name === profile)) profile = profiles[0]?.name ?? '';
     } catch { profileError = true; }
   }
@@ -179,7 +181,9 @@
             {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
             {:else if !loadedFiles}<p role="status">Loading footage…</p>
             {:else if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !uploads.length}<p class="waiting" role="status">{importing ? 'Your file appears here when it is copied.' : 'Waiting for footage…'}</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
-          </div><div class="nav">{#if forBoard}<button class="btn primary" disabled={!ready} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>{:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => onward('profile')}>Continue<Icon name="next" /></button>{/if}</div>
+          </div>
+          {#if app.caps.idea && take && !forBoard && loadedFiles && !fileError && !files.length && !uploads.length && !importing}<IdeaStart {take} />{/if}
+          <div class="nav">{#if forBoard}<button class="btn primary" disabled={!ready} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>{:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => onward('profile')}>Continue<Icon name="next" /></button>{/if}</div>
         </section>
       {:else if step === 'profile'}
         <section class="panel step pick" aria-labelledby="h-profile"><h2 id="h-profile" tabindex="-1">Choose how this project runs</h2><p class="help">Pick the profile that fits your video. You can leave the rest as it is.</p>

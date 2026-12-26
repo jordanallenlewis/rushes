@@ -1933,7 +1933,9 @@ paths:
     post:
       tags: [serve]
       summary: "rushes storyboard make in the background: {making} (202); stop: true ends it"
-      description: One per take and profile at a time; asked again while one is going, the answer is that one. Nothing is rendered.
+      description: |
+        One per take and profile at a time; asked again while one is going, the answer is that one. Nothing is rendered.
+        A project with a script (GET .../idea) is made with rushes idea make, so a changed line is spoken first.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         content:
@@ -1965,6 +1967,89 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/idea:
+    get:
+      tags: [serve]
+      summary: "The script of a video from an idea (capability idea): {state: none} or {state: ready, idea, title, point, by, seconds, lines, problems, ready}"
+      description: |
+        lines: [{line, n, say, seconds, why, picture, shows, source?, record?, title?, problems}]. line is its place, 1 the
+        first; n never changes, and the line's recording is line-<n, four digits>.mov, which a part of the storyboard names
+        in at.file. problems says in plain words what is wrong with a line or with the whole script; ready: nothing of it
+        has to be mended first. The same as rushes idea show --json. Default profile: idea.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: profile, in: query, schema: {type: string, default: idea, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "rushes idea new --until storyboard in the background: {making} (202)"
+      description: |
+        Writes the script, speaks it and makes its storyboard; nothing is rendered. making is that of GET .../storyboard,
+        with idea: true, and POST .../storyboard/make {profile, stop: true} ends it. Refused for a project that holds
+        recordings or has a script (400), and while a storyboard or a video of it is being made (409).
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idea]
+              properties:
+                idea: {type: string, minLength: 1, maxLength: 2000}
+                seconds: {type: number, minimum: 5, maximum: 180, description: "about how long it should be; default 30"}
+                profile: {type: string, default: idea}
+      responses:
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/idea/change:
+    post:
+      tags: [serve]
+      summary: "Change the script, all or none, and make its storyboard again: {changed: [text], script, making} (202)"
+      description: |
+        The changes of rushes idea change --do, without record, which names a path. Only the lines that changed are spoken
+        again. script is the answer of GET .../idea. A refused change (400) leaves the script as it was and starts nothing;
+        409 while a storyboard or a video of the project is being made.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [changes]
+              properties:
+                profile: {type: string, default: idea}
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 40
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [do]
+                    properties:
+                      do: {enum: [say, add, remove, picture, title, point, why, voice, speak]}
+                      line: {type: integer, minimum: 1, description: "the line's place before this call"}
+                      after: {type: integer, minimum: 0}
+                      text: {type: string, maxLength: 400}
+                      source: {type: string, maxLength: 300, description: "where a number or a name comes from"}
+                      why: {type: string, maxLength: 200}
+                      picture: {type: object}
+      responses:
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/live:
     get:
       tags: [serve]

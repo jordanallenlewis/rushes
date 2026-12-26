@@ -79,6 +79,8 @@ import type {
   StylePlan,
   StyleThread,
   StyleUpdate,
+  IdeaScript,
+  ScriptChange,
 } from './types';
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
@@ -230,6 +232,7 @@ export class Client {
       keep: caps.keep === true,
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
+      idea: caps.idea === true,
       live_edit: caps.live_edit === true,
       hub: caps.hub === true,
     };
@@ -558,6 +561,12 @@ export class Client {
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
   storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  /** The script of a video from an idea; `none`: the project has recordings of the person instead. */
+  idea(take: string, profile: string): Promise<IdeaScript | { state: 'none' }> { return this.get(`api/takes/${enc(take)}/idea`, { profile }); }
+  /** One sentence becomes a script, its voice and a storyboard; the storyboard tells how far it is. */
+  ideaNew(take: string, idea: string, profile = 'idea'): Promise<{ making: Making }> { return this.post(`api/takes/${enc(take)}/idea`, { idea, profile }); }
+  /** Change the script, all or none; its storyboard is made again. */
+  ideaChange(take: string, profile: string, changes: ScriptChange[]): Promise<{ changed: string[]; script: IdeaScript; making: Making }> { return this.post(`api/takes/${enc(take)}/idea/change`, { profile, changes }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */

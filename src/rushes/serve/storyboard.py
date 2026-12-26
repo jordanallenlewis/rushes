@@ -299,7 +299,7 @@ def view(
         "words": said,
         **({"type": large} if large else {}),
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
-        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take),
         "files": files,
         "pictures": have,
         "offers": offered,
@@ -451,12 +451,13 @@ class Making:
     error: str = ""
     stopped: bool = False
     over: bool = False
+    what: list[str] | None = None  # a script is followed (serve.idea): the command
 
     def view(self) -> dict:
         state = "running" if not self.over else "stopped" if self.stopped else "failed" if self.error else "done"
         return {
             "state": state, "step": self.step, "started": round(self.started, 2), "files": self.files, "improved": self.improved,
-            "problems": self.problems, "error": self.error,
+            "problems": self.problems, "error": self.error, **({"idea": True} if self.what else {}),
         }  # fmt: skip
 
     def hear(self, ev: dict) -> None:
@@ -497,17 +498,28 @@ class Makers:
         with self._lock:
             return sum(not made.over for made in self._all.values())
 
-    def start(self, take: str, prof: str, flags: list[str]) -> dict:
+    def going(self, take: str) -> bool:
+        """Whether one is being made for ``take``, in any profile."""
+        with self._lock:
+            return any(t == take and not made.over for (t, _), made in self._all.items())
+
+    def last(self, take: str, prof: str) -> list[str] | None:
+        """What was run last, when it was not the usual command."""
+        got = self._all.get((take, prof))
+        return got.what if got else None
+
+    def start(self, take: str, prof: str, flags: list[str], what: list[str] | None = None) -> dict:
+        """``what``: another command of Rushes that makes a storyboard and tells about it in the same way."""
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:
                 return old.view()  # pressed twice: the same one
-            argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
+            argv = [*self.prefix, *(what or ["storyboard", "make", take]), "--profile", prof, *flags, "--json", "--events", "-"]
             proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                 argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 start_new_session=os.name == "posix", creationflags=procs.start_flags(),
             )  # fmt: skip
             procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
-            made = self._all[(take, prof)] = Making(proc)
+            made = self._all[(take, prof)] = Making(proc, what=what)
         threading.Thread(target=self._follow, args=(made,), daemon=True).start()
         return made.view()
 

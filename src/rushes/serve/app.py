@@ -45,6 +45,7 @@ from ..util import jload, log, open_shared
 from . import asked as asked_mod
 from . import guard, home, spec
 from . import history as history_mod
+from . import idea as idea_mod
 from . import live_plan as live_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
@@ -1443,10 +1444,35 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         body = await _small_body(request)
         prof = profile_of(body.get("profile"))
-        run_dir(take, prof)
+        t, _ = run_dir(take, prof)
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
-        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+        making = await anyio.to_thread.run_sync(idea_mod.make, t, take, prof, profile_flags(), makers)
+        return _ok("storyboard make", {"making": making}, 202)
+
+    @handle("idea show")
+    async def idea_ep(request: Request) -> Response:
+        prof = profile_of(request.query_params.get("profile") or idea_mod.PROFILE)
+        t, _ = run_dir(request.path_params["take"], prof)
+        return _ok("idea show", await anyio.to_thread.run_sync(idea_mod.show, t, prof, profile_dirs()))
+
+    @handle("idea new")
+    async def idea_new_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile") or idea_mod.PROFILE)
+        t, _ = run_dir(take, prof)
+        got = await anyio.to_thread.run_sync(idea_mod.new, t, take, prof, profile_flags(), body, makers, runs)
+        return _ok("idea new", got, 202)
+
+    @handle("idea change")
+    async def idea_change_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile") or idea_mod.PROFILE)
+        t, _ = run_dir(take, prof)
+        got = await anyio.to_thread.run_sync(idea_mod.change, t, take, prof, profile_flags(), profile_dirs(), body, makers, runs)
+        return _ok("idea change", got, 202)
 
     @handle("storyboard approve")
     async def storyboard_approve_ep(request: Request) -> Response:
@@ -2748,6 +2774,9 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
+        Route("/api/takes/{take}/idea", idea_ep, methods=["GET"]),
+        Route("/api/takes/{take}/idea", idea_new_ep, methods=["POST"]),
+        Route("/api/takes/{take}/idea/change", idea_change_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),

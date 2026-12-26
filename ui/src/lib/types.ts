@@ -79,11 +79,27 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** /api/takes/{take}/idea and .../idea/change: a video from one sentence, without a recording (#904). */
+  idea?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }
+
+/** GET /api/takes/{take}/idea: the script of a video from an idea. A line's recording is `line-<n, four digits>.mov`. */
+export interface ScriptLine {
+  line: number; n: number; say: string; seconds: number; why: string; picture: { kind: string }; shows: string;
+  /** Where a number or a name comes from; the person's own recording of the line. */
+  source?: string; record?: string;
+  problems: string[];
+}
+export interface IdeaScript {
+  state: 'ready'; idea: string; title: string; point: string; by: string; seconds: number; lines: ScriptLine[];
+  /** What is wrong with the whole script, and whether nothing has to be mended first. */
+  problems: string[]; ready: boolean;
+}
+export interface ScriptChange { do: 'say' | 'add' | 'remove' | 'picture' | 'title' | 'point' | 'why' | 'voice' | 'speak'; line?: number; after?: number; text?: string; source?: string; why?: string; picture?: { kind: string } }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
 export type AiSends = 'nothing' | 'text' | 'text and frames';
