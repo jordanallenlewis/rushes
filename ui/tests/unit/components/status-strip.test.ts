@@ -5,7 +5,7 @@ import { emptyRun } from '../../../src/lib/runModel';
 import { summarize, type RunSummary } from '../../../src/lib/runState';
 
 const callbacks = { ontoggle: vi.fn(), onremedy: vi.fn(), onreview: vi.fn(), onoutputs: vi.fn() };
-const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null, verdict: null, toCheck: [] };
+const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', warnings: 0, failure: null, finishing: false, needsYou: null, verdict: null, toCheck: [] };
 
 describe('StatusStrip', () => {
   afterEach(cleanup);
@@ -20,7 +20,7 @@ describe('StatusStrip', () => {
   });
   it('shows both plain-language repair choices for failure', () => {
     const action = { label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 10 };
-    const summary: RunSummary = { ...base, kind: 'failed', headline: 'The final check failed', eta: { text: '', finish: null }, failure: { title: 'The final check failed', why: 'The blur looks uneven.', stoppedAt: '', ranSecs: 10, kept: { done: 2, total: 3 }, gates: [], passed: 2, technical: { stage: 'qa', kind: 'gate_failed', gates: [], fix: null, message: 'raw diagnostic', reportable: false }, remedy: { primary: action, fallback: { ...action, label: 'Turn blur off and re-run' } } } };
+    const summary: RunSummary = { ...base, kind: 'failed', headline: 'The final check failed', failure: { title: 'The final check failed', why: 'The blur looks uneven.', stoppedAt: '', ranSecs: 10, kept: { done: 2, total: 3 }, gates: [], passed: 2, technical: { stage: 'qa', kind: 'gate_failed', gates: [], fix: null, message: 'raw diagnostic', reportable: false }, remedy: { primary: action, fallback: { ...action, label: 'Turn blur off and re-run' } } } };
     render(StatusStrip, { summary, ...callbacks, detailsOpen: true });
     expect(screen.getByRole('alert')).toHaveTextContent('The final check failed');
     expect(screen.getByRole('button', { name: 'Re-run with softer blur' })).toHaveClass('primary');

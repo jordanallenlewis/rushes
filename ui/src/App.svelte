@@ -56,7 +56,7 @@
   const inProject = $derived(!!app.route.take && !['new', 'takes', 'setup'].includes(app.route.view));
   const said = $derived.by((): { icon: string; text: string; more?: string; again?: boolean } | null => {
     if (!app.known && !app.lost) return waited >= LOST_LONG ? { icon: 'warn', text: 'Rushes does not answer.', again: true } : waited >= 3 ? { icon: 'clock', text: 'Connecting to Rushes…' } : null;
-    if (!app.known || (inProject && app.lost !== 'link' && app.lost !== 'error')) return null;
+    if (!app.known || inProject) return null;
     if (app.lost === 'away') {
       const gone = app.lostFor ?? 0;
       return gone < LOST_AFTER ? null : gone < LOST_LONG ? { icon: 'warn', text: 'Connection to Rushes lost. Trying again…', more: 'What you see is from before.' } : { icon: 'warn', text: 'Connection to Rushes lost. Is Rushes still running?', more: 'Your projects are safe.', again: true };

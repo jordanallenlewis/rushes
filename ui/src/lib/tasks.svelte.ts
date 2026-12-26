@@ -15,6 +15,7 @@ import { emptyRun, headline, leadStage, reduce, type RunView } from './runModel'
 import { PHASES, currentPhase, phaseOf, phases } from './runState';
 import { runStatusText, waitText, type RunRow } from './runs';
 import { shell } from './shell.svelte';
+import { WORDS } from './standing';
 import type { Run, RushesEvent, Take } from './types';
 
 /** A finished run stays in the list this long. */
@@ -52,7 +53,7 @@ function phaseText(r: Run, view: RunView | undefined, lastSecs: Record<string, n
   return `${phase ? `${phase} · ` : ''}${doing}${r.state === 'paused' && stage ? ' (paused)' : ''}`;
 }
 
-const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', cancelled: 'Cancelled' };
+const ENDED: Record<string, string> = { done: WORDS.ready, failed: WORDS.failed, cancelled: WORDS.stopped };
 /** How it ended, and what it still waits for: once the project went on, it says how that stands. */
 function ending(r: Run, row: RunRow | undefined): Pick<TaskRow, 'phase' | 'waits'> {
   const news = endKind(r);

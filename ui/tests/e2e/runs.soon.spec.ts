@@ -28,7 +28,7 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
   // The take list leads its card with the running run.
   await page.goto('');
   const card = page.locator('.card').filter({ hasText: 'sample-take' });
-  await expect(card).toContainText('Running');
+  await expect(card).toContainText('Building');
   await card.getByRole('button', { name: 'Watch progress', exact: true }).click();
   await expect(page).toHaveURL(/#\/take\/sample-take\/screen-tutorial\/run/);
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();

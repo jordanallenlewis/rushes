@@ -60,8 +60,8 @@ describe('background tasks', () => {
     expect(over('waiting', { kind: 'needs_answer', message: 'x' })).toMatchObject({ phase: 'Waiting for your storyboard', waits: 'storyboard' });
     expect(over('waiting', { kind: 'gate_failed', message: 'review.signoff is on' })).toMatchObject({ phase: 'Waiting for you', waits: 'signoff' });
     expect(over('failed', { kind: 'gate_failed', stage: 'qa', message: 'x' }, { failed_checks: [{}] })).toMatchObject({ phase: '1 check failed', waits: null });
-    expect(over('failed', { kind: 'stage_failed', message: 'x' })).toMatchObject({ phase: 'Stopped', waits: null });
-    expect(over('failed', { kind: 'gate_failed', stage: 'audio', message: 'x' }, { failed_checks: [{}], master: '/x/master.mp4' })).toMatchObject({ phase: 'Stopped' });
+    expect(over('failed', { kind: 'stage_failed', message: 'x' })).toMatchObject({ phase: 'Failed', waits: null });
+    expect(over('failed', { kind: 'gate_failed', stage: 'audio', message: 'x' }, { failed_checks: [{}], master: '/x/master.mp4' })).toMatchObject({ phase: 'Failed' });
     expect(over('failed', { kind: 'gate_failed', stage: 'qa', message: 'QA failed storyboard_match' }, { failed_checks: [{}] })).toMatchObject({ phase: '1 check failed', waits: null });
   });
 
@@ -107,7 +107,7 @@ describe('background tasks', () => {
     const { active, finished } = taskRows(runs, takes, now, see());
     expect(active).toEqual([]);
     expect(finished.map((t) => t.id)).toEqual(['b']);
-    expect(finished[0]).toMatchObject({ phase: 'Stopped', ended: 900, elapsed: 400 });
+    expect(finished[0]).toMatchObject({ phase: 'Failed', ended: 900, elapsed: 400 });
   });
   it('writes the time as a clock and an estimate only when there is one', () => {
     expect(taskTime(134, 'about 3 min left')).toBe('2:14 · about 3 min left');

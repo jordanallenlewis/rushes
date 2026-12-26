@@ -79,12 +79,12 @@ it('what finds no place on a page is in the list with its mark, and is said belo
 });
 
 it('the lost connection is one notice, and goes when it is withdrawn', () => {
-  for (let i = 0; i < 5; i++) { s.disconnected(); vi.advanceTimersByTime(20_000); }
+  for (let i = 0; i < 5; i++) { s.disconnected('Rushes did not answer.', 'Try again.'); vi.advanceTimersByTime(20_000); }
   expect(s.list.map((n) => [n.key, n.times])).toEqual([[CONNECTION, 1]]);
   s.withdraw(CONNECTION);
   vi.advanceTimersByTime(500);
   expect(s.list).toEqual([]);
-  s.disconnected();
+  s.disconnected('Rushes did not answer.', 'Try again.');
   expect(s.cards).toHaveLength(1);
 });
 

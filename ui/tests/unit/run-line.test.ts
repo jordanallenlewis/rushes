@@ -4,7 +4,7 @@ import { lineOf, type LineInput } from '../../src/lib/runLine';
 import { summarize, type NeedsYou, type RunSummary } from '../../src/lib/runState';
 import { MARKS, readySays, toCheck, WORDS } from '../../src/lib/standing';
 
-const sum = (more: Partial<RunSummary>): RunSummary => ({ kind: 'done', pill: { label: 'Ready', tone: 'success' }, headline: 'Finished', verdict: null, toCheck: [], eta: { text: '', finish: null }, warnings: 0, failure: null, finishing: false, needsYou: null, ...more });
+const sum = (more: Partial<RunSummary>): RunSummary => ({ kind: 'done', pill: { label: 'Ready', tone: 'success' }, headline: 'Finished', verdict: null, toCheck: [], warnings: 0, failure: null, finishing: false, needsYou: null, ...more });
 const at = (more: Partial<LineInput> = {}): LineInput => ({
   lostFor: null, back: false, waited: null, summary: sum({}), run: emptyRun(), progress: 0.4, time: 'about 1 min left', canPause: true, readOnly: false,
   planning: null, unmade: 0, newVideo: null, pending: 0, remakes: null, behind: null, toCheck: [], onBoard: false, ...more,
@@ -52,6 +52,9 @@ describe('the one line', () => {
     expect(says(at({ summary: running, lostFor: 15 }))[0]).toContain('Is Rushes still running?');
     expect(says(at({ summary: running, lostFor: 15 }))[2]).toBe('Try again');
     expect(says(at({ back: true }))[0]).toBe('Connected again');
+    // started again with another key: this page cannot go on, and must not go on saying that a run is going
+    expect(says(at({ summary: running, refuses: 'link' }))).toEqual(['This address is no longer valid.', 'Open Rushes again from the app, or with the address it printed. Your work is safe.', '']);
+    expect(says(at({ summary: running, refuses: 'error' }))[0]).toBe('Rushes had a problem. Trying again…');
   });
   it('claims nothing while nothing is known', () => {
     const loading = sum({ kind: 'loading' });

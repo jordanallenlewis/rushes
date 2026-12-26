@@ -151,7 +151,7 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       await lay(page, { end: 'undone', board: true });
       await page.goto('#/');
       const card = page.locator('article[data-take="sample-take"]');
-      await expect(card.getByTestId('project-status')).toHaveText('Done');
+      await expect(card.getByTestId('project-status')).toHaveText('Ready');
       await expect(card.getByRole('button', { name: 'Open', exact: true })).toBeVisible();
       await page.goto(RUN);
       await expect(page.locator('.status-strip h1')).toHaveText(/^The video is made/);

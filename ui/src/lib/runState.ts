@@ -1,4 +1,4 @@
-import { deviceLabel, emptyRun, fmtSecs, headline, leadStage, runEta } from './runModel';
+import { deviceLabel, emptyRun, fmtSecs, headline, leadStage } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, remedyFor } from './remedies';
@@ -149,7 +149,6 @@ export interface RunSummary {
   verdict: Verdict | null;
   /** The checks a finished video passed with a remark, by their plain names. */
   toCheck: string[];
-  eta: { text: string; finish: string | null };
   warnings: number;
   failure: Failure | null;
   finishing: boolean;
@@ -258,12 +257,6 @@ export function checkName(name: string): string {
   return Object.hasOwn(known, name) ? known[name] : name.replace(/_/g, ' ');
 }
 const gateName = checkName;
-
-function timeOf(epoch: number | null): string {
-  if (epoch == null || !Number.isFinite(epoch)) return '';
-  const d = new Date(epoch * 1000);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
 
 function stoppedTime(value: string, tz?: string): string {
   if (/^\d{2}:\d{2}$/.test(value)) return value;
@@ -381,14 +374,6 @@ function pieceText(stage: StageView | null): string {
   return stage?.piece != null && stage.pieces != null ? `, piece ${stage.piece + 1} of ${stage.pieces}` : '';
 }
 
-function etaView(r: RunView, lastSecs: Record<string, number>, now: number, enabled: boolean): RunSummary['eta'] {
-  if (!enabled) return { text: '', finish: null };
-  const secs = runEta({ ...r, lastT: now }, lastSecs);
-  if (secs == null) return { text: 'Estimating...', finish: null };
-  if (secs < 120) return { text: 'Less than 2 min', finish: null }; // a clock time this close to the start only repeats it
-  return { text: `About ${Math.max(1, Math.round(secs / 60))} min left`, finish: `done around ${timeOf(now + secs)}` };
-}
-
 const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   loading: { label: 'Loading', tone: 'neutral' },
   idle: { label: WORDS.new, tone: 'neutral' },
@@ -487,7 +472,6 @@ export function summarize(i: {
     headline: text,
     verdict,
     toCheck: remarks,
-    eta: etaView(r, i.lastSecs, i.now, kind === 'running'),
     warnings: r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,

@@ -354,16 +354,6 @@ describe('run summaries', () => {
     expect(remedy?.primary.costSecs).toBeNull();
     expect(costLine(remedy!.primary)).toBe('');
   });
-
-  it('formats known, short, and unknown ETAs', () => {
-    seq = 0;
-    const known = fold([start(['render']), begin('render'), event('progress', 'render', { eta_s: 1560 })]);
-    expect(summarize({ ...baseInput(known), active: true }).eta.text).toBe('About 26 min left');
-    const short = fold([start(['render']), begin('render'), event('progress', 'render', { eta_s: 119 })]);
-    expect(summarize({ ...baseInput(short), active: true }).eta.text).toBe('Less than 2 min');
-    const unknown = fold([start(['render']), begin('render')]);
-    expect(summarize({ ...baseInput(unknown), active: true }).eta).toEqual({ text: 'Estimating...', finish: null });
-  });
 });
 
 describe('failures and remedies', () => {

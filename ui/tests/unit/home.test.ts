@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, suggestTakeName, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
+import { MARKS } from '../../src/lib/standing';
 describe('the project list display', () => {
   it('filters by state, and All shows everything', () => {
-    expect(HOME_FILTERS.map((f) => f.label)).toEqual(['All', 'Running', 'Needs review', 'Done']);
+    expect(HOME_FILTERS.map((f) => f.label)).toEqual(['All', 'Building', 'Waiting for you', 'Ready']);
     expect(inFilter('all', 'stopped')).toBe(true);
     expect(inFilter('running', 'running')).toBe(true);
     expect(inFilter('review', 'done')).toBe(false);
@@ -18,13 +19,13 @@ describe('the project list display', () => {
     expect(homeLayout('list', 1)).toBe('list');
     expect(homeLayout('tiles', 2)).toBe('grid');
   });
-  it('colours the state dot only where the state says something', () => {
-    expect(stateTone('running')).toBe('run');
-    expect(stateTone('done')).toBe('ok');
-    expect(stateTone('stopped')).toBe('warn');
-    expect(stateTone('review')).toBe('ask');
-    expect(stateTone('new')).toBe('idle');
-    expect(stateTone('empty')).toBe('idle');
+  it('gives what asks for something different another mark: ready, waiting, stopped and not started', () => {
+    const standing = (r: Partial<RunRow> | undefined, files = 1) => projectState(files, r && row(r)).standing;
+    const four = [standing({ status: 'done', master: true }), standing({ status: 'partial', draft: true }), standing({ status: 'failed', interrupted: true }), standing(undefined)];
+    expect(four).toEqual(['ready', 'waiting', 'stopped', 'new']);
+    expect(new Set(four.map((id) => MARKS[id])).size).toBe(4);
+    expect(projectState(1, row({ running: 'r' }), null, 0, true).label).toBe('Paused');
+    expect(projectState(1, row({ status: 'done', master: true, warned: ['shot_rhythm'] }))).toMatchObject({ label: 'Ready', remark: '1 thing to check: shot rhythm' });
   });
 });
 const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'none', master: false, draft: false, running: null, ...o });
@@ -33,8 +34,8 @@ describe('home project state', () => {
     expect(projectState(0, undefined)).toMatchObject({ kind: 'empty', label: 'No footage yet', action: { id: 'add', label: 'Add footage' } });
     expect(projectState(0, undefined, null, 1).label).toBe('No video yet'); // only sound
     expect(projectState(2, undefined).action.id).toBe('start');
-    expect(projectState(1, row({ running: 'r', status: 'partial' }), { progress: .5, left: 60, text: 'about 1 min left' })).toMatchObject({ kind: 'running', label: 'Running 50%', progress: .5, action: { id: 'watch' } });
-    expect(projectState(1, row({ running: 'r', status: 'partial' }))).toMatchObject({ kind: 'running', label: 'Running', progress: null });
+    expect(projectState(1, row({ running: 'r', status: 'partial' }), { progress: .5, left: 60, text: 'about 1 min left' })).toMatchObject({ kind: 'running', label: 'Building 50%', progress: .5, action: { id: 'watch' } });
+    expect(projectState(1, row({ running: 'r', status: 'partial' }))).toMatchObject({ kind: 'running', label: 'Building', progress: null });
     expect(projectState(1, row({ status: 'partial', draft: true })).kind).toBe('review');
     expect(projectState(1, row({ status: 'done', master: true }))).toMatchObject({ kind: 'done', action: { label: 'Open' } });
     expect(projectState(1, row({ status: 'failed' })).kind).toBe('stopped');

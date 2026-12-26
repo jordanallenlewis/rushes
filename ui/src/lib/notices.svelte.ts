@@ -57,7 +57,7 @@ export class Notices {
     return this.list.find((n) => (input.key ? n.key === input.key : n.id === this.n))?.id ?? this.n;
   }
   /** Nothing answers: said once, however much fails because of it, until it is withdrawn. */
-  disconnected(text = 'Rushes is not reachable.', fix = 'Check that Rushes is still running. This page goes on by itself.'): void {
+  disconnected(text: string, fix: string): void {
     if (!this.find(CONNECTION)) this.post({ key: CONNECTION, tone: 'error', text, fix });
   }
   /** The time is up, or the person closed it: it leaves the screen and stays in the list. An offer that somebody does not

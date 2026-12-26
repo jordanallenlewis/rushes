@@ -14,6 +14,7 @@
   import { uploads } from '../lib/uploads.svelte';
   import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
+  import Mark from './Mark.svelte';
   import Logo from './Logo.svelte';
   import MobileSheet from './MobileSheet.svelte';
   import VersionSpot from './VersionSpot.svelte';
@@ -28,9 +29,8 @@
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run, null, t.sources?.length);
         const profile = run?.profile ?? 'talking-head';
-        const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' || state.kind === 'checks' ? 'warning' : state.kind === 'waiting' ? 'ask' : 'none';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.action.id === 'review' || state.kind === 'done' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
-        return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: (run && runTime(run)) || t.started_at || 0, live: !!run?.running };
+        return { take: t.take, name: projectName(t.take, run).name, state: state.label, standing: state.standing, href, at: (run && runTime(run)) || t.started_at || 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),
@@ -70,7 +70,7 @@
       <h2 class="label">Recent</h2>
       <ul class="recent" aria-label="Recent projects">
         {#each recent as p (p.take)}
-          <li><a class="row" href={p.href} aria-current={app.route.take === p.take ? 'page' : undefined} title="{p.name} · {p.state}" onclick={() => (shell.navOpen = false)}><i class="dot {p.dot}" aria-hidden="true"></i><span class="txt">{p.name}</span><span class="sr">, {p.state}</span></a></li>
+          <li><a class="row" href={p.href} aria-current={app.route.take === p.take ? 'page' : undefined} title="{p.name} · {p.state}" onclick={() => (shell.navOpen = false)}><span class="at"><Mark standing={p.standing} /></span><span class="txt">{p.name}</span><span class="sr">, {p.state}</span></a></li>
         {/each}
       </ul>
     {/if}
@@ -127,12 +127,7 @@
   @container (max-width: 12em) { .recent .row .txt { white-space: normal; } }
   .recent { container-type: inline-size; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
   /* a dot sits where an icon would: the same 16 px column */
-  .dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; margin: 0 var(--s-2); border-radius: 50%; background: var(--c-faint); }
-  .dot.success { background: var(--c-success); }
-  .dot.warning { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
-  .dot.ask { background: var(--c-text); }
-  .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .35; } }
+  .at { flex: none; display: grid; width: 16px; place-items: center; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .foot { position: relative; flex: none; display: flex; flex-direction: column; gap: var(--s-1); margin-top: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   .count { flex: none; min-width: 18px; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-size: var(--fs-micro); line-height: 18px; text-align: center; }

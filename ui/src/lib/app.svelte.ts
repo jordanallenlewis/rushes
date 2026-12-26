@@ -3,7 +3,7 @@ import { ApiError, Client } from './api';
 import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
 import type { NoticeAction, Tone } from './noticeModel';
-import { notices } from './notices.svelte';
+import { CONNECTION, notices } from './notices.svelte';
 import { plainError } from './plainError';
 import type { Capabilities } from './types';
 
@@ -134,7 +134,7 @@ class AppState {
         this.back++;
         this.justBack = true;
         setTimeout(() => (this.justBack = false), 4000);
-        notices.withdraw('connection');
+        notices.withdraw(CONNECTION);
       }
     } catch (e) {
       if (this.stopAsking !== mine) return; // a newer question took its place
@@ -182,7 +182,7 @@ class AppState {
     if (!this.known || this.lost) return;
     setTimeout(() => {
       if (this.lost) return;
-      notices.post({ key: 'connection', tone: 'error', text: `${what}: Rushes did not answer.`, fix: 'Nothing is lost. Try again.' });
+      notices.disconnected(`${what}: Rushes did not answer.`, 'Nothing is lost. Try again.');
     }, 1500);
   }
   error(e: unknown, what: string): void {

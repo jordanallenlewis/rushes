@@ -5,7 +5,7 @@ test('take list shows single and multi-file takes', async ({ page }) => {
   await page.goto('');
   await expect(page.getByRole('heading', { name: /^Projects/ })).toBeVisible();
   const sample = page.locator('[data-take="sample-take"]');
-  await expect(sample).toContainText(/Done|Running/); // run.spec may be running it in the other worker
+  await expect(sample).toContainText(/Ready|Building/); // run.spec may be running it in the other worker
   const obs = page.locator('[data-take="obs-take"]');
   await expect(obs).toContainText('3 files');
   await expect(obs.getByLabel('Sources')).toContainText('Camera');

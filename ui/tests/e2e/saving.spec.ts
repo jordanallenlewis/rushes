@@ -82,6 +82,8 @@ test('a note and a message that were not sent are there after another page, a re
   const time = (await note(page).getAttribute('placeholder'))!;
   await note(page).fill('Tighter here');
   const box = (p: Page) => p.getByLabel('Message to Rushes');
+  await note(page).evaluate((el) => (el as HTMLElement).blur());
+  await page.keyboard.press('d'); // the agent's box
   await box(page).fill('Make the captions a bit');
   const there = async (p: Page) => {
     await expect(note(p)).toHaveValue('Tighter here');

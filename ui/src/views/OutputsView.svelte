@@ -132,7 +132,7 @@
   const natural = $derived(dims[file?.path ?? current?.id ?? ''] ?? null);
   const sized = (e: Event, key: string) => { const el = e.currentTarget as HTMLImageElement; dims[key] = { w: el.naturalWidth, h: el.naturalHeight }; };
   const videoUrl = $derived(
-    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
+    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master', { v: s.videoOf ?? undefined }) : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
   $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
   // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
@@ -378,7 +378,7 @@
       {#if current?.kind === 'choose'}
         <ShortsChooser {s} {readOnly} {onbuild} />
       {:else if !current}
-        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : s.heard ? 'No output is selected.' : 'Loading the project'}</p></div>
+        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : out ? 'No output is selected.' : ''}</p></div>
       {:else if current.kind === 'video' && videoUrl}
         <div class="stage">
           {#key videoUrl}

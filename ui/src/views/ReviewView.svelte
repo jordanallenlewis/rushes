@@ -1135,6 +1135,8 @@
   .sp { flex: 1; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .standins { flex: none; margin: 0; padding: var(--s-2) var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .apply, .apply.primary { height: var(--h-md); } /* one size, white or grey: nothing beside or under it moves */
+  @media (pointer: coarse) { .apply, .apply.primary { height: var(--h-touch); } }
   .apply { width: 150px; padding-inline: var(--s-4); overflow: hidden; }
   .fill { flex: 1; display: grid; place-items: center; }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }

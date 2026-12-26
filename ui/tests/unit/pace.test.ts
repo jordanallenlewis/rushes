@@ -215,6 +215,5 @@ describe('any run', () => {
 it('no page works out the time or the progress for itself', () => {
   const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.(ts|svelte)$/.test(f));
   const asks = files.filter((f) => /\b(runEta|overallProgress|statusProgress)\b/.test(readFileSync(`src/${f}`, 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')));
-  // the strip and its summary go over to `tasks.pace` with the new run line
-  expect(asks.filter((f) => !/(lib\/runModel\.ts|lib\/runState\.ts|components\/StatusStrip\.svelte)$/.test(f))).toEqual([]);
+  expect(asks.filter((f) => !/lib\/runModel\.ts$/.test(f))).toEqual([]);
 });

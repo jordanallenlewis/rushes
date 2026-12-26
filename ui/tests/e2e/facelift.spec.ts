@@ -411,7 +411,7 @@ test.describe('app shell', () => {
     const recent = page.getByRole('list', { name: 'Recent projects' });
     await expect(recent.getByRole('link', { name: /obs-take/ })).toHaveCount(1); // other files add projects to the shared mock
     const sample = recent.getByRole('link', { name: /Welcome to the sample take/ });
-    await expect(sample).toHaveAccessibleName(/, (Done|Running|Needs review|Stopped|Part done)/);
+    await expect(sample).toHaveAccessibleName(/, (Ready|Building|Waiting for|Stopped|Failed|Not started)/);
     await sample.click();
     await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/(run|review)$/);
     await expect(sample).toHaveAttribute('aria-current', 'page');
@@ -456,7 +456,7 @@ test.describe('app shell', () => {
   test('the status bar says what the project is doing and gives up to three shortcuts', async ({ page }) => {
     await review(page);
     const bar = page.locator('footer.statusbar');
-    await expect(bar.getByRole('status')).toHaveText(/Done|Running|Stopped|Waiting for you|Paused/);
+    await expect(bar.locator('.state')).toHaveText(/Ready|Building|Stopped|Waiting for you|Paused|Changed|Failed/);
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem')).toHaveText(['SpacePlay', 'AKeep', 'RReject']);
     await page.keyboard.press('1');
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem').first()).toHaveText('SpacePreview');
@@ -473,7 +473,7 @@ test.describe('app shell', () => {
     await tasks.click();
     const pop = page.getByRole('dialog', { name: 'Background tasks' });
     await expect(pop).toBeVisible();
-    await expect(pop).toContainText(/Nothing is running|Running|Finished today/);
+    await expect(pop).toContainText(/Nothing is running|Building|Finished today/);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
     await expect(tasks).toBeFocused();
@@ -905,7 +905,7 @@ test.describe('home', () => {
     await home(page);
     expect((await box(page, '.display')).height).toBe(36);
     const chips = page.getByRole('group', { name: 'Show' }).getByRole('button');
-    await expect(chips).toHaveText([/^All$/, /^Running/, /^Needs review/, /^Done/]);
+    await expect(chips).toHaveText([/^All$/, /^Building/, /^Waiting for you/, /^Ready/]);
     expect((await chips.first().boundingBox())!.height).toBe(24);
     await expect(page.locator('.btn.primary')).toHaveCount(1);
     await expect(page.locator('header.toolbar .btn.primary')).toHaveText('New project');
@@ -955,7 +955,7 @@ test.describe('home', () => {
     await page.getByRole('button', { name: /^Waiting for you/ }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toHaveAttribute('data-take', 'take-02');
-    await page.getByRole('button', { name: /^Running/ }).click();
+    await page.getByRole('button', { name: /^Building/ }).click();
     await expect(page.getByText('No project is in this state.')).toBeVisible();
     await page.getByRole('button', { name: 'Show all' }).click();
     await expect(cards).toHaveCount(3);

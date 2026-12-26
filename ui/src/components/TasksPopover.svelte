@@ -84,7 +84,7 @@
     </ul>
   {/if}
   {#if rows.active.length}
-    <h2 class="label">Running</h2>
+    <h2 class="label">Building</h2>
     <ul aria-label="Runs that are going">
       {#each rows.active as t (t.id)}
         <li class="task" data-run={t.id} data-state={t.state}>

@@ -74,6 +74,8 @@ export class Session {
   conn = $state<Conn>('connecting');
   /** The server has said how this project stands. Until then nothing is claimed: not that it was never started either. */
   heard = $state(false);
+  /** It answered that it has no state to tell. */
+  refused = $state(false);
   status = $state<Status | null>(null);
   words = $state<WordsOut | null>(null);
   sources = $state<Source[]>([]);
@@ -298,7 +300,7 @@ export class Session {
       if (e.type === 'run_end' || (e.type === 'done' && ['cut', 'render', 'captions'].includes(e.stage))) ended = true;
     }
     this.run = r;
-    this.heard = true;
+    if (r.run) this.heard = true;
     this.agent = a;
     for (const e of batch) if (e.type === 'run_end' && e.run === r.run) this.endOf(e);
     if (ended) {
@@ -329,7 +331,7 @@ export class Session {
   async refresh(): Promise<void> {
     const c = app.client;
     const [status, words, edl, peaks, takes, signoff] = await Promise.allSettled([
-      c.status(this.take, this.profile).then((v) => { this.heard = true; return v; }, (e: unknown) => { if (e instanceof ApiError && e.status) this.heard = true; throw e; }),
+      c.status(this.take, this.profile).then((v) => { this.heard = true; return v; }, (e: unknown) => { if (e instanceof ApiError && e.status) this.heard = this.refused = true; throw e; }),
       c.words(this.take, this.profile),
       c.edl(this.take, this.profile),
       c.peaks(this.take, this.profile, 1600),

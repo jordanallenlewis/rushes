@@ -18,6 +18,8 @@ export interface NewVideo { run: string; changes: number; before: boolean }
 export interface LineInput {
   /** null while it is there; seconds since it stopped answering */
   lostFor: number | null;
+  /** it answers, but not to this page: its address is from before a restart (`link`), or it has a problem (`error`) */
+  refuses?: 'link' | 'error' | null;
   /** it has just come back */
   back: boolean;
   /** seconds this page has waited for the first answer about the project; null once it has come */
@@ -73,6 +75,12 @@ export function lineOf(i: LineInput): Line {
     return i.lostFor >= LOST_LONG
       ? line('lost', 'bad', 'Connection to Rushes lost. Is Rushes still running?', 'Your work is safe.', [{ id: 'again', label: 'Try again' }], going)
       : line('lost', 'bad', 'Connection to Rushes lost. Trying again…', '', [], going);
+  }
+  if (i.refuses) {
+    const going = ['running', 'starting', 'paused'].includes(sum.kind) ? bar : null;
+    return i.refuses === 'link'
+      ? line('lost', 'bad', 'This address is no longer valid.', 'Open Rushes again from the app, or with the address it printed. Your work is safe.', [], going)
+      : line('lost', 'bad', 'Rushes had a problem. Trying again…', 'Your work is safe.', [{ id: 'again', label: 'Try again' }], going);
   }
   if (i.back) return line('back', 'good', 'Connected again');
   if (sum.kind === 'loading') {

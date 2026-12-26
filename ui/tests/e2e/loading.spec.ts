@@ -38,5 +38,5 @@ test('a project whose answers take long says so after a while, then offers to tr
   await expect(line).toContainText('Still loading…', { timeout: 7000 });
   await expect(line).toContainText('Rushes does not answer.', { timeout: 12_000 });
   await expect(line.getByRole('button', { name: 'Try again' })).toBeVisible();
-  expect(await page.locator('body').innerText()).not.toMatch(EMPTY);
+  expect(await page.locator('.col').innerText()).not.toMatch(EMPTY); // the sidebar knows the list already
 });
