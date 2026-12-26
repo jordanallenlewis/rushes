@@ -368,8 +368,11 @@ def test_the_measurements_of_a_held_matte_look_at_the_still(tmp_path, monkeypatc
 
 
 def test_a_separate_camera_is_never_held(ctx_factory, tmp_path, asked):
-    """The render holds only the main picture: a camera file keeps its own frames."""
-    ctx, _ = _take(ctx_factory, tmp_path, CARD + 2, hold=[[0, 3]])
+    """A still of a camera file is picked where it is shown (`holds.held_sources`): its cut-out keeps every frame of its own."""
+    ctx, _ = _take(ctx_factory, tmp_path, CARD + 2, hold=[[0, 5]])
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"][0]["cam_hold"] = [[0, 3]]
+    write_artifact(ctx.w("edl.json"), "edl", edl)
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     write_artifact(ctx.w("ingest.json"), "ingest", ing | {"cam": ing["main"]})
     doc = read_artifact(ctx.w("analysis.json"), "analysis")
@@ -378,7 +381,7 @@ def test_a_separate_camera_is_never_held(ctx_factory, tmp_path, asked):
     from rushes.stages.matte import _Shown
     from rushes.timeline import load_pieces
 
-    assert load_pieces(ctx, "cam")[0][0].hold == ((0, 3),)  # the piece still carries the mark of the main picture
+    assert load_pieces(ctx, "cam")[0][0].hold == ((0, 3),)  # its own, not that of the main picture
     from rushes.stages import matte as stage_module
 
     whole = [{"piece": 0, "f0": 0, "f1": N - CARD - 2, "consumers": ["bokeh"]}]

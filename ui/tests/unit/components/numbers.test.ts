@@ -139,7 +139,7 @@ describe('numbers on a part', () => {
   it('sends the table beside the edit and keeps it out of the history', async () => {
     const storyboardEdit = vi.fn(async (_t, _p, operations, _seen, _table) => ({ operations, total: operations.length }));
     const b = new BoardSession({ storyboardEdit } as never, 'take', 'profile');
-    b.answer = { state: 'ready', rev: 'version', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+    b.answer = { state: 'ready', rev: 'version', board: { beats: [], left_out: [] }, words: {}, log: { start: {}, operations: [] } } as unknown as BoardAnswer;
     const paste = { text: 'hour,metres,notes\n1,5,private\n2,4,internal' };
     b.edit('High water', { [ENTRY]: row }, undefined, paste);
     await b.sent;

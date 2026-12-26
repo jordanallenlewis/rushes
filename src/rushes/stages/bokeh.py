@@ -1448,7 +1448,7 @@ def bokeh(ctx: Ctx) -> None:
                 bound = ctx.engines.select("depth")
                 rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
             assert alpha is not None
-            hold = [list(run) for run in p.hold] if role == "main" else []  # the render holds only the main picture
+            hold = [list(run) for run in p.hold] if role == "main" else []  # a camera's still is picked where it is shown
             order = holds.donors(p.frames, hold)
             d0, d1 = s0 + order[0], s0 + order[-1] + 1
             dres = bound.run(DepthReq(rush=rush_path, f0=d0, f1=d1, fps=out_fps, tail_clone=tail_clone), ctx)
