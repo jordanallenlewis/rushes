@@ -553,6 +553,10 @@
    {
     "message": "QA repaired edges automatically and is re-checking once",
     "say": "The final check found a problem with the start or the end of the video. I repair it and check again."
+   },
+   {
+    "message": "QA repaired speech automatically and is re-checking once",
+    "say": "The final check found a problem with the words at a cut. I repair it and check again."
    }
   ],
   "skill_guides.py::stopped": [

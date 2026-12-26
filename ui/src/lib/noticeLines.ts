@@ -71,7 +71,7 @@ const THUMBS: [RegExp, string][] = [
   [/^no other frame has a sharp face/, 'I found no other sharp picture of your face with open eyes.'],
   [/^the other pictures? (?:was|were) too weak/, 'The other pictures were too weak.'],
 ];
-const REPAIRED: Record<string, string> = { audio: 'the sound', edges: 'the start or the end of the video', overlays: 'graphics' };
+const REPAIRED: Record<string, string> = { audio: 'the sound', edges: 'the start or the end of the video', speech: 'the words at a cut', overlays: 'graphics' };
 
 const RULES: Rule[] = [
   // first: it starts with the name of a file, which may read like anything below
