@@ -299,8 +299,9 @@ def test_stage_fingerprints_leave_out_the_cli():
     # stage that may generate (ingest's B-roll, audio's bed) never carries it; 39 with the mediapipe availability gate
     # (engines.face really calls mediapipe_runtime before importing the optional extra); 40 with engines.asr_model, the
     # leaf that names the ASR model so hardware.stage_plan and the run agree (engines.asr itself reaches transcribe: kept out);
-    # 41 with job_report, the leaf that writes the AI attempts into every run's report (the routing, rushes.roles, stays out)
-    assert len(fingerprint_modules("rushes.stages.ingest")) <= 41
+    # 41 with job_report, the leaf that writes the AI attempts into every run's report (the routing, rushes.roles, stays out);
+    # 43 with hdr and display_times, two leaves: ingest reads joined HDR clips and AVI files through them
+    assert len(fingerprint_modules("rushes.stages.ingest")) <= 43
     names = [m.lower() for m in fingerprint_modules("rushes.stages.ingest")]
     assert len(names) == len(set(names))  # one file under two spellings, where the file system ignores letter case
     assert not {"rushes.roles", "rushes.draft_review"} & set(fingerprint_modules("rushes.stages.ingest"))

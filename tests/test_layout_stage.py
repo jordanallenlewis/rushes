@@ -147,7 +147,7 @@ def test_face_clip_renderer_uses_each_sources_tail_padding(tmp_path, monkeypatch
 
     monkeypatch.setattr("rushes.stages.layout.ff.ffmpeg", ffmpeg)
     monkeypatch.setattr("rushes.stages.layout.count_frames", lambda _path: 3)
-    col = SimpleNamespace(tag=lambda: "colorspace=all=bt709", args=lambda: [])
+    col = SimpleNamespace(after=lambda _path: "colorspace=all=bt709", args=lambda: [])
     sources = [{"path": "cam.mkv", "f0": 10, "frames": 3, "tail_clone": 8}]
     render_face(sources, (0, 0, 16, 9), (16, 9), 30.0, col, tmp_path / "face.mkv")
     assert "tpad=stop_mode=clone:stop=8" in seen["graph"]
