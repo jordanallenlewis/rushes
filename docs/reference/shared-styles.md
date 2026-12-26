@@ -19,7 +19,7 @@ rushes style import my-show.rushes-style.toml     # checks both files, then writ
 | Flag | Command | What it does |
 |---|---|---|
 | `-o FILE` | export | The file to write. The lock goes beside it |
-| `--yes` | export, import | Replace files that exist. Export then also renews a file of the same name with the other ending, because both share one lock, and warns when a plain `<name>.toml` export beside it no longer fits the lock. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
+| `--yes` | export, import | Replace files that exist. Export then also renews the same style (same name, same version) with the other ending, because both share one lock, and warns when a plain `<name>.toml` export beside it no longer fits the lock. Any other file beside it stays as it is. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
 | `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
 | `--keep made` | import | Write out every setting as it was made, the ones the author left alone in a table of their own (`[share.made]`). Later versions of Rushes do not change the look (default). What you write above that table wins |
 | `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |
@@ -37,7 +37,8 @@ words, because no style can bring them back. `--yes` is your answer in advance.
 
 The betas 0.4.0b2 and older know only the old ending. For one of them, export with the old name of `rushes style`:
 `rushes profile export my-show` writes a file with the old ending, `my-show.rushes-profile.toml`. There,
-`rushes profile import my-show.rushes-profile.toml` opens it, with the old name of `rushes style` too.
+`rushes profile import my-show.rushes-profile.toml` opens it, with the old name of `rushes style` too. In a folder that
+holds the export with the new ending already, add `--yes`: both files share one lock.
 
 The rules hold without an import too: a file whose name ends in `.rushes-style.toml` (or in the old `.rushes-profile.toml`) is checked the same way when you
 use it directly, and Rushes does not edit it.

@@ -3,6 +3,7 @@ and the names from before, which keep working: ``rushes profile``, ``--profile``
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import cli, profiles
+from rushes import cache, cli, profiles
 from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract, contract_markdown
 
@@ -802,6 +803,127 @@ def test_no_export_leaves_a_file_with_old_settings_beside_a_new_lock(mine, capsy
         assert profiles.load(env["data"]["file"]).get("cut.max_pause") == 0.7
 
 
+def received(mine, capsys, name: str, version: int) -> bytes:
+    """A style somebody sent, with a lock of its own."""
+    assert call(capsys, "style", "export", "my-show", "-o", "sent.rushes-style.toml")[0] == 0
+    text = (mine / "sent.rushes-style.toml").read_text(encoding="utf-8")
+    assert "version = 1\n" in text
+    (mine / "sent.rushes-style.toml").unlink()
+    (mine / name).write_bytes(text.replace("version = 1\n", f"version = {version}\n").encode())
+    (mine / "sent@1.lock.json").rename(mine / f"my-show@{version}.lock.json")
+    return (mine / name).read_bytes()
+
+
+OTHERS = {
+    "not UTF-8": b'description = "caf\xe9"\n',
+    "no TOML": b"= not a style",
+    "no style to share": b'extends = "vlog"\n',
+    "refused": b'extends = "builtin:vlog"\n[plugins]\nallow = ["x/y"]\n[share]\nversion = 1\n',
+    "too deep": b"a = " + b"[" * 3000 + b"]" * 3000 + b"\n",
+    "too large": b"# " + b"x" * 100_000 + b"\n",
+    "empty": b"",
+}
+
+
+@pytest.mark.parametrize("word", ["style", "profile"])
+@pytest.mark.parametrize("yes", [False, True])
+@pytest.mark.parametrize("what", OTHERS)
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_file_that_is_no_shared_style_stays_and_stops_nothing(mine, capsys, word, yes, what, plain):
+    other = mine / f"my-show{'' if plain else '.rushes-profile' if word == 'style' else '.rushes-style'}.toml"
+    other.write_bytes(OTHERS[what])
+    code, env = call(capsys, word, "export", "profiles/my-show.toml", *(["--yes"] if yes else []))
+    assert code == 0 and env["data"]["also_replaced"] == [] and env["warnings"] == [], env
+    assert other.read_bytes() == OTHERS[what] and Path(env["data"]["path"]).is_file()
+
+
+@pytest.mark.parametrize("yes", [False, True])
+@pytest.mark.parametrize("ending", [".rushes-style.toml", ".toml"])
+def test_a_style_of_another_version_has_its_own_lock_and_stays(mine, capsys, yes, ending):
+    text = received(mine, capsys, f"my-show{ending}", 7)
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    code, env = call(capsys, "profile", "export", "profiles/my-show.toml", *(["--yes"] if yes else []))
+    assert code == 0 and env["data"]["also_replaced"] == [] and env["warnings"] == [], env
+    assert (mine / f"my-show{ending}").read_bytes() == text
+    if ending != ".toml":
+        code, env = call(capsys, "style", "import", f"my-show{ending}", "--dir", str(mine / "got"))
+        assert code == 0 and env["data"]["lock"], env
+
+
+def test_a_file_nobody_may_read_or_that_is_no_file_stops_nothing(mine, capsys, monkeypatch):
+    other = mine / "my-show.rushes-style.toml"
+    other.mkdir()
+    assert call(capsys, "profile", "export", "my-show")[0] == 0
+    other.rmdir()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(other)  # reading it would wait for ever
+        (mine / "my-show.toml").symlink_to("nowhere")
+        assert call(capsys, "profile", "export", "profiles/my-show.toml", "--yes")[0] == 0
+        other.unlink()
+    assert call(capsys, "style", "export", "my-show", "--yes")[0] == 0
+    before = other.read_bytes()
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    real = Path.open
+
+    def closed(self, *a, **kw):  # chmod does not stop every user
+        if self.name == other.name:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "open", closed)
+    code, env = call(capsys, "profile", "export", "my-show", "--yes")
+    monkeypatch.undo()
+    assert code == 0 and other.read_bytes() == before, env
+
+
+def test_a_twin_that_cannot_be_written_is_said_and_the_export_counts(mine, capsys, monkeypatch):
+    """The file that was asked for is written by then: that is no failure."""
+    assert call(capsys, "style", "export", "my-show")[0] == 0
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    real = cache.atomic_write
+
+    def write(path):
+        if Path(path).name == "my-show.rushes-style.toml":
+            raise PermissionError(13, "it is open in another program")
+        return real(path)
+
+    monkeypatch.setattr(cache, "atomic_write", write)
+    code, env = call(capsys, "profile", "export", "my-show", "--yes")
+    assert code == 0 and env["data"]["also_replaced"] == [], env
+    assert any("my-show.rushes-style.toml" in w and "old settings" in w for w in env["warnings"]), env
+
+
+def test_a_pair_an_older_rushes_named_twice_still_opens(mine, capsys):
+    """`-o x.toml.rushes-profile.toml` made the lock `x@1.lock.json`: both parts of the name went."""
+    assert cli._style_name(Path("x.toml.rushes-profile.toml")) == "x"
+    code, env = call(capsys, "profile", "export", "my-show", "-o", "x.toml.rushes-profile.toml")
+    assert code == 0 and (mine / "x@1.lock.json").is_file(), env
+    code, env = call(capsys, "style", "import", "x.toml.rushes-profile.toml", "--dir", str(mine / "got"))
+    assert code == 0 and env["data"]["lock"] and (mine / "got/x.toml").is_file(), env
+    assert [cli._style_name(Path(n)) for n in ("x.toml", "x", "x.toml.toml", "a.b.rushes-style.toml")] == [
+        "x",
+        "x",
+        "x.toml",
+        "a.b",
+    ]
+
+
+def test_an_ending_in_capitals_is_the_same_ending(mine, capsys):
+    code, env = call(capsys, "style", "export", "my-show", "-o", "Loud.RUSHES-STYLE.TOML")
+    assert code == 0 and (mine / "Loud@1.lock.json").is_file(), env
+    code, env = call(capsys, "style", "import", "Loud.RUSHES-STYLE.TOML", "--dir", str(mine / "got"))
+    assert code == 0 and env["data"]["lock"] and (mine / "got/Loud.toml").is_file(), env
+
+
+@pytest.mark.parametrize("yes", [False, True])
+@pytest.mark.parametrize(("folder", "given"), [("out", "out"), ("out", "."), ("out@1.lock.json", "out.rushes-style.toml")])
+def test_a_folder_in_the_place_of_the_file_is_named(mine, capsys, folder, given, yes):
+    (mine / folder).mkdir()
+    code, env = call(capsys, "style", "export", "my-show", "-o", given, *(["--yes"] if yes else []))
+    assert code == 2 and "is a folder" in env["error"]["message"], env
+    assert [f.name for f in mine.glob("out*")] == [folder]
+
+
 def test_an_older_export_under_a_plain_name_is_named(mine, capsys):
     """my-show.toml can be a style of the person's own, so it is not replaced; but its lock is gone, and that is said."""
     assert call(capsys, "style", "export", "my-show", "-o", "my-show.toml")[0] == 0
@@ -829,7 +951,9 @@ def test_a_link_to_the_exported_file_stays_a_link(mine, capsys):
 def test_the_export_says_what_an_older_rushes_can_open(mine, capsys):
     assert main(["style", "export", "my-show"]) == 0
     text = capsys.readouterr().out
-    assert "0.4.0b2" in text and "rushes profile export" in text
+    assert "0.4.0b2" in text and "rushes profile export" in text and "--yes" in text
+    assert main(["profile", "export", "my-show"]) == 2  # what the tip is about: the lock of the first one is there
+    assert "exists" in capsys.readouterr().err
     assert main(["profile", "export", "my-show", "--yes"]) == 0
     assert "do not know" not in capsys.readouterr().out
     for word in ("style", "profile"):

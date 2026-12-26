@@ -883,11 +883,31 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
 
 
 def _style_name(file: Path) -> str:
-    """The profile name of a shared file: its file name without the ending."""
+    """The profile name of a shared file: its file name without the ending, however that is written. ``x.toml`` with an
+    ending behind it is ``x`` too: that is what the lock of such a file is called since there are shared files."""
     from .profiles import SHARED_SUFFIXES  # noqa: PLC0415
 
-    ending = next((x for x in SHARED_SUFFIXES if file.name.endswith(x)), ".toml")
-    return file.name.removesuffix(ending)
+    name = file.name
+    for endings in (SHARED_SUFFIXES, (".toml",)):
+        name = next((name[: -len(x)] for x in endings if name.lower().endswith(x)), name)
+    return name
+
+
+def _same_version(file: Path, version: int) -> tuple[bytes, str] | None:
+    """The text of a shared style of this version, whose lock so has the same name, and the hash of the lock it was made
+    with. None for anything else: a file that cannot be read, is no shared style or has another version is none of an
+    export's business."""
+    from . import profiles as P  # noqa: PLC0415
+    from . import share  # noqa: PLC0415
+
+    try:
+        if not file.is_file():  # reading a pipe would wait for ever
+            return None
+        text = share._file_bytes(file)
+        of = share.read(text).share
+        return (text, of["values_sha256"]) if of["version"] == version else None
+    except (OSError, ValueError, P.ProfileError, RushesError):
+        return None
 
 
 def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
@@ -902,16 +922,18 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     # `rushes profile export` writes the ending it always wrote: a script goes on with that file
     out = Path(args.output or f"{made.slug}{P.OLD_SHARED_SUFFIX if args.cmd == 'profile' else P.SHARED_SUFFIX}")
     name = _style_name(out)
-    lock = out.with_name(share.lock_name(name, made.shared.share["version"]))
+    lock = out if out.is_dir() else out.with_name(share.lock_name(name, made.shared.share["version"]))
+    if lock.is_dir():
+        raise RushesError("usage", f"{lock} is a folder", fix="give the name of a file: -o my-style.rushes-style.toml")
     # the same bytes on every system: the lock is checked by its hash
     texts = {lock: made.lock.encode(), out: made.shared.text().encode()}
 
-    def differs(f: Path, text: bytes) -> bool:
-        return f.exists() and not (f.is_file() and f.read_bytes() == text)
+    def old(f: Path) -> bool:
+        return bool(is_of := _same_version(f, made.shared.share["version"])) and is_of[0] != texts[out]
 
-    # files with the other ending belong to the same lock: with a new lock they would hold old settings nobody can import
-    twins = [f for f in (out.with_name(name + ending) for ending in P.SHARED_SUFFIXES) if f != out and not f.is_dir()]
-    there = [*(f for f in (out, lock) if f.exists()), *(f for f in twins if differs(f, texts[out]))]
+    # the same style with the other ending: beside a new lock it would hold old settings nobody can import
+    twins = [f for f in (out.with_name(name + ending) for ending in P.SHARED_SUFFIXES) if f != out and old(f)]
+    there = [*(f for f in (out, lock) if f.exists()), *twins]
     if there and not args.yes:
         said = " and ".join(str(f) for f in there)
         raise RushesError(
@@ -926,21 +948,24 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     for f, text in texts.items():
         with atomic_write(f) as tmp:
             Path(tmp).write_bytes(text)
-    also = [f for f in twins if differs(f, texts[out])]  # asked again: one that is a link to the file is new already
-    for f in also:
-        with atomic_write(f) as tmp:
-            Path(tmp).write_bytes(texts[out])
-    # a plain .toml can be a style of the person's own: it is not replaced, but that its lock is gone is said
-    plain, warnings = out.with_name(f"{name}.toml"), []
-    if plain != out and plain.is_file():
+    # what was asked for is written: from here on nothing makes this a failure
+    also, kept = [], []
+    for f in filter(old, twins):  # asked again: one that is a link to the file is new already
         try:
-            of = P._read(plain).get("share")
-        except P.ProfileError:
-            of = None
-        if isinstance(of, dict) and share.MADE not in of and of.get("values_sha256", "") != made.shared.share["values_sha256"]:
-            warnings = [
-                f"{plain} is not this export: it keeps old settings, and {lock.name} no longer fits it (export it again with -o)"
-            ]
+            with atomic_write(f) as tmp:
+                Path(tmp).write_bytes(texts[out])
+            also.append(f)
+        except OSError:
+            kept.append(f)
+    # a plain .toml can be a style of the person's own: it is not replaced, but that its lock is gone is said
+    plain = out.with_name(f"{name}.toml")
+    of = _same_version(plain, made.shared.share["version"]) if plain != out else None
+    if of and of[1] != made.shared.share["values_sha256"]:
+        kept.append(plain)
+    warnings = [
+        f"{f} is not this export: it keeps old settings, and {lock.name} no longer fits it (export it again with -o)"
+        for f in kept
+    ]
     d = {
         "path": str(out.resolve()),
         "profile": prof.name,
@@ -952,9 +977,12 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     lines = [f"exported {prof.name} to {out}", f"its lock is {lock}: send both", f"needs Rushes {share.NEEDS} or newer"]
     lines += [f"replaced {f} too: it belongs to the same lock" for f in also]
     lines += warnings
-    if out.name.endswith(P.SHARED_SUFFIX):
-        old = "rushes profile"  # style_word: the old name, the only one a beta knows
-        lines += [f"the betas up to 0.4.0b2 do not know this ending: for them use {old} export, and there {old} import"]
+    if out.name.lower().endswith(P.SHARED_SUFFIX):
+        cmd = "rushes profile"  # style_word: the old name, the only one a beta knows
+        lines += [
+            f"the betas up to 0.4.0b2 do not know this ending: for them use {cmd} export, in this folder with --yes "
+            f"(the lock is here already, and both files share it), and there {cmd} import"
+        ]
     words = name.replace("-", " ").replace("_", " ").replace(".", " ")
     if (share.text_problem(words, share.local_names()) or ("",))[0] == "name":
         lines += [f"{out.name} holds the name of this computer or of its user: rename both files if that is private"]
