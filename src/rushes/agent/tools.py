@@ -85,6 +85,8 @@ _OMIT = {
         "min_takes",
         "min_share",
         "style",
+        "look",
+        "answer",
         "file",
         "output",
         "lock",
