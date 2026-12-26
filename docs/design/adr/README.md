@@ -33,6 +33,7 @@ or rewrite one.
 | [0025](0025-windows-msi-with-its-own-windows.md) | On Windows one MSI, for one person, with windows of our own | Proposed |
 | [0026](0026-one-history-kept-results.md) | Every edit is a row of one log; stages key on the sections they read and keep their earlier results | Proposed |
 | [0028](0028-the-planned-edit-plays-from-the-plan.md) | The planned edit plays in the browser from the render's own plan; a run picks up changes made while it works | Proposed |
+| [0029](0029-an-idea-becomes-recordings.md) | A video from an idea starts as recordings, one per line of a script; the storyboard stays the one plan | Proposed |
 
 "Accepted" records what v0.1 already does. "Proposed" becomes "Accepted" when the maintainer approves
 [DESIGN.md](../DESIGN.md).

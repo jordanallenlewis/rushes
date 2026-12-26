@@ -1,0 +1,23 @@
+# idea-tall: the vertical cut of a video made from an idea; the same lines, drawings and pictures in 9:16.
+description = "The vertical cut (9:16) of a video made from an idea"
+extends = "idea"
+platforms = ["shorts", "tiktok", "reels"]
+changelog = ["0.1: initial built-in profile"]
+
+[render]
+width = 1080
+height = 1920
+
+[picture]
+fit = "crop"
+
+[captions]
+max_chars = 20
+size = 0.05
+position = 0.72
+
+[audio]
+target_lufs = -14.0
+
+[qa]
+max_true_peak = -1.0

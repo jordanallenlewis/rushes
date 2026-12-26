@@ -1,0 +1,82 @@
+# idea: a short video made from one sentence, without a recording (rushes idea). Every line of the script is a small recording
+# with a plain ground; drawings, pictures and large words stand over it.
+description = "Short video from an idea: a spoken script with drawings, pictures and large words"
+extends = "base"
+platforms = ["youtube"]
+changelog = ["0.1: initial built-in profile"]
+
+[ingest]
+clips = "line-*"            # the recordings of the lines, in the order of the script
+
+[transcribe]
+sentence_gap = 1.6
+
+[retakes]
+enabled = false             # nothing in a script is a retake
+
+[plan]
+chapters = false
+
+[cut]                       # the script is the cut: every word stays
+max_pause = 0.9
+pre_roll = 0.2
+post_roll = 0.35
+fillers = "keep"
+repeats = "keep"
+false_starts = "keep"
+loud_moments = false
+
+[scenes]                    # drawings on the same dark ground as the large words
+enabled = true
+style = "icons"             # "paper" or "ink": pictures of the things, with an image service (docs/generate.md)
+paper = "#14130f"
+ink = "#f4efe4"
+
+[graphics]
+enabled = false
+
+[graphics.type]
+where = "all"               # a line without a drawing or a picture stands there in words
+fonts = "editorial"
+dark = 0.4                  # the ground is dark already
+
+[broll]
+max_per_min = 30.0          # a picture may stand over every line
+min_gap_s = 0.0
+min_on_screen_s = 1.0
+
+[layout]
+enabled = false
+
+[moves]
+style = "off"
+
+[captions]
+max_chars = 34
+
+[audio]
+denoise = "off"             # a made voice has no room and no breath
+warmth = false
+
+[sound]
+music = "auto"
+music_mood = "calm"
+music_under_db = 22.0
+ambience = "none"
+
+[stages]
+skip = ["thumbnails", "shorts"]   # the still and the vertical cut are made from the finished drawings (rushes idea film)
+
+[generate]                  # the first voice program that is installed speaks (docs/how-to/idea.md)
+enabled = true
+preference = ["local:wangp", "cli:say", "cli:espeak-ng"]
+
+[generate.providers."cli:say"]        # comes with macOS
+capability = "voice"
+command = ["say", "-o", "{output}", "--file-format=WAVE", "--data-format=LEI16@22050", "--", "{text}"]
+timeout_s = 60.0
+
+[generate.providers."cli:espeak-ng"]  # GPL-3.0: a separate program, only run where the person installed it
+capability = "voice"
+command = ["espeak-ng", "-s", "150", "-w", "{output}", "--", "{text}"]
+timeout_s = 60.0
