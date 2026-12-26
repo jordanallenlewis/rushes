@@ -220,7 +220,7 @@ def test_an_install_whose_program_was_killed_leaves_no_skill_and_the_next_one_wo
     assert not (left[0] / "SKILL.md").exists(), "an agent would take the half copy for a skill"
     si.install(["ours"], dest=str(d), root=root)  # no --force: nothing is there
     assert _files(d / "ours") == _files(root / "ours")
-    assert [f.name for f in d.iterdir() if f.is_dir()] == ["ours"]
+    assert [f.name for f in d.iterdir()] == ["ours"], "no lock and no temporary folder in the agent's folder"
 
 
 def test_a_skill_in_use_stays_whole_and_the_reason_is_said(root, tmp_path, monkeypatch):
@@ -250,4 +250,29 @@ def test_a_link_and_a_file_in_its_place_are_replaced_never_followed(root, tmp_pa
     si.install(["ours", "theirs-a"], dest=str(d), root=root, force=True)
     assert not (d / "ours").is_symlink() and (d / "ours" / "SKILL.md").is_file() and (d / "theirs-a" / "SKILL.md").is_file()
     assert dangling or _files(mine) == {"keep.txt": "keep"}
-    assert sorted(f.name for f in d.iterdir() if not f.name.endswith(".lock")) == ["ours", "theirs-a"]
+    assert sorted(f.name for f in d.iterdir()) == ["ours", "theirs-a"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a folder's mode stops nobody there")
+def test_a_skill_from_a_read_only_package_is_installed(root, tmp_path):
+    """The copy takes over the folder's mode; root may write all the same, so the test looks at the mode."""
+    _big(root)
+    (root / "ours").chmod(0o555)
+    try:
+        si.install(["ours"], dest=str(tmp_path / "d"), root=root)
+    finally:
+        (root / "ours").chmod(0o755)
+    assert (tmp_path / "d" / "ours").stat().st_mode & 0o700 == 0o700
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_replacement_that_was_killed_is_put_right_by_the_next_install(root, tmp_path, replaced):
+    """Killed between the two renames the older skill has no name of its own; killed after them it is there twice."""
+    d = tmp_path / "d"
+    si.install(["ours"], dest=str(d), root=root)
+    (d / "ours").rename(d / ".ours.0123.old")
+    if replaced:
+        si.install(["ours"], dest=str(tmp_path / "other"), root=root)
+        (tmp_path / "other" / "ours").rename(d / "ours")
+    si.install(["ours"], dest=str(d), root=root, force=True)
+    assert [f.name for f in d.iterdir()] == ["ours"] and _files(d / "ours") == _files(root / "ours")

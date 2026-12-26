@@ -37,7 +37,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 
 import jsonschema
 
-from .cache import read_text_shared, replace_shared
+from .cache import first_line, replace_shared
 from .contract import ERROR_KINDS, RushesError
 from .util import log
 
@@ -57,7 +57,7 @@ def keep_previous(work: Path) -> Path | None:
     try:
         if not cur.is_file() or cur.stat().st_size == 0:
             return None
-        first = read_text_shared(cur, encoding="utf-8").partition("\n")[0]
+        first = first_line(cur)
         try:
             run = str(json.loads(first).get("run") or "")
         except (ValueError, AttributeError):

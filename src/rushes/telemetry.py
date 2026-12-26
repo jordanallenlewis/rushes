@@ -168,8 +168,9 @@ def _write(path: Path, data: bytes) -> None:
         discard(tmp)
 
 
-def _save(**changes: Any) -> None:
-    got = _choice(change=True)
+def _save(*, anew: bool = False, **changes: Any) -> None:
+    """``anew``: also over a choice that cannot be read."""
+    got = _choice(change=not anew)
     got.pop("broken", None)
     _write(choice_path(), (json.dumps(got | changes) + "\n").encode())
 
@@ -193,7 +194,9 @@ def choose(enabled: bool) -> None:
 
     try:
         with _lock():
-            _save(enabled=enabled, id=(_choice(change=True)["id"] or secrets.token_hex(16)) if enabled else None)
+            _save(
+                anew=not enabled, enabled=enabled, id=(_choice(change=True)["id"] or secrets.token_hex(16)) if enabled else None
+            )
             if not enabled:
                 _forget()
     except OSError as e:

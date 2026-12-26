@@ -368,8 +368,9 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
             for tmp, _ in made:
                 discard(tmp)
         for f in _out_files(out):
-            if f.name not in keep_names:
-                remove_shared(f)  # kept in the newer version's folder
+            if f.name not in keep_names:  # kept in the newer version's folder
+                # `put_in_place` may leave the old file of a video that is being watched, under a name with a dot
+                (discard if f.name.startswith(".") else remove_shared)(f)
         kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
         edits = read_artifact(kept, "edits") if kept.is_file() else {}
         edit_history.become(take, edits, f"Went back to the finished version {n}", origin.who())

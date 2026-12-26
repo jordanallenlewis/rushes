@@ -358,6 +358,16 @@ def read_doc(path: Path) -> dict[str, Any]:
     return doc if isinstance(doc, dict) else {}
 
 
+def first_line(path: Path) -> str:
+    """The first line of a file that may be long, damaged further down, or open in another program for a moment."""
+
+    def read() -> bytes:
+        with open(path, "rb") as f:
+            return f.readline()
+
+    return _sharing_retry(read, path, "cannot read").decode("utf-8", errors="replace")
+
+
 @contextmanager
 def atomic_write(path: Path) -> Iterator[Path]:
     """Yield a temp path next to ``path``; rename it into place only if the block finishes.

@@ -115,15 +115,22 @@ def _discard(path: Path) -> None:
         remove_folder(path, seconds=1.0)
 
 
-def make_folder(dest: Path, whole: Callable[[Path], bool], build: Callable[[Path], object]) -> Path:
+def make_folder(dest: Path, whole: Callable[[Path], bool], build: Callable[[Path], object], *, lock: Path | None = None) -> Path:
     """``dest``, made once by ``build(<temporary folder>)`` unless ``whole(dest)`` already holds. One maker at a time
-    across threads and processes (``.<name>.lock`` beside it, freed by the system when its process ends)."""
+    across threads and processes (``lock``, else ``.<name>.lock`` beside it, freed by the system when its process ends).
+    What a maker that was killed left is tidied up first: the older folder comes back if it had not been replaced yet."""
     dest = Path(dest)
     if whole(dest):
         return dest
     from .cache import file_lock  # noqa: PLC0415 - keeps this module importable on its own
 
-    with file_lock(dest.with_name(f".{dest.name}.lock")):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(lock or dest.with_name(f".{dest.name}.lock")):
+        for old in sorted(dest.parent.glob(f".{dest.name}.*.old"), key=lambda p: p.lstat().st_mtime, reverse=True):
+            if os.path.lexists(dest):
+                _discard(old)
+            else:
+                move_folder(old, dest)
         if whole(dest):  # made while this one waited
             return dest
         for left in dest.parent.glob(f".{dest.name}.*.new"):  # a killed maker's: a live one would hold the lock

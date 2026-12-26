@@ -106,6 +106,7 @@ def test_a_file_in_use_is_not_called_a_missing_right(monkeypatch):
     from rushes import cli
 
     refused = PermissionError(13, "in use", "C:/takes/one/master.mp4")
+    monkeypatch.setattr(cli.sys, "platform", "linux")
     assert "allow this user" in cli._as_error(refused).fix
     monkeypatch.setattr(cli.sys, "platform", "win32")
     said = cli._as_error(refused)

@@ -9,7 +9,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..cache import discard, file_lock, read_text_shared, replace_shared
+from .. import cache
+from ..cache import SHARING_ATTEMPTS, discard, file_lock, read_text_shared, replace_shared
 from .guard import TOKEN_BYTES
 
 
@@ -17,15 +18,19 @@ def _valid(value: str) -> bool:
     return len(value) >= TOKEN_BYTES and value.isascii() and all(c.isalnum() or c in "_-" for c in value)
 
 
-def _saved(path: Path) -> str:
-    """The valid token in a regular file; an invalid, missing or symlink path yields none. OSError: it is there and cannot
-    be read now, so it may well hold one."""
+def _saved(path: Path, *, attempts: int = SHARING_ATTEMPTS) -> str:
+    """The valid token in a regular file; an invalid, missing or symlink path yields none. OSError on Windows: it is there
+    and another program has it open, so it may well hold one."""
     if path.is_symlink():
         return ""
     try:
-        value = read_text_shared(path, encoding="utf-8").strip()
+        value = read_text_shared(path, encoding="utf-8", attempts=attempts).strip()
     except (FileNotFoundError, UnicodeDecodeError):
         return ""
+    except OSError:
+        if not cache._on_windows():  # it lasts: this account may not read it
+            return ""
+        raise
     return value if _valid(value) else ""
 
 
@@ -109,7 +114,7 @@ class TokenReader:
         stamp = self._stat()
         if self._path is not None and stamp != self._stamp:
             try:
-                self._value = _saved(self._path)
+                self._value = _saved(self._path, attempts=1)  # every page waits for this answer
             except OSError:  # a scanner has it: the token of before holds, and the next request looks again
                 return self._value
             self._stamp = stamp

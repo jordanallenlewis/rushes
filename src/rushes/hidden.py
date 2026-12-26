@@ -83,6 +83,8 @@ def is_hidden(take: Path) -> bool:
 def hide(take: Path, now: float | None = None) -> dict:
     """Record the take as hidden (idempotent). ``{take, hidden: True, changed}``."""
     k = _key(take)
+    if k in _load():
+        return {"take": Path(take).name, "hidden": True, "changed": False}
     with _changing() as takes:
         changed = k not in takes
         if changed:
@@ -93,6 +95,8 @@ def hide(take: Path, now: float | None = None) -> dict:
 
 def unhide(take: Path) -> dict:
     """Bring the card back (idempotent). ``{take, hidden: False, changed}``."""
+    if _key(take) not in _read():
+        return {"take": Path(take).name, "hidden": False, "changed": False}
     with _changing() as takes:
         changed = takes.pop(_key(take), None) is not None
         if changed:

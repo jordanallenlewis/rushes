@@ -156,14 +156,35 @@ def test_a_token_in_use_is_never_replaced_by_another(take):
     assert tokens.load_or_create(path, new=False, generate=make) == first
 
 
-def test_the_running_studio_keeps_its_token_while_the_file_is_in_use(take):
+def test_the_running_studio_keeps_its_token_while_the_file_is_in_use(take, monkeypatch):
     path = take / "tokens" / "one"
     first = tokens.load_or_create(path, new=False, generate=lambda: "a" * 64)
     reader = tokens.TokenReader(first, path)
+    slept: list[float] = []
     with in_use(path, stays=True):
+        monkeypatch.setattr(cache, "_sleep", slept.append)
         assert reader.current() == first  # it answered "wrong token" to every page from here on
+    assert not slept, "every page of the studio waits for this answer"
     tokens.load_or_create(path, new=True, generate=lambda: "b" * 64)
     assert reader.current() == "b" * 64
+
+
+def test_reports_are_switched_off_even_over_a_choice_that_cannot_be_read(take, monkeypatch):
+    telemetry.choose(True)
+
+    def refused(*_a, **_k) -> str:  # noqa: ANN002, ANN003
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(cache, "read_text_shared", refused)
+        telemetry.choose(False)
+    assert telemetry._choice() == {"enabled": False, "id": None, "notice": 0}
+
+
+def test_nothing_to_change_needs_no_right_to_write(take, monkeypatch):
+    hidden.hide(take)
+    monkeypatch.setattr(hidden, "file_lock", lambda _p: pytest.fail("it asked for the lock"))
+    assert hidden.hide(take)["changed"] is False and hidden.unhide(take / "other")["changed"] is False
 
 
 def test_changes_at_the_same_time_lose_nothing(take):
@@ -187,6 +208,15 @@ def test_the_earlier_runs_events_are_kept_while_a_page_reads_them(tmp_path):
     with in_use(work / events.WORK_FILE):
         kept = events.keep_previous(work)
     assert kept == work / "events" / "r1.ndjson" and kept.is_file() and not (work / events.WORK_FILE).exists()
+
+
+def test_a_damaged_event_file_stops_no_run(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / events.WORK_FILE).write_bytes(
+        json.dumps({"type": "run_start", "run": "r1"}).encode() + b"\n" + b"x" * 9000 + b"\xff\n"
+    )
+    assert events.keep_previous(work) == work / "events" / "r1.ndjson"
 
 
 def _finished(take: Path) -> Path:
