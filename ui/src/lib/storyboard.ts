@@ -458,7 +458,7 @@ export function lay(id: string, rows: Seen[]): Record<string, unknown> {
 const secondsOf = (files: PictureFile[], s: Seen) => (s.kind === 'still' ? Infinity : (files.find((f) => f.file === s.file)?.seconds || Infinity) - (s.from ?? 0));
 const put = (all: Shown[], i: number, to: Seen): Seen[] => all.map((x, k) => (k === i ? to : x.seen));
 
-// Python rounds a half frame to the even frame (board.picture_fits).
+// Python rounds a half frame to the even frame (board.picture_frames).
 function frame(x: number): number {
   const n = Math.floor(x);
   return x - n === 0.5 && n % 2 === 0 ? n : Math.round(x);
@@ -470,6 +470,15 @@ function pictureFits({ outFps: fps = DEFAULT_FPS }: Part, start: number, end: nu
   return frames > 0 && (frames + 1) / fps >= PART_MIN_S - 1e-9;
 }
 
+function roomForPicture(p: Part, start?: number, end?: number): boolean {
+  if (start !== undefined && end !== undefined) {
+    if (p.spans.some(([a, b]) => a <= start && start <= end && end < b)) return pictureFits(p, start, end);
+    // Across a cut only the preview length is known.
+    return inPart(p, end) - inPart(p, start) >= PART_MIN_S - 1e-9;
+  }
+  return pictureFits(p, start === undefined ? 0 : inPart(p, start), end === undefined ? p.s : inPart(p, end));
+}
+
 /** The pictures with one of them started a word earlier or later; null when there is no such word. */
 export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number, by: -1 | 1): Seen[] | null {
   const all = laidOver(b, p), one = all[i], words = edges(b, said).starts.filter((t) => t >= p.t0 - EPS && t < p.t1 - EPS);
@@ -478,8 +487,8 @@ export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number
   const k = words.reduce((best, t, n) => (Math.abs(t - now) < Math.abs(words[best] - now) ? n : best), 0) + by;
   const t = words[k];
   if (t === undefined) return null;
-  const at = inPart(p, t), before = all[i - 1], after = all[i + 1];
-  if ((before && !pictureFits(p, before.at, at)) || !pictureFits(p, at, after?.at ?? p.s)) return null;
+  const before = all[i - 1], after = all[i + 1];
+  if ((before && !roomForPicture(p, before.seen.start?.t, t)) || !roomForPicture(p, t, after?.seen.start?.t)) return null;
   const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
   return put(all, i, { ...one.seen, start: { word, t } });
 }
@@ -496,7 +505,7 @@ export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[]
   const all = laidOver(b, p), { seen } = all[i];
   const wanted = Math.max(PART_MIN_S, all[i].end - all[i].at);
   const hold = r3(f.kind === 'still' ? wanted : Math.min(wanted, f.seconds || wanted));
-  if (!pictureFits(p, 0, hold) || !pictureFits(p, all[i].at, all[i + 1]?.at ?? p.s)) return null;
+  if (!pictureFits(p, 0, hold) || !roomForPicture(p, seen.start?.t, all[i + 1]?.seen.start?.t)) return null;
   return put(all, i, { kind: f.kind, file: f.file, from: 0, hold, ...(seen.start && { start: seen.start }) });
 }
 /** The pictures with one more, allowing a shorter first picture on an empty part. */

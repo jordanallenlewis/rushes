@@ -75,6 +75,17 @@ def test_pictures_lie_where_the_storyboard_shows_them():
     assert not odd and spans[0]["join_out"] == spans[1]["id"]
 
 
+@pytest.mark.parametrize("fps", [59.94, 60])
+def test_picture_frames_between_words_do_not_depend_on_where_the_part_begins(fps):
+    words = words_of([("before", 0, 0.04), ("I", 0.2, 0.38), ("love", 0.38, 0.88), ("fresh", 0.88, 1.36), ("coffee", 1.36, 2)])
+    clk = follow.Clock([{"src0": 0, "src1": 3, "f0": 0, "f1": round(3 * fps)}], words, fps)
+    for first in (0, 1):
+        plan = ask(shows("a.png", 0.88, still=True), shows("b.png", 1.36, still=True), words=range(first, len(words)))
+        spans, odd = lay([plan], clk, {"a.png": 1, "b.png": 1})
+        assert not odd
+        assert [(s["f0"], s["f1"]) for s in spans] == [(53, 82), (82, round(3 * fps))]
+
+
 @pytest.mark.parametrize("fps", [24, 30, 60])
 def test_a_picture_can_be_one_frame_short_of_half_a_second_in_the_part_or_file(fps):
     clk = follow.Clock([{"src0": 0, "src1": 2, "f0": 0, "f1": 2 * fps}], [], fps)

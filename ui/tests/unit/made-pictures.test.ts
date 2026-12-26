@@ -81,11 +81,16 @@ describe('versions', () => {
 describe('moving a picture', () => {
   afterEach(cleanup);
   it.each([
-    [60, 0.47, false], [59.94, 0.474, false], [60, 0.48, true], [30, 0.47, true], [null, 0.47, false],
-  ] as const)('leaves time for the previous picture at %s fps with %s s left', async (fps, t, fits) => {
-    const beat = { ...data.board.beats[0], at: { file: 'coffee.mov', t0: 0, t1: 3 } };
-    const words: Words = { [A]: { before: null, after: null, words: [['Fresh', 0, t], ['coffee', t, 1], ['in', 1, 1.3]] } };
-    const seen = { kind: 'still', file: 'cup.png', hold: 3, more: [{ kind: 'still', file: 'beans.png', start: { word: 'in', t: 1 }, hold: 2 }] };
+    [60, 0, 0, 0.47, false], [59.94, 0, 0, 0.474, false], [60, 0, 0, 0.48, true], [30, 0, 0, 0.47, true], [null, 0, 0, 0.47, false],
+    [60, 0.2, 0.86, 1.34, false], [59.94, 0.2, 0.86, 1.34, false],
+    [60, 0.2, 0.88, 1.36, true], [59.94, 0.2, 0.88, 1.36, true],
+    [60, 0.18, 0.84, 1.31, true], [null, 0.18, 0.84, 1.31, false],
+  ] as const)('checks the frames at %s fps from a first word at %s and pictures at %s and %s', async (fps, t0, fresh, coffee, fits) => {
+    const beat = { ...data.board.beats[0], at: { file: 'coffee.mov', t0, t1: 3 } };
+    const words: Words = { [A]: { before: null, after: null, words: [['Fresh', fresh, coffee], ['coffee', coffee, 1.8], ['in', 1.8, 2]] } };
+    if (t0) words[A].words.unshift(['I', t0, 0.38], ['love', 0.38, fresh]);
+    const seen = { kind: 'still', file: 'cup.png', hold: 3, ...(fresh && { start: { word: 'Fresh', t: fresh } }),
+      more: [{ kind: 'still', file: 'beans.png', start: { word: 'in', t: 1.8 }, hold: 1 }] };
     const b = new BoardSession({} as never, 'take', 'profile');
     b.answer = { state: 'ready', board: pictured({ ...data.board, beats: [beat], left_out: [] }, { [`beats/${A}/seen`]: { seen } }),
       out_fps: fps, words, files: {}, log: { start: {}, operations: [] } } as unknown as BoardAnswer;

@@ -58,14 +58,18 @@ def long_enough(seconds: float, fps: float = 30.0) -> bool:
     return math.isfinite(seconds) and seconds > 0 and seconds + 1 / fps >= PART_MIN_S - 1e-9
 
 
+def picture_frames(start: float, end: float, fps: float) -> int:
+    """Round both recording times before subtracting, so a different lead-in cannot change the count."""
+    return round(end * fps) - round(start * fps)
+
+
 def picture_fits(start: float, end: float, fps: float | None) -> bool:
     """Keep the storyboard minimum and check the frames between the two edges, as follow.pictures does."""
     if not long_enough(end - start):
         return False
     if not fps:
         return end - start >= PART_MIN_S - 1e-9
-    frames = round(end * fps) - round(start * fps)
-    return long_enough(frames / fps, fps)
+    return long_enough(picture_frames(start, end, fps) / fps, fps)
 
 
 def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float, list[list[float]]]:

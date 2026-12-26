@@ -14,7 +14,7 @@ from rushes.contract import RushesError
 from rushes.profiles import load
 from rushes.serve.storyboard import Boards
 from rushes.serve.storyboard import view as page
-from rushes.storyboard import approve, edits, read, steer
+from rushes.storyboard import approve, edits, follow, read, steer
 
 from .test_serve_storyboard import A, B, C, D, E, take  # noqa: F401 - the fixture
 
@@ -209,6 +209,64 @@ def test_moving_one_picture_leaves_time_for_both_at_the_output_rate(it, monkeypa
     before = it.ops()
     with pytest.raises(RushesError, match="no time"):
         it.do(picture | {"which": 2, "word": "boat"})
+    assert it.ops() == before
+
+
+@pytest.mark.parametrize("fps", [59.94, 60])
+@pytest.mark.parametrize(
+    "first,fresh,coffee,frames",
+    [(0.2, 0.86, 1.34, 28), (0.2, 0.88, 1.36, 29), (0.18, 0.84, 1.31, 29)],
+)
+def test_picture_moves_and_view_count_the_frames_between_words(it, fps, first, fresh, coffee, frames):
+    from .test_storyboard_follow import ask, lay, shows
+
+    it.prof.values["render.fps"] = fps
+    path = it.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    doc["beats"][0]["at"].update(t0=first, t1=3)
+    path.write_text(json.dumps(doc))
+    starts = [first, 0.38, fresh, coffee, 1.8, 2, 2.3, 3]
+    words = [{"w": w, "t0": a, "t1": b} for w, a, b in zip("I love fresh coffee in the morning.".split(), starts, starts[1:])]
+    next((it.take / "_rushes" / read.LOOK_DIR).glob("*/words-1.json")).write_text(json.dumps({"words": words}))
+    picture = {"do": "picture", "part": 1}
+    it.do(picture | {"file": "map.png", "word": "fresh"}, picture | {"file": "low-water.mp4", "also": True, "word": "in"})
+    move = picture | {"which": 2, "word": "coffee"}
+
+    clock = follow.Clock([{"src0": 0, "src1": 4, "f0": 0, "f1": round(4 * fps)}], words, fps)
+    plan = ask(shows("map.png", fresh, still=True), shows("low-water.mp4", coffee), words=range(len(words)))
+    spans, _ = lay([plan], clock, {"map.png": 1, "low-water.mp4": 540})
+    if frames == 28:
+        assert [s["insert"] for s in spans] == ["low-water.mp4"]
+        before = it.ops()
+        with pytest.raises(RushesError, match="no time"):
+            it.do(move)
+        assert it.ops() == before
+    else:
+        assert len(spans) == 2 and spans[0]["f1"] - spans[0]["f0"] == frames
+        it.do(move)
+        cup, beans = part(it.view(), A)["pictures"]
+        assert beans["word"] == "coffee" and "note" not in cup
+
+
+def test_view_does_not_round_a_picture_cut_short_by_the_next_word_twice():
+    cup = {"kind": "still", "file": "cup.png", "start": {"t": 0.84}, "hold": 0.47}
+    beans = {"kind": "still", "file": "beans.png", "start": {"t": 1.31}}
+    beat = {"seen": cup | {"more": [beans]}}
+    row = {"spans": [[0.1, 3]], "from": 0, "s": 2.9}
+    assert "note" not in steer._laid(beat, row, {}, 60)[0]
+    assert "frame rate" in steer._laid(beat, row, {}, None)[0]["note"]
+
+
+def test_a_close_move_across_a_trim_changes_nothing(it):
+    path = it.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    doc["beats"][0]["heard"]["trims"] = [[2.74, 3.06]]
+    path.write_text(json.dumps(doc))
+    picture = {"do": "picture", "part": 1}
+    it.do(picture | {"file": "map.png", "word": "boat"}, picture | {"file": "low-water.mp4", "also": True, "word": "harbour"})
+    before = it.ops()
+    with pytest.raises(RushesError, match="cut"):
+        it.do(picture | {"which": 2, "word": "under"})
     assert it.ops() == before
 
 

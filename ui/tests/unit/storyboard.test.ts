@@ -242,6 +242,14 @@ describe('the pictures of a part', () => {
     expect(back[1].start!.t).toBe(starts[5]);
     expect(back[0]).toEqual(b.seen && expect.objectContaining({ file: 'a.mp4' }));
   });
+  it('leaves half a second when a cut falls between the two words', () => {
+    const { b } = at([pic('a.mp4', 'boat', 2.4, 1), pic('b.mp4', 'the', 3.6, 1)]);
+    for (const end of [3.06, 3.04]) {
+      const trimmed: sb.Beat = { ...b, heard: { ...b.heard, trims: [[2.74, end]] } };
+      const part = sb.resolve({ ...board, beats: [trimmed] }, words, {}, 60).parts.find((x) => x.id === id)!;
+      expect(sb.startPicture(trimmed, part, words[A], 1, -1)?.[1].start?.word).toBe(end === 3.04 ? 'under' : undefined);
+    }
+  });
   it('shows one longer only as far as the clip and the next picture go', () => {
     const { b, p } = at([three[0]]);
     expect(sb.holdPicture(b, p, files, 0, 0.5)![0].hold).toBe(1.1);

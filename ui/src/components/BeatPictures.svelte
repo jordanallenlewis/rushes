@@ -102,7 +102,7 @@
             <button class="btn" disabled={!earlier} title="One word earlier" onclick={() => change(`Started ${called(seen.file)} earlier`, earlier)}>Earlier</button>
             <button class="btn" disabled={!later} title="One word later" onclick={() => change(`Started ${called(seen.file)} later`, later)}>Later</button></div>
           {#if k > 0 && !earlier}
-            <small>{part.outFps ? 'Moving it earlier would leave too little time for the previous picture.' : "Leave at least half a second because the video's frame rate is unknown."}</small>
+            <small>{part.outFps ? 'Moving it earlier could leave too little time for the previous picture.' : "Leave at least half a second because the video's frame rate is unknown."}</small>
           {/if}
           <div class="line" role="group" aria-label="How long it shows"><span>Shows</span>
             <button class="btn" disabled={!shorter} title="Half a second less" onclick={() => change(`Showed ${called(seen.file)} shorter`, shorter)}>Shorter</button>

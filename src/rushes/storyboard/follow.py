@@ -6,6 +6,7 @@ approved clips and stills over the voice, as the storyboard page plays them.
 
 Invariants:
 - An approved picture starts on its word and stays inside its part. Test: tests/test_storyboard_follow.py::test_pictures_lie_where_the_storyboard_shows_them
+- The frames between picture words stay the same when the part starts earlier. Test: tests/test_storyboard_follow.py::test_picture_frames_between_words_do_not_depend_on_where_the_part_begins
 - Only to keep the speaker from flashing between two pictures does one run on or start early. Test: tests/test_storyboard_follow.py::test_the_speaker_never_flashes_between_two_pictures
 - What could not be done as asked is said with a reason. Test: tests/test_storyboard_follow.py::test_every_reason_is_said_once
 """
@@ -17,7 +18,7 @@ from typing import Any
 
 from ..broll import FLASH_S, VETO_TOL
 from ..decision_id import decision_key, ms
-from .board import long_enough
+from .board import long_enough, picture_frames
 
 HARD = ("none", "cut", "end", "")
 EDGE_S = 0.35  # a picture this close to an edge of its part starts or ends with it: no flash of what is under it
@@ -59,11 +60,12 @@ class Clock:
         f1 = int(p["f1"]) if abs(y - float(p["src1"])) < 1e-6 else at(y)
         return (x, y, at(x), f1)
 
-    def frame(self, rows: list[tuple[float, float, int, int]], t: float) -> int:
+    def frame(self, rows: list[tuple[float, float, int, int]], t: float, *, picture: bool = False) -> int:
         """The output frame of take time ``t`` in a part, or of the next moment that plays."""
         for x, y, f0, f1 in rows:
             if x - 1e-6 <= t < y:
-                return min(f1, f0 + round((t - x) * self.fps))
+                offset = picture_frames(x, t, self.fps) if picture else round((t - x) * self.fps)
+                return min(f1, f0 + offset)
         later = [f0 for x, _, f0, _ in rows if x > t]
         return min(later) if later else rows[-1][3]
 
@@ -89,7 +91,7 @@ def pictures(
         start, end = rows[0][2], rows[-1][3]
         edge, shown = round(EDGE_S * fps), []
         for s in ask["shows"]:
-            f0 = start if s["at"] is None else clock.frame(rows, s["at"])
+            f0 = start if s["at"] is None else clock.frame(rows, s["at"], picture=True)
             shown.append((start if f0 - start < edge else f0, s))
         for k, (f0, s) in enumerate(shown):
             hold = round(float(s["hold"]) * fps)
