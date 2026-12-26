@@ -297,7 +297,8 @@ def test_a_voiceover_with_many_holds_fits_in_a_command_line(tmp_path, monkeypatc
 
     line = tmp_path / "line.wav"
     sf.write(str(line), np.full(48000 * 3, 0.1, "float32"), 48000)
-    spoken = type("Voice", (), {"path": line, "notices": [], "provider": "p", "model": "m", "cached": True})()
+    spoken = generate.GenResult(line, "p", "m", True, [], "", None)
+    monkeypatch.setattr(generate, "speakers", lambda _ctx: ["local:x"])
     monkeypatch.setattr(generate, "voice", lambda *a, **k: spoken)
     video = {"codec_type": "video", "avg_frame_rate": "30/1", "r_frame_rate": "30/1", "nb_frames": "60000"}
     monkeypatch.setattr(media, "probe", lambda p: {"format": {"duration": "2000"}, "streams": [video]})
