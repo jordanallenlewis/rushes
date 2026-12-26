@@ -1103,6 +1103,9 @@ def test_a_storyboard_that_waits_for_approval_is_named_first(sample_run, capsys)
     edit(sample_run, "title", "Another title", "storyboard-1")
     waiting = said("publish_waits")
     assert waiting["why"] == WAITS and "run" not in waiting and waiting["fix"].endswith("; then rushes run x")
+    assert approve_cli(sample_run) == 0
+    capsys.readouterr()
+    assert said("publish_waits") == {"why": WAITS, "fix": "rushes run x", "run": {}}  # approved, and not made yet
 
 
 @pytest.mark.e2e

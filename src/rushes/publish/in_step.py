@@ -179,14 +179,15 @@ def _asks(ctx: Ctx, state: dict, last: bool) -> bool:
             return True
     if any(pipeline.still_asks(ctx, stages[n], {"edits": e}) for n, e in edits.items() if n in needed):
         return True
-    if not last or not (approve.run_folder(ctx) / approve.FILE).is_file():
+    if not (last or isinstance(made_for, dict)) or not (approve.run_folder(ctx) / approve.FILE).is_file():
         return False
-    was = {n: pipeline.asked_rev(rows) for n, rows in approve.asked(ctx).items()}
-    if isinstance(made_for, dict):  # the text and the thumbnails are made after the video, and by themselves
-        after = {n: rev for n, rev in was.items() if n in ("package", "thumbnails")}
-        was = {n.partition("/")[2]: rev for n, rev in made_for.items() if n.startswith("storyboard/")} | after
     asks = {n: pipeline.asked_rev(rows) for n, rows in approve.wanted(ctx, edit_log.snapshot(Path(ctx.take)))[0].items()}
-    return any(asks.get(n) != was.get(n) for n in (asks.keys() | was.keys()) - {"qa"})
+    was = {n: pipeline.asked_rev(rows) for n, rows in approve.asked(ctx).items()} if last else {}
+    text = {"package", "thumbnails"}  # made after the video, and by themselves; a version that was put back has its own
+    if isinstance(made_for, dict):
+        film = {n.partition("/")[2]: rev for n, rev in made_for.items() if n.startswith("storyboard/")}
+        was = {n: rev for n, rev in was.items() if n in text} | {n: rev for n, rev in film.items() if n not in text}
+    return any(asks.get(n) != was.get(n) for n in (asks.keys() | was.keys()) - {"qa"} - (set() if last else text))
 
 
 def _with_storyboard(ctx: Ctx, answer: dict) -> dict:
