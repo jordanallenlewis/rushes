@@ -266,8 +266,8 @@ def _decide(
                 frames &= ~np.logical_and.accumulate(frames, axis=0)
         if any(np.count_nonzero(_erode(frame, 1)) > SPOT * np.count_nonzero(place) for frame in short[around] & place):
             return None  # a solid part of the place, not the wavering edge of a longer answer
-    outside = []
-    for a in alphas[around]:
+    outside = []  # as far as a loss that `recovered` or the stage's last look finds beside the doubt can reach
+    for a in alphas[max(0, i - 2 * REACH) : i + len(doubt) + 2 * REACH]:
         b = a >= 0.5
         outside.append((np.count_nonzero(b) - np.count_nonzero(b[box] & place)) / a.size)
     if suspects(outside):

@@ -276,6 +276,19 @@ SCENES = {
 }
 
 
+def test_a_loss_elsewhere_just_before_the_doubt_leaves_it_alone():
+    s = _still([1.0] * 14 + [0.4] * 4 + [1.0] * 16)
+    settled: list[int] = []
+    list(dropout.recovered(zip(tp._low(s.model), s.pictures), settled=settled.append))
+    assert settled == [14, 15, 16, 17]  # with nothing else going on
+    hand = (np.abs(X - 135) < 18) & (np.abs(Y - 215) < 24)
+    for i, said in zip(range(9, 14), (0.02, 0.02, 0.02, 0.3, 0.4)):
+        s.model[i] = np.where(hand, said, s.model[i]).astype(np.float32)
+    settled.clear()
+    list(dropout.recovered(zip(tp._low(s.model), s.pictures), settled=settled.append))
+    assert settled == []
+
+
 def _finished(model, pictures):
     """The matte as the stage delivers it: after its last look for lost parts (`stages.matte`), which repairs them."""
     out = tp._settled(model, pictures)
