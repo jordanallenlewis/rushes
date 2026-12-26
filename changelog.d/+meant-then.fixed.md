@@ -1,1 +1,1 @@
-"Cut this sentence" in the chat cuts the sentence you saw, also when a run cuts the video anew before it is made. A caption, a camera move or extra footage you moved stays that far from its words.
+"Cut this sentence" cuts the sentence you saw, in the chat and as a note on the picture, also when a run cuts the video anew before it is made. When what you meant is not in the edit any more, the studio says so and changes nothing else. A caption, a camera move or extra footage you moved stays that far from its words.
