@@ -1,0 +1,1 @@
+Taking out a sentence in an edit made by sound, by picture or without cuts (the `silence`, `auto-editor`, `highlights` and `none` engines) no longer leaves the wait before it and the wait after it in one long pause. The pause there is as long as at every other cut.

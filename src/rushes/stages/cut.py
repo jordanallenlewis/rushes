@@ -182,6 +182,29 @@ def silence_pieces(wav: Path, duration: float, E: dict, db: float) -> list[dict]
     return out
 
 
+DIP_S = 0.15  # speech is quiet for this long inside a word or between two; a longer dip is quiet
+
+
+def sound_spans(wav: Path, db: float) -> list[tuple[float, float]]:
+    """Where something is louder than ``db`` in ``wav`` (seconds), as the silence engine hears it, without the dips in
+    speech."""
+    import soundfile as sf  # noqa: PLC0415
+
+    n = max(1, round(sf.info(str(wav)).samplerate * edgelib.HOP))
+    tops = [np.zeros(0)]
+    for block in sf.blocks(str(wav), blocksize=n * 6000, dtype="float32", always_2d=True):
+        top = np.abs(block).max(axis=1)
+        tops.append(np.concatenate([top, np.zeros(-len(top) % n)]).reshape(-1, n).max(axis=1))
+    out: list[tuple[float, float]] = []
+    for k in np.flatnonzero(np.concatenate(tops) > 10 ** (db / 20)):
+        a, b = float(k * edgelib.HOP), float((k + 1) * edgelib.HOP)
+        if out and a - out[-1][1] < DIP_S:
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
 LOOK_RUN = 256  # small frames held at once
 
 
@@ -2246,6 +2269,11 @@ def build_edl(
     frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
+    quiet_drops = drops
+    if drops and eng != "words" and ctx.w("voice.wav").exists():  # with the quiet beside them, or two waits would meet
+        stay = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] not in excluded]
+        heard_at = sound_spans(ctx.w("voice.wav"), db)
+        quiet_drops = spanlib.with_quiet(drops, stay, heard_at, E["pre_roll"], E["post_roll"], float(ing["duration"]))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     # Keep the original spans for captions and output mapping. Only the recording itself can cap
     # a transcript timestamp here, never an arbitrary edit boundary.
@@ -2281,7 +2309,7 @@ def build_edl(
             )
     elif eng == "highlights":
         gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
-        choice = highlight_choice(ctx, ing, sents, sorted([*frame_drops, *avoid, *gone]))
+        choice = highlight_choice(ctx, ing, sents, sorted([*frame_drops, *quiet_drops, *avoid, *gone]))
         pieces = highlight_pieces(ctx, choice)
     elif eng == "auto-editor":
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
@@ -2290,7 +2318,7 @@ def build_edl(
     if eng != "words":
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
-        pieces = privacy.without_spans(pieces, drops)
+        pieces = privacy.without_spans(pieces, quiet_drops)
         pieces.sort(key=lambda p: p["src0"])
     if avoid:
         # damage under a sentence edits.json keeps stays in its piece (a held picture covers it); the rest is cut out, with
