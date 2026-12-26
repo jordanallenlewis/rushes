@@ -319,6 +319,9 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
 export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes: Change[], votes: Votes): string | null {
   if (!pack || !plan) return null;
   const gone = (id: string) => votes[id]?.action === 'reject' || changes.some((c) => c.id === id && c.action === 'reject');
+  const rejected = new Set(pack.unsure?.filter((u) => gone(u.id)).map((u) => u.sid));
+  if (rejected.size && pack.cuts.every((c) => c.cold_open || gone(c.id) || (c.sentences ?? []).every((s) => rejected.has(s.sid))))
+    return 'The preview may still play the words you took out until the update cuts the video by sound.';
   const some = (list: { id: string }[]) => list.some((x) => gone(x.id)) && !list.every((x) => gone(x.id));
   const sound = pack.sound ?? [];
   if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) return 'You hear this change after the update.';

@@ -13,6 +13,7 @@ Invariants:
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Words nobody is heard saying at a loud moment are judged as the cut judges them. Test: tests/test_one_speech_rule.py::test_the_storyboard_shows_a_doubtful_line_and_the_moment_around_it
+- The hint follows the requested language. Test: tests/test_one_speech_rule.py::test_automatic_language_detection_gives_no_hint
 - Words are never taken from sound in which nobody speaks and nothing loud can hide a voice. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
 
@@ -177,16 +178,18 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     return play, hear
 
 
-def loud_parts(row: dict, most: float, gap: float = 1.6) -> list[dict]:
+def loud_parts(row: dict, most: float, gap: float = 1.6, get: Callable | None = None) -> list[dict]:
     """Where something much louder than the voice happens between the words of a file, by the rule the cut keeps it by
     (``loud_moments.moments``): ``{kept, rest}``, in seconds (``kept`` empty: lines fill what would play of it). Words nobody was heard saying (``row["unvoiced"]``) are judged
     as the cut judges them (``voice_activity.made_up``): the recogniser's own hint hides no loud moment and is marked in
-    ``row["made_up"]``; any other line plays, and the moment goes on around it (``row["doubted"]``: where such lines start)."""
+    ``row["made_up"]``. A doubtful line over a long black picture is under ``on_black``. Other lines play, with the moment
+    around them (``row["doubted"]``: where such lines start)."""
     import soundfile as sf  # noqa: PLC0415
 
     from .. import loud_moments  # noqa: PLC0415
     from ..cut_spans import minus  # noqa: PLC0415
     from ..media import black_runs  # noqa: PLC0415
+    from ..stages.cut import sound_spans  # noqa: PLC0415
     from ..stages.transcribe import sentences_from_words  # noqa: PLC0415
     from ..voice_activity import made_up, voice_of  # noqa: PLC0415
 
@@ -195,15 +198,23 @@ def loud_parts(row: dict, most: float, gap: float = 1.6) -> list[dict]:
     words, silent = row["words"], set(row.get("unvoiced") or [])
     heard = [w for w in words if w["i"] not in silent]
     lines: list = []  # where a line plays that nobody was heard saying
+    get = get or {}.get
+    lang = str(get("transcribe.language", row.get("language") or "en"))
+    sents = sentences_from_words(words, gap, None, lang) if silent else []
+    voice = voice_of(wav, words, sents, heard, lang)
+    heard = voice.words
+    sound = sound_spans(wav, len(y) / rate, sents, get) if voice.nobody else None
+    black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
+    moments = loud_moments.moments(y, rate, heard, most, black, sound=sound)
     if silent:
-        lang = row.get("language") or "en"
-        sents = sentences_from_words(words, gap, None, lang)
-        voice = voice_of(wav, words, sents, heard, lang)
-        heard = voice.words
-        out, doubted = made_up(words, sents, heard, [span for span, _ in loud_moments.find(y, rate, heard)], lang)
+        out, doubted = made_up(words, sents, heard, [m.span for m in moments], lang)
         out |= set() if heard else voice.hint  # nothing but the hint: the cut then goes by the sound alone
         doubted = (doubted.keys() | voice.nobody) - out
         row["made_up"] = [i for s in sents if s["id"] in out for i in range(s["w0"], s["w1"] + 1)]
+        dark = loud_moments.over_black(sents, doubted, moments, heard) if get("cut.loud_moments", True) else set()
+        row["on_black"] = [i for s in sents if s["id"] in dark for i in range(s["w0"], s["w1"] + 1)]
+        doubted -= dark
+        out |= dark
         row["doubted"] = [round(words[s["w0"]]["t0"], 2) for s in sents if s["id"] in doubted]
         known = {w["i"] for w in heard}
         clear = loud_moments.CLEAR_S
@@ -214,10 +225,9 @@ def loud_parts(row: dict, most: float, gap: float = 1.6) -> list[dict]:
                     a = before["t1"] if before and w["t0"] - before["t1"] < loud_moments.LEAST_S else w["t0"] - clear
                     b = after["t0"] if after and after["t0"] - w["t1"] < loud_moments.LEAST_S else w["t1"] + clear
                     lines.append((a, max(a, b)))
-    black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
     two = lambda t: round(t, 2)  # noqa: E731
     parts: list[dict] = []
-    for m in loud_moments.moments(y, rate, heard, most, black):
+    for m in moments:
         kept: list[Any] = [m.kept]
         rest: list[Any] = list(m.rest)
         if lines:
@@ -612,6 +622,8 @@ def give_roles(rows: list[dict]) -> None:
             r["role"] = "unreadable"
         elif r["kind"] == "still":
             r["role"] = "still"
+        elif r.get("loud") and (r.get("doubted") or r.get("on_black")) and len(r["unvoiced"]) == len(r["words"]):
+            r["role"] = "talk"
         elif r["kind"] == "sound":
             r["role"] = "talk" if len(words) >= 8 else "sound"
         else:
@@ -716,7 +728,7 @@ class Reader:
                 keeps = bool(self.ctx.p("cut.loud_moments", True))
                 if keeps or r["unvoiced"]:  # its words are judged also where the moments themselves are not kept
                     most, gap = float(self.ctx.p("cut.loud_max_s", 8.0)), float(self.ctx.p("transcribe.sentence_gap", 1.6))
-                    r["loud"] = loud_parts(r, most, gap)
+                    r["loud"] = loud_parts(r, most, gap, self.ctx.p)
                     r["loud"] = r["loud"] if keeps else []
                     if r.get("doubted"):
                         from .board import nobody_heard  # noqa: PLC0415

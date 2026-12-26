@@ -5,6 +5,7 @@ import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, picture
 import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
+import { emptyFeedback, vote } from '../../src/lib/reviewModel';
 import type { Change } from '../../src/lib/changes';
 import type { ReviewPack } from '../../src/lib/types';
 
@@ -94,6 +95,21 @@ describe('a change on the planned edit', () => {
     expect(now.pieces.some((p) => p.src0 < 11.7 && p.src1 > 11.1)).toBe(false);
     expect(changed(plan, asked, [], no('unsure:a', 'unsure:b')).pieces.map((p) => p.src0)).toEqual([0, 20]); // all of a piece
     expect(changed(plan, asked, [], {}).pieces).toBe(plan.pieces);
+  });
+  it('warns when rejecting the last sentence needs a new cut by sound', () => {
+    const only = { ...plan, pieces: [piece(0, 10)], frames: 60, sound: { ...plan.sound, mix: null } };
+    const c = { ...cut('cut:a', 0, 10), sids: [0], words: [{ ref: 'w1', text: 'Look', src0: 10.1, src1: 10.8 }] };
+    const u = { id: 'unsure:a', rev: '1', sid: 0, src0: 10.1, src1: 11.8 };
+    const asked = { ...pack, cuts: [c], unsure: [u] } as unknown as ReviewPack;
+    const rejected = vote(emptyFeedback(), u, 'reject');
+    expect(changed(only, asked, [], rejected.votes).pieces).toBe(only.pieces);
+    expect(notShown(asked, only, [], rejected.votes)).toMatch(/preview.*update/i);
+    expect(notShown(asked, only, [], vote(rejected, u, 'reject').votes)).toBeNull();
+    const action = { ...only, pieces: [piece(0, 10), piece(60, 12)], frames: 120 };
+    const loud = { ...cut('cut:b', 60, 12), sentences: [], sids: [] };
+    const both = { ...asked, cuts: [asked.cuts[0], loud] } as ReviewPack;
+    expect(changed(action, both, [], rejected.votes).pieces.map((p) => p.src0)).toEqual([12]);
+    expect(notShown(both, action, [], rejected.votes)).toMatch(/preview.*update/i);
   });
   it('brings a removed sentence back where it was said', () => {
     const now = changed(plan, pack, [], no('removed:x'));

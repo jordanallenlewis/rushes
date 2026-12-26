@@ -76,8 +76,9 @@ words of a spoken sentence always stay. Any other line is left out here (`spoken
 `no_voice` in `transcribe.json` name what the first listening left out for this. The exception is a line in or right beside
 a [loud moment](cut.md#loud-moments-without-words), or, in a recording in which nobody is heard at all, where it is 20 dB
 louder than its quiet parts. The detector misses real voices there, so the line stays in the transcript and `made_up`
-judges it: only the recogniser's own hint written back is left out, listed, and can be brought back; everything else plays
-and you are asked about it (in Review, or by a note in the storyboard). In a take joined from clips the voice of the other clips counts too: a clip that is
+checks for a copy of the recogniser’s hint. Automatic language detection uses no hint. The edit leaves out copies of the hint
+and doubtful lines that would bring back long stretches of black video. You can bring either back. Other doubtful lines play and
+you are asked about them in Review or in the storyboard. In a take joined from clips the voice of the other clips counts too: a clip that is
 loud from start to end is listened to once more, and what the edit then hears in addition is named. Under an even noise all through a recording, a
 voice the detector and the aligner both miss is still left out, with the notice. Without the detector (it comes with
 faster-whisper) everything stays.

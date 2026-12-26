@@ -129,6 +129,9 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         for t in _moments(p):  # a picture or a card that starts on a word starts on the word of the full transcript
             i = next((i for i, w in enumerate(light) if abs(w[1] - t) < 0.05), None)
             row["at"][t] = full[partner[i]][1] if i in partner else round(t + add[p["file"]], 3)
+        silent = approved.get("without_words", {}).get(p["file"], [])
+        if not p["words"] and any(a <= p["t0"] and p["t1"] <= b for a, b in silent):
+            continue
         own = {i for i, w in enumerate(light) if _inside(p, w)}
         if not own:
             continue

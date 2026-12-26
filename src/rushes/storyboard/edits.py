@@ -290,7 +290,8 @@ def words_of(doc: dict, files: dict[str, list[dict]], unclean: dict[str, dict] |
     ``unclean``: file -> the words without a clean start or end (``read.edge_words``)."""
     out = {}
     for b in [*doc["beats"], *doc["left_out"]]:
-        at, rows = b["at"], files.get(b["at"]["file"]) or []
+        at = b["at"]
+        rows = (files.get(at["file"]) or []) if b["heard"]["text"] else []
         mine = [k for k, w in enumerate(rows) if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
         inside = [rows[k] for k in mine]
         bad = (unclean or {}).get(b["at"]["file"]) or {}

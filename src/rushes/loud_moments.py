@@ -11,13 +11,14 @@ Invariants:
 - The lead of quiet before the sound never reaches into a word. Test: tests/test_loud_moments.py::test_the_lead_stays_out_of_the_word_before
 - A picture that is black for ``BLACK_S`` or longer is never in what is kept while there is anything to see; a short fade in
   the footage may stay. Test: tests/test_loud_moments.py::test_what_is_kept_has_a_picture
+- A doubtful line cannot put a black picture back. Test: tests/test_one_speech_rule.py::test_a_doubtful_line_does_not_bring_back_black_video
 
 Pure functions, numpy only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -169,20 +170,42 @@ def chosen(y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Sp
 
 
 def moments(
-    y: np.ndarray, rate: int, words: Sequence[dict], most: float, black: Callable[[float, float], list[Span]]
+    y: np.ndarray,
+    rate: int,
+    words: Sequence[dict],
+    most: float,
+    black: Callable[[float, float], list[Span]],
+    *,
+    sound: list[Span] | None = None,
 ) -> list[Moment]:
     """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span with a black picture,
-    however short."""
+    however short. Without a voice to measure against, keep the stretches the sound alone would select."""
     out = []
-    for span, gap in find(y, rate, words):
+    spans = find(y, rate, words) if sound is None else [(s, s) for s in sound]
+    for span, gap in spans:
         dark: list[Span] = []
         for a, b in sorted(black(*span)):
             if dark and a - dark[-1][1] < FLASH_S:
                 a = dark.pop()[0]
             dark.append((a, b))
         dark = [(a, b) for a, b in dark if b - a >= BLACK_S]
-        kept = chosen(y, rate, span, most, dark)
+        kept = chosen(y, rate, span, most if sound is None else span[1] - span[0], dark)
         rest = [(a, b, MORE) for a, b in minus([span], sorted([kept, *dark]))]
         rest += [(a, b, BLACK) for a, b in minus(dark, [kept])]
         out.append(Moment(span, gap, kept, sorted(r for r in rest if r[1] - r[0] >= LEAST_S)))
     return out
+
+
+def over_black(sents: list[dict], doubted: Collection[int], parts: list[Moment], heard: list[dict]) -> set[int]:
+    """Doubtful lines that would put a long stretch of black picture back into the edit."""
+    dark = [(a, b) for m in parts for a, b, why in m.rest if why == BLACK]
+    if not dark or not doubted:
+        return set()
+    known = {w["i"] for w in heard}
+    return {
+        s["id"]
+        for s in sents
+        if s["id"] in doubted
+        and any(s["t0"] < b and s["t1"] > a for a, b in dark)
+        and known.isdisjoint(range(s["w0"], s["w1"] + 1))
+    }

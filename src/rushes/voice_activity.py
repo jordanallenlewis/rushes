@@ -16,6 +16,7 @@ Invariants:
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
 - A sentence over loud sound is made up only when no voice is heard and it is the recogniser's own hint written back
   (``rushes.primers``). Anything less is doubted, never taken out. Test: tests/test_loud_moments.py::test_real_words_over_loud_sound_stay_and_are_listed
+- Doubtful lines alone set no voice level. Test: tests/test_one_speech_rule.py::test_a_doubtful_line_alone_does_not_shorten_the_action
 - No detector is not the same as nobody heard. Test: tests/test_loud_moments.py::test_without_a_detector_nothing_is_left_out
 """
 
@@ -143,10 +144,8 @@ def voice_of(path: Path, words: list[dict], sents: list[dict], heard: list[dict]
         return Voice(heard, set(), set())
     over = over_noise(path, words, sents)
     hint = over & hinted(words, sents, lang)
-    apart = over if any(s["id"] not in over for s in sents) else hint
-    return Voice(
-        [w for s in sents if s["id"] not in apart for w in words[s["w0"] : s["w1"] + 1]], over if apart is hint else set(), hint
-    )
+    softer = [w for s in sents if s["id"] not in over for w in words[s["w0"] : s["w1"] + 1]]
+    return Voice(softer, set() if softer else over, hint)
 
 
 AS_LOUD_DB = 10.0

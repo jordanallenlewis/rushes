@@ -143,6 +143,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
         ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
         gone, made_up = removed_words(r, sents, prof), set(r.get("made_up") or [])
         unvoiced = set(r.get("unvoiced") or [])
+        on_black = set(r.get("on_black") or [])
         # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
         no_start, no_end = (
             {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
@@ -157,6 +158,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             # words the noise hides often come without a full stop: that says nothing about how the recording ends
             if s is sents[-1] and not unvoiced.issuperset(range(s["w0"], s["w1"] + 1)) and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
+            if on_black.issuperset(idx):
+                flag = "on_black"
             whole = _apart(words, idx, r.get("unclear") or [])
             parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
             for n, part in enumerate(parts):
@@ -193,7 +196,7 @@ def _loud(r: dict, said: list[dict]) -> list[dict]:
     """The loud moments nobody talks over, each a part of its own; what the cut would not play of them is left out: the rest
     of a long one, and one between two lines (of ``said``) that are left out themselves."""
     out = []
-    said = [u for u in said if u["flag"] != "made_up"]  # nobody said it: it says nothing about the moment
+    said = [u for u in said if u["flag"] not in ("made_up", "on_black")]
     for m in r.get("loud") or []:
         first, last = m["kept"] or (m["rest"][0][0], m["rest"][-1][1])
         near = [u for u in said if u["t1"] <= first + 0.5][-1:] + [u for u in said if u["t0"] >= last - 0.5][:1]
@@ -789,6 +792,7 @@ FLAG_WHY = {
     "around": loud_moments.AROUND_OUT,
     "more": loud_moments.MORE,
     "black": loud_moments.BLACK,
+    "on_black": "the picture is black here and no voice can be heard",
 }
 LOUD_TITLE = "The loud moment"
 UNCLEAR_TITLE = "Speech not understood"

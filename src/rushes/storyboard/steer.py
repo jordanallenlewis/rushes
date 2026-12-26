@@ -52,7 +52,8 @@ WORDS_MOST = 2000
 # What a storyboard is made from in a style. Another value makes the storyboard on disk an old one.
 STYLE_KEYS = (
     "audio.music", "broll.enabled", "broll.inserts", "broll.library", "cut.false_starts", "cut.filler_words",
-    "cut.fillers", "cut.loud_max_s", "cut.loud_moments", "cut.max_pause", "cut.repeats", "cut.selector", "cut.selector_target_s", "cut.shot_max_s", "cut.target_s",
+    "cut.fillers", "cut.loud_max_s", "cut.loud_moments", "cut.max_pause", "cut.pre_roll", "cut.post_roll", "cut.silence_db",
+    "cut.repeats", "cut.selector", "cut.selector_target_s", "cut.shot_max_s", "cut.target_s",
     "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.enabled", "plan.chapter_every",
     "retakes.editor_phrases", "retakes.enabled", "retakes.filler_words", "retakes.min_shared_words", "sound.music",
     "sound.music_mood", "sound.music_where", "style.notes", "transcribe.language", "transcribe.sentence_gap",

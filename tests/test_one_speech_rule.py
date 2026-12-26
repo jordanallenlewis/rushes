@@ -11,11 +11,11 @@ import pytest
 import soundfile as sf
 
 from rushes import loud_moments
-from rushes.artifacts import write_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines import asr
 from rushes.stages import transcribe as T
 from rushes.stages.cut import build_edl
-from rushes.storyboard import board, edits, propose, read
+from rushes.storyboard import approve, bind, board, edits, pins, propose, read
 
 from .storyboard_look import profile, row, shot
 from .test_edges import _cut_ctx
@@ -38,7 +38,7 @@ def heard(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "align_mode", lambda ctx, engine, exact=False: ("none", "not in this test"))
     monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "aligned"))
 
-    def make(extra, spans=VOICE, loud=ROAR, edits=None, count=COUNTDOWN):
+    def make(extra, spans=VOICE, loud=ROAR, edits=None, count=COUNTDOWN, lang="en"):
         written = sorted([*count, *extra], key=lambda w: w[1])
         said = lambda *_: asr.AsrRes([{"w": w, "t0": a, "t1": b} for w, a, b in written], "en", version="1")  # noqa: E731
         monkeypatch.setattr(
@@ -51,9 +51,9 @@ def heard(tmp_path, monkeypatch):
         ):
             monkeypatch.setattr(where, lambda _wav: spans)
         ctx = _cut_ctx(tmp_path, COUNTDOWN, [], SECONDS, edits=edits)
-        ctx.profile.values["cut.end_complete_within_s"] = 0.0
+        ctx.profile.values.update({"cut.end_complete_within_s": 0.0, "transcribe.language": lang})
         for name in ("voice.wav", "voice16.wav"):
-            sf.write(ctx.w(name), _noise(loud, SECONDS, VOICE if count else []), RATE)
+            sf.write(ctx.w(name), _noise(loud, SECONDS, [(a, b) for _, a, b in count]), RATE)
         got = T.hear(ctx, ctx.w("voice16.wav"), "faster-whisper", "none")
         words = [dict(w, i=i) for i, w in enumerate(got["words"])]
         write_artifact(ctx.w("words.json"), "words", words)
@@ -63,21 +63,35 @@ def heard(tmp_path, monkeypatch):
     return make
 
 
-def _storyboard(tmp_path, ctx):
+def _storyboard(tmp_path, ctx, kind="sound"):
     """The storyboard the light read makes of the same sound."""
     folder = tmp_path / "look"
     folder.mkdir()
     for name in ("voice24.wav", "heard16.wav"):
         sf.write(folder / name, sf.read(ctx.w("voice16.wav"))[0], RATE)
     r = row(
-        "take.mp4", "talk", [], [shot(0.0, SECONDS, 0.0)], SECONDS, dir=str(folder), path=str(folder / "take.mp4"), kind="sound"
+        "take.mp4", "talk", [], [shot(0.0, SECONDS, 0.0)], SECONDS, dir=str(folder), path=str(ctx.take / "take.mp4"), kind=kind
     )
-    got = read.hear_words(r, ctx.for_stage("storyboard"), 1)
-    r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "unvoiced": got.get("unvoiced", [])}
-    r["loud"] = read.loud_parts(r, 8.0)
+    reader = read.Reader(ctx, threads=1)
+    reader.rows = [r]
+    reader.words()
+    assert not r["problem"]
+    if kind == "video":
+        read.give_roles([r])
     look, prof = {"files": [r], "library": []}, profile()
     units = board.units_of(look, prof)
-    return got, board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+    return r, board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+
+
+def _approved(ctx, row, doc, entries=None):
+    files = {row["name"]: row["words"]}
+    said = edits.words_of(doc, files)
+    frozen = approve._frozen((doc, "proposal", entries or {}, said, files), None, "talking-head", "person")
+    words = read_artifact(ctx.w("words.json"), "words")
+    rows = bind.fit(frozen, words, read_artifact(ctx.w("ingest.json"), "ingest"))
+    assert not bind.problems(frozen, rows)
+    pins.write(ctx.work, bind.pins_of(frozen, rows))
+    return build_edl(ctx)
 
 
 def _text(words):
@@ -138,6 +152,79 @@ def test_the_hint_is_listed_and_can_be_brought_back_in_the_cut_and_in_the_storyb
     assert "the hint Rushes gives" in hint["why"] and not doc["problems"]
     back = edits.resolve(doc, edits.words_of(doc, {}), {f"beats/{hint['id']}/keep": {"keep": True}})["parts"]
     assert hint["id"] in [p["id"] for p in back if p["keep"]]
+
+
+def test_approval_keeps_the_loud_part_without_the_hint(tmp_path, heard):
+    from rushes.stages.captions import caption_stream
+
+    ctx, _ = heard(ECHO)
+    ordinary = build_edl(ctx)
+    r, doc = _storyboard(tmp_path, ctx)
+    approved = _approved(ctx, r, doc)
+    assert _silent(approved) and approved["kept_sentences"] == ordinary["kept_sentences"]
+    for key in ("src0", "src1"):
+        assert _silent(approved)[0][key] == pytest.approx(_silent(ordinary)[0][key], abs=0.04)
+    assert not approved.get("fade_out_s")
+    assert caption_stream(r["words"], approved, [])[1] == [0, 1, 2]
+    (hint,) = [b for b in doc["left_out"] if b["heard"]["text"]]
+    restored = _approved(ctx, r, doc, {f"beats/{hint['id']}/keep": {"keep": True}})
+    assert 3 in restored["kept_sentences"]
+
+
+def test_approval_of_only_the_sound_keeps_the_hint_out(tmp_path, heard):
+    from rushes.stages.captions import caption_stream
+
+    ctx, _ = heard(ECHO)
+    r, doc = _storyboard(tmp_path, ctx)
+    only = {f"beats/{b['id']}/keep": {"keep": False} for b in doc["beats"] if b["heard"]["text"]}
+    edl = _approved(ctx, r, doc, only)
+    assert edl["kept_sentences"] == [] and caption_stream(r["words"], edl, [])[0] == []
+    assert edl["pieces"][0]["loud"] and _played(edl, 14.0, 21.0) == pytest.approx(7.0)
+
+
+def test_a_doubtful_line_alone_does_not_shorten_the_action(tmp_path, heard):
+    line = _said("Look out, there's another bike.", 12.0, 0.45, 0.4)
+    ctx, _ = heard(line, spans=[], count=[], loud=[(10.0, 25.0)])
+    edl = build_edl(ctx)
+    assert _played(edl, 10.0, 25.0) == pytest.approx(15.0, abs=0.05)
+    assert [u["sid"] for u in edl["unsure"]] == [0]
+    r, doc = _storyboard(tmp_path, ctx, "video")
+    assert doc["problems"] and "bike" in _text(r["words"])
+    approved = _approved(ctx, r, doc)
+    assert _played(approved, 10.0, 25.0) == pytest.approx(15.0, abs=0.05)
+    assert approved["kept_sentences"] == [0]
+
+
+READY = _said("Get ready for the big jump. Three. Two. One.", 1.0, 0.65, 0.5)
+READY_VOICE = [(a, b) for _, a, b in READY]
+
+
+def test_automatic_language_detection_gives_no_hint(tmp_path, heard):
+    line = _said("Today we're here, and I'll show you what we do.", 23.0, 0.4, 0.35)
+    ctx, _ = heard(line, count=READY, spans=READY_VOICE, loud=[(10.0, 32.0)], lang="auto")
+    edl = build_edl(ctx)
+    r, doc = _storyboard(tmp_path, ctx)
+    assert r["language"] == "en" and not r["made_up"]
+    assert doc["problems"] and edl["unsure"]
+    assert _played(_approved(ctx, r, doc), 23.0, 26.9) == pytest.approx(_played(edl, 23.0, 26.9))
+
+
+@pytest.mark.parametrize("count", [READY, []], ids=["countdown", "action-only"])
+def test_a_doubtful_line_does_not_bring_back_black_video(tmp_path, heard, monkeypatch, count):
+    line = _said("Thank you for watching.", 11.85, 0.9, 0.75)
+    ctx, _ = heard(line, count=count, spans=READY_VOICE if count else [], loud=[(10.0, 32.0)])
+    for module in ("rushes.media", "rushes.stages.cut"):
+        monkeypatch.setattr(module + ".black_runs", lambda *_: [(12.0, 15.0)])
+    edl = build_edl(ctx)
+    r, doc = _storyboard(tmp_path, ctx, "video")
+    for cut in (edl, _approved(ctx, r, doc)):
+        assert _played(cut, 12.0, 15.0) == 0
+        assert _played(cut, 10.0, 11.9) == pytest.approx(1.9, abs=0.05)
+    assert any("black" in w for w in edl["warnings"])
+    (line,) = [b for b in doc["left_out"] if "watching" in b["heard"]["text"]]
+    assert "black" in line["why"]
+    restored = _approved(ctx, r, doc, {f"beats/{line['id']}/keep": {"keep": True}})
+    assert _played(restored, 12.0, 15.0) == 3.0
 
 
 def test_the_storyboard_shows_a_doubtful_line_and_the_moment_around_it(tmp_path, heard):
