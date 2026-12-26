@@ -46,9 +46,10 @@ PARTS_EACH = 4  # parts per place, so that the last ones end at about the same t
 LOOK_S = 0.5  # how often the free memory is asked again while a window waits for it
 KEEP_FREE_MB, KEEP_FREE_SHARE = 512.0, 0.05  # left alone for everything else on the computer
 
-# What one ffmpeg takes, measured with FFmpeg 6.1 on H.264 at 180p, 1080p and 2160p with 1 to 8 files and 1 to 4
-# threads: the program, then pictures held, per output and per open recording (its decoder's own, and per thread).
-PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES = 110.0, 100.0, 9.0, 2.2
+# What one ffmpeg takes, measured on H.264 at 180p to 2160p with 1 to 8 files and 1 to 4 threads: the program, then
+# pictures held, per output and per open recording (its decoder's own, and per thread). FFmpeg 7.1, which queues more
+# pictures between its parts than 6.1 (9 per open recording there).
+PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES = 110.0, 108.0, 18.5, 2.2
 LAYER_PICTURES = 12.0  # an overlay: its decoder and the blend in full colour
 CARD_PICTURES, CARD_MB, CARD_SHARE = 24, 150.0, 0.7  # on the graphics card: per open recording, per program; of what is free
 

@@ -111,6 +111,7 @@ READERS = frozenset(
         "tests/test_ui_mock_keys.py",
         "tests/test_wait_for_hub.py",
         "tests/test_wheel_ui.py",
+        "tests/test_workfiles.py",
     }
 )
 TOP = frozenset(place.rstrip("/") for place in affected.OUTSIDE)  # each is a folder or file of the repository's root

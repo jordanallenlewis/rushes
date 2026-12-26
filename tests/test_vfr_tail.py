@@ -148,7 +148,8 @@ def test_the_warning_names_the_recording_that_ends_and_the_frames_it_is_held_in(
     S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, warn=told.append)
     enc = mezzanine_encoder("ffv1", "yuv420p")
     shown = grey("-copyts", "-start_at_zero", "-i", early, "-vf", f"{cfr_filter(FPS)}:start_time=0")
-    end = len(shown)  # what the recording gives without holding anything
+    last = grey("-i", early)[-1]  # some versions of ffmpeg show the last picture for a moment, others never
+    end = shown.index(last) if last in shown else len(shown)
     for f0, f1 in ((0, 250), (150, 200)):
         compose_window(Window(f0 / FPS, f1 / FPS, f0, f1, ()), S, None, enc, tmp_path / "w.mkv")
     assert len(said) == 2 and all(f"early.mkv comes at {end / FPS:.2f} s" in s and "whole.mp4" not in s for s in said)
