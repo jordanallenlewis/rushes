@@ -378,6 +378,9 @@ def test_cache_keys_are_not_read_as_phone_numbers_but_numbers_are():
     assert digest not in gate.outgoing_text({"key": digest, "input": f"edl.json:cut:{digest}"})
     inputs = {"work/edl.json": f"edl.json:cut:{digest}", "work/other.json": digest}
     assert digest not in gate.outgoing_text({"inputs": inputs, "qa_inputs": digest})
+    made_for = {"cut": digest, "storyboard/cut": digest, "scan": "call 555 123 4567"}  # only a whole digest is left out
+    assert gate.outgoing_text({"made_for": made_for}).endswith("call 555 123 4567")
+    assert digest not in gate.outgoing_text({"made_for": made_for})
     for text in ("4111111111111111", "call 415 555 0133", f"key={SECRET}"):
         assert text in gate.outgoing_text({"error": text})
 

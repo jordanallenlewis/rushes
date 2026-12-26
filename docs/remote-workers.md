@@ -24,7 +24,7 @@ A [paired computer](how-to/two-computers.md#check-for-missing-parts) exposes `GE
 `POST /v1/prepare` over the pinned connection. The environment worker and its ordinary bearer token cannot
 install parts. The only request field is `ids`, a list of missing model identifiers. The receiving Rushes checks
 its own registry, reserves free space on the model disk and verifies file sizes and hashes before publishing files.
-A running worker job blocks preparation. A download blocks new worker jobs. Setup never changes the Python
+A running worker job blocks preparation. A download blocks new worker jobs, except while it is paused for disk space. Setup never changes the Python
 environment. Older workers can still answer health checks without supporting preparation.
 
 ## Set up the worker (GPU machine)
@@ -215,7 +215,7 @@ A few details:
   was queued. Later tries send only the seconds still left.
 - **No estimate at selection.** When the worker is already busy at the health check (the engine is chosen without it),
   the notice has no frame count and no time estimate. The stage has not built a request yet.
-- **Only Ctrl-C stops a wait.** A wait can only be interrupted with Ctrl-C; the run then stops like any interrupted
+- **Cancelling stops a wait.** Press Ctrl-C, or cancel the run in the studio; the run then stops like any interrupted
   run, and finished stages stay cached.
 
 The policy is never part of a stage key. It changes when and where a result is made, not the result (the backend class

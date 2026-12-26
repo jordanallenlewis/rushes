@@ -31,7 +31,7 @@ from fractions import Fraction
 import numpy as np
 from scipy.ndimage import maximum_filter1d
 
-from .media import fps_rational
+from .media import source_rate
 
 WIDTH, HEIGHT = 32, 180  # the grey copy: coarse across, fine enough down the picture that a band edge stays one row
 MAX_S = 5.0  # the longest stretch that can be damage
@@ -56,7 +56,7 @@ def near(x: Fraction) -> int:
 
 def on_grid(first: int, end: int, src_fps: float, fps: float) -> tuple[int, int]:
     """The frames ``[a, b)`` at ``fps`` that show the source frames ``[first, end)`` (empty when the rate skips them)."""
-    q = fps_rational(fps) / fps_rational(src_fps)
+    q = source_rate(fps) / source_rate(src_fps)
     return near(first * q), near(end * q)
 
 

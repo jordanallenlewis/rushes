@@ -447,7 +447,8 @@ def _length(s: Sheet, held: set[str], prof: Any) -> dict | None:
         source = str(getattr(prof, "source", {}).get("cut.selector_target_s" if s.speech else "cut.target_s", ""))
         want = float(prof.get("cut.selector_target_s" if s.speech else "cut.target_s", 0) or 0)
         if on and want and source and Path(source).name != "base.toml" and abs(total - want) <= 0.25 * want:
-            known = f"your profile asks for about {clock_text(want)}"
+            who = "this video was set to" if source == "edits.json" else "your profile asks for"
+            known = f"{who} about {clock_text(want)}"
     if total < SHORT_S:
         return None
     choice = str((s.entries.get("strategy/length") or {}).get("choice", ""))

@@ -111,7 +111,7 @@ def _sent(value: Any, outdir: Path) -> Path:
 def _json(path: Path) -> dict:
     try:
         doc = jload(path)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return doc if isinstance(doc, dict) else {}
 

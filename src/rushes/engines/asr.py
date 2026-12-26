@@ -19,6 +19,7 @@ whisper.cpp and sidecar transcripts are not engines: they stay local programs of
 
 Invariants:
 - Feed faster-whisper a one-dimensional float32 waveform. Test: tests/test_transcribe_audio.py::test_faster_whisper_is_given_float32_mono_samples
+- Weights that cannot be fetched are named in plain words, and no other device is tried. Test: tests/test_speech_model.py::test_the_recogniser_names_the_missing_model
 - Skip alignment for a one-frame remainder without losing earlier words. Test: tests/test_transcribe_audio.py::test_a_last_window_too_short_to_align_gets_no_words_instead_of_failing
 """
 
@@ -245,15 +246,22 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     which = (req.model, *threads.values())
     model = loaded.get(which) if loaded is not None else None
     if model is None:
-        with _quiet_hub():
-            model = _aligned_model_class(WhisperModel)(
-                req.model,
-                device=device,
-                compute_type=ctype,
-                download_root=os.environ.get("RUSHES_MODELS"),
-                revision=MODEL_REVISIONS.get(req.model),
-                **threads,
-            )
+        try:
+            with _quiet_hub():
+                model = _aligned_model_class(WhisperModel)(
+                    req.model,
+                    device=device,
+                    compute_type=ctype,
+                    download_root=os.environ.get("RUSHES_MODELS"),
+                    revision=MODEL_REVISIONS.get(req.model),
+                    **threads,
+                )
+        except Exception as e:
+            from ..speech_model import unavailable  # noqa: PLC0415
+
+            if (failed := unavailable(e, req.model)) is None:
+                raise
+            raise failed from e
     if loaded is not None:
         loaded[which] = model
     try:

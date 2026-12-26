@@ -117,9 +117,16 @@
             "enum": [
               "paper",
               "ink",
-              "icons"
+              "icons",
+              "numbers"
             ],
-            "description": "what it is made of (scenes.style)"
+            "description": "what it is made of (scenes.style); numbers: a picture of a table"
+          },
+          "table": {
+            "type": "object",
+            "required": ["file", "sha256"],
+            "properties": {"file": {"type": "string"}, "sha256": {"type": "string"}},
+            "description": "the table a picture of numbers was drawn from"
           },
           "style_why": {
             "type": "string",

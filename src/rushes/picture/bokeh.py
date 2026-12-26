@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -46,6 +47,7 @@ from .skin import luma
 __all__ = [
     "band_range",
     "band_range_luma",
+    "clamp_unseen",
     "composite",
     "composite_yuv",
     "composite_yuv_backgrounds",
@@ -61,6 +63,7 @@ __all__ = [
     "refine_alpha",
     "sharpen_face",
     "subject_luma_range",
+    "visible_grain",
 ]
 
 GAMMA = 2.2  # sRGB-like transfer to linear light and back
@@ -74,6 +77,10 @@ RANGE_TOL = 0.05  # band_range: allowed excess over the local [min, max] luma
 SUBJECT_REACH = 24  # composite_yuv: px (at 1920 wide, at least 12) of subject whose luma range bounds an edge's foreground
 SUBJECT_ALPHA = 0.95  # definite subject samples; lower-alpha targets cannot define their own foreground range
 REC709 = np.array([0.2126, 0.7152, 0.0722], np.float32)
+# The smallest step of luma an eye can tell from black and from white, as a share of the legal range: one unit of CIE
+# lightness (L*), which is a wide step in black and a narrow one in white.
+BLACK_STEP = (1.0 / 903.3) ** (1.0 / GAMMA)
+WHITE_STEP = 1.0 - ((99.0 + 16.0) / 116.0) ** (3.0 / GAMMA)
 FOCUS_EMA = 0.8  # weight of the previous frame's focus disparity (no focus breathing)
 MIN_PX = 64  # pixels needed to measure the focus or the far plane
 
@@ -199,8 +206,8 @@ def composite_yuv(
     lets the miss through as subject, a sharp sliver brighter than both sides; the subject range blurs it.
 
     ``return_clipped`` marks band samples the composite pushed out of the legal range: further out than the source
-    sample itself, by more than the half code rounding absorbs.  Camera footroom (luma stored below code 16) that is
-    clamped to black is the source's own excursion, not a clip.
+    sample itself, by more than the half code rounding absorbs.  Whether it shows is `band_range_luma`'s question.
+    Camera footroom (luma stored below code 16) that is clamped to black is the source's own excursion, not a clip.
 
     Before any of that the subject side of the band (alpha >= 0.5) is made consistent with the frame
     (`consistent_alpha_yuv`, bokeh/2's `refine_alpha` consistency step on luma): a sample outside every estimate of
@@ -626,6 +633,40 @@ def band_range(
     return int((bad | clipped).sum()), int(bc.sum()), int(clipped.sum())
 
 
+def clamp_unseen(out: Any, belongs: Any) -> Any:
+    """Where a clamp of the added noise changed nothing an eye can see, on luma in [0, 1] (numpy or torch): ``out`` is what
+    ``belongs`` there to within the smallest step an eye can tell in black (`BLACK_STEP`) or, for single noisy pixels,
+    twice that step in white (`WHITE_STEP`). Asked only close to black or white, the only places noise gets there."""
+    off = abs(out - belongs)
+    black = (out <= 2.0 * BLACK_STEP) & (belongs <= 2.0 * BLACK_STEP) & (off < BLACK_STEP)
+    white = (out >= 1.0 - BLACK_STEP) & (belongs >= 1.0 - BLACK_STEP) & (off < 2.0 * WHITE_STEP)
+    return black | white
+
+
+def visible_grain(proxy: Any, marked: Any, alpha: Any, out: Any, source: Any, background: Any, off: float, span: float) -> Any:
+    """Keep a marked proxy cell only if a clamped grain sample in its full-size footprint shows."""
+    h, w = proxy.shape
+    H, W = alpha.shape
+    rows, cols = np.nonzero(proxy) if isinstance(proxy, np.ndarray) else proxy.nonzero(as_tuple=True)
+    if len(rows) == 0:
+        return proxy
+    top, left = rows * H // h, cols * W // w
+    bottom, right = (rows + 1) * H, (cols + 1) * W
+    seen = ~proxy[rows, cols]
+    for dy in range((H + h - 1) // h + bool(H % h)):
+        y = (top + dy).clip(0, H - 1)
+        for dx in range((W + w - 1) // w + bool(W % w)):
+            x = (left + dx).clip(0, W - 1)
+            hit = marked[y, x] & (y * h < bottom) & (x * w < right)
+            a = alpha[y, x]
+            ys = ((source[y, x] - off) / span).clip(0, 1)
+            yb = ((background[y, x] - off) / span).clip(0, 1)
+            yo = ((out[y, x] - off) / span).clip(0, 1)
+            seen |= hit & ~clamp_unseen(yo, a * ys + (1.0 - a) * yb)
+    proxy[rows, cols] = seen
+    return proxy
+
+
 def band_range_luma(
     out: np.ndarray,
     alpha: np.ndarray,
@@ -633,12 +674,17 @@ def band_range_luma(
     frame: np.ndarray,
     quantum: float = 0.0,
     clipped: np.ndarray | None = None,
+    grain: np.ndarray | None = None,
 ) -> tuple[int, int, int]:
     """`band_range` on float32 luma maps in [0, 1], avoiding three full RGB frames in the YUV fast path.
 
     ``quantum`` is the normalised spacing of the stored luma codes.  The output and source have each been rounded,
     so their relative error can be one code value; include that uncertainty at the range boundary rather than
     counting an encoding-rounding tie as a picture defect.
+
+    A ``clipped`` pixel always counts. One of ``grain``, where only the added noise left the range, counts unless the
+    clamp changed nothing an eye can see (`clamp_unseen`): the output there is what belongs there, a plain composite of
+    the source and the blurred background.
     """
     a = np.asarray(alpha, np.float32)
     band = (a >= EDGE_LO) & (a < 1.0)
@@ -649,7 +695,8 @@ def band_range_luma(
     H, W = a.shape
     size = 2 * r + 1
     clipped_map = np.zeros_like(band) if clipped is None else np.asarray(clipped, bool)
-    if clipped_map.shape != band.shape:
+    grain_map = np.zeros_like(band) if grain is None else np.asarray(grain, bool)
+    if clipped_map.shape != band.shape or grain_map.shape != band.shape:
         raise ValueError("band_range_luma: clipped map and alpha must have the same shape")
     bad = total = clipped_total = 0
     rows, cols = np.nonzero(band)
@@ -668,7 +715,8 @@ def band_range_luma(
             lo = np.minimum(ndi.minimum_filter(np.where(sub, ys[ext], np.inf), size), ndi.minimum_filter(yb[ext], size))
             hi = np.maximum(ndi.maximum_filter(np.where(sub, ys[ext], -np.inf), size), ndi.maximum_filter(yb[ext], size))
             tolerance = RANGE_TOL + quantum
-            clipped_core = bc & clipped_map[core]
+            belongs = a[core] * ys[core] + (1.0 - a[core]) * yb[core]
+            clipped_core = bc & (clipped_map[core] | (grain_map[core] & ~clamp_unseen(yo[core], belongs)))
             fail = bc & ((yo[core] < lo[inner] - tolerance) | (yo[core] > hi[inner] + tolerance))
             bad += int((fail | clipped_core).sum())
             total += int(bc.sum())

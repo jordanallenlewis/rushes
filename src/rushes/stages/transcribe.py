@@ -424,6 +424,10 @@ def _ts(s: str) -> float:
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
+def sidecar_words(path: Path) -> list[dict]:
+    return join_words(sorted(read_sidecar(path), key=lambda w: w["t0"]))
+
+
 def read_sidecar(p: Path) -> list[dict]:
     """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue."""
     if p.suffix == ".json":
@@ -635,6 +639,13 @@ def faster_whisper_model(ctx: Ctx) -> str:
     return profile_model(ctx.p)
 
 
+def faster_whisper_here() -> bool:
+    """Whether faster-whisper is installed on this computer."""
+    import importlib.util  # noqa: PLC0415
+
+    return "faster_whisper" in sys.modules or importlib.util.find_spec("faster_whisper") is not None
+
+
 def faster_whisper(
     ctx: Ctx,
     wav16: Path,
@@ -647,13 +658,11 @@ def faster_whisper(
     """faster-whisper through the ``asr`` engine family (ADR 0020): a remote worker with CUDA first when one is
     configured, then this machine's CUDA, then its CPU, with the busy policy and fallbacks recorded. ``local``: this
     computer only, on every thread of the caller's share."""
-    import importlib.util  # noqa: PLC0415
-
     from ..engines.asr import AsrReq  # noqa: PLC0415
     from ..engines.ports import EngineError  # noqa: PLC0415
+    from ..speech_model import REASON, NoSpeechModel  # noqa: PLC0415
 
-    have = "faster_whisper" in sys.modules or importlib.util.find_spec("faster_whisper") is not None
-    if not have and not _a_worker():
+    if not faster_whisper_here() and not _a_worker():
         raise StageFailed(
             'faster-whisper is not installed: pip install "rushes[asr]"',
             kind="missing_tool",
@@ -680,6 +689,8 @@ def faster_whisper(
     try:
         result = bound.run(req, ctx)
     except EngineError as e:
+        if e.cause == REASON:
+            raise NoSpeechModel(e.message, e.fix) from e
         raise StageFailed(
             f"transcribe: {e.message}",
             kind=e.envelope_kind,
@@ -791,6 +802,7 @@ def _check_transcript(
     speech = speech_spans(wav)
     duration = sf.info(wav).duration
     here: dict[str, Any] = {"local": True} if local else {}
+    ear = voice_activity.Ear(wav, voice)
 
     def decode(around: tuple[float, float], start: float, end: float) -> list[dict]:
         log(f"transcribe: checking speech again from {start:.2f}s to {end:.2f}s")
@@ -816,7 +828,7 @@ def _check_transcript(
             for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
                 if key in word:
                     word[key] += first
-        new = voice_activity.spoken(new, voice)
+        new = ear.spoken(new)
         middle = [(w["t0"] + w["t1"]) / 2 for w in new]  # only what lies in the stretch itself; a word at its edge ends there
         lead = [w for w, m in zip(new, middle) if m < start]
         trail = [w for w, m in zip(new, middle) if m > end]
@@ -839,7 +851,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 2  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -898,7 +910,9 @@ def _hear(
         words = _in_time(words, sf.info(wav16).duration)
     if amode == "ctc" and words:
         words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
-    said = voice_activity.spoken(words, spans)  # after the aligner, which hears a voice too quiet for the detector
+    if spans is None and words:
+        log("Rushes could not check for a voice, so it kept the words.")
+    said = voice_activity.Ear(wav16, spans).spoken(words)  # after the aligner, which hears a voice too quiet for the detector
     left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
     words, gaps = said, []
     if wav16.is_file():
@@ -1076,7 +1090,7 @@ def transcribe(ctx: Ctx) -> None:
                 "engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder",
                 detail="Add a transcript to the project folder.",
             )
-        words = join_words(sorted(read_sidecar(side), key=lambda w: w["t0"]))
+        words = sidecar_words(side)
         if amode == "ctc" and words:
             if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
                 words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
@@ -1157,6 +1171,7 @@ def transcribe(ctx: Ctx) -> None:
             **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
             **({"dtw": dtw_preset(_whisper_cpp_model(ctx))} if eng == "whisper.cpp" and amode != "ctc" else {}),
             "unheard": unheard,
+            **({"voice_checked": True} if eng in ("whisper.cpp", "faster-whisper") and voice_activity.has_detector() else {}),
             **({"speech_gaps": gaps} if gaps else {}),
             **from_board,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),

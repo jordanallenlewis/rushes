@@ -50,7 +50,8 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 The storyboard and this stage listen with the same function (`rushes.stages.transcribe.hear`): the same sound, recogniser,
 model, prompt, alignment and checks. The storyboard keeps what it heard in
 `<take>/_rushes/.look/<file>/words-<key>.json`. This stage takes that transcript when the sound and the settings are the
-same (`transcribe.json` `from: "storyboard"`). Otherwise it listens itself. Either way it names the words the storyboard
+same (`transcribe.json` `from: "storyboard"`). Otherwise it listens itself. The storyboard always listens on this computer,
+never on a worker. Either way it names the words the storyboard
 does not have, apart from an "uh" or a word heard as another one, in a notice and in `transcribe.json` `heard_more`.
 
 - **What counts as the same sound.** Mono, stereo and 5.1, at any sample rate; the level does not matter. A clip of a joined
@@ -58,10 +59,10 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
   their sound (which can be shorter than their picture). Its words get the times of the joined sound. Another microphone or
   another sound track is another sound.
 - **Joined clips.** Each clip's transcript is taken on its own. A clip nobody speaks in, or without a sound track, has an
-  empty one. If one clip has none (its kept file is damaged, or there was too little voice in it for the storyboard), only
+  empty one. If one clip has no saved transcript or its file is damaged, only
   that clip is listened to here; `listened_to` names it. If the sound of one clip is not found, the whole take is listened
   to. So is a take in which the storyboard heard nobody.
-- **A storyboard made after the edit.** When a person approves a storyboard that heard other words than the finished
+- **A storyboard made after the edit.** When a person or an agent approves a storyboard that heard other words than the finished
   transcript, the next run takes the storyboard's words, so the parts fit what was approved. With the same words nothing is
   made again; a joined take of which the storyboard skipped a clip is transcribed once more, because the two cannot be
   compared.
@@ -70,16 +71,47 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
 
 Random second tries start from a fixed seed, and the number of processor threads does not change the words.
 
-A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody are left out, in the
-storyboard and here, unless the aligner found their letters; one or two words of a spoken sentence always stay. A notice and
-`no_voice` in `transcribe.json` name what the first listening left out for this: a voice far below the noise can be among it. Without the detector
+The storyboard and the cut listen to the same sound in the same way. Even a short countdown counts as talking.
+A recogniser can make up words over an engine or music. Rushes checks a line again when it hears no voice or the
+voice it hears lasts less time than the words. A quiet or distant voice can be hard to hear, so the words stay
+when the evidence is unclear. A line goes only when all of these hold.
+
+- the aligner did not find the letters of most of its words;
+- the detector, asked again about this line with the sound raised to a usual level and the rumble taken out, hears no voice
+  long enough for these words (0.06 s for each);
+- one thing more says that it is made up: the aligner looked and found nothing, most words last 0.04 s or less, it is the
+  same few words over and over, the sound there is 1 dB or more over the voice of the recording (its median level), nothing moves in it (an
+  empty room), or nobody is heard in the whole recording.
+
+Words with impossible times also go where the detector took a crack in the noise for a short voice; beside a voice long
+enough to have said them they stay. A notice and `no_voice`
+in `transcribe.json` name what the first listening left out: a voice far below the noise can be among it. Without the detector
 (it comes with faster-whisper) everything stays.
 
-Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
+Earlier measurements without the aligner on 15 voices (the sample take, readers, telephone and meeting recordings) in 19 versions each, as
+they are and after a nearer voice, 35,910 words in all. Words of real speech left out:
+
+| Version | By the detector alone | With a second check |
+|---|---|---|
+| as recorded | 16 | 3 |
+| 20 to 45 dB quieter | 1059 | 22 |
+| 55 dB quieter | 1420 | 25 |
+| far away in a hard room, and with a fan in it | 1253 | 37 |
+| beside an engine, a fan or a roar up to as loud as the voice | 1078 | 36 |
+| beside one 5 dB louder than the voice | 1312 | 256 |
+
+Of 46 made-up words at an ordinary pace over 20 s of engine, fan, crowd, music, roar or launch, each louder than the voice,
+none stayed. Not every real word is safe: 379 of the 35,910 are lost
+(6,138 by the detector alone), most of them under noise louder than the voice, and none that the detector alone kept. And
+without the aligner, made-up words over a sound that is no louder than the voice are mostly kept, because a far-away voice
+looks the same to the detector; before, they were left out. With the aligner (`rushes models fetch --core`) they go.
+
+Speech without words is listened to again (this too needs the detector), in short pieces and with the clean prompt: first with a few seconds of sound
 around the piece, then, where that did not help, the piece on its own. Words with impossible times (one that lasts 2 s,
 several squeezed together) are heard again once. A piece that brings back missed speech is taken even if an "uh" in it is
 lost; a word at its edge is not written twice. There are at most four tries of each kind, or one per minute of a recording
-longer than four minutes. What is still not understood is in `transcribe.json` `speech_gaps`. The storyboard shows it among
+longer than four minutes. What is still wrong is a warning ("Check the transcript at ... seconds", at most five), and speech without words is in
+`transcribe.json` `speech_gaps`. The storyboard shows it among
 the parts it leaves out ("Speech not understood"), where it can be brought back; a loud moment inside it is a part of its own.
 
 | Heard (small.en, CPU) | Storyboard | Full transcript |
@@ -89,7 +121,7 @@ the parts it leaves out ("Speech not understood"), where it can be brought back;
 
 ## Profile keys it reads
 
-`[transcribe]`, `hardware.accel`, and `lint.proper`.
+`[transcribe]`, `hardware.accel`, and `lint.proper`. Also `cut.fillers`, `cut.repeats` and `cut.false_starts` (they switch `verbatim` and `align` on), `screen.source`, and the texts the names are taken from (`transcribe.vocabulary`, below).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -112,10 +144,10 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 ## Inputs and outputs
 
 - Input: `work/voice.wav`, and a sidecar file in the take folder if present. Sidecar names, in order: `transcript.json`, `words.json`, `transcript.srt`, `transcript.vtt`.
-- `work/words.json`: `{schema, words: [{i, w, t0, t1}]}`.
+- `work/words.json`: `{schema, words: [{i, w, t0, t1}]}` (more fields when the words were aligned, below).
 - `work/sentences.json`: `{schema, sentences: [{id, w0, w1, t0, t1, text}]}`.
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.
-- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped; a broken-off word such as "fi-" before "fifth" is listed too when no letter of it is heard and there is no time for it between the words around it, a drawn-out word before it not counted as time, #1064): they stay in `words.json` and the sentences, marked `unheard: true`, and captions, false-start trims and the description leave them out. `work/voice16.wav` is the 16 kHz copy fed to the engine.
+- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped; a broken-off word such as "fi-" before "fifth" is listed too when no letter of it is heard and there is no time for it between the words around it, a drawn-out word before it not counted as time, #1064): they stay in `words.json` and the sentences, marked `unheard: true`, so the cut protects the sound under them, and captions, false-start trims and the description leave them out. `speech_gaps` lists speech with no words under it. `work/voice16.wav` is the 16 kHz copy fed to the engine.
 
 Sidecar formats: JSON as `[{"w", "t0", "t1"}]` or `{"words": [...]}`; SRT and VTT cue text is spread evenly across the cue, so word timing from those is approximate.
 
@@ -143,7 +175,7 @@ and full stops in one window and write them in the next, which turned the first 
 sentence. A language without a primer, and `transcribe.language = auto`, get none. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
 written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word
 error rate fell from 0.54 to 0.29 with the names as vocabulary. faster-whisper also skips likely hallucinations in
-silences over 2 s (`hallucination_silence_threshold`). Alignment needs onnxruntime (the `align`
+silences over 2 s (`hallucination_silence_threshold`, not in batched decoding). Alignment needs onnxruntime (the `align`
 extra, also in `rushes[all]`) and the model, which is in the core set:
 
 ```

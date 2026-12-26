@@ -8,8 +8,9 @@ Finds stand-alone moments in the kept speech and renders each as a vertical 9:16
 
 ### Choose them yourself
 
-`edits.json` `"shorts": [{"from": 3, "to": 10}]` makes exactly that Short: from the start of sentence 3 to the end of sentence 10 **in the finished video**. Each entry is one Short, in that order, and the window finder is not asked. A choice wins over the score, `shorts.count`, `shorts.enabled` and the length settings (not over `stages.skip`).
+`edits.json` `"shorts": [{"from": 3, "to": 10}]` makes exactly that Short: from the start of sentence 3 to the end of sentence 10 **in the finished video**. Each entry is one Short, in that order, and the window finder is not asked. These choices override the score, a positive `shorts.count` and the length settings. Both `shorts.enabled = false` and `shorts.count = 0` turn Shorts off and keep your choices for later.
 
+- As soon as the cut is ready, the picker shows the words left in each sentence, even before captions are made.
 - The order is the one of the finished video. With an opening taken from later in the recording, sentence 3 can come before sentence 0, and `{"from": 3, "to": 1}` is then a passage. A line that plays twice (in the opening and in its own place) counts where the passage gets shortest; the studio marks the sentences it uses and says so.
 - A range whose first or last sentence is not in the finished video, or that runs backwards there, is left out and says so: a `notice` event, the run's `warnings`, and `not_made` in `shorts.json`. It is never another passage.
 - When a sentence between the first and the last is not in the finished video, the Short is made without it and says which one: in the run's `warnings`, in the item's `note` in `shorts.json`, and beside the Short in the studio and in `rushes edits shorts`.
@@ -18,19 +19,20 @@ Finds stand-alone moments in the kept speech and renders each as a vertical 9:16
 
 With `shorts.fit = "reframe"` (the default), each Short is built from the master's own picture, not from the raw source:
 
+- **Base.** On a take with a separate camera recording that has a face track, the Short is cut from the camera, with its own grade and redactions (`shorts.base = "auto"`). `main` always takes the main recording, `cam` the camera when there is one.
 - **Picture.** The frames come through the render's window path. Those are the mezzanine pieces when skin or bokeh ran (so the retouch and background blur are kept), or else the source pieces, with redaction and the picture plan (denoise, LUT, eq).
 - **Crop.** A 9:16 crop the full height of the frame, centred on the face from the [analyze](analyze.md) face track. It holds still for each sentence group (`shorts.group_s`). Between groups it eases (smoothstep, at least `shorts.move_s`, never faster than `shorts.max_speed`), or reframes instantly when the group starts on an edit cut, where the jump cut hides it. A hold is split when the subject would leave it, so the face is inside the crop on every frame. Without a face the crop stays centred, or holds its last position. The face is aimed at the middle of the platform's safe width.
 - **Scale.** The crop is applied per frame with `sendcmd` on a `crop`, followed by one lanczos scale. It never uses `zoompan`.
-- **Overlays.** The wide version's overlays are laid out again for vertical, not cropped or shrunk. A text card (lower third, number card) keeps its size in pixels at the Short's width, never below `qa.min_text_px` at 1080 px of width, and sits in the free zone nearest its band; one that cannot stay readable is left out with the reason. A full-screen insert (B-roll) fills the width of its own zone below the face (or above it) and never covers the face; a card shown with it that has no room beside it sits in its corner. The small presenter cut-out is left out, since the Short's own picture is the presenter. Everything stays inside the safe box and clear of the captions, and qa's text-size and overlap checks run on the result.
-- **Captions.** One fixed position for the whole Short, like the master: re-burned last in a band just above the platforms' bottom UI zone and centred in the safe width, clear of the right-hand buttons. `captions.mode = "running"` uses the vertical word-highlight style, or what `captions.highlight` asks for when the profile sets it (`keywords`, `none`); `off` burns no captions; `emphasis` reuses only the cards selected for the master that fall in this window, with their exact words, accent and timing shifted into Short-local time. The master's 16:9 captions are never in the Short.
+- **Overlays.** The wide version's overlays are laid out again for vertical, not cropped or shrunk. The chapter strip, drawn scenes and words shown large are made for the wide frame and never go into a Short. A text card (lower third, number card) keeps its size in pixels at the Short's width, never below `qa.min_text_px` at 1080 px of width, and sits in the free zone nearest its band; one that cannot stay readable is left out with the reason. A full-screen insert (B-roll) fills the width of its own zone below the face (or above it) and never covers the face; a card shown with it that has no room beside it sits in its corner. The small presenter cut-out is left out, since the Short's own picture is the presenter. Everything stays inside the safe box and clear of the captions, and qa's text-size and overlap checks run on the result.
+- **Captions.** One fixed position for the whole Short: re-burned last in a band just above the platforms' bottom UI zone and centred in the safe width, clear of the right-hand buttons. `captions.mode = "running"` uses the vertical word-highlight style, or what `captions.highlight` asks for when the profile sets it (`keywords`, `none`); `off` burns no captions; `emphasis` reuses only the cards selected for the master that fall in this window, with their exact words, accent and timing shifted into Short-local time. The master's 16:9 captions are never in the Short.
 - **Safe zones.** Taken from the vertical platform files: `safe_bottom_px`, `safe_right_px` and `safe_top_px`, stated at 1080x1920. If the profile lists no vertical platform, the built-in `shorts` platform is used.
 
 - **Camera moves are ignored.** The push-ins and punch-ins of the moves stage (`work/moves.json`) are applied to the master only. A Short is cut from the base picture before any move, where the face track is true, so a move is never applied twice and the Short does its own reframing.
-- **Picture-in-picture.** `picture.layout = "pip"` is not carried into a reframed Short (`pip` in `shorts.json` says so); the [camoverlay](camoverlay.md) camera card is left out of a Short with a face (the Short already shows the presenter).
+- **Picture-in-picture.** `picture.layout = "pip"` is not carried into a reframed Short of the main recording (`pip` in `shorts.json` says so); the [camoverlay](camoverlay.md) camera card is left out of a Short with a face (the Short already shows the presenter).
 - **No room.** An overlay that has no room left while others show (the safe box, the caption band and the face all taken) is left out of that Short and listed in `overlays_skipped` with the reason. Overlays shown at the same time never overlap.
 - **Tall sources.** A source taller than 9:16 (a phone frame) is cropped full width, and the crop's height is placed on the face (static for the Short).
 - **Beside the master, not after it.** Shorts never read `out/master.mp4`: they are rebuilt from the layers the master is made of, so the stage starts as soon as those exist and runs alongside the render and qa ([pipeline-order](../explanation/pipeline-order.md)). A master that fails a qa gate does not stop the Shorts, which have their own gates; publishing still needs a passed master.
-- **The mezzanine.** Neither qa nor this stage removes `work/mezz`. The runner removes it at the end of a run only when the whole run succeeded and its own qa stage passed the master (a passed `out/qa.json` left by an earlier run does not count), a reframed Short of this run is done (or none is wanted: chosen ones, or `shorts.enabled` with `shorts.count > 0`; `fit = "reframe"`, not skipped) and `render.keep_mezzanine` is off. A failed or ungated master keeps it for the re-render, and so does a run that stopped before qa or before its Short. A piece that is gone anyway is linked back from the range cache. If it was pruned there too, the Short is built from the source pieces (no skin or bokeh look): a WARNING in the log, a `notice` event (kind `warning`, with the fix), `mezzanine_fallback` in `shorts.json`, and a warning in the review pack.
+- **The mezzanine.** Neither qa nor this stage removes `work/mezz`. The runner removes it at the end of a run only when the whole run succeeded and its own qa stage passed the master (a passed `out/qa.json` left by an earlier run does not count), any requested reframed Shorts are done and `render.keep_mezzanine` is off. A run needs those pieces for Shorts only when the step runs with `shorts.enabled = true`, `shorts.count > 0` and `shorts.fit = "reframe"`. A failed or ungated master keeps it for the re-render, and so does a run that stopped before qa or before its Short. A piece that is gone anyway is linked back from the range cache. If it was pruned there too, the Short is built from the source pieces (no skin or bokeh look): a WARNING in the log, a `notice` event (kind `warning`, with the fix), `mezzanine_fallback` in `shorts.json`, and a warning in the review pack.
 
 `blur` (the source letterboxed on a blurred fill), `crop` (a centre crop) and `pad` (bars) are a single pass from the source. When a Short crosses an after-hook sting, source redactions after it are shifted onto the collapsed A-roll stream before the sting picture is inserted, so their frame ranges still match the final timeline.
 
@@ -42,10 +44,10 @@ With `shorts.fit = "reframe"` (the default), each Short is built from the master
 
 ## Why this tool
 
-- The window finder is deterministic. It keeps only windows between `min_s` and `max_s` seconds of output time, skips windows that open with a connective ("and", "so", "but", "this"), ends on a sentence that finishes with `.` or `!`, and scores on opener strength, filler density, back-references ("as I said", "earlier") and closeness to the middle of the length range. Chosen windows do not overlap.
+- The window finder is deterministic. Only with saved job choices (`llm.routing`) may a model pick the first of the valid windows ([models](../models.md#choosing-services-by-job)). The finder keeps only windows between `min_s` and `max_s` seconds of output time, skips windows that open with a connective ("and", "so", "but", "this"), ends on a sentence that finishes with `.` or `!`, and scores on opener strength, filler density, back-references ("as I said", "earlier") and closeness to the middle of the length range. Chosen windows do not overlap.
 - Rendering reuses the `render` window path and encoder, so the mezzanine, overlays, GPU encoder and CPU fallback behave the same way as for the master.
 - Running captions reuse the chunking rules from [captions](captions.md) in `highlight` style: one line in every fit, with aligned word colour. A line targets 18 characters and is never longer than the upright picture's own safe width allows, measured in the font, size and outline that draw it: a longer one becomes more captions, and a single word too wide for the line is drawn smaller. Emphasis Shorts reuse the selected records from `work/captions.json` instead of selecting a denser set.
-- The crop path is a small renderer of this stage's own. The shared crop+scale renderer of the zoom and moves stages (DESIGN 10.10/10.10b) is meant to take it over.
+- The crop path is a small renderer of this stage's own: the renderer of the moves stage crops at the frame's own aspect, not 9:16.
 
 Alternatives:
 
@@ -60,16 +62,18 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[shorts]`, `captions`, `brand_values`, `picture`, `platforms`, `hardware.accel`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate`, `cache.range_max_gb`, `camoverlay.enabled`, `graphics.enabled` and the mezzanine stages' switches.
+`[shorts]`, `captions`, `brand_values`, `picture`, `platforms`, `llm`, `transcribe.language`, `scan.words`, `scan.secrets`, `scan.pii`, `render.intro`, `hardware.accel`, `hardware.encode`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate`, `cache.range_max_gb`, `camoverlay.enabled`, `graphics.enabled` and the mezzanine stages' switches.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `shorts.count` | `1` | How many clips to cut when none are chosen in `edits.json`. 0 writes an empty list. |
+| `shorts.enabled` | `true` | `false` makes none: an empty list, as with `count = 0`. |
+| `shorts.count` | `1` | How many clips to cut when none are chosen in `edits.json`, 0 to 10. 0 writes an empty list. |
 | `shorts.min_s` | `20.0` | Shortest clip in seconds. |
 | `shorts.max_s` | `60.0` | Longest clip in seconds. |
 | `shorts.width` | `1080` | Clip width. |
 | `shorts.height` | `1920` | Clip height. |
 | `shorts.fit` | `"reframe"` | `reframe`, `blur`, `crop` or `pad`. |
+| `shorts.base` | `"auto"` | reframe: which recording is cropped (`auto`, `main`, `cam`), see above. |
 | `shorts.group_s` | `6.0` | reframe: sentences are grouped until a group lasts this long; the crop holds still per group. |
 | `shorts.move_s` | `0.5` | reframe: the shortest eased move between groups (s). |
 | `shorts.max_speed` | `0.6` | reframe: the fastest crop move, in source frame widths per second. |
@@ -82,12 +86,14 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/ingest.json`, `work/words_out.json`, `work/captions.json`, `work/mix.wav`, `work/picture.json`, `work/sentences.json`, `work/analysis.json`, `work/redact.json`, the mezzanine manifest (when skin or bokeh ran), the overlay manifests and their clips, and the take's `edits.json` (never the master or its qa verdict).
+- Input: `work/edl.json`, `work/ingest.json`, `work/words.json`, `work/trims.json`, `work/transcribe.json`, `work/captions.json`, `work/mix.wav`, `work/picture.json`, `work/sentences.json`, `work/analysis.json`, `work/redact.json`, the mezzanine manifest (when skin or bokeh ran), the overlay manifests and their clips, and the take's `edits.json` (never the master or its qa verdict).
 - `out/short_1.mp4`, `out/short_2.mp4`, ...: the clips, each a little longer than its window (up to 0.2 s before, 0.35 s after).
-- `out/shorts.json`: `{schema, items: [...]}`, one item per Short; with a choice also `chosen` (the choice they were made for) and `not_made` (`from`, `to`, `message`, `fix`). Each item has: window ids, times, score and text; the file and the encoder used; a title taken from the first sentence; `audio` (target, gain, measured LUFS and true peak); `id`, `key` and `rev` (review); and for `reframe`, `crop` (the size, holds with their `crop:` ids and reasons, moves), `overlays` (where each was laid out, with `short_text_px` for cards), `overlays_skipped` (and why), `layout_gates` (text size, overlap, face, captions, safe box), `captions` (the band) and `safe` (the safe box).
+- `out/shorts.json`: `{schema, items: [...]}`, one item per Short; with a choice also `chosen` (the choice they were made for) and `not_made` (`from`, `to`, `message`, `fix`). Each item has: window ids, times, score for an automatic pick, the words left in that window (`text`) and a record of which cut made the clip (`cut_hash`), the file and the encoder used, a title from the start of that text, `audio` (target, gain, measured LUFS and true peak); `id`, `key` and `rev` (review); `generated` (what was generated in it); and for `reframe`, `crop` (the size, holds with their `crop:` ids and reasons, moves), `overlays` (where each was laid out, with `short_text_px` for cards), `overlays_skipped` (and why), `layout_gates` (text size, overlap, face, captions, safe box), `captions` (the band) and `safe` (the safe box).
 - `work/short<N>.ass`, `work/short<N>.wav`, `work/short<N>.crop`: the captions, audio and crop path (a `sendcmd` script) of each clip.
 
-If no window of whole sentences fits the length range, the list is empty and the log says so.
+The stage deletes clips with higher numbers than it made this time. If it makes none, it deletes all the numbered Shorts in `out/`. Skipping the stage leaves the files alone.
+
+If no window of whole sentences fits the length range, the list is empty and the log says so. If Rushes cannot read the cut or the transcript, or finds no words for a chosen clip, it stops before replacing any clips.
 
 ## GPU and hardware
 

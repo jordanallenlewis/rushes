@@ -19,22 +19,28 @@ the result says so (``measured`` False).
 mattes for the ``matte_dropout`` gate. Both work on one small grid (`sample`): RGB uint8 pictures, float 0..1 alphas.
 
 Invariants:
+- Ignore enclosed soft patches while measuring and restoring a missing part. Test: tests/test_matte_dropout.py::test_a_large_doubted_patch_does_not_hide_a_lost_hand
 - Avoid decoding camera frames when the matte shows no suspected loss. Test: tests/test_matte_dropout.py::test_the_same_motion_with_a_correct_matte_is_clean_and_decodes_nothing
 - A hand that actually disappears from the picture must not count as a matte dropout. Test: tests/test_matte_dropout.py::test_a_hand_that_really_goes_away_for_two_frames_is_not_a_dropout
 """
 
 from __future__ import annotations
 
+import itertools
 import warnings
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+if TYPE_CHECKING:
+    from . import pockets
+
 __all__ = ["DROPOUT_VERSION", "HISTORY", "REACH", "Dropout", "find_dropout", "grid", "recovered", "sample", "scan", "suspects"]
 
-DROPOUT_VERSION = 2  # cache boundary: bump when a recovered pixel can change
+DROPOUT_VERSION = 3  # cache boundary: bump when a recovered pixel can change
 REACH = 4  # the part must be there at most this many frames before and after; also the look-ahead of `recovered`
 HISTORY = 24  # earlier frames kept to know the background
 WIDTH = 640  # the measuring grid's width
@@ -165,15 +171,19 @@ def find_dropout(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: in
     """What frame ``i``'s matte lost although the camera still shows it, or None when nothing left and returned."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
+    from . import pockets  # noqa: PLC0415
+
     lo, hi = max(0, i - REACH), min(len(alphas), i + REACH + 1)
-    areas = {k: _area(alphas[k]) for k in range(lo, hi)}
+    patch = pockets.enclosed(alphas[i])
+    outside = ~patch
+    areas = {k: np.count_nonzero((alphas[k] >= 0.5) & outside) / outside.size for k in range(lo, hi)}
     loss = _loss([areas[k] for k in range(lo, hi)], i - lo)
     if loss <= 0.0:
         return None
     nothing = Dropout(None, 0.0, loss)
     h, w = alphas[i].shape
     px = max(1, round(w / 320))
-    on = alphas[i] >= 0.5
+    on = (alphas[i] >= 0.5) | patch
     # The nearest whole mattes on both sides bound where the part can be now.
     whole = areas[i] + 0.5 * loss
     p = next(k for k in range(i - 1, lo - 1, -1) if areas[k] >= whole)
@@ -220,23 +230,36 @@ def find_dropout(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: in
     soft = np.where(core | held, 1.0, soft)
     out = np.zeros((h, w), np.float32)
     out[box] = np.where(union & ndi.binary_dilation(keep, iterations=3 * px), soft, 0.0)
+    out[patch] = 0  # the soft seam can reach past the recovered part
     missing = np.zeros((h, w), bool)
     missing[box] = keep  # The measured loss excludes the soft seam added for recovery.
     return Dropout(out, share, loss, measured=still, missing=missing)
 
 
-def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | None = None) -> Iterator[tuple]:
-    """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back, in order.
+def recovered(
+    items: Iterable[tuple],
+    note: Callable[[int, Dropout], None] | None = None,
+    settled: Callable[[int], None] | None = None,
+    undecided: Callable[[int], None] | None = None,
+) -> Iterator[tuple]:
+    """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back and every half
+    see-through patch made subject or room where the frames around it say which (`rushes.picture.pockets`), in order.
 
-    A frame is passed on at once unless its subject just shrank. Then up to `REACH` later frames are read first, so at
-    most ``REACH + 1`` full-size frames wait here; of earlier ones only the small grid is kept. ``note(frame, dropout)``
-    is told about each frame that was changed."""
+    A frame is passed on at once unless its subject just shrank or such a patch begins. Then up to `REACH` later frames,
+    or `pockets.AHEAD` for a patch, are read first, so at most that many full-size frames and one more wait here; of
+    earlier ones only the small grid is kept. ``note(frame, dropout)`` is told about each frame a part was put back in,
+    ``settled(frame)`` about each one in which a patch got an answer. A patch without one is left as it is and reported to ``undecided``."""
+    from . import pockets  # noqa: PLC0415 - it reads this module's measurements
     from .plate import resize  # noqa: PLC0415
 
     source = iter(items)
     past: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=HISTORY)
+    said: deque[np.ndarray] = deque(maxlen=HISTORY)  # the model's own mattes, with nothing put back: evidence for `pockets`
     recent: deque[float] = deque(maxlen=REACH)
     waiting: deque[tuple[tuple, np.ndarray, np.ndarray]] = deque()
+    patches: deque[np.ndarray | None] = deque()  # of the waiting frames, as far as they were asked for
+    plans: list[pockets.Plan] = []  # ... and what happens to them; none without a doubt
+    before: pockets.Plan | None = None
     shape: tuple[int, int] | None = None
     index, ended = 0, False
 
@@ -253,14 +276,43 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
 
     while waiting or pull():
         item, alpha, rgb = waiting[0]
+        raw = alpha
+        if not patches:
+            patches.append(pockets.half_open(alpha))
+        patch = patches[0]
+        planned = plans[0] if plans else pockets.Plan.empty(alpha.shape) if patch is not None else None
+        if patch is not None and planned is not None:
+            _carry_on(patch, planned, before)
+            if np.any(patch & ~planned.where & ~planned.left):  # a doubt begins
+                while len(waiting) <= pockets.AHEAD and pull():
+                    pass
+                later = [a for _, a, _ in itertools.islice(waiting, len(patches), None)]
+                patches.extend(pockets.half_open(a) for a in later)
+                plans = plans or [planned]
+                plans += [pockets.Plan.empty(alpha.shape) for _ in range(len(waiting) - len(plans))]
+                pockets.plan(
+                    [*said, *(a for _, a, _ in waiting)],
+                    [*(r for _, r in past), *(r for _, _, r in waiting)],
+                    patches,
+                    len(said),
+                    plans,
+                    ended,
+                )
+                planned = plans[0]
+        if undecided is not None and planned is not None and planned.left.any():
+            undecided(index)
         area = _area(alpha)
         # Only reject losses below the absolute floor before lookahead. As in suspects(), find_dropout
         # applies the subject-relative limit to the smaller of the two peaks via _loss.
         if recent and max(recent) - area >= MIN_LOSS:
             while len(waiting) <= REACH and pull():
                 pass
+            # A pocket may have read farther ahead. Only the usual neighbours count as evidence of a lost part.
+            after = list(itertools.islice(waiting, 1, REACH + 1))
             found = find_dropout(
-                [a for a, _ in past] + [a for _, a, _ in waiting], [r for _, r in past] + [r for _, _, r in waiting], len(past)
+                [a for a, _ in past] + [alpha] + [a for _, a, _ in after],
+                [r for _, r in past] + [rgb] + [r for _, _, r in after],
+                len(past),
             )
             if found is not None and found.alpha is not None:
                 low = item[0]
@@ -270,12 +322,36 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
                 area = _area(alpha)
                 if note is not None:
                     note(index, found)
+        if planned is not None and planned.where.any():
+            low = item[0]
+            size = (low.shape[1], low.shape[0])
+            share = np.clip(2.0 * resize(planned.where.astype(np.float32), size), 0.0, 1.0)
+            mixed = low + share * (resize(np.where(planned.where, planned.alpha, alpha), size) * 65535.0 - low)
+            item = (np.rint(np.clip(mixed, 0.0, 65535.0)).astype(low.dtype), *item[1:])
+            if settled is not None:
+                settled(index)
         waiting.popleft()
+        patches.popleft()
+        plans = plans[1:]
+        before = planned
         past.append((alpha, rgb))
+        said.append(raw)
         recent.append(area)
         index += 1
         yield item
         del item  # the consumer's frame: nothing here keeps it
+
+
+def _carry_on(patch: np.ndarray, planned: pockets.Plan, before: pockets.Plan | None) -> None:
+    """A patch that touches one that was judged, on this frame or the one before, is the rest of that doubt: left alone."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    labels, _ = ndi.label(patch)
+    known = planned.where | planned.left
+    if before is not None:
+        known = known | before.where | before.left
+    rest = np.isin(labels, np.unique(labels[known & patch])) & patch & ~planned.where
+    planned.left |= rest
 
 
 def scan(

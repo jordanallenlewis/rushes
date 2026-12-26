@@ -85,7 +85,8 @@ def wall(monkeypatch):
 
     w = SimpleNamespace(now=firewall.Answer("ask", "Windows asks."), after=None, asked=0)
 
-    def allow(host, port):  # noqa: ANN001, ANN202
+    def allow(host, port, shown):  # noqa: ANN001, ANN202
+        assert shown == w.now.id
         w.asked += 1
         w.now = w.after or w.now
         return w.now
@@ -103,18 +104,18 @@ def test_the_firewall_is_asked_before_anything_is_paired(studio, device, wall, m
     body = {"address": tower.sharing.url, "code": code, "share": True}
     with monkeypatch.context() as m:
         m.setattr(workers, "pair", lambda *a, **kw: pytest.fail("the code was sent before the firewall was asked"))
-        for now in (wall.now, wall.public):
+        for now in (wall.public, wall.now):
             wall.now = now
             got = _post(studio, "/api/workers", body)
             assert got["worker"] is None and got["pair"] is None and not got["sharing"]["on"]
             assert got["sharing"]["firewall"]["state"] == now.state and wall.asked == 0
-        wall.now = wall.after = now = wall.public  # No: the same state, said again
-        assert _post(studio, "/api/workers", {**body, "allow": True})["worker"] is None and wall.asked == 1
+        body["allow"] = got["sharing"]["firewall"]["id"]
+        assert _post(studio, "/api/workers", body)["worker"] is None and wall.asked == 1
     state = _ok(studio.get("/api/sharing", headers=AUTH))
     assert state["firewall"]["state"] is None and not state["pairs"] and not share_again.read(share_folder()).on
     assert tower.used_by() == tower.uses() == []
     wall.after = wall.open  # Yes, with the code that is still open: no try was used up
-    got = _post(studio, "/api/workers", {**body, "allow": True})
+    got = _post(studio, "/api/workers", body)
     assert got["pair"] == {"both": True, "reached": True} and got["sharing"]["on"]
 
 
@@ -134,7 +135,7 @@ def test_the_other_direction_waits_for_the_firewall_too(studio, device, wall, mo
     got = _post(studio, f"/api/workers/{wid}/both", {})
     assert got["number"] is None and got["sharing"]["firewall"]["state"] == "ask" and not tower.sharing.pairing.asks()
     wall.after = wall.open
-    assert _post(studio, "/api/sharing", {"on": True, "allow": True})["on"]
+    assert _post(studio, "/api/sharing", {"on": True, "allow": got["sharing"]["firewall"]["id"]})["on"]
     assert _post(studio, f"/api/workers/{wid}/both", {})["number"]
 
 

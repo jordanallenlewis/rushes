@@ -343,8 +343,8 @@ it('lists a device whose owner does not share it with that state, whatever its l
 it('explains the firewall first, goes on only on Continue, and says when No was chosen', async () => {
   const before = { ...app.caps };
   Object.assign(app.caps, { setup: true, workers: true, sharing: true });
-  const none: SharingFirewall = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
-  const ask = { ...none, state: 'ask' as const, text: 'Windows keeps other devices out.', steps: ['Press Continue.', 'Choose Yes.'], scope: 'Only port 8792.' };
+  const none: SharingFirewall = { id: '', state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+  const ask = { ...none, id: 'private', state: 'ask' as const, text: 'Windows keeps other devices out.', steps: ['Press Continue.', 'Choose Yes.'], scope: 'Only port 8792.' };
   const off = { on: false, address: null, code: null, code_s: null, about: '', error: null, firewall: none };
   const on = { ...off, on: true, address: 'https://192.0.2.1:8792', firewall: { ...none, state: 'open' as const, text: 'Others get in.', permission: true } };
   vi.spyOn(app.client, 'hardware').mockResolvedValue(hw());
@@ -366,7 +366,7 @@ it('explains the firewall first, goes on only on Continue, and says when No was 
     let answer!: (s: typeof off) => void;
     set.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     await fireEvent.click(go);
-    expect(set).toHaveBeenLastCalledWith(true, true);
+    expect(set).toHaveBeenLastCalledWith(true, ask.id);
     expect(box).toHaveTextContent('Waiting for your answer');
     answer({ ...off, firewall: { ...ask, text: 'Nothing was changed.' } }); // No
     expect(await screen.findByText(/Nothing was changed/)).toBeVisible();

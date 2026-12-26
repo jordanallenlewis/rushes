@@ -33,7 +33,7 @@ watch = ["ui/src"]
 spokes = { "site" = 1 }
 
 [example.features]
-what = "The list of features, including an approved storyboard the full edit follows, one-line spoken-word captions, opt-in cards, bundled editing guidance, per-job service choices, draft review, live Agent questions, take comparisons, queued changes and co-pilot controls, layered timeline export, local worker discovery, computer names and grouped devices, worker readiness and approved model downloads, sample edit timing, optional desktop NVIDIA support and keeping choices from a finished video"
-rev = 16
+what = "The list of features, including an approved storyboard the full edit follows, one-line spoken-word captions, opt-in cards, bundled editing guidance, per-job service choices, draft review, live Agent questions, take comparisons, queued changes and co-pilot controls, layered timeline export, local worker discovery, computer names and grouped devices, worker readiness and approved model downloads, sample edit timing, charts and maps from a table, optional desktop NVIDIA support and keeping choices from a finished video"
+rev = 17
 watch = ["version"]
-spokes = { "README.md" = 16, "site/index.html" = 16, "site" = 1 }
+spokes = { "README.md" = 17, "site/index.html" = 17, "site" = 1 }

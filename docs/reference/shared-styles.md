@@ -111,7 +111,8 @@ of yours: your settings decide, and their limits hold.
 The description is free text by the author. Rushes shows it as plain text and puts it into no prompt. An agent session
 does not get to see it.
 
-Fonts travel by name. Install a missing font yourself. Your brand's colours and font name go into the file; its name,
+Fonts travel by name. Inter, Instrument Serif, Anton and Abril Fatface come with Rushes for captions; install any other
+missing font yourself. Your brand's colours and font name go into the file; its name,
 links, credits and logo do not.
 
 ### Limits
@@ -208,16 +209,15 @@ rushes profile update quick-cuts                    # shows the difference, asks
 `get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
 terminal and without `--yes` they only show. `sign-in`, `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
 terminal and without `--yes` they are refused. **Nothing but a person at a terminal, or in the studio, can publish**:
-`--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
-people wrote. It can also `get` one when you start it with `rushes mcp --shared-styles`.
+`--yes` does not count there, and an [agent session](../agents.md) can search and look, without the texts other
+people wrote. It can `get` a style only when you start it with `rushes mcp --shared-styles`.
 
 ### What makes it safe
 
-- The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
-  not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
+- The hub signs a list of all versions with their SHA-256. Rushes has the public keys built in (the one in use and the next) and refuses a list that is
+  not signed by one of them, a list with a lower number than one the same key signed before, and a first list that is more than
   three days old. A list past its date is refused, and nothing new is installed until there is a newer one. A list older than three days still counts, but Rushes says how
-  old it is: a site without the key could hold back a newer one that blocks a style. **Until the key
-  exists, Rushes refuses every list and installs nothing.**
+  old it is: a site without the key could hold back a newer one that blocks a style.
 - A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
 - The list also names blocked versions, with a reason. `get`, `try` and `update` say it and stop. A version whose author
   has left is known by its SHA-256. One you have keeps working, offline too, and
@@ -271,13 +271,13 @@ The first start offers the sign-in once, as one folded line under your footage. 
 
 | You want to | Do this |
 |---|---|
-| Find one | The first page has a shelf for each kind of video that somebody shared a style for, and one for the styles the site picked, when it names some. Choose a kind of video, what people watch it on and a pace, or search. Point at a style, focus it or tap its play button to see the sample move. A style without a sample yet is drawn from its settings: its shape, its captions and how often it cuts. The letters are the style's own when this computer has that font |
+| Find one | When there are at least six styles of more than one kind, or the site has picked some, the first page has a shelf for each kind of video and one for the picked ones. Before that it is one list. Choose a kind of video, what people watch it on and a pace, or search. Point at a style, focus it or tap its play button to see the sample move. A style without a sample yet is drawn from its settings: its shape, its captions and how often it cuts. The letters are the style's own when this computer has that font |
 | Keep one for later | **Save** on its page, or the bookmark on its picture. **Saved** lists them, also without the internet. The list is private: it is a file on this computer |
 | Know what it does | Its page says what was measured on the sample, what it does in plain words, and **All settings of this style**: every setting that is different once you have it, read from the style itself. A setting without plain words stands there by its name. Below that is what it changes compared with the style of your newest project; choose another one there |
-| Try it on a video | **Try it on my video** shows the first 30 seconds of the project you had open in this style. It is made on your own computers and nothing is uploaded. Changes you made to that project yourself are not in it. Your project stays exactly as it is. **Not for me** leaves nothing behind |
+| Try it on a video | **Try it on my video** shows the first 30 seconds of the project you had open in this style. It is made on your own computers and nothing is uploaded. Changes you made to that project yourself are not in it. Your project stays exactly as it is. **Not for me** deletes what was made. The style's small text files and a private note that you tried it stay on this computer |
 | Use it | **Use this style** adds the version you are looking at to your styles and, if you like, picks it for that project. It never changes by itself. If the author has published another version since you opened the page, nothing is added: the page shows the new one and you choose again. **Try it** and an update work the same way |
 | Update it | **Check for updates** beside your styles marks one that has a newer version. Rushes never checks by itself. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
-| Rate it | Once you have tried or used it: stars, what it does well, what could be better, and what kind of video it was for. It is about the version you tried last, have, or finished a video with, whichever is the newest. One rating a person; a new one takes the place of the old. Nobody rates their own style |
+| Rate it | Once you have tried or used it: stars, what it does well, what could be better and, on a hub that keeps it, what kind of video it was for. It is about the version you tried last, have, or finished a video with, whichever is the newest. One rating a person; a new one takes the place of the old. Nobody rates their own style |
 | Comment, answer, report | Sign in with the code the studio shows. Every style, rating and comment has a **Report** button |
 | Share yours | **Share this style** on one of yours shows what becomes public and what stays with you. Type the style's full name to publish it |
 | Change its texts, share a new version, withdraw it | On the style's page. **Change the text** also takes links to public videos you made with it, on a hub that keeps them. Rushes reads the whole address, also what is packed inside it. It refuses one that holds an e-mail address, a sign-in name, a key, or the name of your computer or its user. It refuses one that leads into a home network, too. People who have the style keep it |
@@ -290,5 +290,6 @@ nothing offers to write. The menu of the list switches shared styles off: Rushes
 
 `rushes://style/<handle>/<name>` opens the page of that style in the [desktop app](../desktop.md). The address of a
 style's page on the site, pasted into **Search**, does the same in every studio. A link only opens the page. It cannot
-add, try, save or change anything, and nothing of the style is stored on your computer before you ask for it yourself. A link
-that is cut off or mistyped says what is wrong with it.
+add, try, save or change anything, and nothing of the style is stored on your computer before you ask for it yourself. The app
+ignores a link that is cut off or mistyped, and **Search** takes one as ordinary words. A wrong address of a style's page
+in the studio itself (`#/styles/...`) says what is wrong with it.

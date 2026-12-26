@@ -290,25 +290,31 @@ def test_another_process_never_takes_a_promised_copy(tmp_path):
     s = _store(tmp_path)
     code = (
         "import sys, time; from pathlib import Path; from rushes.copies import Store\n"
-        "s = Store(Path(sys.argv[1])); print('ready', flush=True); end = time.monotonic() + 4; n = 0\n"
-        "while time.monotonic() < end: n += s.clear()['removed']; time.sleep(0.01)\n"
+        "s = Store(Path(sys.argv[1])); stop = Path(sys.argv[2]); print('ready', flush=True); n = 0\n"
+        "while not stop.exists(): n += s.clear()['removed']; time.sleep(0.01)\n"
         "print(n)"
     )
-    p = subprocess.Popen([sys.executable, "-c", code, str(s.root)], stdout=subprocess.PIPE, text=True)
+    stop = tmp_path / "stop"
+    p = subprocess.Popen([sys.executable, "-c", code, str(s.root), str(stop)], stdout=subprocess.PIPE, text=True)
     assert p.stdout is not None and p.stdout.readline().strip() == "ready"
     promised = gone = 0
-    while p.poll() is None:
-        blob = _put(s, 1 + (promised + gone) % 250, 50, ago=OLD)
-        time.sleep(0.004 * ((promised + gone) % 4))
-        if s.promise(blob.name):
-            promised += 1
-            time.sleep(0.002)
-            assert blob.exists()
-            blob.unlink()
-        else:
-            gone += 1
-    out = p.stdout.read()
-    p.stdout.close()
+    began = time.monotonic()
+    try:  # at least 4 s, and on a slow computer until both sides got there first a few times
+        while p.poll() is None and (took := time.monotonic() - began) < 60:
+            if took > 4 and promised > 3 and gone > 3:
+                break
+            blob = _put(s, 1 + (promised + gone) % 250, 50, ago=OLD)
+            time.sleep(0.004 * ((promised + gone) % 4))
+            if s.promise(blob.name):
+                promised += 1
+                time.sleep(0.002)
+                assert blob.exists()
+                blob.unlink()
+            else:
+                gone += 1
+    finally:
+        stop.touch()
+        out = p.communicate(timeout=30)[0]
     assert p.returncode == 0 and promised > 3 and gone > 3, (out, promised, gone)  # both got there first at times
 
 

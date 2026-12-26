@@ -379,6 +379,7 @@ REAL = {  # the part of each good answer that the next step is read from, as the
         for s in ("none", "approved", "changed")
     ],
     "rushes_storyboard_edit": [({"take": "harbour", "changes": [{"do": "brief", "text": "x"}]}, {"make_again": a}) for a in (True, False)],
+    "rushes_storyboard_page": [({"take": "harbour", "address": "https://example.org/"}, {"id": "0123456789abcdef"})],
     "rushes_storyboard_approve": [({"take": "harbour", "action": "withdraw"}, {}), ({"take": "harbour", "seen": "0123abcd"}, {})],
     "rushes_run": [({"take": "harbour"}, {"stages": {}}), ({"take": "harbour", "tier": "draft"}, {"tier": "draft"})],
     "rushes_look": [({"take": "harbour"}, {"of": of}) for of in ("video", "draft", "storyboard", "recording", "thumbnails", "vertical")],

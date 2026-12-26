@@ -38,16 +38,6 @@ test('messages that wait in line survive a reload and go out once the run has en
   await expect(queued).toHaveCount(0);
 });
 
-test('every step number of a new project can be read', async ({ page }) => {
-  await page.goto('#/new');
-  const dots = page.locator('.stepper .dot');
-  await expect(dots).toHaveCount(4);
-  for (const dot of await dots.all()) {
-    const { ink, ground } = await dot.evaluate((el) => ({ ink: getComputedStyle(el).color, ground: getComputedStyle(el).backgroundColor }));
-    expect(ink).not.toBe(ground);
-  }
-});
-
 test('a project that is not there says so in plain words and offers one way back', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('#/take/no-such-take/talking-head/run');

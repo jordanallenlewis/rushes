@@ -50,10 +50,16 @@ def said_in(row: dict, said: dict | None, trims: list[list[float]]) -> list[list
     return [w for w in inside if not edits.taken_out(w[1], w[2], trims)]
 
 
+def _shown_of(seen: dict) -> dict:
+    """What a part shows, without the note of who placed a clip: that changes nothing anybody sees."""
+    out = {k: v for k, v in seen.items() if k != "placed"}
+    return out | {"more": [_shown_of(s) for s in seen["more"]]} if "more" in seen else out
+
+
 def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[dict]:
     """The parts in the video, in playing order, with everything a step has to follow. ``rev`` is the hash of what is
     approved about a part: its own words, picture, cards and place, and nothing that a neighbour decides."""
-    from . import large_type  # noqa: PLC0415 - it needs the step, which reads the approval
+    from . import large_type, numbers  # noqa: PLC0415 - it needs the step, which reads the approval
 
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
     beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
@@ -71,13 +77,15 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "trims": trims,
             "rank": row["rank"],
             "again": bool(b.get("again")),
-            "seen": b.get("seen") or {"kind": "speaker"},
+            "seen": _shown_of(b.get("seen") or {"kind": "speaker"}),
             "cards": b.get("cards") or [],
             "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
         }
         if hand := large_type.edits_of(entries, row["id"]):  # their places follow from this and the picture
             own["large"] = hand
+        if shown := numbers.of_part(entries, b):
+            own["numbers"] = [row for _, row in shown]
         text = spell(" ".join(w[0] for w in words), spelling)
         out.append(
             {
@@ -180,7 +188,7 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     if entries is None:
         there = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
         entries = edit_log.snapshot(take) if there else {}
-    got = boards.board(run, prof, entries)
+    got = boards.board(run, prof, entries, take=take)
     if got is None:
         return None
     doc, rev, _ = got
@@ -398,9 +406,12 @@ class Gate:
         return self.mode != "auto" and not self.closed and not (load(self.run) or {}).get("unsupported")
 
     def _error(self, ctx: Ctx, message: str, *, make: bool = False) -> RushesError:
-        where = f"{ctx.take} --profile {ctx.profile.name}"
+        from ..publish.in_step import typed  # noqa: PLC0415
+
+        args = [str(ctx.take), "--profile", ctx.profile.name]
         if self.run.resolve() != (Path(ctx.take) / "_rushes" / ctx.profile.name).resolve():
-            where += f" --out {self.run}"
+            args += ["--out", str(self.run)]
+        where = typed(args)
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
         if make:
             fix = f"make it in the studio, or `rushes storyboard make {where}`, then approve it"

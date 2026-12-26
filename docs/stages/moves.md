@@ -1,6 +1,6 @@
 # moves
 
-**Layer:** picture (after bokeh, before camoverlay)
+**Layer:** picture (after audio, before matte and camoverlay)
 
 ## What it does
 
@@ -25,6 +25,9 @@ is placed on something the speaker says, and its reason says what, in the speake
 |---|---|---|
 | **Punch-in** (cut-in) | a salient sentence starts within 2.5 s of a jump cut (a piece start): the framing tightens for that piece (1.04x or 1.06x, never more) and the cut back to wide is covered by the same change. With the flow on, only where the face visibly jumps at the cut (a hard punch only covers a jump cut) | `punch-in on a key point: 'The key thing to take away...' (after a 0.9 s pause, pitch peak)` |
 | **Push-in** | a face piece of at least 6 s with a salient sentence in it: an eased push toward the face that starts at least 1 s before the sentence and ends on the piece's last frame at 1.06x at most, so the cut back to wide steps at most 6% | `push-in before the number '1.5 degrees'; 6% over 7.2 s toward the face` |
+
+With the default `moves.min_cut_step = 0.12` no punch-in of 4 or 6 % is planned at all: the piece goes to a push-in or
+the flow. Set it to `0` for the small punch-ins, or use `moves.close_up` for a clear step (both below).
 
 Every move records its moment (`moment`: sentence id, score, salience reason, cues, text, delivery cues) in
 `work/moves.json`. An empty plan always says why (#452): on a take with face pieces and no camera move, and no planning
@@ -60,8 +63,8 @@ eased camera path, the way an editor keeps a talking head alive:
 - **Where the flow meets other moves** (a punch-in, a chapter start, a screen piece) its scale ends within 6% of the
   next piece's, and at least 4% away from it across a visible jump, so that cut both covers the jump and stays soft.
 - Flow moves are decisions (`move:<hash>`, a `considering` / `decided` pair each, reason quoting what is said) and are
-  listed in the review pack. Rejecting one drops that move (its time goes to the move before it, so the path stays
-  whole); review framings do not apply to flow moves. They never carry an SFX (`sfx`, `flow: true`).
+  listed in the review pack. Rejecting one part drops the whole move, on both sides of a cut it runs across (its time goes to the move before
+  it, or the picture stays wide, so the path stays whole); review framings do not apply to flow moves. They never carry an SFX (`sfx`, `flow: true`).
 - `moves.flow = false` turns it off (only the moments and the cut covers move the camera); `moves.style = "off"` too.
 
 ### What the approved storyboard says
@@ -73,11 +76,17 @@ A part that says nothing about the camera is left to the profile.
 ### Hard punches and soft cuts
 
 A hard punch (a punch-in, a static cut cover, the cut back to wide after either) is kept only where it covers a jump
-cut and is at most 1.06x (a 6% step). Where face matching allows it, steps of 5.5% or more get a **4-frame soft dissolve**
+cut and is at most 1.06x (a 6% step). The closer picture that hides moving hands (`cover: "closer"`, below) is a clear
+step instead: `moves.min_cut_step`, 12% by default. Where face matching allows it, steps of 5.5% or more get a **4-frame soft dissolve**
 (2 frames when a piece beside it is shorter than 6 frames), so the change mixes over a few frames instead of landing on
 one. The framing change still covers the jump; the dissolve (`dissolves[]` with `soften: true`, `cuts[].soft` = its
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
 neighbours. qa's `moves_cut_step` measures the instant scale step at every cut and fails above 7% (below).
+
+Where a source card hides a part of a move, or an approved move in ends closer than 1.06x, what is left can step further
+than that at the next cut. Only then the plan is made once more: the move on the closer side of that cut stops less close
+(at most 6% from the picture beside it), and what runs into it in the same shot follows, also across the card. An approved
+move in still moves in. A scale you set in Review is not changed, so a big one can still fail the check.
 
 ### Close-ups (`moves.close_up`, off by default)
 
@@ -129,7 +138,7 @@ to 0.9 with the event's strength), its reason names the event (`region punch-in 
 sampled per frame (`path`) with its box (`box`). `moves_smooth` checks the zoom in, the hold and the zoom out each
 on their own, at most 8% of scale per frame; qa's `moves_region_resolution` (present with either kind of punch-in)
 fails one that leaves fewer than 720 source lines, or an artifact without `source_size`. `subtle` plans none and its
-`moves.json` is unchanged. Gameplay moments (#411) and OCR changes are still pending as targets.
+`moves.json` is unchanged. Changed text on the screen is no target.
 
 ### Screen reframing (hands-off default)
 
@@ -221,7 +230,7 @@ source-resolution perspective crop before the picture fit.
   upper third, and clamped inside the picture, so a move is never off-frame. Through a move the crop centre follows the
   share of the crop-width change, so every frame's rectangle mixes the start and end ones: a face at the picture's
   edge is never cropped mid-push. Without a face engine no move is placed and the reason is recorded; without
-  `work/salience.json` none is placed either (nothing says where a point is).
+  `work/salience.json` only the flow and the cut covers move it (nothing says where a point is).
 
 ### Cut covers (the quiet category)
 
@@ -352,7 +361,7 @@ Each move is an R2 decision `move:<hash>` (kind, rush, Take time of its first fr
 A `reject` of a `move:` id in `rushes feedback` writes an edits.json `moves` veto (`{kind, t, hide}`); the stage leaves
 that move out and records "vetoed in review". Vetoes come off after planning: the alternation, push end scales,
 per-minute slots and ids stay as if the move were placed, so rejecting one move removes exactly that id and changes
-no other. A vetoed punch-in shows its piece wide, and the next piece stays wide too ("after a vetoed punch-in").
+no other. A flow move is the exception: the flow around it is planned again (see Flow). A vetoed punch-in shows its piece wide, and the next piece stays wide too ("after a vetoed punch-in").
 The veto lives in edits.json `moves`, which is left out of edits.json's key for every other stage (plan, cut, scan,
 graphics, thumbnails, shorts, render): only the moves stage re-runs, through its own copy `work/edits_moves.json`,
 and the stages after it see the change through `work/moves.json`.
@@ -375,8 +384,9 @@ why.
   visible cuts on screen-main takes.
 - `moves_cut_step`: the instant scale step at every cut (the scale on the cut's first frame against the frame before)
   is at most 0.07. The planner keeps every step at 0.06 or less (hard punches at 1.06x; flow steps 0.05), so the
-  defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. The one exception is a cut into or
-  out of a close-up the plan marks (`close: true`), when its step is at least the plan's `min_cut_step`
+  defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. There are two exceptions: a cut into or
+  out of a close-up the plan marks (`close: true`), and one into or out of a closer picture that hides moving hands
+  (`closer: true`), when the step is at least the plan's `min_cut_step`
   (`info.moves.close_ups`, `max_close_up_step`; `max_cut_step` leaves these out). Screen cuts, cuts into or out of a
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.

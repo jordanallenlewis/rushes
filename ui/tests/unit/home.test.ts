@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
@@ -43,7 +43,6 @@ describe('home project state', () => {
 describe('take name validation', () => {
   it.each([['my video', ''], ['', 'Give the project a name.'], ['../x', 'Start with a letter or a digit.'], ['a/b', 'Use letters, digits, spaces, dots, dashes and underscores only.'], ['x.', 'Do not end with a dot or a space.'], ['Profiles', '"Profiles" is reserved; pick another name.'], ['CON', 'That name is reserved on Windows; pick another.']])('%s', (name, result) => expect(takeNameProblem(name)).toBe(result));
   it('formats sizes', () => { expect(fmtBytes(1536)).toBe('1.5 KB'); expect(fmtBytes(5 * 1024 ** 3)).toBe('5.0 GB'); });
-  it('uses the browser local date in suggested names', () => { expect(suggestTakeName(new Date(2026, 11, 11, 23, 30))).toBe('video-2026-12-11'); });
 });
 describe('profile presentation', () => {
   it('uses friendly names with a title-case fallback', () => {

@@ -28,6 +28,7 @@ from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..edges import SOURCE_ENDS
 from ..phrases import is_function
+from . import in_time
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
 BEAT_LONG_S = 6.5  # from here on two beats are better than one, where the words allow a break
@@ -310,6 +311,7 @@ class Plan:
     point: str = ""
     spelling: dict[str, str] = field(default_factory=dict)  # as heard -> as written
     by: str = "rules"
+    problem: str = ""
 
     def copy(self) -> Plan:
         import copy  # noqa: PLC0415
@@ -595,8 +597,9 @@ def lay_out(
     _run_on(beats, [*look["files"], *look.get("library", [])])
     _joins(beats, groups, by_n, plan, prof)
     _ranks(beats, groups, by_n)
+    place = in_time.settle(beats, look, prof)
     if mend is not None and speaks(units):
-        mend(beats, [*look["files"], *look.get("library", [])])
+        mend(beats, [*look["files"], *look.get("library", [])], place)
     for b in beats:
         if b.get("again"):
             b["why"] = f"{b['why']} It plays first here and again in its own place.".strip()
@@ -629,7 +632,8 @@ def lay_out(
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
-        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m],
+        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m]
+        + ([plan.problem] if plan.problem else []),
         "questions": [],
         "review": [],
         "made": {"by": plan.by},

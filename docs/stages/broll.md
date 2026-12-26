@@ -19,7 +19,7 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
+| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes), `work/voice.wav` (only with `cut.split_edits`: where the voice really starts) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
 
 When B-roll is enabled, the stage logs a suggestion for each full minute without an insert, including
 the opening and tail. `work/broll.json` stores these under `suggestions`. Each gives an output window
@@ -27,7 +27,7 @@ the opening and tail. `work/broll.json` stores these under `suggestions`. Each g
 suggestion when the window has no usable phrase. Suggestions also work with an empty library.
 They leave the rendered picture and review decisions unchanged.
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).
+Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames`, `cut.split_edits`, `cut.straight_joins` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
 `broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
@@ -51,7 +51,10 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
    moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, the start is
-   that many frames after the clause's first word instead (negative: before the end of the word in front of it).
+   that many frames after the clause's first word instead (negative: before the end of the word in front of it). With `cut.split_edits` a span that ends in a
+   pause also stays until the next words have led it by those frames, plus its fade, also past `max_s`. It stays as it was where
+   that takes more than 1.6 s, where its clip or the video ends first, where another picture comes within a second, or where you
+   set its length in review.
 
    **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
    up to `BUSY_EXTRA_S` (1.5 s) longer for a busy or detailed picture (scaled by its measured `detail`, full at
@@ -115,17 +118,30 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    `info.broll_flash_frames` lists zero-based master indices including the intro.
    A storyboard never proposes such a gap (`src/rushes/storyboard/run_on.py`): the first clip runs on until the second
    one comes, also over the start of the next part. (Where only a moment of that part would be left, less than
-   0.5 s, the second clip starts with the part instead.) Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
+   0.5 s, the second clip starts with the part instead.) A clip whose years follow the words starts earlier in its
+   file when it runs on, so it still ends with the year that is meant, and in the next part it goes on where it was. Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
    says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
-   same way, on the page and in the video.
+   same way, on the page and in the video, but where the file is too short, the second one starts earlier and is not left out.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
-   - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest year or
-     decade spoken in the span ("2023", "the 1950s") sets where the window ends (`clip_f1`); with two years spoken
-     ("from 1880 to 1950"), the earlier one is where it starts at the latest. An early year bounds the window: the
-     clip plays up to it and then holds (or slows), never past it. Only a bare four-digit word counts ("2,000" and
-     "2.5" do not).
+   - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest
+     time spoken in the span, or else in the same sentence, sets where the window ends (`clip_f1`): a year ("2023",
+     "nineteen fifty"), a decade ("the 1950s"), a century ("the 20th century"), a time counted back ("forty years ago"),
+     or the clip's end for words about now ("today", "this decade", "in recent years"). "Since 1950" and "from 1950 on"
+     run to the clip's end too, and so does a year later than the clip's last ("by 2100"). "After 1950" shows the thirty
+     years that came next. With two years
+     spoken ("from 1880 to 1950"), it starts no earlier than the first. An early year bounds the window: the
+     clip plays up to it and then holds (or slows), never past it.
+   - Words that are not clear choose nothing, and the clip plays as if no time were named: a number of things ("2000
+     people", but "in 2012 people noticed" is a year), an age ("in her early thirties"), and "now", "today" or "so far"
+     about the video ("now you see how", "I uploaded this today"). A year something is compared with does not count
+     either: "warmer today than in 1950" is about now. The words are read in English (`rushes.clip_time`)
+     and by rules, so a sentence can be missed; `at_s` and `window` in the insert, or **Earlier part** and **Later part** on
+     the storyboard, settle it by hand.
+   - A year that is named comes before words about now: "in 1950 there was more ice than today" shows 1950. So does "in
+     1950 it was cool. Today it is hot." for a clip that shows during both sentences. Both count where they are joined
+     ("from 1950 to today", "between 1950 and now") or set against each other ("in 1950 it was cool, but now it is hot").
    - `window = "end"`, or `"auto"` with `cumulative = true` (an animation that builds up, such as a map of warming
      over time): the window ends at the clip's end, where the data is latest.
    - Otherwise the clip plays from its `playback` position.
@@ -133,6 +149,37 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    A window shorter than the span holds its last frame (`overrun = "hold"`), slows down to fill the span
    (`"slow"`, never below half speed, then holds) or loops (`"loop"`). The span records `window`
    (`mode`, `clip_f0`, `speed`, `reason`), and its reason ends with the window choice.
+
+### With an approved storyboard
+
+An approved storyboard says where each picture shows, for how long and which part of the clip. A clip that an insert
+names (its `file` matches) keeps the insert's other settings: `layout`, `transition_s`, `min_s`, `kind`, `focus` and
+`screen`. Whether the speaker stays over a clip can be changed on the storyboard, and that comes before the insert.
+Every other clip is shown `screen+cam`, unless you hide the speaker on the storyboard. A new storyboard notes the `layout` when it is made. When several inserts show one file, each picture follows the insert it was chosen
+by, or else the one whose phrase is said there. When two inserts have a phrase on the same word, the storyboard shows the
+first by name and offers the other in its place.
+
+A clip with `min_s` that would be too short after its own word comes in on an earlier word. It leaves the picture before it
+that one's own `min_s`, or else `broll.min_on_screen_s`, and `min_s` never asks for more than the clip's own length. Where
+there is no room it shows for as long as there is.
+
+The storyboard reads the words the same way. Without `at_s` or `window = "start"`, its part of a clip ends at the last year that is meant and is as long as the
+clip shows, so it can start before the first of two years, and a year right at the start of the clip is followed by later
+ones. It knows the years a clip runs through from the
+insert (`years`), from a year counter in the picture (this needs the `ocr` extra or Tesseract) or from the file name
+("warming_1880-2023.mp4"). It chooses the part again when you shorten or lengthen a part of the video, or add, move or
+remove a picture beside the clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
+clip's start where they choose none.
+
+Rushes reads the counter in a clip once: when it makes the storyboard, or when the storyboard page shows or offers the clip.
+Until then a clip you add starts at its beginning. **It does not follow the words by itself when its years become known**, so
+nothing you approved changes without you, and it can stay at its beginning after later changes too. The storyboard then
+names the years it shows. If they do not fit, remove the clip and add it again, or choose **Later part**. When you work with
+commands only, no page reads the counter: set `years` in the insert, or give the start (`from`) with the change.
+
+When you take `years` (or `at_s`, `window`, `cumulative`) out of an insert, they no longer count from the next change of a
+part on: the clip then starts where the last change of its pictures, or else the storyboard, had laid it. Years from its
+file name or from the counter in its picture still count. Until you change the part, it stays as it is.
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either
@@ -162,7 +209,7 @@ the span's `picture` in `work/broll.json`:
 - When the picture needs space filled on two sides, Rushes samples both edges after cropping across six points
   in the insert. If both edges share a steady plain colour, that colour extends to the frame edges. Otherwise the
   picture blends into a dimmer, less saturated blur over about 2% of the frame width. The choice and reason appear
-  in `picture.fill` and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
+  in `work/broll.json`, in the span's `picture` under `fill`, and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
 - A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
   globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
   `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a
@@ -274,13 +321,15 @@ ramp can lag that long) through the last frame at or before `out1 - fade`. A tes
   busy/calm rules the camera overlay uses. A span without a face in the A-roll gets no card. With
   `layout = "screen"`, the B-roll plays alone. A take that has a camera rush keeps the camera card as before.
 - **captions** do not avoid the A-roll face in the opaque part of a span (it is off screen there), but still avoid it
-  in the crossfades. A cue that touches a span keeps the bottom baseline (`captions.position`): the B-roll is the
-  content, so a cue never moves up over it, even when the picture is busy. If the speaker's card, or the A-roll face
+  in the crossfades. A cue that touches a span keeps the bottom baseline (`captions.position`), also when the picture
+  is busy. It moves up, or to the top, only when the clip has text, or the drawing of a chart or map, under it
+  ([captions](captions.md#placement)). If the speaker's card, or the A-roll face
   still showing through a crossfade, blocks the centred cue, the cue steps sideways clear of it (inside a 5% side
   margin); if no step clears it, it rewraps narrower onto one more row and steps again. If only the face cannot be
   cleared, the cue keeps clear of the card (a qa gate) with a warning. Only when nothing clears the card does it stay
   centred at the bottom, with a warning.
-- **thumbnails** never pick from B-roll frames. They use the analyzed camera presenter automatically for a
+- **thumbnails** take the presenter from the recording, never from B-roll. B-roll frames can be a background or, in the
+  `band` and `poster` styles, the whole picture. They use the analyzed camera presenter automatically for a
   screen-main take and the main-rush presenter otherwise.
 - **shorts** cut from the master and may include B-roll spans.
 

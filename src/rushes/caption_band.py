@@ -116,12 +116,17 @@ def resolve(C: dict, platforms: list[dict], W: int, H: int) -> dict:
 
 
 def reserved(ctx: Ctx, owner: str | None = None) -> Band | None:
-    """The band this run reserves for ``owner`` (a stage name), or None: captions not burned, off, skipped, ``place``
+    """The band this run reserves for ``owner`` (`band_of`)."""
+    return band_of(ctx.profile, int(ctx.p("render.width")), int(ctx.p("render.height")), owner)
+
+
+def band_of(profile: Any, W: int, H: int, owner: str | None = None) -> Band | None:
+    """The band a profile reserves on a frame of ``W`` x ``H`` for ``owner`` (a stage name), or None: captions not burned, off, skipped, ``place``
     other than ``band``, or no caption layout in the profile at all (``captions.position`` / ``captions.size`` unset).
     In emphasis mode with ``captions.emphasis_overlays = false`` an emphasis card never shows while a graphics or
     source card does (the captions stage picks its moments around them), so those two owners reserve nothing: the band
     only has to be clear while a caption is on screen."""
-    C = ctx.profile.section("captions")
+    C = profile.section("captions")
     if C.get("position") is None or C.get("size") is None:
         return None
     emphasis = str(C.get("mode", "running")) == "emphasis"
@@ -129,10 +134,9 @@ def reserved(ctx: Ctx, owner: str | None = None) -> Band | None:
         return None
     if str(C.get("place", "band")) != "band" or str(C.get("mode", "running")) == "off" or C.get("burn", True) is False:
         return None
-    if "captions" in (ctx.p("stages.skip") or []):
+    if "captions" in (profile.get("stages.skip") or []):
         return None
-    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
-    return band_for(resolve(C, list(ctx.profile.platforms.values()), W, H), W, H)
+    return band_for(resolve(C, list(getattr(profile, "platforms", {}).values()), W, H), W, H)
 
 
 def clear_of(

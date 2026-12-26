@@ -1185,9 +1185,9 @@ def _short(v: object, n: int = 40) -> str:
 def model_keys(profile: Any) -> list[str]:
     """The profile keys a model may propose per take: ``style.choose`` (empty: every ``SAFE_SET_KEYS`` key), never a
     key in ``locks``, sorted."""
-    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
+    from .setkeys import LENGTH_KEYS, SAFE_SET_KEYS  # noqa: PLC0415
 
-    choose = set(profile.get("style.choose") or []) or set(SAFE_SET_KEYS)
+    choose = set(profile.get("style.choose") or []) or set(SAFE_SET_KEYS - LENGTH_KEYS)
     choose -= {"sound.sfx_mute", "cut.straight_joins"}  # rejecting a sound or a split join writes them
     if str(profile.get("sound.sfx") or "off") == "off":
         choose -= {"sound.sfx_family"}  # there are no effects to belong together

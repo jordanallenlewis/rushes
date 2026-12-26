@@ -11,6 +11,7 @@
   import { leadRun, runTime, type RunRow } from '../lib/runs';
   import { hub } from '../lib/hub.svelte';
   import { shell } from '../lib/shell.svelte';
+  import { uploads } from '../lib/uploads.svelte';
   import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
@@ -29,12 +30,12 @@
         const profile = run?.profile ?? 'talking-head';
         const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
-        return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
+        return { take: t.take, name: projectName(t.take, run, t).name, state: state.label, dot, href, at: (run && runTime(run)) || t.updated || 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),
   );
-  const going = $derived(shell.running.length);
+  const going = $derived(shell.running.length + uploads.active.length);
   const paletteKeys = $derived(commands.shown('palette.toggle', 'Mod+K'));
   const tasksKeys = $derived(commands.shown('tasks.open', 'Mod+9'));
 

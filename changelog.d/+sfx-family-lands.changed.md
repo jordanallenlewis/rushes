@@ -1,0 +1,1 @@
+With `sound.sfx_family`, a sweep arrives with its card or drawing. Sounds can play under words when the voice is clear and stay off the start of stressed words. The fast-upright-short example uses the `clean` family.

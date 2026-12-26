@@ -51,10 +51,15 @@ class Piece:
     copy: bool = False  # a cold open's copy of a line that also plays in the body
     sound0: float = 0.0  # its sound starts this much later than its picture (s; negative: earlier)
     sound1: float = 0.0  # and ends this much later
+    cam_hold: tuple[tuple[int, int], ...] = ()  # the same as ``hold``, for the picture of a separate camera file
 
     @property
     def frames(self) -> int:
         return self.f1 - self.f0
+
+    def held(self, role: str) -> tuple[tuple[int, int], ...]:
+        """The stretches of the piece shown as a still in the picture of the rush ``role`` ("main", "cam")."""
+        return self.cam_hold if role == "cam" else self.hold
 
 
 def heard(p: Piece) -> Piece:
@@ -151,6 +156,12 @@ def to_take(pieces: list[Piece], t_out: float) -> float | None:
         if p.out0 - _EPS <= t_out and (t_out < p.out1 or (last and t_out <= p.out1 + _EPS)):
             return min(p.src1, max(p.src0, p.src0 + (t_out - p.out0)))
     return None
+
+
+def edited_words(source: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[list]:
+    """Place the transcript in playback order, leaving out words removed by index even inside a kept piece."""
+    words = [w for k, w in enumerate(source) if int(w.get("i", k)) not in trimmed]
+    return words_in_pieces(words, from_dicts(pieces))
 
 
 def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0.5) -> list[list]:
@@ -287,6 +298,7 @@ def from_dicts(pieces: list[dict], fps: float = 30.0) -> list[Piece]:
             bool(p.get("cold_open")),
             _shift(p),
             _shift(q),
+            tuple((int(a), int(b)) for a, b in p.get("cam_hold") or ()),
         )
         for p, q in zip(pieces, [*pieces[1:], {}])
     ]
@@ -327,7 +339,8 @@ def video_offset_s(ingest: dict, role: str) -> float:
 def load_pieces(ctx, role: str = "main") -> list[tuple[Piece, Path, float]]:  # noqa: ANN001
     """The EDL's pieces as seen from one rush: ``(piece, rush file, video offset)`` per piece, in output order.
 
-    ``role`` is an ingest role ("main", "cam"). The piece keeps its Take-time ``src0``/``src1`` and output frames; the
+    ``role`` is an ingest role ("main", "cam"). The piece keeps its Take-time ``src0``/``src1`` and output frames, and its
+    ``hold`` is that rush's own (``Piece.held``); the
     VIDEO time of a Take instant ``t`` is ``t + offset`` (audio sync plus that role's picture-only delay). Source ranges for
     range engines come from ``rushes.range_cache.piece_range(piece, fps, out_fps, offset=offset)``. Every picture
     stage maps pieces to rushes through here."""
@@ -341,4 +354,4 @@ def load_pieces(ctx, role: str = "main") -> list[tuple[Piece, Path, float]]:  # 
     rush = Path(ing[role])
     offset = video_offset_s(ing, role)
     fps = output_fps(edl, ing)
-    return [(p, rush, offset) for p in from_dicts(edl["pieces"], fps)]
+    return [(replace(p, hold=p.held(role)), rush, offset) for p in from_dicts(edl["pieces"], fps)]

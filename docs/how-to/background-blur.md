@@ -2,21 +2,23 @@
 
 Goal: the person on camera stays exactly as filmed, the room behind them goes soft like a fast lens, and optionally
 their skin tone is evened a little. Three stages do it, in this order: **matte** (who is the subject), **skin**
-(optional retouch) and **bokeh** (the blur). All three are off in every built-in profile.
+(optional retouch) and **bokeh** (the blur). Matte and bokeh are off in every built-in profile. Skin is on, very faint
+(`skin.strength = 0.21`), in `talking-head`, `screen-tutorial`, `vlog` and `short-vertical`, and off in the others.
 
 ## 1. Install the extras and the models
 
 ```bash
-pip install "rushes[matte,face]"
+pipx install --force "rushes[asr,align,face,serve,matte]"   # name every extra you use
 rushes models fetch birefnet-general-lite        # the matte model "auto" picks on CPU or a GPU under 10 GB
-rushes models fetch birefnet-portrait            # GPUs with 10 GB or more
+rushes models fetch birefnet-portrait            # GPUs with 10 GB up to 24 GB
+rushes models fetch birefnet-hr-matting          # GPUs with 24 GB or more
 rushes models fetch mediapipe-face-landmarker    # skin's face mesh
 rushes models fetch mediapipe-selfie-multiclass  # sharpens skin's mask; also the matte/mediapipe engine
 rushes models fetch yunet                        # face track (analyze)
 ```
 
-`rushes models fetch` is the only command that downloads; `rushes run` never does. Each file is checked against its
-sha256. `rushes doctor` then shows which matte model and backend your machine will use.
+`rushes run` does not download these models, unless you set `models.auto_fetch_core = true`. Each file is checked against
+its sha256. `rushes doctor` then shows which matte model and backend your machine will use.
 
 ## 2. Turn the stages on in your profile
 
@@ -32,7 +34,7 @@ enabled = true
 strength = 0.8            # largest blur disc = strength x 2.5 % of the frame width
 
 [skin]
-enabled = true            # optional
+enabled = true            # already on in talking-head; false turns it off
 strength = 0.5            # 0 untouched ... 0.8 at most
 ```
 
@@ -44,7 +46,7 @@ rushes run ./my-take --profile my-show
 
 | You have | Use | Cost on a 1080p take |
 |---|---|---|
-| An NVIDIA GPU with 10 GB or more (or a remote worker with one) | `matte/birefnet` (default), `model = "auto"` picks `portrait` | about 2 frames a second on an RTX 5080 over the LAN |
+| An NVIDIA GPU with 10 GB or more (or a remote worker with one) | `matte/birefnet` (default), `model = "auto"` picks `portrait`, or `hr-matting` with 24 GB or more | about 2 frames a second on an RTX 5080 over the LAN |
 | A smaller GPU, or a CPU and patience | `matte/birefnet`, `auto` picks `general-lite` | about 6.5 s a frame on CPU: fine for a short clip, hours for a long take |
 | A CPU and a long take | `matte.engine = "matte/mediapipe"` | about 0.25 s a frame, softer at hair |
 
@@ -66,30 +68,22 @@ which model ran and why. Set `matte.params.model` to pin one. No GPU here but on
 
 ## 4. Check the result
 
-`out/qa.json` carries the gates of each stage that ran:
-
-- matte: `matte_stability` (at most 1 % of pixels flipping per frame on still shots, `qa.matte_stability`),
-  `matte_empty` and `matte_dropout` (no hand that disappears for a few frames while the camera shows it).
-- bokeh: `bokeh_halo` and `bokeh_halo_p90` (the composite's edge band no further from the source than the source's own
-  blend), `bokeh_band_range`, `bokeh_plate_flicker` and `bokeh_subject` (not one sample of the solid subject changed).
-- skin: `skin_change_mean`, `skin_mask_softness`, `skin_texture_kept`, `skin_texture`, `skin_shimmer` and
-  `skin_outside` (nothing outside the face changed).
+The last check measures all three: a steady outline, no hand that disappears for a few frames, no bright rim around you,
+nothing outside the face changed by the skin stage. A fault fails the run and names the time to look at
+([find out why](failed-check.md)). Each measurement is on the [QA page](../stages/qa.md).
 
 When skin or bokeh is on but processed no piece (no face found, matte off for that rush), qa lists a notice instead of
 silently passing a master without the effect.
 
 ## Why skin stops at 0.8
 
-`skin.strength` above 0.8 is refused. The limit comes from the shimmer gate (frame-to-frame flicker of the retouch,
-motion-compensated, at most 0.25 of one 8-bit level): on a 1080p interview with a face about 200 px wide the retouch
-measured 0.221/255 at 0.8, 0.249/255 at 0.9 (no margin left) and 0.276/255 at 1.0. The gate stays absolute rather than
-loosening with strength, so the cap is where a typical take still passes with room. Skin never generates, restores
-or relights a face (ADR 0010); it only evens tone and redness on the pixels that are there.
+`skin.strength` above 0.8 is refused: beyond it the retouch starts to flicker ([the measurement](../stages/skin.md)). Skin
+never makes, restores or relights a face. It only evens tone and redness.
 
 ## Things to know
 
-- **Screen plus camera takes** (`screen-tutorial`): skin and bokeh work on the main rush. When the main rush is the
-  screen and you are on a separate camera file, neither touches the camera picture shown in the overlay.
+- **Screen plus camera takes** (`screen-tutorial`): skin and bokeh work on the separate camera file. The small camera
+  picture over the screen shows skin's result. The blur shows only where the camera fills the frame.
 - **Speed**: skin runs about 4x real time on CPU, bokeh about 1.2-1.5 s a frame on CPU (flat depth). Both cache per
   piece, so editing one sentence later re-renders only the pieces that changed.
 - **Depth**: `depth.engine = "depth/flat"` (default) blurs the whole background evenly. `"depth/vda-small"` (fetch

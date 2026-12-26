@@ -137,6 +137,7 @@ POLL_S = 60.0  # seconds between tries when a busy answer gives no retry_after
 LEASE_S = 90.0
 HEARTBEAT_S = 5.0
 IN_FLIGHT = 2  # matte pieces at the worker at once: one on its GPU while the other's files travel
+ENGINE_UPDATE = "The computers use different versions of a part, so update the older copy of Rushes."
 MISSING_INPUT = "request refers to a file that was not uploaded"  # the worker's words when a copy is gone
 RESENDS = 2  # a job whose files the worker no longer has gets them again this many times
 LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it is re-leased this many times
@@ -1377,6 +1378,11 @@ def offers(
     return False
 
 
+def engine_matches(manifest: Manifest, info: Mapping[str, Any]) -> bool:
+    """Engine versions can be fingerprints of the code, so only an exact match counts."""
+    return info.get("version") == manifest.version
+
+
 def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
     """Every ``remote:<b>`` backend the worker offers for this engine (same id and version), GPU only, or ``()``."""
     if engine.manifest.id in client.blocked_engines:
@@ -1392,10 +1398,10 @@ def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
             log(f"remote: {why}")
         return ()
     info = (h.get("engines") or {}).get(m.id) or {}
-    if info.get("version") != m.version:
+    if not engine_matches(m, info):
         if info and m.id not in client.said_mismatches:
             client.said_mismatches.add(m.id)
-            log(f"remote: {_version_mismatch(m, info)}")
+            log(f"remote: {_version_mismatch(m, info, client.cfg)}")
         return ()
     off = client.cfg.off  # the devices the user switched off on this worker
     return tuple(PREFIX + b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS and b not in off)
@@ -1420,7 +1426,9 @@ def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
     )
 
 
-def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:
+def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any], cfg: RemoteConfig) -> str:
+    if cfg.pin:
+        return ENGINE_UPDATE
     worker_version = printable(redact_url(str(worker_info.get("version") or "unknown")), 80)
     client_version = printable(redact_url(str(manifest.version)), 80)
     return f"worker {manifest.id} version {worker_version}, client {client_version}: update the worker"
@@ -2558,8 +2566,8 @@ def left_out(engine: Engine, client: Client, error: EngineError | None = None) -
     if (why := _rushes_mismatch(client, health)) is not None:
         return {"code": "version_mismatch", "why": f"{name} runs another Rushes version", "fix": why}
     info = (health.get("engines") or {}).get(eid) or {}
-    if info and info.get("version") != engine.manifest.version:
-        why = _version_mismatch(engine.manifest, info)
+    if info and not engine_matches(engine.manifest, info):
+        why = _version_mismatch(engine.manifest, info, client.cfg)
         return {"code": "version_mismatch", "why": f"{name} runs another version of {eid}", "fix": why}
     gpus = [b for b in info.get("backends") or () if b != "cpu"]
     if gpus and all(b in client.cfg.off for b in gpus):
@@ -2586,8 +2594,8 @@ def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
     info = (h.get("engines") or {}).get(m.id) or {}
     if not info:
         return "not_offered", f"the worker does not offer {m.id}"
-    if info.get("version") != m.version:
-        return "version_mismatch", _version_mismatch(m, info)
+    if not engine_matches(m, info):
+        return "version_mismatch", _version_mismatch(m, info, client.cfg)
     if lacks := _needs_filters(m.id, client, h):
         return "not_offered", f"{lacks['why']}. {lacks['fix']}"
     return "not_offered", f"the worker offers {m.id} on no GPU backend"
@@ -2805,12 +2813,17 @@ def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatu
     mem = h.get("device_memory_gb") if isinstance(h.get("device_memory_gb"), dict) else {}
     mismatches: list[str] = []
     try:
-        builtin_ports = importlib.import_module("rushes.engines").builtin_ports
-        local = {eng.manifest.id: eng.manifest for port in builtin_ports() for eng in port.engines().values()}
+        if cfg.pin:
+            from ..worker import worker_engines  # noqa: PLC0415
+
+            local = {eid: eng.manifest for eid, eng in worker_engines().items()}
+        else:
+            builtin_ports = importlib.import_module("rushes.engines").builtin_ports
+            local = {eng.manifest.id: eng.manifest for port in builtin_ports() for eng in port.engines().values()}
         mismatches = [
-            _version_mismatch(local[eid], info)
+            _version_mismatch(local[eid], info, cfg)
             for eid, info in engines.items()
-            if eid in local and info.get("version") != local[eid].version
+            if eid in local and not engine_matches(local[eid], info)
         ]
     except Exception:  # noqa: BLE001 - compatibility advice must never make doctor itself fail
         pass

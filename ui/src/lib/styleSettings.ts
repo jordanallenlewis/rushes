@@ -99,6 +99,7 @@ const WORDS: Record<string, Say> = {
   'sound.sfx_max_per_min': ['Sound', 'Number of sound effects', count],
   'sound.sfx_density': ['Sound', 'How often they play', word({ sparse: 'now and then', lively: 'often', energetic: 'very often' })],
   'sound.sfx_on': ['Sound', 'Sound effects with', list],
+  'sound.sfx_family': ['Sound', 'Sounds that belong together', word({ off: 'no', soft: 'yes, soft', clean: 'yes, clear', deep: 'yes, deep' })],
   'sound.ambience': ['Sound', 'Room sound in the pauses', word({ none: 'none', auto: 'yes', roomtone: 'yes, from your recording', pack: 'yes, from Rushes' })],
   'sound.beat_align': ['Sound', 'Tracks change on the beat', on('yes', 'no')],
   'audio.denoise': ['Sound', 'Takes background noise away', word({ off: 'no', auto: 'yes', afftdn: 'yes', deepfilternet: 'yes, strongly' })],

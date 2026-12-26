@@ -37,7 +37,7 @@ The window finder is deterministic. It works on the kept sentences of the edited
   back-references ("as I said", "earlier") and a length near the middle of the range;
 - chosen windows never overlap, and the best `shorts.count` are cut.
 
-No model is involved, and a window can never start or end mid-sentence.
+With saved [job choices](../models.md#choosing-services-by-job), a text model may pick the first clip from the candidates. It sees the edited words of each candidate.
 
 ## What you get
 
@@ -60,7 +60,7 @@ Real keys, all under `[shorts]`:
 | `min_s`, `max_s` | 20, 60 | Length range of a window in seconds |
 | `fit` | `reframe` | `reframe` (face-centred crop), or `blur`, `crop`, `pad` from the source |
 | `group_s`, `move_s`, `max_speed` | 6, 0.5, 0.6 | How the crop holds and eases between groups |
-| `enabled` | true | `false` makes none, except the ones you choose |
+| `enabled` | true | `false` makes none, even with saved choices |
 
 ```bash
 rushes run ./my-talk --profile talking-head --set shorts.count=3 --set shorts.min_s=25 --set shorts.max_s=45
@@ -71,7 +71,8 @@ Check `shorts.json` and run `rushes review` before posting.
 
 ## Limits today
 
-- There is no key to name a window or to rank by topic; you steer through length range, count and the edit itself.
+- No profile key names a window or ranks by topic; [choose the passage yourself](../stages/shorts.md#choose-them-yourself)
+  by its first and last sentence.
 - The selection looks at wording, not at how the moment looks or sounds.
 - `reframe` follows one face; with several people it may crop to one.
 - The platform files carry safe zones for the interface; confirm them with a test upload.

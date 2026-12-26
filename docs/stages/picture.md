@@ -4,7 +4,7 @@
 
 ## What it does
 
-The picture plan controls layout, fit, denoise, LUT, grade and camera exposure. Render applies exposure after the grade and before moves and fit. The same plan follows the camera into presenter clips, cards, Shorts and thumbnail frames. Screens and inserts keep their own look.
+The picture plan controls layout, fit, denoise, LUT, grade and camera exposure. Render applies exposure after the grade and before moves and fit. The exposure correction also follows the camera into presenter clips, camera cards, Shorts and thumbnail frames; screens and inserts keep their own light. Denoise, LUT and `eq` apply to the main video only (also when that is a screen recording) and to Shorts made from it, not to a separate camera file, an insert or a thumbnail frame.
 
 ### Matching light
 
@@ -26,7 +26,8 @@ In `work/picture.json`, each camera role records references and reasons under `s
 
 **Simple.** Layout, fit, denoise, LUT, eq and exposure matching are implemented. Background blur and skin evening are their own stages
 now: [bokeh](bokeh.md) (`bokeh.enabled = true`, with the subject matte of [matte](matte.md)) and [skin](skin.md)
-(`skin.enabled = true`). Planned: auto-zoom for screen recordings, driven by a cursor and click log.
+(`skin.enabled = true`). Close-ups on a screen recording belong to
+[moves](moves.md#screen-reframing-hands-off-default), which goes by the size of the text. Rushes keeps no cursor or click log.
 
 `[picture] plugins` is reserved and should stay empty. The names it once reserved, `bgblur` and `skin`, fail the stage
 with the key to set instead (`bokeh.enabled` or `skin.enabled`); any other name fails too.
@@ -54,13 +55,13 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `picture.layout` | `"single"` | `single` is the main video. `pip` puts the camera file over it in a corner (falls back to `single` with no camera). |
+| `picture.layout` | `"single"` | `single` is the main video. `pip` puts the camera file over it in a corner (falls back to `single` with no camera, or when `camoverlay.enabled` is on: that stage then places the camera). |
 | `picture.pip_corner` | `"bottom-right"` | Corner for the camera: `bottom-right`, `bottom-left`, `top-right`, `top-left`. |
 | `picture.pip_size` | `0.22` | Camera width as a share of the frame width. |
 | `picture.pip_margin` | `0.025` | Gap to the frame edges as a share of the frame width. |
 | `picture.fit` | `"pad"` | `crop` fills the frame, `pad` adds black bars, `blur` fills the bars with a blurred copy. |
 | `picture.denoise` | `"off"` | `off`, `light` or `medium` (ffmpeg `hqdn3d`). |
-| `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video. The stage fails if the file is missing. |
+| `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video; a relative path starts at the folder you run `rushes` in. The stage fails if the file is missing. |
 | `picture.eq` | `""` | Extra ffmpeg `eq` arguments, for example `contrast=1.03:saturation=1.05`. |
 | `picture.exposure` | `"auto"` | Use `auto` for automatic matching and take-wide lift, `match` for matching only or `off` to disable both. |
 | `picture.exposure_strength` | `1.0` | Strength of the camera correction from 0 to 1. |
@@ -83,7 +84,7 @@ CPU: everything here is an ffmpeg software filter. The models that use a GPU run
 rushes run <take> --profile screen-tutorial --only picture
 rushes run <take> --profile talking-head --set picture.denoise=light --set picture.eq=contrast=1.03 --only picture render
 rushes run <take> --profile vlog --set picture.lut=./looks/warm.cube --only picture render
-rushes run <take> --profile screen-tutorial --set picture.pip_corner=top-left --set picture.pip_size=0.18
+rushes run <take> --profile gameplay --set picture.pip_corner=top-left --set picture.pip_size=0.18
 ```
 
 ## How to update the tool

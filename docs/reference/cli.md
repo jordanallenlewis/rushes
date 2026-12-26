@@ -20,10 +20,10 @@ minor release.
 | `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |
-| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answer` `--answers` `--as` `--ask` `--ask-again` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--look` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | your profiles: list, show, explain, create, export, import |
+| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answer` `--answers` `--as` `--ask` `--ask-again` `--aspect` `--better` `--changes` `--description` `--dir` `--extends` `--file` `--good` `--good-for` `--hardware` `--json` `--keep` `--keys` `--kind` `--lock` `--look` `--markdown` `--min-share` `--min-takes` `--not-for` `--note` `--output` `--pace` `--page` `--profile-path` `--reason` `--reject` `--rows` `--screen` `--set` `--sort` `--stars` `--style` `--takes` `--text` `--used-for` `--write` `--yes` `-o` | your profiles, and shared styles: list, show, explain, create, find, get, publish |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
-| `worker` | beta | `worker_cmd` `address` `id` | `--clear` `--code` `--host` `--json` `--port` `--remove` `--root` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
+| `worker` | beta | `worker_cmd` `address` `id` | `--clear` `--code` `--host` `--json` `--port` `--remove` `--root` `--yes` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
 | `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
@@ -48,7 +48,7 @@ minor release.
 | `qa` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the QA verdict of a take's run (out/qa.json): pass, failed and warned gates |
 | `look` | beta | `take` | `--at` `--file` `--frames` `--hardware` `--json` `--of` `--out` `--part` `--profile` `--profile-path` `--set` `--version` `-p` | frames as small pictures in work/looks/: of the finished video, a draft, a vertical cut, an older version, a recording or the storyboard, and the thumbnails; without --at one sheet of the whole video |
 | `log` | beta | `folder` | `--find` `--hardware` `--json` `--limit` `--profile` `--profile-path` `--set` `--shot` `-p` | footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, shake, tilt, probable mishearings, first and last line); --find searches its words |
-| `storyboard` | beta | `action` `take` | `--ask` `--do` `--events` `--hardware` `--json` `--no-improve` `--out` `--profile` `--profile-path` `--seen` `--set` `--sketch` `-p` | the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat (make: read the recordings and propose one; show: print the last one; view: the storyboard with every change, where each picture lands, and what waits for an answer; edit: change it, --do takes the changes; approve: the edit follows it from now on; withdraw: take the approval back) |
+| `storyboard` | beta | `action` `take` | `--address` `--ask` `--do` `--events` `--fresh` `--hardware` `--json` `--look` `--no-improve` `--out` `--profile` `--profile-path` `--screenshot` `--seen` `--set` `--sketch` `-p` | the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat (make: read the recordings and propose one; show: print the last one; view: the storyboard with every change, where each picture lands, and what waits for an answer; edit: change it, --do takes the changes; approve: the edit follows it from now on; withdraw: take the approval back; page: open a web page and print its lines, to show it with edit) |
 | `mcp` | beta | - | `--json` `--list` `--pictures` `--root` `--shared-styles` `--sign-off` | serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
 | `serve` | beta | - | `--host` `--json` `--new-token` `--no-account` `--open` `--port` `--profile-path` `--root` `--runner` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |
@@ -63,6 +63,12 @@ help (`fixable`). Follow `fix` and `profile_key` before running `command` from t
 to repeat is `rerun_from`. Unknown values are null.
 The same list appears on the stage error event. See `commands.run.data_properties` for its schema.
 After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.
+When the title, the description, the chapters, the captions or the thumbnails do not belong to the finished video, `run`
+and `status` have `publish_outdated`: `why`, `fix`, the command that brings them up to date, and `run`, the same as a body
+for the studio's run (not when a setting, the storyboard or a damaged file is in the way). `fix` then says first what to do
+before that command: approve the storyboard, or delete the damaged file. `publish` refuses until then.
+When changes of the edits wait that no run has made yet, they have `publish_waits` in the same form, and `publish` has it
+as `waits`: it goes on, with the video as it was before them.
 
 ## Error kinds and exit codes
 

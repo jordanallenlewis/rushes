@@ -24,7 +24,7 @@ agent, whatever profile it sends to that folder. Where you asked, a sign-off an 
 let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. In a session with `--sign-off none` that leave does not count either. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
 A run an agent holds for its own sign-offs is no request of yours: your runs go on as before.
 
-Where the sign-offs are yours, an agent also cannot put another finished video in place in other ways. Going back to an earlier
+Where you asked for the sign-offs, an agent also cannot put another finished video in place in other ways. Going back to an earlier
 version, taking a project out of the trash or undoing a change brings back only a video you signed, and new vertical cuts wait
 like the final video.
 
@@ -60,7 +60,7 @@ render gate: on (review.signoff)
 
 Every command takes `--json` and answers with the v1 envelope; `data` holds `path`, `enforced`, `signed` (the
 group just signed, or null) and `groups`, one entry per sign-off with `state` (`unsigned`, `signed`, `stale`),
-`changed`, `missing`, `waiting`, `drafts_changed`, `can_sign`, `at`, `note` and `sample`.
+`changed`, `missing`, `waiting`, `drafts_changed`, `can_sign`, `at`, `by` (`person` or `agent`), `note` and `sample`.
 
 ## What each sign-off covers
 
@@ -68,24 +68,22 @@ group just signed, or null) and `groups`, one entry per sign-off with `state` (`
 |---|---|---|
 | `cut` | ingest, analyze, transcribe, retakes, plan, cut, scan | the kept pieces, their order and the chapters (scan is included because its redactions rewrite the EDL) |
 | `look` | picture, audio, matte, skin, bokeh, camoverlay | look and sound: grade, the mix, matte, skin, bokeh and the camera overlay, judged on a sample |
-| `package` | graphics, chapterstrip, scenes, spokentype, captions | graphics and captions as they will be burned in |
+| `package` | graphics, chapterstrip, scenes, spokentype, captions | graphics, chapter labels, drawn scenes, large spoken words and captions as they will be burned in |
 
 A stage that is skipped (`stages.skip`) is approved as skipped. A stage that has not finished cannot be signed: the
 error tells you how far to run.
 
-Title and description drafts (the `package` stage) and thumbnails are made after the master, because they read the
-QA report and each other. They cannot hold the render that makes them, so the package sign-off records their keys
-when they exist and `status` lists them under `drafts_changed` when they change, without blocking anything. Render
-settings, QA and shorts are not part of any sign-off of yours. An [agent program](mcp.md) is held more strictly: it may only make the
+Titles, descriptions, thumbnails and Shorts are made beside the finished video, and no sign-off covers them. The package
+sign-off notes the state of the text and the thumbnails, and `status` lists them under `drafts_changed` when they change; that blocks nothing. The
+render settings and the last check are not part of any sign-off of yours either.
+
+An [agent program](mcp.md) is held more strictly: it may only make the
 video and the vertical cuts exactly as they were when you signed the package, with the same settings, inserts, moves, sound effects and
 blurred areas. A package sign-off from an older Rushes does not say those, so an agent asks you to sign it again.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
-`qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor` and `qa.warn_only`: changing one of
-those re-opens `look`.
-
-Planned: title and description drafts made before the final render (so the package sign-off can hold them) are a
-later follow-up, and whether any built-in profile turns sign-off on is decided at the v0.3 release.
+`qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.max_boom` and `qa.warn_only`: changing one of
+those re-opens `look`. The captions stage reads `qa.caption_legible_contrast`: changing it re-opens `package`.
 
 ## Rules
 
@@ -121,12 +119,15 @@ When the video is finished and all three are signed, Rushes asks once which of y
 {
  "schema": "rushes.signoff/1",
  "signoffs": {
-  "cut": {"at": "2026-12-09T10:02:11Z", "stages": {"ingest": "<key>", "cut": "<key>", "scan": "<key>"},
+  "cut": {"at": "2026-12-09T10:02:11Z", "by": "person", "stages": {"ingest": "<key>", "cut": "<key>", "scan": "<key>"},
           "drafts": {}, "note": "pieces and chapters ok", "sample": "", "rushes": "0.1.0"}
  },
- "history": [{"at": "2026-12-09T10:02:11Z", "group": "cut", "action": "sign"}]
+ "history": [{"at": "2026-12-09T10:02:11Z", "group": "cut", "action": "sign", "by": "person"}]
 }
 ```
 
 When the run has a review pack (`work/draft/review.json`), the sign-off also records its hash as `review_pack`, so
-you can tell which pack was looked at. A sign-off that a later one took the place of moves to `earlier`. Deleting `signoff.json` clears every sign-off.
+you can tell which pack was looked at. A sign-off that a later one took the place of moves to `earlier`. A package sign-off also has
+`beside`: the settings (also those of the vertical cuts), inserts, cards, the places where you are shown large, moves, sound
+effects and blurred areas an agent has to keep. `leave: true` marks one an agent
+gave with your leave (`--sign-off all`). Deleting `signoff.json` clears every sign-off.

@@ -14,26 +14,17 @@ Invariants:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..broll import FLASH_S
+from .follow import close as close  # there, so that the sound step reads no more than that
+from .follow import window as window
 
 ROUND_S = 0.1  # the build counts in frames and hears the words a little earlier or later than the quick read did
+Place = Callable[[int, dict, float, float], float | None]  # (beat, picture, seconds into the part, how long): its start
 MOST = 200  # rounds: every one closes a gap or takes a picture out
-
-
-def close(shown: list[dict], length: dict[str, float]) -> list[dict]:
-    """``shown`` (``{file, still, from, at, end}`` in playing order, output seconds) without a flash of the speaker: the
-    first picture runs on as far as its file goes, the next one starts early for the rest."""
-    for a, b in zip(shown, shown[1:]):
-        gap = b["at"] - a["end"]
-        if not 1e-6 < gap < FLASH_S:
-            continue
-        left = gap if a["still"] else min(gap, max(0.0, length.get(a["file"], 0.0) - a["from"] - (a["end"] - a["at"])))
-        b["at"] -= gap - left
-        a["end"] = b["at"]
-    return shown
 
 
 def played(spans: list[list[float]], t: float) -> float:
@@ -77,9 +68,9 @@ def flashes(beats: list[dict], rows: list[dict]) -> list[tuple[dict, dict]]:
     return [(a, b) for a, b in zip(shown, shown[1:]) if b["at"] - a["end"] > 0.005 and b["early"] - a["late"] < FLASH_S + ROUND_S]
 
 
-def mend(beats: list[dict], files: list[dict]) -> None:
+def mend(beats: list[dict], files: list[dict], place: Place | None = None) -> None:
     """Close every such gap of a proposal, in place. ``files``: the recordings and the library, with ``duration`` and
-    ``words``."""
+    ``words``. ``place``: from where a clip fits the words when it shows for longer (``in_time.settle``)."""
     from . import edits  # noqa: PLC0415 - it reads this package's board
 
     if len([s for b in beats for s in _over(b)]) < 2:
@@ -93,39 +84,47 @@ def mend(beats: list[dict], files: list[dict]) -> None:
         if not found:
             return
         a, b = found[0]
-        if why := _run_on(beats, rows, a, b, length):
+        if why := _run_on(beats, rows, a, b, length, place):
             _leave_out(beats, a, b, why)
 
 
-def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[str, float]) -> str:
+def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[str, float], place: Place | None = None) -> str:
     """The first picture goes on until the second one starts, also over the start of the next part. Else why not: its file is too
     short, or a shot that is still to be filmed, or a part too short for any picture, lies between. Where only a moment of the next part would be left for it
     (``follow.MIN_S``: the build shows no picture for less), the second picture starts with that part instead."""
     from .follow import MIN_S  # noqa: PLC0415
 
     first, gap = a["seen"], b["at"] - a["end"]
-    begin = float(first.get("from") or 0.0)
-    if first["kind"] != "still" and begin + (b["at"] - a["at"]) > length.get(first["file"], 0.0) + 0.005:
+    begin, row = float(first.get("from") or 0.0), {r["id"]: r for r in rows}
+    until, lasts = b["at"], b["at"] - row[beats[b["beat"]]["id"]]["from"]
+    if b["beat"] != a["beat"] and 0.005 < lasts < MIN_S:
+        until -= lasts  # the second one starts with its part
+    if place and (new := place(a["beat"], first, a["at"] - row[beats[a["beat"]]["id"]]["from"], until - a["at"])) is not None:
+        begin = new  # a clip the words placed ends where they say, so it starts earlier when it shows for longer
+    if first["kind"] != "still" and begin + (until - a["at"]) > length.get(first["file"], 0.0) + 0.005:
         return "that clip is too short to run on until then"
-    row = {r["id"]: r for r in rows}
     between = range(a["beat"] + 1, b["beat"] + 1)
     if any(beats[k]["seen"]["kind"] == "missing" for k in between):
         return "a shot that is still to be filmed lies between them"
     if any(0.005 < row[beats[k]["id"]]["s"] < MIN_S for k in between[:-1]):
         return "the part between them is too short to show a picture"
     mine = row[beats[a["beat"]]["id"]]
-    _change(beats, a, hold=round(min(mine["from"] + mine["s"], b["at"]) - a["at"], 2))
+    moved = {"from": begin} if begin != float(first.get("from") or 0.0) else {}
+    _change(beats, a, hold=round(min(mine["from"] + mine["s"], b["at"]) - a["at"], 2), **moved)
     for k in between:
         beat, r = beats[k], row[beats[k]["id"]]
         lasts = min(r["from"] + r["s"], b["at"]) - r["from"]
         if lasts <= 0.005:
             continue
         if k == b["beat"] and lasts < MIN_S:
-            second = b["seen"]
-            room = length.get(second["file"], 0.0) - float(second.get("from") or 0.0) if second["kind"] != "still" else r["s"]
-            _change(beats, b, start=None, hold=round(min(b["end"] - b["at"] + lasts, max(room, b["end"] - b["at"])), 2))
+            second, whole = b["seen"], b["end"] - b["at"] + lasts
+            new = place(k, {x: v for x, v in second.items() if x != "start"}, 0.0, whole) if place else None
+            begins = float(second.get("from") or 0.0) if new is None else new
+            room = length.get(second["file"], 0.0) - begins if second["kind"] != "still" else r["s"]
+            moved = {"from": begins} if new is not None else {}
+            _change(beats, b, start=None, hold=round(min(whole, max(room, b["end"] - b["at"])), 2), **moved)
             continue
-        on = {x: first[x] for x in ("kind", "file", "shows", "shot") if x in first}
+        on = {x: first[x] for x in ("kind", "file", "shows", "shot", "layout", "insert") if x in first}
         on |= {"from": round(begin + r["from"] - a["at"], 2) if first["kind"] != "still" else 0.0, "hold": round(lasts, 2)}
         on["runs_on"] = True
         own = beat["seen"]

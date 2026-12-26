@@ -1,0 +1,1 @@
+When the gap between an arm and the body opens or closes, the cut-out keeps the room visible where nearby frames confirm it. If the picture is unclear, the patch stays as it was and the log says so. Putting back a missing hand leaves the gap alone.

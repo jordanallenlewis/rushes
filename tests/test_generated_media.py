@@ -20,6 +20,7 @@ from rushes.pipeline import Ctx, load_stages
 from rushes.profiles import load
 from rushes.stages import render as R
 from rushes.stages import shorts as S
+from tests.test_publish import short_cut
 from tests.test_voiceover import fake_voice  # noqa: F401 - a fixture
 
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -121,7 +122,15 @@ class Run:
         short.write_bytes(b"a short")
         laid = [o for o in self.overlays if self.short_shows is None or o["id"] in self.short_shows]
         facts = S._generated(self.ctx, {"pieces": self.pieces}, {"overlays": laid}, 0, 210)
-        row = {"file": str(short), "t0": 0.0, "t1": 5.0, "title": "Short", "text": "s", "generated": facts.record(short)}
+        row = {
+            "file": str(short),
+            "t0": 0.0,
+            "t1": 5.0,
+            "title": "Short",
+            "text": "Short.",
+            "cut_hash": short_cut(self.ctx.work, ["Short."]),
+            "generated": facts.record(short),
+        }
         write_artifact(self.ctx.o("shorts.json"), "shorts", [row])
 
     def thumbnails(self) -> None:
@@ -148,7 +157,7 @@ class Run:
 def sent(monkeypatch, capsys):
     """Every way a finished video leaves Rushes: ``sent(run)`` gives what each says, ``sent(run, "publish")`` one."""
     bodies: list[dict] = []
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _outdir: None)
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda *_: None)
 
     def upload(meta, privacy=None, confirm_public=False):
         from rushes.publish.youtube import build_body
@@ -763,9 +772,9 @@ def test_an_older_project_is_asked_about_unless_the_person_had_set_it(tmp_path, 
     del meta["generated"]
     write_artifact(run.ctx.o("meta.json"), "meta", meta)
     write_artifact(run.ctx.o("master.json"), "master", {"file": "master.mp4", "runtime": 5.0})
-    run.ctx.o("shorts.json").write_text(
-        json.dumps({"schema": "rushes.shorts/2", "items": [{"file": "short_1.mp4", "t0": 0, "t1": 5, "title": "t", "text": "x"}]})
-    )
+    [short] = read_artifact(run.ctx.o("shorts.json"), "shorts")
+    del short["generated"]
+    write_artifact(run.ctx.o("shorts.json"), "shorts", [short])
     assert sent(run, "publish") == sent(run, "short") == said
     M.finish(run.ctx)
     assert sent(run, "by hand") == said
@@ -780,7 +789,9 @@ def test_the_answer_is_only_read_later(tmp_path, sent):
     M.finish(run.ctx)
     assert run.ctx.o("meta.json").stat().st_mtime_ns == before  # nothing new: the file is left alone
     run.state(broll="skipped", thumbnails="done")
-    shutil.rmtree(run.ctx.w("x").parent)
+    for path in run.ctx.work.iterdir():
+        if path.name not in ("words.json", "edl.json"):
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
     for f in run.take.glob("*.*"):
         f.unlink()
     M.finish(run.ctx)

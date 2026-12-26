@@ -58,7 +58,7 @@ def test_torch_composite_matches_numpy(bits):
     backgrounds = composite_yuv_backgrounds(blurred, plate, (W, H), "bt709", "tv", lay)
     ref, (q_out, q_src, q_blur, _, q_clip) = _numpy_frame(planes, a, plate, blurred, lay, backgrounds)
     gpu = TorchFrames(torch.device("cpu"), lay, "bt709", "tv", (W, H), WORK, backgrounds, sigma=0.0)
-    got, (t_out, t_src, t_blur, t_clip) = gpu.frame(planes, a, seed=0)
+    got, (t_out, t_src, t_blur, t_clip, t_grain) = gpu.frame(planes, a, seed=0)
     for r, g in zip(ref, got):
         assert g.dtype == r.dtype and g.shape == r.shape
         delta = np.abs(r.astype(np.int32) - g.astype(np.int32))
@@ -71,7 +71,7 @@ def test_torch_composite_matches_numpy(bits):
     span = 219.0 * (1 << (bits - 8))
     for r, g in ((q_out, t_out), (q_src, t_src), (q_blur, t_blur)):
         assert np.abs(r - g).max() <= 1.0 / span + 1e-5
-    assert (q_clip != t_clip).mean() < 1e-3
+    assert (q_clip != t_clip).mean() < 1e-3 and not t_grain.any()
 
 
 def test_torch_recovered_background_expands_like_numpy():

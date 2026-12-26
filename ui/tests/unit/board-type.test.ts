@@ -78,6 +78,9 @@ describe('large words in the sketch', () => {
     const got = playBoard(doc, resolve(doc, words, {}), { files, captions: {}, words, type: style }, media);
     expect([got.width, got.height]).toEqual([1920, 1080]);
     expect(got.type!.blocks[0].at).toBeCloseTo(1.08, 3);
+    // moved in time by a person: the block and its framing come later
+    const later = { b1: { ...words.b1, type: [{ ...plain, late: 0.3 }] } };
+    expect(playBoard(doc, resolve(doc, later, {}), { files, captions: {}, words: later, type: style }, media).type!.blocks[0].at).toBeCloseTo(1.38, 3);
     expect(got.shots.every((s) => s.speaker)).toBe(true); // framed anew, with or without a voice file
     expect(got.type!.fonts).toEqual({ small: 'editorial-small', big: 'editorial-big' });
     expect(playBoard(doc, resolve(doc, words, {}), { files, captions: {}, words }, media)).not.toHaveProperty('type');

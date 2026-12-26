@@ -1,0 +1,1 @@
+Rushes listens again when a burst of sound is shorter than the words heard over it. If the words are still in doubt, they stay. The storyboard and the cut both recognise short lines such as a countdown as speech.

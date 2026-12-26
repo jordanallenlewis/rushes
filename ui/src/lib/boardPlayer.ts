@@ -715,7 +715,10 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
 
   function words(t: number): void {
     const on = new Set<object>();
-    for (const card of board?.cards ?? []) {
+    // a drawn scene fills the frame, as in the finished video: no card lies on it, and no badge on its title
+    const drawn = !!board?.scenes?.some((s) => t >= s.at && t < s.at + s.dur);
+    label.style.visibility = drawn ? 'hidden' : '';
+    for (const card of drawn ? [] : (board?.cards ?? [])) {
       if (t < card.at || t >= card.at + card.dur) continue;
       on.add(card);
       if (shown.has(card)) continue;

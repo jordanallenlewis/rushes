@@ -13,13 +13,17 @@ A row sets entries, undoes one or several earlier rows (``undo`` as a list is on
 name (a named version: a place in the log, never a copy). ``lists`` keeps the order of a section whose order counts.
 
 Invariants:
+- A preview creates neither a lock nor a history. Test: tests/test_numbers_storyboard.py::test_a_preview_leaves_existing_edits_alone
 - Each complete JSON record survives. Only an incomplete tail may be removed.
 - Operation ids are unique. Undo points backwards, including to another undo.
 - Keys are section/id (singletons use the section alone). Values replace whole
   entries. A drop removes one. Dependencies name entries at the time of replay.
 - Validate the whole transaction before repairing or writing.
+- Half a character (an emoji cut in two) is refused, and read as a whole one where it is there already: no answer could
+  hold it. Test: tests/test_edit_log.py::test_half_a_character_is_refused
 - Everything undone leaves the starting document, order included. Test: tests/test_edit_history.py::test_everything_undone_is_the_start
 - A crash at any write ends in the recorded state. Test: tests/test_edit_history.py::test_a_crash_at_any_write_is_finished_later
+- What a person chose before the first edit is where the history starts, never a step to undo. Test: tests/test_start.py::test_the_choices_are_where_the_history_starts
 """
 
 from __future__ import annotations
@@ -27,21 +31,26 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from . import cut_spans, word_cuts
 from .artifacts import _check as _check_artifact
 from .artifacts import _validator, read_artifact, schema_id, write_artifact
-from .cache import EditsLock, file_lock
+from .cache import EditsLock, atomic_write, file_lock
 from .contract import RushesError
 from .util import now
 
 SCHEMA = schema_id("edit_log")
 LOG = "edit-log.ndjson"
+
+
+AUTOMATIC = re.compile(r"beats/[^/]+/fit")  # written with an edit, by Rushes: two edits that both write it do not meet there
 
 
 def _error(message: str) -> RushesError:
@@ -50,6 +59,22 @@ def _error(message: str) -> RushesError:
 
 def _number(value: object) -> bool:
     return (type(value) is int and abs(value) <= 2**53 - 1) or (isinstance(value, float) and math.isfinite(value))
+
+
+_HALF = re.compile("[\ud800-\udfff]")  # half of a character that takes two places in a page's own text
+
+
+def _whole(value: object, *, mend: bool) -> Any:
+    """``value`` without half characters: replaced (``mend``), or refused."""
+    if isinstance(value, str):
+        if not _HALF.search(value):
+            return value
+        if not mend:
+            raise _error("The edit has half a character in it, such as an emoji that was cut in two.")
+        return _HALF.sub("\ufffd", value)
+    if isinstance(value, dict):
+        return {_whole(k, mend=mend): _whole(v, mend=mend) for k, v in value.items()}
+    return [_whole(v, mend=mend) for v in value] if isinstance(value, list) else value
 
 
 PICTURES_MOST = 20  # on one part
@@ -70,13 +95,54 @@ def _picture(seen: object) -> bool:
     """One picture, by the bare name of its file."""
     if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
         return False
-    if seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why"} or not {"file", "from", "hold"} <= seen.keys():
+    if (
+        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed", "runs_on"}
+        or not {"file", "from", "hold"} <= seen.keys()
+    ):
         return False
     file, start = seen["file"], seen.get("start")
     named = isinstance(file, str) and bool(file) and not file.startswith(".") and not set(file) & set("/\\\0")
     timed = _number(seen["from"]) and seen["from"] >= 0 and _number(seen["hold"]) and seen["hold"] > 0
     said = start is None or (isinstance(start, dict) and isinstance(start.get("word"), str) and _number(start.get("t")))
-    return named and timed and said and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why"))
+    over = seen.get("layout", "screen") in ("screen+cam", "screen")  # whether the speaker stays over it
+    over = over and isinstance(seen.get("runs_on", True), bool)  # the picture of the part before goes on
+    over = over and seen.get("placed", "hand") in ("words", "hand")  # who chose the part of the clip that shows
+    return named and timed and said and over and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why", "insert"))
+
+
+def _fit(clips: object) -> bool:
+    """What decides which part of each clip shows (``storyboard.in_time.follow``): file -> its row."""
+    small = lambda x: _number(x) and abs(x) < 1e9  # noqa: E731 - seconds and years
+
+    def one(fit: object) -> bool:
+        if not isinstance(fit, dict) or fit.keys() - {"run", "read", "at_s", "window", "cumulative"}:
+            return False
+        run = fit.get("run", [[0, 0]])
+        pairs = (
+            isinstance(run, list) and bool(run) and all(isinstance(p, list) and len(p) == 2 and all(map(small, p)) for p in run)
+        )
+        plain = small(fit.get("at_s", 0)) and fit.get("window", "end") in ("start", "end")
+        return pairs and plain and all(isinstance(fit.get(k, False), bool) for k in ("cumulative", "read"))
+
+    def insert(x: object) -> bool:
+        if not isinstance(x, dict) or x.keys() != {"insert", "phrases", "fit"} or not isinstance(x["phrases"], list):
+            return False
+        said = all(isinstance(p, list) and all(isinstance(w, str) for w in p) for p in x["phrases"])
+        return isinstance(x["insert"], str) and said and one(x["fit"])
+
+    def clip(c: object) -> bool:
+        if not isinstance(c, dict) or not {"seconds", "fit"} <= c.keys() <= {"seconds", "fit", "fits"}:
+            return False
+        rows = c.get("fits", [])
+        return small(c["seconds"]) and c["seconds"] > 0 and one(c["fit"]) and isinstance(rows, list) and all(map(insert, rows))
+
+    return isinstance(clips, dict) and bool(clips) and all(map(clip, clips.values()))
+
+
+def _noted(rows: object) -> bool:
+    """The pictures the words placed, of an edit that does not say it itself: [file, second of its word, start in the clip]."""
+    one = lambda x: isinstance(x, list) and len(x) == 3 and isinstance(x[0], str) and (x[1] is None or _number(x[1]))  # noqa: E731
+    return isinstance(rows, list) and all(one(x) and _number(x[2]) for x in rows)
 
 
 def _check_value(entry: str, value: object) -> None:
@@ -85,9 +151,12 @@ def _check_value(entry: str, value: object) -> None:
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type", "fit"}) and isinstance(
+            row.get("keep", True), bool
+        )
         valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= "seen" not in row or _seen(row["seen"])
+        valid &= "fit" not in row or _fit(row["fit"]) and _noted(row.get("free", []))
         valid &= "type" not in row or isinstance(row["type"], dict) and bool(row["type"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":
@@ -235,7 +304,7 @@ def add_up(start: dict, operations: list[dict]) -> dict:
         for change in row.get("set", []):
             key = change["entry"]
             later = winners.get(key, -1)
-            if later > i:
+            if later > i and not AUTOMATIC.fullmatch(key):
                 changed.setdefault(row["op"], {})[key] = operations[later]["op"]
 
     ranks = [(v["rank"], k[6:]) for k, v in entries.items() if k.startswith("order/")]
@@ -301,6 +370,18 @@ _ANCHORS = {
 }
 
 
+def key_of(section: str, item: object) -> str:
+    """What an item of a list is called in the log. A scene that names its recording is called by both, for two recordings
+    can have a word at the same second."""
+    anchor = item
+    if isinstance(item, dict):
+        fields = ("file", "t") if section == "scenes" and "file" in item else _ANCHORS[section]
+        anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
+    if isinstance(anchor, float) and anchor.is_integer():
+        anchor = int(anchor)
+    return anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
+
+
 def _entries(doc: dict) -> dict:
     entries = {}
     for section, value in doc.items():
@@ -313,14 +394,7 @@ def _entries(doc: dict) -> dict:
                 if section in ("cut", "keep"):
                     entries[f"{section}/{int(item)}"] = int(item)
                     continue
-                anchor = item
-                if isinstance(item, dict):
-                    fields = _ANCHORS[section]
-                    anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
-                if isinstance(anchor, float) and anchor.is_integer():
-                    anchor = int(anchor)
-                label = anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
-                base = key = f"{section}/{label}"
+                base = key = f"{section}/{key_of(section, item)}"
                 n = 1
                 while key in entries:
                     n += 1
@@ -329,6 +403,10 @@ def _entries(doc: dict) -> dict:
         else:
             entries[section] = value
     return entries
+
+
+def _in_file(edits: Path) -> dict:
+    return _entries(_whole(read_artifact(edits, "edits"), mend=True)) if edits.exists() else {}
 
 
 def _file_changes(observed: dict, current: dict) -> list[dict]:
@@ -417,7 +495,8 @@ def _read(raw: bytes) -> tuple[list[dict], int, bytes]:
     tail = lines.pop()
 
     def parse(line: bytes) -> dict:
-        return json.loads(line.decode(), object_pairs_hook=_unique_fields, parse_constant=_finite, parse_float=_finite)
+        row = json.loads(line.decode(), object_pairs_hook=_unique_fields, parse_constant=_finite, parse_float=_finite)
+        return _whole(row, mend=True) if b"\\ud" in line.lower() else row
 
     try:
         rows = [parse(line) for line in lines]
@@ -444,7 +523,7 @@ def _update(
     lock = take / ".edit-log.lock"
     if lock.is_symlink():
         raise _error("The edit log lock cannot be a link.")
-    with file_lock(lock):
+    with nullcontext() if read_only and not lock.exists() else file_lock(lock):
         if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
             raise _error("The edit log must be a regular file with no links.")
         raw = path.read_bytes() if path.exists() else b""
@@ -452,7 +531,7 @@ def _update(
         edits = take / "edits.json"
         if edits.is_symlink():
             raise _error("The edits file cannot be a link.")
-        current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+        current = _in_file(edits)
         count = len(rows)
         if not rows:
             rows.append({"schema": SCHEMA, "start": current})
@@ -563,6 +642,7 @@ def _refuse_foreign(operations: list[dict]) -> None:
             raise _error("Expected an edit.")
         if operation.get("by") == "file" or "op" not in operation:
             raise _error("Only changes read from edits.json can be recorded as file edits.")
+        _whole(operation, mend=False)
 
 
 def write(
@@ -585,6 +665,51 @@ def write(
         lock.__exit__(None, None, None)
 
 
+def begin(take: Path, put: dict, drop: tuple[str, ...], operation: dict) -> None:
+    """Set the entries ``put`` and remove ``drop`` as what a project starts from. Without a recorded operation they
+    become the first line itself, so nobody undoes them by accident; a history that has begun records ``operation``."""
+    path, edits = take / LOG, take / "edits.json"
+    changes = [{"entry": k, "to": v} for k, v in put.items()] + [{"entry": k, "drop": True} for k in drop]
+    if not _begin(take, path, edits, put, drop):
+        write(take, [{**operation, "set": changes}])
+
+
+def _begin(take: Path, path: Path, edits: Path, put: dict, drop: tuple[str, ...]) -> bool:
+    """False where the history has begun, or a run reads the file now."""
+    try:
+        lock = EditsLock(take, shared=False).__enter__()
+    except RushesError as exc:
+        if exc.kind != "locked":
+            raise
+        return False
+    try:
+        with file_lock(take / ".edit-log.lock"):
+            return _first_line(take, path, edits, put, drop)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _first_line(take: Path, path: Path, edits: Path, put: dict, drop: tuple[str, ...]) -> bool:
+    if path.is_symlink() or edits.is_symlink() or (take / ".edit-log.lock").is_symlink():
+        raise _error("The edit history cannot be a link.")
+    rows = _read(path.read_bytes())[0] if path.exists() else []
+    if any(not isinstance(r, dict) or not r.keys() & {"start", "wrote"} for r in rows):
+        return False
+    current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+    held = rows[0].get("start") or {} if rows else {}
+    own = {k: v for k, v in held.items() if not file_part({k: v})}  # what edits.json has no place for
+    start = {k: v for k, v in {**current, **own}.items() if k not in drop} | put
+    first = {"schema": SCHEMA, "start": start}
+    _check(first)
+    doc = document(start)
+    _check_artifact("edits", doc, "edits.json")
+    if difference(current, _entries(doc)):
+        write_artifact(edits, "edits", doc)  # before the line: a crash in between leaves a file the log starts from
+    with atomic_write(path) as tmp:
+        tmp.write_text(json.dumps(first, allow_nan=False) + "\n", encoding="utf-8")
+    return True
+
+
 _SETTLED: dict[str, tuple] = {}  # take -> (log, file) as they were when nothing was left to write
 
 
@@ -601,7 +726,7 @@ def settle(take: Path) -> bool:
         return True
     state, _ = _update(take, read_only=True)
     edits = take / "edits.json"
-    current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+    current = _in_file(edits)
     if difference(current, _entries(document(state["entries"]))).get("set"):
         return write(take, [])[2]
     if stamp() == before:

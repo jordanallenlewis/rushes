@@ -1,7 +1,7 @@
 """shorts: find self-contained vertical clips in the passed master and render them for 9:16 platforms (DESIGN 10.17).
 
-What a person chose (``edits.json`` ``shorts``, `rushes.shorts_choice`) is made as it is, in that order, whatever the
-score, ``shorts.count`` and the length settings say; a choice that cannot be made is left out with a message
+When Shorts are on, saved choices (``edits.json`` ``shorts``, `rushes.shorts_choice`) set the order and number of clips,
+regardless of score and length settings; a choice that cannot be made is left out with a message
 (``not_made`` in shorts.json, a warning event). Without a choice the window finder picks.
 
 Window finder (deterministic): runs of whole kept sentences between min_s and max_s of output time that start on a
@@ -30,6 +30,8 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 (``crop:<h>``), so the review pack lists them and feedback can name one.
 
 Invariants:
+- The picker and the upload see only the edited words. Test: tests/test_shorts_choice.py::test_only_kept_words_reach_the_picker_and_the_upload
+- Turning Shorts off keeps the choices but makes no clips. Test: tests/test_shorts_choice.py::test_off_makes_no_shorts_and_keeps_the_choices
 - On a screen + camera take a reframed Short crops the speaker's camera, not the screen. Test: tests/test_shorts.py::test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen
 - Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
@@ -55,7 +57,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, source_frame, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import (
     Source,
@@ -73,7 +75,7 @@ from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
-from ..util import log, norm_words
+from ..util import cut_mark, log, norm_words
 from .captions import (
     HIGHLIGHTS,
     Reading,
@@ -261,7 +263,9 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed = [
         "edl.json",
         "ingest.json",
+        "words.json",
         "words_out.json",
+        "audio.json",
         "captions.json",
         "mix.wav",
         "picture.json",
@@ -284,7 +288,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 @stage(
     "shorts",
     edits=("shorts", "redact?"),
-    version=10,
+    version=11,
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
         "llm",
@@ -309,7 +313,16 @@ def _inputs(ctx: Ctx) -> list[Path]:
     needs=[
         *(
             f"work/{f}"
-            for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
+            for f in (
+                "edl.json",
+                "ingest.json",
+                "words.json",
+                "words_out.json",
+                "captions.json",
+                "mix.wav",
+                "picture.json",
+                "sentences.json",
+            )
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
@@ -330,28 +343,24 @@ def _inputs(ctx: Ctx) -> list[Path]:
 def shorts(ctx: Ctx) -> None:
     """Find stand-alone 9:16 clips (whole sentences, strong opener) and render them from the master's picture."""
     S = ctx.profile.section("shorts")
-    n = int(S["count"]) if S.get("enabled", True) is not False else 0
-    choices = ctx.edits().get("shorts") or []
-    if n <= 0 and not choices:
+    if not ctx.shorts_enabled:
         _drop_after(ctx, 0)
         write_artifact(ctx.o("shorts.json"), "shorts", [])
         return
-    edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
-    sents = read_artifact(ctx.w("sentences.json"), "sentences")
-    spans = []
-    for s in sents:
-        if s["id"] not in edl["kept_sentences"]:
-            continue
-        a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
-        if a is not None and b is not None:
-            spans.append({"id": s["id"], "t0": round(a, 3), "t1": round(b, 3), "text": s["text"]})
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    try:
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        sents = read_artifact(ctx.w("sentences.json"), "sentences")
+        words = shorts_choice.edited_words(ctx.w("words.json").parent, edl)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError) as e:
+        raise StageFailed("Rushes could not read the edited words, so it left the Shorts alone.") from e
+    choices = ctx.edits().get("shorts") or []
     lost: list[dict] = []
     if choices:
-        where = shorts_choice.places(edl, sents)
+        where = shorts_choice.places(edl, sents, words)
         got = shorts_choice.windows(choices, where, sents)
         wins, lost = [w for w in got if "message" not in w], [w for w in got if "message" in w]
         spans = [p for p in where if not p["opening"] or any(w["t0"] <= p["t0"] and p["t1"] <= w["t1"] for w in wins)]
-        words = read_artifact(ctx.w("words_out.json"), "words_out")
         for w in lost:
             log(f"WARNING: shorts: {w['message']} (fix: {w['fix']})")
             ctx.events.notice("warning", w["message"], fix=w["fix"])
@@ -359,10 +368,26 @@ def shorts(ctx: Ctx) -> None:
             if "note" in w:
                 log(f"shorts: {w['from']}-{w['to']}: {w['note']}")
     else:
-        wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), n, ctx.profile.section("llm"))
+        spans = []
+        for s in sents:
+            if s["id"] not in edl["kept_sentences"]:
+                continue
+            a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
+            if a is not None and b is not None:
+                a, b = round(a, 3), round(b, 3)
+                spans.append({"id": s["id"], "t0": a, "t1": b, "text": shorts_choice.text_in(words, a, b)})
+        wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), int(S["count"]), ctx.profile.section("llm"))
+    for win in wins:
+        win["text"] = shorts_choice.text_in(words, win["t0"], win["t1"])
+        if not win["text"]:
+            raise StageFailed("Rushes could not find the words for a Short, so it left the Shorts alone.")
+        win["title"] = shorts_choice.title_of(win["text"])
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
+    cut_hash = cut_mark(edl)
+    if wins and _sound_of(ctx) not in (None, cut_hash):
+        raise StageFailed("The sound belongs to an older cut, so Rushes left the Shorts alone.", fix="Run the edit again.")
     res, ids = [], set()
     for k, win in enumerate(wins, 1):
         a, b = win["t0"] - PAD_IN, win["t1"] + PAD_OUT
@@ -377,7 +402,7 @@ def shorts(ctx: Ctx) -> None:
             info = render_reframe(ctx, k, win, S0, S1, spans, aud)
         else:
             info = render_fit(ctx, k, T0, T1, aud)
-        item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
+        item = dict(win, **info, audio=loud, fit=S["fit"], cut_hash=cut_hash)
         item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
         ids.add(item["id"])
         item["generated"] = _generated(ctx, edl, item, S0, S1).record(Path(item["file"]))
@@ -389,6 +414,12 @@ def shorts(ctx: Ctx) -> None:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     _drop_after(ctx, len(res))
     write_artifact(ctx.o("shorts.json"), "shorts", {"items": res, "chosen": choices, "not_made": lost} if choices else res)
+
+
+def _sound_of(ctx: Ctx) -> str | None:
+    """The cut the mix was made from; empty when its report does not say, None without a report."""
+    path = ctx.w("audio.json")
+    return str(read_artifact(path, "audio").get("cut_hash") or "") if path.exists() else None
 
 
 def _drop_after(ctx: Ctx, made: int) -> None:
@@ -422,8 +453,9 @@ def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tu
 
 
 def _caption_words(ctx: Ctx, T0: float, T1: float) -> list[list]:
-    ow = read_artifact(ctx.w("words_out.json"), "words_out")
-    return [[w[0] - T0, w[1] - T0, w[2]] for w in ow if T0 <= w[0] and w[1] <= T1]
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    words = shorts_choice.edited_words(ctx.w("words.json").parent, edl)
+    return [[a - T0, b - T0, w] for a, b, w in words if T0 <= a and b <= T1]
 
 
 def caption_reach(C: dict, fs: float) -> float:
@@ -612,7 +644,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         if b <= a:
             continue
         # Slice the master's runs, preserving the donor even when it lies outside the Short.
-        start = max(0, round((p.src0 + main_off) * f))
+        start = source_frame(p.src0, main_off, fps)
         for at, src in held_runs(p.f0, ing["main"], start, p.frames, p.hold):
             x, y = max(at, a), min(at + src.frames, b)
             if y > x:
@@ -715,9 +747,9 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         m = mezz.get(i)
         runs = (
-            held_runs(p.f0, str(m), 0, p.frames, p.hold)
+            held_runs(p.f0, str(m), 0, p.frames, p.held(role))
             if m
-            else held_runs(p.f0, rush, max(0, round((p.src0 + off) * f)), p.frames, p.hold, rush_tail)
+            else held_runs(p.f0, rush, source_frame(p.src0, off, fps), p.frames, p.held(role), rush_tail)
         )
         for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
             x, y = max(at, a), min(at + src.frames, b)

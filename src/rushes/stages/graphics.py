@@ -60,6 +60,7 @@ interval credited footage is on screen, drawn whether or not any card is; qa's `
 them.
 
 Invariants:
+- Keep credits inside the safe edges. Test: tests/test_credit.py::test_the_credit_fits_inside_the_platform_edges
 - Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
 - Warn with an install command when an old Node version prevents rendering. Test: tests/test_graphics.py::test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence
@@ -81,6 +82,7 @@ from typing import Any
 
 from .. import closed, overlays, tools
 from .. import credit as CR
+from .. import logos as LG
 from .. import phrase_cards as PC
 from .. import voice_lead as VL
 from ..align import spell_number
@@ -922,7 +924,14 @@ def _overlay_files(ctx: Ctx) -> list[Path]:
 
 def _overlay_boxes(ctx: Ctx, out0: float, out1: float) -> list[tuple]:
     """Overlay boxes produced before graphics; later stale manifests must not move cards."""
-    return overlays.boxes_between(ctx, out0, out1, owners=_PRIOR_OVERLAY_OWNERS)
+    return overlays.boxes_between(ctx, out0, out1, owners=_PRIOR_OVERLAY_OWNERS) + _page_lines(ctx, out0, out1)
+
+
+def _page_lines(ctx: Ctx, out0: float, out1: float) -> list[tuple]:
+    """The marked line of every page shown meanwhile (``rushes.pages``): it is what the viewer is asked to read."""
+    spans = (_read(ctx, "broll", {}) or {}).get("spans") or []
+    rows = [(s, ((s.get("picture") or {}).get("page") or {}).get("line")) for s in spans]
+    return [tuple(line) for s, line in rows if line and float(s["out0"]) < out1 and out0 < float(s["out1"])]
 
 
 def _brand_templates(ctx: Ctx) -> list[str]:
@@ -938,6 +947,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fd = ctx.p("brand_values.font_dir")
     brand_fonts = sorted(p for p in Path(fd).iterdir() if p.is_file()) if fd and Path(fd).is_dir() else []
     tpl += [p for d in _brand_templates(ctx) for p in sorted(Path(d).rglob("*")) if p.is_file()]
+    brand_fonts += LG.files(ctx.p("graphics.logos"), _logo_home(ctx)) if ctx.p("graphics.enabled", False) else []
     edits = [ctx.take / TAKE_EDITS.removeprefix("<take>/")]
     return [ctx.w(f"{n}.json") for n in names] + [ctx.w("qa-heal.json")] + moves_input(ctx) + edits + others + tpl + brand_fonts
 
@@ -1170,6 +1180,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     version=10,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
+        "qa.overlay_margin",
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
         *BAND_KEYS,
     ],
@@ -1190,8 +1201,119 @@ def graphics(ctx: Ctx) -> None:
     doc = _cards(ctx)
     if ctx.p("graphics.enabled", False) and (rec := _credit(ctx, doc["cues"])) is not None:
         doc["credit"] = rec
+    if ctx.p("graphics.logos") and ctx.p("graphics.enabled", False):
+        doc["logos"] = _logos(ctx)
     _record(ctx, doc)
     _follow_board(ctx, doc)
+
+
+def _logo_home(ctx: Ctx) -> Path:
+    return LG.folder(str(ctx.p("graphics.logo_dir", "") or ""), ctx.profile.path.parent)
+
+
+def _safe_edges(zone: tuple, W: int, H: int) -> tuple[float, float, float, float]:
+    """Keep both title and platform margins, rounded inward to even pixels."""
+    left = math.ceil(max(MARGIN_X, zone[0]) * W / 2) * 2 / W
+    top = math.ceil(max(MARGIN_Y, zone[1]) * H / 2) * 2 / H
+    right = math.floor(min(1 - MARGIN_X, zone[2]) * W / 2) * 2 / W
+    bottom = math.floor(min(1 - MARGIN_Y, zone[3]) * H / 2) * 2 / H
+    return left, top, right, bottom
+
+
+def _logos(ctx: Ctx) -> dict:
+    """The logos of ``graphics.logos`` (`rushes.logos`), each once at the first mention that has room for it: beside the
+    speaker, clear of the face, the captions, the other overlays and the text of the B-roll."""
+    from .qa import overlay_layout  # noqa: PLC0415
+
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    fps = output_fps(edl)
+    pieces, runtime = from_dicts(edl["pieces"], fps), float(edl["runtime"])
+    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
+    overrides = (ctx.edits() if (ctx.take / "edits.json").exists() else {}).get("graphics") or []
+    logos = LG.registered(ctx.p("graphics.logos"), _logo_home(ctx))
+    heard = words_in_pieces(_read(ctx, "words", []), pieces)
+    missed: dict[str, str] = {}
+    said = LG.mentions(heard, logos, missed)
+    segs, band = load_segments(ctx), reserved(ctx, "graphics")
+    text = _BrollText(ctx) if ctx.p("graphics.avoid_text", True) else None
+    registered = overlays.floating(overlays.load(ctx, owners={"graphics"}))
+    zone, boxes = overlay_layout(registered, W, H, float(ctx.p("qa.overlay_margin", 0.02)), list(ctx.profile.platforms.values()))
+    taken = [(o["out0"], o["out1"], box) for o, box in boxes if o["kind"] != LG.KIND]
+    left, top, right, bottom = _safe_edges(zone, W, H)
+    shown: list[dict] = []
+    skipped: list[dict] = []
+
+    def leave(logo: dict, why: str, fix: str = "") -> None:
+        skipped.append({"name": logo["name"], "reason": why})
+        log(f"{'WARNING: ' if fix else ''}graphics: logo {logo['name']!r} not shown: {why}")
+        if fix:
+            ctx.events.notice("warning", f"graphics: the logo of {logo['name']} is not shown: {why}", fix=fix)
+
+    for logo in sorted(logos, key=lambda x: said[x["name"]][:1] or [(math.inf, "")]):
+        rows = said[logo["name"]]
+        if not rows:
+            leave(logo, missed.get(logo["name"], "its name is not said in the edit"))
+            continue
+        if logo["problem"]:
+            leave(
+                logo,
+                logo["problem"],
+                "put the picture in graphics.logo_dir, and a <name>.licence.txt that says why you may show it",
+            )
+            continue
+        try:
+            plate = LG.card(logo["path"], W, H)
+        except Exception as e:  # noqa: BLE001 - a damaged picture fails in a dozen ways (SyntaxError for its camera data)
+            leave(logo, f"{logo['path'].name} does not open ({e or type(e).__name__})", "use a PNG with a transparent ground")
+            continue
+        w, h, why = plate.width / W, plate.height / H, ""
+        for t, phrase in rows:
+            f0 = math.ceil(t * fps - 1e-6)
+            f1 = min(round(runtime * fps), f0 + round(float(ctx.p("graphics.logo_hold", 3.0)) * fps))
+            out0, out1 = round(f0 / fps, _NDIGITS), round(f1 / fps, _NDIGITS)
+            src = to_take(pieces, t)
+            if (_override(overrides, LG.KIND, {"t": round(src, 6)} if src is not None else None) or {}).get("hide"):
+                why = "you took it out in Review"
+                break
+            if f1 - f0 < round(LG.MIN_S * fps):
+                why = why or "the video ends right after its name"
+                continue
+            faces = [(x - FACE_PAD, y - FACE_PAD, a + 2 * FACE_PAD, b + 2 * FACE_PAD) for x, y, a, b in
+                     _faces(ctx, pieces, out0, out1, segs)]  # fmt: skip
+            others = _overlay_boxes(ctx, out0, out1) + [b for a, z, b in taken if a < out1 and out0 < z]
+            others += [b for _, _, b in text.blocks(out0, out1)] if text is not None else []
+            box = None
+            for x, y, _, _ in LG.beside(faces, w, h, (left, top, right, bottom)):
+                at = (round(x * W / 2) * 2 / W, round(y * H / 2) * 2 / H, w, h)
+                cleared, how = clear_of(at, band, top=top, left=left, right=right)
+                if cleared is None:
+                    continue
+                at = (math.floor(cleared[0] * W) / W, math.floor(cleared[1] * H) / H, w, h) if how else at
+                if at[0] >= left and at[1] >= top and not any(_overlaps(at, b) for b in faces + others):
+                    box = at
+                    break
+            if box is None:
+                why = "no place clear of the face, the captions and the other overlays"
+                continue
+            oid, clip = f"logo-{len(shown):03d}", ctx.w(DIR) / f"logo-{len(shown):03d}.mkv"
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            LG.clip(plate, f1 - f0, fps, str(fps_arg(fps)), clip)
+            if (got := count_frames(clip)) != f1 - f0:
+                raise StageFailed(f"{clip.name}: {got} frames, the logo needs {f1 - f0}", kind="gate_failed", reportable=True,
+                                  detail="A processed clip no longer matches the length of the original.")  # fmt: skip
+            overlays.register(ctx, oid, LG.KIND, out0, out1, box, clip, Z, reason=f"logo: {logo['name']} is named")
+            taken.append((out0, out1, box))
+            shown.append(
+                {"id": oid, "name": logo["name"], "file": logo["path"].name, "phrase": phrase, "licence": str(logo["note"]["licence"]),
+                 "src": None if src is None else round(src, 6), "out0": out0, "out1": out1, "frames": f1 - f0,
+                 "box": dict(zip("xywh", box)), "clip": str(clip)}
+            )  # fmt: skip
+            why = ""
+            break
+        if why:
+            leave(logo, why)
+    log(f"graphics: {len(shown)} logo(s) shown, {len(skipped)} not")
+    return LG.record(shown, skipped)
 
 
 def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
@@ -1200,6 +1322,7 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
     (`caption_band.clear_of`) and of the boxes of other overlays shown meanwhile (it takes the left side, else that
     interval is skipped with the reason, and qa's ``credit_shown`` gate fails). None without a credit text."""
     from .broll import load_spans  # noqa: PLC0415
+    from .qa import safe_zone  # noqa: PLC0415
 
     cfg = CR.config(ctx.p("graphics.credit", {}))
     if not cfg["text"]:
@@ -1220,8 +1343,10 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
         log(f"graphics: credit: {rec['reason']}")
         return rec
     w, h = CR.measure(cfg["text"], px)
-    if w > W * (1 - 2 * MARGIN_X) or h > H * MARGIN_Y * 2:
-        why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
+    zone = safe_zone(W, H, float(ctx.p("qa.overlay_margin", 0.02)), list(ctx.profile.platforms.values()))
+    left, top, right, bottom = _safe_edges(zone, W, H)
+    if w > round(W * (right - left)) or h > min(H * MARGIN_Y * 2, round(H * (bottom - top))):
+        why = "The credit does not fit inside the title-safe width and height."
         rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
         log(f"WARNING: graphics: {why}")
         ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text", video_t=plan[0][0])
@@ -1236,8 +1361,10 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
         ]
         box = None
         for side in ("right", "left"):
-            box0 = _anchor_box(f"{vert}-{side}", w / W, h / H)
-            moved_box, how = clear_of(box0, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+            x = right - w / W if side == "right" else left
+            y = top if vert == "top" else bottom - h / H
+            box0 = (x, y, w / W, h / H)
+            moved_box, how = clear_of(box0, band, top=top, left=left, right=right)
             if moved_box is not None and not any(_overlaps(moved_box, o) for o in others):
                 if how:
                     moved(ctx, f"credit line {i} ({vert}-{side})", how, box0, moved_box, band)

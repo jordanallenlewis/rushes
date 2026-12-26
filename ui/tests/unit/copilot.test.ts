@@ -59,9 +59,8 @@ it('explains a failed service without suggesting the run failed', async () => {
 });
 
 it.each(['off', 'advise', 'run-it'])('starts a Studio project with %s', async level => {
-  app.caps.copilot = true;
+  Object.assign(app.caps, { copilot: true, new_take: true }); app.capsLoaded = true;
   const { default: NewProject } = await import('../../src/views/NewProject.svelte');
-  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   vi.spyOn(app.client, 'files').mockResolvedValue({
     take: project.take, path: project.take, other: 0, files: [{ name: 'cut.mp4', kind: 'video', size: 123, mtime: 1 }],
   });
@@ -69,14 +68,15 @@ it.each(['off', 'advise', 'run-it'])('starts a Studio project with %s', async le
   vi.spyOn(app.client, 'copilotAvailable').mockResolvedValue({ copilot: true });
   const run = vi.spyOn(app.client, 'run').mockResolvedValue({} as Awaited<ReturnType<typeof app.client.run>>);
   vi.spyOn(app, 'go').mockImplementation(() => {});
-  const { container } = render(NewProject, { take: project.take });
-  Object.assign(container.querySelector('.new-project')!, { scrollTo: vi.fn() });
+  render(NewProject, { take: project.take });
   await screen.findByRole('radio');
-  await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await fireEvent.click(screen.getByText('More'));
   const select = await screen.findByRole('combobox', { name: 'Co-pilot' });
   await waitFor(() => expect(select).toBeEnabled());
   if (level !== 'off') await fireEvent.change(select, { target: { value: level } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Make the video' })).toHaveAttribute('aria-disabled', 'false'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Make the video' }));
+  await waitFor(() => expect(run).toHaveBeenCalled());
   expect(run).toHaveBeenCalledWith(project.take, { profile: project.profile, ...(level !== 'off' && { copilot: level }) });
 });
 

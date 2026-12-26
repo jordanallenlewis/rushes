@@ -83,13 +83,8 @@ test('without a site for shared styles, nothing leads to one', async ({ page }) 
     await expect(page.getByRole('link', { name: 'Go to your styles' })).toHaveAttribute('href', '#/profiles');
   }
   await page.goto('#/new');
-  await page.getByLabel('Project name').fill(`closed-${Date.now()}`);
-  await page.getByRole('button', { name: 'Create folder' }).click();
-  await page.locator('input[type=file]').setInputFiles({ name: 'camera.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) });
-  await expect(page.getByTestId('take-files')).toContainText('camera.mp4');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByRole('heading', { name: 'Choose how this project runs' })).toBeVisible();
-  await expect(page.locator('.profile-grid input').first()).toBeAttached();
+  await page.getByLabel('Video files').setInputFiles({ name: 'camera.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) });
+  await expect(page.getByRole('radio', { name: /Talking head/ })).toBeAttached();
   await expect(page.locator('a[href*="#/styles"]')).toHaveCount(0);
   expect(asked).toEqual([]);
 });

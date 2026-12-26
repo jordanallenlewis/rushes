@@ -69,6 +69,7 @@ from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
+    ENGINE_UPDATE,
     MISSING_INPUT,
     PROTOCOL,
     PROTOCOL_MINOR,
@@ -77,6 +78,7 @@ from .engines.remote import (
     SHA_RE,
     decode_value,
     encode_value,
+    engine_matches,
     safe_relpath,
     type_name,
 )
@@ -892,7 +894,7 @@ class Worker:
 
     def cancel_pair(self, pair_id: str | None, reason: str) -> int:
         """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
-        self.preparation.cancel(pair_id)
+        self.preparation.cancel(pair_id, keep=pair_id is None)
         with self.active_lock:
             jids = [j for j, owner in self.owners.items() if pair_id is None or owner == pair_id]
             jids += [j for j in self.active if pair_id is None and j not in jids]
@@ -1527,7 +1529,9 @@ class Worker:
             eng = self.engines().get(eid)
             if eng is None:
                 raise EngineError("unavailable", f"this worker does not offer {eid or 'that engine'}")
-            if msg.get("version") != eng.manifest.version:
+            if not engine_matches(eng.manifest, msg):
+                if self.pairing:
+                    raise EngineError("unavailable", ENGINE_UPDATE)
                 raise EngineError(
                     "unavailable",
                     f"worker {eid} version {eng.manifest.version}, client {msg.get('version')}: update the worker",
@@ -1728,7 +1732,7 @@ class Worker:
     def close(self) -> None:
         """End every isolated child so none can outlive the worker."""
         self.tidier.stop()
-        self.preparation.cancel()
+        self.preparation.cancel(keep=True)
         with self._warm_lock:
             if self._closed:
                 return
@@ -2136,6 +2140,12 @@ class _SharedServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def server_close(self) -> None:
+        """Close the port for good: a program this process starts at that moment holds a copy of the socket until it runs."""
+        with contextlib.suppress(OSError):  # not on every system for a listener: closing is then all there is
+            socket.socket.shutdown(self.socket, socket.SHUT_RDWR)  # the port itself: a listener has no encryption to end
+        super().server_close()
+
     def verify_request(self, request: Any, client_address: Any) -> bool:
         ip = str(client_address[0])
         if not self.reached and ip != self.server_address[0] and not ipaddress.ip_address(ip.split("%")[0]).is_loopback:
@@ -2320,6 +2330,7 @@ class Sharing:
         if note:
             pairing.forget_all()  # every client pinned the old certificate
             show(note)
+        worker.preparation.keep(folder / "parts.json")  # what the owner allowed all paired devices stays
         pairing.on_code = lambda c: show(f"Pairing code: {lan.shown(c)} (for {lan.CODE_S / 60:.0f} minutes)") if c else None
         pairing.on_pair = lambda row: show(
             f"Paired with {row.get('name') or 'a device'} ({row['id']})"
@@ -2382,7 +2393,7 @@ class Sharing:
             with self.worker.active_lock:
                 working = set(self.worker.owners.values())
             job = self.worker.preparation.snapshot()
-            if job.get("state") in ("waiting", "downloading"):
+            if job.get("state") in ("waiting", "downloading", "paused"):
                 working.add(job["pair"])
             working |= self.server.pairs_connected()  # type: ignore[attr-defined]
             if gone := working - {p["id"] for p in self.pairing.pairs()}:
@@ -2450,19 +2461,39 @@ def _terminal_firewall(host: str, port: int) -> firewall.Answer | None:
         say(answer)
     if not answer.stops or sys.stdin is None or not sys.stdin.isatty():
         return answer
-    if answer.state == "ask":
-        if sys.platform == "win32":
+    while answer.state == "ask":
+        if sys.platform == "win32" and not answer.unread:
             print(firewall.scope(port), flush=True)
         try:
             input("Press Enter to continue, or Ctrl+C to stop: ")
         except (KeyboardInterrupt, EOFError):
             return None
-        answer = firewall.allow(host, port)
-        if answer.stops:
+        shown = answer
+        answer = firewall.allow(host, port, shown.id)
+        if answer.stops or (answer.state == "check" and answer.text != shown.text):
             say(answer)
+        if answer.id == shown.id:
+            break
     if answer.stops:
         print("Nothing is shared. To try again, run this command again.", flush=True)
     return None if answer.stops else answer
+
+
+def _say_reach(name: str, ok: bool, host: str, port: int) -> None:
+    """For a terminal: a paired device gets through to this one now, or no longer, and what to do about it."""
+    if ok:
+        return print(f"{name} reaches this device now.", flush=True)
+    a = firewall.check(host, port)
+    print(f"{name} gets no answer from this device. {a.text if a.state != 'open' else NOT_THE_FIREWALL}", flush=True)
+    for line in (*a.steps, a.command):
+        if line and a.state != "open":
+            print(f"  {line}", flush=True)
+
+
+NOT_THE_FIREWALL = (
+    "The system's own firewall lets it in, so check that both are on the same network and that no other security program "
+    "here blocks Rushes."
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -2522,7 +2553,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         try:
             sharing.worker.preparation.notify = lambda line: print(line, flush=True)
-            keeper = mesh.Keeper(sharing.pairing.files).start()
+            keeper = mesh.Keeper(sharing.pairing.files)
+            keeper.on_reach = lambda name, ok: _say_reach(name, ok, host, a.port)
+            keeper.start()
+            if sharing.worker.preparation.standing():
+                print("Paired devices may add missing Rushes parts without asking. Type ask to be asked each time.", flush=True)
             sharing.show_code()
             print("Press Enter for a new pairing code; Ctrl+C stops sharing.", flush=True)
             while sharing.thread.is_alive():
@@ -2535,9 +2570,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                         sharing.pairing.answer(key, action == "both")
                     except lan.PairingRefused as e:
                         print(e, flush=True)
-                elif action in ("allow", "no"):
+                elif action in ("allow", "no", "always", "ask", "stop"):
                     try:
-                        sharing.worker.preparation.decide(key, action == "allow")
+                        if action == "stop":
+                            sharing.worker.preparation.stop(key)
+                            continue
+                        if action == "ask":
+                            if key:
+                                raise ValueError("Type ask on its own to be asked each time.")
+                            sharing.worker.preparation.allow_all(False)
+                            print("Rushes will ask each time.", flush=True)
+                            continue
+                        sharing.worker.preparation.decide(key, action != "no", always=action == "always")
+                        if action == "always":
+                            print("Paired devices may now add parts without asking.", flush=True)
                     except ValueError as e:
                         print(e, flush=True)
                 else:

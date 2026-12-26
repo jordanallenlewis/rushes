@@ -58,7 +58,7 @@ You need Python 3.11 or newer, [FFmpeg](https://ffmpeg.org/download.html) and [p
 
 ```bash
 pipx install "rushes[asr,align,face,serve]"
-rushes models fetch --core      # one download, about 400 MB
+rushes models fetch --core      # about 400 MB, once; the first run also fetches the speech model
 rushes serve --open             # the studio, in your browser
 ```
 
@@ -70,7 +70,7 @@ No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) us
 
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
 
-A **desktop app** for Windows, macOS and Linux comes with Rushes 0.4 ([more about it](docs/desktop.md)).
+A **desktop app** for Windows, macOS and Linux is in the test versions of Rushes 0.4 ([how to get it](docs/desktop.md)).
 **[Rushes Cloud](https://rushes.cloud)**, for people without the hardware, opens soon.
 
 If Rushes saved you an edit, a star helps others find it.
@@ -79,12 +79,13 @@ If Rushes saved you an edit, a star helps others find it.
 
 | Part | What Rushes does |
 |---|---|
-| **Storyboard** | See the video as a sketch and change it before anything is rendered |
+| **Storyboard** | See the video as a sketch, show the real pages you name, and change it before anything is rendered |
 | **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
 | **Sound** | A cleaner voice, even loudness, music and effects |
 | **Captions** | One clean line with the spoken word highlighted, plus caption files |
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
+| **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
 | **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
 | **Your editor** | Finish by hand in [Resolve, Premiere, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
@@ -98,7 +99,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
 
 <p align="center">
   <img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."><br>
+    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker cut out in front of it. A strip below marks the 10 cuts across the 52-second raw take."><br>
   <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
 </p>
 

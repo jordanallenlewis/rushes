@@ -58,6 +58,8 @@ Invariants:
   Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
 - A close-up's steps are at least moves.min_cut_step, every other step at most MAX_CUT_STEP, also after a review veto.
   Test: tests/test_moves_close_up.py::test_no_step_between_seven_percent_and_min_cut_step_on_random_edits
+- No cut steps more than MAX_CUT_STEP beside a source card or after an approved move either; an edit without such a step
+  keeps its plan. Test: tests/test_moves_beside_card.py::test_no_cut_jumps_on_random_edits_with_cards
 - Without face tracking, leave presenter shots still and warn why. Test: tests/test_moves.py::test_no_face_engine_places_nothing_and_says_why
 - Move IDs must be unique within a plan and stable across identical plans. Test: tests/test_moves.py::test_ids_are_r2_decision_ids_and_stable
 """
@@ -290,7 +292,8 @@ def plan(
     prosody: dict | None = None,
 ) -> Plan:
     """Plan the moves of one edit. ``cfg``: ``style``, ``max_per_min`` (0 = style), ``max_upscale`` (0 = style),
-    ``over_headroom``, ``headroom``, ``min_gap_s`` / ``min_salience`` (None = style). ``salience`` is work/salience.json's sentences, ``prosody`` the delivery cues
+    ``over_headroom``, ``headroom``, ``min_gap_s`` / ``min_salience`` (None = style), ``screen_views`` (``[f0, f1, piece]``
+    of the screen views the stage lays over this plan: qa measures no step beside one). ``salience`` is work/salience.json's sentences, ``prosody`` the delivery cues
     per sentence id (``rushes.picture.prosody``)."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415 (ids follow R2's decision-id scheme)
 
@@ -709,6 +712,19 @@ def plan(
             again = {**cfg, "_unclear": (cfg.get("_unclear") or {}) | unclear, "_full": (cfg.get("_full") or {}) | full}
             return plan(pieces, words, faces, fps, again, chapters=chapters, flags=flags, sentences=sentences,
                         cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
+    if cfg.get("_jolts"):  # this plan had a step too big for a cut: see the end of this function
+        views = [v for v in cfg.get("screen_views") or [] if v[2] not in {m["piece"] for m in moves}]
+        unmeasured = {int(p["f0"]) for p in pieces if any(a <= int(p["f0"]) <= b for a, b, _k in views)}
+        view = cfg.get("asked_view") or {}
+        into = {k: float(view[k][0]) if k in view else 1.0 for k in (cfg.get("asked_push") or {}).values()}
+        clear = close_step if close else DELIBERATE_STEP
+        moves, renamed = _calm(pieces, info, moves, frames, opaque, set(cfg["_jolts"]), unmeasured, framings, into, clear,
+                               head, S.slow_rate, fps, rev_of, ms)  # fmt: skip
+        known = cfg.get("vetoes") or []
+        aka = [{"kind": was, "t": t, "hide": True} for was, now, t in renamed if vetoed(now, t) and not vetoed(was, t)]
+        if aka:  # a reviewer turned down a move under the name the repair gave it
+            return plan(pieces, words, faces, fps, {**cfg, "vetoes": [*known, *aka]}, chapters=chapters, flags=flags,
+                        sentences=sentences, cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
     close_cuts = {f for m in moves if m.get("close") for f in (int(m["f0"]), int(m["f1"]))}
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
     # Check the final camera path, including review edits. Cards show the unscaled source.
@@ -900,6 +916,18 @@ def plan(
             + ("; ".join(why[:3]) or f"no sentence reaches moves.min_salience {thr:g} right after a cut") + ")"
         )  # fmt: skip
     out.warnings += close_warn
+    # The steps are planned with every move in place. A source card then takes a part of the camera's path away, and an
+    # approved move may end further in than a hard punch: what is left can step too far at a cut (#1054). Only then the
+    # edit is planned once more, with the closer side of those cuts let out; every other plan stays as it is.
+    tried = set(cfg.get("_jolts") or ())
+    jolts: set[int] = set()
+    if any(abs(sc[f] - sc[f - 1]) > MAX_CUT_STEP + 1e-9 for p in pieces[1:] if 0 < (f := int(p["f0"])) < len(sc)):
+        jolts = set(gates(out.doc())[1]["moves"]["jarring_cuts"])
+        views = [v for v in cfg.get("screen_views") or [] if v[2] not in {m["piece"] for m in moves}]
+        jolts = {f for f in jolts if not any(a <= f <= b for a, b, _k in views)}
+    if jolts - tried:
+        return plan(pieces, words, faces, fps, {**cfg, "_jolts": sorted(jolts | tried)}, chapters=chapters, flags=flags,
+                    sentences=sentences, cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
     return out
 
 
@@ -1671,6 +1699,135 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                 moves.append(gap)
     moves.sort(key=lambda m: m["f0"])
     return moves
+
+
+def _calm(
+    pieces, info, moves, frames, opaque, jolts, unmeasured, framings, into, clear, head, rate, fps, rev_of, ms
+) -> tuple[list[dict], list[tuple[str, str, float]]]:  # noqa: ANN001, PLR0913
+    """Every cut that steps the scale more than ``MAX_CUT_STEP`` steps at most ``HARD_MAX`` (#1054): the move on its closer
+    side ends (or starts) less far in, and what runs into that move in the same shot follows it. Scales only go down, so
+    this ends. A close-up, a hard punch and a scale a reviewer chose stay; beside a planned closer view the other side goes
+    down to a ``clear`` step instead. ``jolts``: the cuts the check named; ``unmeasured``: cuts it leaves out. ``into``: the
+    shots an approved move plays in, with the widest view it may start from. Returns the moves and what got another kind:
+    ``(kind before, kind now, take time)``."""
+    from ..review_pack import assign_ids  # noqa: PLC0415
+
+    before, moves = moves, [dict(m) for m in moves]
+
+    def held(m: dict) -> bool:
+        by_hand = m.get("reviewed") and any(
+            "scale" in v and v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL for v in framings
+        )
+        return bool(by_hand or m.get("close") or m.get("closer") or m["kind"] not in FLOW_KINDS)
+
+    def at(f: int) -> dict | None:
+        return next((m for m in reversed(moves) if m["f0"] <= f < m["f1"]), None)
+
+    def ends(m: dict) -> list[tuple[float, list[float]]]:
+        if m.get("path"):
+            return [(q[1], list(q[2:])) for q in (m["path"][0], m["path"][-1])]
+        return [(m["scale0"], m["centre"][0]), (m["scale1"], m["centre"][1])]
+
+    def let_out(f: int, step: int, most: float, across: bool) -> bool:
+        """The picture at frame ``f`` at most ``most`` close, and what runs into it: backwards from a cut (``step`` -1) or
+        on from it (1), to where the camera is as it was, at the latest to the end of the shot. ``across``: also what is
+        left of the same move on the other side of a source card."""
+        p = next(q for q in pieces if q["f0"] <= f < q["f1"])
+        near, far = (1, 0) if step < 0 else (0, 1)
+        while int(p["f0"]) <= f < int(p["f1"]):
+            m = at(f)
+            card = next((c for c in opaque if c[2].startswith("card:") and c[0] <= f < c[1]), None)
+            if m is None and card and across:
+                f = card[0] - 1 if step < 0 else card[1]
+                continue
+            old = ends(m) if m else []
+            if m is None or old[near][0] <= most + 1e-9:
+                return True
+            if held(m) or f != (m["f1"] - 1 if step < 0 else m["f0"]):
+                return False
+            room = math.floor(rate * (m["f1"] - m["f0"]) / fps_of(m) * 1e6) / 1e6
+            goes = old[1][0] - old[0][0]
+            push = m["piece"] in into and goes > 1e-6  # an approved move in still moves in, if need be from further out
+            tries = [old[far][0], min(old[far][0], most + room), min(old[far][0], most)]
+            tries += [max(into[m["piece"]], most - goes)] if push and step < 0 else []
+            for reach in tries:
+                scales = [_round(reach), _round(most)] if step < 0 else [_round(most), _round(reach)]
+                got = _between(m, scales, [c for _s, c in old], head)
+                if push and scales[1] - scales[0] < min(0.01, goes) - 2e-6:
+                    continue
+                if smoothness(got)[0] and _slow_rate(got) <= rate + 1e-9:
+                    break
+            else:
+                return False
+            m.pop("path", None)
+            m.update(got)
+            if reach == old[far][0]:
+                return True
+            most, f = scales[far], (m["f0"] - 1 if step < 0 else m["f1"])
+        return True
+
+    given_up = set(unmeasured)
+    for _ in range(4 * len(pieces) + 4):
+        sc = sample(segments(moves), max([frames, *(g.f1 for g in segments(moves))]))[0]
+        closer = {int(f) for m in moves if m.get("close") or m.get("closer") for f in (m["f0"], m["f1"])}
+        f = next(
+            (
+                f
+                for k in range(1, len(pieces))
+                if (f := int(pieces[k]["f0"])) not in given_up
+                and 0 < f < len(sc)
+                and abs(sc[f] - sc[f - 1]) > MAX_CUT_STEP + 1e-9
+                and not (f in closer and abs(sc[f] - sc[f - 1]) >= max(clear, MAX_CUT_STEP) - 1e-6)
+                and not info[k]["kind"] == info[k - 1]["kind"] == "screen"
+                and (f in jolts or hidden_cut(opaque, f) is None)
+            ),
+            None,
+        )
+        if f is None:
+            break
+        hi, lo = (f - 1, f) if sc[f - 1] > sc[f] else (f, f - 1)
+        kept = moves
+        sides = [(hi, sc[lo] + HARD_MAX)]
+        if f in closer and sc[hi] - clear >= 1.0 - 1e-9:
+            sides.append((lo, sc[hi] - clear))
+        for (g, most), across in ((x, y) for x in sides for y in (True, False)):
+            moves = [dict(m) for m in kept]
+            if let_out(g, 1 if g == f else -1, most, across):
+                break
+        else:
+            moves = kept
+            given_up.add(f)
+    renamed = []
+    for was, m in zip(before, moves, strict=True):
+        if ends(was) == ends(m):
+            continue
+        m["reason"] += "; less close here, so that the picture does not jump at the cut"
+        m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
+        if m["kind"] != was["kind"]:
+            _move_anchor(m, pieces[m["piece"]], fps, ms)
+            renamed.append((was["kind"], m["kind"], m["src0"]))
+    if renamed:
+        for n, m in enumerate(moves):
+            m["_ord"] = [m["f0"], n]
+        assign_ids([m for m in moves if m["kind"] not in COVER_KINDS], lambda _m: "move")
+    return moves, renamed
+
+
+def _between(m: dict, scales: list[float], centres: list, head: float) -> dict:
+    """``m`` from one scale to another, both at most as close as it was, on the smoothest curve that fits."""
+    got = {k: v for k, v in m.items() if k != "path"}
+    got["scale0"], got["scale1"] = scales
+    got["centre"] = [[_round(v) for v in clamp_centre(tuple(c), s)] for c, s in zip(centres, scales)]
+    got["upscale"] = _round(max(scales) / head)
+    if abs(scales[1] - scales[0]) > 1e-9:
+        got["kind"] = "push-in" if scales[1] > scales[0] else "pull-out"
+    still = scales[0] == scales[1] and got["centre"][0] == got["centre"][1]
+    own = [] if m.get("path") or m["ease"] == "hold" else [m["ease"]]
+    for name in ["hold"] if still else [*own, "ease-in-out", "linear"]:
+        got["ease"] = name
+        if smoothness(got)[0]:
+            break
+    return got
 
 
 def _morph_cuts(

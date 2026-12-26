@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
 - Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
 - One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
 - Preserve words with tied frame starts. Test: tests/test_captions_animate.py::test_word_mode_keeps_words_on_the_same_frame
@@ -70,7 +71,7 @@ from ..timeline import (
     video_offset_s,
     words_in_pieces,
 )
-from ..util import log
+from ..util import cut_mark, log
 from ..vocab import correct, names_in, unique
 from .broll import broll_input, load_spans
 from .layout import layout_input
@@ -2315,11 +2316,11 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return paths + ([Path(main)] if main and Path(main).is_file() else [])
 
 
-def _large_words(ctx: Ctx) -> list[dict]:
-    """The word groups shown as large type (work/type.json), none without it."""
+def _large_words(ctx: Ctx) -> dict:
+    """Large words and edits that need captions because there was no clear place."""
     from ..bigtype.saved import load  # noqa: PLC0415
 
-    return list((load(ctx) or {}).get("groups") or [])
+    return load(ctx, captions=True) or {}
 
 
 ACCENT_EM = 0.5  # a letter's marks ("Über", "år") reach at most this far above a block of large type, in font sizes (Anton: 0.47)
@@ -2362,7 +2363,9 @@ def step_aside(
     without a line ([t0, t1] in seconds), for the record and qa."""
     gone: list[list[float]] = []
     for own, (f0, f1, *_) in zip(spans, frames):
-        mine = [g for g in groups if _shown_large(own, g)]
+        if own is None:
+            continue
+        mine = [g for g in groups if _shown_large(own, g) or g["f0"] < f1 and f0 < g["f1"]]
         if not mine:
             continue
         start, end = frame_ms(f0, fps), frame_ms(f1, fps)
@@ -2903,7 +2906,7 @@ def _emphasis_captions(
     "captions",
     pins=["captions"],
     edits=("captions", "keep"),
-    version=7,
+    version=8,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms", "face"),
@@ -2932,6 +2935,7 @@ def captions(ctx: Ctx) -> None:
     """Output-time words, readable chunks, styled ASS for burn-in (one fixed baseline in the reserved caption band, or
     with ``place = "auto"`` placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
+    cut_hash = cut_mark(edl)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     trimmed = caption_skip(edl)  # one word source for the text and its source indices
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
@@ -2964,11 +2968,23 @@ def captions(ctx: Ctx) -> None:
         settle_capitals(ow, sentence_starts(src_idx, sents), [*listed, *seen])
         remove_pause_commas(ow)
 
+    large = _large_words(ctx)
+    for item in large.get("skipped", []):
+        if fallback := item.get("caption"):
+            starts_at = [k for k, i in enumerate(src_idx) if i == item["w0"] and abs(ow[k][0] - fallback[0][1]) < 0.02]
+            if len(starts_at) != 1 or item["w1"] not in src_idx[starts_at[0] :]:
+                log("I could not match your large words to this caption, so I left the caption unchanged.")
+                continue
+            a = starts_at[0]
+            b = src_idx.index(item["w1"], a) + 1
+            ow[a:b] = [w[1:] for w in fallback]
+            src_idx[a:b] = [w[0] for w in fallback]
+
     def write_caption_words(display: list[list]) -> None:
         # Chunks share ow's tokens. Change punctuation after grouping and stutter removal, before hand edits.
         if lang == "en" and trimmed:
             remove_filler_commas(ow, src_idx, words, trimmed, items)
-        write_artifact(ctx.w("words_out.json"), "words_out", display)
+        write_artifact(ctx.w("words_out.json"), "words_out", {"words": display, "cut_hash": cut_hash})
 
     if mode != "running":
         write_caption_words(ow)
@@ -3055,7 +3071,7 @@ def captions(ctx: Ctx) -> None:
         if auto
         else None
     )
-    groups = _large_words(ctx)
+    groups = large.get("groups", [])
     if groups:
         tails = picture_tails(chunks, rules, runtime, pictures, frs)
         for k, p in enumerate(placed or []):
@@ -3103,8 +3119,12 @@ def captions(ctx: Ctx) -> None:
         plain.shift(ms=off_ms)
     if C["srt"]:
         plain.save(str(ctx.o("captions.srt")))
+    else:  # one from before would be uploaded with this video
+        ctx.o("captions.srt").unlink(missing_ok=True)
     if C["vtt"]:
         plain.save(str(ctx.o("captions.vtt")), format_="vtt")
+    else:
+        ctx.o("captions.vtt").unlink(missing_ok=True)
     cues = [
         (times[ci][0], times[ci][1], "\n".join(" ".join(x[2] for x in ln) for ln in split_lines(c, C["max_chars"], C["lines"])))
         for ci, c in enumerate(chunks)

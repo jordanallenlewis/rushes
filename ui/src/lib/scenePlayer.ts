@@ -7,14 +7,16 @@
 
 type Key = [number, number, string?];
 export type Track = Key[];
-interface Format { decimals: number; group: boolean; before: string; after: string }
+interface Format { decimals: number; group: boolean; before: string; after: string; sign?: boolean }
 interface Form { p: number[]; at?: number; dur?: number; ease?: string; wait?: number[]; swing?: number }
 interface Node {
-  id: string; kind: 'shape' | 'many' | 'turn' | 'line' | 'number'; on: [number, number];
+  id: string; kind: 'shape' | 'many' | 'turn' | 'line' | 'number' | 'globe'; on: [number, number];
   mix?: [string, Track][]; clip?: Track[]; cover?: [Track, Track, number, number];
   x: Track; y: Track; s: Track; shape: string; forms: Form[]; live?: number; beat?: number; crisp?: boolean;
   points: number[]; moves?: { at: number; dur: number; p: number[] }[]; a: Track; b: Track; head?: Track; width: number; colour: string;
   pairs: [number[], number[]][]; u: Track; fill: string; line: string;
+  lon: Track; lat: Track; dim: Track; land: number[][];
+  spots: { lon: number[]; lat: number[]; size: number[]; reach: number[]; come: number[]; gone: number[]; told: number[]; dur: number; small: number };
   value: Track; format: Format; letters: Record<string, [string, number, number]>; tracking: number; align: number;
 }
 export interface Score {
@@ -26,6 +28,8 @@ export interface Op {
   /** many: x, y, size and how far it steps back, of every copy, one after the other. */
   at: number[];
   points: number[]; head: number; u: number; text: string;
+  /** globe: what it is seen from, and x, y, size, how far it steps back, reach in km and nearness of every place. */
+  lon: number; lat: number; spots: number[];
 }
 
 const PALE = 0.8;
@@ -70,10 +74,27 @@ function formation(n: Node, f: number): number[] {
   return p;
 }
 
-export function digits({ decimals, group, before, after }: Format, v: number): string {
-  let s = v.toFixed(decimals);
-  if (group) s = s.replace(/^(-?)(\d+)/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ','));
-  return before + s + after;
+/** Rounded on the digits as they are written, a half away from zero: `play.rounded`. `toFixed` rounds what the computer kept
+ *  of 1.005, which is a little less. */
+function rounded(v: number, decimals: number): string {
+  const [figures, exponent = '0'] = String(Math.abs(v)).split('e');
+  const [whole, rest = ''] = figures.split('.');
+  let all = whole + rest;
+  let point = whole.length + Number(exponent);
+  if (point < 0) { all = '0'.repeat(-point) + all; point = 0; }
+  all = all.padEnd(point + decimals + 1, '0');
+  const n = BigInt(all.slice(0, point + decimals) || '0') + (all[point + decimals] >= '5' ? 1n : 0n);
+  const s = String(n).padStart(decimals + 1, '0');
+  return decimals ? `${s.slice(0, -decimals)}.${s.slice(-decimals)}` : s;
+}
+
+export function digits({ decimals, group, before, after, sign }: Format, v: number): string {
+  let s = rounded(v, decimals);
+  if (group) s = s.replace(/^\d+/, (whole) => whole.replace(/\B(?=(\d{3})+$)/g, ','));
+  // a true minus, and none before a zero
+  const some = /[1-9]/.test(s);
+  const lead = !some ? '' : v < 0 ? '\u2212' : sign ? '+' : '';
+  return lead + before + s + after;
 }
 
 function way(n: Node, f: number): number[] {
@@ -99,17 +120,80 @@ function cut(p: number[], a: number, b: number): number[] {
   return [...out, ...on(hi)];
 }
 
+type Point = [number, number, number];
+const RAD = Math.PI / 180;
+/** A point of the unit ball seen from far above lon0, lat0: right, down, towards the eye (`play.seen_from`). */
+export function seenFrom(lon: number, lat: number, lon0: number, lat0: number): Point {
+  const [a, b, b0] = [(lon - lon0) * RAD, lat * RAD, lat0 * RAD];
+  return [
+    Math.cos(b) * Math.sin(a),
+    -(Math.cos(b0) * Math.sin(b) - Math.sin(b0) * Math.cos(b) * Math.cos(a)),
+    Math.sin(b0) * Math.sin(b) + Math.cos(b0) * Math.cos(b) * Math.cos(a),
+  ];
+}
+
+/** What lies on the far side goes to the edge that hides it; nothing when all of it does. */
+function toEdge(ring: Point[]): number[] | null {
+  if (!ring.some((p) => p[2] > 0)) return null;
+  return ring.flatMap(([x, y, z]) => { const far = z < 0 ? Math.max(Math.hypot(x, y), 1e-9) : 1; return [x / far, y / far]; });
+}
+
+function globeSpots(n: Node, op: Op, f: number): number[] {
+  const { lon, lat, size, reach, come, gone, told, dur, small } = n.spots;
+  return lon.flatMap((_, i) => {
+    const [x, y, z] = seenFrom(lon[i], lat[i], op.lon, op.lat);
+    const here = ease('out', (f - come[i]) / dur);
+    const left = gone[i] >= 0 ? ease('io', (f - gone[i]) / dur) : 0;
+    const dim = value(n.dim, f) * (1 - told[i]);
+    const less = Math.max(left, small ? dim : 0);
+    return [
+      op.x + x * op.s, op.y + y * op.s, size[i] * here * (1 - (1 - small) * less) * unit(5 * z), Math.max(0.4 * left, 0.6 * dim),
+      reach[i] * here * (1 - left) * (1 - dim), z,
+    ];
+  });
+}
+
+const EARTH_KM = 6371.0088;
+const REACH = 0.3;
+/** The places `km` away from one, as they are seen (`play.reach_ring`). */
+export function reachRing(lon: number, lat: number, km: number, lon0: number, lat0: number): number[] | null {
+  const c = seenFrom(lon, lat, lon0, lat0);
+  const cross = (p: Point, q: Point): Point => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const side = cross(c, Math.abs(c[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+  const long = Math.hypot(...side);
+  const u = side.map((v) => v / long) as Point;
+  const w = cross(c, u);
+  const [ca, sa] = [Math.cos(km / EARTH_KM), Math.sin(km / EARTH_KM)];
+  return toEdge(Array.from({ length: 72 }, (_, i) => {
+    const t = (i * 2 * Math.PI) / 72;
+    return c.map((v, k) => v * ca + (u[k] * Math.cos(t) + w[k] * Math.sin(t)) * sa) as Point;
+  }));
+}
+
+/** One way round for every ring, so that areas that overlap stay one area. */
+function oneWay(p: number[]): number[] {
+  let area = 0;
+  for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length; area += p[i] * p[j + 1] - p[j] * p[i + 1]; }
+  if (area >= 0) return p;
+  const out: number[] = [];
+  for (let i = p.length - 2; i >= 0; i -= 2) out.push(p[i], p[i + 1]);
+  return out;
+}
+
 /** What is painted at frame `f`, back to front. */
 export function moment(score: Score, f: number): Op[] {
   const out: Op[] = [];
   for (const n of score.nodes) {
     if (f < n.on[0] || f >= n.on[1]) continue;
-    const op: Op = { id: n.id, kind: n.kind, node: n, mix: (n.mix ?? []).map(([role, t]) => [role, value(t, f)]), x: 0, y: 0, s: 0, at: [], points: [], head: 0, u: 0, text: '' };
+    const op: Op = { id: n.id, kind: n.kind, node: n, mix: (n.mix ?? []).map(([role, t]) => [role, value(t, f)]), x: 0, y: 0, s: 0, at: [], points: [], head: 0, u: 0, text: '', lon: 0, lat: 0, spots: [] };
     if (n.clip) op.clip = n.clip.map((t) => value(t, f));
     if (n.kind === 'many') op.at = formation(n, f);
     else if (n.kind === 'line') {
       op.points = cut(way(n, f), value(n.a, f), value(n.b, f));
       op.head = n.head ? value(n.head, f) : 0;
+    } else if (n.kind === 'globe') {
+      [op.x, op.y, op.s, op.lon, op.lat] = [value(n.x, f), value(n.y, f), value(n.s, f), value(n.lon, f), value(n.lat, f)];
+      op.spots = globeSpots(n, op, f);
     } else {
       [op.x, op.y, op.s] = [value(n.x, f), value(n.y, f), value(n.s, f)];
       if (n.kind === 'turn') op.u = value(n.u, f);
@@ -157,7 +241,8 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
     for (const [to, k] of mix) if (k > 0) v = v.map((a, i) => a + (palette[to][i] - a) * Math.min(1, k));
     return `rgb(${v.map(Math.round).join(' ')})`;
   };
-  const scale = canvas.width / score.w;
+  const wide = canvas.width / score.w, high = canvas.height / score.h;
+  const scale = high < 0.98 * wide ? high : wide; // a picture of the film's shape stands whole in a sketch of another one
   const { x, y, z } = score.camera;
   const k = scale * value(z, f);
   c.setTransform(1, 0, 0, 1, 0, 0);
@@ -200,12 +285,41 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
         for (const p of rings) { c.beginPath(); trace(c, p, true, op.s, op.x, op.y); c.fill('evenodd'); }
       }
       c.strokeStyle = colour(n.line, op.mix);
-      for (const p of rings) {
+      for (const p of n.width > 0 ? rings : []) {
         let size = 0;
         for (const o of [0, 1]) { const v = p.filter((_, i) => i % 2 === o); size = Math.max(size, Math.max(...v) - Math.min(...v)); }
         c.lineWidth = n.width * op.s * (size > 1.5 ? 1 : Math.min(1, size / 0.15));
         if (c.lineWidth * k < 0.3 || size === 0) continue;
         c.beginPath(); trace(c, p, true, op.s, op.x, op.y); c.stroke();
+      }
+    } else if (n.kind === 'globe') {
+      const fill = (role: string, rings: number[][], alpha = 1) => {
+        c.fillStyle = colour(role, op.mix);
+        c.globalAlpha = alpha;
+        c.beginPath();
+        for (const p of rings) trace(c, p, true, op.s, op.x, op.y);
+        c.fill('nonzero');
+        c.globalAlpha = 1;
+      };
+      c.beginPath(); c.arc(op.x, op.y, op.s, 0, 2 * Math.PI); c.fillStyle = colour('sea', op.mix); c.fill();
+      const land: number[][] = [];
+      for (const r of n.land) {
+        const ring: Point[] = [];
+        for (let i = 0; i < r.length; i += 2) ring.push(seenFrom(r[i] / 10, r[i + 1] / 10, op.lon, op.lat));
+        const p = toEdge(ring);
+        if (p) land.push(oneWay(p));
+      }
+      fill('land', land);
+      const reach: number[][] = [];
+      for (let i = 0; i < op.spots.length; i += 6) {
+        const km = op.spots[i + 4];
+        const p = km > 1 ? reachRing(n.spots.lon[i / 6], n.spots.lat[i / 6], km, op.lon, op.lat) : null;
+        if (p) reach.push(oneWay(p));
+      }
+      if (reach.length) fill('mark', reach, REACH);
+      for (let i = 0; i < op.spots.length; i += 6) {
+        const [px, py, s, back] = op.spots.slice(i, i + 4);
+        put(n.shape, px, py, s, [...op.mix, ['paper', back]]);
       }
     } else if (n.kind === 'line') {
       if (op.points.length >= 4) {
@@ -224,7 +338,7 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
         }
       }
     } else {
-      const letters = [...op.text].map((ch) => n.letters[ch]);
+      const letters = [...op.text].map((ch) => n.letters[ch]).filter(Boolean); // a letter it was not given stops nothing
       const wide = letters.reduce((w, l) => w + l[1] + n.tracking, 0) - n.tracking;
       let px = op.x - wide * op.s * n.align;
       for (const [key, width, lead] of letters) {

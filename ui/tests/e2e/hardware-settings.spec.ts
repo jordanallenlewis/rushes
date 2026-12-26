@@ -416,6 +416,46 @@ test.describe('hardware', () => {
 
   const wall = (page: Page, to: string | null) => page.request.post(new URL('/mock/firewall', page.url()).href, { data: { wall: to } });
 
+  test('a device that is kept out is said here with the steps, and a port opened in a terminal can be closed again', async ({ page }) => {
+    await hardware(page);
+    const share = page.getByTestId('sharing');
+    const sw = share.getByRole('switch', { name: 'Others may use this device' });
+    const now = (data: object) => page.request.post(new URL('/mock/firewall', page.url()).href, { data });
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await now({ out: ['Example laptop'], wall: 'public' });
+    const box = share.getByTestId('sharing-firewall');
+    await expect(box).toContainText('Example laptop gets no answer from this device');
+    await expect(box).toContainText('choose Private network');
+    await now({ out: ['Example laptop'] });
+    await expect(share.getByTestId('sharing-kept-out')).toContainText('although its firewall lets others in');
+    await expect(share).not.toContainText('No other device has connected yet');
+    await now({ wall: null });
+    await expect(share.getByTestId('sharing-kept-out')).toHaveCount(0);
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await now({ undo: 'sudo ufw delete allow proto tcp from 10.0.0.0/8 to any port 8792' });
+    await page.reload();
+    await expect(share.getByTestId('sharing-undo')).toContainText('closes it again');
+    await now({ wall: null });
+  });
+
+  test('a full disk pauses the download here, which can be stopped', async ({ page }) => {
+    await hardware(page);
+    const mock = (data: object) => page.request.post(new URL('/mock/readiness', page.url()).href, { data });
+    const part = { id: 'wav2vec2-base-960h-onnx', name: 'Word timing', does: 'Finds where every word starts and ends, for cleaner cuts', size: 378e6, licence: 'Apache-2.0', download: true, finish: true };
+    await mock({ missing: [{ task: 'Find every word', parts: [part] }], full: true });
+    await page.reload();
+    const here = page.locator('[data-computer="local"] .readiness');
+    await expect(here.getByLabel(/Finds where every word starts and ends/)).toBeChecked();
+    await here.getByRole('button', { name: /Download what's missing \(378.0 MB\)/ }).click();
+    await expect(here).toContainText('Free 160 MB more on this computer');
+    await expect(here).toContainText('What has arrived is kept');
+    await here.getByRole('button', { name: 'Stop' }).click();
+    await expect(here.getByRole('button', { name: /Download what's missing/ })).toBeVisible();
+    await mock({});
+  });
+
   test('Others may use this device on a new Windows computer: explained, then No, then Yes', async ({ page }) => {
     await hardware(page);
     await wall(page, 'no');

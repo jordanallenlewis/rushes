@@ -57,7 +57,7 @@ The folder holds:
 | `screen.mkv` | the recording with the holds (H.264), the narration as its one audio stream (24-bit PCM, 48 kHz) |
 | `narration.wav` | the same narration on its own |
 | `transcript.srt` | one cue per line, on its speech: transcribe aligns the known words to the audio (`transcribe.align`), so captions break on the spoken words without speech recognition |
-| `voiceover.json` | `rushes.voiceover/1`: the sections, every line's text, times, provider and model, and the holds |
+| `voiceover.json` | `rushes.voiceover/1`: the sections, every line's text, times, provider and model, the holds, what was generated in the recording under the voice (`under`), and the size and SHA-256 of the two files above (`files`). Keep it beside them: the upload details know the generated voice by it |
 
 Install `rushes[align]` and run `rushes models fetch --core` for word times measured in the audio. Without them each word's time is only
 estimated from its line, so captions and pictures can miss their word by a few tenths of a second; the run says so once.
@@ -65,3 +65,6 @@ estimated from its line, so captions and pictures can miss their word by a few t
 Each line is cached by text, voice and provider settings, so changing one section only speaks that section again. A
 line no provider can speak stops the command with every provider's notice; no narration is written with a line
 missing. The recording's own sound is not used.
+
+The voice is generated, so `rushes publish` marks the video as containing generated media
+([how](../stages/package.md#generated-media)).

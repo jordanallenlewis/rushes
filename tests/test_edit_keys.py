@@ -17,7 +17,7 @@ READERS = {
     "keep": {"cut", "scan", "captions"},
     "keep_trims": {"cut", "scan"},
     "cut_words": {"cut", "scan"},
-    "cut_spans": {"cut", "scan"},
+    "cut_spans": {"cut", "scan", "qa"},
     "keep_spans": {"cut", "scan"},
     "cold_open": {"cut", "scan"},
     "chapters": {"plan"},

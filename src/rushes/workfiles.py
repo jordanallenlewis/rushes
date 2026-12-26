@@ -52,7 +52,7 @@ NAMELESS_S = 3600.0  # a scratch file that names no process (older versions) is 
 # too, matte-birefnet-pid<pid>-ab12cd34, .<range>.mkv.<pid>.tmp, .mezz-<pid>-0003.mkv.<pid>.tmp
 _OWNER = re.compile(
     r"^\w+-.+-pid(\d{1,9})-\w{8}$"
-    r"|^(?:foreground|matte-refine|skin|bokeh|mezz|spokentype-look)-(\d{1,9})(?:-[\w.-]+)?\.mkv$"
+    r"|^(?:foreground|matte-refine|skin|bokeh|mezz|spokentype-look|spokentype-people)-(\d{1,9})(?:-[\w.-]+)?\.mkv$"
     r"|^\.(?:[0-9a-f]{32}(?:\.\w+)?|(?:skin|bokeh|mezz)-\d{1,9}-[\w.-]+\.mkv)\.(\d{1,9})\.tmp$"
 )
 # and those of older versions, without a number: the folder matte-birefnet-ab12cd34 of a family they had, one fixed file

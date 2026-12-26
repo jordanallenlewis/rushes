@@ -234,6 +234,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if ok:
+        from .publish.in_step import before_publishing  # noqa: PLC0415
+
+        summary |= before_publishing(ctx, _run_again(args))
+        if old := summary.get("publish_outdated"):
+            log(f"not ready to publish: {old['why']}. To bring them up to date: {old['fix']}")
+        if more := summary.get("publish_waits"):
+            log(_waiting(more))
     if "copilot" in ctx._shared:
         summary["copilot"] = ctx._shared["copilot"]
     if missed := {k: v["without_model"] for k, v in st["stages"].items() if v.get("without_model")}:
@@ -302,6 +310,17 @@ def cmd_run(args: argparse.Namespace) -> int:
         rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
     _report_usage(args, ctx, human)
     return rc
+
+
+def _ctx(take: Path, outdir: Path, prof: Any) -> Any:
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    return Ctx(take=take, outdir=outdir, profile=prof)
+
+
+def _waiting(waits: dict) -> str:
+    """What `rushes publish` says of a change that no run has made yet."""
+    return f"{waits['why'][0].upper()}{waits['why'][1:]}. To make them: {waits['fix']}"
 
 
 def _report_usage(args: argparse.Namespace, ctx: Any, human: bool) -> None:
@@ -573,6 +592,8 @@ def cmd_style_audio(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state, qa_inputs  # noqa: PLC0415
+    from .publish.in_step import before_publishing  # noqa: PLC0415
+    from .serve.runs import _lock_held  # noqa: PLC0415
 
     take = Path(args.take).resolve()
     if not take.is_dir():
@@ -587,6 +608,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     if previous and not missing:  # the stand-in defaults are not the run's profile: no claim that the inputs changed
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
+    if not missing and not _lock_held(outdir):  # not by the steps: one is marked "running" for ever after a killed run
+        st.update(before_publishing(ctx, _run_again(args)))
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
     from .work_report import work_report  # noqa: PLC0415
 
@@ -1349,6 +1372,23 @@ def _pair_note(doc: dict[str, Any]) -> str:
     return "you may use each other"
 
 
+def _ready_after_pairing(worker_id: str) -> tuple[dict, str]:
+    """What the new device and this one can help with; that it cannot be said now takes nothing from the pair."""
+    from . import readiness  # noqa: PLC0415
+
+    reports, lines = {}, []
+    for wid, who in ((worker_id, "That device"), ("local", "This device")):
+        try:
+            reports[wid] = report = readiness.check(wid, readiness.Preparation())
+        except ValueError as e:
+            reports[wid] = {"message": str(e)}
+            continue
+        said = (report.get("summary") or {}).get("text") or f"{report.get('message', '')} {report.get('step', '')}".strip()
+        more = f" rushes worker prepare {wid}" if any(p["download"] for p in report.get("parts", [])) else ""
+        lines.append(f"{who}: {said}{more}")
+    return reports, "\n".join(lines)
+
+
 def _worker_both(args: argparse.Namespace) -> int:
     """Offer a device this one uses to use this one too, and wait for its owner's answer."""
     from . import lan, mesh, workers  # noqa: PLC0415
@@ -1378,7 +1418,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
         from . import readiness  # noqa: PLC0415
 
         try:
-            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json)
+            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json, getattr(args, "yes", False))
         except ValueError as e:
             raise RushesError("usage", str(e), fix="rushes worker check") from e
         _out(args, {"computers": reports}, readiness.describe(reports))
@@ -1444,7 +1484,9 @@ def cmd_worker(args: argparse.Namespace) -> int:
         else:
             entry = workers.pair(args.address, args.code)
             doc = {"id": entry["id"], "address": entry["url"], "both": bool(entry.get("link")), "reached": entry.get("reached")}
-            _out(args, doc, f"paired with {entry['url']} ({entry['id']}): {_pair_note(doc)}")
+            reports = _ready_after_pairing(entry["id"])
+            words = f"paired with {entry['url']} ({entry['id']}): {_pair_note(doc)}"
+            _out(args, {**doc, "computers": reports[0]}, f"{words}\n{reports[1]}" if reports[1] else words)
     except workers.PairError as e:
         raise RushesError("usage", str(e), fix="check the address, and that sharing is on there") from e
     return 0
@@ -2020,6 +2062,8 @@ def _models_fetch_core(args: argparse.Namespace) -> int:
     shown: dict[str, int] = {}
 
     def progress(mid: str, name: str, done: int, total: int) -> None:
+        if not name:  # another program fetches this one now
+            return
         pct = int(100 * done / total) if total else 100
         if pct >= shown.get(name, -10) + 10 or done >= total:
             shown[name] = pct
@@ -2079,11 +2123,24 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_again(args: argparse.Namespace) -> str:
+    """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
+    from .publish.in_step import typed  # noqa: PLC0415
+
+    words = ["rushes", "run", args.take, "--profile", args.profile]
+    words += [w for d in args.profile_path for w in ("--profile-path", d)]
+    words += ["--hardware", args.hardware] if args.hardware else []
+    words += [w for v in args.set for w in ("--set", v)]
+    words += ["--out", args.out] if args.out else []
+    return typed(words)
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
-    from . import generated_media  # noqa: PLC0415
+    from . import generated_media, shorts_choice  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
+    from .publish.in_step import waits  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
@@ -2091,7 +2148,10 @@ def cmd_publish(args: argparse.Namespace) -> int:
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
     meta_p = outdir / "out" / "meta.json"
-    check_publishable(outdir)  # gate_failed unless qa passed after the latest render (DESIGN 10.15)
+    # gate_failed unless qa passed after the latest render (DESIGN 10.15); a Short brings its own words
+    ctx = None if args.short else _ctx(take, outdir, prof)
+    check_publishable(outdir, ctx, _run_again(args))
+    waiting = waits(ctx, _run_again(args)) if ctx else None  # said, and no reason to refuse
     if not meta_p.exists():
         raise RushesError(
             "usage",
@@ -2099,40 +2159,58 @@ def cmd_publish(args: argparse.Namespace) -> int:
             fix=f"rushes run {args.take} --profile {prof.name}",
         )
     meta = jload(meta_p)
-    if args.short:
-        sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
-        if not sh:
-            raise RushesError("usage", "no shorts in this run", fix="drop --short or enable [shorts]")
+    if args.short is not None:
+        try:
+            sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
+        except (OSError, ValueError, RushesError) as e:
+            raise RushesError(
+                "usage", "Rushes could not read the list of Shorts for this run.", fix="Run the edit again with Shorts on."
+            ) from e
+        if not isinstance(sh, list) or not sh:
+            raise RushesError("usage", "There are no Shorts in this run.", fix="Run the edit again with Shorts on.")
+        if not 1 <= args.short <= len(sh):
+            many = f"a number from 1 to {len(sh)}" if len(sh) > 1 else "--short 1, the only one"
+            raise RushesError("usage", f"there is no short {args.short} in this run", fix=f"use {many}")
         s = sh[args.short - 1]
+        if not shorts_choice.verified(s, outdir / "work"):
+            raise RushesError(
+                "usage",
+                "Rushes could not check that this Short matches the current cut.",
+                fix="Run the edit again before uploading.",
+            )
         meta = dict(
             meta,
             video=s["file"],
             thumbnail=None,
             captions=None,
             chapters=[],
-            snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
+            snippet=dict(meta["snippet"], title=s["title"][:100], description=s["text"][:4900]),
         )
     choice = generated_media.chosen(meta, generated_media.told(prof))
     meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
     generated = meta["generated"]
     told = [generated["text"]] if generated["text"] else []
     dry = args.dry_run or prof.get("publish.target") == "none"
+    if dry and waiting:
+        told.append(_waiting(waiting))
     if generated["answer"] == generated_media.NOT_KNOWN:
         if not dry:
             raise RushesError("publish_refused", f"{generated['text']} {generated_media.SAY_IT}", fix=generated_media.SAY_IT)
         told.append(f"Nothing is uploaded until that is known. {generated_media.SAY_IT}")
     privacy = args.privacy or prof.get("publish.privacy", "private")
-    screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
+    screen = None if args.short is not None else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if dry:
             data = {"dry_run": True, "part": part, "body": body, "generated": generated}
             _out(
                 args,
-                {**data, **({"end_screen": screen} if screen else {})},
+                {**data, **({"waits": waiting} if waiting else {}), **({"end_screen": screen} if screen else {})},
                 "\n".join([json.dumps({"part": part, "body": body}, indent=1), *told, *checklist(screen)]),
             )
             return 0
+        if waiting:
+            print(_waiting(waiting), file=sys.stderr if args.json else sys.stdout, flush=True)
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
         raise RushesError(
@@ -2140,7 +2218,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
         ) from e
     if screen:
         res = {**res, "end_screen": screen}
-    res = {**res, "generated": generated}
+    res = {**res, "generated": generated, **({"waits": waiting} if waiting else {})}
     lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *told, *checklist(screen)]
     _out(args, res, "\n".join(lines))
     return 0
@@ -2398,6 +2476,18 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         n = len(doc["parts"])
         text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
         _out(args, doc, text)
+        return 0
+    if args.action == "page":
+        from . import pages  # noqa: PLC0415
+        from .storyboard import pages as named  # noqa: PLC0415
+
+        if args.screenshot:
+            shown = pages.own(take, Path(args.screenshot), address=args.address or "", look=args.look)
+        elif args.address:
+            shown = pages.look(take, args.address, look=args.look, size=named.size_of(prof), fresh=args.fresh)
+        else:
+            raise RushesError("usage", "which page?", fix="--address https://... or --screenshot picture.png")
+        _out(args, {**shown, "picture": str(take / pages.KEPT / shown["id"] / "page.jpg")}, named.text_of(shown))
         return 0
     if args.action in ("view", "edit"):
         from .storyboard import steer  # noqa: PLC0415
@@ -3047,7 +3137,7 @@ def cmd_version(args: argparse.Namespace) -> int:
 def cmd_edits(args: argparse.Namespace) -> int:
     from . import edit_effects, edit_history, edit_log, origin  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
-    from .serve.storyboard import Boards, playable  # noqa: PLC0415
+    from .serve.storyboard import Boards, Showing, playable  # noqa: PLC0415
 
     if args.action == "table":
         text = edit_effects.markdown()
@@ -3076,7 +3166,8 @@ def cmd_edits(args: argparse.Namespace) -> int:
         if not 1 <= len(args.what) <= 2:
             raise RushesError("usage", "compare needs one or two versions", fix="rushes edits compare <take> <id> [<id>]")
         ids = [full(x) for x in args.what]
-        rows = edit_history.compare(edit_log.load(take), ids[0], ids[1] if len(ids) == 2 else None)
+        log = edit_log.load(take)
+        rows = edit_history.compare(log, ids[0], ids[1] if len(ids) == 2 else None, Showing(take, log, args.profile_path))
         _out(args, {"differences": rows}, "\n".join(r["say"] for r in rows) or "the same edits")
         return 0
     what = " ".join(args.what)
@@ -3120,8 +3211,8 @@ def _edits_shorts(args: argparse.Namespace, take: Path) -> int:
     lines += ["", *(f"Short {c['from']}-{c['to']}: " + (f"{c['message']} Fix: {c['fix']}" if "message" in c
               else f"{c['dur']:.1f} s" if "dur" in c else "chosen") for c in got["chosen"])]  # fmt: skip
     lines += [f"  {c['note']}" for c in got["chosen"] if "note" in c]
-    lines.append(_shorts_stand(got))
-    _out(args, got, "\n".join(lines).strip("\n"))
+    lines.append(_shorts_stand(got) if ctx.shorts_enabled else "Shorts are off in this style, so none will be made.")
+    _out(args, got, got.get("message") or "\n".join(lines).strip("\n"))
     return 0
 
 
@@ -3463,8 +3554,9 @@ def build_parser() -> argparse.ArgumentParser:
     w = wsub.add_parser("check", help="check this device and the paired ones for missing parts")
     w.add_argument("id", nargs="?", help="local or a paired computer id")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("prepare", help="review and request missing models")
+    w = wsub.add_parser("prepare", help="download what a device misses: all of it with one answer, or some")
     w.add_argument("id", help="local or a paired computer id")
+    w.add_argument("--yes", action="store_true", help="everything that is missing, without a question here")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("remove", help="end the pair with a device, here and there")
     w.add_argument("id", help="its id (rushes worker list)")
@@ -3750,7 +3842,12 @@ def build_parser() -> argparse.ArgumentParser:
         ],
     )
     p.add_argument("take", help="the take folder (trash, overview: a folder of takes)")
-    p.add_argument("--file", action="append", default=[], help="add: a recording to copy into the take (repeatable)")
+    p.add_argument(
+        "--file",
+        action="append",
+        default=[],
+        help="add: a recording, or a table of numbers (.csv, .tsv), to copy into the take (repeatable)",
+    )
     p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
     p.add_argument("--name", help="rename: the new name (wins over the video's title)")
     p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")
@@ -3851,9 +3948,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
         "(make: read the recordings and propose one; show: print the last one; view: the storyboard with every change, where "
         "each picture lands, and what waits for an answer; edit: change it, --do takes the changes; approve: the edit "
-        "follows it from now on; withdraw: take the approval back)",
+        "follows it from now on; withdraw: take the approval back; page: open a web page and print its lines, to show it with "
+        "edit)",
     )
-    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw"])
+    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw", "page"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -3870,6 +3968,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--seen", metavar="VERSION", help="approve: only this version (from view); a storyboard changed since is refused"
     )
+    p.add_argument("--address", metavar="URL", help="page: the address of a public web page")
+    p.add_argument("--look", choices=["dark", "light"], default="dark", help="page: the page's dark or light look (default dark)")
+    p.add_argument("--screenshot", metavar="FILE", help="page: a screenshot of your own, for a page Rushes cannot open")
+    p.add_argument("--fresh", action="store_true", help="page: open it again, not the one kept today")
     p.add_argument("--no-improve", action="store_true", help="make: stop after the first proposal, without the self-check")
     p.add_argument(
         "--events",
