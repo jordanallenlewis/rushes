@@ -319,22 +319,21 @@ def test_no_live_frames_where_folders_cannot_be_walked_safely(run, monkeypatch):
 def test_frame_from_a_video_never_blocks_the_caller(run, tmp_path, monkeypatch):
     """A stage's data path (e.g. a remote worker's stream) calls frame(); a slow read-back must not hold it."""
     import threading
-    import time
 
     from rushes import events as E
 
     ev, _, out, _ = run
-    gate = threading.Event()
+    gate, made = threading.Event(), []
 
     def slow(*a, **k):  # noqa: ANN002, ANN003, ANN202
-        gate.wait(5)
+        gate.wait(60)
+        made.append(1)
         return Image.new("RGB", (LIVE_WIDTH, 90))
 
     monkeypatch.setattr(E, "_live_image", slow)
     ev.stage_start("matte", "picture")
-    t0 = time.monotonic()
     ev.frame(tmp_path / "v.mp4", t=0.5)
-    assert time.monotonic() - t0 < 0.5
+    assert not made  # it came back while the picture was still being read
     gate.set()
     ev.wait_live()
     assert (out / "work" / "live" / "matte.jpg").exists()
