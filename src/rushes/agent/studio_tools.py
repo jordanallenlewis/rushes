@@ -652,6 +652,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/feedback": {
         "schema": "the tool writes it itself", "decisions": "rushes_feedback:decisions", "notes": "rushes_feedback:notes",
+        "text": "free text there is a message to the agent, which says its own with rushes_say",
     },
     "POST /api/takes/{take}/feedback/apply": {
         "force": "rushes_feedback_apply:force", "dry_run": "rushes_feedback_apply:dry_run", "feedback": "rushes_feedback:decisions",
