@@ -438,7 +438,10 @@ def _sharp(gray: np.ndarray, r: Row) -> tuple[np.ndarray, float]:
     for c in r.letters:
         a, b = max(0, round((c.x - x0 - 1.5) * k)), round((c.x + c.w - x0 + 1.5) * k)
         t, d = max(0, round((c.y - y0 - 1.5) * k)), round((c.y + c.h - y0 + 1.5) * k)
-        near = cv2.resize(c.mask.astype(np.uint8), (max(1, round(c.w * k)), max(1, round(c.h * k)))) > 0
+        near = (
+            cv2.resize(c.mask.astype(np.uint8), (max(1, round(c.w * k)), max(1, round(c.h * k))), interpolation=cv2.INTER_LINEAR)
+            > 0
+        )
         spot = big[t:d, a:b].astype(np.float32)
         if spot.size == 0:
             continue
