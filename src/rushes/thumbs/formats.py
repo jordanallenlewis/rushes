@@ -30,7 +30,7 @@ class Format:
 
 
 FORMATS: tuple[Format, ...] = (
-    Format("number", "Giant number", "one number as large as half the picture", "a number said or shown in the video", (1, 6), "beside the subject"),
+    Format("number", "Giant number", "one number as large as half the picture", "a number said or shown in the video", (1, 7), "beside the subject"),
     Format("contrast", "Two words", "two views and two words that oppose each other", "two different views and an opposing pair", (2, 4), "at the top of each half"),
     Format("before_after", "Before and after", "the same place or thing twice, side by side", "two views of the same place or thing", (0, 2), "at the top of each half"),
     Format("detail", "Arrow", "a small thing near, and an arrow to it", "a small detail the video talks about, found in the frame", (1, 4), "in the upper corner away from it"),

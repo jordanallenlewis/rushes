@@ -36,7 +36,7 @@ TRIES = 4  # changes tried for one thumbnail in one round
 SMALL = (640, 360)  # the size a round draws at
 BAR = 0.5  # the least a shown thumbnail reaches
 MARGIN = 0.012  # a lead smaller than this is no win
-LEAST_PX = {168: (8.5, 5.2), 120: (6.0, 3.7)}  # the tallest line and the smallest one, in pixels of that width
+LEAST_PX = {168: (9.8, 7.0), 120: (7.0, 5.0)}  # the tallest line and the smallest one, in pixels of that width
 
 # name -> (what a person reads, whether it keeps a thumbnail from being shown)
 FAULTS: dict[str, tuple[str, bool]] = {
@@ -259,7 +259,7 @@ def repairs(card: Card) -> list[tuple[str, dict]]:
                 add(name, before="")
             add(name, share=round(share * 0.88, 3))
             add(name, side=other)
-            add(name, type=round(words * 1.15, 3))
+            add(name, type=round(words * 1.3, 3))
         elif name in ("pale_words", "busy_ground"):
             add(name, ground=round(float(design.get("ground") or 0) + 0.18, 2))
             add(name, side=other)

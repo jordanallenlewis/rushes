@@ -145,3 +145,36 @@ def test_what_stands_before_a_plain_wall_is_not_shown_twice():
     room = np.random.default_rng(1).integers(0, 255, (90, 160, 3), np.uint8).repeat(8, 0).repeat(8, 1)
     wide, _own, _view = drawing._run_on(room, cover, (400.0, 0.0, 1280.0, 720.0))
     assert np.array_equal(wide[:, 1280:1290], room[:, ::-1][:, :10]), "a room with things in it goes on as it is"
+
+
+def test_a_person_takes_the_colour_of_the_light_behind_them(shot, monkeypatch):
+    """Before a cold and before a warm picture the same clothes look colder and warmer; without the match they do not move."""
+
+    def clothes(colour: tuple[int, int, int]) -> np.ndarray:
+        path = shot["person"]["path"] + f"-{colour[0]}.png"
+        Image.fromarray(np.full((H, W, 3), colour, np.uint8)).save(path)
+        design = _design(shot, over=True)
+        design["pictures"] = [design["pictures"][0], {"path": path, "kind": "thing", "focus": [0.2, 0.2, 0.5, 0.5]}]
+        drawn = draw({**design, "ground": 0.0}, SIZE)
+        x0, _y0, x1, y1 = (round(v) for v in drawn.face)
+        low = min(SIZE[1] - 1, round(y1 + 0.6 * (y1 - _y0)))
+        return np.asarray(drawn.image, np.float32)[low - 20 : low, x0:x1].mean(axis=(0, 1))
+
+    def apart() -> float:
+        warm, cold = clothes((190, 120, 60)), clothes((60, 110, 190))
+        return float((warm[0] - warm[2]) - (cold[0] - cold[2]))
+
+    matched = apart()
+    monkeypatch.setattr(drawing, "match_light", lambda rgb, *_a, **_k: (rgb, {"off": True}))
+    assert matched > apart() + 4
+
+
+def test_the_edge_of_a_person_is_cleaned(shot, monkeypatch):
+    """The colour of the wall they were filmed before does not stay as a rim around them."""
+    seen = []
+    real = drawing.clean_edges
+    monkeypatch.setattr(drawing, "clean_edges", lambda *a, **k: seen.append(1) or real(*a, **k))
+    cleaned = np.asarray(draw(_design(shot, over=True), SIZE).image, np.float32)
+    monkeypatch.setattr(drawing, "clean_edges", lambda rgb, alpha, _face: (rgb, alpha))
+    raw = np.asarray(draw(_design(shot, over=True), SIZE).image, np.float32)
+    assert seen and np.abs(cleaned - raw).max() > 12

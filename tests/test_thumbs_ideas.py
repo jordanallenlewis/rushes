@@ -190,3 +190,18 @@ def test_the_speaker_without_words_gives_way_to_another_picture():
 
 def _plain(kind: str, words: list[str]) -> dict:
     return {"format": kind, "words": words, "quote": ""}
+
+
+def test_eight_ideas_that_can_be_drawn():
+    """What cannot be drawn or shown is left out first, and other pictures take its place."""
+    shots = [{"t": float(t), "kind": "thing", "strength": 0.4} for t in range(8)]
+    material = Material(title="Inside", words=said("The hall is 90 meters long. Check your seals twice."), shots=shots)
+    rows, _ = ideas.write(
+        {"thumbnails": {"creative": {"provider": "none"}}}, material, can=lambda idea: idea["format"] != "object"
+    )
+    assert len(rows) >= ideas.LEAST and all(row["format"] != "object" for row in rows)
+
+
+def test_a_whole_sentence_keeps_its_article():
+    assert "an ice age is only 10° colder" in lines(found("An ice age is only 10 degrees colder than today."), "number")
+    assert "hydrogen at −423°" in lines(found("The fuel is hydrogen at minus 423 degrees."), "number")

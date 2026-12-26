@@ -64,14 +64,16 @@ def test_words_read_at_168_and_120_pixels(pictures, kind, side):
         assert kind == "cinematic"
         return
     heights = [box[3] - box[1] for box in drawn.metrics["ink"]]
-    for width, (tall, small) in LEAST_PX.items():
+    for width, tall, small in ((168, 9.8, 7.0), (120, 7.0, 5.0)):  # written here, so that nobody lowers the bar unseen
+        assert LEAST_PX[width] >= (tall, small)
         assert max(heights) * width / SIZE[0] >= tall and min(heights) * width / SIZE[0] >= small, (width, heights)
-    tile = np.asarray(feed(drawn.image, 168))
     import cv2
 
-    for line in drawn.lines:
-        mask = cv2.resize(line, (tile.shape[1], tile.shape[0]), interpolation=cv2.INTER_AREA)
-        assert (text_contrast(tile, mask) or 0) >= 2.5
+    for width, least in ((168, 2.5), (120, 2.2)):
+        tile = np.asarray(feed(drawn.image, width))
+        for line in drawn.lines:
+            mask = cv2.resize(line, (tile.shape[1], tile.shape[0]), interpolation=cv2.INTER_AREA)
+            assert (text_contrast(tile, mask) or 0) >= least, width
 
 
 @pytest.mark.parametrize("kind", LAYOUTS)

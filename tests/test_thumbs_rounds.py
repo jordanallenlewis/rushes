@@ -65,7 +65,7 @@ def test_every_fault_has_a_repair_or_starts_again(pictures):  # noqa: F811
 
 
 def test_a_change_is_kept_only_when_it_wins(pictures):  # noqa: F811
-    card = _card(pictures, type=0.45)
+    card = _card(pictures, type=0.55)
     before = card.look.score
     cards = [card]
     log = improve(cards, [], lambda _idea, design: design, size=SIZE, edge=_edge)

@@ -351,3 +351,19 @@ def test_a_full_disk_is_said_in_plain_words(ctx_factory, tmp_path, monkeypatch):
     with pytest.raises(RushesError, match="could not be kept: No space left") as caught:
         thumbnails(ctx)
     assert "free some disk space" in caught.value.fix
+
+
+@ffmpeg_only
+def test_ideas_are_written_and_compared_before_anything_is_drawn(ctx_factory, tmp_path, monkeypatch):
+    ctx = _recording(ctx_factory, tmp_path, monkeypatch, "film", **{"thumbnails.count": 1})
+    order: list[str] = []
+    for module, name in (
+        (design_set.thinking, "write"),
+        (design_set.thinking, "compare"),
+        (design_set, "draw"),
+        (rounds, "draw"),
+    ):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *a, _real=real, _name=name, **k: (order.append(_name), _real(*a, **k))[1])
+    thumbnails(ctx)
+    assert order[:3] == ["write", "compare", "draw"] and len(_made(ctx)["ideas"]) >= LEAST

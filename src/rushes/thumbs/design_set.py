@@ -312,10 +312,10 @@ def make_set(shop: Workshop, cfg: dict[str, Any], count: int, setting: Any = "au
         fits = supported(material, found)
         ranked, allowed = found, None
     else:
-        found, attempts = thinking.write(cfg, material)
-        found = [idea for idea in found if shop.cleared(" ".join(idea["words"]))]
+        can = lambda idea: shop.cleared(" ".join(idea["words"])) and bool(options(material, idea))  # noqa: E731
+        found, attempts = thinking.write(cfg, material, can=can)
         fits = supported(material, found)
-        found = [idea for idea in found if fits[idea["format"]]["fits"] and options(material, idea)]
+        found = [idea for idea in found if fits[idea["format"]]["fits"]]
         ranked = thinking.numbered(thinking.shortlist(thinking.compare(found, [_strength(material, idea) for idea in found])))
     done("ideas")
     shop.told(0.1, f"comparing {len(ranked)} ideas")

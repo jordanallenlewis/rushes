@@ -183,9 +183,11 @@ def quantities(sentence: dict) -> Iterator[dict]:
             figure, start = "−" + figure, i - 1
         after = _after(words, ends, j)
         before = _before(words, ends, start)
+        front = start - len(before) - 1
+        article = words[front].lower() if before and front >= 0 and _bare(words[front]) in ARTICLES and not ends[front] else ""
         yield {
             "figure": figure, "unit": unit, "name": name, "value": _value(word), "at": sentence["at"][i], "start": start, "end": j,
-            "before": before, "after": after, "stems": {stem(w) for w in words if not is_function(w)},
+            "before": before, "after": after, "article": article, "stems": {stem(w) for w in words if not is_function(w)},
         }  # fmt: skip
 
 
@@ -275,6 +277,9 @@ def _numbers(rows: list[dict], title: str) -> Iterator[dict]:
             if best is None:
                 continue
             before, after, parts = best
+            if q["article"] and before == q["before"] and any(_bare(word) in _AUX for word in before):
+                before = [q["article"], *before]  # a sentence with its verb is read as one: "an ice age is only 10° colder"
+                parts = [q["article"], *parts]
             yield _idea(
                 "number", parts, sentence, q["at"], figure=q["figure"], unit=q["unit"], before=" ".join(before), after=" ".join(after)
             )  # fmt: skip
@@ -866,8 +871,14 @@ def same_picture(one: dict, other: dict) -> bool:
     return any(one.get(name) is not None and one.get(name) == other.get(name) for name in ("shot", "person", "pair"))
 
 
-def write(cfg: dict[str, Any], material: Material, *, ask: Callable[..., Any] | None = None) -> tuple[list[dict], list[dict]]:
-    """All ideas for a recording, numbered, and what the model was asked."""
+def write(
+    cfg: dict[str, Any],
+    material: Material,
+    *,
+    ask: Callable[..., Any] | None = None,
+    can: Callable[[dict], bool] = lambda _idea: True,
+) -> tuple[list[dict], list[dict]]:
+    """All ideas for a recording, and what the model was asked. ``can``: whether an idea can be drawn and shown here."""
     mine = written_by_rules(material)
     theirs, attempts = written_by_model(cfg, material, ask=ask)
     seen, found = set(), []
@@ -880,11 +891,13 @@ def write(cfg: dict[str, Any], material: Material, *, ask: Callable[..., Any] | 
     topic = _topic(material)
     rated = [{**idea, "about": _about_it(idea, topic), "promise": promise(idea)} for idea in found]
     # two or three large words carry the picture alone: they have to name what the video is about
-    kept = [idea for idea in rated if idea["about"] > 0 or idea["format"] not in ("callout", "object")]
+    kept = [idea for idea in rated if (idea["about"] > 0 or idea["format"] not in ("callout", "object")) and can(idea)]
     for idea in _more_pictures(material):  # little is said: the other pictures are weighed as well
         if len(kept) >= LEAST:
             break
-        if not any(not other["words"] and other["format"] == idea["format"] and same_picture(idea, other) for other in kept):
+        if can(idea) and not any(
+            not other["words"] and other["format"] == idea["format"] and same_picture(idea, other) for other in kept
+        ):
             kept.append({**idea, "about": 1.0, "promise": promise(idea)})
     if len(kept) < LEAST:
         log(f"INFO: thumbnails: {len(kept)} ideas: the recording says and shows little")
