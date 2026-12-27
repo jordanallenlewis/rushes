@@ -80,6 +80,25 @@ def story(tmp_path, look=None, about="", **values):
     return Story(ctx, look, units, lambda *a, **k: None), rules_plan(look, units, ctx.profile, about)
 
 
+def test_a_storyboard_in_an_agent_session_asks_the_model_on_this_computer(tmp_path, monkeypatch):
+    from rushes import llm
+
+    from .fake_llm import FakeLLM
+
+    server = FakeLLM()
+    try:
+        monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+        monkeypatch.setenv(llm.DETECT_ENV, "1")
+        llm.reset_probes()
+        st, _ = story(tmp_path, **{"llm.provider": "auto", "llm.base_url": server.url})
+        server.replies = ['{"ok": true}'] * 3
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+        assert st.ask("title", "Is it a boat?", schema) == {"ok": True}
+    finally:
+        server.close()
+        llm.reset_probes()
+
+
 def understood(**more):
     return {"about": "a boat", "point": "The boat floats again.", "title": "Back in the harbour", "opening": 2, "ending": 8, "cut": [],
             "ideas": [{"first": 2, "title": "Eleven years"}]} | more  # fmt: skip
