@@ -144,11 +144,14 @@ A shared style is short because it builds on a built-in one. The built-in ones c
 change with them. So `<name>@<version>.lock.json` keeps the value of every shared setting on the day the style was made. Send it together
 with the style.
 
-Older exports sometimes kept a mixed-case ending as part of the name. For example, if `my-show.Rushes-Style.toml`
-came with `my-show.Rushes-Style@1.lock.json`, import keeps the name `my-show.Rushes-Style` and leaves `my-show.toml`
-alone. The imported file still has a shared ending, so the locked settings go alongside the author's settings.
-If two locks fit different names, choose one with `--lock FILE`. Without a lock, import stops if it cannot tell
-which style it would replace, even with `--yes`.
+Older exports sometimes kept a mixed-case ending or even lowercase `.rushes-style` as part of the name.
+If `my-show.rushes-style.toml` came with `my-show.rushes-style@1.lock.json`, import keeps the name
+`my-show.rushes-style` and leaves `my-show.toml` alone. The imported file still has a shared ending, so the
+locked settings go alongside the author's settings.
+
+Import checks which lock fits the settings, even when older files remain in the folder. If two locks fit different
+names, choose one with `--lock FILE`. If the lock is missing or has been renamed and Rushes cannot tell which
+style it would replace, it changes nothing, even with `--yes`. Give the lock its original name and try again.
 
 By default import writes all these values into your style, also the ones that are the same today. A later Rushes then
 changes nothing. `--keep today` writes only what the file names; the rest follows the installed Rushes. Import lists:

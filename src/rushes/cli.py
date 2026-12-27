@@ -910,14 +910,13 @@ def _agent_keeps_guards(now: dict[str, Any], then: dict[str, Any]) -> None:
         )
 
 
-def _style_name(file: Path, *, exact: bool = False) -> str:
-    """Older exports stripped only lowercase endings, including a second .toml before the shared ending."""
+def _style_name(file: Path) -> str:
+    """Strip either shared ending and a preceding .toml, however they are capitalised."""
     from .profiles import SHARED_SUFFIXES  # noqa: PLC0415
 
     name = file.name
     for endings in (SHARED_SUFFIXES, (".toml",)):
-        match = name if exact else name.lower()
-        name = next((name[: -len(x)] for x in endings if match.endswith(x)), name)
+        name = next((name[: -len(x)] for x in endings if name.lower().endswith(x)), name)
     return name
 
 
@@ -1041,17 +1040,23 @@ def _lock_lines(check, today: bool) -> list[str]:  # noqa: ANN001 - rushes.share
 def _import_lock(src: Path, style, given: str | None, dest_dir: Path):  # noqa: ANN001 - rushes.share.Shared
     """Choose the lock and the name it was exported under together."""
     from . import share  # noqa: PLC0415
+    from .profiles import OLD_SHARED_SUFFIX, SHARED_SUFFIX  # noqa: PLC0415
 
-    name, old = _style_name(src), _style_name(src, exact=True)
+    name = _style_name(src)
+    old = src.name.removesuffix(OLD_SHARED_SUFFIX).removesuffix(".toml")
     version = style.share["version"]
     current = src.with_name(share.lock_name(name, version))
     legacy = src.with_name(share.lock_name(old, version))
     old_name = name if old.lower().endswith(".toml") else old
+    prefer_legacy = False
+    longer = set()
+    renamed = False
     if given:
         lock = Path(given).expanduser()
         if not lock.is_file():
             raise RushesError("usage", f"lock file not found: {lock}", fix="leave --lock out, or pass the .lock.json file")
         paths = {lock: old_name if lock.name == legacy.name else name}
+        renamed = lock.name not in (current.name, legacy.name)
     else:
         paths = {p: n for p, n in ((current, name), (legacy, old_name)) if p.is_file()}
         if legacy != current and legacy in paths:
@@ -1062,33 +1067,45 @@ def _import_lock(src: Path, style, given: str | None, dest_dir: Path):  # noqa: 
                 owner = _style_name(other)
                 if owner not in (name, old) or not (pair := _same_version(other, version)):
                     continue
+                if pair[1] == style.share["values_sha256"]:
+                    continue
                 if owner == old:
-                    paths.pop(legacy, None)
-                elif pair[1] != style.share["values_sha256"]:
-                    paths.pop(current, None)
-    if not paths:
-        if name != old_name and (dest_dir / f"{name}.toml").exists():
-            raise RushesError(
-                "usage",
-                "Without a lock, Rushes cannot tell which style to replace, so nothing changed.",
-                fix="give the lock with --lock or rename the file",
-            )
-        return name, None
+                    longer.add(pair[1])
+                else:
+                    # A plain export can outlive its lock. Check both before replacing an older style.
+                    prefer_legacy = not (dest_dir / f"{old_name}.toml").exists()
+
     found = {}
-    for path, installed in paths.items():
+    invalid = None
+    for path in reversed(paths) if prefer_legacy else paths:
         try:
             made = share.read_lock(share._file_bytes(path))
+            if path == legacy and longer and made.sha256 in longer:
+                continue
             share.match_lock(style, made)
-        except share.ShareError:
-            if len(paths) == 1:
-                raise
+        except share.ShareError as error:
+            invalid = error
             continue
-        if name == old_name:
-            return installed, made
-        found[installed] = made
-    if len(found) != 1:
+        found[paths[path]] = made
+        if name == old_name or prefer_legacy:
+            break
+    if not found and invalid:
+        raise invalid
+    if len(found) > 1:
         raise RushesError("usage", "Nothing changed because Rushes needs you to choose a lock with --lock.")
-    return found.popitem()
+
+    # Hub files have an id and already use the shared ending. Local exports used to keep it in the name.
+    missing = not found and not (style.share["id"] and src.name.endswith(SHARED_SUFFIX))
+    if (renamed or missing) and name != old:
+        dest = dest_dir / f"{name}.toml"
+        # A lock can arrive after its style was imported without it.
+        if dest.exists() and not (given and dest.is_file() and share._file_bytes(dest) == style.installed().encode()):
+            raise RushesError(
+                "usage",
+                "Rushes cannot tell which style to replace, so nothing changed.",
+                fix="give the lock its original name and pass it with --lock",
+            )
+    return found.popitem() if found else (name, None)
 
 
 def _profile_import(args: argparse.Namespace) -> int:

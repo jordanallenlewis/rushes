@@ -964,17 +964,32 @@ def test_a_pair_an_older_rushes_named_twice_still_opens(mine, capsys):
     ]
 
 
-@pytest.mark.parametrize("ending", [".Rushes-Profile", ".RUSHES-STYLE"])
+@pytest.mark.parametrize("word", ["profile", "style"])
+@pytest.mark.parametrize("ending", [".Rushes-Profile.toml", ".RUSHES-STYLE.TOML", ".rushes-style.toml", ".TOML"])
+def test_a_renamed_lock_cannot_choose_which_style_to_replace(mine, capsys, word, ending):
+    file = f"my-show{ending}"
+    received(mine, capsys, file, 1)
+    (mine / "my-show@1.lock.json").rename(mine / "sent.lock.json")
+    own = mine / "profiles/my-show.toml"
+    own.write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    before = own.read_bytes()
+    code, env = call(capsys, word, "import", file, "--lock", "sent.lock.json", "--dir", "profiles", "--yes")
+    assert own.read_bytes() == before and list(own.parent.iterdir()) == [own]
+    assert code == 2 and "nothing changed" in env["error"]["message"].lower(), env
+
+
+@pytest.mark.parametrize("ending", [".Rushes-Profile", ".RUSHES-STYLE", ".rushes-style", ".toml.rushes-style"])
 @pytest.mark.parametrize("other_lock", [False, True])
 def test_an_older_export_keeps_its_lock_and_its_name(mine, capsys, monkeypatch, ending, other_lock):
     name = "my-show" + ending
     file = name + ".toml"
-    received(mine, capsys, file, 1)
+    received(mine, capsys, "old.toml", 1)
     (mine / "my-show@1.lock.json").rename(mine / f"{name}@1.lock.json")
     own = mine / "profiles/my-show.toml"
     own.write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
     if other_lock:
         assert call(capsys, "style", "export", "my-show", "-o", "my-show.toml")[0] == 0
+    (mine / "old.toml").rename(mine / file)
     opened = []
     real = Path.open
 
@@ -992,11 +1007,17 @@ def test_an_older_export_keeps_its_lock_and_its_name(mine, capsys, monkeypatch, 
     assert profiles.load(str(own.with_name(file))).get("cut.max_pause") == 0.5
 
 
-def test_two_matching_locks_with_different_names_need_a_choice(mine, capsys):
+@pytest.mark.parametrize("stale", [False, True])
+def test_two_matching_locks_with_different_names_need_a_choice(mine, capsys, stale):
     file = "my-show.Rushes-Style.toml"
     received(mine, capsys, file, 1)
     old = "my-show.Rushes-Style@1.lock.json"
     shutil.copyfile("my-show@1.lock.json", old)
+    if stale:
+        (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+        assert call(capsys, "style", "export", "my-show", "-o", "other.toml")[0] == 0
+        shutil.copyfile("other.toml", "my-show.toml")
+        shutil.copyfile("other.toml", mine / "profiles" / file)
     argv = ["style", "import", file, "--dir", "profiles", "--yes"]
     before = {p: p.read_bytes() for p in (mine / "profiles").iterdir()}
     code, env = call(capsys, *argv)
@@ -1006,8 +1027,8 @@ def test_two_matching_locks_with_different_names_need_a_choice(mine, capsys):
     assert code == 0 and env["data"]["profile"] == "my-show.Rushes-Style", env
 
 
-def test_an_uncertain_name_cannot_replace_a_style_without_a_lock(mine, capsys):
-    file = "my-show.Rushes-Profile.toml"
+@pytest.mark.parametrize("file", ["my-show.Rushes-Profile.toml", "my-show.rushes-style.toml"])
+def test_an_uncertain_name_cannot_replace_a_style_without_a_lock(mine, capsys, file):
     received(mine, capsys, file, 1)
     (mine / "my-show@1.lock.json").unlink()
     own = mine / "profiles/my-show.toml"
@@ -1017,13 +1038,31 @@ def test_an_uncertain_name_cannot_replace_a_style_without_a_lock(mine, capsys):
     assert own.read_bytes() == before and list(own.parent.iterdir()) == [own]
 
 
-def test_a_plain_export_left_behind_does_not_hide_the_new_lock(mine, capsys):
+@pytest.mark.parametrize("ending", [".Rushes-Style", ".Rushes-Profile", ".rushes-style"])
+@pytest.mark.parametrize("old_lock", [False, True])
+def test_a_plain_export_left_behind_does_not_hide_the_new_lock(mine, capsys, ending, old_lock):
     received(mine, capsys, "my-show.toml", 1)
+    file = f"my-show{ending}.toml"
+    if old_lock:
+        shutil.copyfile("my-show.toml", file)
+        shutil.copyfile("my-show@1.lock.json", f"my-show{ending}@1.lock.json")
     (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
-    file = "my-show.Rushes-Style.toml"
     assert call(capsys, "style", "export", "profiles/my-show.toml", "-o", file, "--yes")[0] == 0
     code, env = call(capsys, "style", "import", file, "--dir", "got")
     assert code == 0 and env["data"]["lock"] and env["data"]["profile"] == "my-show", env
+    assert profiles.load(env["data"]["file"]).get("cut.max_pause") == 0.7
+
+
+def test_a_longer_file_left_behind_does_not_hide_the_old_lock(mine, capsys):
+    name = "my-show.Rushes-Profile"
+    file = name + ".toml"
+    received(mine, capsys, file, 1)
+    (mine / "my-show@1.lock.json").rename(mine / f"{name}@1.lock.json")
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    assert call(capsys, "style", "export", "my-show", "-o", "other.toml")[0] == 0
+    shutil.copyfile("other.toml", name + ".rushes-style.toml")
+    code, env = call(capsys, "style", "import", file, "--dir", "got")
+    assert code == 0 and env["data"]["lock"] and env["data"]["profile"] == name, env
 
 
 def test_a_lock_an_older_rushes_named_after_the_whole_file_is_found(mine, capsys):
@@ -1037,9 +1076,18 @@ def test_a_lock_an_older_rushes_named_after_the_whole_file_is_found(mine, capsys
     assert code == 0 and env["data"]["lock"], env  # the new lock comes first
 
 
-@pytest.mark.parametrize("file", ["x.toml", "x.TOML", "x.Rushes-Style.Toml", "x.RUSHES-PROFILE.TOML"])
-def test_the_lock_of_a_longer_name_is_not_taken_for_this_file(mine, capsys, file):
-    assert call(capsys, "style", "export", "my-show", "-o", file + ".toml")[0] == 0
+@pytest.mark.parametrize(
+    ("file", "longer"),
+    [
+        ("x.toml", "x.toml.toml"),
+        ("x.TOML", "x.TOML.toml"),
+        ("x.Rushes-Style.Toml", "x.Rushes-Style.Toml.toml"),
+        ("x.RUSHES-PROFILE.TOML", "x.RUSHES-PROFILE.TOML.toml"),
+        ("x.rushes-style.toml", "x.rushes-style.rushes-style.toml"),
+    ],
+)
+def test_the_lock_of_a_longer_name_is_not_taken_for_this_file(mine, capsys, file, longer):
+    assert call(capsys, "style", "export", "my-show", "-o", longer)[0] == 0
     (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
     assert call(capsys, "style", "export", "my-show", "-o", file)[0] == 0
     (mine / "x@1.lock.json").unlink()
