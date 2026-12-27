@@ -7,6 +7,7 @@ the run starts, beside the first steps; ``settle`` is where a question waits for
 When and whether a model is awake changes no result by itself, so this module re-keys no stage (``rushes.cache``).
 
 Invariants:
+- A routed wake skips detected tunnels before probing. Test: tests/test_model_wake.py::test_a_routed_wake_skips_tunnels_before_probing
 - A job routed to a local model wakes only a server on this computer. Test: tests/test_model_wake.py::test_local_ideas_wake_only_a_local_model
 - The plan can ask for visual ideas even with rules for chapters. Test: tests/test_model_wake.py::test_the_plan_can_ask_for_ideas_without_asking_for_chapters
 - A model that loads beside the first steps costs the plan no wait. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
@@ -177,14 +178,26 @@ class Model:
 def start(cfg: dict[str, Any], tell: Callable[[str, float], None] | None = None, run: llm_release.Run | None = None) -> None:
     """Ask the local model of ``cfg`` for one token, in the background. Returns at once. With detection the first server
     that is there is asked, as ``llm.detect_local`` picks it. ``run`` frees the model again, asked by a step or not."""
+    skipped = False
+
+    def allow(url: str) -> bool:
+        nonlocal skipped
+        if not cfg.get("routing") or not llm_release.tunnelled(url):
+            return True
+        if not skipped:
+            log("Rushes skipped the wake request because the address leads through a tunnel.")
+            skipped = True
+        return False
+
     base = cfg.get("base_url")
     if cfg.get("provider") == "openai-compatible" and base and (not cfg.get("routing") or is_loopback(base)):
-        _begin(cfg, base, tell, run)
+        if allow(base):
+            _begin(cfg, base, tell, run)
     elif cfg.get("provider", "auto") != "none":
-        url, model, _ = llm.detect_local(cfg, announce=False)
+        url, model, _ = llm.detect_local(cfg, announce=False, allow=allow)
         if url:
             _begin(llm.local_cfg(cfg, url, model), url, tell, run)
-        elif cfg.get("routing") and base and not is_loopback(base):
+        elif not skipped and cfg.get("routing") and base and not is_loopback(base):
             log("Rushes found no model on this computer to wake.")
 
 
@@ -196,10 +209,7 @@ def _begin(cfg: dict[str, Any], url: str, tell: Callable[[str, float], None] | N
             model = _MODELS[base] = Model(cfg, base, tell)
         model.tell, model.run = tell or model.tell, run
     if run is not None:
-        run.woken = model
-        run.woken_cfg = run.own(cfg)
-        with model.changed:
-            model.unwanted = None  # wanted again, also when it is loading for the pass before
+        run.waking(model, cfg)
     model.begin()
 
 

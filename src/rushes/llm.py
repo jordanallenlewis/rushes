@@ -714,11 +714,13 @@ def detect_timeout(cfg: dict[str, Any]) -> float:
     return max(0.05, float(cfg.get("detect_timeout", 0.5)))
 
 
-def detect_local(cfg: dict[str, Any], *, announce: bool = True) -> tuple[str | None, str | None, str]:
+def detect_local(
+    cfg: dict[str, Any], *, announce: bool = True, allow: Callable[[str], bool] | None = None
+) -> tuple[str | None, str | None, str]:
     """(base_url, model id, why) of the first loopback OpenAI-compatible endpoint that answers; (None, None, why)
     when detection is off or nothing answers. Candidates: ``llm.base_url`` then ``llm.local_urls``; any that is not
     on the loopback interface is skipped (detection never reaches another machine). ``announce=False`` is for a caller
-    that only reports: the "text proposals are sent there" line would be untrue."""
+    that only reports: the "text proposals are sent there" line would be untrue. Check ``allow`` before each probe."""
     if os.environ.get(DETECT_ENV, "1").strip().lower() in ("0", "false", "no", "off"):
         return None, None, f"local detection off ({DETECT_ENV}=0)"
     if cfg.get("detect", True) is False:
@@ -735,6 +737,8 @@ def detect_local(cfg: dict[str, Any], *, announce: bool = True) -> tuple[str | N
             seen.append(u)
     t = detect_timeout(cfg)
     for u in seen:
+        if allow is not None and not allow(u):
+            continue
         up, model = probe(u, t, strict=True)
         if up:
             first = False

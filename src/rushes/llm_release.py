@@ -32,6 +32,9 @@ Several Rushes processes can use one server. Each holds a lock file while it doe
 When a model is in memory changes no result, so this module re-keys no stage (``rushes.cache``).
 
 Invariants:
+- A wake cannot change a question's release decision, even when it finishes late. Test: tests/test_llm_release.py::test_a_wake_cannot_override_a_question
+- Each server woken across clips keeps its own settings. Test: tests/test_llm_release.py::test_switching_servers_keeps_each_wake_for_release
+- A server's loopback addresses share one release decision. Test: tests/test_llm_release.py::test_release_follows_the_last_question_across_loopback_addresses
 - When two names may mean the same model and the server cannot be identified, it stays. Test: tests/test_llm_release.py::test_uncertain_model_names_leave_the_model_alone
 - The last clip to ask an Ollama model sets its release policy under all its names. Test: tests/test_llm_release.py::test_the_last_clip_to_ask_an_ollama_model_decides_whether_it_stays
 - A clip that skips a model leaves its release settings alone. Test: tests/test_llm_release.py::test_a_clip_that_asks_nothing_cannot_change_another_clips_release
@@ -74,6 +77,7 @@ from .util import is_loopback, log, now
 
 if TYPE_CHECKING:
     from .pipeline import Ctx, Stage
+    from .wake import Model
 
 ASK_S = 5.0  # for a server on this computer to say what it is
 LOOK_S = 2.0  # for it to say, before and after a question, what is in memory
@@ -109,6 +113,13 @@ QUIET = (BUSY, GONE, "llm.release = off", FAR, ABSENT, ASLEEP, OVER)
 # ------------------------------------------------------------------------------------------------ the servers
 def root_of(base_url: str) -> str:
     return base_url.rstrip("/").removesuffix("/v1")
+
+
+def _server_id(base_url: str) -> str:
+    """Use the same identity for release decisions and locks, including localhost, 127.0.0.1 and ::1."""
+    where = urllib.parse.urlsplit(root_of(base_url).lower())
+    host = "localhost" if is_loopback(base_url) else where.hostname
+    return f"{host}:{where.port}{where.path}"
 
 
 def _ask(
@@ -171,7 +182,7 @@ class Look:
 
 
 Note = Callable[[dict], None]  # hears what is to be undone, before the request that makes it so
-_KINDS: dict[str, tuple[float, str | None]] = {}  # base URL -> until when it is taken for this kind of server
+_KINDS: dict[str, tuple[float, str | None]] = {}  # server -> until when it is taken for this kind of server
 
 
 class Server:
@@ -197,7 +208,8 @@ class Server:
     def kind(self) -> str | None:
         """``ollama``, ``llama.cpp`` (router mode) or ``vllm`` (sleep mode): the servers that can free a model. None for
         any other one, a llama.cpp server with a single model among them: it has no such request."""
-        until, known = _KINDS.get(self.base, (0.0, None))
+        server = _server_id(self.base)
+        until, known = _KINDS.get(server, (0.0, None))
         if time.monotonic() < until:
             return known
         kind = None
@@ -207,7 +219,7 @@ class Server:
             kind = "llama.cpp"
         elif isinstance(self.doc("/is_sleeping").get("is_sleeping"), bool):
             kind = "vllm"
-        _KINDS[self.base] = (time.monotonic() + (KNOWN_S if kind else 1.0), kind)  # none: it may only be starting
+        _KINDS[server] = (time.monotonic() + (KNOWN_S if kind else 1.0), kind)  # none: it may only be starting
         return kind
 
     # ------------------------------------------------------------------------------------- what is in memory
@@ -485,9 +497,7 @@ def _post(url: str, timeout: float) -> None:
 
 # --------------------------------------------------------------------------------------- who uses which server
 def _file(base_url: str, end: str) -> Path:
-    where = urllib.parse.urlsplit(root_of(base_url).lower())
-    host = "localhost" if is_loopback(base_url) else where.hostname  # 127.0.0.1, ::1 and localhost are one server
-    name = hashlib.sha256(f"{host}:{where.port}{where.path}".encode()).hexdigest()[:16]
+    name = hashlib.sha256(_server_id(base_url).encode()).hexdigest()[:16]
     return lease.lease_dir() / f"llm-{name}{end}"
 
 
@@ -552,7 +562,7 @@ def _write(fd: int, rows: list[dict]) -> None:
 
 def _one_name(base_url: str, model: str) -> str:
     """The name a model is noted by: two names of one model are one to Ollama."""
-    return _ollama_name(model) if _KINDS.get(base_url, (0.0, None))[1] == "ollama" else model
+    return _ollama_name(model) if _KINDS.get(_server_id(base_url), (0.0, None))[1] == "ollama" else model
 
 
 def _mine(fd: int, model: str) -> str | None:
@@ -859,8 +869,9 @@ class Run:
     def __init__(self, ctx: Ctx, waiting: Iterable[str]):
         self.ctx = ctx
         self.waiting = set(waiting)
-        self.woken: Any = None  # the ``wake.Model`` this run woke: in memory, asked or not
-        self.woken_cfg: dict[str, Any] = {}
+        self._woken: dict[Model, dict[str, Any]] = {}
+        self._decided: dict[str, set[str]] = {}  # model names already considered on each server
+        self._recorded: list[dict[str, Any]] = []
         self.busy = 0
         self.said = False
         self.closed = False
@@ -868,7 +879,7 @@ class Run:
         self.id = secrets.token_hex(8)
         self._lock = threading.RLock()  # never kept while a server is asked anything
         self._taking = threading.Lock()  # one hold at a time; never taken inside ``_lock``
-        self._used: dict[str, dict[str, Any]] = {}  # base URL and model -> its settings
+        self._used: dict[tuple[str, str], dict[str, Any]] = {}
         self._holds: dict[str, Hold] = {}
         self._undo: dict[str, dict[str, Any]] = {}  # base URL -> settings of a server to wake at the end
         self._asking: dict[str, tuple[int, Asking]] = {}  # base URL and model -> its open questions
@@ -878,7 +889,7 @@ class Run:
         """A question to the server of ``cfg`` is going on."""
         with self._lock:
             self.busy += 1
-            key = f"{cfg['base_url']} {cfg.get('model')}"
+            key = (_server_id(cfg["base_url"]), str(cfg.get("model") or ""))
             self._used.pop(key, None)  # replacing an entry would keep its first position
             self._used[key] = self.own(cfg)
         try:
@@ -896,7 +907,7 @@ class Run:
         if cfg.get("release", self.ctx.p("llm.release")) == "off" or not _here(base):
             yield
             return
-        me = f"{base} {model}"
+        me = f"{_server_id(base)} {model}"
         with self._taking:
             n, asking = self._asking.get(me) or (0, Asking(base, model, _key(cfg)))
             self._asking[me] = (n + 1, asking)
@@ -910,22 +921,29 @@ class Run:
                 else:
                     asking.done()
 
-    def hold(self, model: Any) -> None:
+    def waking(self, model: Model, cfg: dict[str, Any]) -> None:
+        with self._lock, model.changed:
+            self._woken.pop(model, None)
+            self._woken[model] = self.own(cfg)
+            model.unwanted = None
+
+    def hold(self, model: Model) -> None:
         """Keep other runs from freeing ``model`` (a ``wake.Model``) from the moment this run loads it."""
-        self._take(model.base, model.cfg, lambda: self.woken is model)
+        self._take(model.base, model.cfg, lambda: model in self._woken)
 
     def _take(self, base: str, cfg: dict[str, Any], wanted: Callable[[], bool]) -> None:
         """Waking a model can take minutes: no step that ends, and no Ctrl-C, waits for ``_lock`` meanwhile."""
         if not is_loopback(base):
             return
+        server = _server_id(base)
         with self._taking:
             with self._lock:
-                if base in self._holds or self.closed or not wanted():
+                if server in self._holds or self.closed or not wanted():
                     return
             hold = Hold(base, _key(cfg))
             with self._lock:
                 if hold.fd is not None and not self.closed and wanted():
-                    self._holds[base] = hold
+                    self._holds[server] = hold
                     return
             hold.drop()
 
@@ -955,30 +973,42 @@ class Run:
         mine = {k: self.ctx.p(f"llm.{k}") for k in KEYS}
         return cfg | {k: v for k, v in mine.items() if v is not None}
 
-    def _targets(self, late: Any = None) -> list[dict[str, Any]]:
-        woken, self.woken = self.woken, None
-        if woken is not None and woken.still_loading(self):
-            woken = None  # it goes as soon as it is there (``late``)
+    def _targets(self) -> list[dict[str, Any]]:
         # Only after a question do we know whether the server uses Ollama names.
         targets = {}
         for cfg in self._used.values():
             base, name = cfg["base_url"], str(cfg.get("model") or "")
-            targets[base, _one_name(base, name)] = cfg
-        for model in (woken, late):
-            if model is not None and model.state == "ready" and model.name:
-                cfg = _settings(self.woken_cfg or model.cfg, model.base, model.name)
-                targets.setdefault((model.base, _one_name(model.base, model.name)), cfg)
+            targets[_server_id(base), _one_name(base, name)] = cfg
         self._used.clear()
-        return list(targets.values())
+        loading = {_server_id(m.base) for m in self._woken if m.still_loading(self)}
+        # A wake counts only if no clip asked the model a question. The last such wake wins.
+        for model in reversed(list(self._woken)):
+            server = _server_id(model.base)
+            if server in loading:
+                continue
+            owner = self._woken.pop(model)
+            if model.state == "ready" and model.name:
+                name = _one_name(model.base, model.name)
+                if not any(_one_name(model.base, old) == name for old in self._decided.get(server, ())):
+                    targets.setdefault((server, name), _settings(owner, model.base, model.name))
+        ready = []
+        for (server, _), cfg in targets.items():
+            name = str(cfg.get("model") or "")
+            if server in loading and cfg.get("release") != "off":
+                self._used[server, name] = cfg  # freeing it now could let the wake load it again
+            else:
+                self._decided.setdefault(server, set()).add(name)
+                ready.append(cfg)
+        return ready
 
-    def late(self, model: Any) -> None:
+    def late(self, model: Model) -> None:
         """``model`` finished loading, or did not, after the last question that could have used it."""
         with _harmless():
             with self._lock:
-                if self.busy or self.waiting or self._more:
+                if self.busy or self.waiting or self._more or model not in self._woken:
                     return
-                targets = self._targets(model) if model.state == "ready" else []
-                if not targets:
+                targets = self._targets()
+                if not targets and not self._woken:
                     self._drop_holds()
             self._free(None, targets)
             if self.closed or self.ctx._shared.get("llm_release") is None:  # the last pass of the run is over
@@ -995,14 +1025,17 @@ class Run:
             return
         t0, before = time.monotonic(), available_mib()
         end = t0 + (FREE_S if seconds is None else seconds)
-        rows = [self._free_one(cfg, targets, end, last) for cfg in targets]
+        rows = [self._free_one(cfg, end, last) for cfg in targets]
         done = [r for r in rows if r["released"]]
         after = _settled(end) if done else before
-        doc = {"at": now(), "after": stage, "released": bool(done), "secs": round(time.monotonic() - t0, 1), "models": rows}
+        doc = {"at": now(), "after": stage, "secs": round(time.monotonic() - t0, 1)}
         freed = None if before is None or after is None else after - before
         doc |= {"before_mib": before, "after_mib": after, "freed_mib": freed}
-        if not self.closed:  # the run folder may belong to the next run by now
-            _record(self.ctx, doc)
+        with self._lock:
+            if not self.closed:  # the run folder may belong to the next run by now
+                self._recorded.extend(rows)
+                doc |= {"models": self._recorded.copy(), "released": any(r["released"] for r in self._recorded)}
+                _record(self.ctx, doc)
         for r in done:
             more = f", {freed / 1024:.1f} GB more memory is free" if freed and freed >= 100 and r is done[-1] else ""
             log(f"llm: the local model {r['model']} is out of memory after the last question ({r['how']}{more})")
@@ -1011,13 +1044,15 @@ class Run:
                 self.said = True
                 log(f"llm: the local model {r['model']} stays in memory: {r['why']} ({HELP})")
 
-    def _free_one(self, cfg: dict[str, Any], targets: list[dict[str, Any]], end: float, last: bool) -> dict[str, Any]:
+    def _free_one(self, cfg: dict[str, Any], end: float, last: bool) -> dict[str, Any]:
         from .llm import Provider  # noqa: PLC0415
 
         base, model = cfg["base_url"], str(cfg.get("model") or "")
         provider = Provider(cfg)
+        server = _server_id(base)
         with self._lock:
-            hold = self._holds.pop(base, None)
+            hold = self._holds.pop(server, None)
+            names = self._decided[server].copy()
         if not is_loopback(base) or cfg.get("release") == "off":
             if hold:
                 hold.drop()
@@ -1028,9 +1063,8 @@ class Run:
             if gate is None or _others(base):
                 why = BUSY if gate is not None else f"nothing can be locked in {lease.lease_dir()}"
                 return {"model": model, "released": False, "how": None, "why": why}
-            if _KINDS.get(base, (0.0, None))[1] is None and any(
-                other is not cfg and other["base_url"] == base and _ollama_name(other.get("model")) == _ollama_name(model)
-                for other in targets
+            if _KINDS.get(server, (0.0, None))[1] is None and any(
+                other != model and _ollama_name(other) == _ollama_name(model) for other in names
             ):
                 why = "Rushes cannot tell whether these names refer to the same model"
                 return {"model": model, "released": False, "how": None, "why": why}
@@ -1062,7 +1096,7 @@ class Run:
                 targets = [] if self.busy or self.closed else self._targets()
             self._free(None, targets, STOP_S, last=True)
             with self._lock:
-                self.closed, self.woken = True, None
+                self.closed = True
                 self._drop_holds()
             self._undo_mine()
 
@@ -1127,8 +1161,7 @@ def open_run(ctx: Ctx, waiting: Iterable[str]) -> Run:
         # once, at the end
         run.id, run._lock, run._taking, run.said = before.id, before._lock, before._taking, before.said
         run._holds, run._undo, run._used, run._asking = before._holds, before._undo, before._used, before._asking
-        run.woken, before.woken = before.woken, None
-        run.woken_cfg = before.woken_cfg
+        run._woken = before._woken
     if row is not None:
         run.row, row.last = row, run
     ctx._shared.setdefault("cancel_hooks", set()).add(run.stopping)

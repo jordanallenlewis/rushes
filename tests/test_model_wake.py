@@ -419,6 +419,29 @@ def test_local_ideas_wake_only_a_local_model(tmp_path, monkeypatch, routing, ser
     assert logs == ([] if local else ["Rushes found no model on this computer to wake."])
 
 
+@pytest.mark.parametrize("listener", llm_release.TUNNELS)
+@pytest.mark.parametrize("source", ["configured", "detected", "fallback"])
+def test_a_routed_wake_skips_tunnels_before_probing(tmp_path, monkeypatch, listener, source):
+    tunnel, local = "http://127.0.0.1:8080/v1", "http://localhost:11434/v1"
+    prof = load("talking-head")
+    prof.values |= {
+        "plan.llm": False,
+        "llm.routing": "local",
+        "llm.provider": "openai-compatible",
+        "llm.base_url": tunnel if source == "configured" else "https://example.invalid/v1",
+        "llm.local_urls": [tunnel, local] if source == "fallback" else [tunnel],
+    }
+    probed, woken, logs = [], [], []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(llm_release, "_listeners", lambda port: [listener] if port == 8080 else ["server"])
+    monkeypatch.setattr(llm, "probe", lambda url, *a, **kw: probed.append(url) or (True, "demo"))
+    monkeypatch.setattr(wake.Model, "begin", lambda self: woken.append(self.base))
+    monkeypatch.setattr(wake, "log", logs.append)
+    wake.for_run(pipeline.Ctx(take=tmp_path, outdir=tmp_path, profile=prof), ["plan"])
+    assert woken == probed == ([local] if source == "fallback" else [])
+    assert len(logs) == 1 and "tunnel" in logs[0]
+
+
 def test_a_model_left_idle_is_woken_again(sleeper, monkeypatch):
     """Between two questions of a long run the server may have put the model to sleep."""
     server = sleeper(loaded=True)

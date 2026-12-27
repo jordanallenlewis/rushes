@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import urllib.error
+from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -1470,25 +1471,38 @@ def test_a_clip_that_asks_nothing_cannot_change_another_clips_release(monkeypatc
 
 
 @pytest.fixture
-def preloaded_ollama(monkeypatch):
-    base, listed = "http://localhost:11434/v1", f"{MODEL}:latest"
-    asked, freed = [], []
+def ollama_ports(monkeypatch):
+    listed = f"{MODEL}:latest"
+    loaded, asked, freed = {}, [], []
 
     def reply(req, **kw):
+        port = int(req.host.rsplit(":", 1)[1])
         if req.selector == "/v1/chat/completions":
             asked.append(json.loads(req.data)["model"])
-        if req.selector == "/api/generate" and json.loads(req.data).get("keep_alive") == 0:
-            freed.append(json.loads(req.data)["model"])
+            loaded[port] = time.monotonic_ns()
+        if req.selector == "/api/generate":
+            if json.loads(req.data).get("keep_alive") == 0:
+                freed.append(json.loads(req.data)["model"])
+                loaded.pop(port, None)
+            else:
+                loaded[port] = time.monotonic_ns()
         doc = {
             "/v1/models": {"data": [{"id": listed}]},
             "/v1/chat/completions": {"choices": [{"message": {"content": '{"topic":"t"}'}}]},
             "/api/version": {"version": "1"},
-            "/api/ps": {"models": [] if freed else [{"name": listed, "expires_at": "later"}]},
+            "/api/ps": {"models": [{"name": listed, "expires_at": loaded[port]}] if port in loaded else []},
         }
         return BytesIO(json.dumps(doc.get(req.selector, {})).encode())
 
     monkeypatch.setattr(llm._DIRECT, "open", reply)
-    return base, listed, asked, freed
+    return loaded, asked, freed
+
+
+@pytest.fixture
+def preloaded_ollama(ollama_ports):
+    loaded, asked, freed = ollama_ports
+    loaded[11434] = 1
+    return "http://localhost:11434/v1", f"{MODEL}:latest", asked, freed
 
 
 @pytest.mark.parametrize("first,last", [("always", "off"), ("off", "always")])
@@ -1510,6 +1524,149 @@ def test_the_last_clip_to_ask_an_ollama_model_decides_whether_it_stays(preloaded
     assert freed == ([asked[-1]] if last == "always" else [])
     (model,) = quiet_runs.records[-1]["models"]
     assert model["model"] == asked[-1] and model["released"] == (last == "always")
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "[::1]"])
+@pytest.mark.parametrize("last", ["off", "auto", "always"])
+@pytest.mark.parametrize("name", ["", MODEL, MODEL.upper(), f"library/{MODEL}:latest"])
+def test_release_follows_the_last_question_across_loopback_addresses(preloaded_ollama, quiet_runs, monkeypatch, host, last, name):
+    base, listed, asked, freed = preloaded_ollama
+    detected = base.replace("localhost", host)
+    monkeypatch.setenv(llm.DETECT_ENV, "1")
+    with llm_release.in_a_row() as row:
+        for i, url in enumerate((base, detected, base)):
+            row.more = i < 2
+            ctx = _run_of(str(i), **{"llm.release": "always" if row.more else last}).ctx
+            run = llm_release.open_run(ctx, ["plan"])
+            with disclosure.bound(ctx):
+                if i == 1:
+                    assert ask(ctx, provider="auto", base_url="", local_urls=[url]).data
+                else:
+                    assert ask(ctx, provider="openai-compatible", base_url=url, model=MODEL if i == 0 else name).data
+            run.after("plan")
+            llm_release.close_run(ctx)
+    assert asked == [MODEL, listed, name or listed]
+    assert freed == ([asked[-1]] if last == "always" else [])
+    (model,) = quiet_runs.records[-1]["models"]
+    assert model["model"] == asked[-1] and model["released"] == (last == "always")
+    assert not llm_release._others(base)
+
+
+def _delay_wake(monkeypatch, url):
+    started, go = Future(), threading.Event()
+    send = wake.Model._one_token
+
+    def delayed(model, end):
+        if model.base == url:
+            started.set_result(threading.current_thread())
+            assert go.wait(10)
+        send(model, end)
+
+    def finish():
+        worker = started.result(timeout=10)
+        go.set()
+        worker.join(10)
+        assert not worker.is_alive()
+
+    monkeypatch.setattr(wake.Model, "_one_token", delayed)
+    return started, finish
+
+
+@pytest.mark.parametrize("delay", [False, True])
+def test_two_wakes_at_one_server_keep_the_last_settings(preloaded_ollama, quiet_runs, monkeypatch, delay):
+    base, listed, _, freed = preloaded_ollama
+    url = base.replace("localhost", "127.0.0.1")
+    run = _run_of(**ALWAYS)
+    wake.start({"provider": "openai-compatible", "base_url": base, "model": MODEL}, run=run)
+    assert wake.settle(base, 10) == "ready"
+    run.ctx.profile.values["llm.release"] = "off"
+    started, finish = _delay_wake(monkeypatch, url)
+    wake.start({"provider": "openai-compatible", "base_url": url, "model": listed}, run=run)
+    started.result(timeout=10)
+    if delay:
+        run.after("plan")
+    finish()
+    run.after("plan")
+    run.close()
+    assert not freed
+    (decision,) = quiet_runs.records[-1]["models"]
+    assert decision["why"] == "llm.release = off"
+
+
+@pytest.mark.parametrize("when,policy", [("before", "off"), ("after", "off"), ("closed", "off"), ("after", "always")])
+@pytest.mark.parametrize("name", [MODEL, "", MODEL.upper(), f"library/{MODEL}:latest"])
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])
+def test_a_wake_cannot_override_a_question(ollama_ports, preloaded_ollama, quiet_runs, monkeypatch, host, name, when, policy):
+    base, listed, asked, freed = preloaded_ollama
+    url = base.replace("localhost", host)
+    started, finish = _delay_wake(monkeypatch, url)
+    with llm_release.in_a_row() as row:
+        a = _run_of("a", **{"llm.release": policy}).ctx
+        run = llm_release.open_run(a, ["plan"])
+        with disclosure.bound(a):
+            assert ask(a, provider="openai-compatible", base_url=base, model=MODEL).data
+        run.after("plan")
+        llm_release.close_run(a)
+        row.more = False
+        b = _run_of("b", **{"llm.release": "always" if policy == "off" else "off"}).ctx
+        run = llm_release.open_run(b, ["plan"])
+        wake.start(
+            {**b.profile.section("llm"), "provider": "openai-compatible", "routing": "local", "base_url": url, "model": name},
+            run=run,
+        )
+        started.result(timeout=10)
+        if when != "before":
+            run.after("plan")
+        if when == "closed":
+            llm_release.close_run(b)
+        finish()
+        if when == "before":
+            run.after("plan")
+        llm_release.close_run(b)
+    assert asked == [MODEL, name or listed]
+    assert bool(ollama_ports[0]) == (policy == "off")
+    assert freed == ([] if policy == "off" else [MODEL])
+    (decision,) = quiet_runs.records[-1]["models"]
+    assert decision["why"] == ("llm.release = off" if policy == "off" else "")
+    assert not llm_release._others(base)
+
+
+@pytest.mark.parametrize("first", [8080, 1234])
+@pytest.mark.parametrize("delay", [False, True])
+@pytest.mark.parametrize(
+    "early,late", [("auto", "auto"), ("off", "always"), ("always", "off"), ("always", "always"), ("off", "off")]
+)
+def test_switching_servers_keeps_each_wake_for_release(ollama_ports, quiet_runs, monkeypatch, first, early, late, delay):
+    loaded, asked, freed = ollama_ports
+    monkeypatch.setattr(llm_release, "SETTLE_S", 0)
+    monkeypatch.setenv(llm.DETECT_ENV, "1")
+    started, finish = _delay_wake(monkeypatch, f"http://127.0.0.1:{first}/v1")
+    servers = [(first, early), (11434, late)]
+    with llm_release.in_a_row() as row:
+        for port, policy in servers:
+            row.more = port == first
+            url = f"http://127.0.0.1:{port}/v1"
+            ctx = _run_of(str(port), **{"llm.release": policy}).ctx
+            run = llm_release.open_run(ctx, ["plan"])
+            cfg = {"provider": "openai-compatible", "base_url": url, "model": MODEL}
+            wake.start({"routing": "local", "local_urls": [url]} if row.more else cfg, run=run)
+            if row.more:
+                started.result(timeout=10)
+                if not delay:
+                    finish()
+            else:
+                assert wake.settle(url, 10) == "ready"
+                with disclosure.bound(ctx):
+                    assert ask(ctx, **cfg).data
+            run.after("plan")
+            if delay and not row.more:
+                finish()
+            llm_release.close_run(ctx)
+    assert sorted(asked) == [MODEL, MODEL, f"{MODEL}:latest"]
+    assert set(loaded) == {port for port, policy in servers if policy == "off"}
+    assert len(freed) == 2 - len(loaded)
+    assert len(quiet_runs.records[-1]["models"]) == 2
+    assert quiet_runs.records[-1]["released"] == bool(freed)
 
 
 def test_uncertain_model_names_leave_the_model_alone(monkeypatch, preloaded_ollama, quiet_runs):

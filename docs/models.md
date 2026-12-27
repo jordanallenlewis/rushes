@@ -101,8 +101,8 @@ tier is asked; with no valid proposal the rules result stands. A local endpoint 
 server that is down costs at most `llm.detect_timeout`, not `llm.timeout`.
 
 **A local model that sleeps when idle** (llama.cpp with `--sleep-idle-seconds`) can need minutes to load again. A run
-asks it for one token at the start so it loads while the recording is read. With job routing on, Rushes sends this
-request only to a server on this computer. The Run page and the log show how long the model has been loading.
+asks it for one token at the start so it loads while the recording is read. With job routing on, Rushes skips
+detected tunnels before checking which local model to wake. The Run page and the log show how long the model has been loading.
 A step that needs the model before it is ready waits up to `llm.timeout` (300 s). The steps before the cut share
 one such wait. The title, thumbnails and Shorts beside the edit share another. When the wait ends
 without the model, the built-in rules do that part, the result names it, and **Repeat these with the model** (or
@@ -149,9 +149,11 @@ after it, or just as Rushes looks who is asking, leaves no trace of its own. It 
 look and the request: a question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
 
 **Several runs** of the same user can share a server: the last one frees the model. `rushes draft`, the co-pilot with the run
-after it and the clips of `rushes eval` share a loaded model until the last question. For each model, Rushes uses the
-release settings of the last clip that asked it a question. Ollama treats `llama3.2` and `llama3.2:latest` as the
-same model. If Rushes cannot tell whether two names refer to the same model, it leaves the model loaded and says why.
+after it and the clips of `rushes eval` share a loaded model until the last question. Rushes remembers each server it
+woke, even if the next clip uses a different port. For each model, the last clip that asked it a question sets the
+release policy. A late reply to a wake request cannot change that choice. On the same port and path, `localhost`,
+`127.0.0.1` and `::1` count as one server. Ollama treats `llama3.2` and `llama3.2:latest` as the same model.
+If Rushes cannot tell whether two names refer to the same model, it leaves the model loaded and says why.
 Freeing takes at most about 10 seconds, even if the server stops answering. Only steps that wait for the step that
 asked last, or for its place on the processor, wait for that.
 
