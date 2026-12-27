@@ -180,3 +180,29 @@ button.chip:active:not(:disabled) { background: var(--c-hover); }
   .switch[aria-checked='true']::before { background: var(--c-text); }
   input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea { min-height: var(--h-touch); }
 }
+
+/* Native disclosures keep their keyboard and focus behaviour. One line chevron, at the far edge. */
+summary { display: flex; align-items: center; gap: var(--s-4); list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: ''; flex: none; width: 6px; height: 6px; margin: 0 var(--s-2) 0 auto;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+  transition: transform var(--m-fast) var(--ease);
+}
+details[open] > summary::after { transform: rotate(45deg); }
+
+/* A range is tall enough to grab even though only two pixels of track are drawn. */
+input[type='range'] {
+  appearance: none; display: block; min-width: 0; width: 100%; height: var(--h-xs); margin: 0;
+  background: transparent; cursor: pointer;
+  --track: linear-gradient(to right, var(--c-text) var(--at, 0%), var(--c-line-strong) var(--at, 0%));
+}
+input[type='range']::-webkit-slider-runnable-track { height: 2px; background: var(--track); }
+input[type='range']::-moz-range-track { height: 2px; background: var(--track); }
+input[type='range']::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -5px; border: 0; border-radius: 50%; background: var(--knob, var(--c-text)); box-shadow: var(--knob-edge, none); }
+input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--knob, var(--c-text)); box-shadow: var(--knob-edge, none); }
+input[type='range']:disabled { opacity: 0.45; cursor: default; }
+input[type='range']:focus-visible { outline: none; }
+input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+input[type='range']:focus-visible::-moz-range-thumb { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+@media (pointer: coarse) { input[type='range'] { height: var(--h-touch); } }

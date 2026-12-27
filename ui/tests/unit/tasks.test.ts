@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { reduceAll } from '../../src/lib/runModel';
+import { reduceAll, RunClock } from '../../src/lib/runModel';
 import type { RunView } from '../../src/lib/runModel';
 import { phaseShares, phases } from '../../src/lib/runState';
 import { KEEP_FINISHED_S, taskRows, taskTime } from '../../src/lib/tasks.svelte';
@@ -47,6 +47,20 @@ describe('background tasks', () => {
   const run = (over: Partial<Run>): Run => ({ run_id: 'run-1', state: 'running', take: 'kitchen', profile: 'talking-head', started: 900, ended: null, events_run: 'r1', last_event: null, ...over });
   const now = 1000;
 
+  it('keeps the same time and progress between steps, through a pause and across pages, until a new run', () => {
+    const clock = new RunClock();
+    const view = fold([started(), event('start', 'ingest'), event('progress', 'ingest', { fraction: 0.8 })]);
+    const first = clock.measure(run({ left_s: 91 }), view, {}, now);
+    expect(first.progress).toBeGreaterThan(0);
+    expect(first.left).toBe(91);
+    const gap = taskRows([run({})], takes, {}, {}, now, clock).active[0];
+    expect(gap).toMatchObject(first);
+    expect(clock.measure(run({ left_s: 120 }), fold([started()]), {}, now)).toEqual(first);
+    expect(clock.measure(run({ state: 'paused' }), view, {}, now).left).toBeNull();
+    expect(clock.measure(run({}), undefined, {}, now)).toEqual(first);
+    expect(clock.measure(run({}), undefined, {}, now + 92).left).toBe(0);
+    expect(clock.measure(run({ run_id: 'new' }), undefined, {}, now + 92)).toEqual({ progress: null, left: null });
+  });
   it('lists a run that is going with its phase, how far it is and its times', () => {
     const view = fold([
       started(),
@@ -54,7 +68,12 @@ describe('background tasks', () => {
       event('start', 'picture', { index: 1, of: 4 }), event('progress', 'picture', { fraction: 0.5, eta_s: 30 }),
     ]);
     const secs = { 'kitchen/talking-head': { ingest: 10, picture: 60, render: 20, qa: 10 } };
-    const { active, finished } = taskRows([run({ run_id: 'run-2' })], takes, { 'kitchen/talking-head': view }, secs, now);
+    const clock = new RunClock();
+    const runs = [run({ run_id: 'run-2' })];
+    const streams = { 'kitchen/talking-head': view };
+    // A fast replay must not pin the bar ahead of the weighted value while status loads.
+    expect(taskRows(runs, takes, streams, {}, now, clock).active[0].progress).toBeNull();
+    const { active, finished } = taskRows(runs, takes, streams, secs, now, clock);
     expect(finished).toEqual([]);
     expect(active).toHaveLength(1);
     expect(active[0]).toMatchObject({ id: 'run-2', name: 'Kitchen tour', state: 'running', phase: 'Picture and sound · Planning the picture', elapsed: 100 });
@@ -80,7 +99,7 @@ describe('background tasks', () => {
     expect(finished[0]).toMatchObject({ phase: 'Stopped', ended: 900, elapsed: 400 });
   });
   it('writes the time as a clock and an estimate only when there is one', () => {
-    expect(taskTime(134, 185)).toBe('2:14 · ~3 min left');
+    expect(taskTime(134, 185)).toBe('2:14 · about 3 min left');
     expect(taskTime(5, null)).toBe('0:05');
     expect(taskTime(61, 20)).toBe('1:01 · under 1 min left');
     expect(taskTime(null, null)).toBe('');

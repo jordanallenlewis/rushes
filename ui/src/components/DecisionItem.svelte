@@ -4,10 +4,11 @@
   import type { Decided } from '../lib/agentModel';
   import { spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
-  import { proposeDirection } from '../lib/direct';
+  import { alternative, type Change } from '../lib/changes';
+  import { MusicPreview } from '../lib/musicPreview.svelte';
   import { stepName } from '../lib/stepNames';
   import { KIND_WORD, rowState } from '../lib/reviewFilters';
-  import { outdated, type Decision } from '../lib/reviewModel';
+  import { outdated, type Decision, type FeedbackState } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
   import type { ReviewPack } from '../lib/types';
@@ -17,19 +18,19 @@
   import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
-  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+  let { s, d, canAnswer = true, children, feedback, pack = null, a = null, fps = 30, open = 0, onvote, onhear, onpreview, preview }: { canAnswer?: boolean; children?: import('svelte').Snippet; feedback?: FeedbackState; onpreview?: (d: Decision, change: Change | null) => void; preview?: Change | null; s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
   const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
   const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
   const track = $derived(d?.kind === 'sound' ? pack?.sound?.find((x) => x.id === d.id)?.track ?? null : null);
-  const voted = $derived(d ? rowState(s.fb, d) : 'open');
+  const voted = $derived(d ? rowState(feedback ?? s.fb, d) : 'open');
   const conf = $derived(confidenceWord(a?.confidence ?? null));
-  let asking = $state(false);
-  async function useInstead(label: string) {
-    if (!d || asking) return;
-    asking = true;
-    await proposeDirection(s, `Use ${label} instead`, d.t0 + 0.001, d.id);
-    asking = false;
+  const music = new MusicPreview();
+  $effect(() => { void d; return () => music.stop(); });
+  function useInstead(change: Change) {
+    music.stop();
+    if (d) onpreview?.(d, null);
+    s.edit((fb, changes) => ({ fb, changes: [...changes.filter(x => x.id !== change.id), change] }), d?.id);
   }
   function nudge(c: Decision, frames: number) {
     const dt = frames / (fps || 30);
@@ -55,10 +56,24 @@
       <h2>{d.label}</h2>
       <p class="when"><span>{KIND_WORD[d.kind]}</span><span class="mono num">{fmtTime(d.t0, true)}{#if d.t1 > d.t0}{' – '}{fmtTime(d.t1, true)}{/if}</span>{#if voted !== 'open'}<span class="state {voted}">{voted}</span>{/if}</p>
     </header>
-    {#if caption}<CaptionText {s} {d} {caption} />{/if}
+    {#if !canAnswer}
+      <p class="text">{d.text}</p>
+    {:else if d.votable}
+      <div class="pair">
+        <button class="btn" aria-pressed={voted === 'kept'} title={d.kind === 'removed' ? 'Leave out (A)' : 'Keep (A)'} onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{d.kind === 'removed' ? voted === 'kept' ? 'Left out' : 'Leave out' : voted === 'kept' ? 'Kept' : 'Keep'}</button>
+        <button class="btn" aria-pressed={voted === 'rejected'} title={d.kind === 'removed' ? 'Bring back (R)' : 'Reject (R)'} onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{d.kind === 'cut' ? voted === 'rejected' ? 'Bring back' : 'Remove part' : d.kind === 'removed' ? voted === 'rejected' ? 'Brought back' : 'Bring back' : voted === 'rejected' ? 'Restore' : 'Remove'}</button>
+      </div>
+    {:else}
+      <p class="muted">Shown for context: single words are cut or kept by the rules, not one by one.</p>
+    {/if}
+
+    {#if canAnswer}
+    {#if caption}<CaptionText captions={pack?.captions} {s} {d} {caption} />{/if}
     {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
     {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
+    {@render children?.()}
     {#if track}<MusicTrack {s} {track} span={d.t1 - d.t0} />{/if}
+    {/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
 
@@ -69,6 +84,7 @@
         <span class="word">{conf.word} · <span class="num">{conf.pct}%</span></span>
       </div>
     {/if}
+    {#if d.reason?.endsWith('?')}<p class="warn">{d.reason}</p>{/if}
     {#if a}
       {@const words = spoken(a)}
       <div class="why"><p>{words.did} {words.why}</p></div>
@@ -77,23 +93,26 @@
       <div class="instead">
         <span class="label">Instead of</span>
         <ul>
-          {#each a.rejected as r (r.label)}
-            <li><span class="alt"><b>{r.label}</b>{#if r.why}<small>{r.why}</small>{/if}</span><button class="btn sm" disabled={asking} onclick={() => useInstead(r.label)}>Use this instead</button></li>
+          {#each a.rejected as r}
+            {@const change = alternative(d, r)}
+            {@const applied = change && s.changes.some(c => c.id === change.id && c.label === change.label)}
+            <li>
+              <span class="alt"><b>{r.label}</b>{#if r.why}<small>{r.why}</small>{/if}</span>
+              {#if canAnswer && change}
+                {#if r.track && r.track !== 'none'}<button class="btn sm" onclick={() => music.listen(s, r.track!)}>{music.playing === r.track ? 'Stop' : 'Listen'}</button>{/if}
+                {#if r.scale != null && onpreview}
+                  {@const showing = preview?.id === change.id && preview.label === change.label}
+                  <button class="btn sm" aria-pressed={showing} onclick={() => d && onpreview?.(d, showing ? null : change)}>{showing ? 'Show original' : 'Preview'}</button>
+                {/if}
+                <button class="btn sm" disabled={!!applied} onclick={() => useInstead(change)}>{applied ? 'Selected' : 'Use this instead'}</button>
+              {/if}
+            </li>
           {/each}
         </ul>
       </div>
     {/if}
 
-    {#if d.votable}
-      <div class="pair">
-        <button class="btn primary" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
-        <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? 'Rejected' : 'Reject'}</button>
-      </div>
-    {:else}
-      <p class="muted">Shown for context: single words are cut or kept by the rules, not one by one.</p>
-    {/if}
-
-    {#if d.kind === 'caption'}
+    {#if canAnswer && d.kind === 'caption'}
       <div class="nudge">
         <span class="label">Timing</span>
         <div><button class="btn sm" onclick={() => nudge(d, -1)} aria-label="Caption one frame earlier">&minus;1 frame</button><button class="btn sm" onclick={() => nudge(d, 1)} aria-label="Caption one frame later">+1 frame</button></div>
@@ -138,7 +157,8 @@
   .alt small { color: var(--c-muted); font-size: var(--fs-sm); }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
   .pair .btn { height: var(--h-md); }
-  .pair .btn[aria-pressed='true']:not(.primary) { background: transparent; box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
+  .pair:has([aria-pressed='true']) .btn[aria-pressed='false'] { color: var(--c-muted); }
+  .pair .btn[aria-pressed='true'] { background: transparent; box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
   .nudge div { display: flex; gap: var(--s-4); }
   details { margin-top: auto; padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   summary { color: var(--c-muted); font-size: var(--fs-sm); }

@@ -463,3 +463,14 @@ def test_a_word_that_changes_the_meaning_at_any_place_makes_it_not_understood(wo
         for i in range(len(words) + 1):
             bad = " ".join([*words[:i], word, *words[i:]])
             assert not D.parse(bad, _full(), at=3.0, selected=sel)["understood"], bad
+
+
+def test_quoted_words_select_one_sentence_even_when_a_piece_contains_several():
+    piece = {"id": "cut:aaaaaaaa", "rev": "r", "out0": 0, "sids": [4, 1, 8]}
+    sentences = [{"id": 1, "text": "Blue sky."}, {"id": 4, "text": "Blue sea."}, {"id": 8, "text": "Cut the music."}]
+    pack = {"cuts": [piece]}
+    for target, sid in [("the first sentence", 4), ("part 2", 1), ("“blue sky”", 1), ('"cut the music"', 8)]:
+        r = D.parse("remove " + target, pack, at=0, sentences=sentences)
+        assert r["changes"][0]["decision"] == {"id": piece["id"], "rev": "r", "action": "change", "sid": sid}
+    ambiguous = D.parse('remove "blue"', pack, at=0, sentences=sentences)
+    assert not ambiguous["changes"] and [p["sid"] for p in ambiguous["picks"]] == [4, 1]

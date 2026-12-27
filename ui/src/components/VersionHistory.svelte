@@ -4,11 +4,12 @@
   import { fmtTime } from '../lib/runModel';
   import type { Version, VersionCompare } from '../lib/types';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import Player from './Player.svelte';
   import Icon from './Icon.svelte';
 
   // Each kept version of the project (#43): pick two to play side by side, or go back to one. Going back restores
   // that version's edits and outputs as a new version.
-  let { take, profile, versions, onreverted }: { take: string; profile: string; versions: Version[]; onreverted?: () => void } = $props();
+  let { take, profile, versions, onreverted, expanded = false }: { expanded?: boolean; take: string; profile: string; versions: Version[]; onreverted?: () => void } = $props();
 
   let open = $state(false); // closed, so the finished video keeps the space on the run screen
   let picked = $state<number[]>([]);
@@ -51,8 +52,8 @@
 </script>
 
 <section class="versions" aria-label="Versions">
-  <button class="summary" aria-expanded={open} aria-controls="version-rows" onclick={() => (open = !open)}><span>Versions</span> <span class="num">{versions.length}</span><Icon name={open ? 'up' : 'down'} size={12} /></button>
-  <div id="version-rows" class="body" hidden={!open}>
+  {#if !expanded}<button class="summary" aria-expanded={open} aria-controls="version-rows" onclick={() => (open = !open)}><span>Versions</span> <span class="num">{versions.length}</span><Icon name={open ? 'up' : 'down'} size={12} /></button>{/if}
+  <div id="version-rows" class="body" hidden={!open && !expanded}>
   {#if !versions.length}
     <p class="quiet">Each run that renders keeps a version here.</p>
   {:else}
@@ -74,7 +75,7 @@
       {#each [compared.a, compared.b] as v (v.n)}
         <figure>
           <!-- svelte-ignore a11y_media_has_caption (the version's captions are burned in or in its own files) -->
-          {#if media(v)}<video src={media(v)} controls preload="metadata" aria-label="Main cut of version {v.n}"></video>{:else}<p class="quiet">No main cut in this version.</p>{/if}
+          {#if media(v)}<Player src={media(v)!} label="Main cut of version {v.n}" />{:else}<p class="quiet">No main cut in this version.</p>{/if}
           <figcaption><b>Version {v.n}</b> {figures(v)}</figcaption>
         </figure>
       {/each}
@@ -103,7 +104,7 @@
   .now { color: var(--c-success); font-size: var(--fs-sm); }
   .compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
   .compare figure { margin: 0; display: grid; gap: var(--s-2); }
-  .compare video { width: 100%; aspect-ratio: 16 / 9; background: var(--c-raised); border-radius: var(--r-sm); }
+
   .diff { grid-column: 1 / -1; color: var(--c-muted); font-size: var(--fs-sm); }
   @media (pointer: coarse) { .summary { min-height: var(--h-touch); } .list input { width: var(--h-touch); height: var(--h-touch); margin: 0; } }
   @media (max-width: 699px) { .compare { grid-template-columns: 1fr; } }

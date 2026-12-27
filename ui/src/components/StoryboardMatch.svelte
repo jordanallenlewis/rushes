@@ -92,7 +92,6 @@
   .match { flex: none; margin: var(--s-3) var(--s-4) 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   summary, p { display: flex; align-items: center; gap: var(--s-2); margin: 0; min-height: 28px; }
   summary { cursor: pointer; list-style: none; }
-  summary::-webkit-details-marker { display: none; }
   .mark { display: inline-flex; color: var(--c-success); }
   .some { color: var(--c-muted); }
   .wrong { color: var(--c-danger); }

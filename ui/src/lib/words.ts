@@ -168,3 +168,20 @@ export function withText(changes: Change[], c: Cue & { rev: string }, text: stri
   const others = changes.filter((k) => k.id !== c.id);
   return oneLine(text) === oneLine(c.text) ? others : [...others, { id: c.id, rev: c.rev, fb: { text: oneLine(text) }, t: c.t0, stage: 'captions', label: `Caption “${oneLine(text)}”` }];
 }
+
+/** Offer the same correction at whole-word matches in other captions. Leave hand edits alone. */
+export function similarCaptions(caption: Cue, replacement: string, captions: ReviewPack['captions'], changes: Change[]) {
+  const before = oneLine(caption.text).split(' ');
+  const after = oneLine(replacement).split(' ');
+  while (before.length && before[0] === after[0]) { before.shift(); after.shift(); }
+  while (before.length && before.at(-1) === after.at(-1)) { before.pop(); after.pop(); }
+  if (!before.length) return [];
+  const phrase = before.join(' ').replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+  const match = new RegExp('(?<![\\p{L}\\p{N}])' + phrase + '(?![\\p{L}\\p{N}])', 'gu');
+  return captions.flatMap(c => {
+    if (c.id === caption.id || c.stale || changes.some(x => x.id === c.id)) return [];
+    const original = oneLine(c.text);
+    const text = oneLine(original.replace(match, () => after.join(' ')));
+    return text && text !== original && text.length <= 300 ? [{ c, text }] : [];
+  });
+}

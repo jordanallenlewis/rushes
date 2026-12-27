@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- A manual rejection never cascades. Test: tests/test_outdoor_cuts.py::test_rejecting_the_final_sentence_does_not_trim_its_neighbour
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
@@ -101,7 +102,7 @@ PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer lef
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
 
 
-def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: dict) -> list[dict]:
+def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: dict, board: Board | None = None) -> list[dict]:
     """Kept words -> pieces [{src0, src1, sids}]. Pauses above max_pause are tightened; cut speech is never re-included.
     After a key point (``E["key_sids"]``, see ``rushes.edges.KeyPoints``) a pause up to ``E["key_pause"]`` stays whole, and
     a longer one is tightened to ``E["key_post"]`` of quiet instead of ``post_roll``.
@@ -113,6 +114,8 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
     kw = [w for w in words if sent_of.get(w["i"]) in kept_sids]
     cutw = sorted((w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept_sids)
     pre, post, maxp = E["pre_roll"], E["post_roll"], E["max_pause"]
+    if board is not None and kw:
+        pre, post = board.rolls(kw[0]["i"], kw[-1]["i"], pre, post)
     keys = E.get("key_sids") or set()
     key_max, key_post = max(maxp, E.get("key_pause", maxp)), max(post, E.get("key_post", post))
 
@@ -141,6 +144,10 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
         gap = w["t0"] - p["t1"]
         key = sent_of[p["i"]] in keys and sid != sent_of[p["i"]]  # the pause after a key point's last word
         most, tail, lead = key_max if key else maxp, key_post if key else post, pre
+        if board is not None and (room := board.pause(p, w)) is not None:
+            # A planned join already has room on both sides. Never add the profile's rolls a second time.
+            tail, lead = room
+            most = tail + lead
         wide = contiguous and tail + lead > most  # the rolls alone would keep more than the limit
         if wide:
             tail, lead = most * tail / (tail + lead), most * lead / (tail + lead)
@@ -2176,11 +2183,14 @@ def build_edl(
     on_damage = {s["id"] for s in sents if speech_on(avoid, words[s["w0"] : s["w1"] + 1], float(ing["fps"]))} if avoid else set()
 
     left_over: dict[int, str] = {}
+    manual = {int(x) for x in ed.get("cut", [])} - keep_ids
 
     def decide(selected: set[int]) -> tuple[set[int], list[str]]:
         """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
         warn_edges: list[str] = []
-        cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])}
+        cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)}
+        if eng != "words":
+            cut |= manual
         cut |= set(extra_cut or ()) | selected
         for side, sid in frag.items():
             if sid is None:
@@ -2260,8 +2270,7 @@ def build_edl(
     board = None
     if asked := pins.asks(ctx, "cut"):
         on = lambda ws: bool(speech_on(avoid, ws, float(ing["fps"])))  # noqa: E731
-        taken_out = {int(x) for x in ed.get("cut", [])} - keep_ids
-        board = Board(asked, words, sents, keep=keep_ids, cut=taken_out, private=prohibit, damaged=on)
+        board = Board(asked, words, sents, keep=keep_ids, cut=manual, private=prohibit, damaged=on)
         eng = "words" if board.rows else "none"
         for why, rows in (extra_why or {}).items():
             board.drop(rows, why)
@@ -2272,6 +2281,15 @@ def build_edl(
         cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
     else:
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
+    # A rejection must not cause a second rejection. Run the edge rules on the new neighbours
+    # for advice only, retaining the automatic selection made before the manual cut.
+    if board is None and eng == "words" and manual - cut:
+        cut |= manual
+        original = left_over.copy()
+        suggested, _ = decide(cut)
+        left_over = original
+        for sid in sorted(suggested - cut):
+            warn_edges.append(f"review sentence {sid}: The cut changed the ending or left a fragment. Keep this sentence?")
     cut |= prohibit & sids  # and after the selector: a selection never brings one back
     every = sents
     if board is not None:  # from here on a row is what a sentence is without a storyboard
@@ -2339,7 +2357,7 @@ def build_edl(
             words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=str(ctx.p("transcribe.language", "en"))
         )
     elif eng == "words":
-        pieces = build_pieces(words, kept, sents, E)
+        pieces = build_pieces(words, kept, sents, E, board)
     elif board is not None:  # nobody speaks in it: the approved stretches are placed below
         pieces = []
     elif eng == "silence":
@@ -3014,7 +3032,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 @stage(
     "cut",
     edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact?"),
-    version=12,
+    version=13,
     reads=[
         "cut",
         "scan.enabled",

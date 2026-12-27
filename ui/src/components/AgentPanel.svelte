@@ -3,6 +3,7 @@
   // words), what it is not sure about, what it asks, and a box to talk to it. Routine choices fold into one quiet line;
   // a single open question follows the history, beside the answer box.
   import { tick, untrack } from 'svelte';
+  import { shell } from '../lib/shell.svelte';
   import { app } from '../lib/app.svelte';
   import type { CopilotLevel } from '../lib/types';
   import type { Session } from '../lib/session.svelte';
@@ -14,6 +15,7 @@
   import { confidenceWord } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
   import type { Change, Operation } from '../lib/editLog';
+  import Player from './Player.svelte';
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ThreadPanel from './ThreadPanel.svelte';
@@ -37,7 +39,6 @@
   const closed = $derived(s.answers.closed);
   const answered = $derived(s.answers.count);
   let playing = $state('');
-  let player = $state<HTMLVideoElement>();
   let expanded = $state('');
   let unavailable = $state(false);
   let open = $state<string[]>([]);
@@ -89,9 +90,19 @@
   const settledOn = $derived(strategy?.decisions.filter(d => d.chosen && !boardAsks.includes(d)) ?? []);
   const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
   const decisions = $derived(a.decisions.filter(d => !s.board && unsure(d) && asking).reverse());
-  const doubts = $derived(decisions.filter(d => !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
+  const doubts = $derived(decisions.filter(d => !s.checks?.joined.has(d.id) && !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
   const remaining = $derived(Number(!!offer) + boardAsks.length + questions.length + doubts.length);
   $effect(() => { count = remaining + Number(blocking); });
+  // Share the conversation's unresolved choices and the exact same answer operations with Edit.
+  $effect(() => {
+    s.questions = [
+      ...questions.map(q => ({ id: q.id, ask: wording(q), choices: choices(q), answer: (value: string) => answer(value, value, q) })),
+      ...doubts.map(d => {
+        const q = decisionQuestion(d);
+        return { id: key(d), at: d.video_t ?? undefined, ask: q.ask, choices: [q.keep, q.remove], answer: (value: string) => decide(d, value) };
+      }),
+    ];
+  });
   const plan = $derived(boardAsks[0]);
   const ask = $derived(questions[0]);
   const doubt = $derived(doubts[0]);
@@ -128,7 +139,7 @@
     | { key: string; time: number; kind: 'note'; text: string; notice: NoticeEntry }
     | { key: string; time: number; kind: 'op'; text?: string; undo: boolean; op: Operation & { set: unknown[]; say: string } };
   const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
-    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
+    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|sound$|title$|brief$)/.test(c.entry))));
   const savedNote = 'Saved as a note. The video has not changed.';
   const rows = $derived<Row[]>([
     ...(finished.length ? [{ key: 'steps', time: r.started ?? 0, kind: 'steps' as const }] : []),
@@ -147,11 +158,10 @@
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
     if (summary.needsYou || a.considering || answered) return [];
-    if (s.board) return ['Why this order?', 'Which part is weakest?'];
-    if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
-    if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
-    if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
-    if (r.stages.cut) return ['What did you leave out?', 'Make the opening shorter'];
+    if (s.board) return ['Why this order?', 'Make it shorter'];
+    if (a.decisions.some(d => d.stage === 'moves')) return ['Fewer zooms', 'No music'];
+    if (r.stages.captions) return ['Bigger captions', 'No music'];
+    if (r.stages.cut) return ['Remove the last sentence', 'Tighter pauses'];
     return [];
   });
   function choices(q: Uncertain) {
@@ -180,15 +190,19 @@
       });
     }
   }
-  function answer(value: string, words = value) {
+  function answer(value: string, words = value, ask = questions[0]) {
     if (!ask) return;
     if (ask.default && option(value, [ask.default, 'Keep it'])) return close(ask.id, 'Kept: ' + lower(ask.default));
     const subject = questionLabel(ask);
     const previous = ask.default ? ', instead of ' + lower(ask.default) : '';
     request(ask.id, subject + ': ' + lower(value) + previous, words);
   }
+  // Only an alternate recording of a script line has a stable target before the stage finishes.
+  function canPick(c: Considering, cand: Candidate) {
+    return canWrite && !!app.caps.thread && !cand.recommended && /^Script line [1-9]\d*$/i.test(c.question) && /^take [1-9]\d*$/i.test(cand.label);
+  }
   function pick(c: Considering, cand: Candidate, words = 'Use ' + lower(candidateLabel(cand.label))) {
-    if (cand.recommended) return close(c.id, 'Kept: ' + lower(cand.label), false);
+    if (!canPick(c, cand)) return;
     request(c.id, c.question + ': use ' + lower(candidateLabel(cand.label)), words);
   }
   function matchTake(text: string) {
@@ -196,7 +210,7 @@
     if (choices.length !== 1) return false;
     const c = choices[0];
     const cand = c.candidates.find(x => option(text, [candidateLabel(x.label), 'Use ' + candidateLabel(x.label)]));
-    if (!cand || closed[c.id]) return false;
+    if (!cand || closed[c.id] || !canPick(c, cand)) return false;
     pick(c, cand, text);
     return true;
   }
@@ -204,7 +218,7 @@
     if (!canWrite) return app.toast('info', 'Choose a writable profile to reject decisions.');
     const changeId = `agent-group:${id}`;
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== changeId), { id: changeId, value: { reject: id }, label: `reject: ${name}` }] }));
-    app.toast('ok', `Marked ${name} for a change. Save feedback to send it.`);
+    app.toast('ok', `Marked ${name} for a change.`);
   }
   function show(t: number | undefined) {
     if (t == null) return;
@@ -213,8 +227,17 @@
   }
   /** Change: the box gets the moment as its reference and the caret, so the person says what it should be instead. */
   function change(d: Decided) {
+    if (d.decision) s.review?.pick(d.decision);
     s.point = { at: d.video_t ?? 0, ...(d.decision ? { id: d.decision } : {}), label: decisionQuestion(d).label };
     thread?.focus();
+  }
+  // The phone shows the open question under the video. The sheet owns the answer.
+  export function nextQuestion() {
+    if (blocking) return '';
+    if (offer) return `Always use “${offer.chosen}” for ${offer.about}?`;
+    if (plan) return plan.ask;
+    if (ask) return wording(ask);
+    return doubt ? decisionQuestion(doubt).ask : '';
   }
   export function reveal(focus = false) { thread?.reveal(focus); }
   export function hide() { playing = expanded = ''; menu = false; }
@@ -241,7 +264,7 @@
       if (!strategy?.again) app.toast('info', 'Noted. An AI service is needed to rewrite the storyboard from your own words.');
     } else {
       s.board.reopened = null;
-      request(d.id, d.ask + ' ' + value, words, { at: 0, id: 'board:' });
+      request(d.id, value, words, { at: 0, id: 'board:' });
     }
   }
   const YES = 'Put it in my profile', NO = 'No, keep asking';
@@ -397,9 +420,7 @@
       {#if onclose && expanded === key(d)}
         {#if unavailable}<small>This preview isn’t available yet.</small>
         {:else if s.review}
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video aria-label="Preview at {fmtTime(at)}" src={s.review.src} controls playsinline preload="metadata"
-            onloadedmetadata={e => e.currentTarget.currentTime = at + (s.review?.off ?? 0)} onerror={() => unavailable = true}></video>
+          <Player label="Preview at {fmtTime(at)}" src={s.review.src} start={at + (s.review?.off ?? 0)} onerror={() => unavailable = true} />
         {:else}
           <img class="preview" src={app.client.beforeAfter(s.take, s.profile, 'render', at, 'after')} alt="Preview at {fmtTime(at)}"
             onload={() => thread?.reveal()} onerror={e => {
@@ -444,7 +465,7 @@
     {@const lines = item.op.say.split('\n')}
     {#if lines.length > 1}<div class="msg you">{lines.slice(0, -1).join('\n')}</div>{/if}
     <div class="msg enter"><p class:off>{lines.at(-1)}.</p>
-      <div class="acts"><button class="btn sm" disabled={readOnly} onclick={() => off ? s.board?.putBack(item.op.op) : s.undoOnBoard(item.op.op)}>{off ? 'Put back' : 'Undo'}</button></div>
+      <div class="acts"><button class="btn sm" disabled={readOnly} aria-label={(off ? 'Put back ' : 'Undo ') + item.op.say} onclick={() => off ? s.board?.putBack(item.op.op) : s.undoOnBoard(item.op.op)}>{off ? 'Put back' : 'Undo'}</button></div>
     </div>
   {/if}
 {/snippet}
@@ -462,31 +483,21 @@
           {#if cand.recommended}<small>Recommended</small>{/if}
           {#if cand.evidence}<small>{plain(cand.evidence)}</small>{/if}
         </div>
-        {#if canWrite}<button class="btn sm" onclick={() => pick(c, cand)}>Use {lower(name)}</button>{/if}
+        {#if canPick(c, cand)}<button class="btn sm" onclick={() => pick(c, cand)}>Use {lower(name)}</button>{/if}
         {#if cand.source && cand.start != null && cand.start >= 0 && cand.duration != null && cand.duration > 0 && app.caps.source_media}
           {@const start = cand.start}
           {@const end = start + cand.duration}
-          <button class="btn sm ghost play" aria-label="Play {name} at {fmtTime(start)}, {cand.duration.toFixed(1)} seconds long" onclick={() => {
-            playing = playId;
-            void tick().then(() => {
-              if (player) {
-                player.currentTime = start;
-                void player.play().catch(() => {});
-              }
-            });
-          }}>
+          <button class="btn sm ghost play" aria-label="Play {name} at {fmtTime(start)}, {cand.duration.toFixed(1)} seconds long" onclick={() => (playing = playId)}>
             <Icon name="play" size={14} />{fmtTime(start)} · {cand.duration.toFixed(1)} s
           </button>
           {#if playing === playId}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={player} controls playsinline aria-label={name} src={app.client.source(s.take, cand.source)}
-              ontimeupdate={e => { if (e.currentTarget.currentTime >= end) { e.currentTarget.pause(); e.currentTarget.currentTime = start; } }}></video>
+            <Player src={app.client.source(s.take, cand.source)} label={name} {start} {end} autoplay />
           {/if}
         {/if}
       </div>
     {/each}
     {#if c.criteria.length || c.candidates.some(cand => cand.score != null)}
-      <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>
+      <details class="more"><summary>Details</summary>
         {#if c.criteria.length}<p>{c.question} {c.criteria.join(', ')}</p>{/if}
         {#each c.candidates.filter(cand => cand.score != null) as cand (cand.id)}<p>{candidateLabel(cand.label)}, score: {cand.score}</p>{/each}
       </details>
@@ -534,7 +545,7 @@
   {#if target}
     {#key target.id}
       <div class="msg enter" role="group" aria-label={target.label} data-question data-testid="agent-question" tabindex="-1">
-        <small>Optional, {answered + 1} of {answered + remaining}. {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
+        <small>{#if shell.slots.checks != null}To check ({shell.slots.checks + count}).{:else}Optional, {answered + 1} of {answered + remaining}.{/if} {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
         {#if offer}
           <p>{offer.about}: “{offer.chosen}”, the same answer in your last {offer.times} videos. Should I always do it like this and stop asking?
             <span class="why">{offer.own ? `It goes into your profile ${offer.name}. You can change it there.` : `The profile you use stays as it is. I make your own from it: ${offer.name}.`}</span></p>
@@ -607,10 +618,10 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} question={s.review && shell.tab(undefined, 'decisions') === 'decisions' && (ask || doubt) && !offer ? undefined : question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
-  <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
+  <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before applying." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
 {/if}
 
 <style>
@@ -639,12 +650,12 @@
   .play { justify-self: start; padding-inline: 0; }
   /* its middle on the middle of the first line of text, whatever its height */
   .dots { align-self: flex-start; margin-block: calc((var(--lh-md) - var(--h-sm)) / 2); }
-  .cand video { grid-column: 1 / -1; }
+  .cand :global(.player) { grid-column: 1 / -1; }
   .facts { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
 
   .moment { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-touch); padding: 0; border: 0; background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
   .moment img { width: 30%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }
-  .preview, video { width: 100%; aspect-ratio: 16 / 9; max-height: 30dvh; object-fit: contain; border-radius: var(--r-sm); }
+  .preview { width: 100%; aspect-ratio: 16 / 9; max-height: 30dvh; object-fit: contain; border-radius: var(--r-sm); }
   .moment:hover { text-decoration: underline; }
 
   /* a quiet line that opens: routine choices, finished steps */

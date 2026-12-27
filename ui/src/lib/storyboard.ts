@@ -156,6 +156,7 @@ export interface Approval {
 }
 /** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */
 export interface StoryboardMatch {
+  length?: { approved: number; finished: number; difference: number };
   parts: number; as_approved: number; faults: number;
   differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
   /** Parts the finished video does not show clearly enough to tell. Never a reason to stop. */
@@ -164,6 +165,11 @@ export interface StoryboardMatch {
   how?: { what: string; how: string; seen: boolean }[];
 }
 export function matchLine(m: StoryboardMatch): string {
+  if (m.length) {
+    const { approved, finished, difference } = m.length;
+    const delta = difference === 0 ? 'same length' : Math.abs(difference) + ' s ' + (difference > 0 ? 'longer' : 'shorter');
+    return 'Approved ' + approved + ' s · Finished ' + finished + ' s · ' + delta + ' · ' + m.as_approved + ' of ' + m.parts + ' parts as approved';
+  }
   if (m.as_approved === m.parts) return m.parts === 1 ? 'The part is as you approved it' : `All ${m.parts} parts as approved`;
   return `${m.as_approved} of ${m.parts} parts as approved`;
 }
@@ -186,8 +192,8 @@ export function whyAgain(rows: Approval['changes']): string {
   return `Part ${first.n}${first.title ? ` (“${first.title}”)` : ''} does not fit the recording: ${first.why}.${more}${also}`;
 }
 
-export const LEAD_S = 0.08;
-export const TAIL_S = 0.18;
+export const LEAD_S = 0.1;
+export const TAIL_S = 0.22;
 export const PART_MIN_S = 0.5;
 const SPAN_MIN_S = 0.04;
 const EPS = 1e-3;
@@ -222,16 +228,16 @@ export const beatsOf = (doc: BoardDoc): Beat[] => [...doc.beats, ...doc.left_out
 
 /** The parts in playing order, removed ones among them where they would play. */
 export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved {
-  const parts: Part[] = beatsOf(doc).map((b) => {
+  const beats = beatsOf(doc);
+  const parts: Part[] = beats.map((b) => {
     let t0 = of(entries, `beats/${b.id}/start`, 't0', b.at.t0);
     let t1 = of(entries, `beats/${b.id}/end`, 't1', b.at.t1);
     t0 = Math.max(b.at.t0, Math.min(t0, b.at.t1));
     t1 = Math.min(b.at.t1, Math.max(t1, b.at.t0));
     if (t1 - t0 < PART_MIN_S) [t0, t1] = [b.at.t0, b.at.t1];
-    const spans = spansOf(words[b.id], t0, t1, b.heard.trims);
     return {
-      id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans,
-      s: r3(spans.reduce((sum, [a, c]) => sum + (c - a), 0)), rank: of(entries, `order/${b.id}`, 'rank', b.rank),
+      id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans: [],
+      s: 0, rank: of(entries, `order/${b.id}`, 'rank', b.rank),
       moved: Object.hasOwn(entries, `order/${b.id}`), cut: Math.abs(t0 - b.at.t0) > EPS || Math.abs(t1 - b.at.t1) > EPS,
       from: 0, n: null, ...((entries[`beats/${b.id}/camera`] ?? {}) as Pick<Part, 'camera'>),
     };
@@ -242,7 +248,10 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
   const kept = parts.filter((p) => p.keep);
   let clock = 0;
   let n = 0;
+  const trims = new Map(beats.map(b => [b.id, b.heard.trims]));
   for (const p of parts) {
+    p.spans = spansOf(words[p.id], p.t0, p.t1, trims.get(p.id)!, p === kept[0], p === kept.at(-1));
+    p.s = r3(p.spans.reduce((sum, [a, c]) => sum + (c - a), 0));
     p.from = r3(clock);
     if (!p.keep) continue;
     p.n = ++n;
@@ -333,7 +342,7 @@ export function edgeText(note: EdgeNote, words: Words): string {
   return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${line.join(' ')}”`;
 }
 
-function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number, number][]): [number, number][] {
+function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number, number][], first: boolean, last: boolean): [number, number][] {
   let a = t0;
   let b = t1;
   if (said?.words.length) {
@@ -341,8 +350,9 @@ function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number,
     const starts = said.words.filter((w) => w[1] >= t1 - EPS).map((w) => w[1]);
     const before = ends.length ? Math.max(...ends) : said.before;
     const after = starts.length ? Math.min(...starts) : said.after;
-    a -= before === null ? LEAD_S : Math.min(LEAD_S, Math.max(0, (t0 - before) / 2));
-    b += after === null ? TAIL_S : Math.min(TAIL_S, Math.max(0, (after - t1) / 2));
+    const lead = first ? 0.3 : LEAD_S, tail = last ? 0.7 : TAIL_S;
+    a -= before === null ? lead : Math.min(lead, Math.max(0, (t0 - before) / 2));
+    b += after === null ? tail : Math.min(tail, Math.max(0, (after - t1) / 2));
   }
   const out: [number, number][] = [];
   let at = Math.max(0, a);

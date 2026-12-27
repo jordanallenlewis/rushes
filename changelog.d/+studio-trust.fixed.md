@@ -1,0 +1,1 @@
+Studio keeps selections and sentence edits consistent, offers exact undoable alternatives, and handles common storyboard changes and questions locally. Storyboard and Review show the approved and finished lengths. Portrait previews follow the chosen frame, and descriptions use whole sentences from the finished edit.

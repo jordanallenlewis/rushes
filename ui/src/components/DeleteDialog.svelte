@@ -20,7 +20,7 @@
   const busy = $derived(split.held);
   const total = $derived(sized ? go.reduce((n, i) => n + (sizes[`${i.take}/${i.profile}`] ?? 0), 0) : null);
   const targets = $derived(groupTargets(go));
-  const heading = $derived(go.length === 1 ? `Delete ${go[0].name}?` : `Delete ${go.length} projects?`);
+  const heading = $derived(targets.length === 1 ? `Delete ${go[0].name}?` : `Delete ${targets.length} projects?`);
 
   onMount(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -51,7 +51,10 @@
   <div class="confirm panel" bind:this={dialog} role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-what" onkeydown={key}>
     <h2 id="delete-title">{go.length ? heading : 'Nothing to delete yet'}</h2>
     <div id="delete-what">
-      {#if go.length > 1 || busy.length}
+      {#if targets.length === 1 && go.length > 1}
+        <p>This removes its {go.length} edits ({go.map(i => profileName(i.profile)).join(', ')}).</p>
+      {/if}
+      {#if targets.length > 1 || busy.length}
         <ul class="list">
           {#each go as i (`${i.take}/${i.profile}`)}<li><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size num">{sizes[`${i.take}/${i.profile}`] != null ? fmtBytes(sizes[`${i.take}/${i.profile}`]) : ''}</span></li>{/each}
           {#each busy as i (`${i.take}/${i.profile}`)}<li class="busy"><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size">{i.running ? 'Running: stop it first' : 'Kept: a run of this project is going'}</span></li>{/each}
@@ -66,7 +69,7 @@
     </div>
     <div class="actions">
       <button class="btn" bind:this={cancel} onclick={oncancel}>Cancel</button>
-      <button class="btn danger" disabled={!go.length} onclick={() => onconfirm(targets, hide)}>{go.length > 1 ? `Delete ${go.length} projects` : 'Delete project'}</button>
+      <button class="btn danger" disabled={!go.length} onclick={() => onconfirm(targets, hide)}>{targets.length > 1 ? `Delete ${targets.length} projects` : 'Delete project'}</button>
     </div>
   </div>
 </div>

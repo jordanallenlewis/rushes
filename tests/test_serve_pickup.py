@@ -213,13 +213,20 @@ def test_decisions_that_change_nothing_do_not_wait(root):
 def test_a_message_during_a_run_is_picked_up(root):
     box = Box(root, [["render"], []])
     box.start()
-    body = {"mode": "change", "text": "remove this", "id": box.graphic()["id"], "during": True}
+    body = {"mode": "change", "text": "remove this", "id": box.graphic()["id"], "during": True, "request_id": "one"}
     r = box.c.post("/api/takes/take1/thread", json=body)
     assert r.status_code == 202, r.text
+    retry = box.c.post("/api/takes/take1/thread", json=body)
+    assert retry.status_code in (200, 202), retry.text
+    result = retry.json()["data"]
+    if retry.status_code == 202:
+        assert result["waiting"]["id"] == r.json()["data"]["waiting"]["id"]
+    else:  # the first run picked it up before the retry
+        assert result["message"]["request_id"] == "one" and result["next"] is None
     box.until(lambda: len(box.starts()) == 2)
     said = box.c.get("/api/takes/take1/thread").json()["data"]
     assert [m["from"] for m in said["messages"]] == ["you", "rushes"] and said["messages"][1]["status"] == "applied"
-    assert said["waiting"][0]["state"] == "applied"
+    assert len(said["waiting"]) == 1 and said["waiting"][0]["state"] == "applied"
 
 
 @pytest.mark.parametrize(

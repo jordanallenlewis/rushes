@@ -774,12 +774,31 @@ def build_app(cfg: Config) -> Starlette:
         from .. import feedback  # noqa: PLC0415
         from ..cli import call  # noqa: PLC0415
 
-        t = take_dir(request.path_params["take"])
-        argv = ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        argv = ["feedback", "show", str(t), "--profile", prof, *profile_flags()]
         rev = await anyio.to_thread.run_sync(feedback.rev, t)  # first: a save in between is refused, never overwritten
         env, _rc = await anyio.to_thread.run_sync(call, argv)
         if env["ok"]:
-            env["data"]["rev"] = rev
+            data = env["data"]
+            data["rev"] = rev
+            # Keep votes in feedback.json. Only this exact entry, in this edit, counts as already applied.
+            if data.get("decisions"):
+                log = in_run(run, feedback.LOG_FILE)
+
+                def applied() -> list[str]:
+                    from .. import edit_history  # noqa: PLC0415
+                    from ..artifacts import read_artifact  # noqa: PLC0415
+
+                    if not log.is_file():
+                        return []
+                    undone = edit_history.undone(t)
+                    rows = read_artifact(log, "feedback_log").get("applied") or []
+                    done = {r["entry"] for r in rows if r.get("edit") not in undone}
+                    return [d["id"] for d in data["decisions"] if feedback.entry_fp(d) in done]
+
+                if ids := await anyio.to_thread.run_sync(applied):
+                    data["applied"] = ids
         return _json(env)
 
     @handle("feedback save")
@@ -919,10 +938,10 @@ def build_app(cfg: Config) -> Starlette:
 
         def write() -> dict:
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words)
+            return turn(ctx, body["mode"], text, at, about, undo, words, body.get("request_id"))
 
         touches = await anyio.to_thread.run_sync(look)
-        item = pickup.add(live, "chat", str(words or text), touches, write)
+        item = pickup.add(live, "chat", str(words or text), touches, write, body.get("request_id"))
         return _ok(
             "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
         )
@@ -937,7 +956,21 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         unknown = sorted(
             set(body)
-            - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during"}
+            - {
+                "profile",
+                "text",
+                "at",
+                "id",
+                "propose",
+                "signoff",
+                "no_signoff",
+                "run",
+                "mode",
+                "undo",
+                "words",
+                "during",
+                "request_id",
+            }
         )
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
@@ -979,7 +1012,14 @@ def build_app(cfg: Config) -> Starlette:
                 def converse() -> dict:
                     ctx = Ctx(t, run, load(prof, profile_dirs()))
                     return turn(
-                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words")
+                        ctx,
+                        body["mode"],
+                        body["text"],
+                        body.get("at"),
+                        body.get("id"),
+                        body.get("undo"),
+                        body.get("words"),
+                        body.get("request_id"),
                     )
 
                 env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))

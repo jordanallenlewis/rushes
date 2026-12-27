@@ -6,6 +6,7 @@ import { stepInSentence } from './stepNames';
 import type { RunRequest, ThreadMessage } from './types';
 
 export interface ThreadSay {
+  request_id?: string;
   mode?: 'ask' | 'change' | 'undo';
   undo?: string;
   words?: string;

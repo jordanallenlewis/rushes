@@ -14,7 +14,7 @@ from ..contract import RushesError
 from ..util import log
 from .storyboard import _profile
 
-MOOD = re.compile(r"profile|calm|warm|upbeat|focus")
+MOOD = re.compile(r"profile|calm|warm|upbeat|focus|track-[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}")
 
 
 def offer(prof: str, dirs: list[str], take: Path) -> dict | None:
@@ -56,5 +56,7 @@ def track(prof: str, dirs: list[str], mood: str) -> Path | None:
         return None
     library = Path(str(S["library"])).expanduser() if S.get("library") else None
     tracks = soundscape.catalogue(soundpack.materialise(), library, {str(x) for x in p.get("plugins.allow") or []})
+    if mood.startswith("track-"):
+        return next((a.path for a in tracks if a.kind == "music" and a.licensed and a.id == mood[6:]), None)
     pick = soundrun.choose_music({**S, "music_where": "all"}, tracks, 60.0, [], [], whole=True)[0]
     return next((a.path for a in tracks if a.id == pick["chosen"]), None)

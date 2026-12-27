@@ -21,7 +21,7 @@ export interface EditState {
   order: string[];
 }
 
-export const ENTRY = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|offers|beats|order|joins|needs|files|cut|keep|keep_trims|cut_words|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes|scenes|type)\/\S.*)$/;
+export const ENTRY = /^(brief|sound|title|cold_open|export|thumbnail|(storyboard|strategy|offers|beats|order|joins|needs|files|cut|keep|keep_trims|cut_words|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes|scenes|type)\/\S.*)$/;
 /** Written with an edit, by Rushes: two edits that both write it do not meet there (`AUTOMATIC` in edit_log.py). */
 const automatic = /^beats\/[^/]+\/fit$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);

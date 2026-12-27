@@ -13,6 +13,7 @@ Invariants:
 - Text and thumbnails that belong to the video are not refused because the video alone was made again, or because an edit waits that no run has made. Test: tests/test_publish_in_step.py::test_still_right_when_only_the_video_was_made_again
 - A change that waits is said until a run has made it, and refuses only what it alone is about. Test: tests/test_publish_in_step.py::test_a_change_that_waits_is_said_and_refuses_nothing
 - A request for the title still counts when a video step reads it too. Test: tests/test_publish_in_step.py::test_an_older_run_still_checks_the_text_and_thumbnails
+- Check the thumbnail chosen in Export even if the first candidate is absent. Test: tests/test_publish_in_step.py::test_the_thumbnail_chosen_in_export
 - Only captions the render put in the picture have to stay in step with that picture. Test: tests/test_publish_in_step.py::test_separate_captions_can_be_updated
 - A step that ended early is not finished, also when it took its file with it. Test: tests/test_publish_in_step.py::test_a_step_that_ended_early_took_its_file_with_it
 - The command in the answer can be run as it is, and ends the refusal. Test: tests/test_publish_in_step.py::test_the_command_ends_the_refusal
@@ -110,12 +111,16 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     now = pipeline.load_state(ctx)
     faults: dict[str, str] = {}
     skip = ctx.p("stages.skip") or []
-    for name, rel in FILES.items():  # its step took the file away and did not get to the new one
+    meta = _report(out / FILES["package"])
+    # A kept version can contain a different choice from today's edits. Check its own numbered candidate.
+    files = FILES
+    if match := re.search(r"(?:^|[/\\])(thumbnail_[1-9][0-9]*\.jpg)$", str((meta or {}).get("thumbnail", ""))):
+        files = {**FILES, "thumbnails": "out/" + match[1]}
+    for name, rel in files.items():  # its step took the file away and did not get to the new one
         if not (out / rel).is_file() and name not in skip and _record(now, name).get("status") not in (None, "done", "skipped"):
             faults[name] = UNFINISHED
     if not (out / FILES["package"]).is_file() and "package" not in faults:
         return None  # nothing is written about the video yet: publish says that itself
-    meta = _report(out / FILES["package"])
     if "package" not in faults and meta is None:
         faults["package"] = UNREADABLE
     known = [now, *_versions(out)]
@@ -134,7 +139,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
         video = {rel: fp for rel in EDIT if (fp := _now(out, now, rel))}
     moved = EDL not in video or any(_now(out, now, rel) != video[rel] for rel in EDIT if rel in video)
     force, left = UNREADABLE in faults.values(), False  # `left`: the runner would leave the file of another version where it is
-    for name, rel in FILES.items():
+    for name, rel in files.items():
         if name in faults or not (out / rel).is_file():
             continue
         state, found = _state_of(out, rel, known)

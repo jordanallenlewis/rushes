@@ -28,12 +28,21 @@ export async function submitChange(page: Page, submit: () => Promise<void>) {
   return (await post).postDataJSON();
 }
 
-// Review's primary: "Apply 2 changes". What it re-runs from is in its tooltip.
-export const applyButton = (page: Page) => page.getByRole('button', { name: /^Apply \d+ changes?$/ });
+// The status line owns the one action for pending changes.
+export const applyButton = (page: Page) => page.getByRole('button', { name: 'Update video', exact: true });
+
+// Read the persisted document even if the debounce elapsed before the assertion.
+export async function savedFeedback(page: Page) {
+  await expect(page.locator('.save-state')).toHaveText('Saved');
+  return page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+}
 
 // Review's detail timeline shows a part of the video around the playhead: put the playhead at `t` (a click on the
 // overview, which is the whole video), then say where an output time is on the detail tracks.
 export async function seekOverview(page: Page, t: number): Promise<void> {
+  const expand = page.getByRole('button', { name: 'Timeline', exact: true });
+  await expect(expand.or(page.getByTestId('overview')).first()).toBeVisible();
+  if (await expand.isVisible()) await expand.click();
   // Right after a load the length is still 0.001 s: a click worked out from that lands at the far end of the timeline.
   const length = async () => Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
   await expect.poll(length).toBeGreaterThan(t);
@@ -47,16 +56,16 @@ export async function detailX(page: Page, t: number): Promise<number> {
   return lane.x + ((t - t0) / (t1 - t0)) * lane.width;
 }
 
-// #236: the phone's bottom bar (the three view tabs and the one primary slot) never shows two items with one name.
+// #236: the phone's bottom bar (the view tabs and the one primary slot) never shows two items with one name.
 // Returns the slot's label ('' when the state has none) for the caller to check.
-export async function phoneBarDistinct(page: Page): Promise<string> {
+export async function phoneBarDistinct(page: Page, _storyboard = false): Promise<string> {
   const bar = page.getByRole('navigation', { name: 'Project controls' });
   await expect(bar).toBeVisible();
   const label = async (el: import('@playwright/test').Locator) => (await el.innerText()).trim();
   const tabs = await Promise.all((await bar.getByRole('tab').all()).map(label));
   const slots = await Promise.all((await bar.locator(':scope > button').all()).map(label));
   const names = [...tabs, ...slots];
-  expect(tabs).toEqual(['Run', 'Review', 'Outputs']);
+  expect(tabs).toEqual(['Edit', 'Export']);
   expect(slots.length).toBeLessThanOrEqual(1);
   expect(new Set(names.map((n) => n.toLowerCase())).size, `phone bar: ${names.join(' · ')}`).toBe(names.length);
   return slots[0] ?? '';

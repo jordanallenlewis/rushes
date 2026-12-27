@@ -186,9 +186,12 @@ test('a page from before the update says to reload', async ({ page }) => {
 test('a missing model is suggested once, downloads in place, and "Not now" holds', async ({ page }) => {
   await set(page, 'readiness', { missing: [WORDS] });
   await page.goto('#/take/sample-take/talking-head/run');
-  const c = card(page, 'Cleaner cuts between words');
+  const c = page.locator('.run-view .offer');
+  await expect(c).toContainText('Cleaner cuts between words');
+  await expect(card(page, 'Cleaner cuts')).toHaveCount(0);
   await expect(c).toContainText('378 MB, free, licence Apache-2.0');
   await c.getByRole('button', { name: 'Not now' }).click();
+  await expect(c).toHaveCount(0);
   await page.reload();
   await expect(version(page)).toBeVisible();
   await page.waitForTimeout(800);
@@ -204,7 +207,7 @@ test('a missing model is suggested once, downloads in place, and "Not now" holds
 test('a download that fails can be tried again; nothing is suggested that cannot be downloaded', async ({ page }) => {
   await set(page, 'readiness', { missing: [WORDS], fails: 'Not enough disk space. Free some space and try again.' });
   await page.goto('#/take/sample-take/talking-head/run');
-  await card(page, 'Cleaner cuts').getByRole('button', { name: 'Download' }).click();
+  await page.locator('.run-view .offer').getByRole('button', { name: 'Download' }).click();
   await expect(card(page, 'Not enough disk space').getByRole('button', { name: 'Try again' })).toBeVisible();
   await set(page, 'readiness', { missing: [{ ...WORDS, parts: [{ ...WORDS.parts[0], download: false }] }] });
   await page.reload();
@@ -294,7 +297,8 @@ test('a phone shows one at a time with large targets, below the bar', async ({ b
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   await page.locator('.notice').getByRole('button').last().click();
-  await expect(page.locator('.notice')).toHaveCount(1); // the next one takes the place
+  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(page.locator('.run-view .offer')).toBeVisible();
   await ctx.close();
 });
 
@@ -357,7 +361,7 @@ for (const scheme of ['dark', 'light'] as const) test(`accessible, ${scheme}`, a
 const covered = (page: Page, scrolled = false) => page.evaluate((scrolled) => {
   const names = /^(Keep|Kept|Reject|Rejected|Apply|Run|Review|Outputs|Start|Resume|Watch|Play|Pause|Sign off|Continue|Save as|Duplicate|Export|New project|Approve|Make storyboard|Send|Position)\b(?!:)/; // "Start: name" is the picture of a project
   const out: string[] = [];
-  const parts = [...document.querySelectorAll<HTMLElement>('.ctrl, .tl, .phone-bar')];
+  const parts = [...document.querySelectorAll<HTMLElement>('.ctrl, .tl, .phone-bar, .status-strip, .stage, video')];
   const controls = [...document.querySelectorAll<HTMLElement>('button, a[href], input, [role="tab"]')].filter((e) => !e.closest('.notices') && names.test(e.getAttribute('aria-label') ?? e.innerText.trim()));
   for (const e of [...parts, ...controls]) {
     const r = e.getBoundingClientRect();
@@ -380,7 +384,13 @@ for (const [w, h] of [[1600, 1000], [1440, 900], [1100, 760], [820, 900], [390, 
     const look = async (where: string, scrolled = false) => {
       await page.waitForTimeout(450); // it looks for a place four times a second
       expect.soft(await covered(page, scrolled), where).toEqual([]);
-      const b = (await page.locator('.notice').first().boundingBox())!;
+      // On a full screen there may be no safe space even for a short, scrollable card.
+      const first = page.locator('.notice').first();
+      if (!await first.isVisible()) {
+        await expect(page.getByRole('button', { name: /^Notices, .* new/ })).toBeVisible();
+        return;
+      }
+      const b = (await first.boundingBox())!;
       expect.soft(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h && b.height > 60, `${where}: in the window, ${JSON.stringify(b)}`).toBe(true);
     };
     for (const where of PAGES) {

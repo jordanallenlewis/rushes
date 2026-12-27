@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/lib/app.svelte';
 import OutputsView from '../../src/views/OutputsView.svelte';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
+import { diskPath, videoName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -11,8 +11,8 @@ const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 *
 describe('the outputs list', () => {
   it('has one row per thing: the videos, what goes with the upload, then every other file', () => {
     const items = outputItems(RUN, true);
-    expect(items.map((i) => i.label)).toEqual(['Master', 'Draft', 'Short 1', 'Short 2', 'Thumbnails', 'Captions', 'Title, description, tags', 'Contact sheet', 'Check results', 'timeline.edl']);
-    expect(items.map((i) => i.group)).toEqual(['Video', 'Video', 'Video', 'Video', 'Package', 'Package', 'Package', 'Files', 'Files', 'Files']);
+    expect(items.map((i) => i.label)).toEqual(['Video', 'Draft', 'Short 1', 'Short 2', 'Thumbnails', 'Captions', 'Title, description, tags', 'Contact sheet', 'Check results', 'timeline.edl', 'meta.json']);
+    expect(items.map((i) => i.group)).toEqual(['Video', 'Video', 'Video', 'Video', 'Package', 'Package', 'Package', 'Files', 'Files', 'Files', 'Files']);
     expect(items[0].thumb).toBe('out/thumbnail_1.jpg');
     expect(items.find((i) => i.label === 'Draft')?.files).toEqual([]);
     expect(outputItems(RUN).some((i) => i.label === 'Draft')).toBe(false);
@@ -21,22 +21,15 @@ describe('the outputs list', () => {
   it('ends a row with a size or a count', () => {
     const items = outputItems(RUN);
     const size = (label: string) => itemSize(items.find((i) => i.label === label)!);
-    expect(size('Master')).toBe('12.0 MB');
+    expect(size('Video')).toBe('12.0 MB');
     expect(size('Thumbnails')).toBe('2 pictures');
     expect(size('Captions')).toBe('SRT, VTT');
     expect(size('Title, description, tags')).toBe('1 file');
   });
-  it('offers the presets for the master and marks what needs a new encode', () => {
-    const items = outputItems(RUN);
-    const master = exportChoices(items[0], RUN);
-    expect(master.map((c) => c.label)).toEqual(['YouTube', 'Shorts / vertical', 'ProRes master', 'H.264 small']);
-    expect(master[0].files.map((x) => x.path)).toEqual(['out/master.mp4']);
-    expect(master[1]).toMatchObject({ detail: '2 clips', soon: false });
-    expect(master[1].files).toHaveLength(2);
-    expect(master.filter((c) => c.soon).map((c) => c.id)).toEqual(['prores', 'small']);
-    expect(exportChoices(items[0], [RUN[1]])[1]).toMatchObject({ detail: 'No Shorts in this run', files: [] });
-    expect(exportChoices(items.find((i) => i.label === 'Captions')!, RUN).map((c) => c.label)).toEqual(['Save captions.srt', 'Save captions.vtt']);
-    expect(exportChoices(items.find((i) => i.label === 'Short 1')!, RUN).map((c) => c.label)).toEqual(['Shorts / vertical']);
+  it('names the local copy after the title without allowing paths or duplicate extensions', () => {
+    expect(videoName('  It’s here: yes / no?.mp4')).toBe('It’s here yes no.mp4');
+    expect(videoName('../')).toBe('Video.mp4');
+    expect(new TextEncoder().encode(videoName('海'.repeat(120))).length).toBeLessThan(256);
   });
   it('says what is generated in the video, and nothing for older or broken results', () => {
     expect(generatedNote('{"generated":{"video":["clip"],"thumbnail":false,"text":"Marked as containing generated media: it has a generated clip."}}')).toBe('Marked as containing generated media: it has a generated clip.');

@@ -5,7 +5,7 @@ use your own words, change the look of the thumbnails and choose which one comes
 
 ## See what the run wrote
 
-The files are in the run folder (`my-take/_rushes/<profile>/out/`). The studio shows them under **Outputs**.
+The files are in the run folder (`my-take/_rushes/<profile>/out/`). The studio shows them under **Export**.
 
 | File | What it holds |
 |---|---|

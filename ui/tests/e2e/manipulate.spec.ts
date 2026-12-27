@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { applyButton, resetFeedback } from './util';
+import { savedFeedback, applyButton, resetFeedback } from './util';
 
 // #20 direct manipulation (GUI3): the camera to any corner (camoverlay.corner, the mock runs with --cam-corner), the
 // captions band (captions.position, feedback `profile`), a punch-in's crop (a move: change with params centre /
@@ -29,10 +29,7 @@ async function open(page: Page, at?: number) {
 }
 
 async function savedBody(page: Page) {
-  const req = page.waitForRequest((r) => r.method() === 'POST' && /\/feedback\?/.test(r.url()));
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  const body = (await req).postDataJSON() as { decisions: { id: string; action: string; params?: Record<string, unknown> }[]; profile?: Record<string, unknown> };
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const body = await savedFeedback(page) as { decisions: { id: string; action: string; params?: Record<string, unknown> }[]; profile?: Record<string, unknown> };
   return body;
 }
 
@@ -161,6 +158,7 @@ test.describe('iPad', () => {
     await touch('touchStart', [{ x: mx - 50, y: my }, { x: mx + 50, y: my }]);
     for (let k = 1; k <= 8; k++) await touch('touchMove', [{ x: mx - 50 - 10 * k, y: my + 3 * k }, { x: mx + 50 + 10 * k, y: my + 3 * k }]);
     await touch('touchEnd', []);
+    await page.locator('.view-menu summary').tap();
     const zoom = page.getByRole('button', { name: /^Fit the picture \(0\); zoom \d+%/ });
     const pct = async () => Number(/zoom (\d+)%/.exec((await zoom.getAttribute('aria-label'))!)![1]);
     await expect.poll(pct).toBeGreaterThan(150);
@@ -179,6 +177,7 @@ test('Ctrl + wheel (a trackpad pinch) and the keys zoom the picture', async ({ p
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -60);
   await page.keyboard.up('Control');
+  await page.locator('.view-menu summary').click();
   const zoom = page.getByRole('button', { name: /^Fit the picture/ });
   await expect(zoom).not.toHaveText('100%');
   await page.keyboard.press('0');

@@ -11,7 +11,7 @@ const saved: ThreadMessage[] = [
 ];
 
 describe('ThreadPanel', () => {
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
   it('shows the saved thread, sends a message and asks for the run it started', async () => {
     vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: saved });
@@ -53,6 +53,22 @@ describe('ThreadPanel', () => {
       rerun_from: null, next: null, run: null,
     });
 
+    it('shows messages already queued on the server without submitting them twice', async () => {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [], waiting: [
+        { id: 'w1', state: 'waiting', say: 'Shorten the intro' }, { id: 'w2', state: 'done', say: 'Make the music quieter' },
+      ] });
+      const say = vi.spyOn(app.client, 'say');
+      const props = { take: 't', profile: 'p', active: true };
+      const first = render(ThreadPanel, props);
+      expect(await screen.findByText('Shorten the intro')).toBeVisible();
+      expect(screen.queryByText('Make the music quieter')).toBeNull();
+      first.unmount();
+      render(ThreadPanel, props);
+      await screen.findByText('The run picks this up');
+      expect(screen.getAllByText('Shorten the intro')).toHaveLength(1);
+      expect(say).not.toHaveBeenCalled();
+    });
+
     it('survive a reload in their order, and go out when the run has ended', async () => {
       vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
       const say = vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => said(body.text) as never);
@@ -69,7 +85,7 @@ describe('ThreadPanel', () => {
       expect(say).not.toHaveBeenCalled();
       await rerender({ active: false });
       await vi.waitFor(() => expect(say.mock.calls.map(c => c[1].text)).toEqual(['No music', 'Bigger captions']));
-      await vi.waitFor(() => expect(sessionStorage.getItem('rushes.waiting.t/p')).not.toContain('music'));
+      await vi.waitFor(() => expect(localStorage.getItem('rushes.waiting.t/p')).not.toContain('music'));
     });
 
     it('stay with their own project and profile, and a cancelled one does not come back', async () => {

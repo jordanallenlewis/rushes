@@ -40,7 +40,7 @@
   {#if open}
     <div class="menu popover" class:down={down || !room} role="menu" tabindex="-1" onkeydown={key}>
       {#each items as item (item.label)}
-        <button role="menuitem" class:danger={item.danger} onclick={() => { close(false); item.run(); }}><Icon name={item.icon} size={14} />{item.label}</button>
+        <button role="menuitem" class:danger={item.danger} onclick={() => { button.focus({ preventScroll: true }); close(false); item.run(); }}><Icon name={item.icon} size={14} />{item.label}</button>
       {/each}
     </div>
   {/if}

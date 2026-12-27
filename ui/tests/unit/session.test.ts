@@ -37,6 +37,49 @@ describe('Session event stream', () => {
     vi.unstubAllGlobals();
   });
 
+  it('opens the first finished render even when the last poll beat the socket, once', async () => {
+    const { app } = await import('../../src/lib/app.svelte');
+    vi.spyOn(app.client, 'runs').mockResolvedValueOnce([
+      { take: 't', profile: 'p', run_id: 'building', events_run: 'r1', state: 'running' },
+    ]).mockResolvedValue([]);
+    const { Session } = await import('../../src/lib/session.svelte');
+    const s = new Session('t', 'p');
+    vi.spyOn(s, 'refresh').mockResolvedValue();
+    vi.spyOn(s.edits, 'refresh').mockResolvedValue();
+    s.conn = 'norun';
+    await s.refreshRun();
+    await s.refreshRun();
+    expect(s.active).toBeNull();
+    const finished = [
+      ev(0, { type: 'run_start', stages: ['render'], take: 't', profile: 'p' }),
+      ev(1, { type: 'start', stage: 'render', index: 0, of: 1 }),
+      ev(2, { type: 'done', stage: 'render', secs: 1, cache: 'miss' }),
+      ev(3, { type: 'run_end', ok: true, secs: 1 }),
+    ];
+    FakeWS.all[0].send(finished);
+    vi.advanceTimersByTime(1);
+    expect(s.ready).toBe(0);
+    s.ready = null;
+    FakeWS.all[0].send(finished);
+    vi.advanceTimersByTime(1);
+    expect(s.ready).toBeNull();
+
+    // A new result arrives before History has answered. The second change was
+    // made during the build and must be the only one still waiting.
+    s.applying = 1;
+    s.edits.view = {
+      changes: [], versions: [], undo: null, redo: null, total: 2, written: true,
+      waiting: { count: 2, stages: ['render'], pieces: [], seconds: 12, kept: false, say: '' },
+    };
+    expect(s.unbuilt).toBe(1);
+    FakeWS.all[0].send(finished.map(e => ({ ...e, run: 'r2' })));
+    vi.advanceTimersByTime(1);
+    expect(s.ready).toBe(1);
+    expect(s.applying).toBe(0);
+    expect(s.unbuilt).toBe(1);
+    s.close();
+  });
+
   it('skips junk, reconnects after a drop, and a replay from the top gives the same state', async () => {
     const { app } = await import('../../src/lib/app.svelte');
     vi.spyOn(app.client, 'eventsUrl').mockReturnValue('ws://127.0.0.1/api/events/t?profile=p');

@@ -45,7 +45,8 @@ test.describe('the recorded run at 1920', () => {
   test('a finished run is one line with the way on: Review is the primary action', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/run');
     const strip = page.locator('.status-strip');
-    await expect(strip.locator('h1')).toHaveText(/^Finished in \d+:\d\d · \d+ s video · (\d+) of \1 checks passed$/);
+    await expect(strip.locator('h1')).toHaveText('Ready');
+    await expect(page.locator('.run-view .next').first()).toHaveText(/^Finished in \d+:\d\d · \d+ s video · (\d+) of \1 checks passed$/);
     await expect(page.locator('.preview video')).toBeVisible();
     await expect(page.getByRole('list', { name: 'Phases' })).toHaveCount(0);
     await expect(strip.getByRole('button', { name: 'Review' })).toHaveClass(/primary/);

@@ -27,7 +27,7 @@ export interface Decided {
   id: string;
   choice: string;
   why: string;
-  rejected: { label: string; why?: string }[];
+  rejected: { label: string; why?: string; scale?: number; track?: string }[];
   confidence: number | null;
   decision: string | null; // the R2 decision id it wrote, when it maps to one
   raw?: string; // the recorded choice text before it was put into plain words
@@ -85,9 +85,6 @@ const candidates = (v: unknown): Candidate[] =>
         id: str(x.id, `o${i}`), label: x.label as string, score: num(x.score), evidence: str(x.evidence) || undefined, preview: str(x.preview) || undefined,
       }))
     : [];
-const rejected = (v: unknown): { label: string; why?: string }[] =>
-  Array.isArray(v) ? v.filter(obj).filter((x) => typeof x.label === 'string').map((x) => ({ label: x.label as string, ...(typeof x.why === 'string' ? { why: x.why } : {}) })) : [];
-
 /** A stage-defined option (a string, a number or an object such as {scale: 1.08, score: 0.7}) as a short label. */
 export function describe(v: unknown): string {
   if (typeof v === 'string') return v;
@@ -114,10 +111,16 @@ const options = (v: unknown, scores: unknown): Candidate[] => {
     return [{ id: `o${i}`, label, score: num(sc[i]) ?? (obj(x) ? num(x.score) : undefined) }];
   });
 };
-const rejectedAny = (v: unknown): { label: string; why?: string }[] =>
-  Array.isArray(v)
-    ? v.flatMap((x) => (obj(x) && typeof x.label === 'string' ? rejected([x]) : describe(x) ? [{ label: describe(x), ...(obj(x) && typeof x.why === 'string' ? { why: x.why } : {}) }] : []))
-    : [];
+function rejectedAny(v: unknown): Decided['rejected'] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap(x => {
+    const label = describe(x);
+    if (!label) return [];
+    return [{ label: plainRejected(label), ...(obj(x) && typeof x.why === 'string' ? { why: x.why } : {}),
+      ...(obj(x) && typeof x.scale === 'number' ? { scale: x.scale } : {}),
+      ...(typeof x === 'string' ? { track: x } : {}) }];
+  });
+}
 
 export function agentReduce(s: AgentView, ev: { type: string; run?: string }): AgentView {
   const e = ev as Loose;
@@ -154,7 +157,6 @@ export function agentReduce(s: AgentView, ev: { type: string; run?: string }): A
       // Stage events usually put the output time in the subject, without a separate video_t.
       const when = str(e.message).match(/ at (\d+(?:\.\d+)?)\s?s$/);
       if (d.video_t == null && when) d.video_t = Number(when[1]);
-      d.rejected = d.rejected.map((x) => ({ ...x, label: plainRejected(x.label) }));
       const line = str(e.message).match(/^take of line (\d+)$/)?.[1];
       if (line && Array.isArray(e.candidates) && e.candidates.length > 1) {
         d.takes = { id: str(e.of) || d.id, stage: e.stage, t: e.t, question: `Script line ${line}`, criteria: [], candidates: options(e.candidates, e.scores) };

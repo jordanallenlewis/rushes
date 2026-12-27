@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Player from './Player.svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { KeptFrame } from '../lib/frameStrip';
@@ -47,22 +48,23 @@
   const playMaster = $derived(!pinned && !s.active && s.run.ended && s.run.ok && master);
 </script>
 
-<figure class="frame" aria-label="Video preview">
-  {#if playMaster}
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video class="master" aria-label="The finished video" src={app.client.media(s.take, s.profile, 'master')} poster={shown ?? poster ?? undefined} controls playsinline preload="metadata"></video>
-  {:else if shown}
-    <img src={shown} alt={pinned ? 'Selected frame' : 'Latest preview'} />
-  {:else if poster && failedPoster !== poster}
-    <img src={poster} alt="Source recording" onerror={() => failedPoster = poster ?? ''} />
-  {:else if source && app.caps.source_media}
-    <video muted playsinline preload="metadata" aria-label="Source recording" src={app.client.source(s.take, source.file) + '#t=0.1'}></video>
-  {:else}
-    <p>{s.active ? 'Getting your files ready' : s.run.ended ? 'No preview available' : 'Nothing running'}</p>
-  {/if}
-</figure>
+{#if playMaster}
+  <Player master label="The finished video" command="run.preview" src={app.client.media(s.take, s.profile, 'master', { run: s.video || undefined })} poster={shown ?? poster ?? undefined} />
+{:else}
+  <figure class="frame" aria-label="Video preview">
+    {#if shown}
+      <img src={shown} alt={pinned ? 'Selected frame' : 'Latest preview'} />
+    {:else if poster && failedPoster !== poster}
+      <img src={poster} alt="Source recording" onerror={() => failedPoster = poster ?? ''} />
+    {:else if source && app.caps.source_media}
+      <video muted playsinline preload="metadata" aria-label="Source recording" src={app.client.source(s.take, source.file) + '#t=0.1'}></video>
+    {:else}
+      <p>{s.active ? 'Getting your files ready' : s.run.ended ? 'No preview available' : 'Nothing running'}</p>
+    {/if}
+  </figure>
+{/if}
 
 <style>
-  .frame { display: grid; place-items: center; position: relative; height: 100%; width: 100%; margin: 0; background: var(--c-bg); color: var(--c-muted); }
+  .frame { display: grid; place-items: center; position: relative; height: 100%; width: 100%; margin: 0; background: var(--c-media-bg); color: var(--c-on-media); }
   img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 </style>

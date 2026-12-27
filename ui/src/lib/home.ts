@@ -1,5 +1,6 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
-import type { Status } from './types';
+import { timeLeft } from './runModel';
+import type { TaskRow } from './tasks.svelte';
 import type { RunRow } from './runs';
 
 export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'done' | 'stopped';
@@ -10,24 +11,19 @@ export interface ProjectState {
   action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard'; label: string };
 }
 
-export function statusProgress(st: Status | null | undefined): number | null {
-  const all = Object.entries(st?.stages ?? {}).filter(([name]) => !st?.unneeded?.[name]).map(([, row]) => row);
-  if (!all.length) return null;
-  const done = all.filter((s) => s.status === 'done' || s.status === 'skipped').length;
-  return Math.min(1, done / all.length);
-}
-
-export function projectState(files: number, run: RunRow | undefined, status?: Status | null): ProjectState {
+export function projectState(files: number, run: RunRow | undefined, task?: TaskRow): ProjectState {
   if (run?.running) {
-    const p = statusProgress(status);
-    return { kind: 'running', label: p === null ? 'Running' : `Running ${Math.round(p * 100)}%`, progress: p, action: { id: 'watch', label: 'Watch progress' } };
+    const p = task?.progress ?? null;
+    const state = task?.state === 'paused' ? 'Paused' : 'Running';
+    const time = task?.state === 'running' ? ` · ${timeLeft(task.left).toLowerCase()}` : '';
+    return { kind: 'running', label: state + (p === null ? '' : ` ${Math.round(p * 100)}%`) + time, progress: p, action: { id: 'watch', label: 'Watch progress' } };
   }
   if (!run || run.status === 'none') {
     if (!files) return { kind: 'empty', label: 'No footage yet', progress: null, action: { id: 'add', label: 'Add footage' } };
     if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Continue' } };
   }
-  if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
+  if (run.status === 'done' && run.master) return { kind: 'done', label: 'Ready', progress: null, action: { id: 'open', label: 'Open' } };
   if (run.status === 'failed') return { kind: 'stopped', label: 'Stopped', progress: null, action: { id: 'resume', label: 'Resume' } };
   if (run.draft) return { kind: 'review', label: 'Needs review', progress: null, action: { id: 'review', label: 'Review' } };
   return { kind: 'stopped', label: 'Part done', progress: null, action: { id: 'resume', label: 'Resume' } };

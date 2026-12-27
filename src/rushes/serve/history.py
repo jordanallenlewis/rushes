@@ -11,6 +11,7 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -53,11 +54,76 @@ def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
     seen = edit_history.view(edit_log.load(take))
     ready = (run / "state.json").is_file()
     now = edit_log.snapshot(take)
-    return seen | {"written": written, "waiting": edit_effects.waiting(_ctx(take, run, prof, dirs), now) if ready else None}
+    return seen | {
+        "written": written,
+        "waiting": edit_effects.waiting(_ctx(take, run, prof, dirs), now) if ready else None,
+        "export": {**now.get("export", {}), **now.get("thumbnail", {})},
+    }
+
+
+def _export(take: Path, run: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """A choice in Export. A headline can carry the moment of the thumbnail it was edited on."""
+    field, value = body.get("field"), body.get("value")
+
+    def moment(t: Any) -> bool:
+        return type(t) in (float, int) and 0 <= t < 10**6 and math.isfinite(t)
+
+    if body.keys() - {"action", "profile", "field", "value", "frame"} or not isinstance(field, str):
+        raise RushesError("usage", "Unknown export change.", fix="Choose a field in Export.")
+    limits = {"title": 100, "description": 5000, "text": 100}
+    if field in limits:
+        valid = isinstance(value, str) and len(value) <= limits[field] and "\0" not in value
+        if valid and field != "description":
+            value = " ".join(value.split())
+            valid = bool(value)
+    elif field == "thumbnail":
+        valid = type(value) is int and 1 <= value <= 12 and (run / "out" / f"thumbnail_{value}.jpg").is_file()
+    elif field == "frame":
+        valid = moment(value)
+    else:
+        valid = False
+    if not valid or ("frame" in body and (field != "text" or not moment(body["frame"]))):
+        raise RushesError("usage", "Invalid export choice.", fix="Check the text or choose an available picture.")
+    _ctx(take, run, prof, dirs)  # a missing profile is read-only
+    section = "thumbnail" if field in ("frame", "text") else "export"
+    label = {"frame": "thumbnail moment", "text": "thumbnail words"}.get(field, field)
+    say = f"Chose thumbnail {value}" if field == "thumbnail" else f"Changed the {label}"
+    before = edit_log.snapshot(take)
+    after = {**before.get(section, {}), field: value}
+    if "frame" in body:
+        after["frame"] = body["frame"]
+    edits = [{"entry": section, "to": after}]
+    # The thumbnail renderer puts a manual moment or headline first.
+    if section == "thumbnail" and before.get("export", {}).get("thumbnail", 1) != 1:
+        edits.append({"entry": "export", "to": {**before["export"], "thumbnail": 1}})
+    changed = any(before.get(e["entry"]) != e["to"] for e in edits)
+    ops = []
+    if changed:
+
+        def unmoved(_: dict, history: dict) -> None:
+            previous = edit_log.add_up(history["start"], history["operations"][:-1])["entries"]
+            if any(previous.get(e["entry"]) != before.get(e["entry"]) for e in edits):
+                raise RushesError("usage", "The export changed.", fix="Reload and try again.")
+
+        row = edit_history.row(origin.who(), say=say, set=edits)
+        edit_log.write(take, [row], unmoved)
+        ops.append(row["op"])
+    seen = show(take, run, prof, dirs)
+    return {
+        "changed": changed,
+        "say": say,
+        "ops": ops,
+        "written": seen["written"],
+        "effect": seen["waiting"],
+        "ask": [],
+        "edits": seen,
+    }
 
 
 def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: storyboard.Boards | None = None) -> dict:
     """The answer of ``POST /edits``: what was done or has to be agreed to first, what it makes again, and the list."""
+    if body.get("action") == "export":
+        return _export(take, run, prof, dirs, body)
     agreed, dry = body.get("agreed", []), body.get("dry", False)
     if body.keys() - {"action", "op", "name", "agreed", "dry", "profile"} or not isinstance(dry, bool):
         raise RushesError("usage", "This step is not one the history knows.", fix='{"action": "undo", "op": "id"}')

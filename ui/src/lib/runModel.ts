@@ -354,7 +354,7 @@ export function runEta(s: RunView, lastSecs: Record<string, number>): number | n
 /** Time-weighted run progress; a multi-hour stage no longer counts the same as a one-second stage. */
 export function overallProgress(s: RunView, lastSecs: Record<string, number>): number | null {
   if (!s.order.length) return s.run && !s.ended ? null : 0;
-  const known = s.order.map(n => lastSecs[n]).filter((v) => Number.isFinite(v) && v > 0);
+  const known = s.order.map(n => lastSecs[n] ?? s.stages[n].secs ?? 0).filter((v) => Number.isFinite(v) && v > 0);
   const fallback = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
   let total = 0;
   let done = 0;
@@ -365,6 +365,42 @@ export function overallProgress(s: RunView, lastSecs: Record<string, number>): n
     done += weight * (st.status === 'done' ? 1 : st.status === 'running' ? (st.fraction ?? 0) : 0);
   }
   return total ? Math.min(1, done / total) : 0;
+}
+
+export type RunTiming = { progress: number | null; left: number | null };
+
+/** All views follow the same event stream. A stage can replace its estimate, or have none yet.
+ * Keep the furthest progress and shortest remaining time for this run alone. */
+export class RunClock {
+  private seen = new Map<string, RunTiming & { id: string; at: number; paused: boolean }>();
+  measure(run: { take: string; profile: string; run_id: string; state: string; left_s?: number | null }, r: RunView | undefined, secs: Record<string, number>, now: number): RunTiming {
+    const key = `${run.take}/${run.profile}`;
+    const last = this.seen.get(key);
+    const before = last?.id === run.run_id ? last : null;
+    const live = r && !r.ended && r.order.length ? r : null;
+    const fraction = live ? overallProgress(live, secs) : null;
+    const progress = fraction === null ? before?.progress ?? null : Math.min(0.99, Math.max(before?.progress ?? 0, fraction));
+    const paused = run.state === 'paused';
+    let estimate = live ? runEta({ ...live, lastT: now }, secs) : null;
+    estimate ??= run.left_s ?? null;
+    if (estimate === null) {
+      const stages = live?.order ?? Object.keys(secs);
+      if (stages.length && stages.every(k => secs[k] != null)) estimate = stages.reduce((n, k) => n + secs[k], 0) * (1 - (progress ?? 0));
+      else if (live && live.doneCount >= 2 && live.started && progress) estimate = Math.max(0, now - live.started) * (1 - progress) / progress;
+    }
+    // A quiet step still consumes time. A pause does not.
+    const elapsed = before && !before.paused && !paused ? Math.max(0, now - before.at) : 0;
+    const previous = before?.left == null ? null : Math.max(0, before.left - elapsed);
+    const left = paused || estimate === null ? previous : previous === null ? estimate : Math.min(previous, estimate);
+    this.seen.set(key, { id: run.run_id, progress, left, at: now, paused });
+    return { progress, left: paused ? null : left };
+  }
+}
+
+export function timeLeft(seconds: number | null): string {
+  if (seconds === null) return 'First run: time shows after a few steps';
+  if (seconds <= 0) return 'Taking longer than usual';
+  return seconds < 60 ? 'Under 1 min left' : `About ${Math.round(seconds / 60)} min left`;
 }
 
 export function headline(stage: string, mode?: string | null): string {

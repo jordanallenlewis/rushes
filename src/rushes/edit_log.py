@@ -320,7 +320,7 @@ def add_up(start: dict, operations: list[dict]) -> dict:
 # What an entry is called when nobody knows its own name: never the key itself.
 _PLAIN = {
     "beats": "a part of the video", "order": "the place of a part", "title": "the title", "brief": "what the video is for",
-    "storyboard": "the storyboard you see", "thumbnail": "the thumbnail", "captions": "a caption", "cut": "a cut",
+    "storyboard": "the storyboard you see", "thumbnail": "the thumbnail", "export": "the export", "captions": "a caption", "cut": "a cut",
     "keep": "a sentence that stays", "keep_trims": "a word that stays", "cut_words": "a word taken out", "cut_spans": "a part left out", "keep_spans": "a part put in",
     "chapters": "a chapter", "joins": "how two parts join",
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",

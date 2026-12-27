@@ -81,8 +81,8 @@ under `[screen]`. The reason for every view is in the run folder, in `work/scree
 
 ## Take back one move
 
-In the [studio](gui.md), open **Review**, click the move in the rows under the picture and press **Reject**, then
-**Apply**. You can also seek into a move and drag its frame.
+In the [studio](gui.md), open **Edit**, click the move in **Timeline** and press **Remove**, then
+**Update video**. You can also seek into a move and drag its frame.
 
 Without the studio, list the decisions first:
 

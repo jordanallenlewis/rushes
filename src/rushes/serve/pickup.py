@@ -69,7 +69,9 @@ class PickUp:
             rows = [c for c in self._all.get(take, []) if c["profile"] == profile]
         return [{k: c.get(k) for k in ("id", "kind", "say", "state", "why", "result", "at")} for c in rows]
 
-    def add(self, run: Run, kind: str, say: str, touches: set[str], apply: Callable[[], dict]) -> dict:
+    def add(
+        self, run: Run, kind: str, say: str, touches: set[str], apply: Callable[[], dict], request_id: str | None = None
+    ) -> dict:
         """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed)."""
         item: dict[str, Any] = {
             "id": uuid.uuid4().hex[:10], "take": run.take, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
@@ -77,6 +79,11 @@ class PickUp:
         }  # fmt: skip
         with self._lock:
             rows = self._all.setdefault(run.take, [])
+            if request_id:
+                for previous in rows:
+                    if previous.get("request_id") == request_id and previous["profile"] == run.profile:
+                        return {k: previous[k] for k in ("id", "kind", "say", "state")}
+                item["request_id"] = request_id
             settled = [c for c in rows if c["state"] != "waiting"]
             for c in settled[:-KEEP]:
                 rows.remove(c)

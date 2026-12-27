@@ -1,18 +1,20 @@
 // One take + profile: its live event stream (WebSocket, reconnecting), the run model, and the run data the views
 // draw from (status, words, EDL, peaks, the live run). Created by a view, closed when it unmounts.
+import { BoardSession } from './boardSession.svelte';
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
-import { changesFrom, plainText, withChanges, type Change } from './changes';
+import { applies, changesFrom, plainText, withChanges, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
-import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
+import { type Decision, emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
 import { LiveEdit } from './live.svelte';
 import type { Waiting } from './livePlan';
+import { readDraft, writeDraft } from './drafts';
 import { whileVisible } from './whileVisible';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
@@ -47,12 +49,33 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
 }
 
 export class Session {
-  draft = $state('');
+  private message = $state('');
+  get draft(): string { return this.message; }
+  set draft(text: string) {
+    this.message = text;
+    writeDraft(this.key('message'), text || null);
+  }
+  note = $state<{ text: string; at: number } | null>(null);
+  noteDraft(text: string, at: number): void {
+    this.note = text ? { text, at } : null;
+    writeDraft(this.key('note'), this.note);
+  }
+  private key(field: string): string {
+    // Keep the previous session key so that an upgrade can recover pending work.
+    const project = field === 'unsaved' ? this.take + '.' + this.profile : this.take + '/' + this.profile;
+    return 'rushes.' + field + '.' + project;
+  }
   // Keep dismissals across desktop and phone layouts for this run only.
   answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
   point = $state<import('./conversation').Point | null>(null);
-  board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
-  review = $state.raw<{ list: import('./reviewModel').Decision[]; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  readonly sketch: BoardSession;
+  // While planning, send conversation edits to the sketch. Later, the same parts back the cut.
+  board = $state.raw<BoardSession | null>(null);
+  // Keep the selection and playhead when switching between Edit and Export.
+  checks = $state.raw<{ count: number; joined: Set<string> } | null>(null);
+  place = { picked: null as string | null, time: 0 };
+  review = $state.raw<{ list: Decision[]; pick: (id: string) => void; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  questions = $state.raw<{ id: string; at?: number; ask: string; choices: string[]; answer: (choice: string) => void }[]>([]);
   hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
@@ -63,8 +86,11 @@ export class Session {
   edl = $state<Edl | null>(null);
   peaks = $state<Peaks | null>(null);
   active = $state<Run | null>(null);
+  // Polling can report an idle project before its final socket event arrives.
+  private watchedRun: string | null = null;
   /** the server has said whether a run is going */
   runKnown = $state(false);
+  dataLoaded = $state(false);
   signoff = $state<SignoffStatus | null>(null);
   lastSecs = $state<Record<string, number>>({});
   /** the address names a project or a profile that is not there */
@@ -82,9 +108,10 @@ export class Session {
   private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
+  feedbackFailed = $state(false);
   fbAvailable = $state<boolean | null>(null);
-  private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
-  private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
+  private undoStack: { id?: string; fb: FeedbackState; changes: Session['changes'] }[] = [];
+  private redoStack: { id?: string; fb: FeedbackState; changes: Session['changes'] }[] = [];
   canUndo = $state(false);
   canRedo = $state(false);
   /** Every change that was applied, by you or the agent (#850). Unsaved decisions above are undone first. */
@@ -108,13 +135,27 @@ export class Session {
     readonly take: string,
     readonly profile: string,
   ) {
+    this.message = readDraft<string>(this.key('message')) ?? '';
+    this.note = readDraft(this.key('note'));
+    const pending = readDraft<{ before: string | null; ids: string[]; count: number }>(this.key('render'));
+    if (pending?.count && Array.isArray(pending.ids)) {
+      this.beforeApply = pending.before;
+      this.nextVideo = pending.ids;
+      this.applying = pending.count;
+    }
+    this.sketch = new BoardSession(app.client, take, profile);
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
     this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
-    this.edits.onstep = () => void this.board?.refresh();
+    this.edits.onstep = () => {
+      if (app.caps.storyboard) void this.sketch.refresh();
+      if (app.caps.feedback) void this.loadFeedback();
+    };
   }
 
   open(): void {
+    window.addEventListener('beforeunload', this.leave);
+    window.addEventListener('pagehide', this.flushSave);
     this.connect();
     void this.refresh();
     this.stopPoll = whileVisible(() => void this.refreshRun(), 2000);
@@ -122,6 +163,9 @@ export class Session {
 
   close(): void {
     this.closed = true;
+    window.removeEventListener('beforeunload', this.leave);
+    window.removeEventListener('pagehide', this.flushSave);
+    this.flushSave();
     this.frames.dispose();
     this.ws?.close();
     this.stopPoll?.();
@@ -192,6 +236,25 @@ export class Session {
       else if (e.type === 'frame') this.frames.onFrame(e);
       if (e.type === 'run_end' || (e.type === 'done' && ['cut', 'render', 'captions'].includes(e.stage))) ended = true;
     }
+    // A socket replays the entire last run on open. Announce only a new result, once.
+    if (r.run && r.ended && r.ok && this.video !== r.run && (r.stages.render || this.applying)) {
+      if (r.run !== this.beforeApply && (this.video || this.applying || this.watchedRun === r.run)) {
+        this.ready = this.applying;
+        // History can still describe the previous render until refresh returns.
+        // Only retire changes included in this one. A later edit stays pending.
+        const view = this.edits.view;
+        if (view?.waiting && this.applying) {
+          const count = (view.waiting.count ?? 1) - this.applying;
+          this.edits.view = { ...view, waiting: count > 0 ? { ...view.waiting, count } : null };
+        }
+        this.applying = 0;
+        this.nextVideo = [];
+        this.beforeApply = null;
+        this.renderError = '';
+        writeDraft(this.key('render'), null);
+      }
+      this.video = r.run;
+    }
     this.run = r;
     this.agent = a;
     if (ended) {
@@ -235,9 +298,13 @@ export class Session {
       this.failLoad(noProject(this.take));
     }
     if (words.status === 'fulfilled') this.words = words.value;
-    if (edl.status === 'fulfilled') this.edl = edl.value;
+    if (edl.status === 'fulfilled') {
+      this.edl = edl.value;
+      if (app.caps.feedback && this.fbAvailable === false) void this.loadFeedback();
+    }
     if (peaks.status === 'fulfilled') this.peaks = peaks.value;
     if (signoff.status === 'fulfilled') this.signoff = signoff.value;
+    this.dataLoaded = true;
     await this.refreshRun();
   }
 
@@ -257,6 +324,7 @@ export class Session {
     try {
       const runs = await app.client.runs();
       this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && (r.state === 'running' || r.state === 'paused')) ?? null;
+      if (this.active?.events_run) this.watchedRun = this.active.events_run;
       this.runKnown = true;
       // The stream was refused because nothing had run yet: open it now that a run exists.
       if (this.active && this.conn === 'norun') this.connect();
@@ -281,28 +349,36 @@ export class Session {
     }
   }
 
-  /** #457: what is pending is unsaved only while it differs from the feedback file last loaded or saved, so undoing
-   * the only change (or back to what was saved) clears "Save feedback". */
-  private settle(fb: FeedbackState, changes: Session['changes']): void {
+  // The file on disk and the video are different checkpoints. Undo also goes through autosave.
+  saveState = $state<'' | 'Saving…' | 'Saved' | 'Not saved. Trying again…' | 'Not saved'>('');
+  conflict = $state(false);
+  private timer?: ReturnType<typeof setTimeout>;
+  private sending: Promise<boolean> | null = null;
+  private inFlight = '';
+  private failures = 0;
+  private leave = (e: BeforeUnloadEvent) => {
+    if (this.fb.dirty || this.sending) { e.preventDefault(); e.returnValue = true; this.flushSave(); }
+  };
+  private flushSave = () => {
+    clearTimeout(this.timer);
+    if (this.fb.dirty && !this.sending && !this.conflict && this.fbAvailable) void this.saveFeedback();
+  };
+  private settle(fb: FeedbackState, changes: Session['changes'], loaded = false): void {
     this.changes = changes;
-    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
-    this.keepDraft();
-  }
-  /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
-  private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
-  private keepDraft(): void {
-    try {
-      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile() }));
-      else sessionStorage.removeItem(this.draftKey);
-    } catch { /* private mode, or no room: Save feedback still keeps it */ }
-  }
-  /** The unsaved edits this tab held before the reload, when the file they were made on is still the same. */
-  private draftOf(base: string): Feedback | null {
-    try {
-      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback } | null;
-      return kept?.base === base ? kept.file : null;
-    } catch {
-      return null;
+    const file = this.fileOf(fb, changes);
+    this.fb = { ...fb, dirty: JSON.stringify(file) !== this.savedKey };
+    clearTimeout(this.timer);
+    // Even Undo back to the saved state must be sent if an older write is on the way.
+    if (this.fb.dirty || this.inFlight) {
+      writeDraft(this.key('unsaved'), { base: this.savedKey, sending: this.inFlight, conflict: this.conflict, file });
+      if (this.fbAvailable && !this.conflict && !this.inFlight) {
+        this.saveState = '';
+        this.timer = setTimeout(this.flushSave, this.closed ? 0 : 400);
+      }
+    } else {
+      writeDraft(this.key('unsaved'), null);
+      this.conflict = false;
+      this.saveState = loaded ? '' : 'Saved';
     }
   }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
@@ -310,8 +386,8 @@ export class Session {
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
   }
 
-  edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }): void {
-    this.undoStack.push({ fb: this.fb, changes: this.changes });
+  edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }, id?: string): void {
+    this.undoStack.push({ id, fb: this.fb, changes: this.changes });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
@@ -323,16 +399,18 @@ export class Session {
   undo(): void {
     const prev = this.undoStack.pop();
     if (!prev) return;
-    this.redoStack.push({ fb: this.fb, changes: this.changes });
+    this.redoStack.push({ id: prev.id, fb: this.fb, changes: this.changes });
     this.settle(prev.fb, prev.changes);
+    if (prev.id) this.review?.pick(prev.id);
     this.canUndo = this.undoStack.length > 0;
     this.canRedo = true;
   }
   redo(): void {
     const next = this.redoStack.pop();
     if (!next) return;
-    this.undoStack.push({ fb: this.fb, changes: this.changes });
+    this.undoStack.push({ id: next.id, fb: this.fb, changes: this.changes });
     this.settle(next.fb, next.changes);
+    if (next.id) this.review?.pick(next.id);
     this.canUndo = true;
     this.canRedo = this.redoStack.length > 0;
   }
@@ -364,9 +442,12 @@ export class Session {
   async loadFeedback(changedId?: string): Promise<void> {
     if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
+      this.feedbackFailed = false;
       const f = await app.client.feedback(this.take, this.profile);
       if (this.fb.dirty && !changedId) return;
+      this.fbAvailable = true;
       this.savedRev = f.rev;
+      this.applied = Object.fromEntries((f.applied ?? []).map(id => [id, f.decisions?.find(d => d.id === id)?.rev ?? '']));
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
@@ -380,17 +461,29 @@ export class Session {
           else delete votes[changedId];
           return { ...fb, votes };
         };
-        for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
-        if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
+        const replace = (draft: Session['changes']) => [
+          ...draft.filter(c => c.id !== changedId), ...changes.filter(c => c.id === changedId),
+        ];
+        for (const step of [...this.undoStack, ...this.redoStack]) {
+          step.fb = sync(step.fb);
+          step.changes = replace(step.changes);
+        }
+        if (this.fb.dirty) this.settle(sync(this.fb), replace(this.changes));
         else this.settle(saved, changes);
       } else {
-        const draft = this.draftOf(this.savedKey);
-        this.settle(saved, changes);
-        if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
+        const draft = readDraft<{ base: string; sending?: string; file: Feedback; conflict?: boolean }>(this.key('unsaved'));
+        this.settle(saved, changes, true);
+        if (draft?.file && JSON.stringify(draft.file) !== this.savedKey) {
+          // A write can have reached disk before the tab closed. A third version is a conflict.
+          this.conflict = !!draft.conflict || (draft.base !== this.savedKey && draft.sending !== this.savedKey);
+          if (this.conflict) this.saveState = 'Not saved';
+          this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom(draft.file) }));
+        }
       }
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
+      this.feedbackFailed = this.fbAvailable === null;
     }
   }
 
@@ -398,27 +491,51 @@ export class Session {
     return this.fileOf(this.fb, this.changes);
   }
 
+  /** Apply waits for earlier writes and sends any edit made meanwhile with the returned revision. */
   async saveFeedback(): Promise<boolean> {
-    try {
-      const file = this.feedbackFile();
-      const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
-      this.savedRev = done?.rev;
-      this.savedKey = JSON.stringify(file);
-      this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
-      return true;
-    } catch (e) {
-      if (e instanceof ApiError && e.notYet) this.fbAvailable = false;
-      if (e instanceof ApiError && e.changedElsewhere) {
-        app.toast('error', 'Not saved: somebody else changed these choices since you opened them. Yours are still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
-      } else app.error(e, 'Could not save the feedback');
-      return false;
-    }
+    while (this.sending) if (!(await this.sending)) return false;
+    if (!this.fb.dirty) return true;
+    if (this.conflict) return false;
+    clearTimeout(this.timer);
+    this.sending = this.writeFeedback();
+    try { return await this.sending; } finally { this.sending = null; }
   }
 
-  /** What somebody else saved takes the place of the choices here. One step: Undo brings yours back, and Save then
-   * writes them over theirs, knowingly. */
-  private async loadTheirs(): Promise<void> {
+  private async writeFeedback(): Promise<boolean> {
+    const file = this.feedbackFile();
+    this.inFlight = JSON.stringify(file);
+    writeDraft(this.key('unsaved'), { base: this.savedKey, sending: this.inFlight, file });
+    const slow = setTimeout(() => (this.saveState = 'Saving…'), 1000);
     try {
+      const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
+      this.savedRev = done?.rev;
+      this.savedKey = this.inFlight;
+      this.inFlight = '';
+      this.failures = 0;
+      this.settle(this.fb, this.changes);
+      return true;
+    } catch (e) {
+      this.inFlight = '';
+      if (e instanceof ApiError && e.changedElsewhere) {
+        this.conflict = true;
+        this.settle(this.fb, this.changes);
+        this.saveState = 'Not saved';
+        app.toast('error', 'Somebody else changed these choices. Yours are still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
+      } else if (e instanceof ApiError && ((e.status >= 400 && e.status < 500 && e.status !== 429) || e.notYet)) {
+        this.saveState = 'Not saved';
+        app.error(e, 'Could not save the feedback');
+      } else {
+        this.saveState = 'Not saved. Trying again…';
+        if (!this.closed) this.timer = setTimeout(this.flushSave, [2000, 5000, 10000][Math.min(this.failures++, 2)]);
+      }
+      return false;
+    } finally { clearTimeout(slow); }
+  }
+
+  /** Load the other version in one step. Undo restores the local version. */
+  async loadTheirs(): Promise<void> {
+    try {
+      this.feedbackFailed = false;
       const f = await app.client.feedback(this.take, this.profile);
       this.savedRev = f.rev;
       this.fbText = plainText(f);
@@ -437,32 +554,75 @@ export class Session {
     const done = new Set(ids);
     const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
     const left: Change[] = [];
-    // changed again since it was sent: that one is not in the edit yet
-    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
     for (const c of this.changes) {
-      if (done.has(c.id) && !newer(c)) continue;
+      // An edit made after Apply belongs to the next request.
+      const sent = this.sent?.find(x => x.id === c.id);
+      if (done.has(c.id) && (!sent || JSON.stringify(sent) === JSON.stringify(c))) continue;
       if (!c.profile) {
         left.push(c);
         continue;
       }
-      const remaining = Object.entries(c.profile).filter(([k]) => !keys.has(`profile.${k}`));
+      const remaining = Object.entries(c.profile).filter(([k, v]) => !keys.has(`profile.${k}`) || (sent && sent.profile?.[k] !== v));
       if (remaining.length === Object.keys(c.profile).length) left.push(c);
       else if (remaining.length) left.push({ ...c, profile: Object.fromEntries(remaining) });
     }
     if (left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
-    this.changes = left;
+    this.settle(this.fb, left);
     this.undoStack = [];
     this.redoStack = [];
     this.canUndo = this.canRedo = false;
     return this.saveFeedback();
   }
 
+  /** Exact decisions written by Apply. Only a completed run can put them in the video. */
+  applied = $state<Record<string, string>>({});
+  private beforeApply: string | null = null;
+  renderError = $state('');
+  applying = $state(0);
+  nextVideo = $state<string[]>([]);
+  video = $state('');
+  ready = $state<number | null>(null);
+  starting = $state(false);
+  applyingNow = $state(false);
+  preview = $state('');
+  previewSeconds = $state<number | null>(null);
+  // Retain the latest list across Edit and Export. A decision may disappear on a new cut.
+  decisions = $state.raw<Decision[] | null>(null);
+  get rejections() {
+    return Object.entries(this.fb.votes).filter(([id, v]) =>
+      v.action === 'reject' && this.applied[id] !== v.rev && (!this.decisions || this.decisions.some(d => d.id === id)));
+  }
+  get proposed() { return this.changes.filter(applies).length + this.rejections.length; }
+  get waitingCount() {
+    const waiting = this.edits.view?.waiting;
+    return waiting?.count ?? (waiting ? 1 : 0);
+  }
+  get unbuilt() {
+    // A render underway already includes the changes sent to it. Only the rest need Update video.
+    return this.proposed + Math.max(0, this.waitingCount - this.applying);
+  }
+  compare = $state(false);
+  openChecks = $state(false);
+  qa = $state.raw<{ info?: { storyboard_match?: import('./storyboard').StoryboardMatch }; gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: import('./outputs').JobAttempt[] } | null>(null);
   /** The changes as they were when Apply sent them. */
   sent: Change[] | null = null;
+  sentVotes: FeedbackState['votes'] = {};
+  beginRender(count: number, ids: string[]) {
+    this.beforeApply = this.active ? null : this.run.run;
+    this.renderError = '';
+    this.nextVideo = ids;
+    this.applying = count;
+    writeDraft(this.key('render'), { before: this.beforeApply, count, ids });
+  }
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
-  async written(r: FeedbackApplied): Promise<void> {
+  async written(r: FeedbackApplied, earlier = 0): Promise<void> {
     const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
     const before = this.changes;
+    for (const id of ids) this.applied[id] = this.sentVotes[id]?.rev ?? this.fb.votes[id]?.rev ?? '';
+    if (r.edits_changed) {
+      const added = r.applied.length + (r.changes.some(c => c.source === 'profile') ? 1 : 0) || 1;
+      this.beginRender(earlier + added, r.applied.map(a => a.id));
+    }
     await this.dropApplied(ids, r.changes ?? []);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));
   }

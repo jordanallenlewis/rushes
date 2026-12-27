@@ -12,8 +12,58 @@ async function session() {
   return { app, s: new Session('t', 'p') };
 }
 
-describe('Save feedback is unsaved only while something differs from the file', () => {
-  afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
+describe('Review autosave and conflict recovery', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); });
+
+  it('debounces actions, retries with backoff and never saves two revisions at once', async () => {
+    vi.useFakeTimers();
+    const { app, s } = await session();
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
+    await s.loadFeedback();
+    const save = vi.spyOn(app.client, 'saveFeedback')
+      .mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error())
+      .mockResolvedValue({ rev: 'b' });
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    await vi.advanceTimersByTimeAsync(300);
+    s.edit((fb, changes) => ({ fb: addNote(fb, 1, 'later'), changes }));
+    for (const [i, delay] of [400, 2000, 5000, 10000].entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(save).toHaveBeenCalledTimes(i);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(s.saveState).toBe(i === 3 ? 'Saved' : 'Not saved. Trying again…');
+    }
+    expect(s.fb.dirty).toBe(false);
+    expect(save.mock.calls[3][2].notes).toEqual([{ t: 1, text: 'later' }]);
+  });
+
+  it('saves Undo during a slow write with the revision the write returns', async () => {
+    vi.useFakeTimers();
+    const { app, s } = await session();
+    s.fbAvailable = true;
+    let finish!: () => void;
+    const save = vi.spyOn(app.client, 'saveFeedback')
+      .mockImplementationOnce(() => new Promise(r => { finish = () => r({ rev: 'first' }); }))
+      .mockResolvedValue({ rev: 'second' });
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(s.saveState).toBe('Saving…');
+    s.undo();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenCalledTimes(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(save).toHaveBeenLastCalledWith('t', 'p', expect.objectContaining({ decisions: [] }), 'first');
+    expect(s.saveState).toBe('Saved');
+  });
+
+  it('sends the last decision on close before the timer runs', async () => {
+    const { app, s } = await session();
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'saved' });
+    s.fbAvailable = true;
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    s.close();
+    expect(save).toHaveBeenCalledOnce();
+  });
 
   it('undoing the only pending change clears it, and redo brings it back', async () => {
     const { s } = await session();
@@ -91,7 +141,11 @@ describe('Save feedback is unsaved only while something differs from the file', 
     read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [{ t: 1, text: 'from elsewhere' }] });
     const later = new Session('t', 'p');
     await later.loadFeedback();
+    expect(later.changes).toEqual([{ ...drag, stage: 'cut' }]);
+    expect(later.conflict).toBe(true);
+    await later.loadTheirs();
     expect(later.changes).toEqual([]);
+    expect(later.fb.notes[0].text).toBe('from elsewhere');
   });
 
   it('preserves a delivered removal through local answer edits and syncs its Undo', async () => {

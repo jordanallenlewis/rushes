@@ -237,18 +237,32 @@
 
   const cutPoints = $derived(pieces.slice(1).map((p) => p.out0));
   const jumpAt = (t: number) => flags.jumps.some((j) => Math.abs(j - t) < 1e-3);
-  const wordsNear = $derived((words?.words ?? []).map((w, i) => ({ w, i })).filter(({ w }) => near(w[0], w[1])));
+  // Measure once per visible word at the current font size, not on every frame of playback.
+  let measure = $state.raw<CanvasRenderingContext2D | null>(null);
+  function wordFont(node: HTMLElement) {
+    if (typeof CanvasRenderingContext2D === 'undefined') return;
+    const font = getComputedStyle(node);
+    const context = document.createElement('canvas').getContext('2d');
+    if (context) context.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+    measure = context;
+  }
+  const wordsNear = $derived((words?.words ?? []).map((w, i) => ({ w, i })).filter(({ w }) => near(w[0], w[1]))
+    .map(({ w, i }) => ({ w, i, width: (measure?.measureText(w[2]).width ?? Infinity) + 10 })));
   const twoRows = $derived(markers.some((m) => (m.lane ?? 0) === 0) && markers.some((m) => m.lane === 1));
   // a long span (the camera over the whole video) lies under the short ones it shares a row with
   const stacked = $derived(markers.filter((m) => near(m.t0, m.t1)).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0)));
   const crosses = (m: Marker) => m.t1 - m.t0 > 1e-3 && segOf(m.t1 - 1e-3) !== segOf(m.t0);
   /** A cut handle's width, in seconds of the detail: a handle is drawn while all of it is inside the window. */
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  // Fixed lanes, gaps and padding, plus the minimum waveform. Never clip the last lane on resize.
+  const minHeight = $derived(Math.max(TIMELINE.min, 113 + (coarse ? 24 + (source ? 16 : 0) : 0)
+    + (tracks.length ? tracks.length * 25 : twoRows ? 44 : 28) + (notes.length ? 19 : 0)));
+  const displayedHeight = $derived(Math.max(height, minHeight));
   const grip = $derived((coarse ? 48 : 12) / Math.max(1, pxPerS));
 
   const moved = (i: number, edge: string) => moves.find((m) => m.i === i && m.edge === edge);
-  /** A dragged edge in words: "Piece 2 starts 1.20 s earlier, not applied yet". */
-  const saysMoved = (m: Move) => `Piece ${m.i + 1} ${m.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(m.by).toFixed(2)} s ${(m.edge === 'in') === m.by > 0 ? 'earlier' : 'later'}, not applied yet`;
+  /** A dragged edge in words: "Part 2 starts 1.20 s earlier, not applied yet". */
+  const saysMoved = (m: Move) => `Part ${m.i + 1} ${m.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(m.by).toFixed(2)} s ${(m.edge === 'in') === m.by > 0 ? 'earlier' : 'later'}, not applied yet`;
 
   function viewAt(clientX: number): number {
     if (!track) return 0;
@@ -311,10 +325,9 @@
     if (!coarse || (e.target as HTMLElement).closest('.mark, .pin')) return;
     const lane = e.currentTarget as HTMLElement;
     const r = lane.getBoundingClientRect();
-    const pins = lane.classList.contains('pins');
     const low = e.clientY > r.top + r.height / 2;
     const tapped = [...lane.querySelectorAll<HTMLElement>('.mark, .pin')]
-      .filter((m) => pins || !twoRows || m.classList.contains('low') === low)
+      .filter((m) => !lane.classList.contains('two') || m.classList.contains('low') === low)
       .map((m) => { const b = m.getBoundingClientRect(); const mid = (b.left + b.right) / 2; return { m, far: Math.abs(e.clientX - mid), reach: Math.max(REACH, b.width / 2) }; })
       .filter((x) => x.far <= x.reach)
       .sort((a, b) => a.far - b.far)[0];
@@ -395,15 +408,15 @@
   }
   function sizeDown(e: PointerEvent) {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    sizing = { y: e.clientY, h: height };
+    sizing = { y: e.clientY, h: displayedHeight };
   }
   function sizeMove(e: PointerEvent) {
     if (sizing) setHeight(sizing.h + (sizing.y - e.clientY));
   }
   function sizeKey(e: KeyboardEvent) {
     const step = e.shiftKey ? 40 : 10;
-    if (e.key === 'ArrowUp') setHeight(height + step);
-    else if (e.key === 'ArrowDown') setHeight(height - step);
+    if (e.key === 'ArrowUp') setHeight(displayedHeight + step);
+    else if (e.key === 'ArrowDown') setHeight(displayedHeight - step);
     else if (e.key === 'Home') setHeight(TIMELINE.max);
     else if (e.key === 'End') setHeight(TIMELINE.min);
     else return;
@@ -467,9 +480,9 @@
   </div>
 {/if}
 
-<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="{Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0)}px" style:--tracks={tracks.length || 1}>
+<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="{displayedHeight}px" style:--tracks={tracks.length || 1}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
+  <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={minHeight} aria-valuemax={TIMELINE.max} aria-valuenow={displayedHeight} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">
     <span class="lab">{inSrc ? 'Take' : 'Overview'}</span>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -579,17 +592,23 @@
       </div>
 
       <span class="lab">Words</span>
-      <div class="lane words" aria-hidden="true">
+      <div class="lane words" aria-hidden="true" use:wordFont>
         <div class="strip" style={strip}>
           {#each segments as seg, k (k)}
             <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
-              {#each wordsNear as { w, i } (i)}
-                {#if segOf((w[0] + w[1]) / 2) === k}<i style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)">{#if (w[1] - w[0]) * pxPerS >= 30}{w[2]}{/if}</i>{/if}
+              {#each wordsNear as { w, i, width } (i)}
+                {#if segOf((w[0] + w[1]) / 2) === k}
+                  {#if w[2].trim() && (w[1] - w[0]) * pxPerS >= width}
+                    <i style="left:{pct(w[0])};width:calc({pct(w[1] - w[0])} - 1px)">{w[2]}</i>
+                  {:else}
+                    <span class="word-tick" style:left={pct(w[0])}></span>
+                  {/if}
+                {/if}
               {/each}
             </div>
           {/each}
           {#each open as o (`${o.i}${o.edge}`)}
-            {#if o.len > 0}<b style="left:{(leftOf(o) / dur) * 100}%;width:{(o.len / dur) * 100}%">{#if o.len * pxPerS >= 44}+{o.len.toFixed(1)} s{/if}</b>{/if}
+            {#if o.len * pxPerS >= 44}<b style="left:{(leftOf(o) / dur) * 100}%;width:{(o.len / dur) * 100}%">+{o.len.toFixed(1)} s</b>{/if}
           {/each}
         </div>
       </div>
@@ -619,15 +638,17 @@
       </div>
 
       {/if}
-      <span class="lab">Notes</span>
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="lane pins" class:some={notes.length > 0} onclick={tapMark}>
-        <div class="strip" style={strip}>
-          {#each notes as n, i (i)}
-            <button class="pin" style="left:{(toView(open, n.t, dur) / dur) * 100}%" title={n.text} aria-label="Note at {fmtTime(n.t, true)}: {n.text}" tabindex="-1" onclick={() => (time = n.t)}></button>
-          {/each}
+      {#if notes.length}
+        <span class="lab">Notes</span>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="lane pins" onclick={tapMark}>
+          <div class="strip" style={strip}>
+            {#each notes as n, i (i)}
+              <button class="pin" style="left:{(toView(open, n.t, dur) / dur) * 100}%" title={n.text} aria-label="Note at {fmtTime(n.t, true)}: {n.text}" tabindex="-1" onclick={() => (time = n.t)}></button>
+            {/each}
+          </div>
         </div>
-      </div>
+      {/if}
     </div>
   </div>
   <div class="headwrap" aria-hidden="true">
@@ -637,20 +658,21 @@
 </section>
 
 <style>
-  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 88px; --over: 40px; --gap: 3px; }
+  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 88px; --over: 28px; --gap: 3px; }
   .grip { position: absolute; z-index: 4; top: -4px; right: 0; left: 0; height: 8px; cursor: row-resize; touch-action: none; }
   .grip::after { content: ''; position: absolute; top: 3px; right: 0; left: 0; height: 2px; background: transparent; transition: background-color var(--m-fast) var(--ease); }
   .grip:hover::after, .sizing .grip::after { background: var(--c-line-strong); }
   .grip:focus-visible { outline: none; }
   .grip:focus-visible::after { background: var(--c-focus); }
   .rows { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: var(--over) minmax(0, 1fr); row-gap: var(--gap); height: 100%; }
-  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px 28px 16px; row-gap: var(--gap); min-height: 0; }
+  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px var(--marks, 28px); grid-auto-rows: 16px; row-gap: var(--gap); min-height: 0; }
+  .detail:has(.two) { --marks: 44px; }
   .lab { align-self: center; padding-left: var(--s-5); color: var(--c-faint); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.06em; line-height: var(--lh-micro); text-transform: uppercase; white-space: nowrap; }
   .overview { position: relative; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); cursor: ew-resize; touch-action: none; }
   .overview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .overview path { stroke: var(--c-faint); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.35; }
   /* source time (#459): kept pieces and removed spans; the blocks slide between the two layouts */
-  .srct { position: absolute; z-index: 1; top: 50%; right: 4px; transform: translateY(-50%); height: 24px; padding: 0 var(--s-3); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-surface); color: var(--c-muted); font-size: var(--fs-micro); cursor: pointer; }
+  .srct { position: absolute; z-index: 1; top: 50%; right: 4px; transform: translateY(-50%); height: 24px; padding: 0 var(--s-3); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-surface); color: var(--c-muted); font-size: var(--fs-sm); cursor: pointer; }
   .srct[aria-pressed='true'] { border-color: var(--c-line-strong); color: var(--c-text); }
   .blocks { position: absolute; inset: 0; pointer-events: none; }
   .blk { position: absolute; top: 4px; bottom: 4px; overflow: hidden; border-radius: var(--r-xs); transition: left var(--m-panel) var(--ease), width var(--m-panel) var(--ease), opacity var(--m-panel) var(--ease); }
@@ -658,7 +680,7 @@
   .blk.gone { background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 40%, transparent) 0 4px, transparent 4px 8px); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
   .src .blk.kept { opacity: 1; }
   .src .blocks { pointer-events: auto; }
-  .blk span { position: absolute; left: 3px; bottom: 1px; color: var(--c-muted); font-size: var(--fs-micro); line-height: var(--lh-micro); white-space: nowrap; opacity: 0; transition: opacity var(--m-panel) var(--ease); }
+  .blk span { position: absolute; left: 3px; bottom: 1px; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-micro); white-space: nowrap; opacity: 0; transition: opacity var(--m-panel) var(--ease); }
   .src .blk span { opacity: 1; }
   .why { position: fixed; z-index: 60; display: grid; gap: var(--s-3); justify-items: start; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: var(--s-4) var(--s-5); transform: translateX(-50%); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-surface); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why p { margin: 0; }
@@ -670,7 +692,7 @@
   .overview svg, .tick, .viewport { transition: opacity var(--m-panel) var(--ease); }
   @media (prefers-reduced-motion: reduce) { .blk, .blk span, .overview svg, .tick, .viewport { transition: none; } }
   /* decision ticks: kept is solid, unsure is broken, rejected is hollow */
-  .tick { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
+  .tick { position: absolute; top: 6px; bottom: 6px; width: 2px; margin-left: -1px; background: var(--c-faint); }
   .tick.kept { background: var(--c-text); }
   .tick.unsure { background: repeating-linear-gradient(var(--c-warning) 0 3px, transparent 3px 5px); }
   .tick.rejected { background: transparent; box-shadow: inset 0 0 0 1px var(--c-faint); width: 4px; margin-left: -2px; }
@@ -680,7 +702,7 @@
   .stretch { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
   .stretch > :global(*) { pointer-events: auto; }
   .stretch.live { will-change: transform; }
-  .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 500 var(--fs-micro) / 20px 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
+  .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 450 var(--fs-sm) / 20px 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
   .ruler span { position: absolute; padding-left: var(--s-2); border-left: 1px solid var(--c-line); white-space: nowrap; }
   .lane { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); }
   .wave { cursor: ew-resize; touch-action: none; }
@@ -707,14 +729,16 @@
   .wave .changed svg { right: auto; }
   .wave .changed.in svg { right: 0; left: auto; }
   .wave .changed path { stroke: var(--c-text); }
-  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-you-text); font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 24px; text-align: center; white-space: nowrap; }
+  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-you-text); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 24px; text-align: center; white-space: nowrap; }
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
-  .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
+  .words { font-size: var(--fs-sm); }
+  .word-tick { position: absolute; top: 6px; bottom: 6px; width: 1px; background: var(--c-faint); }
+  .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-sm); font-style: normal; line-height: 18px; white-space: nowrap; }
   /* one span per decision; its fill says its state: kept is solid, unsure has a broken edge, rejected is hollow and struck through; the one you picked has the gold ring */
-  .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
-  .two .mark { top: 1px; height: 12px; line-height: 12px; }
-  .two .mark.low { top: 15px; }
+  .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-sm); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
+  .two .mark { top: 1px; }
+  .two .mark.low { top: 23px; }
   .mark.point { width: 4px; margin-left: -2px; padding: 0; background: var(--c-faint); }
   .mark.kept { background: color-mix(in srgb, var(--c-text) 62%, var(--c-raised)); color: var(--c-bg); }
   .mark.kept.point { background: var(--c-text); }
@@ -724,7 +748,7 @@
   .mark:hover { background: color-mix(in srgb, var(--c-text) 24%, var(--c-raised)); }
   .mark.kept:hover { background: color-mix(in srgb, var(--c-text) 76%, var(--c-raised)); }
   .mark.current { z-index: 1; box-shadow: 0 0 0 1px var(--c-you), inset 0 0 0 1px var(--c-you), inset 0 0 0 2px var(--c-surface); }
-  .tracks .detail { grid-template-rows: 20px minmax(20px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
+  .tracks .detail { grid-template-rows: 20px minmax(20px, 1fr) 24px repeat(var(--tracks), 22px); }
   .tracks .mark { top: 1px; }
   /* a layer that can be moved shows its end as something to hold; a change that waits has the colour of a person's change */
   .mark.timed { cursor: grab; touch-action: pan-y; }
@@ -756,8 +780,8 @@
     .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
     .handle.moved { background: transparent; }
     .handle.moved::before { background: var(--c-you); }
-    .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
-    .tracks .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
+    .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px var(--marks, 28px); }
+    .tracks .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px repeat(var(--tracks), 22px); }
     .mark.timed.current { pointer-events: auto; } /* a finger picks a layer first, then drags it */
     .mark .end { width: 28px; }
     .tl:has(.srct) { --over: 44px; }
@@ -767,16 +791,14 @@
   @media (pointer: coarse) and (max-width: 1099px) {
     .tl { height: auto; }
     .rows { grid-template-rows: var(--over) auto; height: auto; }
-    .detail { grid-template-rows: 20px 64px 24px auto auto; }
-    .tracks .detail { grid-template-rows: 20px 64px 24px repeat(var(--tracks), auto) auto; }
+    .detail { grid-template-rows: 20px 64px 24px auto; grid-auto-rows: auto; }
+    .tracks .detail { grid-template-rows: 20px 64px 24px repeat(var(--tracks), auto); }
     .marks { height: var(--h-touch); }
     .marks .mark { top: 12px; }
     .marks.two { height: calc(2 * var(--h-touch)); }
-    .marks.two .mark { top: 12px; height: 20px; line-height: 20px; }
     .marks.two .mark.low { top: calc(var(--h-touch) + 12px); }
-    .pins { height: 16px; }
-    .pins.some { height: var(--h-touch); }
-    .pins.some .pin { top: 17px; }
+    .pins { height: var(--h-touch); }
+    .pins .pin { top: 17px; }
   }
   @media (max-width: 600px) {
     .tl { --lab: 78px; padding-right: var(--s-4); }

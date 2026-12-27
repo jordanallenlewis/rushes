@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { changesFrom, withChanges, type Change } from '../../src/lib/changes';
 import { changed, clock, notShown, type LivePlan } from '../../src/lib/livePlan';
-import { about, captionWithout, inCaptions, onlyCaptions, saidOf, setWords, withText, wordsOf, type ShownWord } from '../../src/lib/words';
+import { about, captionWithout, inCaptions, onlyCaptions, saidOf, setWords, similarCaptions, withText, wordsOf, type ShownWord } from '../../src/lib/words';
 import { understoodLine } from '../../src/lib/conversation';
 import type { PackWord, ReviewPack } from '../../src/lib/types';
 
@@ -101,4 +101,15 @@ describe('the planned edit without a word', () => {
     expect(now.pieces[0].src1).toBeCloseTo(13.3);
     expect(notShown(pack, plan, setWords([], [cut()[4]], false), {})).toContain('captions after the update');
   });
+});
+
+it('repeats a literal caption correction at whole words and protects hand edits', () => {
+  const cue = (id: string, text: string) => ({ ...pack.captions[0], id, text });
+  const c = cue('a', 'We saw Mt. Hood today');
+  const other = cue('b', 'Mt. Hood, near Mt. Hood');
+  const manual = cue('c', 'At Mt. Hood');
+  const cues = [c, other, manual, cue('d', 'Mt. Hooded'), cue('e', 'Mts Hood'), { ...cue('f', 'Mt. Hood'), stale: true }];
+  const changes = withText([], manual, 'Back home');
+  expect(similarCaptions(c, 'We saw Rainier today', cues, changes)).toEqual([{ c: other, text: 'Rainier, near Rainier' }]);
+  expect(similarCaptions(c, c.text, cues, changes)).toEqual([]);
 });

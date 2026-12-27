@@ -164,7 +164,8 @@ it('shows job disclosures and saves the separate frame choice and pin', async ()
   expect(job).toHaveValue('off');
   await fireEvent.click(screen.getByRole('switch', { name: 'Allow frames' }));
   await fireEvent.change(job,{target:{value:'local'}});
-  await fireEvent.click(screen.getByText('Save job choices'));
+  expect(screen.queryByText('Save job choices')).toBeNull();
+  await screen.findByText('Saved');
   expect(choose).toHaveBeenCalledWith('jobs',undefined,{mode:'local',frames:true,services:[],pins:{review:'local'}});
   cleanup();
   vi.restoreAllMocks();
@@ -204,7 +205,7 @@ describe('Program sign-in', () => {
       agent({id:'codex', installed:false}),
     ]}));
     render(AiChoice);
-    await fireEvent.click(await screen.findByText('Not installed', {selector:'summary'}));
+    await fireEvent.click(await screen.findByText('Add a service', {selector:'summary'}));
     expect(screen.getByRole('link', {name:'Install: codex'})).toHaveAttribute('href','https://developers.openai.com/codex/cli/');
     await fireEvent.click(screen.getByRole('button', {name:'Sign in: claude-code'}));
     expect(screen.getByText(/\/login/)).toBeVisible();

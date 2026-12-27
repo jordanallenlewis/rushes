@@ -206,6 +206,17 @@ def test_thumbnails_alone_and_text_alone(publish, project):
     refused(publish(), "the title, the description and the chapters")
 
 
+def test_the_thumbnail_chosen_in_export(publish, project):
+    project.edits(cut=[3])
+    project.make(to="qa")
+    project.make("package")
+    out = project.run / "out"
+    (out / "thumbnail_1.jpg").rename(out / "thumbnail_2.jpg")
+    meta = out / "meta.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "thumbnail": str(out / "thumbnail_2.jpg")}))
+    refused(publish(), "the thumbnails")
+
+
 def test_thumbnails_from_before_a_blur(publish, project):
     """A place blurred later is not in the cut, but the earlier thumbnail can show what the blur hides."""
     project.edits(redact=[{"t0": 1.0, "t1": 2.0, "x": 0, "y": 0, "w": 0.2, "h": 0.2}])

@@ -61,7 +61,7 @@
       <p class="lede">Shared styles are switched off, and an account is only for them. Rushes does not contact the site while they are off.</p>
       {#if hub.state.address}<button class="btn lg" onclick={() => hub.turn(true)}>Switch on</button>{/if}
     {:else}
-      <SignIn plain why="With an account you can share your styles, and rate and comment on other people's. Everything else in Rushes works without one." />
+      <SignIn plain aside why="With an account you can share your styles, and rate and comment on other people's. Everything else in Rushes works without one." />
     {/if}
   {/if}
 </div>

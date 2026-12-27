@@ -9,7 +9,7 @@ test('the AI services screen lists every kind the same way, with what each sends
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'AI services' }).click();
   await expect(page).toHaveURL(/#\/settings\/ai$/);
   await expect(page.getByRole('heading', { name: 'AI services', level: 2 })).toBeVisible();
-  const current = page.getByRole('region', { name: /In use for/ });
+  const current = page.getByRole('region', { name: /Helping you now/ });
   await expect(current).toContainText('Local model server');
   await expect(current).toContainText('Sends text only');
 
@@ -22,16 +22,20 @@ test('the AI services screen lists every kind the same way, with what each sends
   await expect(row('agent:demo-agent')).toContainText('Sends text and frames');
   await expect(row('agent:other-agent')).toContainText('Signed out');
   await expect(row('agent:broken-agent')).toContainText('Not working');
-  // one next step per row; a model service also has its switch
-  for (const id of ['none', 'agent:demo-agent', 'agent:other-agent']) await expect(row(id).locator('.act button')).toHaveCount(1);
-  for (const id of ['local', 'provider:anthropic', 'provider:openai']) {
-    await expect(row(id).locator('.act button:not(.switch)')).toHaveCount(1);
-    await expect(row(id).getByRole('switch')).toHaveCount(1);
-  }
+  const jobs = page.getByRole('region', { name: 'Who helps with each job' });
+  const services = page.getByRole('heading', { name: 'Services', exact: true });
+  expect((await current.boundingBox())!.y).toBeLessThan((await jobs.boundingBox())!.y);
+  expect((await jobs.boundingBox())!.y).toBeLessThan((await services.boundingBox())!.y);
+  await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+  await expect(row('provider:anthropic')).toBeHidden();
   await expect(row('local').getByRole('switch')).toHaveAttribute('aria-checked', 'true');
   // not installed: behind a disclosure
   await expect(row('agent:absent-agent')).toBeHidden();
-  await page.locator('details.missing summary').click();
+  await page.getByText('Add a service', { exact: true }).click();
+  for (const service of await page.locator('[data-service]').all()) {
+    await expect(service.locator('.act :is(button, a)')).toHaveCount(1);
+  }
+  await expect(row('provider:anthropic')).toBeVisible();
   await expect(row('agent:absent-agent')).toContainText('Not installed');
   // no password field, no key anywhere
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
@@ -40,12 +44,12 @@ test('the AI services screen lists every kind the same way, with what each sends
 test('a test makes one request and says what came back', async ({ page }) => {
   await page.goto('#/ai');
   await page.getByRole('button', { name: 'Test Local model server' }).click();
-  await expect(page.locator('[data-service="local"]').getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
+  await expect(page.getByRole('region', { name: /Helping you now/ }).getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
   // a profile that names its own service shows the lines for its file, and can be tested from there
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('#/profiles/podcast-2cam');
   await page.getByRole('button', { name: 'AI services for this profile' }).click();
-  await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
+  await expect(page.locator('#current-title')).toHaveText('Helping you now · Two-camera podcast');
   await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
   await page.getByRole('button', { name: 'Test OpenAI API' }).click();
   await expect(page.locator('[data-service="provider:openai"]').getByRole('status')).toContainText('Not sent:');
@@ -82,7 +86,8 @@ test('each editing job goes to the services you allow, and saved choices come ba
   await expect(jobs.getByLabel('Content plan').locator('option')).toHaveText(['Automatic', 'This computer only', 'Claude Code first', 'Off']);
   await expect(jobs.getByLabel('Draft review')).toHaveValue('off');
   await jobs.getByLabel('Titles and description').selectOption('This computer only');
-  await jobs.getByRole('button', { name: 'Save job choices' }).click();
+  await expect(jobs.getByRole('button', { name: 'Save job choices' })).toHaveCount(0);
+  await expect(jobs.getByRole('status')).toHaveText('Saved');
   await expect(page.getByText('Job choices are active')).toBeVisible();
   await page.reload();
   await expect(jobs.getByRole('radio', { name: 'This computer first' })).toBeChecked();

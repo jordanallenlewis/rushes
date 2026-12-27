@@ -25,6 +25,7 @@
   import Icon from '../components/Icon.svelte';
   import ImportFrom from '../components/ImportFrom.svelte';
   import ModeChip from '../components/ModeChip.svelte';
+  import PageHead from '../components/PageHead.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import DropZone from '../components/start/DropZone.svelte';
   import ShapeLength from '../components/start/ShapeLength.svelte';
@@ -176,10 +177,16 @@
   <main class="new-project"><EmptyState icon="folder" title="New projects are not available"><p>This server can show existing projects, but it cannot start new ones here.</p><a class="btn" href="#/">Back to projects</a></EmptyState></main>
 {:else if !s}
   <main class="new-project bare">
-    <DropZone>{#snippet more()}{#if arrived.length}<span class="help" role="status">{arrived.length === 1 ? `${arrived[0].name} is already in your account.` : `${arrived.length} recordings are already in your account.`}</span><button class="btn" onclick={emptyProject}>Use {arrived.length === 1 ? 'it' : 'one of them'}</button>{/if}{/snippet}</DropZone>
+    <DropZone headed>{#snippet more()}{#if arrived.length}<span class="help" role="status">{arrived.length === 1 ? `${arrived[0].name} is already in your account.` : `${arrived.length} recordings are already in your account.`}</span><button class="btn" onclick={emptyProject}>Use {arrived.length === 1 ? 'it' : 'one of them'}</button>{/if}{/snippet}</DropZone>
   </main>
 {:else}
   <main class="new-project" class:over ondragover={(e) => { if (app.caps.upload && hasFiles(e)) { e.preventDefault(); over = true; } }} ondragleave={() => (over = false)} ondrop={(e) => { if (!app.caps.upload || !hasFiles(e)) return; e.preventDefault(); over = false; add(e.dataTransfer?.files); }}>
+    <PageHead title={forBoard ? 'Add footage' : 'New video'} facts={facts || (listed ? 'No footage yet' : 'Looking for recordings…')}>
+      {#snippet action()}
+        {#if forBoard}<button class="btn primary" disabled={sending || !listed} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>
+        {:else}<button class="btn primary" data-command="start.make" aria-disabled={!!why || waits || saving} aria-busy={waits || saving} onclick={() => go('board')}>{waits ? (waitsFor ? 'Waiting for the file' : 'Starting') : primary}</button>{/if}
+      {/snippet}
+    </PageHead>
     <div class="page" class:alone={forBoard}>
       <section class="film" aria-label="Your recording">
         <div class="picture" data-testid="recording">
@@ -187,10 +194,8 @@
           {:else if !all.length && listed && !importing && app.caps.upload}<button class="none" onclick={() => picker?.click()}><Icon name="upload" size={20} />{touch ? 'Choose from this phone' : 'Drop a video here, or choose one'}</button>
           {:else}<span class="none" aria-hidden="true"><Icon name={main?.kind === 'audio' ? 'sound' : 'film'} size={20} /></span>{/if}
         </div>
-        <h1 class="sr-only">{s.name}</h1>
         <div class="named"><input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />{#if app.caps.start}<span aria-hidden="true"><Icon name="pencil" size={14} /></span>{/if}</div>
         {#if clash}<p class="clash" role="status"><span>You already have a project called {requested}.</span><button class="btn sm" onclick={toClash}>{clash.runs.length ? 'Open it' : 'Continue it'}</button></p>{/if}
-        <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
         {@render recordings()}
         {#if !forBoard && app.caps.start && all.length}
           {#key JSON.stringify(serverFiles.map((f) => [f.name, f.size, f.mtime, f.mark]))}
@@ -208,7 +213,7 @@
           {/if}
           <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
           {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
-          <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
+          <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More</summary>
             <div class="rows">
               <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>
               {#if app.caps.copilot}<div><div><b>Co-pilot</b><p>Looks at the finished edit and suggests changes.</p></div><CopilotChoice named={false} take={s.take} profile={s.styleNow} bind:level={copilot} /></div>{/if}
@@ -227,8 +232,7 @@
         {:else if noService}An AI service finds a better story. <a href="#/ai">Choose one</a>{/if}
       </p>
       <span class="saved" data-testid="saved">{s.saving}</span>
-      {#if forBoard}<button class="btn primary" disabled={sending || !listed} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>
-      {:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" data-command="start.make" aria-disabled={!!why || waits || saving} aria-busy={waits || saving} onclick={() => go('board')}>{waits ? (waitsFor ? 'Waiting for the file' : 'Starting') : primary}</button>{/if}
+      {#if !forBoard}<a class="btn ghost" href="#/">Finish later</a>{/if}
     </footer>
     {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to add this to the project</p></div>{/if}
   </main>
@@ -236,21 +240,20 @@
 
 <style>
   .new-project { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .bare { padding: var(--s-8); overflow: auto; }
+  .bare { overflow: auto; }
   .help { align-self: center; color: var(--c-muted); }
   /* the page scrolls, the bar below it does not: it covers nothing */
-  .page { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 720px); justify-content: center; align-items: start; gap: var(--s-10); overflow: auto; padding: var(--s-8); }
+  .page { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 720px); align-items: start; gap: var(--s-9); overflow: auto; padding: 0 var(--s-8) var(--s-8); }
   .page.alone { grid-template-columns: minmax(0, 480px); }
   .film { position: sticky; top: 0; min-width: 0; }
   .picture { display: grid; place-items: center; overflow: hidden; aspect-ratio: 16 / 9; border-radius: var(--r-md); background: var(--c-raised); }
-  .picture img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; background: black; }
+  .picture img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; background: var(--c-media-bg); }
   .none { display: flex; align-items: center; justify-content: center; gap: var(--s-4); width: 100%; height: 100%; padding: var(--s-6); border: 0; background: transparent; color: var(--c-muted); }
   button.none:hover { background: var(--c-hover); color: var(--c-text); }
   .named { position: relative; margin: var(--s-5) calc(-1 * var(--s-4)) 0; } .named span { position: absolute; right: var(--s-4); top: 0; bottom: 0; display: grid; place-items: center; color: var(--c-faint); pointer-events: none; }
-  .name { width: 100%; height: auto; padding: var(--s-1) var(--s-9) var(--s-1) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); text-overflow: ellipsis; }
+  .name { width: 100%; height: var(--h-md); padding: var(--s-1) var(--s-9) var(--s-1) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; }
   .name:hover:not([readonly]), .name:focus { background: var(--c-raised); }
   .clash { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: var(--s-2) 0; }
-  .facts { min-height: var(--lh-md); margin: 0; color: var(--c-muted); overflow-wrap: anywhere; }
   .files { margin-top: var(--s-4); }
   .file { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); margin: 0; }
   .file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -264,21 +267,24 @@
   textarea { width: 100%; height: auto; min-height: 76px; padding: var(--s-4) var(--s-5); line-height: var(--lh-md); resize: vertical; field-sizing: content; max-height: 40vh; }
   .lowered { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: calc(-1 * var(--s-5)) 0 0; }
   .more { border-top: 1px solid var(--c-line); }
+  summary:hover { color: var(--c-text); }
   summary { display: flex; align-items: center; justify-content: space-between; min-height: var(--h-touch); color: var(--c-muted); font-weight: 550; list-style: none; cursor: pointer; }
-  summary:hover { color: var(--c-text); } summary::-webkit-details-marker { display: none; }
-  summary :global(svg) { transition: transform var(--m-fast) var(--ease); } .more[open] summary :global(svg) { transform: rotate(180deg); }
   .rows > div { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); padding: var(--s-5) 0; border-top: 1px solid var(--c-line); }
   .rows > div > div:first-child { min-width: 0; } .rows p { margin: 0; color: var(--c-muted); } .rows b { font-weight: 550; } .rows .btn { flex: none; }
   code { display: block; margin-top: var(--s-2); overflow-wrap: anywhere; color: var(--c-muted); font-size: var(--fs-sm); }
-  .nav { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-height: 56px; padding: var(--s-4) max(var(--s-8), calc((100% - 1140px) / 2)); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+  .nav { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-height: 44px; padding: var(--s-4) var(--s-8); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .quiet { flex: 1; min-width: 0; margin: 0; color: var(--c-muted); } .quiet a { color: var(--c-text); }
   @media (pointer: coarse) { .quiet:has(a) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-2); } .quiet a { display: inline-block; padding-block: calc((var(--h-touch) - 1lh) / 2); } }
   .saved { min-width: 48px; color: var(--c-faint); font-size: var(--fs-sm); text-align: right; }
   .dropping { position: absolute; z-index: 20; inset: var(--s-4); display: grid; place-items: center; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: var(--c-smoke); pointer-events: none; }
   .dropping p { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); }
+  @media (min-width: 1100px) and (max-height: 899px) {
+    .wish { gap: var(--s-6); }
+    .about { margin-bottom: calc(-1 * var(--s-4)); }
+    textarea { min-height: 60px; }
+  }
   @media (max-width: 1099px) { .page { gap: var(--s-8); grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); } }
   @media (max-width: 760px) {
-    .bare { padding: var(--s-6); }
     .page, .page.alone { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); padding: var(--s-6); }
     .film { position: static; }
     .rows > div { flex-wrap: wrap; }

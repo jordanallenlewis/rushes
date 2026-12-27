@@ -1,5 +1,4 @@
-// From an empty start to a storyboard in two clicks (#1149). The mock stands in for `rushes serve`: a computer without
-// projects and without the speech model, where a storyboard can be made (`--empty --board --speech ...`).
+// From an empty Home to a downloaded video. The mock serves the sample recording in place of a render.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,25 +31,71 @@ const fits = (page: Page) => page.evaluate(() => document.documentElement.scroll
 const white = (page: Page) => page.locator('.btn.primary:visible').count();
 
 for (const [w, h] of [[1920, 1080], [1280, 800], [390, 844]]) {
-  test(`from an empty Home to a storyboard in two clicks, ${w} wide`, async ({ page }) => {
-    await page.setViewportSize({ width: w, height: h });
-    await page.goto('');
-    let clicks = 0;
-    const click = async (name: string) => { clicks++; await page.getByRole('button', { name }).click(); };
-    const picker = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Choose a video' }).click(); // choosing the file; the two clicks count from here
-    await (await picker).setFiles(TAKE);
-    await expect(page.getByLabel('Project name')).toHaveValue('take');
-    await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
-    expect(await fits(page)).toBe(true);
-    await click('Make storyboard');
-    await expect(page).toHaveURL(/#\/take\/take\/talking-head\/storyboard$/);
-    await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
-    await expect(page.getByLabel('Title of the video')).toBeVisible();
-    expect(clicks).toBeLessThanOrEqual(2);
-    expect(await fits(page)).toBe(true);
+  test.describe(`${w} wide`, () => {
+    test.use({ flags: ['--no-service'], viewport: { width: w, height: h }, hasTouch: w === 390 });
+    test(`from an empty Home to a saved video with a new title in four clicks`, async ({ page }) => {
+      await page.route('**/storyboard/edits?**', async route => {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        await route.continue();
+      });
+      await page.goto('');
+      const picker = page.waitForEvent('filechooser');
+      const main = page.locator('.btn.primary:visible');
+      await expect(main).toHaveText(w === 390 ? 'Choose from this phone' : 'Choose a video');
+      await main.click();
+      await (await picker).setFiles(TAKE);
+      await expect(page.getByLabel('Project name')).toHaveValue('take');
+      await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
+      expect(await fits(page)).toBe(true);
+      await expect(main).toHaveText('Make storyboard');
+      await make(page).click();
+      await expect(page).toHaveURL(/#\/take\/take\/talking-head\/edit\/parts$/);
+      const build = page.getByRole('button', { name: 'Build video' });
+      await expect(build).toBeInViewport({ ratio: 1 });
+      const title = page.getByLabel('Title of the video');
+      await expect(title).toBeVisible();
+      await expect(main).toHaveText('Build video');
+      for (let i = 0; i < 50 && !await title.evaluate(el => el === document.activeElement); i++) {
+        await page.keyboard.press('Tab');
+        if (await page.locator('.skip:focus').count()) await page.keyboard.press('Enter');
+      }
+      await expect(title).toBeFocused();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('The lost boat');
+      expect(await fits(page)).toBe(true);
+      await build.click(); // blurring the title and approving it are one press
+      await expect(page).toHaveURL(/\/export$/, { timeout: 15_000 });
+      const save = page.getByRole('link', { name: 'Save video' });
+      await expect(main).toHaveText('Save video');
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.player video')).toBeInViewport();
+      expect(await fits(page)).toBe(true);
+      const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+      expect(download.suggestedFilename()).toBe('The lost boat.mp4');
+      expect(await download.failure()).toBeNull();
+    });
   });
 }
+
+test('an unfinished storyboard title survives reload and a failed check cannot start the build', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  await make(page).click();
+  const title = page.getByLabel('Title of the video');
+  await title.fill('On the water');
+  await page.reload();
+  await expect(title).toHaveValue('On the water');
+  const approval = page.getByRole('button', { name: 'Build video' });
+  let submitted = false;
+  page.on('request', r => { if (r.url().includes('/storyboard/approve')) submitted = true; });
+  await page.route('**/storyboard?**', r => r.fulfill({ status: 400, json: {
+    rushes_json: 1, command: 'storyboard show', ok: false, error: { kind: 'usage', message: 'Check the new version.', fix: '' },
+  } }));
+  await approval.click();
+  await expect(page.getByText(/Not approved/).first()).toBeVisible();
+  expect(submitted).toBe(false);
+  await expect(page).toHaveURL(/\/edit\/parts$/);
+});
 
 test('the first screen is a drop zone and nothing else', async ({ page }) => {
   await page.goto('');
@@ -114,7 +159,7 @@ test('the likely choice follows the recording and the words, and a choice of the
   const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && !!r.postDataJSON().likely);
   await make(page).click();
   expect((await saved).postDataJSON()).toMatchObject({ likely: ['style', 'length'], style: 'talking-head', length: 20 });
-  await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible();
   expect(await page.locator('.screen').evaluate((e) => e.clientHeight > e.clientWidth)).toBe(true);
 });
 
@@ -130,9 +175,9 @@ test('choices are there after a reload, and the storyboard gets them', async ({ 
   await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
   await expect(page.getByLabel('What should this video be?')).toHaveValue('For my family. Keep the harbour.');
   await make(page).click();
-  await expect(page).toHaveURL(/\/vlog\/storyboard$/);
+  await expect(page).toHaveURL(/\/vlog\/edit\/parts$/);
   // the words stay readable in the project, also after another reload
-  await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible();
   await expect(page.getByTestId('asked')).toHaveText('For my family. Keep the harbour.');
   await page.reload();
   await expect(page.getByTestId('asked')).toHaveText('For my family. Keep the harbour.');
@@ -148,7 +193,7 @@ test('the button waits for choices that are still on their way, and writes over 
   await page.route('**/api/takes/take/start', async (r) => { if (r.request().method() !== 'GET') return r.continue(); if (!asked++) return r.fulfill({ status: 503, body: '' }); await r.continue(); });
   await page.reload();
   await make(page).click();
-  await expect(page).toHaveURL(/\/vlog\/storyboard$/, { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/vlog\/edit\/parts$/, { timeout: 10_000 });
   await expect(page.getByTestId('asked')).toHaveText('Keep the harbour');
 });
 
@@ -192,7 +237,7 @@ test('an older window does not undo what was picked in another one', async ({ pa
   await second.getByRole('radio', { name: /Upright/ }).check();
   await expect(second.getByTestId('saved')).toHaveText('Saved');
   await make(page).click();
-  await expect(page).toHaveURL(/\/vlog\/storyboard$/);
+  await expect(page).toHaveURL(/\/vlog\/edit\/parts$/);
   const there = await (await page.request.get('api/takes/take/start')).json();
   expect(there.data).toMatchObject({ style: 'vlog', shape: 'upright' });
 });
@@ -244,7 +289,7 @@ test('the name of a project that has a storyboard is not taken twice without a w
   await page.goto('');
   await choose(page, TAKE);
   await make(page).click();
-  await expect(page).toHaveURL(/\/storyboard$/);
+  await expect(page).toHaveURL(/\/edit\/parts$/);
   await page.goto('#/new');
   await page.getByRole('button', { name: 'Start without a file' }).click();
   await page.getByLabel('Project name').fill('take'); await page.getByLabel('Project name').press('Enter');
@@ -268,13 +313,14 @@ test('the menu of the first project can be read and pressed', async ({ page }) =
   }
 });
 
-test('Make the video on a project that was never made leads to its storyboard', async ({ page }) => {
+test('an old run link for a project that was never made offers its storyboard', async ({ page }) => {
   await page.goto('');
   await choose(page, TAKE);
   await expect(make(page)).toHaveAttribute('aria-disabled', 'false');
   await page.goto('#/take/take/talking-head/run');
-  await page.getByRole('button', { name: 'Make the video' }).first().click();
-  await expect(page).toHaveURL(/\/storyboard$/);
+  await expect(page).toHaveURL(/\/edit$/);
+  await make(page).click();
+  await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible();
 });
 
 test('a card says how long the finished video is', async ({ page }) => {
@@ -338,7 +384,7 @@ test.describe('without the speech model', () => {
     await make(page).click();
     await expect(page.getByRole('heading', { name: 'Getting the speech model' })).toBeVisible();
     await expect(page.getByRole('progressbar', { name: 'The speech model on its way' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible({ timeout: 15_000 });
   });
 });
 
@@ -359,7 +405,7 @@ test.describe('without a network', () => {
     await expect(page.locator('footer').getByText('Needs the speech model')).toBeVisible();
     // the way without a model: one press, and the storyboard is made
     await page.getByLabel('Transcript file').setInputFiles({ name: 'mine.srt', mimeType: 'text/plain', buffer: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nHello\n') });
-    await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible();
     await page.getByRole('link', { name: 'Change', exact: true }).click();
     await expect(page.getByTestId('transcript')).toContainText('Rushes uses your transcript');
     await expect(page.getByLabel('What should this video be?')).toHaveValue('Our boat');
@@ -369,7 +415,7 @@ test.describe('without a network', () => {
     await choose(page, TAKE);
     await make(page).click();
     await page.getByRole('button', { name: 'Nobody speaks in it' }).click();
-    await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible();
   });
   test('what the page worked out follows the words again after a failure; what the person picked stays', async ({ page }) => {
     await page.goto('');
@@ -414,7 +460,7 @@ test.describe('a recording that takes long', () => {
     await expect(page.getByLabel('Project name')).toHaveValue('long day');
     await make(page).click();
     await expect(page.getByText(/starts by itself when your file is here.*You can look around meanwhile/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Build video' })).toBeVisible({ timeout: 20_000 });
   });
   test('it starts by itself also when the page was left', async ({ page }) => {
     await page.goto('');
@@ -471,7 +517,7 @@ test.describe('a recording that takes long', () => {
     const made = page.waitForRequest((q) => q.url().endsWith('/storyboard/make'), { timeout: 20_000 });
     expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30 });
     expect((await made).postDataJSON()).toMatchObject({ profile: 'vlog' });
-    await expect(page).toHaveURL(/\/vlog\/storyboard$/);
+    await expect(page).toHaveURL(/\/vlog\/edit\/parts$/);
   });
   test('cancelling the only file ends the wait without an error', async ({ page }) => {
     await page.goto('');

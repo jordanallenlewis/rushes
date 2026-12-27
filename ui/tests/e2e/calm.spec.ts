@@ -36,12 +36,114 @@ test.describe('Review on a phone', () => {
     await expect(page.getByRole('tablist', { name: 'Picture' })).toBeHidden();
   });
 
+  test('tapping a decision opens its answers on screen below the picture', async ({ page }) => {
+    await page.locator('li.dec .body').first().tap();
+    const sheet = page.getByRole('dialog', { name: 'Decision details' });
+    await onScreen(sheet.getByRole('button', { name: 'Reject', exact: true }));
+    const picture = (await page.locator('.viewer .stage').boundingBox())!;
+    expect(picture.y).toBeGreaterThanOrEqual(0);
+    expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+    await sheet.getByRole('button', { name: 'Close' }).tap();
+    await expect(sheet).toBeHidden();
+  });
+
+  test('Outputs reserves the video above the file list while it loads', async ({ page }) => {
+    await page.addInitScript(() => {
+      const observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+          if (!entry.hadRecentInput) document.documentElement.dataset.shift = String(Number(document.documentElement.dataset.shift ?? 0) + entry.value);
+        }
+      });
+      observer.observe({ type: 'layout-shift', buffered: true });
+    });
+    await page.goto(review.replace('/review', '/outputs'));
+    await page.reload();
+    await expect(page.locator('.outputs video')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.phone-item')).toContainText('master.mp4');
+    await page.waitForFunction(() => document.querySelector('video')?.readyState);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await page.evaluate(() => Number(document.documentElement.dataset.shift ?? 0))).toBeLessThan(0.05);
+  });
+
+  const fits = (el: Element) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth;
+
+  test('the next question stays below the video when the project name wraps', async ({ page }) => {
+    await page.goto(review.replace('/review', '/run'));
+    const video = page.locator('.stage video');
+    await expect(video).toBeVisible();
+    const box = (await video.boundingBox())!;
+    expect(Math.abs((box.width / box.height) / (16 / 9) - 1)).toBeLessThan(0.02);
+    await expect(page.locator('.status-strip h1')).toHaveCSS('font-size', '22px');
+    const title = page.getByTestId('project-name');
+    await expect(title).toHaveText('Welcome to the sample take');
+    expect(await title.evaluate(fits)).toBe(true);
+    const prompt = page.locator('.dl .question').first();
+    await onScreen(prompt);
+    expect((await prompt.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+    await prompt.tap();
+    await onScreen(page.getByRole('tabpanel', { name: 'Selection' }).getByRole('button', { name: 'Keep' }));
+    const strip = page.locator('.status-strip');
+    await strip.getByRole('button', { name: 'Details' }).tap();
+    await expect(strip.getByText('Welcome to the sample take')).toBeVisible();
+  });
+
+  for (const [kind, name] of [['several words', 'The countdown the camera watches from the hill above the bay'], ['one word', 'W'.repeat(60)]]) {
+    test(`a long project name (${kind}) stays clear of the buttons and failed check`, async ({ page }) => {
+      await page.route('**/api/takes', async route => {
+        const reply = await (await route.fetch()).json();
+        const take = reply.data.find((t: { take: string }) => t.take === 'sample-take');
+        Object.assign(take.runs.find((r: { profile: string }) => r.profile === 'talking-head'), { name, name_source: 'manual' });
+        await route.fulfill({ json: reply });
+      });
+      await page.routeWebSocket(/\/api\/events\//, socket => {
+        const events = [
+          { type: 'run_start', stage: null, stages: ['qa'], take: 'sample-take', profile: 'talking-head' },
+          { type: 'gate', stage: 'qa', gate: 'no_os_chrome', ok: false, warn_only: false },
+          { type: 'run_end', stage: null, failed: 'qa', ok: false, secs: 1 },
+        ];
+        events.forEach((event, seq) => socket.send(JSON.stringify({ schema: 'rushes.event/1', run: 'check', seq, t: 1000 + seq, ...event })));
+      });
+      await page.reload();
+      const title = page.getByTestId('project-name');
+      const strip = page.locator('.status-strip.failed');
+      await expect(title).toHaveText(name);
+      await expect(strip.getByRole('alert')).toBeVisible();
+      await expect(strip.locator('.status-pill')).toHaveText('Failed a check');
+      await page.evaluate(() => document.fonts.ready);
+      expect(await title.ariaSnapshot()).toContain(name);
+      await expect(title).toHaveAttribute('title', `${name} (take sample-take, profile talking-head)`);
+      for (const scale of [1, 2]) {
+        if (scale === 2) await page.evaluate(doubleText);
+        for (const width of [600, 393, 320]) {
+          await page.setViewportSize({ width, height: 852 });
+          const at = `${width}px at ${scale * 100}%`;
+          const box = (await title.boundingBox())!;
+          const line = await title.evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+          const nav = (await page.locator('.toolbar .nav-open').boundingBox())!;
+          const buttons = (await page.locator('.toolbar .trail').boundingBox())!;
+          const status = (await strip.boundingBox())!;
+          expect.soft(box.height, at).toBe(2 * line);
+          expect(nav.x + nav.width, at).toBeLessThanOrEqual(box.x);
+          if (scale === 1) expect(box.x + box.width, at).toBeLessThanOrEqual(buttons.x);
+          else expect(box.y + box.height, at).toBeLessThanOrEqual(buttons.y);
+          expect(Math.max(box.y + box.height, buttons.y + buttons.height), at).toBeLessThanOrEqual(status.y);
+          expect(await strip.locator('.top .btn').evaluateAll(items => items.every(b => b.scrollHeight <= b.clientHeight)), at).toBe(true);
+          expect(await page.locator('.toolbar').evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth), at).toBe(true);
+        }
+      }
+      await strip.getByRole('button', { name: 'Details' }).tap();
+      const fullName = strip.getByText(name, { exact: true });
+      await expect(fullName).toBeVisible();
+      expect(await fullName.evaluate(fits)).toBe(true);
+    });
+  }
+
   test('one button opens every tool, the zoom, the versions, the note and the look', async ({ page }) => {
     await button(page).tap();
     await expect(button(page)).toHaveAttribute('aria-expanded', 'true');
     for (const name of ['Arrange', 'Edit cuts', 'Add note', 'Look']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     for (const name of ['Zoom out (-)', 'Zoom in (+)', /^Fit the picture/]) await expect(page.getByRole('button', { name })).toBeVisible();
-    for (const name of ['Draft', 'Master', 'Before / after']) await expect(page.getByRole('tab', { name })).toBeVisible();
+    for (const name of ['Draft', 'Video', 'Before / after']) await expect(page.getByRole('tab', { name })).toBeVisible();
     await page.getByRole('button', { name: 'Look', exact: true }).tap();
     for (const name of [/Background blur/, /Skin evening/]) expect((await touchable(page.getByRole('slider', { name }))).h).toBeGreaterThanOrEqual(44);
     await page.getByRole('button', { name: 'Arrange', exact: true }).tap();
@@ -138,6 +240,12 @@ test('Escape closes the pairing dialog from every control and gives the focus ba
 });
 
 // Text only, twice as large: a name of ours (a button, a device, a page) wraps instead of being cut.
+function doubleText() {
+  const all = [...document.querySelectorAll<HTMLElement>('body, body *')].filter((e) => !(e instanceof SVGElement));
+  const was = all.map((e) => [parseFloat(getComputedStyle(e).fontSize), parseFloat(getComputedStyle(e).lineHeight)]);
+  all.forEach((e, i) => { e.style.setProperty('font-size', `${was[i][0] * 2}px`, 'important'); if (was[i][1]) e.style.setProperty('line-height', `${was[i][1] * 2}px`, 'important'); });
+}
+
 const LABELS: [string, string, string[]][] = [
   ['the sidebar', '#/settings', ['.sidebar nav > .row .txt']],
   ['the devices', '#/hardware', ['.drow .name', '.drow .kind', '.drow .meter .num', '.drow .temp', '.drow .warn', '.toolbar .c']],
@@ -154,10 +262,8 @@ for (const [what, path, selectors] of LABELS) {
       await page.goto(path);
       await expect(page.locator(selectors[0]).first()).toBeAttached();
       await page.waitForTimeout(600);
+      await page.evaluate(doubleText);
       const cut = await page.evaluate((list) => {
-        const all = [...document.querySelectorAll<HTMLElement>('body, body *')].filter((e) => !(e instanceof SVGElement));
-        const was = all.map((e) => [parseFloat(getComputedStyle(e).fontSize), parseFloat(getComputedStyle(e).lineHeight)]);
-        all.forEach((e, i) => { e.style.setProperty('font-size', `${was[i][0] * 2}px`, 'important'); if (was[i][1]) e.style.setProperty('line-height', `${was[i][1] * 2}px`, 'important'); });
         return [...document.querySelectorAll<HTMLElement>(list.join(','))].filter((e) => e.checkVisibility() && e.clientWidth > 1)
           .filter((e) => e.scrollWidth > e.clientWidth + 1 || (getComputedStyle(e).overflowY !== 'visible' && e.scrollHeight > e.clientHeight + 4))
           .map((e) => e.textContent!.trim());
@@ -277,7 +383,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
 
   test('the focus ring is whole on the steps and the main action over the picture', async ({ page }) => {
     await page.goto(run);
-    for (const el of [page.locator('.run-view .top .btn.primary'), page.locator('.phases button').first(), page.locator('.phases button').last()]) {
+    for (const el of [page.locator('.status-strip.run .btn.primary'), page.locator('.phases button').first(), page.locator('.phases button').last()]) {
       await tabTo(page, el);
       expect(await ringCut(el), await el.innerText()).toBe(0);
     }
@@ -326,7 +432,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
     await expect(time).toBeVisible();
     // it stands in the line of text: no padding of its own, no taller than the line
     expect(await time.evaluate((n) => { const p = n.parentElement!; return [getComputedStyle(n).paddingLeft, Math.round(n.getBoundingClientRect().left - p.getBoundingClientRect().left), n.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight)]; })).toEqual(['0px', 0, true]);
-    expect(await page.locator('.run-view h1').first().evaluate((n) => getComputedStyle(n).fontVariantNumeric)).toBe('tabular-nums');
+    expect(await page.locator('.status-strip.run h1').evaluate((n) => getComputedStyle(n).fontVariantNumeric)).toBe('tabular-nums');
   });
 
   test('a link that looks like a button has a button’s pointer', async ({ page }) => {

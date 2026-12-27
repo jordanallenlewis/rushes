@@ -7,7 +7,10 @@ test('home shows project state, source facts, and exactly one primary action', a
   const obs = page.locator('[data-take="obs-take"]');
   await expect(obs.getByTestId('project-status')).toHaveText('Not started');
   await expect(obs.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
-  await expect(obs.getByLabel('Sources')).toContainText('Camera');
+  await expect(obs.getByLabel('Sources')).toHaveCount(0);
+  await expect(obs.locator('.meta')).toContainText('3 files');
+  await page.locator('[data-take="sample-take"] .meta').click();
+  await expect(page).toHaveURL(/\/take\/sample-take\/[^/]+\/review$/);
 });
 
 test('project next action opens its start page', async ({ page }) => {

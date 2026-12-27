@@ -20,7 +20,7 @@
 </div>
 
 <style>
-  .rec { position: absolute; inset: 0; background: var(--c-surface); pointer-events: none; }
+  .rec { position: absolute; inset: 0; background: var(--c-media-bg); pointer-events: none; }
   .rec:not(.there) { opacity: 0; }
   img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   video:not(.exact) { visibility: hidden; }
