@@ -264,9 +264,23 @@ def _held(fake_hub, path):
     return asked, go
 
 
+@pytest.fixture
+def join_sign_ins():
+    """Finish this test's workers before the next test changes the hub and settings file."""
+    before = set(threading.enumerate())
+
+    def join(timeout=5):
+        for worker in set(threading.enumerate()) - before:
+            if worker.name == "hub-sign-in":
+                worker.join(timeout)
+                assert not worker.is_alive()
+
+    return join
+
+
 @pytest.mark.parametrize("end", ["/api/hub/signout", ANSWER, "/api/hub"])
 @pytest.mark.parametrize("path", ["/hub/v1/device/token", "/hub/v1/me"])
-def test_cancel_while_the_site_is_asked_signs_nobody_in(api, fake_hub, path, end):
+def test_cancel_while_the_site_is_asked_signs_nobody_in(api, fake_hub, path, end, join_sign_ins):
     fake_hub.tokens.clear()
     asked, go = _held(fake_hub, path)
     _post(api, "/api/hub/signin")
@@ -275,10 +289,7 @@ def test_cancel_while_the_site_is_asked_signs_nobody_in(api, fake_hub, path, end
     if end == "/api/hub":
         _post(api, end, {"enabled": True})
     go.set()
-    for _ in range(100):
-        time.sleep(0.05)
-        if not [t for t in threading.enumerate() if t.name == "hub-sign-in"]:
-            break
+    join_sign_ins()
     if hub.owes():  # it came while styles were off: the hub may be asked again only now
         assert end == "/api/hub"
         hub._rests.clear()
@@ -286,7 +297,7 @@ def test_cancel_while_the_site_is_asked_signs_nobody_in(api, fake_hub, path, end
     assert _get(api, "/api/hub")["signin"] is None and hub.account() == "" and fake_hub.tokens == set() and not hub.owes()
 
 
-def test_the_person_says_whose_account_it_is_before_anything_is_saved(api, fake_hub, monkeypatch):
+def test_the_person_says_whose_account_it_is_before_anything_is_saved(api, fake_hub, monkeypatch, join_sign_ins):
     """Whoever saw the code can confirm it with their own account, and would then own what is shared from here."""
     fake_hub.people[TOKEN] = "stranger"
     _post(api, "/api/hub/signin")
@@ -303,11 +314,8 @@ def test_the_person_says_whose_account_it_is_before_anything_is_saved(api, fake_
     _post(api, "/api/hub/signin")
     s = _until(api, "failed")
     assert s["signin"]["why"] == "no_answer" and hub.account() == ""
-    for _ in range(50):
-        if not fake_hub.tokens:
-            break
-        time.sleep(0.05)
-    assert not fake_hub.tokens
+    join_sign_ins(2.5)  # The worker returns the device code after the token is gone.
+    assert not fake_hub.tokens and not fake_hub.codes
 
 
 def test_no_leaves_who_was_signed_in_before(api, fake_hub):
@@ -326,7 +334,7 @@ def test_no_leaves_who_was_signed_in_before(api, fake_hub):
     assert _post(api, ANSWER, {"yes": True, "handle": "newer"})["handle"] == "newer" and fake_hub.tokens == {new}
 
 
-def test_a_second_sign_in_ends_the_first(api, fake_hub):
+def test_a_second_sign_in_ends_the_first(api, fake_hub, join_sign_ins):
     one, two = "rht_" + "1" * 43, "rht_" + "2" * 43
     fake_hub.tokens.clear()
     fake_hub.give, fake_hub.people = [one, two], {one: "older", two: "newer"}
@@ -335,6 +343,8 @@ def test_a_second_sign_in_ends_the_first(api, fake_hub):
     _post(api, "/api/hub/signin")
     assert fake_hub.tokens == set()
     assert _until(api, "confirm")["signin"]["handle"] == "newer" and fake_hub.tokens == {two}
+    _post(api, ANSWER, {"yes": False})
+    join_sign_ins()
 
 
 def test_a_sign_in_that_cannot_be_saved_is_given_back(api, fake_hub, monkeypatch):
