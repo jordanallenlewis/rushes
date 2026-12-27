@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import colorsys
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from ..phrases import FUNCTION_WORDS, half_phrase, shorten
+from ..phrases import FUNCTION_WORDS, half_phrase, needs_context, shorten
+from . import said
 
 FONT = Path(__file__).parents[1] / "data" / "fonts" / "Anton-Regular.ttf"
 BAND_OPACITY = 0.85
@@ -63,7 +65,19 @@ class BandResult:
 
 
 def _clean(word: str) -> str:
-    return re.sub(r"[^0-9A-Za-z%°+\-'/&?!.,:]", "", word).upper()
+    """The word in capitals, with the signs and letters that the bundled fonts have."""
+    return (
+        re.sub(r"[^\w%°+\-'/&?!.,:#×€$£@=]|_", "", "".join(filter(_drawn, word.replace("’", "'")))).upper().replace("Μ", "µ")
+    )  # 5 µm is no 5 Mm
+
+
+def _drawn(char: str) -> bool:
+    return not char.isalpha() or char in "µμ" or unicodedata.name(char, "").startswith("LATIN")
+
+
+def _whole(text: str) -> bool:
+    """Whether every letter can be drawn: a line with half a word, or without one of its words, says something else."""
+    return all(map(_drawn, text))
 
 
 def fit_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
@@ -186,7 +200,7 @@ _DANGLING = {
 
 def _usable_headline(words: list[str]) -> bool:
     """A headline from an edit's own text needs a content word, no repeated word and no split contraction ("WE RE")."""
-    bare = [re.sub(r"[^0-9A-Z]", "", word.upper()) for word in words]
+    bare = [re.sub(r"[\W_]", "", word.upper()) for word in words]
     bare = [word for word in bare if word]
     if any(word in _SPLIT_CONTRACTION or word.startswith("'") for word in bare):
         return False
@@ -214,18 +228,23 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = 
     """Deterministic headlines when no creative model answers (both styles), most specific first: the edit's own stat
     cards (the number and its line), then its title card, then the video title. Lower thirds and end cards (labels and
     credits) are never used. Each is a complete phrase of at most ``max_words`` words with ``_auto_accent`` accents; a text
-    that has none is left out. With no text left: one entry without words (the picture stands alone)."""
-    texts = [*card_texts(cues, "stat-card"), *card_texts(cues, "title-card"), title]
+    that has none, and a title card that nobody understands alone, is left out. With no text left: one entry without words (the picture stands alone)."""
+    title_cards = [text for text in card_texts(cues, "title-card") if not needs_context(text)]
+    texts = [*card_texts(cues, "stat-card"), *title_cards, title]
     out: list[tuple[list[str], set[int]]] = []
     seen: set[str] = set()
     for position, text in enumerate(texts):
         words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")]
+        full = len(words) if _whole(text) else 0
         words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
-        while len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
+        whole_title = position == len(texts) - 1 and len(words) == full
+        while not whole_title and len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
         if words:
             words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
+        if not full or (len(words) < full and said.cut_fault(key, text)):
+            continue
         if position < len(texts) - 1 and not _usable_headline(words):  # the title is the last resort
             continue
         if words and key not in seen:

@@ -6,7 +6,8 @@ The creative tier writes a small, validated direction for the deterministic thum
 
 `rushes.thumb-creative/2` contains a generic two-to-five-word `plate_topic` and six to ten options. Each option contains:
 
-- one to three uppercase headline lines, totalling two to four grounded words (five for a measured change that names its subject);
+- one to three uppercase headline lines, totalling two to four words (five for a measured change that names its subject) that the
+  video says in this order in one sentence, and that say something alone ([the rule](thumbnails.md#words-that-the-video-says));
 - exactly one emphasized line; code moves the emphasis to the line that carries the meaning;
 - a `white`, `hot`, or `cyan` role for each line;
 - the presenter's `subject_side`, with the headline placed opposite by the assembler;
@@ -46,7 +47,7 @@ people`).
 
 Rushes checks variety in proposal order. It compares sets of lowercase words, ignoring punctuation, possessives,
 a trailing plural s on words longer than three letters, and common connecting words when other words remain.
-Equal sets count as repeated wording, including two empty headlines. To estimate the hero object, it takes the
+Equal sets count as repeated wording; scenes without words repeat none. To estimate the hero object, it takes the
 opening phrase of `scene` (the after panel for a pair), stopping at punctuation or a setting word such as “on”
 or “against”. It removes common styling and filler words and words ending in “ing” or “ly”, then takes the last
 two remaining stems, using the full scene if the phrase yielded none. A shared stem or two empty sets count as
@@ -54,6 +55,7 @@ the same hero. This heuristic can miss synonyms and reject objects that share a 
 
 If fewer concepts pass than requested, the next prompt includes the accepted ideas, scenes and words and the
 validation errors. Up to two further calls share the original timeout, including repairs and tier failover.
+Words that the video does not say like that are dropped, and the scene stands without them.
 With no usable concept the stage keeps the recipe and records why.
 `thumbnails.creative.provider` chooses the tier as below (`none` turns the concept step off).
 

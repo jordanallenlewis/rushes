@@ -17,8 +17,9 @@ from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, Provider, ask_tiers
-from ..phrases import half_phrase, is_adverb, is_function, needs_context, shorten, whole_spans
+from ..phrases import half_phrase, is_adverb, is_function, needs_context, shorten, tokens, whole_spans
 from ..util import extract_json, log
+from . import said
 
 SCHEMA_ID = "rushes.thumb-creative/2"
 MAX_TITLE_CHARS = 300
@@ -228,7 +229,7 @@ Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genui
 
 Be strictly true to the video. EVERY headline word must appear in the supplied title, transcript, or on-screen text. Every numeral token, including a decade such as 1800S, must match a numeral token there verbatim (apart from headline capitalization). Never convert a spelled-out number to digits or digits to a word. Do not add clickbait unsupported by that data. Do not use a person's name unless it appears in the title. Prefer a hook that promises a concrete fact: a number with its noun, a contrast, or a result. Do not merely repeat the title or its first words as a topic label.
 
-Every headline must read as a natural English phrase: either a subject with a predicate or a plain noun phrase. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad) and "HISTORY OF" (dangling fragment). Good generic examples: "3 TREES SURVIVED" (number, noun, result) and "WINTER GARDEN" (plain noun phrase).
+Every headline must be said like that in the video: copy words that follow each other in ONE sentence, in their order (you may drop "a", "an", "the"). Never join words from different places, never drop an "only", "about" or "not". Someone who knows neither the video nor its title must understand it alone, so it is a whole claim, a question, or a number with what it counts. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad), "HISTORY OF" (dangling fragment), "WINTER GARDEN" and "OTHER SIDE" (scraps that say nothing). Good generic examples: "3 TREES SURVIVED" and "ONLY 9 TREES".
 
 For a number with a comparison or change, name what changed. Only these headlines may use a fifth word to include the subject. Use "RIVER 2 METERS HIGHER" or "CITY TRAINS 20 PERCENT FASTER", never just "20 PERCENT FASTER". Avoid a bare measurement followed by a past-tense verb. Put the verb first ("ROSE 2 METERS") or supply a subject ("RIVER ROSE 2 METERS").
 
@@ -254,6 +255,7 @@ class CreativeRequest:
     frame_repeated: bool = False
     person: bool = True  # False: a whole picture of the footage, which nobody presents
     stat_cards: list[str] = field(default_factory=list)  # the edit's own stat-card text: options built from it rank first
+    spoken: str = ""  # all that the edit says; empty: ``transcript_excerpt``, which may start and end in mid-sentence
 
 
 @dataclass
@@ -377,6 +379,12 @@ def _source_words(request: CreativeRequest) -> tuple[set[str], set[str]]:
         _stem(word) for word in _words(" ".join([request.title, *request.onscreen_text])) if word[:1].isupper() or word.isupper()
     }
     return grounded, named
+
+
+def said_fault(line: str, request: CreativeRequest) -> str | None:
+    """`said.fault` for a line about this video: its title, everything it says and the words on its cards."""
+    cards = [text for card in request.onscreen_text for text in (card, card.replace(" | ", " "))]
+    return said.fault(line, [request.title, request.spoken or request.transcript_excerpt, *cards, *request.stat_cards])
 
 
 def _source_exact_words(request: CreativeRequest) -> set[str]:
@@ -555,6 +563,8 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
         errors.append("headline merely repeats the title as a topic label; add a number, contrast, or claim")
     if words and (fragment := headline_fragment(words)):
         errors.append(fragment)
+    if words and (scrap := said_fault(" ".join(words), request)):
+        errors.append(scrap)
     if words and not request.person:
         errors.extend(_picture_errors(words, request))
 
@@ -683,15 +693,22 @@ def select_creative(data: dict[str, Any], request: CreativeRequest) -> dict[str,
 
 
 def _title_words(title: str) -> list[str]:
-    """At most four words of the title that are a complete phrase; else its longest content word, never a cut."""
+    """At most four words of the title that are a complete phrase, each word whole; else none."""
     words = title.split()
     found = shorten(words, 4) if half_phrase(words) is None else None
     part = " ".join(words[found[0] : found[1]] if found else [])
-    out = [word.upper() for word in re.findall(r"[A-Za-z0-9]+", part)]
-    if out and all(len(word) <= 14 for word in out):
-        return out
-    content = [w for w in re.findall(r"[A-Za-z0-9]+", title) if not is_function(w) and not w.isdigit() and len(w) <= 14]
-    return [max(content, key=len).upper()] if content else []
+    if not part or (len(part.split()) < len(words) and said.cut_fault(part, title)):
+        return []
+    if re.search(r"[%°+/&#×€$£@=]|(?<!\w)[-−]\d|\d[,:]\d", part):  # these lines have no signs: "3×3" would say 33
+        return []
+    out = [word.upper() for word in tokens(part)]
+    return out if all(len(word) <= 14 for word in out) else []
+
+
+def fits_plain(title: str) -> bool:
+    """Whether the plain layout shows a complete phrase of ``title`` with every word of it."""
+    lines = plain_creative(CreativeRequest(title, "", [], "", {}))["lines"]
+    return bool(words := _title_words(title)) and " ".join(line["text"] for line in lines) == " ".join(words)
 
 
 def plain_creative(request: CreativeRequest) -> dict[str, Any]:
@@ -825,6 +842,8 @@ def _ask_codex(
 
 def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeResult:
     """Ask the configured creative tier and return an honest plain fallback on failure."""
+    if not any(text.strip() for text in [request.title, request.transcript_excerpt, *request.onscreen_text]):
+        return CreativeResult(plain_creative(request), "fallback")  # no words could be true
     started = time.monotonic()
     settings = _creative_settings(cfg)
     provider = str(settings.get("provider", "auto"))

@@ -44,7 +44,7 @@ def _headline(brief):
 def test_a_grounded_option_from_a_stat_card_ranks_first():
     request = CreativeRequest(
         title="Moon Rocks Explained",
-        transcript_excerpt="The crew brought rocks home.",
+        transcript_excerpt="The crew brought rocks home. 12 rocks returned.",
         onscreen_text=["12 samples | returned"],
         frame_notes="",
         canvas={},
