@@ -279,9 +279,8 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                # a sentence named by its place is done with once it is applied: the next video has another last one
-                stays = [c for c in parsed["changes"] if "sid" not in c.get("decision", {})]
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], {**parsed, "changes": stays}, note), profile)
+                stays = directions.lasting(parsed)
+                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], stays, note), profile)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None

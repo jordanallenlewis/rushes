@@ -352,6 +352,12 @@ def named_in(parsed: dict) -> list[int]:
     return [d["sid"] for d in decisions if "sid" in d and d["id"].startswith("cut:")]
 
 
+def lasting(parsed: dict) -> dict:
+    """``parsed`` with what the feedback file keeps: a sentence named by its place is done with once it is applied, as the
+    next video has another last one."""
+    return {**parsed, "changes": [c for c in parsed.get("changes") or [] if "sid" not in c.get("decision", {})]}
+
+
 def _clause(s: str, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
     """One request matched whole by the grammar -> its changes, or why there are none."""
     for kind, pat in CLAUSES:
