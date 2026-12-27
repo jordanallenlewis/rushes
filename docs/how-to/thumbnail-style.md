@@ -26,7 +26,8 @@ rushes run my-take --profile my-look
 
 Each line says how many of the examples show it. A line that starts with `?` is a question. Answer it, or change anything else, with
 `--answer`, for example `--answer letters=serif --answer ink=#ffcc00 --answer light=leave`. `leave` keeps the setting of the profile.
-The colours are fitted to each other after your answers: a box always gets a colour the words stand out from.
+The colours are fitted to each other after your answers: a box gets a colour the words stand out from, unless you
+chose that colour or left it.
 
 You can also name the example videos themselves when their thumbnail is at hand: a picture of the same name beside the video
 (`film.jpg` or `film-thumbnail.jpg` for `film.mp4`), or the cover picture inside the file.

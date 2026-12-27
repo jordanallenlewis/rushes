@@ -238,6 +238,16 @@ def _picture(i: int) -> bytes:
     return buf.getvalue()
 
 
+def _sliver(size: tuple[int, int]) -> bytes:
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", size, "#336699").save(buf, "PNG")
+    return buf.getvalue()
+
+
 def test_example_thumbnails_are_read_one_by_one_and_saved(root, tmp_path, monkeypatch):  # noqa: F811
     set_home(monkeypatch, tmp_path / "home")
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
@@ -261,6 +271,9 @@ def test_example_thumbnails_are_read_one_by_one_and_saved(root, tmp_path, monkey
 def test_bad_example_thumbnails_are_refused(root, monkeypatch):  # noqa: F811
     c = make_client(root)
     assert not c.put("/api/look/thumbnail", content=b"no picture", headers=AUTH).json()["ok"]
+    for size in ((10, 40000), (100, 20000), (5000, 4)):
+        got = c.put("/api/look/thumbnail", content=_sliver(size), headers=AUTH)
+        assert got.status_code == 400 and "too long and thin" in got.json()["error"]["message"]
     assert not c.put("/api/look/thumbnail?set=nope", content=_picture(1), headers=AUTH).json()["ok"]
     video = _read(c, monkeypatch).json()["data"]["id"]
     assert not c.put(f"/api/look/thumbnail?set={video}", content=_picture(1), headers=AUTH).json()["ok"]

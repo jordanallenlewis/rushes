@@ -31,6 +31,10 @@ SETS = {
         "font": "Anton", "size": 210, "bold": 0, "ink": "0000D7FF", "edge": "00000000", "outline": 10, "box": 1, "align": 1, "at": (70, 680),
         "want": {"place": "bottom-left", "case": "upper", "behind": "stroke", "letters": "narrow", "ink": (255, 215, 0)},
     },
+    "book": {  # serifs, and nothing round the letters: the picture is dimmed instead
+        "font": "Instrument Serif", "size": 170, "bold": 0, "ink": "00FFFFFF", "edge": "00000000", "outline": 0, "box": 1, "align": 9, "at": (1220, 40), "dim": 0.3,
+        "want": {"place": "top-right", "case": "as_written", "behind": "shade", "letters": "serif", "ink": (255, 255, 255)},
+    },
 }  # fmt: skip
 
 
@@ -63,13 +67,18 @@ def example(name: str, i: int, folder: Path) -> np.ndarray:
     )
     (folder / "words.ass").write_text(text, encoding="utf-8")
     file, at = FRAMES[i % len(FRAMES)]
+    dim = f",colorchannelmixer=rr={s['dim']}:gg={s['dim']}:bb={s['dim']}" if "dim" in s else ""
     fonts = folder / "fonts"
     if not fonts.is_dir():  # only files libass can load by name
         fonts.mkdir()
-        for f in (FONTS / "Anton-Regular.ttf", FONTS / "inter" / "Inter-700.ttf"):
+        for f in (
+            FONTS / "Anton-Regular.ttf",
+            FONTS / "inter" / "Inter-700.ttf",
+            FONTS / "instrument-serif" / "InstrumentSerif-Regular.ttf",
+        ):
             (fonts / f.name).write_bytes(f.read_bytes())
     # run in the folder: a path in a filter needs signs of its own on every system
-    chain = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,setpts=PTS-STARTPTS,ass=words.ass:fontsdir=fonts"
+    chain = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,setpts=PTS-STARTPTS{dim},ass=words.ass:fontsdir=fonts"
     cmd = ["ffmpeg", "-v", "error", "-ss", str(at), "-i", str(REAL / file), "-vf", chain, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]  # fmt: skip
     out = subprocess.run(cmd, check=True, capture_output=True, cwd=folder).stdout
     return np.frombuffer(out, np.uint8).reshape(H, W, 3)

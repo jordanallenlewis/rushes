@@ -88,7 +88,7 @@ test('a locked kind of thumbnail is said before and after saving', async ({ page
   await page.route('**/api/look/picture', (route) => route.fulfill(ok({ picture: PIXEL, locked: ['Kind of thumbnail'], shows: false })));
   await page.route('**/api/look/save', (route) => route.fulfill(ok({ name: 'talking-head', path: 'x', open: [], kept: [], locked: ['thumbnails.style'], locked_titles: ['Kind of thumbnail'], shows: false })));
   await choose(page);
-  await expect(box(page).getByText('that is locked: this style will not show.')).toBeVisible();
+  await expect(box(page).getByText('what is locked keeps it so: this style will not show.')).toBeVisible();
   await box(page).getByLabel('Name').fill('My look');
   await box(page).getByRole('button', { name: 'Save as profile' }).click();
   await expect(page.getByText('so this style does not show.')).toBeVisible();

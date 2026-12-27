@@ -3014,7 +3014,7 @@ def _profile_thumbnails(args: argparse.Namespace) -> int:
                 lines.append(f"{said}: {', '.join(saved[name])}")
         if not saved["shows"]:
             lines.append(
-                "nothing of this shows yet: the thumbnails of this profile are not made in the style poster (thumbnails.style)"
+                "nothing of this shows: the thumbnails of this profile are not made in the style poster (thumbnails.style)"
             )
     else:
         lines += ["", "nothing was written: add --as NAME for a new profile, or --into NAME for one of your own"]

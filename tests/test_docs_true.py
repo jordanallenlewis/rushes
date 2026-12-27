@@ -587,3 +587,13 @@ def test_repository_links_with_queries_still_check_files_headings_and_lines(tmp_
 def test_the_index_says_which_links_ci_checks():
     page = " ".join((ROOT / "docs/README.md").read_text("utf-8").split())
     assert "outside" in page and "--urls" in page
+
+
+def test_the_poster_page_offers_the_places_the_settings_take():
+    from rushes.schema import SPEC
+
+    page = (ROOT / "docs/stages/thumbnails.md").read_text(encoding="utf-8")
+    line = next(part for part in page.split("\n- ") if part.startswith("**Place:**"))
+    offered = set(re.findall(r"`([a-z-]+)`", line)) - {"position"}
+    taken = set(SPEC["thumbnails"]["poster"][2]["properties"]["position"]["enum"])
+    assert offered - {"top-left"} == {p for p in taken if "-" not in p} and "top-left" in taken

@@ -156,7 +156,7 @@ def test_a_locked_kind_of_thumbnail_is_said(readings, own, capsys, monkeypatch, 
     Image.fromarray(thumb_sets.loud(0)).save(tmp_path / "a.png")
     assert main(["profile", "suggest", str(tmp_path / "a.png"), "--thumbnails", "--into", mine]) == 0
     out = capsys.readouterr().out
-    assert "because you locked them: thumbnails.style" in out and "nothing of this shows yet" in out
+    assert "because you locked them: thumbnails.style" in out and "nothing of this shows" in out
 
 
 def test_the_preview_shows_what_is_saved_locks_and_all(readings, own, monkeypatch):
@@ -206,3 +206,40 @@ def test_a_font_of_the_profile_shows_in_the_preview(readings, own, monkeypatch):
     keys = {"brand_values.font": "abril-fatface"} | _settings(T.propose(readings["loud"]), {"letters": "leave"}, prof)
     T.sketch(Image.new("RGB", (640, 360), "#445566"), lambda k: keys.get(k, prof.get(k)))
     assert used[0] == "abril-fatface"
+
+
+def test_pictures_without_words_leave_the_colours_of_an_own_box(own):
+    plain = {
+        "schema": T.SCHEMA,
+        "pictures": [T.read_picture(thumb_sets.scene(i, (90, 120, 80), (60, 90, 140)), nobody) for i in range(3)],
+    }
+    mine = own('[thumbnails]\nstyle = "poster"\n[thumbnails.poster]\nbehind = "box"\naccent = "#ffee00"')
+    for answers in ({}, {"words": "leave"}):
+        got = T.save(plain, into=mine, answers=answers)
+        assert ACCENT not in got["settings"] and profiles.load(mine).get(ACCENT) == "#ffee00"
+
+
+def test_a_colour_that_is_to_be_left_is_left(readings, own):
+    mixed = {"schema": T.SCHEMA, "pictures": readings["loud"]["pictures"] + readings["boxed"]["pictures"][:1]}
+    prof = profiles.load(own('[thumbnails.poster]\naccent = "#102040"'))
+    assert ACCENT not in _settings(T.propose(mixed), {"behind": "box", "accent": "leave"}, prof)
+    assert _settings(T.propose(mixed), {"behind": "box"}, prof)[ACCENT] == "#000000"
+
+
+def test_a_locked_poster_is_not_switched_on_alone(readings, own):
+    mine = own("", ("thumbnails.poster",))
+    before = profiles.load(mine).get(T.STYLE)
+    got = T.save(readings["loud"], into=mine)
+    assert got["settings"] == {} and not got["shows"] and profiles.load(mine).get(T.STYLE) == before != "poster"
+
+
+def test_the_preview_has_the_line_and_the_shape_of_the_profile(own, monkeypatch):
+    monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", nobody)
+    from rushes.thumbs import poster
+
+    asked = []
+    real = poster.render_poster
+    monkeypatch.setattr(poster, "render_poster", lambda *a, **k: (asked.append(a), real(*a, **k))[1])
+    prof = profiles.load(own('[thumbnails]\nwidth = 1080\nheight = 1920\n[thumbnails.poster]\ntext = "MY *LINE*"\nmax_words = 0'))
+    made = T.sketch(Image.new("RGB", (640, 360), "#445566"), prof.get)
+    assert made.size == (720, 1280) and asked[0][2] == ["MY", "LINE"]

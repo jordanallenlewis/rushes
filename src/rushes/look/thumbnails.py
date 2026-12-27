@@ -103,9 +103,9 @@ def is_picture(file: Path) -> bool:
 
 
 def _filled(im: Image.Image) -> tuple[Image.Image, np.ndarray]:
-    """A transparent picture on the ground that it stands out from most, so that black words are not lost on black, and
+    """An RGBA picture on the ground that it stands out from most, so that black words are not lost on black, and
     where it has something."""
-    rgba = np.asarray(im.convert("RGBA"), np.uint8)
+    rgba = np.asarray(im, np.uint8)
     there = rgba[..., 3] >= 128
     ground = 0
     if not there.all() and there.any():
@@ -143,19 +143,23 @@ def open_picture(data: bytes | Path) -> Picture:
                     f"the picture is too long and thin for a thumbnail ({im.width}x{im.height})",
                     fix=f"give one whose longer side is at most {LONGEST:g} times the shorter one",
                 )
-            im = ImageOps.exif_transpose(im)
-            if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
-                im, there = _filled(im)
-            elif im.mode.startswith("I"):  # 16 bits of grey: Pillow would cut them off at white
+            im.load()
+            try:
+                ImageOps.exif_transpose(im, in_place=True)  # a copy of 50 megapixels is 200 MB
+            except Exception:  # noqa: BLE001, S110 - a damaged note about the camera: the picture itself is whole
+                pass
+            if im.mode.startswith("I"):  # 16 bits of grey: Pillow would cut them off at white
                 im = Image.fromarray((np.asarray(im) >> 8).clip(0, 255).astype(np.uint8))
-            im = im.convert("RGB")
+            clear = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
+            enlarged = max(1.0, SIDE / im.width)
+            size = SIDE, max(1, round(im.height * SIDE / im.width))
+            mode = "RGBA" if clear else "RGB"
+            im = (im if im.mode == mode else im.convert(mode)).resize(size, Image.Resampling.LANCZOS)
+            if clear:
+                im, there = _filled(im)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
         raise RushesError("usage", wrong, fix="give a JPEG, PNG or WebP file") from e
-    size = SIDE, max(1, round(im.height * SIDE / im.width))
-    rgb = np.asarray(im.resize(size, Image.Resampling.LANCZOS), np.uint8)
-    if there is not None:
-        there = None if there.all() else cv2.resize(there.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
-    return Picture(rgb, max(1.0, SIDE / im.width), there)
+    return Picture(np.asarray(im, np.uint8), enlarged, None if there is None or there.all() else there)
 
 
 def of_video(video: Path) -> Path | bytes | None:
@@ -218,7 +222,7 @@ def _drawn(rgb: np.ndarray, r: L.Row, enlarged: float) -> bool:
     inks, heights = [], []
     for c in r.letters:
         deep = cv2.distanceTransform(np.pad(c.mask, 1).astype(np.uint8), cv2.DIST_L2, 3)[1:-1, 1:-1]
-        core = deep >= min(1.0 + soft, 0.6 * float(deep.max()))
+        core = deep >= min(1.0 + soft, 0.6 * float(np.max(deep)))
         if core.sum() > 8:
             inks.append(rgb[c.y : c.y + c.h, c.x : c.x + c.w][core].astype(np.float32))
             heights.append(np.nonzero(core)[0] + c.y)
@@ -301,6 +305,11 @@ def _headline(rgb: np.ndarray, enlarged: float = 1.0) -> list[L.Row]:
     for m in doubtful:  # the gaps of another line, or its letters cut out with the edge round them: they are in there
         if not any(L._over(m, r) for r in found) and (apart(ink(m), ink(main)) < 20 or _gaps(rgb, m, main)):
             found += [r for r in [_letters_there(rgb, m, main.light, enlarged)] if r]
+    lines: list[L.Row] = []
+    for r in sorted(found, key=L.worth, reverse=True):  # a line that was found twice, or in part once more, is one line
+        if not any(L._over(r, o) for o in lines):
+            lines.append(r)
+    found = sorted(lines, key=lambda r: r.base)
 
     def near(r: L.Row) -> bool:
         beside = min(r.x1, main.x1) < max(r.x0, main.x0) and apart(ink(r), ink(main)) > 30 and L.worth(r) < 2.5
@@ -771,13 +780,16 @@ def _belong(doc: dict, answers: dict[str, Any], keys: dict[str, Any], ends_as: C
     ink, accent, behind = KEY + "text_color", KEY + "accent", KEY + "behind"
     text = str(ends_as(ink) or "#ffffff").lower()
     ours = behind in keys and ends_as(behind) == keys[behind]
+    if not {ink, accent, behind} & keys.keys():  # examples without words say nothing about their colours
+        return {k for k in keys if keys[k] != was.get(k)}
     if ends_as(behind) == "box":
-        if picks.get("accent") == "none":  # "none" speaks of the words; the box needs a colour of its own
+        # "none" speaks of the words, the box needs a colour of its own; and what is to be left is left
+        if picks.get("accent") in ("none", "leave"):
             keys.pop(accent, None)
-        box = str(ends_as(accent) if accent in keys or not ours else "").lower()
+        box = str(ends_as(accent) if accent in keys or not ours or picks.get("accent") == "leave" else "").lower()
         # words and box both as the examples have them: the painter keeps the box and moves the words
         measured = "accent" not in picks and "ink" not in answers and ink in keys and ends_as(ink) == keys[ink]
-        named_by_person = str(answers.get("accent", "none")) not in ("none", "same")
+        named_by_person = str(answers.get("accent", "none")) not in ("none", "same")  # a colour, "auto" or "leave"
         known = parse_hex(box)
         clash = known is not None and contrast_ratio(known, M.Manner(text_color=text).ink) < MIN_CONTRAST
         if not named_by_person and (not box or (clash and not measured)):
@@ -810,12 +822,14 @@ def proposed(doc: dict, answers: dict[str, Any] | None, prof: Any) -> tuple[list
             why = "the settings under thumbnails.poster need it" if k == STYLE else "goes with the other colours"
         rows.append({"key": k, "current": prof.get(k), "proposed": v, "why": why, "row": x["id"], "title": x["title"]})
     rows, held = profile_proposal.locked(prof, rows)
+    if held and not any(r["key"].startswith(KEY) for r in rows):  # all of the style is locked: another kind alone is none of it
+        rows = [r for r in rows if r["key"] != STYLE]
     held = [r | {"title": "Kind of thumbnail"} if r["key"] == STYLE else r for r in held if r["proposed"] != r["current"]]
     return rows, held, left
 
 
 def shows(rows: list[dict], prof: Any) -> bool:
-    """Whether the profile makes thumbnails that these settings change: a locked style of another kind does not."""
+    """Whether the thumbnails of the profile are of the kind that these settings change; what is locked can keep them from it."""
     return next((r["proposed"] for r in rows if r["key"] == STYLE), prof.get(STYLE)) == "poster"
 
 
@@ -906,15 +920,21 @@ def sketch(
     poster = {k: get(KEY + k) for k in names}
     m = M.Manner.of(poster)
     most = 3 if poster["max_words"] is None else int(poster["max_words"])
+    fixed = str(get(KEY + "text") or "")
+    if fixed:  # the profile's own line is written also in a style without words
+        words, most = fixed, max(1, most)
     line, accent = headline_words([], words, "", max(1, most)) if most else ([], set())
-    line = M.as_written(line, [words.title().replace("*", "")]) if m.case != "upper" else line
+    line = M.as_written(line, [(words if fixed else words.title()).replace("*", "")]) if m.case != "upper" else line
     look = str(poster["look"] or "bold")
     font = resolve_font(str(poster["font"] or get("brand_values.font") or ""), folder, look)[0]  # as the thumbnails stage does
     faces = [
         [f[0] * still.width, f[1] * still.height, f[2] * still.width, f[3] * still.height] for f in detect_faces(still) or []
     ]
+    size = int(get("thumbnails.width") or 1280), int(get("thumbnails.height") or 720)
+    k = min(1.0, 1280 / max(size))
+    canvas = round(size[0] * k), round(size[1] * k)
     return render_poster(
-        np.asarray(still.convert("RGB"), np.uint8), (1280, 720), line, accent, faces=faces, look=look,
+        np.asarray(still.convert("RGB"), np.uint8), canvas, line, accent, faces=faces, look=look,
         position=str(poster["position"] or "auto"), accent=str(poster["accent"] or "auto"),
         font=font, number=str(poster["number"] or ""),
         crop=str(poster["crop"] or "frame"), max_words=max(most, len(line), 1), ocr=False, manner=m,

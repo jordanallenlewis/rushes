@@ -151,7 +151,10 @@ class Looks:
             more = {"locked": list(dict.fromkeys(r["title"] for r in held)), "shows": thumbs.shows(rows, base)}
         else:
             keys = propose.merged(propose.chosen(doc, answers)[0])
-        wide = keys.get("render.width", 1920) / keys.get("render.height", 1080)
+        if small:
+            wide = (base.get("thumbnails.width") or 1280) / (base.get("thumbnails.height") or 720)
+        else:
+            wide = keys.get("render.width", 1920) / keys.get("render.height", 1080)
         file = spec.example_source() / "take.mp4"
         if still is None and file.is_file():
             still = media.frame_png(file, 1.8, 720)

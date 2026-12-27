@@ -152,7 +152,7 @@
         {#each bad as b (b)}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{b}</span></p>{/each}
         <p class="sum" data-testid="thumbs-summary">{read.summary}</p>
         {#if locked.length}<p class="sum" data-testid="thumbs-locked">You locked these in this profile, so they stay as they are: {locked.join(', ')}.</p>{/if}
-        {#if !shows}<p class="bad" role="status"><Icon name="warn" size={14} /><span>{locked.length ? 'This profile makes another kind of thumbnail, and that is locked: this style will not show.' : 'Nothing is chosen yet, so this profile keeps its own kind of thumbnail.'}</span></p>{/if}
+        {#if !shows}<p class="bad" role="status"><Icon name="warn" size={14} /><span>{locked.length ? 'This profile makes another kind of thumbnail, and what is locked keeps it so: this style will not show.' : 'Nothing is chosen yet, so this profile keeps its own kind of thumbnail.'}</span></p>{/if}
         {#each [over, problem].filter(Boolean) as p (p)}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{p}</span></p>{/each}
       </div>
       <div class="found">

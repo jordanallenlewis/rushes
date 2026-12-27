@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-import resource
+import subprocess
 import sys
 
 import numpy as np
@@ -94,17 +94,22 @@ def others(tmp_path_factory):  # noqa: ANN001, ANN202
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("width", [0, 640, 480])
+@pytest.mark.parametrize("width", [0, 640, 480, 320])
 @pytest.mark.parametrize("name", list(thumb_sets_other.SETS))
 def test_words_that_another_program_set_on_real_footage_are_read(others, name, width):
     want = thumb_sets_other.SETS[name]["want"]
     doc = _doc([_read(jpeg(p, width)) for p in others[name]])
     got = {id: _row(doc, id)["pick"] for id in ("place", "case", "behind", "letters", "words")}
+    if width == 320 and name == "book":  # there a serif is less than a pixel: asked, and not guessed
+        assert got.pop("letters") in (None, want["letters"])
+        got["letters"] = want["letters"]
     assert got == {k: want[k] for k in ("place", "case", "behind", "letters")} | {"words": "same"}, doc["summary"]
     keys = chosen(doc)[0]
     assert apart(rgb_of(keys[T.KEY + "text_color"]), want["ink"]) < 6
     if "plate" in want:
         assert apart(rgb_of(keys[T.KEY + "accent"]), want["plate"]) < 6
+    if width != 320:
+        assert keys[T.KEY + "max_words"] == 3
 
 
 @ffmpeg_only
@@ -128,13 +133,11 @@ def test_letters_in_a_slope_of_colours_are_letters():
 
 # ----------------------------------------------------------------------------------------------- shapes, ground, 16 bits
 @pytest.mark.parametrize("size", SHAPES)
-def test_a_sliver_is_refused_before_it_is_scaled(size, tmp_path, capsys):
+def test_a_sliver_is_refused_before_it_is_scaled(size, tmp_path, capsys, monkeypatch):
     data = _png(Image.new("RGB", size, "#336699"))
-    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if sys.platform == "linux" else 0
+    monkeypatch.setattr(Image.Image, "resize", lambda *_a, **_k: pytest.fail("it was scaled"))
     with pytest.raises(RushesError, match="too long and thin"):
         T.open_picture(data)
-    if before:
-        assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 100 << 10  # KB
     file = tmp_path / "sliver.png"
     file.write_bytes(data)
     assert main(["profile", "suggest", str(file), "--thumbnails"]) != 0
@@ -199,6 +202,55 @@ def test_a_coloured_edge_is_said_with_what_comes_instead():
         assert _row(doc, "behind")["pick"] == "stroke"
         said = [c for c in doc["cannot"] if c["part"] == "behind"]
         assert ("red" in _row(doc, "behind")["says"] and "drawn black" in said[0]["instead"]) if name else not said
+
+
+@pytest.mark.parametrize("width", [0, 640, 480])
+@pytest.mark.parametrize("font", ["anton", "inter"])
+def test_dark_words_with_a_light_edge_are_counted_once(font, width):
+    ground = thumb_sets.scene(300, (120, 150, 170), (150, 120, 100))
+    for lines, words in ((["HOW TO FIX", "A FLAT TYRE"], (5, 6)), (["COLD WATER", "SWIM"], (3, 3))):
+        for ink, edge in (((15, 15, 15), (255, 255, 255)), ((255, 255, 255), (0, 0, 0))):
+            got = _read(jpeg(thumb_sets.write(ground, lines, font, 130, (60, 80), ink, stroke=11, edge=edge), width))
+            assert words[0] <= got["words"] <= words[1] and got["case"] == "upper", (lines, ink, got)
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_a_damaged_note_about_the_camera_does_not_matter():
+    exif = Image.Exif()
+    exif[0x0112], exif[0x011A] = 6, 72.0
+    good = _png(Image.fromarray(thumb_sets.loud(0)), format="JPEG", exif=exif.tobytes())
+    start = good.index(b"Exif")
+    for at in range(start + 6, start + 60):  # every way to damage it is a picture or a plain refusal
+        for value in (0, 5, 255):
+            data = good[:at] + bytes([value]) + good[at + 1 :]
+            try:
+                assert T.open_picture(data).rgb.shape[1] == T.SIDE
+            except RushesError:
+                pass
+
+
+def test_sixteen_bits_with_a_transparent_grey_are_read():
+    deep = np.asarray(Image.fromarray(thumb_sets.loud(0)).convert("L"), np.uint16) * 257
+    got = _read(_png(Image.fromarray(deep), transparency=1))
+    assert got["words"] == 2 and got["light"] < 60
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads the memory of a process as Linux gives it")
+def test_a_large_transparent_picture_is_scaled_before_it_is_filled(tmp_path):
+    file = tmp_path / "large.png"
+    Image.new("RGBA", (4080, 12200), (200, 30, 30, 120)).save(file, compress_level=1)
+    code = (
+        "import resource, sys; from pathlib import Path; from rushes.look import thumbnails as T; T.open_picture(Path(sys.argv[1]));"
+        "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10)"
+    )
+    assert (
+        int(
+            subprocess.run(
+                [sys.executable, "-c", code, str(file)], check=True, capture_output=True, text=True, cwd=tmp_path
+            ).stdout
+        )
+        < 800
+    )
 
 
 # ------------------------------------------------------------------------------------------------- files and privacy
