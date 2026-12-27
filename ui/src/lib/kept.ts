@@ -1,61 +1,100 @@
 // What somebody decided or typed on a project and has not saved, kept by this browser until it is: after a reload, and
-// in a new tab once the old one was closed. The tab's own copy comes first, so two tabs open side by side each keep
-// theirs. Never a cookie: it is the person's words, and other local servers can read those (lib/prefs.ts). It belongs to
-// the address of the studio, like a transfer that was cut off (lib/uploads.svelte.ts).
+// in a new tab once the old one was closed. Every tab has a copy of its own. Another one takes it over only when that tab
+// has let go of the project (or has not been heard of for a while), and then it is the only one that has it: so two tabs
+// lose nothing of each other, and what was sent or taken back in one does not come back from the other. Never a cookie:
+// it is the person's words, and other local servers can read those (lib/prefs.ts). It belongs to the address of the
+// studio, like a transfer that was cut off (lib/uploads.svelte.ts).
 import type { Feedback, FeedbackDecision } from './types';
 
 export type Part = 'unsaved' | 'typing';
+interface Kept { at: number; seen: number; open: boolean; value: unknown }
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000; // after a month nobody comes back for it
-const name = (part: Part, take: string, profile: string) => `rushes.${part}.${take}/${profile}`;
-/** What this tab wrote last or took over: it never clears what another tab keeps. */
-const mine = new Map<string, string>();
+const LOST_MS = 5 * 60 * 1000; // a tab that ended without a word (a crash); one in the background still says so once a minute
+const PARTS = ['unsaved', 'typing'] as const;
+const start = (part: Part, take: string, profile: string) => `rushes.${part}.${take}/${profile}#`;
 
-function read(store: () => Storage, key: string): { at: number; value: unknown; raw: string } | null {
+let here = '';
+/** This tab's own name: the same after a reload, another one in a new tab. */
+function tab(): string {
   try {
-    const raw = store().getItem(key);
-    const kept = raw ? (JSON.parse(raw) as { at?: number; value?: unknown }) : null;
-    return raw && kept && typeof kept.at === 'number' && kept.value && Date.now() - kept.at < KEEP_MS ? { at: kept.at, value: kept.value, raw } : null;
+    here = sessionStorage.getItem('rushes.tab') ?? '';
+    if (!here) sessionStorage.setItem('rushes.tab', (here = Math.random().toString(36).slice(2, 10)));
+  } catch {
+    here ||= Math.random().toString(36).slice(2, 10); // private mode: until the page closes
+  }
+  return here;
+}
+function read(key: string): Kept | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as Kept | null;
+    return kept && typeof kept.at === 'number' && kept.value && Date.now() - kept.at < KEEP_MS ? kept : null;
   } catch {
     return null; // private mode, or not ours
   }
 }
+function write(key: string, kept: Kept | null): void {
+  try {
+    if (kept) localStorage.setItem(key, JSON.stringify(kept));
+    else localStorage.removeItem(key);
+  } catch {
+    /* private mode, or no room: the page asks before it closes */
+  }
+}
+function keys(prefix: string): string[] {
+  try { return Object.keys(localStorage).filter((k) => k.startsWith(prefix)); } catch { return []; }
+}
 
-export function readKept<T>(part: Part, take: string, profile: string): T | null {
-  const key = name(part, take, profile);
-  const kept = read(() => sessionStorage, key) ?? read(() => localStorage, key);
-  if (!kept) return null;
-  mine.set(key, kept.raw);
-  return kept.value as T;
+/** What this tab kept before a reload, else what closed tabs left: oldest first, and from now on this tab's. */
+export function takeKept<T>(part: Part, take: string, profile: string): T[] {
+  const prefix = start(part, take, profile);
+  const own = read(prefix + tab());
+  if (own) return [own.value as T];
+  const left: Kept[] = [];
+  for (const key of keys(prefix)) {
+    const kept = read(key);
+    if (!kept) write(key, null); // too old, or broken
+    else if (!kept.open || Date.now() - (kept.seen ?? 0) > LOST_MS) {
+      left.push(kept);
+      write(key, null);
+    }
+  }
+  return left.sort((a, b) => a.at - b.at).map((k) => k.value as T);
 }
 
 export function writeKept(part: Part, take: string, profile: string, value: unknown): void {
-  const key = name(part, take, profile);
-  const raw = value ? JSON.stringify({ at: Date.now(), value }) : '';
-  for (const store of [() => sessionStorage, () => localStorage]) {
-    try {
-      if (raw) store().setItem(key, raw);
-      else if (store().getItem(key) === mine.get(key)) store().removeItem(key);
-    } catch {
-      /* private mode, or no room: the page asks before it closes */
-    }
-  }
-  if (raw) mine.set(key, raw);
-  else mine.delete(key);
+  const now = Date.now();
+  write(start(part, take, profile) + tab(), value ? { at: now, seen: now, open: true, value } : null);
 }
 
-/** A project that is gone takes its unsaved words along: a new one of the same name starts empty. */
-export function dropKept(take: string, profile: string): void {
-  for (const part of ['unsaved', 'typing'] as const) {
-    for (const store of [() => sessionStorage, () => localStorage]) {
-      try { store().removeItem(name(part, take, profile)); } catch { /* private mode */ }
-    }
+/** This tab still has the project open, or lets go of it (it closes, or goes to another one). */
+export function markKept(take: string, profile: string, open: boolean): void {
+  for (const part of PARTS) {
+    const key = start(part, take, profile) + tab();
+    const kept = read(key);
+    if (kept) write(key, { ...kept, open, seen: Date.now() });
   }
+}
+
+/** A project that is gone takes its unsaved words along: a new one of the same name starts empty. Undo brings both back. */
+const gone = new Map<string, [string, Kept][]>();
+export function dropKept(take: string, profile: string): void {
+  const had: [string, Kept][] = [];
+  for (const key of PARTS.flatMap((part) => keys(start(part, take, profile)))) {
+    const kept = read(key);
+    if (kept) had.push([key, { ...kept, open: false }]);
+    write(key, null);
+  }
+  gone.set(`${take}/${profile}`, had);
+}
+export function bringKept(take: string, profile: string): void {
+  for (const [key, kept] of gone.get(`${take}/${profile}`) ?? []) if (!read(key)) write(key, kept);
+  gone.delete(`${take}/${profile}`);
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** `now` plus what `mine` changed against `base`: the unsaved choices, on a file that somebody saved in the meantime.
- *  Both sides stay; where both changed one decision or one value, the unsaved one counts. */
+ *  Both sides stay; where both changed one decision or one value, the unsaved one counts (`clashes` says how many). */
 export function rebase(base: Feedback, mine: Feedback, now: Feedback): Feedback {
   function keyed<T>(b: Record<string, T>, m: Record<string, T>, n: Record<string, T>): Record<string, T> {
     const out: Record<string, T> = {};
@@ -80,4 +119,10 @@ export function rebase(base: Feedback, mine: Feedback, now: Feedback): Feedback 
     ...(text ? { text } : {}),
     ...(Object.keys(profile).length ? { profile } : {}),
   };
+}
+
+/** How many decisions both sides answered, and differently. */
+export function clashes(base: Feedback, mine: Feedback, now: Feedback): number {
+  const answer = (f: Feedback, id: string) => { const d = f.decisions?.find((x) => x.id === id); return d && { ...d, note: undefined }; };
+  return (mine.decisions ?? []).filter(({ id }) => !same(answer(base, id), answer(mine, id)) && !same(answer(base, id), answer(now, id)) && !same(answer(mine, id), answer(now, id))).length;
 }

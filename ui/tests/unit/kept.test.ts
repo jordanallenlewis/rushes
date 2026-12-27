@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/lib/app.svelte';
-import { dropKept, readKept, rebase, writeKept } from '../../src/lib/kept';
+import { bringKept, clashes, dropKept, rebase, takeKept, writeKept } from '../../src/lib/kept';
 import { addNote, vote, type Decision } from '../../src/lib/reviewModel';
 import { Session } from '../../src/lib/session.svelte';
 import type { Feedback } from '../../src/lib/types';
@@ -10,7 +10,8 @@ const caption = { id: 'caption:4a7c19e2b0', rev: 'r2' } as Decision;
 const file = (more: Partial<Feedback> = {}): Feedback => ({ schema: 'rushes.feedback/1', decisions: [], notes: [], ...more });
 const serve = (f: Feedback) => vi.spyOn(app.client, 'feedback').mockResolvedValue(f);
 /** What a new tab finds: the browser's storage, none of the old tab's. */
-const closeTab = () => sessionStorage.clear();
+const closeTab = (...open: Session[]) => { for (const s of open) s.hold(false); sessionStorage.clear(); };
+const kept = () => Object.keys(localStorage).filter((k) => k.startsWith('rushes.unsaved.'));
 async function open(take = 't') { const s = new Session(take, 'p'); await s.loadFeedback(); return s; }
 const asks = (s: Session) => { const e = { preventDefault: vi.fn() }; s.leaving(e); return e.preventDefault.mock.calls.length > 0; };
 
@@ -21,7 +22,7 @@ describe('what was decided in Review and not saved', () => {
     serve(file());
     const s = await open();
     s.edit((fb, changes) => ({ fb: addNote(vote(fb, cut, 'reject'), 3, 'shorter here'), changes }));
-    closeTab();
+    closeTab(s);
     const again = await open();
     expect(again.fb.votes[cut.id].action).toBe('reject');
     expect(again.fb.notes).toEqual([{ t: 3, text: 'shorter here' }]);
@@ -36,17 +37,17 @@ describe('what was decided in Review and not saved', () => {
     const s = await open();
     s.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
     await s.saveFeedback();
-    expect(readKept('unsaved', 't', 'p')).toBeNull();
+    expect(kept()).toEqual([]);
     s.edit((fb, changes) => ({ fb: vote(fb, caption, 'reject'), changes }));
     s.undo();
-    expect(readKept('unsaved', 't', 'p')).toBeNull();
+    expect(kept()).toEqual([]);
   });
 
   it('comes back beside what somebody else saved meanwhile', async () => {
     serve(file({ notes: [{ t: 1, text: 'old' }] }));
     const s = await open();
     s.edit((fb, changes) => ({ fb: addNote(vote(fb, cut, 'reject'), 3, 'mine'), changes }));
-    closeTab();
+    closeTab(s);
     serve(file({ decisions: [{ id: caption.id, rev: 'r2', action: 'approve' }], notes: [{ t: 2, text: 'theirs' }] }));
     const again = await open();
     expect(Object.fromEntries(Object.entries(again.fb.votes).map(([k, v]) => [k, v.action]))).toEqual({ [cut.id]: 'reject', [caption.id]: 'approve' });
@@ -57,7 +58,7 @@ describe('what was decided in Review and not saved', () => {
     serve(file());
     const s = await open();
     s.edit((fb, changes) => ({ fb: addNote(vote(vote(fb, cut, 'reject'), caption, 'reject'), 3, 'mine'), changes }));
-    closeTab();
+    closeTab(s);
     const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
     const again = await open();
     again.checkBack(new Set([caption.id]));
@@ -73,26 +74,80 @@ describe('what was decided in Review and not saved', () => {
     serve(file());
     const s = await open();
     s.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
-    closeTab();
+    closeTab(s);
     serve(file({ decisions: [{ id: cut.id, rev: 'r1', action: 'reject' }] }));
     const again = await open();
     expect(again.fb.dirty).toBe(false);
     expect(again.canUndo).toBe(false);
   });
 
-  it('two tabs each keep their own, and one that has nothing clears nothing', async () => {
+  it('two tabs lose nothing of each other, and a third that only looks takes nothing from an open one', async () => {
     serve(file());
-    const first = await open();
-    const second = await open();
-    first.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
-    const kept = localStorage.getItem('rushes.unsaved.t/p');
-    second.keepTyping();
-    vi.resetModules(); // another tab has its own copy of the page
-    const { Session: Other } = await import('../../src/lib/session.svelte');
-    const { app: theirs } = await import('../../src/lib/app.svelte');
-    vi.spyOn(theirs.client, 'feedback').mockRejectedValue(new Error('away'));
-    await new Other('t', 'p').loadFeedback();
-    expect(localStorage.getItem('rushes.unsaved.t/p')).toBe(kept);
+    const a = await open();
+    a.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    const first = sessionStorage.getItem('rushes.tab')!;
+    sessionStorage.clear(); // a second tab, while the first is open
+    const b = await open();
+    expect(b.fb.dirty).toBe(false);
+    b.edit((fb, changes) => ({ fb: vote(fb, caption, 'reject'), changes }));
+    closeTab(b);
+    sessionStorage.setItem('rushes.tab', first);
+    closeTab(a);
+    expect(Object.keys((await open()).fb.votes).sort()).toEqual([caption.id, cut.id]);
+  });
+
+  it('what one tab took back does not come back from another that was open beside it', async () => {
+    serve(file());
+    const a = await open();
+    a.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    const first = sessionStorage.getItem('rushes.tab')!;
+    sessionStorage.clear();
+    closeTab(await open()); // opened, looked, closed
+    sessionStorage.setItem('rushes.tab', first);
+    a.undo();
+    closeTab(a);
+    expect((await open()).fb.dirty).toBe(false);
+  });
+
+  it('a tab that ended without a word is taken over after a while', async () => {
+    vi.useFakeTimers();
+    serve(file());
+    const a = await open();
+    a.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    sessionStorage.clear();
+    vi.setSystemTime(Date.now() + 6 * 60 * 1000);
+    expect((await open()).fb.votes[cut.id].action).toBe('reject');
+  });
+
+  it('something chosen before the file was read, or when it could not be, does not replace what was kept', async () => {
+    serve(file());
+    const s = await open();
+    s.edit((fb, changes) => ({ fb: vote(vote(fb, cut, 'reject'), caption, 'reject'), changes }));
+    const slow = new Session('t', 'p'); // reloaded: the answer is not here yet
+    slow.edit((fb, changes) => ({ fb: addNote(fb, 0, 'quick'), changes }));
+    await slow.loadFeedback();
+    expect([Object.keys(slow.fb.votes).length, slow.fb.notes.length]).toEqual([2, 1]);
+    vi.spyOn(app.client, 'feedback').mockRejectedValue(new Error('away'));
+    const cannot = new Session('t', 'p');
+    await cannot.loadFeedback();
+    cannot.edit((fb, changes) => ({ fb: addNote(fb, 1, 'more'), changes }));
+    serve(file());
+    const last = await open();
+    expect([Object.keys(last.fb.votes).length, last.fb.notes.map((n) => n.text)]).toEqual([2, ['quick', 'more']]);
+  });
+
+  it('says so when somebody else saved another answer to the same choice', async () => {
+    serve(file());
+    const s = await open();
+    s.edit((fb, changes) => ({ fb: vote(fb, cut, 'reject'), changes }));
+    closeTab(s);
+    serve(file({ decisions: [{ id: cut.id, rev: 'r1', action: 'approve', note: 'keep it' }] }));
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
+    const again = await open();
+    expect(again.fb.votes[cut.id].action).toBe('reject');
+    expect(toast.mock.calls[0][1]).toContain('Somebody else saved another answer to one of your unsaved choices.');
+    again.undo();
+    expect(again.fb.votes[cut.id]).toMatchObject({ action: 'approve', note: 'keep it' });
   });
 });
 
@@ -103,7 +158,7 @@ describe('words in a box that were not sent', () => {
     s.draft = 'could you make the';
     s.point = { at: 7, id: cut.id, label: 'Piece 3' };
     s.keepTyping();
-    closeTab();
+    closeTab(s);
     const again = new Session('t', 'p');
     expect([again.note, again.draft, again.point]).toEqual([{ at: 4.2, text: 'the dog is' }, 'could you make the', { at: 7, id: cut.id, label: 'Piece 3' }]);
     expect(new Session('other', 'p').note).toBeNull();
@@ -135,12 +190,23 @@ describe('leaving the page', () => {
     expect(asks(s)).toBe(false);
   });
 
+  it('a caption that was being corrected when the tab ended comes back as a change', async () => {
+    serve(file());
+    const s = await open();
+    s.caption = { of: { id: caption.id, rev: 'r2', text: 'Old words', t0: 4, t1: 5 }, text: 'New words' };
+    s.keepTyping();
+    closeTab(s);
+    const again = await open();
+    expect(again.changes[0]).toMatchObject({ id: caption.id, fb: { text: 'New words' } });
+    expect(again.caption).toBeNull();
+  });
+
   it('a field that adds its words when it is left does it first', async () => {
     serve(file());
     const s = await open();
     s.finish.add(() => s.edit((fb, changes) => ({ fb, changes: [...changes, { id: caption.id, rev: 'r2', fb: { text: 'New words' }, label: 'x' }] })));
     expect(asks(s)).toBe(true);
-    closeTab();
+    closeTab(s);
     expect((await open()).changes[0].fb).toEqual({ text: 'New words' });
   });
 });
@@ -150,13 +216,17 @@ describe('the storage', () => {
     vi.useFakeTimers();
     writeKept('typing', 't', 'p', { message: 'x' });
     vi.setSystemTime(Date.now() + 31 * 24 * 60 * 60 * 1000);
-    expect(readKept('typing', 't', 'p')).toBeNull();
+    expect(takeKept('typing', 't', 'p')).toEqual([]);
     writeKept('typing', 't', 'p', { message: 'x' });
     dropKept('t', 'p');
-    expect(readKept('typing', 't', 'p')).toBeNull();
+    expect(takeKept('typing', 't', 'p')).toEqual([]);
+    bringKept('t', 'p'); // Undo
+    expect(takeKept('typing', 't', 'p')).toEqual([{ message: 'x' }]);
+    dropKept('t', 'p');
     for (const bad of ['{', '3', 'null', '{"at":"x"}']) {
-      localStorage.setItem('rushes.typing.t/p', bad);
-      expect(readKept('typing', 't', 'p')).toBeNull();
+      localStorage.setItem('rushes.typing.t/p#x', bad);
+      expect(takeKept('typing', 't', 'p')).toEqual([]);
+      localStorage.setItem('rushes.typing.t/p#x', bad);
       expect(new Session('t', 'p').draft).toBe('');
     }
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
@@ -167,6 +237,7 @@ describe('the storage', () => {
     const base = file({ decisions: [{ id: 'a', action: 'approve' }, { id: 'b', action: 'approve' }], text: 'one\ntwo', profile: { x: 1, y: 1 } });
     const mine = file({ decisions: [{ id: 'a', action: 'reject' }], text: 'one\ntwo\nmine', profile: { x: 2, y: 1 } });
     const now = file({ decisions: [{ id: 'a', action: 'change' }, { id: 'b', action: 'approve' }, { id: 'c', action: 'reject' }], text: 'two\ntheirs', profile: { x: 1, y: 3 } });
+    expect(clashes(base, mine, now)).toBe(1);
     expect(rebase(base, mine, now)).toEqual(file({
       decisions: [{ id: 'a', action: 'reject' }, { id: 'c', action: 'reject' }], text: 'two\ntheirs\nmine', profile: { x: 2, y: 3 },
     }));

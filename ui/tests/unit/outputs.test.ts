@@ -26,7 +26,7 @@ describe('the outputs list', () => {
     expect(size('Captions')).toBe('SRT, VTT');
     expect(size('Title, description, tags')).toBe('1 file');
   });
-  it('offers the presets for the master and marks what needs a new encode', () => {
+  it('offers the presets for the master that a file of the run satisfies', () => {
     const items = outputItems(RUN);
     const master = exportChoices(items[0], RUN);
     expect(master.map((c) => c.label)).toEqual(['YouTube', 'Shorts / vertical']) // only what can be saved: a format nothing makes is not offered;

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { resetFeedback } from './util';
 
 // What somebody decided or typed in Review and did not save: a reload and a closed tab lose none of it, and the browser
 // asks before it goes.
@@ -7,6 +8,8 @@ const box = (page: Page) => page.locator('.side [data-agent-box]');
 const agent = (page: Page) => page.getByRole('tab', { name: 'Agent' }).click();
 const bar = (page: Page) => page.getByRole('region', { name: 'Shape the video' });
 const save = (page: Page) => page.getByRole('button', { name: /^Save feedback/ });
+
+test.beforeEach(async ({ page }) => { await resetFeedback(page); });
 
 async function open(page: Page) {
   await page.goto(REVIEW);
@@ -78,4 +81,29 @@ test('a caption that is being corrected is kept too', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Caption' }).fill('Other words');
   expect(await reloads(page)).toBe(true);
   await expect(bar(page)).toContainText(/Other words/);
+});
+
+test('a caption is kept as it is typed, also when the tab ends without a word', async ({ page, context }) => {
+  await open(page);
+  await page.locator('.dl li[data-id^="caption:"] .body').first().click();
+  await page.getByRole('tab', { name: 'Item' }).click();
+  await page.getByRole('textbox', { name: 'Caption' }).fill('Typed words');
+  await page.close();
+  const next = await context.newPage();
+  await open(next);
+  await expect(bar(next)).toContainText(/Typed words/);
+});
+
+test('a deleted project that Undo brings back has its unsaved choices', async ({ page }) => {
+  await open(page);
+  await page.locator('.dl li .body').first().click();
+  await page.keyboard.press('r');
+  await expect(page.locator('.dl .tally')).toContainText('1 rejected');
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: 'Delete project…' }).click();
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: /^Delete/ }).click();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored the project' })).toBeVisible();
+  await open(page);
+  await expect(page.locator('.dl .tally')).toContainText('1 rejected');
 });

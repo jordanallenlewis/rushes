@@ -417,7 +417,7 @@ export function summarize(i: {
 
   const pill = { ...PILLS[kind] };
   const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
-  if (kind === 'failed' && failedChecks) pill.label = checksSaid(failedChecks, false);
+  if (kind === 'failed' && failedChecks && failure?.checks) pill.label = checksSaid(failedChecks, false); // of the final check: another step says itself what went wrong
   return {
     kind,
     pill,

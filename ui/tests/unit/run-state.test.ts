@@ -128,6 +128,14 @@ describe('run summaries', () => {
     else expect(summary.failure).toBeNull();
   });
 
+  it('a step that failed a check of its own keeps its own words, and nothing speaks of the final check', () => {
+    seq = 0;
+    const r = fold([start(['render', 'qa']), begin('render'), event('gate', 'render', { gate: 'g', ok: false, warn_only: false }), event('error', 'render', { kind: 'gate_failed', message: 'x', fix: '' }), end(false, 'render')]);
+    const summary = summarize({ ...baseInput(r), video: true });
+    expect(summary.pill.label).toBe('Failed');
+    expect(summary.headline).toBe(summary.failure!.title);
+  });
+
   it('a stopped run says that it stopped, and nothing of a check or a video', () => {
     seq = 0;
     const r = fold([start(['cut', 'qa']), begin('cut')]);

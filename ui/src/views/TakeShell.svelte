@@ -195,10 +195,10 @@
     if (app.caps.feedback) untrack(() => void s.loadFeedback());
   });
   // half-typed words stay in this browser as they are typed
-  $effect(() => { void [s.draft, s.note, s.point]; untrack(() => s.keepTyping()); });
+  $effect(() => { void [s.draft, s.note, s.point, s.caption]; untrack(() => s.keepTyping()); });
   onMount(() => {
     s.open(); runs.open();
-    const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
+    const timer = setInterval(() => { now = Date.now() / 1000; s.hold(true); }, 30_000);
     const unbind = commands.register([
       { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
@@ -322,7 +322,7 @@
   });
 </script>
 
-<svelte:window onpointerdown={outside} onbeforeunload={(e) => s.leaving(e)} />
+<svelte:window onpointerdown={outside} onbeforeunload={(e) => s.leaving(e)} onpagehide={() => s.hold(false)} onpageshow={() => s.hold(true)} />
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
@@ -454,7 +454,8 @@
   .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
   .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .more-wrap { position: relative; }
-  .whole-name { display: none; }
+  /* the toolbar cuts a long name */
+  .whole-name { max-width: 280px; margin: 0; padding: var(--s-4) var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 248px; padding: var(--s-2); }
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
@@ -499,8 +500,6 @@
     .menu .phone-profile { display: flex; }
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
     .status-pill { display: inline-flex; }
-    /* the toolbar cuts a long name after two lines */
-    .whole-name { display: block; margin: 0; padding: var(--s-4) var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
 

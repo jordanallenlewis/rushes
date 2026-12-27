@@ -1,6 +1,6 @@
 // Delete projects to the trash with an Undo toast, and restore them (#257). Used by the project list and the studio.
 import { app } from './app.svelte';
-import { dropKept } from './kept';
+import { bringKept, dropKept } from './kept';
 import { deletedText, removedText } from './projects';
 import type { DeleteResult } from './types';
 
@@ -49,6 +49,7 @@ export async function restoreProjects(results: DeleteResult[], after: () => void
       if (!p.trash_id) continue;
       try {
         await app.client.restore(d.take, p.trash_id);
+        bringKept(d.take, p.profile);
         n++;
       } catch (e) {
         app.error(e, `Could not restore ${p.name}`);

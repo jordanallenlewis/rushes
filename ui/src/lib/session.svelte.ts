@@ -5,16 +5,17 @@ import { app } from './app.svelte';
 import { changesFrom, DECISION_ID, plainText, withChanges, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
-import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
+import type { CaptionEntry, Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
-import { readKept, rebase, writeKept } from './kept';
+import { clashes, markKept, rebase, takeKept, writeKept } from './kept';
 import { LiveEdit } from './live.svelte';
 import type { Waiting } from './livePlan';
 import { whileVisible } from './whileVisible';
+import { withText } from './words';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
  *  busy: 1013, too many event sockets; it retries slowly. */
@@ -48,13 +49,20 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
 }
 
 /** Text in a box that was not sent or added yet. */
-interface Typing { message: string; point: import('./conversation').Point | null; note: { at: number; text: string } | null }
+interface Typing {
+  message: string; point: import('./conversation').Point | null; note: { at: number; text: string } | null;
+  caption?: { of: Pick<CaptionEntry, 'id' | 'rev' | 'text' | 't0' | 't1'>; text: string } | null;
+}
+/** Unsaved choices, and the feedback file they were made on. */
+interface Draft { base: string; file: Feedback }
 
 export class Session {
   /** The message in the agent's box. */
   draft = $state('');
   /** The note in the bar under the picture. */
   note = $state<{ at: number; text: string } | null>(null);
+  /** New words for a caption, while they are typed. */
+  caption = $state.raw<Typing['caption']>(null);
   /** Messages that wait in this tab: another one never sends them. */
   unsent = $state(0);
   /** A field that adds its words when it is left (a caption) does it before the page goes. */
@@ -123,10 +131,17 @@ export class Session {
     this.edits = new EditHistory(take, profile);
     this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
     this.edits.onstep = () => void this.board?.refresh();
-    const typed = readKept<Typing>('typing', take, profile);
-    if (typeof typed?.message === 'string') this.draft = typed.message;
-    if (this.draft && typed?.point) this.point = typed.point;
-    if (typeof typed?.note?.text === 'string' && typeof typed.note.at === 'number') this.note = typed.note;
+    const typed = takeKept<Typing>('typing', take, profile);
+    const newest = [...typed].reverse();
+    const said = (t: unknown) => (typeof t === 'string' && t.trim() ? [t] : []);
+    this.draft = [...new Set(typed.flatMap((t) => said(t?.message)))].join('\n'); // more than one: two tabs were closed
+    if (this.draft) this.point = newest.find((t) => t?.message)?.point ?? null;
+    const notes = typed.flatMap((t) => (typeof t?.note?.at === 'number' && said(t.note.text).length ? [t.note] : []));
+    if (notes.length) this.note = { at: notes.at(-1)!.at, text: [...new Set(notes.map((n) => n.text))].join(' ') };
+    this.caption = newest.find((t) => t?.caption?.of?.id && typeof t.caption.text === 'string')?.caption ?? null;
+    this.back = takeKept<Draft[]>('unsaved', take, profile).flat().filter((d) => d?.file && typeof d.base === 'string');
+    this.keepTyping(); // now this tab's
+    this.keepDraft();
   }
 
   /** Something here would be gone, or left behind unsaved, when the page closes. */
@@ -140,8 +155,11 @@ export class Session {
   keepTyping(): void {
     const note = this.note?.text.trim() ? this.note : null;
     const message = this.draft.trim() ? this.draft : '';
-    writeKept('typing', this.take, this.profile, note || message ? { message, point: message ? this.point : null, note } satisfies Typing : null);
+    const caption = this.caption;
+    writeKept('typing', this.take, this.profile, note || message || caption ? { message, point: message ? this.point : null, note, caption } satisfies Typing : null);
   }
+  /** Whether this tab still has the project: another one may take over what a closed one left (lib/kept.ts). */
+  hold(open: boolean): void { markKept(this.take, this.profile, open); }
 
   open(): void {
     this.connect();
@@ -151,6 +169,7 @@ export class Session {
 
   close(): void {
     this.closed = true;
+    this.hold(false);
     this.frames.dispose();
     this.ws?.close();
     this.stopPoll?.();
@@ -317,20 +336,26 @@ export class Session {
     this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
     this.keepDraft();
   }
+  /** Choices from an earlier visit, until the file was read and they are part of what is shown. */
+  private back: Draft[] = [];
+  private fileRead = false;
   /** What is not saved yet stays in this browser, so neither a reload nor a closed tab loses it (lib/kept.ts). */
   private keepDraft(): void {
-    writeKept('unsaved', this.take, this.profile, this.fb.dirty ? { base: this.savedKey, file: this.feedbackFile() } : null);
+    const drafts = [...this.back, ...(this.fb.dirty ? [{ base: this.savedKey, file: this.feedbackFile() }] : [])];
+    writeKept('unsaved', this.take, this.profile, drafts.length ? drafts : null);
   }
-  /** The edits that were not saved when the page closed. `now` is the file as it is: when somebody saved another one
-   * since, both are in what comes back. */
-  private draftOf(now: string): Feedback | null {
-    const kept = readKept<{ base: string; file: Feedback }>('unsaved', this.take, this.profile);
-    if (!kept?.file || typeof kept.base !== 'string') return null;
-    try {
-      return kept.base === now ? kept.file : rebase(JSON.parse(kept.base) as Feedback, kept.file, JSON.parse(now) as Feedback);
-    } catch {
-      return kept.file;
+  /** Unsaved choices on the file as it is now: when somebody saved another one since, both are in what comes back. */
+  private together(drafts: Draft[]): { file: Feedback; clashed: number } {
+    const now = JSON.parse(this.savedKey) as Feedback;
+    let file = now;
+    let clashed = 0;
+    for (const d of drafts) {
+      let base: Feedback;
+      try { base = JSON.parse(d.base) as Feedback; } catch { base = { schema: 'rushes.feedback/1' }; }
+      clashed += clashes(base, d.file, now);
+      file = rebase(base, d.file, file);
     }
+    return { file, clashed };
   }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
     const f = toFeedback(fb);
@@ -396,10 +421,12 @@ export class Session {
     this.feedbackRead();
   }
   private async readFeedback(changedId?: string): Promise<void> {
-    if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
+    if (this.fileRead && this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
       const f = await app.client.feedback(this.take, this.profile);
-      if (this.fb.dirty && !changedId) return;
+      if (this.fileRead && this.fb.dirty && !changedId) return;
+      // chosen before the file was here: on top of it, like what an earlier visit left
+      const drafts = [...this.back, ...(this.fb.dirty ? [{ base: this.savedKey, file: this.feedbackFile() }] : [])];
       this.savedRev = f.rev;
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
@@ -418,12 +445,18 @@ export class Session {
         if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
         else this.settle(saved, changes);
       } else {
-        const draft = this.draftOf(this.savedKey);
+        this.cameBack = this.back.length > 0;
+        this.back = [];
+        this.fileRead = true;
+        if (drafts.length) this.undoStack = [];
         this.settle(saved, changes);
-        if (draft && JSON.stringify(this.fileOf(fromFeedback(draft), changesFrom(draft))) !== this.savedKey) {
-          this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
-          this.cameBack = true;
-        }
+        const { file, clashed } = this.together(drafts);
+        // one step: Undo goes back to what is saved
+        if (drafts.length && JSON.stringify(this.fileOf(fromFeedback(file), changesFrom(file))) !== this.savedKey) this.edit(() => ({ fb: fromFeedback(file), changes: changesFrom(file) }));
+        if (clashed) app.toast('info', `Somebody else saved another answer to ${clashed === 1 ? 'one' : clashed} of your unsaved choices. Yours is shown here. Undo shows theirs, Save replaces it.`);
+        const typed = this.caption;
+        this.caption = null;
+        if (typed) this.edit((fb, now) => ({ fb, changes: withText(now, typed.of, typed.text) }));
       }
       this.fbAvailable = true;
     } catch (e) {
