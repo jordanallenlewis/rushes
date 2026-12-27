@@ -13,7 +13,7 @@
   --muted: #afb1b5;
   --accent: #ecedef;
   --accentText: #0b0c0f;
-  --you: #e3b341;
+  --you: #4dff4d;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme='dark']) {
@@ -27,7 +27,7 @@
     --muted: #515256;
     --accent: #151619;
     --accentText: #ffffff;
-    --you: #a67c00;
+    --you: #0a7a1f;
   }
 }
 :root[data-theme='light'] {
@@ -41,7 +41,7 @@
   --muted: #515256;
   --accent: #151619;
   --accentText: #ffffff;
-  --you: #a67c00;
+  --you: #0a7a1f;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

@@ -56,7 +56,7 @@ gh attestation verify rushes-<version>-py3-none-any.whl --repo <owner>/rushes
 
 ## When the nightly breaks
 
-A failing night opens one issue, "Nightly build failing", with the run link and the failed jobs; the next good night
+A night with a failed job, or one cancelled at its time limit, opens one issue, "Nightly build failing", with the run link and those jobs; the next good night
 closes it. The previous nightly stays in place meanwhile.
 
 The build is the newest of the last 20 commits on `main` whose required CI is green and whose `.github/workflows` equal

@@ -2,7 +2,7 @@
   // The shape and the length, as pictures: the person's own recording in the frame it would get, and a bar that shows
   // how much of it stays.
   import { SHAPES, type LengthChoice, type Shape } from '../../lib/start';
-  let { still, shape, length, lengths, told, mine, over, onshape, onlength }: { still: string | null; shape: Shape; length: number; lengths: LengthChoice[]; /** Which of them were read from the person's own words. */ told: { shape: boolean; length: boolean }; /** Picked by the person, not only likely: only that is gold. */ mine: { shape: boolean; length: boolean }; /** The words say something else than the pick. */ over: { shape: boolean; length: boolean }; onshape: (s: Shape) => void; onlength: (s: number) => void } = $props();
+  let { still, shape, length, lengths, told, mine, over, onshape, onlength }: { still: string | null; shape: Shape; length: number; lengths: LengthChoice[]; /** Which of them were read from the person's own words. */ told: { shape: boolean; length: boolean }; /** Picked by the person, not only likely: only that is in the accent. */ mine: { shape: boolean; length: boolean }; /** The words say something else than the pick. */ over: { shape: boolean; length: boolean }; onshape: (s: Shape) => void; onlength: (s: number) => void } = $props();
 </script>
 
 <div class="two">

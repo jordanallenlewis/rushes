@@ -701,6 +701,8 @@
   .handle.moved { z-index: 1; background: var(--c-you); }
   /* what a drag brings in is filled, what it leaves out is hatched, until it is applied or dropped */
   .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-you) 45%, transparent); }
+  /* on the voice track the edges and the dashed outline say it: the fill is only a tint, never a green block */
+  .wave .changed:not(.less) { background: color-mix(in srgb, var(--c-you) 14%, transparent); }
   .changed.less { background: repeating-linear-gradient(135deg, var(--c-you) 0 2px, transparent 2px 6px); }
   .wave .changed.in { border-left: 2px solid var(--c-you); }
   .wave .changed.out { border-right: 2px solid var(--c-you); }
@@ -715,7 +717,7 @@
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
   .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
-  /* one span per decision; its fill says its state: kept is solid, unsure has a broken edge, rejected is hollow and struck through; the one you picked has the gold ring */
+  /* one span per decision; its fill says its state: kept is solid, unsure has a broken edge, rejected is hollow and struck through; the one you picked has the ring in your colour */
   .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
   .two .mark { top: 1px; height: 12px; line-height: 12px; }
   .two .mark.low { top: 15px; }
