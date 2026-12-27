@@ -142,7 +142,7 @@
   /* the line under the selected row, where no panel beside the list has it */
   .dec:has(.stays) { flex-wrap: wrap; }
   .dec:has(.stays) .body { flex-basis: 60%; }
-  .stays { order: 1; background: var(--c-surface); flex: 0 1 100%; height: auto; min-height: var(--h-xs); margin: 0 var(--s-5) var(--s-4) var(--s-6); padding-block: var(--s-2); justify-content: flex-start; text-align: left; white-space: normal; }
+  .stays { position: relative; z-index: 1; order: 1; background: var(--c-surface); flex: 0 1 100%; height: auto; min-height: var(--h-xs); margin: 0 var(--s-5) var(--s-4) var(--s-6); padding-block: var(--s-2); justify-content: flex-start; text-align: left; white-space: normal; }
   @media (pointer: coarse) { .stays { min-height: var(--h-touch); } }
   .body.told { padding-block: var(--s-3); }
   .still { flex: none; align-self: center; width: 64px; height: 36px; margin-left: var(--s-6); border-radius: var(--r-xs); background: var(--c-raised); object-fit: cover; }
