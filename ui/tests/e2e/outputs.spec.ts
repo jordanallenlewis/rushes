@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 test('outputs: a thumbnail that needs a look says so on its picture, and why beside it', async ({ page }) => {
   await page.route(/\/file\/thumbnails\.json/, (route) => route.fulfill({ json: { items: [
@@ -95,10 +96,19 @@ test('run switcher: every run of the take with its profile, status and time, new
 });
 
 test('remake the selected thumbnail without changing its neighbours', async ({ page }) => {
+  const jpeg = (n: number) => readFileSync(`mock/fixtures/root/sample-take/_rushes/talking-head/mock/live/render/${n}.jpg`, 'base64');
   await page.route(/\/file\/thumbnails\.json/, (route) => route.fulfill({ json: {
     items: [1, 2, 3].map(slot => ({ slot, idea: 'What changed?', design: 'frame', take_t: slot, text: '' })),
     ideas: [{ question: 'Six weeks?', layout: 'number', words: 'SIX WEEKS', at: 5 }],
+    frames: [2, 8.5],
   } }));
+  await page.route(/\/thumbnail\/preview\?/, route => {
+    const { slot, change } = route.request().postDataJSON();
+    const n = slot === 2 && change.text === '6 WEEKS' ? change.frame === 8.5 ? 3 : 2 : 1;
+    return route.fulfill({ json: { ok: true, data: { jpeg: jpeg(n) } } });
+  });
+  let writes = 0;
+  page.on('request', request => { if (/\/(thumbnail|rerun)\?/.test(request.url())) writes++; });
   await page.route(/\/thumbnail\?/, route => route.fulfill({ json: { ok: true, data: { written: true } } }));
   await page.route(/\/rerun/, route => route.fulfill({ json: { ok: true, data: {} } }));
   await page.goto('#/take/sample-take/talking-head/outputs');
@@ -107,8 +117,17 @@ test('remake the selected thumbnail without changing its neighbours', async ({ p
   await page.getByRole('combobox', { name: 'Idea' }).selectOption('Six weeks?');
   await expect(page.getByLabel('Words', { exact: true })).toHaveValue('SIX WEEKS');
   await page.getByLabel('Words', { exact: true }).fill('6 WEEKS');
+  const preview = page.getByRole('img', { name: 'Thumbnail 2 preview' });
+  await expect(preview).toHaveAttribute('src', `data:image/jpeg;base64,${jpeg(2)}`);
   await page.getByRole('combobox', { name: 'Layout' }).selectOption('detail');
-  await page.getByLabel('Frame in recording (s)').fill('8.5');
+  await page.getByLabel('Frame in recording (s)').fill('7.75');
+  const pick = page.getByRole('button', { name: 'Use frame at 8.5 seconds' });
+  await expect(pick).toHaveAttribute('aria-pressed', 'false');
+  await pick.press('Enter');
+  await expect(pick).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Frame in recording (s)')).toHaveValue('8.5');
+  await expect(preview).toHaveAttribute('src', `data:image/jpeg;base64,${jpeg(3)}`);
+  expect(writes).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
   const form = page.locator('form').filter({ hasText: 'Edit thumbnail 2' });
   await expect(form).toBeVisible();

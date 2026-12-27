@@ -164,6 +164,12 @@
       "description": "The result in plain words when fewer thumbnails were made than asked for, else empty.",
       "type": "string"
     },
+    "frames": {
+      "description": "Shortlisted frames available to every thumbnail, best first, in take seconds.",
+      "type": "array",
+      "items": {"type": "number", "minimum": 0},
+      "uniqueItems": true
+    },
     "ideas": {
       "type": "array",
       "items": {

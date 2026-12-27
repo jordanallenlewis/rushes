@@ -465,6 +465,18 @@ def review(
     return rounds, rejected
 
 
+def edit_design(design: str, words: str, change: dict) -> str:
+    """Typing over an automatic number or contrast can remove the feature its design needs."""
+    if design in ("scene", "before_after"):
+        return ideas.layout(words)
+    if "text" in change and "layout" not in change:
+        if (design == "frame" and words) or (design == "number" and not ideas.NUMBER.search(words)):
+            return ideas.layout(words)
+        if design == "contrast" and len(words.split()) < 2:
+            return "object" if words else "frame"
+    return design
+
+
 def redraw(
     card: dict,
     change: dict,
@@ -483,8 +495,7 @@ def redraw(
         raise ValueError("That idea is no longer in this edit.")
     words = change.get("text", selected["words"] if selected else card["text"]).strip()
     design = change.get("layout", selected["layout"] if selected else card["design"])
-    if design in ("scene", "before_after") or (design == "frame" and words and "text" in change and "layout" not in change):
-        design = ideas.layout(words)
+    design = edit_design(design, words, change)
     if design == "frame":
         words = ""
     if design == "contrast" and len(words.split()) < 2:

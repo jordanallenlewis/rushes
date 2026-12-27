@@ -2532,6 +2532,18 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/thumbnail/preview:
+    post:
+      tags: [cli]
+      summary: Draw a small preview without saving or starting a run
+      description: Supply the displayed words, layout and optional frame in take seconds. The response contains a base64 JPEG in data.jpeg.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        $ref: "#/paths/~1api~1takes~1{take}~1thumbnail/post/requestBody"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/shorts:
     get:
       tags: [cli]

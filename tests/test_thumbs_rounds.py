@@ -9,12 +9,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from rushes.artifacts import write_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.llm import TierAnswer, TierBudget
+from rushes.pipeline import REGISTRY, run_stage
 from rushes.stages import thumbnails as stage
 from rushes.thumbs import compositor, ideas, judge, poster, rounds, score
 
-from .test_thumbs import ffmpeg_only
+from .test_thumbs import _picked, ffmpeg_only
 from .test_thumbs_burned import SCENES, _take
 
 
@@ -131,6 +132,57 @@ def test_bar_rejects_blank_picture(tmp_path):
     assert not rounds.look(card, (640, 360), {})["pass"]
 
 
+def test_frame_choices():
+    rows = [
+        _picked(5.5),
+        _picked(3.0, eye_open=0.1),
+        {"t": 2.0},  # no landmarks beside measured portraits
+        _picked(1.05),  # too near the cut
+        _picked(4.0),  # redacted
+        _picked(6.0),  # damaged
+        _picked(8.0),  # outside the edit
+        {"t": 2.5, "shot": 0, "strength": 0.6},
+        {"t": 3.5, "shot": 1, "strength": 0.01},
+    ]
+    presenter = {"damaged": [{"t0": 5, "t1": 5.1}]}
+    assert stage._frame_choices(rows, 1, [{"src0": 0, "src1": 6}], [(2.9, 3.1)], presenter) == [4.5, 1.5]
+    assert stage._frame_choices([{"t": 2.0}], 1, [{"src0": 0, "src1": 6}], [], {}) == [1.0]
+
+
+def test_words_can_replace_an_automatic_number_or_contrast():
+    for design in ("number", "contrast"):
+        assert rounds.edit_design(design, "SAILING", {"text": "SAILING"}) == "object"
+        assert rounds.edit_design(design, "SAILING", {"layout": design}) == design
+
+
+@ffmpeg_only
+def test_headline_reuses_measurements(ctx_factory, tmp_path, monkeypatch):
+    ctx = _take(ctx_factory, tmp_path, [SCENES[0]()], **{"thumbnails.count": 1, "thumbnails.score.ocr": "off"})
+    monkeypatch.setattr(stage, "_screen_pieces", lambda *_: [])
+    calls = []
+    pick = stage.pick_frame_scores
+
+    def count(*args, **kwargs):
+        calls.append(1)
+        return pick(*args, **kwargs)
+
+    monkeypatch.setattr(stage, "pick_frame_scores", count)
+    run_stage(ctx, REGISTRY["thumbnails"])
+    for words in ("FIRST TRIP", "AT SEA"):
+        (ctx.take / "edits.json").write_text(json.dumps({"thumbnail": {"text": words}}))
+        run_stage(ctx, REGISTRY["thumbnails"])
+        assert read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]["text"] == words
+    assert len(calls) == 1
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"][0]["src0"] += 0.5
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    run_stage(ctx, REGISTRY["thumbnails"])
+    assert len(calls) == 2
+    key = stage._automatic_key(ctx)
+    (ctx.take / "take.mp4").write_bytes(b"other recording")
+    assert stage._automatic_key(ctx) != key
+
+
 @ffmpeg_only
 def test_no_subject_means_no_published_files(ctx_factory, tmp_path, monkeypatch):
     ctx = _take(ctx_factory, tmp_path, [SCENES[0]()], **{"thumbnails.score.ocr": "off"})
@@ -157,6 +209,7 @@ def test_rounds(ctx_factory, tmp_path, monkeypatch):
 
     report = run()
     items = report["items"]
+    assert len(report["frames"]) == 3
     assert len(items) == 3 and len({i["design"] for i in items}) == len({i["idea"] for i in items}) == 3
     assert all(i["pass"] and all(i["gates"].values()) for i in items)
     assert report["steps"].keys() >= {"round_1", "round_2", "ideas", "judge"}
@@ -170,12 +223,20 @@ def test_rounds(ctx_factory, tmp_path, monkeypatch):
 
     def edit(change):
         write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"items": {"2": change}}})
-        result = run()["items"]
+        updated = run()
+        assert updated["frames"] == report["frames"] and updated["steps"]["measure"] == 0
+        result = updated["items"]
         assert [(p.read_bytes(), p.stat().st_mtime_ns) for p in siblings] == before
         return result[1]
 
+    changed = edit({"text": "AT SEA"})
+    assert changed["text"] == "AT SEA" and changed["take_t"] == items[1]["take_t"]
+    assert changed["sha256"] != items[1]["sha256"]
     chosen = edit({"layout": "detail", "text": "AT SEA", "frame": 1.5})
     assert chosen["text"] == "AT SEA" and chosen["source_t"] == 1.5 and chosen["design"] == "detail"
+    with monkeypatch.context() as check:
+        check.setattr(stage, "chosen_photo", lambda *_: (_ for _ in ()).throw(AssertionError("measured chosen frame again")))
+        assert edit({"layout": "detail", "text": "AT HOME", "frame": 1.5})["text"] == "AT HOME"
     choice = next(i for i in report["ideas"] if i["words"] == "SIX BOATS")
     assert edit({"idea": choice["question"]})["text"] == "SIX BOATS"
     assert edit({"frame": 4.0})["sha256"] == items[1]["sha256"]

@@ -31,6 +31,11 @@ Only passing pictures reach `out/`. A score below 0.5, a lost subject, covered t
 fewer pictures, even none. The report gives the reason in `summary` and `missing`. To change one result, see
 [Edit one thumbnail](../how-to/titles-and-thumbnails.md#edit-one-thumbnail).
 
+The `frames` list in `out/thumbnails.json` offers up to six ranked moments in recording seconds, inside
+kept shots and clear of damaged or private spans. Rushes saves the ranked measurements in
+`work/thumbs/picks.json` before applying manual choices. Changing `thumbnail.text` or an individual
+`thumbnail.items` entry reuses them. A new recording, cut or privacy decision invalidates them.
+
 ### Blind comparison on six recordings
 
 The revised sets won five comparisons and tied one against `f92ecb489` on the 0.4 branch. One reader saw the

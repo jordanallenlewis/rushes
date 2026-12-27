@@ -1,5 +1,7 @@
 """rushes serve: undo anything, named versions, and what a change makes again (rushes.serve.history, #850)."""
 
+import base64
+import io
 import json
 
 import pytest
@@ -437,3 +439,56 @@ def test_remake_one_thumbnail(client, take):
         assert client.post(url, json={"slot": slot, "change": change}).status_code == 400
     assert client.post(url, json={"slot": 1, "change": {}}).status_code == 200
     assert on_disk(take)["thumbnail"]["items"] == {"2": {"text": "FILL HERE"}}
+
+
+def test_preview_one_thumbnail_does_not_save_or_pick(client, take, monkeypatch):
+    from PIL import Image
+
+    from rushes.stages import thumbnails
+    from rushes.thumbs import rounds
+
+    from .thumb_scenes import boat, mountains
+
+    url = "/api/takes/harbour/thumbnail/preview"
+    work = take / "_rushes/talking-head/work"
+    folder = work / "thumbs"
+    folder.mkdir(parents=True)
+    original = folder / "band.png"
+    boat().save(original)
+    card = {"text": "BLUE", "design": "object", "take_t": 1.5, "_photo": {"path": str(original), "faces": [], "writing": []}}
+    (folder / "originals.json").write_text(json.dumps({"cards": [card]}))
+    (work / "edl.json").write_text(json.dumps({"pieces": [{"src0": 1, "src1": 6}]}))
+    (work / "ingest.json").write_text(json.dumps({"main": str(take / "harbour.mov")}))
+    (work / "scan.json").write_text(json.dumps({"prohibited": [[2, 3, "scan"]]}))
+    grabbed = []
+
+    def grab(src, at, path, *_):
+        grabbed.append(at)
+        mountains().save(path)
+        return path
+
+    monkeypatch.setattr(thumbnails, "_grab", grab)
+    monkeypatch.setattr(thumbnails, "_screen_pieces", lambda *_: [])
+
+    def preview(**change):
+        reply = client.post(url, json={"slot": 1, "change": change})
+        assert reply.status_code == 200, reply.text
+        data = base64.b64decode(reply.json()["data"]["jpeg"])
+        assert Image.open(io.BytesIO(data)).width == rounds.PREVIEW
+        return data
+
+    before = on_disk(take)
+    new = preview(text="AT SEA")
+    assert new != preview(text="BLUE")
+    assert new == preview(text="AT SEA", frame=1.5)
+    assert new != preview(text="AT SEA", frame=4.25)
+    for change in ({"frame": 0}, {"frame": 2.5}, {"frame": 5.99}, {"file": "unknown"}):
+        assert client.post(url, json={"slot": 1, "change": change}).status_code == 400
+    assert grabbed == [4.25]
+    (work / "scan.json").write_text(json.dumps({"prohibited": [[1, 3, "scan"]]}))
+    assert client.post(url, json={"slot": 1, "change": {"text": "BLUE"}}).status_code == 400
+    monkeypatch.setattr(thumbnails, "_screen_pieces", lambda _, edl, *_a: edl["pieces"])
+    monkeypatch.setattr(thumbnails, "ocr_lines", lambda _: None)
+    assert client.post(url, json={"slot": 1, "change": {"frame": 4.25}}).status_code == 400
+    assert on_disk(take) == before and not (take / edit_log.LOG).exists()
+    assert sorted(p.name for p in folder.iterdir()) == ["band.png", "originals.json"]

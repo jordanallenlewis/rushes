@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/lib/app.svelte';
 import OutputsView from '../../src/views/OutputsView.svelte';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
+import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailFrames, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -131,6 +131,11 @@ it('shows the version and form of each skill with its job, once across retries',
 });
 
 describe('what the run knows of each thumbnail', () => {
+  it('keeps valid suggestions in ranked order and tolerates old runs', () => {
+    expect(thumbnailFrames('{"frames":[3.5,null,0,3.5,-4,"1",2]}')).toEqual([3.5, 0, 2]);
+    for (const text of [undefined, '{', '{"items":[]}', '{"frames":{}}']) expect(thumbnailFrames(text)).toEqual([]);
+  });
+
   it('finds the picture in the listing, also when the run wrote its full path', () => {
     const doc = { items: [
       { file: '/srv/takes/launch/_rushes/plain/out/thumbnail_1.jpg', needs_a_look: true, needs_a_look_reasons: ['no real frame: a drawn background was used'] },

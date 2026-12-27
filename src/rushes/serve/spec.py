@@ -150,6 +150,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/qa", None),
     ("GET", "/api/takes/{take}/data/{name}", None),
     ("POST", "/api/takes/{take}/open", None),
+    ("POST", "/api/takes/{take}/thumbnail", None),
+    ("POST", "/api/takes/{take}/thumbnail/preview", None),
     ("GET", "/api/takes/{take}/storyboard", "storyboard show"),
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/numbers", None),

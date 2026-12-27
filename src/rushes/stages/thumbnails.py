@@ -11,6 +11,8 @@ Invariants:
 - Footage nobody presents fills the thumbnail in every style, and a line of words is on one thumbnail only. Test: tests/test_thumbs_burned.py::test_footage_nobody_presents_fills_three_different_covers_without_a_model
 - Words never lie over text burned into the footage. Test: tests/test_thumbs_burned.py::test_words_that_would_lie_over_burned_in_text_are_left_out
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
+- Changing the words reuses the measured frames, including for the single headline. Test: tests/test_thumbs_rounds.py::test_headline_reuses_measurements
+- The frame chooser offers only strong, kept moments clear of exclusions. Test: tests/test_thumbs_rounds.py::test_frame_choices
 """
 
 from __future__ import annotations
@@ -89,7 +91,7 @@ from ..thumbs.score import Layout, expression_value, layout_from_render, rank, s
 from ..thumbs.score import score as score_candidate
 from ..thumbs.screen_part import screen_part
 from ..timeline import from_dicts, screen_indices, video_offset_s
-from ..util import jsave, log, run
+from ..util import jsave, log, run, vhash
 
 DIR = "thumbs"
 PICK_SHARE = 0.35
@@ -327,7 +329,7 @@ def presenter_role(ctx: Ctx, ingest: dict, analysis: dict) -> str:
     return "cam" if camera_ok and source in ("auto", "cam") else "main"
 
 
-def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
+def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict, at: float | None = None) -> list[dict]:
     """Reuse moves decisions. Standalone thumbnail runs can predate the moves artifact."""
     from .moves import classify_pieces, decoded_size  # noqa: PLC0415
 
@@ -338,8 +340,9 @@ def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
             return [edl["pieces"][i] for i in indices]
     role = main_role(ingest, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
     path, offset, size = Path(ingest["main"]), video_offset_s(ingest, "main"), decoded_size(ingest)
-    found = classify_pieces(path, offset, size, edl["pieces"], role)  # one decode for every piece
-    return [p for p, (decision, _) in zip(edl["pieces"], found, strict=True) if decision["source"] == "screen"]
+    pieces = [p for p in edl["pieces"] if at is None or p["src0"] <= at <= p["src1"]]
+    found = classify_pieces(path, offset, size, pieces, role)  # one decode for every piece
+    return [p for p, (decision, _) in zip(pieces, found, strict=True) if decision["source"] == "screen"]
 
 
 def context_frames(analysis: dict, rush: Path, count: int, words: list[dict] | None = None) -> list[float]:
@@ -1815,19 +1818,108 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
     return total
 
 
-def _photo(path: Path, at: float | None, track: list | None = None) -> rounds.Photo:
+def _photo(path: Path, at: float | None, track: list | None = None, *, preview: bool = False) -> rounds.Photo:
     with Image.open(path) as image:
-        boxes = detect_faces(image) or ([track] if track else [])
+        boxes = ([] if preview else detect_faces(image)) or ([track] if track else [])
         faces = [[x * image.width, y * image.height, w * image.width, h * image.height] for x, y, w, h, *_ in boxes]
-        return rounds.Photo(path, faces, burned.text_boxes(np.asarray(image.convert("RGB"))), source_t=at)
+        writing = [] if preview else burned.text_boxes(np.asarray(image.convert("RGB")))
+        return rounds.Photo(path, faces, writing, source_t=at)
 
 
-def _automatic_key(ctx: Ctx, edit: dict) -> str:
-    """The stage's input key apart from individual overrides. In particular a privacy change invalidates every slot."""
-    stage_def = replace(REGISTRY["thumbnails"], inputs=lambda c: [p for p in _inputs(c) if p != c.take / "edits.json"])
-    global_edit = {k: v for k, v in edit.items() if k != "items"}
-    inputs = json.dumps([cache_key(ctx, stage_def), global_edit, ctx.edits().get("redact")], sort_keys=True)
-    return hashlib.sha256(inputs.encode()).hexdigest()
+def cached_choice(path: Path, key: str, at: float) -> rounds.Photo | None:
+    """A previously checked manual frame, including its face and writing boxes."""
+    info = path.with_suffix(".json")
+    if not path.is_file() or path.is_symlink() or info.is_symlink():
+        return None
+    try:
+        prior = json.loads(info.read_text())
+        if prior["key"] == key and prior["at"] == at:
+            prior["photo"]["path"] = path
+            return rounds.Photo(**prior["photo"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def chosen_photo(
+    ctx: Ctx,
+    at: float,
+    path: Path,
+    edl: dict,
+    ingest: dict,
+    role: str,
+    presenter: dict,
+    redacted: list[tuple[float, float]],
+    height: int,
+    exposure: str | dict = "",
+    *,
+    preview: bool = False,
+) -> rounds.Photo | None:
+    """A frame chosen in Studio. Drafts use the existing face track and the same exclusions as the final picture."""
+    if not usable(at, edl["pieces"], redacted) or hits(take_spans(presenter, pad=0.2), at, at):
+        return None
+    source_t = at + float(presenter.get("offset") or 0)
+    _grab(ingest[role], source_t, path, exposure, height)
+    if not path.exists():
+        return None
+    screen = role == "main" and any(p["src0"] <= at <= p["src1"] for p in _screen_pieces(ctx, edl, ingest, at))
+    if screen:
+        with Image.open(path) as image:
+            lines = ocr_lines(image)
+        if lines is None or any(is_private(line) or not _cleared(ctx, line) for line, *_ in lines):
+            return None
+    track = _face_at(presenter.get("faces") or [], at)
+    return replace(_photo(path, source_t, track, preview=preview), screen=screen)
+
+
+def _automatic_key(ctx: Ctx) -> str:
+    """The stage inputs apart from thumbnail overrides. A new recording or privacy change invalidates every slot."""
+
+    def inputs(c: Ctx) -> list[Path]:
+        ingest = read_artifact(c.w("ingest.json"), "ingest")
+        recordings = [Path(ingest[role]) for role in ("main", "cam") if ingest.get(role)]
+        return [p for p in _inputs(c) if p != c.take / "edits.json"] + recordings
+
+    return vhash([cache_key(ctx, replace(REGISTRY["thumbnails"], inputs=inputs)), ctx.edits().get("redact") or []])
+
+
+def _measured(
+    path: Path, key: str, analysis: dict, rush: Path, count: int, *, unusable: list[dict], **options: Any
+) -> list[dict]:
+    """Keep the ranked shortlist and the reasons for empty shots, before inserting any manual pick."""
+    try:
+        data = json.loads(path.read_text())
+        if data["key"] == key and all(isinstance(row.get("t"), (int, float)) for row in data["rows"]):
+            unusable.extend(data["unusable"])
+            return data["rows"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    lost: list[dict] = []
+    rows = pick_frame_scores(analysis, rush, count, unusable=lost, **options)
+    # An alternate crop can still contain the picker's array of pixels. It is never used for a rejected shot.
+    for row in lost:
+        row.pop("instead", None)
+    jsave(path, {"key": key, "rows": rows, "unusable": lost})
+    unusable.extend(lost)
+    return rows
+
+
+def _frame_choices(rows: list[dict], offset: float, pieces: list[dict], redacted: list, presenter: dict) -> list[float]:
+    """The picker's best frames in recording (take) seconds, with the same margins as a manual choice."""
+    damaged = take_spans(presenter, pad=0.2)
+    measured_faces = any(row.get("eye_open") is not None for row in rows)
+    choices = []
+    for row, weak in zip(rows, offer.weak_rows(rows), strict=True):
+        at = round(float(row["t"]) - offset, 3)
+        if weak or row.get("manual") or row.get("transition") or row.get("head_cropped"):
+            continue
+        if "shot" not in row and measured_faces and not frame_flattering(row)[0]:
+            continue
+        if at not in choices and usable(at, pieces, redacted) and not hits(damaged, at, at):
+            choices.append(at)
+            if len(choices) == SPARE_FRAMES:
+                break
+    return choices
 
 
 def _automatic(work: Path, key: str, editing: bool) -> dict | None:
@@ -1853,7 +1945,7 @@ def _automatic(work: Path, key: str, editing: bool) -> dict | None:
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=20,
+    version=21,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -1901,7 +1993,8 @@ def thumbnails(ctx: Ctx) -> None:
     work.mkdir(parents=True, exist_ok=True)
     edit = ctx.edits().get("thumbnail") or {}
     changes = edit.get("items") or {}
-    key = _automatic_key(ctx, edit) if count else ""
+    measurements = _automatic_key(ctx) if count else ""
+    key = vhash([measurements, {k: v for k, v in edit.items() if k != "items"}])
     saved = _automatic(work, key, bool(changes)) if count else None
     if not saved:
         for stale in work.glob("candidate-*"):
@@ -1976,12 +2069,12 @@ def thumbnails(ctx: Ctx) -> None:
     if style_setting in ("band", "poster"):  # a full-bleed real frame: no place for a cut-out still
         if ctx.p("thumbnails.subject_still", []):
             log(f"WARNING: thumbnails: thumbnails.subject_still is not used by the {style_setting} style")
-    else:
+    elif not saved:
         report(0.0, "checking the supplied subject stills")
         face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box") and not faceless]
         still_candidates, still_records = _subject_stills(ctx, work, rush, face_samples, offset, limits)
     still_candidates = still_candidates[:count]
-    if faceless and style_setting == "face" and not still_candidates:
+    if faceless and style_setting == "face" and not still_candidates and not (saved and saved["style"] == "face"):
         # That design cuts a person out. Without one, a whole frame on a drawn background would stand lost on it.
         log("INFO: thumbnails: nobody presents this video: whole pictures of the footage")
         style_setting = "poster"
@@ -2006,17 +2099,14 @@ def thumbnails(ctx: Ctx) -> None:
     cfg = ctx.profile.tree()
 
     def frame(at: float) -> rounds.Photo | None:
-        if not usable(at, edl["pieces"], redacted) or hits(take_spans(presenter, pad=0.2), at, at):
-            return None
-        path = _grab(str(rush), at + offset, work / f"chosen-{at:.6f}.png", exposure, work_height)
-        if not path.exists():
-            return None
-        photo = _photo(path, at + offset, _face_at(presenter.get("faces") or [], at))
-        if role == "main" and any(p["src0"] <= at <= p["src1"] for p in _screen_pieces(ctx, edl, ingest)):
-            lines = ocr_lines(Image.open(path))
-            if lines is None or any(is_private(line) or not _cleared(ctx, line) for line, *_ in lines):
-                return None
-            photo.screen = True
+        path = work / f"chosen-{at:.6f}.png"
+        if cached := cached_choice(path, measurements, at):
+            return cached
+        path.with_suffix(".json").unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        photo = chosen_photo(ctx, at, path, edl, ingest, role, presenter, redacted, work_height, exposure)
+        if photo:
+            jsave(path.with_suffix(".json"), {"key": measurements, "at": at, "photo": {**vars(photo), "path": str(path)}})
         return photo
 
     def restage(base: dict, text: str, size: tuple[int, int], output: Path, variation: int) -> dict:
@@ -2143,7 +2233,17 @@ def thumbnails(ctx: Ctx) -> None:
             originals = [{**c, "_photo": {**vars(c["_photo"]), "path": str(c["_photo"].path)}} for c in cards]
             jsave(
                 work / "originals.json",
-                dict(key=key, pool=pool, style=style, cards=originals, weak=weak, history=history, rejected=rejected, more=more),
+                dict(
+                    key=key,
+                    measurements=measurements,
+                    pool=pool,
+                    style=style,
+                    cards=originals,
+                    weak=weak,
+                    history=history,
+                    rejected=rejected,
+                    more=more,
+                ),
             )
         if changes:
             (work / "edited").touch()
@@ -2227,9 +2327,11 @@ def thumbnails(ctx: Ctx) -> None:
         position = "wide"  # room for the words beside the subject too
 
     title_works = not pictures_only or not _title_needs_context(ctx, title)
-    cover_words, words_share = _cover_words(ctx, style_setting, fixed_text, title, (width, height))
+    # Measure against the series and title. Personal words are fitted when composing, so the same shortlist
+    # is obtained whether they were supplied on the first run or changed later.
+    cover_words, words_share = _cover_words(ctx, style_setting, "", title, (width, height))
     creative_off = "none" in (table(settings, "creative").get("provider"), ctx.p("llm.provider", "auto"))
-    if pictures_only and not fixed_text and creative_off and not title_works and len(fallback_texts) <= 1:
+    if pictures_only and creative_off and not title_works and len(fallback_texts) <= 1:
         words_share = 0.0  # no words will come: all of the picture counts
 
     def view(rgb: np.ndarray, faces: list[list[float]]) -> tuple[int, int, int, int]:
@@ -2241,10 +2343,13 @@ def thumbnails(ctx: Ctx) -> None:
     screens = (
         [(p["src0"], p["src1"]) for p in _screen_pieces(ctx, edl, ingest)] if role == "main" and style_setting != "face" else []
     )
+    pick_key = vhash([measurements, frames_wanted, pictures_only])
     rows = (
         []
         if frames_wanted <= 0
-        else pick_frame_scores(
+        else _measured(
+            work / "picks.json",
+            pick_key,
             analysis,
             rush,
             max(frames_wanted * 8, 24),
@@ -2271,6 +2376,7 @@ def thumbnails(ctx: Ctx) -> None:
             unusable=unusable,
         )
     )
+    choices = _frame_choices(rows, offset, edl["pieces"], redacted, presenter)
     manual = edit.get("frame")
     if asked:
         idea = asked["at"]
@@ -2297,7 +2403,9 @@ def thumbnails(ctx: Ctx) -> None:
         shots = [(a, b) for a, b in windows if not any(a - FACE_NEAR_S <= t <= b + FACE_NEAR_S for t in seen)]
         if pictures_only or faceless or not shots:
             return []
-        return pick_frame_scores(
+        extra = _measured(
+            work / "other-picks.json",
+            vhash([pick_key, wanted]),
             {"rushes": {role: {**presenter, "faces": []}}},
             rush,
             wanted,
@@ -2318,6 +2426,8 @@ def thumbnails(ctx: Ctx) -> None:
             screens=screens,
             unusable=unusable,
         )
+        choices.extend(t for t in _frame_choices(extra, offset, edl["pieces"], redacted, presenter) if t not in choices)
+        return extra
 
     if style in ("band", "poster"):
         report(PICK_SHARE, f"picked frames for the {'headline band' if style == 'band' else 'poster'}")
@@ -2341,7 +2451,7 @@ def thumbnails(ctx: Ctx) -> None:
             more=more,
             why_few=FEW_PICTURES if pictures_only else FEW_PORTRAITS,
             position="auto" if position == "side" and style == "band" else position,
-            words_share=words_share,
+            words_share=_cover_words(ctx, style_setting, fixed_text, title, (width, height))[1] if fixed_text else words_share,
             unusable=unusable,
             pictures=pictures_only,
             pool=pool,
@@ -2355,7 +2465,7 @@ def thumbnails(ctx: Ctx) -> None:
         if pictures_only and manual is None:
             _readable_first(cards)
         steps_s["compose"] = render_seconds
-        finish(cards, weak, timings, "cpu")
+        finish(cards, weak, timings, "cpu", frames=choices[:SPARE_FRAMES])
         return
     marks = offer.weak_rows(rows)
     faint = [row for row, no in zip(rows, marks, strict=True) if no] + (unusable if rows else [])
@@ -2866,7 +2976,7 @@ def thumbnails(ctx: Ctx) -> None:
     render_seconds = time.monotonic() - staged_started - score_seconds
     timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
     log("thumbnails: " + ", ".join(f"{k} {v:.2f}s" for k, v in {**timings, **steps_s}.items()))
-    finish(cards, weak, timings, lane, subject_stills=still_records, staged=staged_record)
+    finish(cards, weak, timings, lane, frames=choices, subject_stills=still_records, staged=staged_record)
     _check_scene(ctx)
 
 

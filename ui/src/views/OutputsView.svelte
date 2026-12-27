@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailIdeas, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailIdeas, thumbnailFrames, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -162,6 +162,12 @@
   const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
   const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
+  // Share the pictures across slots. A matching slot can reuse its saved photo without seeking the recording.
+  const frames = $derived(live ? [] : thumbnailFrames(texts['out/thumbnails.json']).map(at => {
+    const slot = Object.values(thumbInfo).find(card => card.take_t === at)?.slot ?? 1;
+    const picture = app.client.thumbnailPreview(take, profile, slot, { frame: at, text: '', layout: 'frame' });
+    return { at, picture: picture.catch(() => null) };
+  }));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
@@ -438,7 +444,7 @@
           <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
           {#if !readOnly && app.caps.thumbnail && file && thumbInfo[file.path]?.slot}
             {#key thumbInfo[file.path]}
-              <ThumbnailEditor {s} {live} card={thumbInfo[file.path]} ideas={thumbnailIdeas(texts['out/thumbnails.json'])} reload={load} />
+              <ThumbnailEditor {s} {live} {frames} original={thumbOf(file.path)} card={thumbInfo[file.path]} ideas={thumbnailIdeas(texts['out/thumbnails.json'])} reload={load} />
             {/key}
           {/if}
         </div>

@@ -115,9 +115,14 @@ You can get fewer than `count`: Rushes does not repeat a picture or keep one tha
 
 ## Edit one thumbnail
 
-Under **Outputs → Thumbnails**, select a picture. Choose another idea from the finished edit, change the words,
-pick a layout or enter a time in seconds from the recording. Press **Remake thumbnail**. **Restore original**
-brings back the automatic choice for that slot. Both actions appear in the edit history.
+Under **Outputs → Thumbnails**, select a picture. Change the words, pick a layout or try another idea from
+the finished edit. Choose one of the **Suggested frames** or enter a time in seconds from the recording.
+The preview changes as you type or choose a frame. It shows a draft of the frame and words. Rushes checks
+the final composition when you press **Remake thumbnail**.
+
+The other thumbnails stay in place. **Restore original** brings back the automatic choice for that slot.
+Remaking and restoring appear in the edit history. Trying a preview leaves the history alone.
+Rushes keeps the frame measurements, so changing just the words skips the search through the recording.
 
 Rushes uses the original recording for a new composition. Choose a moment inside a kept shot, clear of private
 material. If the change fails the checks, the original stays and the editor tells you why. You can also put
