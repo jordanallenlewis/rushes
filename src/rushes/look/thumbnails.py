@@ -242,6 +242,9 @@ def _drawn(rgb: np.ndarray, r: L.Row, enlarged: float) -> bool:
 def _alone(rgb: np.ndarray, r: L.Row) -> L.Row | None:
     """The row without shapes of the picture that joined it: of another height or colour, or outside the box it stands in."""
     left = [c for c, ok in zip(r.letters, L._good(r)) if ok]
+    # no letter stands over or under another one of its line: the smaller shape is a gap beside it
+    both = lambda a, b: min(a.x + a.w, b.x + b.w) - max(a.x, b.x)  # noqa: E731
+    left = [c for c in left if not any(o.h * o.w > c.h * c.w and both(o, c) > 0.4 * c.w for o in left)]
     if len(left) < L.LEAST:
         return None
     groups = [g for g in clusters([c.rgb for c in left]) if len(g) >= 2]
@@ -786,7 +789,7 @@ def _belong(doc: dict, answers: dict[str, Any], keys: dict[str, Any], ends_as: C
         # "none" speaks of the words, the box needs a colour of its own; and what is to be left is left
         if picks.get("accent") in ("none", "leave"):
             keys.pop(accent, None)
-        box = str(ends_as(accent) if accent in keys or not ours or picks.get("accent") == "leave" else "").lower()
+        box = str(ends_as(accent) if accent in keys or not ours else "").lower()
         # words and box both as the examples have them: the painter keeps the box and moves the words
         measured = "accent" not in picks and "ink" not in answers and ink in keys and ends_as(ink) == keys[ink]
         named_by_person = str(answers.get("accent", "none")) not in ("none", "same")  # a colour, "auto" or "leave"
@@ -822,9 +825,10 @@ def proposed(doc: dict, answers: dict[str, Any] | None, prof: Any) -> tuple[list
             why = "the settings under thumbnails.poster need it" if k == STYLE else "goes with the other colours"
         rows.append({"key": k, "current": prof.get(k), "proposed": v, "why": why, "row": x["id"], "title": x["title"]})
     rows, held = profile_proposal.locked(prof, rows)
+    held = [r for r in held if r["proposed"] != r["current"]]
     if held and not any(r["key"].startswith(KEY) for r in rows):  # all of the style is locked: another kind alone is none of it
         rows = [r for r in rows if r["key"] != STYLE]
-    held = [r | {"title": "Kind of thumbnail"} if r["key"] == STYLE else r for r in held if r["proposed"] != r["current"]]
+    held = [r | {"title": "Kind of thumbnail"} if r["key"] == STYLE else r for r in held]
     return rows, held, left
 
 
@@ -920,7 +924,7 @@ def sketch(
     poster = {k: get(KEY + k) for k in names}
     m = M.Manner.of(poster)
     most = 3 if poster["max_words"] is None else int(poster["max_words"])
-    fixed = str(get(KEY + "text") or "")
+    fixed = str(get(KEY + "text") or "").strip()
     if fixed:  # the profile's own line is written also in a style without words
         words, most = fixed, max(1, most)
     line, accent = headline_words([], words, "", max(1, most)) if most else ([], set())

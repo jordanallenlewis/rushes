@@ -214,6 +214,13 @@ def test_dark_words_with_a_light_edge_are_counted_once(font, width):
             assert words[0] <= got["words"] <= words[1] and got["case"] == "upper", (lines, ink, got)
 
 
+@ffmpeg_only
+@pytest.mark.parametrize("width", [0, 640])
+def test_gaps_beside_a_letter_are_no_small_letters(others, width):
+    """MY FIRST WINTER on busy footage: what shines through beside the T made it look like small print."""
+    assert _read(jpeg(others["headline"][2], width))["case"] == "upper"
+
+
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_a_damaged_note_about_the_camera_does_not_matter():
     exif = Image.Exif()

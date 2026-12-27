@@ -3,7 +3,9 @@ and the preview is what is saved."""
 
 from __future__ import annotations
 
+import base64
 import copy
+import io
 
 import numpy as np
 import pytest
@@ -243,3 +245,45 @@ def test_the_preview_has_the_line_and_the_shape_of_the_profile(own, monkeypatch)
     prof = profiles.load(own('[thumbnails]\nwidth = 1080\nheight = 1920\n[thumbnails.poster]\ntext = "MY *LINE*"\nmax_words = 0'))
     made = T.sketch(Image.new("RGB", (640, 360), "#445566"), prof.get)
     assert made.size == (720, 1280) and asked[0][2] == ["MY", "LINE"]
+
+
+@pytest.mark.parametrize(("width", "height"), [(1280, 720), (1080, 1920), (1080, 1080)])
+def test_the_preview_keeps_the_person_in_every_shape(readings, own, monkeypatch, width, height):
+    still = np.full((720, 1280, 3), 90, np.uint8)
+    still[200:420, 100:280] = (230, 20, 20)
+
+    def red(im):  # noqa: ANN001, ANN202
+        a = np.asarray(im.convert("RGB"), np.int16)
+        ys, xs = np.nonzero((a[..., 0] > 200) & (a[..., 1] < 60))
+        w, h = im.size
+        return [[xs.min() / w, ys.min() / h, np.ptp(xs) / w, np.ptp(ys) / h, 0.95]] if len(xs) else []
+
+    monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", red)
+    buf = io.BytesIO()
+    Image.fromarray(still).save(buf, "PNG")
+    looks = Looks()
+    looks._keep("a", readings["quiet"])
+    mine = own(f"[thumbnails]\nwidth = {width}\nheight = {height}")
+    got = looks.picture("a", mine, {"light": "leave", "colours": "leave", "warmth": "leave"}, [], buf.getvalue())["picture"]
+    made = Image.open(io.BytesIO(base64.b64decode(got.split(",")[1])))
+    assert abs(made.width / made.height - width / height) < 0.01
+    assert red(made)[0][2] * made.width > 40
+
+
+def test_a_lock_that_agrees_does_not_hold_the_style_back(own):
+    plain = {
+        "schema": T.SCHEMA,
+        "pictures": [T.read_picture(thumb_sets.scene(i, (90, 120, 80), (60, 90, 140)), nobody) for i in range(3)],
+    }
+    mine = own("[thumbnails.poster]\nmax_words = 0", (T.KEY + "max_words",))
+    answers = {r["id"]: "leave" for r in T.propose(plain)["rows"]} | {"words": "none"}
+    got = T.save(plain, into=mine, answers=answers)
+    assert got["settings"] == {T.STYLE: "poster"} and got["shows"] and got["locked"] == []
+
+
+def test_a_line_of_spaces_is_no_line(monkeypatch):
+    monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", nobody)
+    base = profiles.load("talking-head")
+    still = Image.new("RGB", (640, 360), "#445566")
+    with_, without = (T.sketch(still, lambda k, t=t: t if k == T.KEY + "text" else base.get(k)) for t in ("  ", ""))
+    assert np.array_equal(np.asarray(with_), np.asarray(without))

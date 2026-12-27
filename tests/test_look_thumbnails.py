@@ -61,6 +61,17 @@ def test_a_set_is_read_as_it_was_drawn(readings, name):
     assert "4 of 4" in next(r["seen"] for r in doc["rows"] if r["id"] == "place")
 
 
+@ffmpeg_only
+def test_the_test_picture_of_a_run_has_nothing_that_reads_like_words(tmp_path):
+    """The usual one, testsrc2, carries a clock whose digits are read as three words at the top left."""
+    import subprocess
+
+    for at in ("1", "6", "11"):
+        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", NO_DIGITS, "-ss", at, "-frames:v", "1", tmp_path / "a.png"]
+        subprocess.run(cmd, check=True)
+        assert T.read_picture(T.open_picture(tmp_path / "a.png"), nobody)["words"] == 0
+
+
 def _face(x=0.7, h=0.4):  # noqa: ANN001, ANN202
     return lambda _im: [[x, 0.2, h * 0.45, h, 0.95]]
 

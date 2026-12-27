@@ -151,15 +151,14 @@ class Looks:
             more = {"locked": list(dict.fromkeys(r["title"] for r in held)), "shows": thumbs.shows(rows, base)}
         else:
             keys = propose.merged(propose.chosen(doc, answers)[0])
-        if small:
-            wide = (base.get("thumbnails.width") or 1280) / (base.get("thumbnails.height") or 720)
-        else:
-            wide = keys.get("render.width", 1920) / keys.get("render.height", 1080)
+        wide = keys.get("render.width", 1920) / keys.get("render.height", 1080)
         file = spec.example_source() / "take.mp4"
         if still is None and file.is_file():
             still = media.frame_png(file, 1.8, 720)
         pic = Image.open(io.BytesIO(still)).convert("RGB") if still else Image.new("RGB", (960, 540), "#1d2b3a")
         w, h = pic.size
+        if small:  # the painter cuts it to the shape of the thumbnails, and keeps the person in it
+            wide = w / h
         cut = (round(h * wide), h) if w / h > wide else (w, round(w / wide))
         x, y = (w - cut[0]) // 2, (h - cut[1]) // 2
         pic = pic.crop((x, y, x + cut[0], y + cut[1]))
