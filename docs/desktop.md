@@ -195,6 +195,10 @@ The app looks for an update soon after the start and every six hours, downloads 
 Then a card in the studio says **Rushes X is ready**, with a line about what is new when the release has one:
 
 - **Update and restart** installs it. If it was not downloaded yet, the card shows how far the download is.
+- **Update after this edit** waits through storyboard approval and all three Hands-on sign-offs. The card names the
+  project and the finished steps that an early update could make Rushes repeat. You can still approve the storyboard
+  and sign off while the update waits. If you install a new build yourself during review, Rushes checks each saved
+  result when you resume. It keeps compatible results and their sign-offs.
 - While something is going the button says what it waits for, as in **Update when this edit finishes**. The update never
   interrupts an edit, a storyboard that is being made, files you are adding, feedback that is being applied, a download or a
   paired device that uses this one: it waits, then says that it restarts in ten seconds, and you can still say **Not now**.
@@ -214,6 +218,9 @@ foot of the sidebar; click it to get there. **Copy** puts the versions and the s
 
 A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
 the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
+In a terminal, run `rushes update --root DIR` with the same projects folder as the studio, or a single take.
+It checks the current folder if you omit `--root`. While edits are running or waiting for review, it lists them
+and their finished steps. Run it again once they finish for the installation instructions.
 
 If paired computers run different versions, **Hardware** says which one to update. A paired computer cannot update this app,
 and neither can a web page: the app hears only its own window.

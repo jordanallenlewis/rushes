@@ -186,6 +186,65 @@ def state() -> dict[str, Any]:
     }
 
 
+def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[dict]:
+    """Edits an update must wait for, including runs started outside the studio or held across a restart.
+
+    Read the lock first. A process lets go of it only after writing its review stop. A stale lock file or a
+    "running" record left by a crash is not a reason to wait. Only return project names and step names.
+    """
+    from . import projects, signoff  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, finished_record  # noqa: PLC0415
+    from .profiles import name_problem  # noqa: PLC0415
+    from .serve.guard import Refused, open_beneath  # noqa: PLC0415
+    from .serve.runs import _lock_held  # noqa: PLC0415
+
+    edits = []
+    live = live or set()
+    for take in projects.takes_under(root):
+        folder = take / "_rushes"
+        if folder.is_symlink():
+            continue
+        for run in sorted(folder.iterdir()):
+            if run.is_symlink() or not run.is_dir() or name_problem(run.name):
+                continue
+            active = (take.name, run.name) in live or (not (run / ".lock").is_symlink() and _lock_held(run))
+            try:
+                with open(open_beneath(take, f"_rushes/{run.name}/state.json"), encoding="utf-8") as f:
+                    stages = json.load(f).get("stages", {})
+            except (Refused, OSError, ValueError, AttributeError):
+                stages = {}
+            if not isinstance(stages, dict):
+                stages = {}
+            records = {n: stages[n] for n in STAGE_NAMES if isinstance(stages.get(n), dict)}
+            held = [r for r in records.values() if r.get("status") == "held"]
+            if active:
+                reason = "running"
+            elif held:
+                # Older builds recorded the gate's message without a separate reason.
+                signing = any(r.get("waits_for") == "signoff" or str(r.get("error", "")).startswith(signoff.SAYS) for r in held)
+                reason = "signoff" if signing else "storyboard"
+            elif not stages and not (run / "storyboard.json").exists():
+                # The studio can make a storyboard separately, before the first pipeline step.
+                try:
+                    with open(open_beneath(take, f"_rushes/{run.name}/work/storyboard/proposal.json"), "rb"):
+                        reason = "storyboard"
+                except Refused:
+                    continue
+            else:
+                continue
+            steps = [n for n, r in records.items() if finished_record(r)]
+            edits.append({"take": take.name, "profile": run.name, "reason": reason, "steps": steps})
+    return edits
+
+
+def for_edits(state: dict, edits: list[dict]) -> dict:
+    """A manual install is offered only when the same projects the app waits for are clear."""
+    if not edits:
+        return state
+    how = "Update after this edit" if len(edits) == 1 else "Update after these edits"
+    return state | {"edits": edits, "command": "", "how": how}
+
+
 def _ask() -> dict:
     """GitHub's newest release."""
     request = urllib.request.Request(LATEST, headers={"user-agent": "rushes", "accept": "application/vnd.github+json"})

@@ -15,6 +15,31 @@ use crate::links::decode;
 /// Where releases are. `releases/latest` never names a pre-release.
 pub const RELEASES: &str = "https://github.com/jordanallenlewis/rushes/releases";
 
+/// Both the last check before installing and the checks while waiting include review stops.
+pub const UPDATE_WORK: &str = "/api/going?update=1";
+
+/// The app's own dialog when the studio page is unavailable. The decision to install still comes from Work.
+pub fn edit_warning(body: &str) -> Option<String> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    let mut lines = Vec::new();
+    for edit in answer.get("data")?.get("edits")?.as_array()? {
+        let take = edit.get("take")?.as_str()?;
+        let profile = edit.get("profile")?.as_str()?;
+        let steps = edit
+            .get("steps")?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        let mut line = format!("{take} ({profile}) is still in progress.");
+        if !steps.is_empty() {
+            line.push_str(&format!(" Updating now could repeat {}.", steps.join(", ")));
+        }
+        lines.push(line);
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// The update manifest of one version, to go back to it.
 pub fn manifest_of(version: &str) -> String {
     format!("{RELEASES}/download/v{version}/latest.json")
@@ -302,6 +327,21 @@ pub fn plain(why: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_dialog_names_the_edit_that_keeps_the_app_waiting_between_runs() {
+        use crate::background::Work;
+        let answer = json!({"data": {
+            "busy": true, "work": [{"kind": "edit", "count": 1}],
+            "edits": [{"take": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
+        }}).to_string();
+        assert!(!Work::parse(&answer).unwrap().is_none());
+        assert_eq!(
+            edit_warning(&answer).unwrap(),
+            "Talk (base) is still in progress. Updating now could repeat transcribe, bokeh."
+        );
+        assert!(edit_warning(r#"{"data":{"edits":[]}}"#).is_none());
+    }
 
     #[test]
     fn a_rollout_reaches_about_its_share_and_only_grows() {

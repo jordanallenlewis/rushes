@@ -1,0 +1,191 @@
+"""A build can change while a Hands-on edit is waiting for the person (#1045)."""
+
+import dataclasses
+import json
+
+import pytest
+
+from rushes import newest, pipeline, runplan, signoff
+from rushes.artifacts import write_artifact
+from rushes.cache import RunLock
+from rushes.cli import main
+from rushes.engines import BoundEngine, Engines
+from rushes.engines.depth import flat
+from rushes.profiles import load
+from rushes.sched import Placement
+
+
+@pytest.fixture
+def edit(tmp_path, monkeypatch):
+    """Real stage keys, outputs, run locks and review gates. Stand-ins do no media or device work."""
+    take = tmp_path / "Talk"
+    take.mkdir()
+    (take / "input.txt").write_text("first")
+    out = take / "_rushes" / "base"
+    source = tmp_path / "edit_build.py"
+    source.write_text("BUILD = 1\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    calls = []
+
+    def make(ctx):
+        calls.append(ctx.stage)
+        ctx.w(f"{ctx.stage}.txt").write_text("done")
+
+    names = ["transcribe", "bokeh", "captions", "render"]
+    skipped = {n: {"status": "skipped"} for group in signoff.GROUPS.values() for n in group if n not in names}
+    write_artifact(out / "state.json", "state", {"stages": skipped, "history": [], "files": {}, "notes": []})
+    needs = {"transcribe": ["<take>/input.txt"], "bokeh": ["work/transcribe.txt"], "render": ["work/bokeh.txt"]}
+    for name in names:
+        reads = ["captions.max_chars"] if name == "captions" else []
+        stage = pipeline.Stage(name, make, reads, needs.get(name, []), [f"work/{name}.txt"], "", module="edit_build")
+        monkeypatch.setitem(pipeline.REGISTRY, name, stage)
+    # Exercise the recorded engine path too, without probing or running an engine.
+    pipeline.REGISTRY["bokeh"].engine = "depth"
+    monkeypatch.setattr(Engines, "select", lambda *a, **kw: BoundEngine(flat, ("cpu",)))
+    monkeypatch.setattr(runplan, "Inventory", lambda ctx: None)
+    monkeypatch.setattr(runplan, "begin", lambda *a, **kw: None)
+    monkeypatch.setattr(pipeline, "preflight_plan", lambda *a: {})
+    monkeypatch.setattr(pipeline, "placement", lambda *a: Placement("cpu", 0.0))
+    monkeypatch.setenv("RUSHES_UNDO_CACHE_GB", "0")
+
+    def run(*settings, wait="signoff"):
+        options = ["review.signoff=true", "hardware.utilization=false", "bokeh.enabled=true"]
+        profile = load("base", hardware="cpu", overrides=[*options, *settings])
+        ctx = pipeline.Ctx(take, out, profile, serial=True)
+        calls.clear()
+        try:
+            ok = pipeline.run(ctx, only=names)
+            assert ok is (wait is None)
+            if wait:
+                assert ctx.events.waits_for(ctx.failed)["waits_for"] == wait
+        finally:
+            ctx.events.close()
+        return ctx
+
+    return run, calls, source
+
+
+def test_update_between_two_signoffs_runs_no_finished_step_again(edit):
+    run, calls, source = edit
+    ctx = run()
+    done = calls.copy()
+    assert "transcribe" in done and "bokeh" in done
+    before = signoff.fingerprints(pipeline.load_state(ctx)["stages"])
+    assert pipeline.load_state(ctx)["stages"]["bokeh"]["chosen"]["engine"] == "depth/flat"
+
+    for group in signoff.ORDER:
+        assert signoff.holding(ctx)[0]["group"] == group
+        signoff.save(ctx.outdir, signoff.sign(signoff.load(ctx.outdir), group, before, at="now"))
+        if group == "cut":
+            source.write_text("BUILD = 200\n")
+            assert pipeline.cache_key(ctx, pipeline.REGISTRY["transcribe"]) != before["transcribe"]
+        last = group == "package"
+        ctx = run(wait=None if last else "signoff")
+        assert calls == (["render"] if last else [])
+        assert signoff.fingerprints(pipeline.load_state(ctx)["stages"]) == before
+        assert bool(newest.pending_edits(ctx.take)) is not last
+
+    # A new edit follows the current build again.
+    run()
+    assert calls == done
+
+
+def test_storyboard_stop_also_preserves_the_light_steps(edit):
+    run, calls, source = edit
+    ctx = run("review.storyboard=ask", wait="storyboard")
+    light = calls.copy()
+    assert "transcribe" in light
+    assert newest.pending_edits(ctx.take)[0]["reason"] == "storyboard"
+    source.write_text("BUILD = 22\n")
+    run("review.storyboard=off")
+    assert "bokeh" in calls and not set(calls).intersection(light)
+
+
+def test_update_keeps_a_fallback_only_while_the_planned_worker_is_still_busy(edit, monkeypatch):
+    run, calls, source = edit
+    monkeypatch.setattr(pipeline, "_ran_engine_fp", lambda ctx, st, info: "fallback" if st.name == "bokeh" else None)
+    monkeypatch.setattr(pipeline, "_planned_worker_busy", lambda *a: True)
+    run()
+    source.write_text("BUILD = 22\n")
+    run()
+    assert not calls
+    monkeypatch.setattr(pipeline, "_planned_worker_busy", lambda *a: False)
+    run()
+    assert calls == ["bokeh"]
+
+
+@pytest.mark.parametrize("change", ["version", "engine", "tool", "missing", "corrupt", "setting", "input", "legacy"])
+def test_review_never_excuses_invalid_work(edit, change, monkeypatch):
+    run, calls, source = edit
+    if change == "tool":
+        pipeline.REGISTRY["captions"].tool = "captions-tool"
+        monkeypatch.setattr(pipeline, "tool_fingerprint", lambda tool: "one" if tool else None)
+    ctx = run()
+    source.write_text("BUILD = 22\n")
+    overrides = []
+    expected = ["captions"]
+    if change == "version":
+        pipeline.REGISTRY["captions"].version += 1
+    elif change == "engine":
+        monkeypatch.setattr(flat, "manifest", dataclasses.replace(flat.manifest, version="next"))
+        expected = ["bokeh"]
+    elif change == "tool":
+        monkeypatch.setattr(pipeline, "tool_fingerprint", lambda tool: "two" if tool else None)
+    elif change == "missing":
+        ctx.w("captions.txt").unlink()
+    elif change == "corrupt":
+        monkeypatch.setattr(pipeline, "stale_reason", lambda path: "corrupt" if path.name == "captions.txt" else None)
+    elif change == "setting":
+        overrides.append("captions.max_chars=17")
+    elif change == "input":
+        (ctx.take / "input.txt").write_text("changed")
+        expected = ["transcribe", "bokeh"]
+    else:
+        state = pipeline.load_state(ctx)
+        del state["stages"]["captions"]["code"]
+        pipeline.state_path(ctx).write_text(json.dumps(state))
+    ctx = run(*overrides)
+    assert calls == expected
+    for name in expected:
+        assert pipeline.load_state(ctx)["stages"][name]["key"] == pipeline.cache_key(ctx, pipeline.REGISTRY[name])
+
+
+def test_update_waits_for_the_lock_then_the_signoff(tmp_path, capsys, monkeypatch):
+    out = tmp_path / "Talk" / "_rushes" / "base"
+    args = ["update", "--root", str(tmp_path)]
+    monkeypatch.setattr(newest, "method", lambda: "pip")
+    monkeypatch.setattr(newest, "_saved", dict)
+    monkeypatch.setattr(newest, "_ask", lambda: pytest.fail("checked for an update during review"))
+    with RunLock(out):
+        assert main([*args, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["data"]["edits"][0]["reason"] == "running"
+        stages = {"transcribe": {"status": "done"}, "bokeh": {"status": "done"}, "render": {"status": "held"}}
+        (out / "state.json").write_text(json.dumps({"stages": stages}))
+    assert main(args) == 0
+    text = capsys.readouterr().out
+    assert "Update after this edit" in text and "Talk (base)" in text and "transcribe, bokeh" in text
+    assert "pip install" not in text
+    stages["render"]["status"] = "done"
+    (out / "state.json").write_text(json.dumps({"stages": stages}))
+    monkeypatch.setattr(newest, "check", lambda: newest.state() | {"newest": "9.0.0", "newer": True})
+    assert main(args) == 0
+    assert "pip install" in capsys.readouterr().out
+
+
+def test_update_rechecks_after_looking_up_the_release(tmp_path, capsys, monkeypatch):
+    take = tmp_path / "Talk"
+    take.mkdir()
+
+    def check():
+        # The check started with an empty take, but the edit reached a review stop before it returned.
+        out = take / "_rushes" / "base"
+        out.mkdir(parents=True)
+        stages = {"transcribe": {"status": "done"}, "render": {"status": "held", "waits_for": "signoff"}}
+        (out / "state.json").write_text(json.dumps({"stages": stages}))
+        return {"newer": True, "command": "install"}
+
+    monkeypatch.setattr(newest, "check", check)
+    assert main(["update", "--root", str(take), "--json"]) == 0
+    state = json.loads(capsys.readouterr().out)["data"]
+    assert state["how"] == "Update after this edit" and not state["command"]
+    assert state["edits"] == [{"take": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe"]}]
