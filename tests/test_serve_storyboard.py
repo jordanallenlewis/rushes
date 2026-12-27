@@ -280,6 +280,45 @@ def test_the_page_plays_the_microphone_it_shows(client, take):
     assert client.get(f"{base}/words-1.json").status_code == 404
 
 
+def test_an_edited_board_from_before_track_selection_can_open_and_switch(client, take):
+    from rushes.profiles import load
+    from rushes.storyboard import approve, steer
+
+    prof = load("talking-head")
+    run = take / "_rushes" / prof.name
+    steer.change(take, run, prof, [{"do": "title", "text": "My title"}])
+    approve.approve(take, run, prof.name)
+    signed = approve.load(run)
+    look = next((take / "_rushes" / read.LOOK_DIR).iterdir())
+    old = look.rename(look.with_name(look.name.split("-")[0] + "-r3"))
+    info = json.loads((old / "file.json").read_text())
+    info["tracks"] = [{"tags": {"title": t}} for t in ("Other", "Mic")]
+    (look / "a1").mkdir(parents=True)
+    (look / "file.json").write_text(json.dumps(info))
+    (look / "a1/voice24.wav").write_bytes(b"new microphone")
+    (look / "a1/words-1.json").write_text((old / "words-1.json").read_text().replace("boat", "train"))
+    path = run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text().replace("boat", "train"))
+    doc["made"]["style"] = {"ingest.audio_track": "auto"}
+    path.write_text(json.dumps(doc))
+
+    page = show(client)
+    assert page["rev"] != page["newest"] and page["words"][A] == DATA["words"][A]
+    clip = page["files"]["harbour.mov"]
+    assert client.get(f"/media/harbour/@light/{clip['key']}/voice24.wav").content == (old / "voice24.wav").read_bytes()
+    assert "boat" in steer.view(take, run, prof)["parts"][0]["text"]
+    (old / "words-1.json").unlink()
+    before = (take / "edit-log.ndjson").read_bytes()
+    refused = client.get(URL)
+    assert refused.status_code == 400 and "original words" in refused.json()["error"]["message"]
+    assert (take / "edit-log.ndjson").read_bytes() == before
+    steer.change(take, run, prof, [{"do": "use_newest"}])
+    current = steer.view(take, run, prof)
+    assert current["title"] == "My title" and "train" in current["parts"][0]["text"]
+    assert show(client)["files"]["harbour.mov"]["track"] == 1
+    assert approve.load(run) == signed
+
+
 def test_only_light_copies_are_served(client, take):
     key = key_of(client)
     base = f"/media/harbour/@light/{key}"

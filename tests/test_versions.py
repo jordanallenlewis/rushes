@@ -148,6 +148,33 @@ def test_compare_older_versions_uses_only_their_own_transcript(take, capsys):
     assert "left_out" not in unsure and "sentences" in unsure["note"]
 
 
+def test_a_thumbnail_on_an_older_video_uses_the_cuts_from_its_render(take, capsys):
+    from rushes import history
+
+    from .test_feedback_edges import _take
+
+    run = take / "_rushes" / "talking-head"
+    (run / "work").mkdir(parents=True)
+    sentences = _take()[1]
+    write_artifact(run / "work/sentences.json", "sentences", sentences)
+    (run / "state.json").write_text(json.dumps({"schema": pipeline.STATE_SCHEMA, "stages": {"transcribe": {"key": "a"}}}))
+    _run(capsys, take)
+    write_artifact(take / "edits.json", "edits", {"cut": [1]})
+    _run(capsys, take)
+    left = [{"sid": 1, "text": sentences[1]["text"]}]
+    assert history.compare(run, 1, 2)["left_out"] == left
+    for n, pending in enumerate(([1, 2], [3], []), 3):
+        write_artifact(take / "edits.json", "edits", {"cut": pending})
+        (run / "out/thumbnail_1.jpg").write_bytes(bytes(n))
+        assert history.record(run, take)["n"] == n
+        assert history.compare(run, 1, n)["left_out"] == left
+        assert history.compare(run, n, 1)["put_back"] == left
+        assert history.compare(run, 2, n)["left_out"] == []
+    (run / "versions/2").rename(run / "gone")
+    unsure = history.compare(run, 1, 3)
+    assert "left_out" not in unsure and "sentences" in unsure["note"]
+
+
 def test_revert_restores_edits_and_outputs_keeps_the_newer_one_and_a_rerun_makes_it_again(take, capsys):
     _run(capsys, take)
     v1 = _out(take)

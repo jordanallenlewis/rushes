@@ -182,15 +182,18 @@ def test_the_storyboard_listens_to_the_same_track_as_ingest(take):
     assert len(asked) == 2  # the last choice is the same microphone again
 
 
-def test_an_approved_storyboard_keeps_its_microphone_when_another_style_listens(take, monkeypatch):
+@pytest.mark.parametrize("titles", [["Other", "Mic"], ["Mic", "Other"]])
+def test_an_approved_storyboard_keeps_its_microphone_when_another_style_listens(take, monkeypatch, titles):
     from rushes.contract import RushesError
     from rushes.profiles import load
+    from rushes.stages import cut, ingest, retakes
     from rushes.storyboard import approve, propose, steer
-    from tests.test_ingest_tracks import _multitrack
+    from tests.test_ingest_tracks import _dominant_hz, _multitrack
+    from tests.test_live_plan import built
 
     ctx, _, said = take
     monkeypatch.setattr("rushes.stages.analyze._select_face", lambda ctx: (None, "not in this test"))
-    _multitrack(ctx.take / "talk.mkv", ["Other", "Mic"], [880, 440], seconds=6)
+    _multitrack(ctx.take / "talk.mkv", titles, [440 if t == "Mic" else 880 for t in titles], seconds=6)
     ctx.profile.values["ingest.audio_track"] = "Mic"
     propose.Maker(ctx.take, ctx.profile, ctx.outdir, threads=1).make(model=False)
     approve.approve(ctx.take, ctx.outdir, ctx.profile.name)
@@ -205,7 +208,22 @@ def test_an_approved_storyboard_keeps_its_microphone_when_another_style_listens(
     assert after["parts"] == before["parts"] and after["approval"]["state"] == "approved"
     assert approve.current(ctx.take, ctx.outdir, ctx.profile.name)[-1]["talk.mkv"][1]["w"] == "bridge"
     assert approve.load(ctx.outdir) == approved
-    mic = next((ctx.take / "_rushes" / read.LOOK_DIR).glob("*/a1/words-*.json"))
+    ingest.ingest(ctx.for_stage("ingest"))
+    T.transcribe(ctx.for_stage("transcribe"))
+    retakes.retakes(ctx.for_stage("retakes"))
+    cut.cut(ctx.for_stage("cut"))
+    look = ctx.take / "_rushes" / read.LOOK_DIR
+    if titles[0] == "Other":
+        next(look.glob("*/a1/voice24.wav")).unlink()
+    sound = built(ctx)["sound"]
+    assert sound["mix"] is None
+    assert _dominant_hz(look / sound["voice"] / "voice24.wav") == pytest.approx(440, abs=1)
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    del ing["audio_track"]
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    unsure = built(ctx)
+    assert unsure["sound"]["voice"] is None and any("microphone" in s["say"] for s in unsure["stand_ins"])
+    mic = next(look.glob(f"*/a{titles.index('Mic')}/words-*.json"))
     mic.unlink()
     with pytest.raises(RushesError, match="microphone"):
         steer.view(ctx.take, ctx.outdir, ctx.profile)

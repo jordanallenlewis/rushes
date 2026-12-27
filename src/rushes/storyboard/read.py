@@ -188,7 +188,7 @@ def voice_files(row: dict) -> tuple[Path, Path]:
             if a.stat().st_size <= 44 if a.is_file() else True:
                 raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
     if row.get("tracks"):
-        # The live cut player still uses the recording's single playback file.
+        # Older players expect the last playback file beside the picture.
         current = folder.parent / play.name
         if not current.exists() or not current.samefile(play):
             with atomic_write(current) as tmp:

@@ -13,6 +13,7 @@ Invariants:
 - A summary is at most two sentences, in the past tense, built from the record (never a model's words).
 - ``record`` never fails a run: an output it cannot read is left off its card's figures, not raised.
 - The saved sentences belong to the main video. Test: tests/test_versions.py::test_a_new_thumbnail_keeps_the_sentences_of_the_video_it_goes_with
+- Older videos use the edits saved with their first copy. Test: tests/test_versions.py::test_a_thumbnail_on_an_older_video_uses_the_cuts_from_its_render
 """
 
 from __future__ import annotations
@@ -420,15 +421,15 @@ def compare(run: Path, a: int, b: int) -> dict:
     """Two versions side by side, the edits that differ and the sentences that went or came back from a to b."""
     ta, tb = _turn(run, a), _turn(run, b)
 
-    def edits(t: dict) -> dict:
-        p = Path(run) / t["version"] / "edits.json"
+    def edits(folder: Path) -> dict:
+        p = folder / "edits.json"
         return json.loads(read_text_shared(p)) if p.is_file() else {}
 
-    ea, eb = edits(ta), edits(tb)
+    folders = [Path(run) / t["version"] for t in (ta, tb)]
+    ea, eb = map(edits, folders)
     changed = sorted(k for k in set(ea) | set(eb) if k != "schema" and ea.get(k) != eb.get(k))
     side = lambda t: {k: t.get(k) for k in ("n", "version", "at", "run", "summary")} | {"outputs": public(t)["outputs"]}  # noqa: E731
     result = {"a": side(ta), "b": side(tb), "edits_changed": changed}
-    folders = [Path(run) / t["version"] for t in (ta, tb)]
     first, second = (_stamp(f / "out/master.mp4") for f in folders)
     if not first or not second:
         return result | {"note": "I could not compare the sentences because a saved video is missing."}
@@ -436,10 +437,22 @@ def compare(run: Path, a: int, b: int) -> dict:
         return result | {"left_out": [], "put_back": []}
     before, after = (_jload(f / SPOKEN) for f in folders)
     if not isinstance(before, dict) or not isinstance(after, dict):
-        # Older versions kept only edits. Name explicit cuts only while their transcript is still here.
-        keys = {_state(f).get("stages", {}).get("transcribe", {}).get("key") for f in [*folders, run]}
-        if len(keys) != 1 or None in keys or "cut" not in changed or not (lines := _sentences(run)):
-            return result | {"note": "I could not tell which sentences changed from the transcripts saved with these videos."}
+        # Later copies of an older video can carry edits that have not been rendered.
+        unsure = result | {"note": "I could not tell which sentences changed from the records saved with these videos."}
+        turns = load(run)["turns"]
+        originals = []
+        for stamp in (first, second):
+            turn = next((t for t in turns if any(c["kind"] == "main" and c.get("stamp") == stamp for c in t["outputs"])), None)
+            if not turn or not turn.get("version"):
+                return unsure
+            folder = Path(run) / turn["version"]
+            if _stamp(folder / "out/master.mp4") != stamp:
+                return unsure
+            originals.append(folder)
+        keys = {_state(f).get("stages", {}).get("transcribe", {}).get("key") for f in [*originals, run]}
+        ea, eb = map(edits, originals)
+        if len(keys) != 1 or None in keys or ea.get("cut") == eb.get("cut") or not (lines := _sentences(run)):
+            return unsure
         before, after = ({i: text for i, text in lines.items() if int(i) not in e.get("cut", [])} for e in (ea, eb))
     for key, here, there in (("left_out", before, after), ("put_back", after, before)):
         result[key] = [{"sid": int(i), "text": text} for i, text in here.items() if i.isdecimal() and there.get(i) != text]

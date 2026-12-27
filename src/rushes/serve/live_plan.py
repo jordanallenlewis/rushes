@@ -12,6 +12,7 @@ Invariants:
 - A layer from an older cut is never shown: it is "coming" until its step ran on this cut. Test: tests/test_live_plan.py::test_an_old_layer_is_not_shown_on_a_new_cut
 - A copy missing from this plan keeps the player polling even if it finishes during the build. Test: tests/test_live_plan.py::test_a_copy_that_arrives_during_the_plan_gets_another_poll
 - Nothing here writes a file the run reads. Test: tests/test_live_plan.py::test_the_early_captions_leave_the_run_alone
+- The recorded voice comes from the track ingest chose. Test: tests/test_hearing.py::test_an_approved_storyboard_keeps_its_microphone_when_another_style_listens
 """
 
 from __future__ import annotations
@@ -605,7 +606,10 @@ class Plans:
         if not spoken:
             self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"]))])
         if not looks["sound"]:
-            stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
+            say = "You hear the voice as recorded while the mix is on its way."
+            if voice["row"].get("tracks") and voice["key"] is None:
+                say = "The preview is silent until the mix is ready because I could not tell which microphone the edit used."
+            stand_ins.append({"id": "sound", "say": say, "ready": False})
 
         beats: list[float] = []
         if looks["sound"] and (bus := work / "fx_bus.wav").is_file():
@@ -696,8 +700,17 @@ def _voice(ing: dict, take: Path) -> dict:
     row = _row(path, take)
     if not row.get("sound"):
         return {"key": None, "file": None, "offset": 0.0, "row": row}
+    folder = Path(row["dir"])
+    if tracks := row.get("tracks"):
+        choice = ing.get("audio_track")
+        track = choice.get("index") if isinstance(choice, dict) else None
+        if type(track) is not int or not 0 <= track < len(tracks):
+            return {"key": None, "file": None, "offset": 0.0, "row": row}
+        row["audio_track"] = track
+        folder /= f"a{track}"
     offset = float((ing.get("offsets") or {}).get(role, 0.0) or 0.0)
-    return {"key": Path(row["dir"]).name, "file": Path(row["dir"]) / "voice24.wav", "offset": offset, "row": row}
+    key = folder.relative_to(take / "_rushes" / read.LOOK_DIR).as_posix()
+    return {"key": key, "file": folder / "voice24.wav", "offset": offset, "row": row}
 
 
 def _jobs(row: dict, pieces: list) -> list[tuple[Path, Callable[[], Any]]]:

@@ -232,7 +232,8 @@ the mark. The marked notes show again on the frame they were drawn on.
   `profile` and run `rushes feedback apply` again.
 - **Applying twice changes nothing.** Every mapping is a set operation, and `<run>/feedback_log.json`
   (`rushes.feedback_log/1`) records each applied entry (a hash of the entry, its id, action, the rev it was applied
-  at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
+  at, its changes, the time). If you bring a part back and ask to remove it again, Rushes checks whether that cut
+  still applies. Other entries already in the log are reported under `already` and skipped, even when their
   decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
   too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
   studio drops what was applied from its proposed edits and from `feedback.json`. A note about

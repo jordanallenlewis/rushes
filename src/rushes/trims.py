@@ -746,7 +746,8 @@ def uncertain_no(words: list[dict], k: int, lang: str, extra: tuple[str, ...] | 
     if following == "no" or not following.startswith("no") or following in _NEGATIONS:
         return False
     travel = {"go", "going", "went", "drive", "driving", "drove", "head", "headed", "walk", "walked", "flew", "travelled"}
-    return not (following in {"north", "northward", "northwards"} and k and norm(words[k - 1]["w"]) in travel)
+    ends = after[0] == len(words) - 1 or words[after[0]]["w"].endswith((".", "!", "?", "…"))
+    return not (ends and following in {"north", "northward", "northwards"} and k and norm(words[k - 1]["w"]) in travel)
 
 
 def broken_words(

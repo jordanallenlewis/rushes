@@ -945,6 +945,7 @@ def apply(
     locks: set[str] | frozenset[str] = frozenset(),
     scoped: bool = False,
     by: dict[str, str] | None = None,
+    requested: frozenset[str] = frozenset(),
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -952,7 +953,7 @@ def apply(
     Usage errors (nothing is applied): an unknown id, a pinned ``key`` that differs from the pack's (the error names
     the decision), the same id twice, a change field the decision does not take. A pinned ``rev`` that differs from
     the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors.
-    ``by``: who made each entry (``authors``)."""
+    ``by``: who made each entry (``authors``). ``requested``: entries the latest message asked for again."""
     index = _index(pack)
     done = {r["entry"]: r for r in (log or {}).get("applied") or []}
     missed = {r["entry"]: r["result"] for r in (log or {}).get("unresolved") or []}
@@ -969,8 +970,10 @@ def apply(
         seen[i] = n
         fp = entry_fp(entry)
         if fp in done:
-            # A reverse drag can have a different piece id after a recut. Check the actual set edits.
-            if not entry.keys() & {"edges", "words"} or i not in index or _superseded(fp, decisions, log):
+            if i not in index:
+                continue
+            again = fp in requested and index[i][0] in ("cuts", "removed")
+            if not again and (not entry.keys() & {"edges", "words"} or _superseded(fp, decisions, log)):
                 continue
             for change in done[fp].get("changes") or []:
                 current = set((edits or {}).get(change["path"]) or [])
@@ -1366,6 +1369,7 @@ def apply_to_run(
     direction: dict | None = None,
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
+    requested: frozenset[str] = frozenset(),
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
@@ -1455,7 +1459,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by,
+            by=by, requested=requested,
         )  # fmt: skip
         if take_choice:
             # Resolve the displayed number against the stage artifact under both locks.

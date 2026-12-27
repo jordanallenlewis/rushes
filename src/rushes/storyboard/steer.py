@@ -214,7 +214,7 @@ def _left_out(run: Path, entries: dict, files: set[str]) -> tuple[dict, dict]:
 class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
-    def __init__(self, take: Path, run: Path, prof: Any, *, read_only: bool = False):
+    def __init__(self, take: Path, run: Path, prof: Any, *, read_only: bool = False, newest: bool = False):
         from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
 
         self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, Boards()
@@ -227,7 +227,7 @@ class Table:
         self.start = len(self.history["operations"])
         self.boards.recall(self.take, self.run, prof)
         self.files = self.boards.files(self.take, prof.name)
-        self.read(read_only=read_only)
+        self.read(read_only=read_only, newest=newest)
         self.blocks: dict[str, list[dict]] | None = {k: v["type"] for k, v in self.said.items() if "type" in v} or None
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
         self.numbers = {str(r["n"]): r["id"] for r in self.rows if r["keep"]}
@@ -236,9 +236,12 @@ class Table:
     def entries(self) -> dict[str, Any]:
         return self.state["entries"]
 
-    def read(self, *, read_only: bool = False) -> None:
+    def read(self, *, read_only: bool = False, newest: bool = False) -> None:
         self.state = edit_log.add_up(**self.history)
-        got = self.boards.board(self.run, self.prof.name, self.entries, read_only=read_only, take=self.take)
+        entries = self.entries
+        if newest:
+            entries = {k: v for k, v in entries.items() if k != f"storyboard/{self.prof.name}"}
+        got = self.boards.board(self.run, self.prof.name, entries, read_only=read_only, take=self.take)
         if got is None:
             where = f"{self.take} --profile {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
@@ -975,9 +978,10 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
         return _answer(t, c), f"Answered {strategy.clip(c['question'], 40)}"
     if do == "decide_rest":
         return strategy.rest(t.plan, t.said, t.history, t.prof), "Left the open questions to Rushes"
-    if t.newest == t.rev:
+    pin = f"storyboard/{t.prof.name}"
+    if t.newest == (t.entries.get(pin) or {}).get("rev", t.rev):
         raise _no("This is the newest storyboard.", "make it again for a newer one")
-    return _set(t, f"storyboard/{t.prof.name}", {"rev": t.newest}), "Went on with the newest storyboard"
+    return _set(t, pin, {"rev": t.newest}), "Went on with the newest storyboard"
 
 
 def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
@@ -993,7 +997,8 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         raise _no(
             f"{where}: {strategy.clip(e.message, 200)}", 'a list of changes such as [{"do": "leave_out", "part": 3}]'
         ) from None
-    t = Table(take, run, prof)
+    # Switching alone needs no part numbers or words from the previous board.
+    t = Table(take, run, prof, newest=len(given) == 1 and given[0]["do"] == "use_newest")
     by, rev, wanted, said = origin.who(), t.rev, {}, []
     for c in given:
         rows, say = _changes(t, c)

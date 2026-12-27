@@ -484,7 +484,16 @@ def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negatio
 
 @pytest.mark.parametrize("trims", ["keep", "remove"])
 @pytest.mark.parametrize(
-    "line", ["We had no- notice of the change.", "There was no- noise in the room.", "We saw no- north star."]
+    "line",
+    [
+        "We had no- notice of the change.",
+        "There was no- noise in the room.",
+        "We saw no- north star.",
+        "We flew no- North Atlantic routes that winter.",
+        "We drove no- North American cars.",
+        "They flew no- north sea rescue missions.",
+        "We walked no- north facing trails.",
+    ],
 )
 def test_a_shared_start_alone_is_no_reason_to_drop_no(tmp_path, trims, line):
     lines = ["A week ago.", line, "My brother told me."]

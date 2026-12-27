@@ -124,6 +124,24 @@ def test_bring_back_undoes_only_the_cut_of_that_part(it, other):
     assert it.view()["parts"] == before
 
 
+def test_a_restored_part_can_be_removed_again_without_repeating_other_cuts(it):
+    from rushes import review_pack, thread
+    from rushes.pipeline import Ctx
+
+    _, doc = _remove_second_part(it)
+    ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
+    it.do({"do": "bring_back", "part": B})
+    for n, key in [(2, C), (1, B), (2, C)]:
+        cut = review_pack.build(it.run, take=it.take)["cuts"][n]
+        result = thread.say(ctx, it.prof, "remove this", selected=cut["id"])
+        assert result["reply"]["status"] == "applied"
+        assert json.loads((it.take / "edits.json").read_text())["cut"] == [n]
+        assert [p["id"] for p in it.view()["parts"]] == [k for k in (A, B, C, D) if k != key]
+        assert thread.say(ctx, it.prof, "remove this", selected=cut["id"])["reply"]["status"] == "unchanged"
+        assert it.do({"do": "bring_back", "part": key})["parts"] == 4
+    assert approve.load(it.run) == doc
+
+
 def test_a_piece_without_words_is_left_out_by_its_source_time(it, monkeypatch):
     from rushes.artifacts import write_artifact
 

@@ -39,7 +39,7 @@ has only an id.
 | `place` | `to`: `up`, `down`, `auto` | Makes the sound of the place louder or quieter. |
 | `answer` | `question`, and `option` or `text` | Answers an open question. The option `you_decide` leaves it to Rushes. |
 | `decide_rest` | | Leaves every open question to Rushes. |
-| `use_newest` | | Goes on with the newest storyboard. |
+| `use_newest` | | Goes on with the newest storyboard. If the older one's words are missing, send this change on its own. |
 
 When a part gets shorter or longer, or a picture beside a clip changes, the clip shows the years that fit the words again. One
 whose `from` you gave stays, unless that was the second the words had chosen, or 0 where they choose none. This is worked out

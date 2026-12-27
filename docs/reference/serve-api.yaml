@@ -2345,7 +2345,8 @@ paths:
         finished?}], colour and shades (curves and saturation), moves, framing, dissolves, layers (graphics and pictures with box, z,
         fade and their file), captions (the drawing instructions of the burned-in captions; a font under
         /media/{take}/@font/{key}), sound {mix, voice, offset, stamp} (the mix under
-        /media/{take}/{profile}/@sound/{name}.wav), ready per part, stand_ins [{id, say, ready}] (what the finished
+        /media/{take}/{profile}/@sound/{name}.wav and the recording at /media/{take}/@light/{voice}/voice24.wav,
+        where voice includes /aN for track N of a recording with several tracks), ready per part, stand_ins [{id, say, ready}] (what the finished
         picture has and this one has not), making (files still being made) and rev. With ?rev= of the last answer an
         unchanged plan is {state: ready, same: true, rev, making}. waiting: [{id, kind: review|chat, say, state:
         waiting|applied|refused, why, result, at}], the changes sent while a run worked.

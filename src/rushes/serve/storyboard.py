@@ -10,6 +10,7 @@ Invariants:
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
 - The sound and words come from the board's chosen track. Test: tests/test_serve_storyboard.py::test_the_page_plays_the_microphone_it_shows
+- A board made before track selection keeps its original recording. Test: tests/test_serve_storyboard.py::test_an_edited_board_from_before_track_selection_can_open_and_switch
 - Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
@@ -215,10 +216,16 @@ class Boards:
             if name not in used:
                 out[name]["voice"] = False
                 continue
-            if "ingest.audio_track" not in style:
-                raise RushesError("usage", f"I could not tell which microphone this storyboard used for {name}.")
-            track = choose_audio_track(row["tracks"], style["ingest.audio_track"]).index
             own = take / "_rushes" / read.LOOK_DIR / row["key"]
+            if "ingest.audio_track" not in style:
+                # Before track selection the first stream and its words lived together in the recording's r3 folder.
+                old = own.with_name(own.name.split("-")[0] + "-r3")
+                if old.is_symlink() or hearing.newest(old) is None:
+                    raise RushesError("usage", f"I could not find the original words for {name} on this storyboard.")
+                out[name].update(key=old.name, voice=(old / "voice24.wav").is_file())
+                out[name]["light"] = [(old / "light" / f"{k:03d}.json").is_file() for k in range(len(row["light"]))]
+                continue
+            track = choose_audio_track(row["tracks"], style["ingest.audio_track"]).index
             out[name].update(track=track, voice=(own / f"a{track}" / "voice24.wav").is_file())
         return out
 
