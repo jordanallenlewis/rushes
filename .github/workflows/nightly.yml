@@ -6,14 +6,16 @@ name: Nightly
 #     run may name the commit with the `sha` input);
 #   - the full test suite on Linux, macOS and Windows x Python 3.11 and 3.13 first (GitHub-hosted runners, free for a
 #     public repository); publishing needs the Linux legs (job `test`) to pass; the macOS and Windows legs (job `test-other`) report but do not block
-#     until the suite passes there (issue #101);
+#     until the suite passes there (issue #101). The Linux suite runs in 7 slices per Python, side by side, split as CI
+#     splits its own (RUSHES_TEST_SHARD, tests/sharding.py): in one job it no longer ends inside the job's limit;
 #   - the sdist and wheel carry the NEXT version as a PEP 440 development release, rushes-0.3.0rc2.dev20261211: the
 #     version is patched in the build job's checkout only (scripts/nightly.py), never committed. Each file has build
 #     provenance (actions/attest-build-provenance), plus SHA256SUMS and a CycloneDX SBOM of the locked dependencies;
 #   - the GitHub release `nightly` (pre-release, never "latest") moves to the built commit and gets all its assets
 #     replaced; then the container image ghcr.io/<owner>/rushes is pushed as :nightly and :nightly-YYYYMMDD (dated tags
 #     older than 30 days are deleted);
-#   - nothing goes to PyPI. A failure opens (or updates) one issue "Nightly build failing"; the next success closes it.
+#   - nothing goes to PyPI. A failed job, or one GitHub cancelled (past its time limit, or no runner for it), opens (or
+#     updates) one issue "Nightly build failing", not so a run a person cancels; the next success closes it.
 # Where: every job runs on GitHub-hosted runners. The maintainer's self-hosted release pool serves only release.yml,
 # docker.yml and deps-nightly.yml, and a macOS or Windows job cannot run there anyway.
 # Install a nightly: docs/how-to/nightly.md.
@@ -101,7 +103,7 @@ jobs:
           echo "Building $version from ${sha:0:12} (main is at ${GITHUB_SHA:0:12}; the nightly tag is at ${tagged:0:12})." | tee -a "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: test (${{ matrix.os }}, ${{ matrix.python }})
+    name: test (${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.shard }}/7)
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
@@ -113,6 +115,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python: ["3.11", "3.13"]
+        shard: [1, 2, 3, 4, 5, 6, 7]  # the 7 of the job's name and of RUSHES_TEST_SHARD
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0, ref: "${{ needs.check.outputs.sha }}"}
@@ -133,7 +136,8 @@ jobs:
       - name: Licence check (the serve extra's Python dependencies)
         run: uv run python scripts/licence_check.py serve
       - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
-        run: uv run pytest -q -n auto -m "not budget" -rfE --tb=line
+        env: {RUSHES_TEST_SHARD: "${{ matrix.shard }}/7"}
+        run: uv run pytest -q -n auto --dist worksteal -m "not budget" -rfE --tb=line
 
   # The macOS and Windows legs run the same suite and report, but publishing does not wait for them and they cannot fail
   # the run: the suite does not pass there today (FFmpeg 9.1 hangs in the AAC encode, issue #11, plus platform-specific
@@ -363,7 +367,9 @@ jobs:
   report-failure:
     name: Open or update the "Nightly build failing" issue
     needs: [check, test, build, image, release]
-    if: failure()
+    # A job past its time limit, or one that never got a runner, ends as `cancelled`, which failure() does not see.
+    # cancelled() is true only when the whole run was cancelled (by a person, as a rule): nothing to report then.
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     permissions: {issues: write, actions: read}
     timeout-minutes: 10
@@ -377,11 +383,11 @@ jobs:
         run: |
           set -euo pipefail
           failed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure") | "- \(.name)"')"
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "- \(.name) (\(.conclusion))"')"
           {
             echo "The nightly build of \`${SHA:0:12}\` failed: $RUN_URL"
             echo
-            echo "Failed jobs:"
+            echo "Failed or cancelled jobs:"
             echo "${failed:-"- (see the run)"}"
             echo
             echo "The \`nightly\` release and image keep the last good build. The next successful nightly comments here and closes this issue."
