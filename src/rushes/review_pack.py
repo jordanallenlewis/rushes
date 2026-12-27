@@ -305,16 +305,23 @@ class Stayed:
         text = " ".join(str(self.words[i]["w"]) for i in run).strip(" ,.;:…-")
         return {"text": text, "src0": _r(a["t0"]), "src1": _r(b["t1"]), "out0": _r(at)} if text else None
 
+    def _ends(self, i: int) -> bool:
+        """Whether word ``i`` is the last one of its sentence."""
+        return i in self.ends or (not self.ends and bool(edges.SENTENCE_END.search(self.words[i]["w"])))
+
     def _playing(self, i: int, step: int, most: int, *, skip_fillers: bool = False) -> list[int]:
-        """The next words that are heard, from ``i`` on."""
+        """The next words that are heard, from ``i`` on. ``skip_fillers``: without the hesitations, and no further than a
+        sentence that ends on a word which is not in the answer (a hesitation, or a word that is cut): who reads the answer
+        could not see that end, and would take the next sentence for the rest of this one."""
         found: list[int] = []
+        begun = False  # a word of this sentence is in ``found``
         while 0 <= i < len(self.words) and len(found) < most:
-            if self._out(i) is not None:
-                if skip_fillers and (i in self.fillers or trimlib.is_filler(self.words[i]["w"], self.lang)):
-                    if i in self.ends or (not self.ends and edges.SENTENCE_END.search(self.words[i]["w"])):
-                        break
-                else:
-                    found.append(i)
+            filler = skip_fillers and (i in self.fillers or trimlib.is_filler(self.words[i]["w"], self.lang))
+            if self._out(i) is not None and not filler:
+                found.append(i)
+                begun = not self._ends(i)
+            elif skip_fillers and begun and self._ends(i):
+                break
             i += step
         return found
 

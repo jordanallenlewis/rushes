@@ -373,6 +373,38 @@ def test_a_shared_opener_alone_does_not_prove_a_restart(next_line, expected):
     assert (link and link["text"]) == expected
 
 
+@pytest.mark.parametrize("fillers", ["keep", "remove"])
+@pytest.mark.parametrize(
+    ("line", "stays"),
+    [
+        ("I was at the harbour, I was um. The harbour opens at seven.", "I was"),
+        ("We are seeing the impacts of those, we're seeing um. Those impacts come later.", "we're seeing"),
+        ("I was at the harbour, I was, um, at the harbour today.", None),  # inside one sentence the link goes on
+    ],
+)
+def test_a_link_ends_with_its_sentence_also_when_the_filler_that_ends_it_is_cut(tmp_path, fillers, line, stays):
+    words = _w(line, 1.0)
+    profile = {"cut.false_starts": "remove", "cut.fillers": fillers, "cut.min_trim": 0.0, "cut.min_piece": 0.0}
+    ctx = _sidecar(tmp_path, [(w["w"], w["t0"], w["t1"]) for w in words], **profile)
+    trims = rp.build(ctx.outdir, take=ctx.take)["trims"]
+    assert {t["text"]: t["action"] for t in trims if t["reason"] == "filler"} == {
+        "um," if "um," in line else "um.": "cut" if fillers == "remove" else "keep"
+    }
+    link = next(t for t in trims if t["reason"] == "false_start" and t["action"] == "cut")["stays"]
+    assert link["src0"] == words[7 if "those" in line else 5]["t0"]
+    assert link["text"] == (stays or ("I was, at the harbour" if fillers == "remove" else "I was, um, at the harbour"))
+
+
+@pytest.mark.parametrize("gone", [set(), {6}], ids=["kept", "cut"])
+def test_a_filler_before_the_sentence_of_the_restart_does_not_end_the_search(gone):
+    """The hesitation ends a sentence in which nothing else is heard: the restart after it is still the link."""
+    words = _w("And we are seeing the impacts. Um. We're seeing impacts now.", 1.0)
+    pieces = rp.from_dicts(place([{"src0": words[7 if gone else 6]["t0"], "src1": 9.0, "sids": []}], 30.0))
+    stayed = rp.Stayed(words, {}, pieces, set(range(6)) | gone)
+    link = stayed.trim({"action": "cut", "reason": "false_start", "w0": 0, "w1": 5})
+    assert link and link["text"] == "We're seeing impacts"
+
+
 def test_every_place_says_the_same_sentence(tmp_path):
     take, run, p = _edit(tmp_path)
     said = {e["id"]: e["says"] for e in [*p["removed"], *p["trims"]]}
