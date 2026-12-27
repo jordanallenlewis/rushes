@@ -37,7 +37,7 @@ from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..footage import sources
 from ..scenes.numbers import T
-from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, in_time, large_type, made, numbers, offers, read, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
@@ -66,7 +66,7 @@ class Boards:
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
         self._todo: dict[tuple[str, str], list[tuple[Path, set[int]]]] = {}
-        self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
+        self._tried: set[tuple] = set()  # in progress or failed, so a poll never queues the same work twice
         self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
         self.large = large_type.Maker()
@@ -146,7 +146,7 @@ class Boards:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
         brought = sources.files(take)
-        found = [*read.material(take), *brought]
+        found = [*read.material(take), *brought, *(made.folder(take) / r["file"] for r in made.records(take, deleted=True))]
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
@@ -235,6 +235,8 @@ class Boards:
         for p in sources.files(take):
             if sources.read(p) is not None:
                 out.setdefault(p.name, (p, FOUND))
+        for r in made.records(take, deleted=True):
+            out.setdefault(r["file"], (made.folder(take) / r["file"], "deleted" if r.get("deleted") else "made here"))
         if prof is not None:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             for p in library_videos(ctx)[:LIBRARY_MOST]:
@@ -253,7 +255,7 @@ class Boards:
         ]
         known = {r["file"] for r in out}
         for name, (path, whose) in there.items():
-            if name in known:
+            if name in known or whose == "deleted":  # it is only there for an undo
                 continue
             still = path.suffix.lower() in read.STILL_EXT
             doc = sources.read(path) if whose == FOUND else None
@@ -287,7 +289,7 @@ class Boards:
         shown, so it gets a light copy of each half minute."""
         found = {p.name for p in sources.files(take)}
         missing: dict[str, set[int]] = {}
-        for n in wanted:
+        for n in wanted | {n for n, r in files.items() if made.NAME.fullmatch(n) and r["light"][:1] == [False]}:
             need = set(range(FOUND_PIECES)) if n in found else (plays or {}).get(n) or {0}
             light = files.get(n, {}).get("light")
             if n not in files:
@@ -347,6 +349,9 @@ class Boards:
                     in_time.counter(p, Path(row["dir"]), float(row["duration"]))  # does it run through years?
                 if p.parent not in (take, sources.folder(take)) and row["kind"] in ("video", "still"):
                     self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+                # A deleted version may have shared its preview with a file still in use.
+                with self._lock:
+                    self._tried.difference_update((spot, _ident(p), k) for k in wanted if k != YEARS)
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
 
@@ -651,6 +656,9 @@ def edit(
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
+                for name in made._files_of({change["entry"]: change.get("to") or {}}):  # noqa: SLF001
+                    if made.record_of(take, name) and not (take / name).is_file() and made.file_of(take, name) is None:
+                        raise RushesError("usage", "This picture was deleted a moment ago.", fix="Choose another one.")
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         for row in touch:
@@ -841,6 +849,8 @@ def still(take: Path, key: str, at: float) -> bytes:
             if row.get("page")
             else next((p for p in [*read.material(take), *sources.files(take)] if p.name == row["name"]), None)
         )
+        if src is None and not row.get("page"):
+            src = made.file_of(take, row["name"])
         if src is None and row["kind"] == "still":
             src = pages.file_of(take, row["name"])
             if src is None or not (shot := pages.shot_of(src)):

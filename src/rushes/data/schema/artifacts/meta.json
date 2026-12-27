@@ -107,6 +107,21 @@
           ],
           "description": "Whether the thumbnail that is uploaded shows a generated picture; null: not known."
         },
+        "pictures": {
+          "type": "array",
+          "description": "Generated storyboard versions shown in this file, once each.",
+          "items": {
+            "type": "object",
+            "required": ["file", "kind", "service", "request", "seed"],
+            "properties": {
+              "file": {"type": "string"},
+              "kind": {"enum": ["clip", "still", "drawing"]},
+              "service": {"type": "string"},
+              "request": {"type": "string"},
+              "seed": {"type": ["integer", "null"]}
+            }
+          }
+        },
         "unsure": {
           "type": "array",
           "items": {

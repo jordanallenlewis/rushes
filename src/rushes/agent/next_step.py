@@ -494,6 +494,28 @@ class Guide:
             step("rushes_edits", {**own, "action": "undo"}, "Take these changes back."),
         ]
 
+    def done_storyboard_picture(self, args: dict, d: dict) -> list[dict]:
+        own = self._own(args)
+        if args.get("action") == "plan" and args.get("part"):
+            make = {**own, "action": "make", "part": args["part"], "background": True}
+            return [
+                step(
+                    "rushes_storyboard_picture",
+                    make,
+                    "Choose a ready, allowed service and check the request first.",
+                    ("service", "request"),
+                )
+            ]
+        if rows := d.get("pictures"):
+            return [
+                *(
+                    step("rushes_look", {**own, "file": row["file"]}, "Compare this version and check its doubts.")
+                    for row in rows[-4:]
+                ),
+                step("rushes_storyboard_edit", own, "Use do picture with the chosen file, part and starting word.", ("changes",)),
+            ]
+        return [step("rushes_storyboard", own, "Read the storyboard and see what each part shows.")]
+
     def done_storyboard_page(self, args: dict, d: dict) -> list[dict]:
         why = f"Show it: do page with page {d['id']}, the part, the words of the line to mark and the word it lands on."
         return [step("rushes_storyboard_edit", self._own(args), why, ("changes",))]

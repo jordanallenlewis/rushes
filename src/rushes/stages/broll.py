@@ -30,14 +30,15 @@ from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
+from .. import decisions, overlays, pages
 from .. import join_style as J
 from .. import made_facts as G
-from .. import overlays, pages
 from .. import voice_lead as VL
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
+from ..decision_id import decision_key
 from ..footage import owed, sources
 from ..hardware import mezzanine_encoder
 from ..media import (
@@ -55,7 +56,7 @@ from ..picture import transitions as T
 from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
 from ..render.camera import Seg, move_filter, sample, zoom_box
-from ..storyboard import follow, pins
+from ..storyboard import follow, made, pins
 from ..timeline import from_dicts, output_fps
 from ..util import filter_script_flag, log, put_in_place, run
 from .picture import fit_chain
@@ -101,6 +102,8 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
                     detail="Choose a clip saved in this project.",
                 )
             rec = {**rec, "file": str(f)}
+        elif rec.get("file") and (record := made.same_as(ctx.take, Path(rec["file"]))):  # a copy among the recordings
+            rec = {**rec, "generated": made.provenance(record)}
         out[name] = rec
     return out
 
@@ -121,6 +124,13 @@ def _inputs(ctx: Ctx) -> list[Path]:
     sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
     shown = [p for p in board_files(ctx).values() if p is not None]
     files += shown + [f for p in shown if (f := p.with_name(p.name + ".json")).is_file() and pages.shot_of(p) is not None]
+    sidecars += [
+        p.with_name(f"made-{match[1]}.json")
+        for p in shown
+        if p.parent == made.folder(ctx.take)
+        and (match := made.NAME.fullmatch(p.name))
+        and p.with_name(f"made-{match[1]}.json").is_file()
+    ]
     sidecars += [n for f in files for n in owed.notes_of(f)]  # where a found picture is from (rushes.footage)
     return paths + files + sidecars + broll_edits(ctx)
 
@@ -134,7 +144,10 @@ def board_files(ctx: Ctx) -> dict[str, Path | None]:
     if not names:
         return {}
     shared = {p.name: p for p in [*library_videos(ctx), *sources.files(ctx.take)]}
-    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) or pages.file_of(ctx.take, n) for n in sorted(names)}
+    return {
+        n: own if (own := ctx.take / n).is_file() else made.file_of(ctx.take, n) or shared.get(n) or pages.file_of(ctx.take, n)
+        for n in sorted(names)
+    }
 
 
 def _made(path: Path | str, ctx: Ctx) -> str:
@@ -149,7 +162,8 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
-        made = _made(path, ctx)  # of the picture itself: the clip of a still has no record
+        mark = _made(path, ctx)  # of the picture itself: the clip of a still has no record
+        record = made.origin_of(ctx.take, path)
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
@@ -166,9 +180,11 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path), "made": made} | (
+        out[name] = {"file": str(path), "duration": format_duration(pr, path), "made": mark} | (
             ({"page": shot} if shot else {}) if name in stills else {"fps": fps_of(video_stream(pr) or {})}
         )
+        if record:
+            out[name]["generated"] = made.provenance(record)
     return out
 
 
@@ -593,6 +609,21 @@ def matched_seams(
     return sides
 
 
+def _say_generated(ctx: Ctx) -> None:
+    """``work/decisions.json`` names every picture made for the storyboard that shows now, and none that went. Also said
+    when an undone edit put an earlier result back (``Stage.restored``)."""
+    rows = {}
+    for sp in load_spans(ctx):
+        g = sp.get("generated") or {}
+        if g.get("file"):
+            key = decision_key("generated", [g["provider"], g["file"]])
+            rows[key] = {
+                "id": key, "generated": True, "of": "storyboard", "capability": g["capability"], "provider": g["provider"],
+                "model": g["model"], "prompt": g["prompt"], "request": g["request"], "seed": g["seed"], "asset": g["file"],
+            }  # fmt: skip
+    decisions.replace(ctx.work, lambda d: d.get("generated") is True and d.get("of") == "storyboard", list(rows.values()))
+
+
 @stage(
     "broll",
     pins=["broll"],
@@ -604,12 +635,14 @@ def matched_seams(
     tool="ffmpeg",
     needs=["work/ingest.json", "work/edl.json", "work/words.json", "work/sentences.json"],
     writes=["work/followed/broll.json", "work/broll/**", "work/overlays/broll.json", "work/edits_broll.json"],
+    restored=_say_generated,
 )
 def broll(ctx: Ctx) -> None:
     """B-roll inserts: spans where their phrases are spoken, a fitted clip per span, laid over the A-roll picture."""
     asked = pins.asks(ctx, "broll")
     wanted = [a for a in asked if a["key"] != "only"]
     odd = _broll(ctx, wanted, bool(asked))
+    _say_generated(ctx)
     pins.record(ctx, "broll", follow.answers(asked, odd, pins.row))
 
 

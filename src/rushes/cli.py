@@ -2522,6 +2522,8 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             raise RushesError("usage", "which page?", fix="--address https://... or --screenshot picture.png")
         _out(args, {**shown, "picture": str(take / pages.KEPT / shown["id"] / "page.jpg")}, named.text_of(shown))
         return 0
+    if args.action in ("picture", "pictures"):
+        return _storyboard_pictures(args, take, outdir, prof)
     if args.action in ("view", "edit"):
         from .storyboard import steer  # noqa: PLC0415
 
@@ -2553,6 +2555,73 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             maker = propose.Maker(take, prof, outdir, tell)
             doc = maker.make(model=not args.sketch, improve=not args.no_improve)
     _out(args, doc, board.show(doc), warnings=doc["problems"])
+    return 0
+
+
+def _storyboard_pictures(args: argparse.Namespace, take: Path, outdir: Path, prof: Any) -> int:
+    """``picture``: say what making one would take, or make it. ``pictures``: what was made, what is on its way."""
+    from . import origin  # noqa: PLC0415
+    from .storyboard import made, make_picture, propose, steer  # noqa: PLC0415
+
+    if args.action == "picture":
+        if args.part is None:
+            raise RushesError("usage", "which part is it for?", fix="--part 3: its number or id in `rushes storyboard view`")
+        if args.suggest:
+            suggestion = make_picture.suggest(take, outdir, prof, args.part)
+            _out(args, suggestion, suggestion["request"])
+            return 0
+        if args.plan:
+            p = make_picture.plan(take, outdir, prof, args.part, args.seconds)
+            _out(args, p, make_picture.text_of(p))
+            return 0
+        _sigterm_interrupts()
+        job = os.environ.get(make_picture.JOB_ENV)  # the studio starts this for the person at the page, and names the work
+        # only a job that a studio has just written down is a person's click: the name of a variable alone is none
+        waits = bool(job and made.JOB.fullmatch(job)) and any(
+            d["id"] == job and d["state"] in made.GOING for d in made.jobs(take)
+        )
+        by = origin.AGENT if origin.guarded() else origin.PERSON if waits else origin.who()
+        with origin.acting(by), propose.listener(args.events) as tell:
+            got = make_picture.make(
+                take, outdir, prof, args.part, kind=args.kind, request=args.request or "", like=args.like,
+                versions=args.versions, seconds=args.seconds, service=args.service, job=job if waits else None,
+                tell=lambda j: tell("picture", now=j["now"], versions=j["versions"], share=j["share"], finished=len(j["made"]), state=j["state"]),
+            )  # fmt: skip
+        if got["state"] == "failed":
+            raise RushesError("stage_failed", got["error"], fix="see `rushes storyboard picture <take> --part N --plan`")
+        lines = [
+            r["file"] + (f"  seed {r['seed']}" if r["seed"] is not None else "") + "".join(f"  ! {d['say']}" for d in r["doubts"])
+            for r in got["pictures"]
+        ]
+        unseen = [t for t in dict.fromkeys(make_picture.looked_text(r) for r in got["pictures"]) if t]  # what nobody looked for
+        said = [*lines, *unseen, *got["problems"], *(["Stopped."] if got["state"] == "stopped" else [])]
+        if lines:
+            how = json.dumps([{"do": "picture", "part": args.part, "file": got["pictures"][0]["file"]}])
+            said.append(f"Show one: rushes storyboard edit {args.take} --do '{how}'")
+        _out(args, got, "\n".join(said), warnings=got["problems"])
+        return 0
+    if args.restore:
+        d: dict = {"restored": [made.restore(take, name) for name in args.restore]}
+        _out(args, d, f"Back: {', '.join(args.restore)}")
+        return 0
+    if args.delete:
+        d = {"deleted": [made.delete(take, name) for name in args.delete]}
+        kept = [r["file"] for r in d["deleted"] if r["kept"]]
+        back = f"\nBack again: rushes storyboard pictures {args.take} --restore {kept[0]}" if kept else ""
+        _out(args, d, f"Deleted: {', '.join(args.delete)}{back}")
+        return 0
+    if args.stop:
+        if args.job and not made.JOB.fullmatch(args.job):
+            raise RushesError("usage", "Unknown picture job.", fix="Use an id from storyboard pictures.")
+        d = {"stopping": made.stop(take, args.job)}
+        _out(args, d, "It stops." if d["stopping"] else "Nothing is being made.")
+        return 0
+    part = steer.Table(take, outdir, prof).part(args.part)["id"] if args.part is not None else None
+    rows = [r for r in made.records(take) if part in (None, r["part"])]
+    going = [j for j in made.jobs(take) if j["state"] in made.GOING and part in (None, j["part"])]
+    lines = [f"{r['file']}  {r['request']}" + "".join(f"  ! {d['say']}" for d in r["doubts"]) for r in rows]
+    lines += [f"{j['id']}  making {j['now']} of {j['versions']} for “{j['title']}”" for j in going]
+    _out(args, {"pictures": rows, "going": going}, "\n".join(lines) or "Nothing was made yet.")
     return 0
 
 
@@ -2705,9 +2774,20 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         tools = tool_table()
         _out(args, {"tools": tools}, "\n".join(f"{t['name']:<24} {t['description']}" for t in tools))
         return 0
+    if args.services or args.allow or args.forbid:
+        from . import agent_services  # noqa: PLC0415
+
+        for keys, on in ((args.forbid, False), (args.allow, True)):
+            for key in keys or []:
+                agent_services.allow(key, on)
+        rows = agent_services.rows()
+        _out(args, {"services": rows}, agent_services.text_of(rows))
+        return 0
     if args.json:
         raise RushesError(
-            "usage", "rushes mcp serves MCP on stdout; --json only goes with --list", fix="rushes mcp --list --json"
+            "usage",
+            "rushes mcp serves MCP on stdout; --json only goes with --list and --services",
+            fix="rushes mcp --list --json",
         )
     from . import agent_rights  # noqa: PLC0415
     from .agent.gate import PICTURES_ENV  # noqa: PLC0415
@@ -4050,9 +4130,9 @@ def build_parser() -> argparse.ArgumentParser:
         "(make: read the recordings and propose one; show: print the last one; view: the storyboard with every change, where "
         "each picture lands, and what waits for an answer; edit: change it, --do takes the changes; approve: the edit "
         "follows it from now on; withdraw: take the approval back; page: open a web page and print its lines, to show it with "
-        "edit)",
+        "edit; picture: make a clip or a picture for a part; pictures: list or stop the work)",
     )
-    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw", "page"])
+    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw", "page", "picture", "pictures"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -4079,6 +4159,28 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TARGET",
         help="make: stream each step and each better storyboard as JSON lines: - (stdout, envelope last), fd:N or a file path",
     )
+    p.add_argument("--part", help="picture, pictures: the part's number or id (pictures: its id)")
+    p.add_argument("--plan", action="store_true", help="picture: only say what would happen; nothing is made")
+    p.add_argument("--kind", choices=["clip", "still", "drawing"], default="clip", help="picture: what to make (default clip)")
+    p.add_argument("--request", metavar="TEXT", help="picture: what is to be seen, in plain words (default: from what is said)")
+    p.add_argument("--like", metavar="FILE", help="picture: a made picture whose look the new ones share")
+    p.add_argument(
+        "--versions",
+        type=int,
+        choices=(2, 3, 4),
+        default=3,
+        metavar="N",
+        help="picture: how many to choose from, 2 to 4 (default 3)",
+    )
+    p.add_argument("--seconds", type=float, metavar="S", help="picture: the length of a clip, 2 to 10 (default: the part's)")
+    p.add_argument("--service", metavar="ID", help="picture: who makes it; needed for one that is not on your own computers")
+    p.add_argument("--delete", metavar="FILE", action="append", help="pictures: delete this one (repeat for more)")
+    p.add_argument(
+        "--restore", metavar="FILE", action="append", help="pictures: bring back one whose file was kept (repeat for more)"
+    )
+    p.add_argument("--suggest", action="store_true", help="picture: suggest a request for this part")
+    p.add_argument("--job", help="pictures: stop just this request")
+    p.add_argument("--stop", action="store_true", help="pictures: stop what is being made")
     p.set_defaults(fn=cmd_storyboard)
 
     p = sub.add_parser(
@@ -4122,6 +4224,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="let the agent program get styles other people share, as profiles of yours (rushes_style_get); without it only you can",
     )
+    p.add_argument(
+        "--services",
+        action="store_true",
+        help="instead of serving, list the services on your own computers that can make pictures, and which an agent may use",
+    )
+    p.add_argument(
+        "--allow", metavar="SERVICE", action="append", help="let agents make pictures with this one, as --services names it"
+    )
+    p.add_argument("--forbid", metavar="SERVICE", action="append", help="take that back")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)
 

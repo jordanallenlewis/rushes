@@ -18,6 +18,7 @@ Invariants:
 - A copy that is gone or damaged only makes its stage run. Test: tests/test_kept.py::test_a_cleaned_or_damaged_copy_runs_the_stage
 - Killed while files are put back, the step does not count as finished and no video lies beside the list of another
   result. Test: tests/test_join_kill.py::test_an_undo_stopped_after_every_file_step
+- What a stage says of its result in a file of all stages is said again. Test: tests/test_storyboard_made.py::test_the_decisions_follow_a_result_that_undo_brings_back
 - Files of the newer result that the earlier one did not have are removed. Test: tests/test_kept.py::test_files_only_the_newer_result_had_are_gone
 """
 
@@ -266,6 +267,8 @@ def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
         p.write_artifact(p.state_path(ctx), "state", state)
     if any(p.stale_reason(ctx.outdir / o) or not (ctx.outdir / o).exists() for o in st.outputs):
         return False
+    if st.restored:
+        st.restored(ctx)
     also = {"asked_key": man["asked"]} if man.get("asked") != man["key"] else {}
     p.mark(
         ctx, st.name, "done", key=man["key"], secs=man.get("secs") or 0.0, inputs=p._run_inputs(ctx, st),

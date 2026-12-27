@@ -53,6 +53,7 @@ from . import live_plan as live_mod
 from . import look as look_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
+from . import pictures as pictures_mod
 from . import start as start_mod
 from . import storyboard as story_mod
 from .going import RESTARTS, Gate, Going
@@ -334,7 +335,7 @@ def build_app(cfg: Config) -> Starlette:
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     pictures_at_once = anyio.Semaphore(4)  # small pictures of search results at a time: what the libraries ask for
     finder = footage_mod.Finder()
-    boards, makers = story_mod.Boards(), story_mod.Makers(root)
+    boards, makers, painters = story_mod.Boards(), story_mod.Makers(root), pictures_mod.Painters(root)
     speech = speech_model.Fetch()
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
 
@@ -1739,6 +1740,22 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "private must be true or false", fix='send {"profile": "...", "private": true}')
         return _ok("project private", await anyio.to_thread.run_sync(projects.set_private, t, prof, body["private"]))
 
+    @handle("storyboard pictures")
+    async def storyboard_pictures_ep(request: Request) -> Response:
+        """The made pictures and the work under way; with ``part`` also what making one would take."""
+        prof, part = profile_of(request.query_params.get("profile")), request.query_params.get("part")
+        t, run = run_dir(request.path_params["take"], prof)
+        got = await anyio.to_thread.run_sync(pictures_mod.view, t, run, prof, profile_dirs(), part)
+        return _ok("storyboard pictures", got)
+
+    @handle("storyboard picture")
+    async def storyboard_picture_ep(request: Request) -> Response:
+        take, body = request.path_params["take"], await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, run = run_dir(take, prof)
+        args = (painters, t, run, prof, profile_dirs(), profile_flags(), body)
+        return _ok("storyboard picture", await anyio.to_thread.run_sync(pictures_mod.act, *args))
+
     @handle("storyboard approve")
     async def storyboard_approve_ep(request: Request) -> Response:
         take = request.path_params["take"]
@@ -2341,6 +2358,25 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "model is not a model name", fix="one line of text, at most 200 characters")
         await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
         return _ok("serve ai choose", {"service": service})
+
+    @handle("serve ai agents")
+    async def ai_agents_ep(request: Request) -> Response:
+        """The services that make pictures on the person's own computers, and which of them an agent may use."""
+        from .. import agent_services, origin  # noqa: PLC0415
+
+        extra = profile_flags()[1::2]
+        if request.method == "GET":
+            return _ok("serve ai agents", {"services": await anyio.to_thread.run_sync(agent_services.rows, extra)})
+        body = await _small_body(request)
+        key, on = body.get("key"), body.get("allowed")
+        if set(body) != {"key", "allowed"} or not isinstance(key, str) or not isinstance(on, bool):
+            raise RushesError("usage", "This choice is not complete.", fix='send "key" and "allowed": true or false')
+
+        def allow() -> list[dict]:
+            with origin.acting(origin.at_page()):
+                return agent_services.allow(key, on, extra)
+
+        return _ok("serve ai agents", {"services": await anyio.to_thread.run_sync(allow)})
 
     signing_in = threading.Lock()
 
@@ -3080,6 +3116,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/ai/signin", ai_signin_ep, methods=["POST"]),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
+        Route("/api/ai/agents", ai_agents_ep, methods=["GET", "POST"]),
         Route("/api/studio/shown", studio_shown_ep, methods=["GET", "POST"]),
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),
@@ -3174,6 +3211,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/footage/get", footage_get_ep, methods=["POST"]),
         Route("/api/takes/{take}/private", project_private_ep, methods=["POST"]),
         Route("/media/{take}/@found/{id}/{what}", found_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/pictures", storyboard_pictures_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/pictures", storyboard_picture_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
@@ -3211,6 +3250,7 @@ def build_app(cfg: Config) -> Starlette:
     going.sources += [
         ("edit", lambda: sum(r.state in LIVE and not r.done.is_set() for r in runs.list())),
         ("storyboard", makers.count_going),
+        ("other", painters.count_going),
         ("download", downloads),
         ("device", lambda: s.jobs() + s.receiving() if (s := shared.get("on")) else 0),
     ]
@@ -3264,11 +3304,13 @@ def build_app(cfg: Config) -> Starlette:
         makers.shutdown()
         speech.stop()
         finder.shutdown()
+        painters.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
         looks.shutdown()
 
     app = Starlette(routes=routes, lifespan=lifespan)
-    app.state.runs, app.state.makers, app.state.going, app.state.pickup = runs, makers, going, pickup
+    app.state.runs, app.state.makers, app.state.painters = runs, makers, painters
+    app.state.going, app.state.pickup = going, pickup
     app.add_middleware(Gate, going=going, refuse=lambda: _err("serve", "locked", RESTARTS, "wait a moment, then try again", 503))
     app.add_middleware(Guard, cfg=cfg)
     return app

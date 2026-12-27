@@ -190,7 +190,10 @@ def answer(meta: dict, outdir: Path, choice: Choice, short: dict | None = None) 
             one = len(others) == 1
             text = f"{_listed(others)} {'shows' if one else 'show'} a generated picture: say so on the video site if you use {'it' if one else 'one'}."
     found = [k for k in KINDS if k in found]
-    return _with(meta, choice, {"answer": said, "video": found, "thumbnail": thumbnail, "text": text}, unsure)
+    details = {"answer": said, "video": found, "thumbnail": thumbnail, "text": text}
+    if video.pictures:
+        details["pictures"] = video.pictures
+    return _with(meta, choice, details, unsure)
 
 
 def _by_hand(choice: Choice) -> tuple[str, str]:

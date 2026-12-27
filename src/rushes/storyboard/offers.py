@@ -227,6 +227,8 @@ class _Finder:
         for clip in self.have:
             if clip["of"] == "found footage":
                 continue  # the person looked for it: it is among the pictures to choose from, and no news
+            if clip["of"] == "made here":  # somebody asked for it, and chooses it where it was made
+                continue
             known = self.made.get("files" if clip["of"] == "this take" else "clips")
             if clip["of"] == "a page":
                 continue

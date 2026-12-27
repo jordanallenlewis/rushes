@@ -145,8 +145,8 @@
   const meta = $derived.by(() => {
     try {
       if (!texts['out/meta.json']) return null;
-      const raw = JSON.parse(texts['out/meta.json']) as { title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
-      return { title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
+      const raw = JSON.parse(texts['out/meta.json']) as { generated?: { pictures?: { file: string; kind: string; service: string; request: string; seed: number | null }[] }; title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
+      return { pictures: Array.isArray(raw.generated?.pictures) ? raw.generated.pictures : [], title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
     } catch {
       return null;
     }
@@ -442,11 +442,19 @@
         <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
       {:else if current.kind === 'words'}
         <div class="stage scrolls text">
-          {#if title || body}
+          {#if title || body || generated}
             <div class="field"><span class="label">Title</span><p class="big">{title}</p><button class="btn sm ghost copy" aria-label="Copy the title" onclick={() => copy(title, 'the title')}><Icon name="copy" size={12} />Copy</button></div>
             {#if body}<div class="field"><span class="label">Description</span><p class="pre">{body}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
-            {#if generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{generated}</p></div>{/if}
+            {#if generated}
+              <div class="field" data-testid="generated-media">
+                <span class="label">Generated media</span>
+                <p>{generated}</p>
+                {#each meta?.pictures ?? [] as picture}
+                  <p>{picture.request}<br /><span class="dim">{picture.file} · {picture.service} · {picture.seed == null ? 'Seed unavailable' : `Seed ${picture.seed}`}</span></p>
+                {/each}
+              </div>
+            {/if}
           {:else}
             <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}

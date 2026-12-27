@@ -26,6 +26,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/ai/signin", None),
     ("POST", "/api/ai/test", None),
     ("POST", "/api/ai/choose", None),
+    ("GET", "/api/ai/agents", "mcp"),
+    ("POST", "/api/ai/agents", "mcp"),
     ("GET", "/api/studio/shown", None),
     ("POST", "/api/studio/shown", None),
     ("POST", "/api/studio/choices", None),
@@ -163,6 +165,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/footage/get", None),
     ("POST", "/api/takes/{take}/private", "project private"),
     ("GET", "/media/{take}/@found/{id}/{what}", None),
+    ("GET", "/api/takes/{take}/storyboard/pictures", "storyboard pictures"),
+    ("POST", "/api/takes/{take}/storyboard/pictures", "storyboard picture"),
     ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/export", "export"),
@@ -242,6 +246,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "numbers": True,  # POST .../storyboard/numbers: a chart or a map from a table on a part (#1098)
+        "storyboard_pictures": True,  # GET/POST .../storyboard/pictures: make a clip or a picture for a part (#1099)
+        "agent_services": True,  # GET/POST /api/ai/agents: which services an agent may make pictures with (#1099)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
         "footage": "footage" in sub.choices,  # GET /footage, POST .../find and .../get, /media/{take}/@found (#1100)
         # GET /api/takes/{take}/live: the planned edit, played before it is rendered; POST .../feedback/apply and .../thread
