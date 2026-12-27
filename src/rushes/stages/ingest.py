@@ -3,6 +3,7 @@
 Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
+- H.264 in AVI starts on the first decoded picture at the recorded rate, even when cut off. Test: tests/test_render_timing.py::test_h264_avi_keeps_the_recorded_rate_and_sync
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
@@ -471,7 +472,28 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
     return records
 
 
-CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (ingest.clips)
+CLIPS_DIR = "clips"  # work/clips: recordings given display times or joined into the main one
+
+
+def _picture_rush(ctx: Ctx, path: Path) -> tuple[Path, dict]:
+    """The recording to read and its probe. AVI gives H.264 only decode times. Its average rate can count empty
+    AVI slots, and B-frame reordering puts the first picture late. Input -r numbers decoded pictures from zero at
+    the stream's picture rate. The lossless copy also ends where the readable packets end, even after a partial copy."""
+    pr = probe(path)
+    vs = video_stream(pr) or {}
+    if pr.get("format", {}).get("format_name") != "avi" or vs.get("codec_name") != "h264":
+        return path, pr
+    from ..hardware import mezzanine_encoder  # noqa: PLC0415
+
+    rate = vs["r_frame_rate"]
+    dst = ctx.w(CLIPS_DIR) / f"{path.name}.mkv"
+    log(f"ingest: giving {path.name} display times at {rate} fps")
+    with atomic_write(dst) as temp:
+        run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-fflags", "+discardcorrupt", "-r", rate, "-i", path]
+            + ["-map", "0:V:0", "-map", "0:a?", *mezzanine_encoder().cargs, "-c:a", "copy", "-f", "matroska", temp]
+        )
+    return dst, probe(dst)
 
 
 def clip_files(ctx: Ctx, videos: list[Path]) -> list[Path]:
@@ -771,7 +793,12 @@ def ingest(ctx: Ctx) -> None:
         main, spans = join_clips(ctx, clips)
     aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
-    pr = probe(main)
+    original = main
+    main, pr = _picture_rush(ctx, original)
+    pictures = {"main": (pr, main)}
+    if cam:
+        cam, cam_pr = _picture_rush(ctx, cam)
+        pictures["cam"] = (cam_pr, cam)
     vs = video_stream(pr)
     if vs is None:
         raise StageFailed(f"{main.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
@@ -790,6 +817,9 @@ def ingest(ctx: Ctx) -> None:
         "offsets": {},
         "warnings": [],
     }
+    if main != original and not spans:  # the storyboard and footage credits refer to the original by name
+        clips = [original]
+        spans = [{"file": original.name, "t0": 0.0, "t1": info["duration"]}]
     if spans:
         info["clips"] = spans
         info["clip_files"] = [str(c) for c in clips]  # where each lies: its source file is beside it (rushes.footage)
@@ -854,7 +884,7 @@ def ingest(ctx: Ctx) -> None:
         for role, f in extras.items():
             if f is None:
                 continue
-            if not audio_streams(probe(f)):
+            if not audio_streams(pictures[role][0]):
                 info["offsets"][role] = 0.0
                 log(f"ingest: {role} has no audio; offset 0 assumed")
                 continue
@@ -891,7 +921,7 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
-    for message in hold_short_pictures(info, {"main": (pr, main)} | ({"cam": (probe(cam), cam)} if cam else {})):
+    for message in hold_short_pictures(info, pictures):
         ctx.events.notice("warning", message)
     write_artifact(ctx.w("ingest.json"), "ingest", info)
 

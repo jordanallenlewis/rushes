@@ -228,6 +228,92 @@ def _luma(path: Path) -> np.ndarray:
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_h264_avi_keeps_the_recorded_rate_and_sync(tmp_path, cut_off):
+    """#1008: the AVI clock ticks twice per picture. A flash and a click both belong at two seconds."""
+    from rushes.media import count_frames, fps_of, probe, video_stream
+    from rushes.stages.analyze import analyze
+    from rushes.stages.audio import splice
+    from rushes.stages.cut import cut
+    from rushes.stages.ingest import ingest
+    from rushes.stages.picture import picture
+    from rushes.stages.render import render
+    from rushes.storyboard.pins import places
+
+    take = tmp_path / "take"
+    take.mkdir()
+    source, avi = tmp_path / "source.mp4", take / "recording.avi"
+    _ff(
+        *("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=10", "-vf", "drawbox=c=white:t=fill:enable='eq(n,60)'"),
+        *("-c:v", "libx264", "-bf", 3, "-video_track_timescale", 60, source),
+    )
+    _ff(
+        *("-i", source, "-f", "lavfi", "-i", "aevalsrc='if(between(t,2,2.01),0.9,0)':s=48000:d=10"),
+        *("-c:v", "copy", "-c:a", "pcm_s16le", avi),
+    )
+    if cut_off:
+        avi.write_bytes(avi.read_bytes()[: avi.stat().st_size * 3 // 5])
+    frames = count_frames(avi)
+    assert video_stream(probe(avi))["has_b_frames"]
+    prof = load("talking-head", hardware="cpu", overrides=["render.width=320", "render.height=180", "cut.engine=none"])
+    prof.values.update({"skin.enabled": False, "models.auto_fetch_core": False, "analyze.width": 160})
+    ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
+    write_artifact(ctx.w("words.json"), "words", [])
+    write_artifact(ctx.w("sentences.json"), "sentences", [])
+    ingest(ctx.for_stage("ingest"))
+    analyze(ctx.for_stage("analyze"))
+    cut(ctx.for_stage("cut"))
+    picture(ctx.for_stage("picture"))
+    edl = json.loads(ctx.w("edl.json").read_text())
+    splice(ctx.w("voice.wav"), edl["pieces"], 30, ctx.w("mix.wav"))
+    render(ctx.for_stage("render"))
+    ing = json.loads(ctx.w("ingest.json").read_text())
+    master = ctx.o("master.mp4")
+    assert places(ing)[avi.name] == 0 and ing["clip_files"] == [str(avi)]
+    assert ing["fps"] == fps_of(video_stream(probe(master))) == 30
+    assert not ing["vfr"]
+    luma = _luma(master)
+    assert len(luma) == round(ing["duration"] * 30)
+    if cut_off:
+        assert frames - 1 <= len(luma) <= frames  # a final partial packet may be discarded
+    else:
+        assert len(luma) == 300
+    assert np.argmax(luma) == 60
+    assert _clicks_at(master, tmp_path, [2.0])[0] == pytest.approx(2.0, abs=0.5 / 30)
+
+
+@ffmpeg_only
+def test_only_the_h264_avi_needs_display_times(ctx_factory):
+    """A Motion JPEG main and a separate H.264 camera, identified by container even with a misleading name."""
+    from rushes.media import fps_of, probe, video_stream
+    from rushes.stages.ingest import ingest
+
+    ctx = ctx_factory(**{"ingest.cam": "cam.mp4", "ingest.sync": "xcorr"})
+    main, cam = ctx.take / "main.avi", ctx.take / "cam.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=2", "-c:v", "mjpeg", main)
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30000/1001:d=2", "-c:v", "libx264", "-bf", 3, "-f", "avi", cam)
+    ingest(ctx.for_stage("ingest"))
+    ing = json.loads(ctx.w("ingest.json").read_text())
+    assert Path(ing["main"]) == main and ing["fps"] == 25
+    assert Path(ing["cam"]).is_relative_to(ctx.work)
+    assert fps_of(video_stream(probe(ing["cam"]))) == pytest.approx(30000 / 1001)
+    assert ing["picture_end"]["cam"] == pytest.approx(2.002, abs=0.001)
+
+
+@ffmpeg_only
+def test_the_avi_working_copy_does_not_replace_a_separate_voice_recording(ctx_factory):
+    from rushes.hearing import sources
+    from rushes.stages.ingest import ingest
+
+    ctx = ctx_factory(**{"ingest.audio": "*.wav"})
+    voice = ctx.take / "mic.wav"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=1", "-c:v", "libx264", ctx.take / "main.avi")
+    _ff("-f", "lavfi", "-i", "sine=d=1", voice)
+    ingest(ctx.for_stage("ingest"))
+    assert sources(ctx) == [(voice, 0.0, None)]
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("transition_s", [0.3, 0.0], ids=["crossfade", "hard-cut"])
 def test_edge_fades_never_black_out_the_bumpers(tmp_path, transition_s):
     """#477: the edit's fade-up and fade-down (edl.json fade_in_s / fade_out_s) shape the edit only. An intro in front
