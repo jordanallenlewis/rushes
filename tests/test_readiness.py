@@ -283,6 +283,8 @@ def test_no_room_for_a_download_is_said_as_such(parts, monkeypatch):
     parts.request([MODEL])
     job = finish(parts)
     assert job["state"] == "paused" and "the disk is full" in job["message"]
+    parts.cancel()
+    assert until(parts, "failed")["message"] == "Download cancelled."
 
 
 def test_expiry_and_poll_limit(parts):
