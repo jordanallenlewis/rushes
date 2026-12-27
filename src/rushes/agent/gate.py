@@ -122,7 +122,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                 if _RUN_ID.fullmatch(v):
                     continue
                 if (
-                    field in ("inputs", "made_for")
+                    field in ("inputs", "made_for", "video_overrides")
                     or k
                     in {
                         "key",
@@ -238,7 +238,9 @@ def _known_names() -> frozenset[str]:
 
 
 def hide_text(value: Any, words: list[str]) -> Any:
-    """``value`` with these words blanked in every string and in the name of every entry the person named."""
+    """Blank strings and user-chosen names that match any scan.words pattern, even when matches overlap."""
+    from ..detect import scan_text  # noqa: PLC0415
+
     if not words:
         return value
     if isinstance(value, dict):
@@ -247,8 +249,7 @@ def hide_text(value: Any, words: list[str]) -> Any:
         return [hide_text(v, words) for v in value]
     if not isinstance(value, str):
         return value
-    each = "|".join(re.escape(w.strip()) for w in sorted(words, key=len, reverse=True))
-    return re.sub(rf"(?<!\w)(?:{each})(?!\w)", HIDDEN, value, flags=re.I)
+    return HIDDEN if scan_text(value, False, False, words) else value
 
 
 def hide_in_style(env: dict, args: dict) -> dict:
@@ -265,21 +266,32 @@ def hide_in_style(env: dict, args: dict) -> dict:
 
 
 def hide_names(env: dict, root: Path) -> dict:
-    """The list of projects without those whose name holds a word the person hid in a style used here."""
+    """The list of projects or trash without names the person hid in a style used here."""
     from ..detect import scan_text  # noqa: PLC0415
+    from ..projects import takes_under  # noqa: PLC0415
 
     data = env.get("data")
-    if not isinstance(data, dict) or not isinstance(data.get("takes"), list):
+    if not isinstance(data, dict):
         return env
-    words = hidden_words([root, *(root / t["take"] for t in data["takes"])])
-    said = lambda name: scan_text(f"{name}\n{re.sub(r'[^0-9A-Za-z]+|_', ' ', name)}", False, False, words)  # noqa: E731
-    if words and said(str(data.get("folder") or "")):
+    key = "trash" if "trash" in data else "takes"
+    rows = data.get(key)
+    if not isinstance(rows, list):
+        return env
+    takes = takes_under(root) if key == "trash" else [root, *(root / t["take"] for t in rows)]
+    words = hidden_words(takes)
+    if not words:
+        return env
+
+    def said(name: str) -> bool:
+        return any(scan_text(s, False, False, words) for s in (name, re.sub(r"[^0-9A-Za-z]+|_", " ", name)))
+
+    if data.get("folder") and said(data["folder"]):
         env = {**env, "data": (data := {**data, "folder": HIDDEN})}
-    kept = [t for t in data["takes"] if not words or not said(t["take"])]
-    if len(kept) == len(data["takes"]):
+    kept = [t for t in rows if not any(said(v) for v in t.values() if isinstance(v, str))]
+    if len(kept) == len(rows):
         return env
-    note = f"{len(data['takes']) - len(kept)} project(s) are left out: their names hold words the person hid. Ask them which to work on."
-    return {**env, "data": {**data, "takes": kept}, "warnings": [*(env.get("warnings") or []), note]}
+    note = f"{len(rows) - len(kept)} project(s) are left out: their names hold words the person hid. Ask them which to work on."
+    return {**env, "data": {**data, key: kept}, "warnings": [*(env.get("warnings") or []), note]}
 
 
 def refusal(tool: str, args: dict, env: dict) -> str | None:

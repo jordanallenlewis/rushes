@@ -325,6 +325,45 @@ def test_an_agent_makes_exactly_what_was_signed(three, monkeypatch, stage, chang
         assert three.signed_by() == ["person"] * 3 and three.render(ASK) == "done"  # a person is held for none of it
 
 
+def test_only_the_person_can_finish_with_their_render_setting(desk, monkeypatch):
+    from rushes.agent.next_step import Guide, Memory
+
+    bitrate = "--set=render.audio_bitrate=192k"
+    assert desk.render(ASK, bitrate) == "held"
+    desk.sign()
+    _as_agent(monkeypatch)
+    guide = Guide(desk.take.parent, Memory(), lambda task: None, lambda: [])
+    args = {"take": "take", "only": ["render"], "force": True}
+    for _ in range(2):
+        env = desk.cli("run", str(desk.take), "--only", "render", "--force")
+        assert env["data"]["stages"]["render"] == "held"
+        steps = guide.after("rushes_run", args, env)
+        for message in (steps[0].get("ask_person", ""), env["error"]["fix"]):
+            assert "render.audio_bitrate" in message and "person" in message and "run" in message
+            assert "192k" not in message
+        assert not any(s.get("tool") == "rushes_run" for s in steps)
+    _as_agent(monkeypatch, False)
+    assert desk.render(ASK, bitrate) == "done"
+
+
+def test_vertical_cuts_go_on_without_the_override_that_held_them(three, monkeypatch):
+    from rushes.agent.next_step import Guide, Memory
+
+    _as_agent(monkeypatch)
+    guide = Guide(three.take.parent, Memory(), lambda task: None, lambda: [])
+    args = {"take": "take", "set": ["shorts.max_s=40"], "only": ["shorts"], "force": True}
+    env = three.cli("run", str(three.take), "--only", "shorts", "--force", "--set=shorts.max_s=40")
+    assert env["data"]["stages"]["shorts"] == "held"
+    first = guide.after("rushes_run", args, env)[0]
+    assert first["tool"] == "rushes_run" and "set" not in first["args"]
+    both = {**args, "set": ["captions.burn=false", *args["set"]]}
+    assert guide.after("rushes_run", both, env)[0]["args"]["set"] == ["captions.burn=false"]
+    assert three.render(only="shorts") == "done"
+    (three.take / "edits.json").write_text('{"schema":"rushes.edits/2","shorts":[{"from":1,"to":3}]}')
+    held = three.cli("run", str(three.take), "--only", "shorts", "--force")
+    assert "ask_person" in guide.after("rushes_run", first["args"], held)[0]
+
+
 def test_a_try_that_was_held_is_not_what_the_person_signs(desk, monkeypatch):
     assert desk.render(ASK) == "held"
     _as_agent(monkeypatch)
@@ -411,6 +450,15 @@ def test_a_version_is_signed_with_its_vertical_cuts(three, monkeypatch):
     assert not three.cli("project", "restore", str(three.take), "--id", away)["ok"]
 
 
+@pytest.mark.parametrize("broken", [b"{", b"\xff", b"{}", b'{"schema":"rushes.history/1","turns":[{}]}'])
+def test_a_damaged_history_says_which_file_to_repair(desk, broken):
+    path = desk.run / "history.json"
+    path.write_bytes(broken)
+    env = desk.cli("version", "list", str(desk.take))
+    assert env["error"]["kind"] == "usage" and path.name in env["error"]["fix"]
+    assert path.read_bytes() == broken
+
+
 def test_a_damaged_record_hides_no_version(three):
     (three.run / "signoff.json").write_text("{")
     rows = three.cli("version", "list", str(three.take))["data"]["versions"]
@@ -485,6 +533,18 @@ def test_the_same_steps_with_other_settings_are_two_sign_offs(desk):
     for s, at in (("a", "1"), ("b", "2")):
         row = signoff.group_status({**doc, "strict": True}, {**fps, "settings": s})[-1]
         assert (row["state"], row["at"]) == ("signed", at)
+
+
+def test_new_thumbnails_leave_the_video_signed_and_are_reported_as_drafts(three, monkeypatch):
+    _as_agent(monkeypatch)
+    thumb = three.run / "out" / "thumbnail_1.jpg"
+    thumb.write_bytes(b"original")
+    monkeypatch.setattr(pipeline.REGISTRY["thumbnails"], "fn", lambda ctx: thumb.write_bytes(b"replacement"))
+    assert three.render(only="thumbnails") == "done" and thumb.read_bytes() == b"replacement"
+    versions = three.cli("version", "list", str(three.take))["data"]["versions"]
+    assert versions[-1]["signed"] and three.video() == "video of three"
+    groups = three.cli("signoff", "status", str(three.take))["data"]["groups"]
+    assert "thumbnails" in groups[-1]["drafts_changed"]
 
 
 def test_a_version_without_a_video_is_not_a_signed_one(desk):

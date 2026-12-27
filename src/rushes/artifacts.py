@@ -37,10 +37,11 @@ WRAP: dict[str, str] = {
 USER_FILES = {
     "edits",
     "signoff",
+    "history",  # a run cannot rebuild the record of earlier versions
     "feedback",
     "feedback_by",
     "thread",
-}  # authored by people or agents (signoff, feedback, thread: their review): errors are usage errors
+}  # project records that need repair on disk: errors are usage errors
 
 
 def validation_on() -> bool:
@@ -171,6 +172,10 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
             fix=f"fix the JSON in {path.name}" if user else "delete the run folder file; a re-run rebuilds it",
             file=f"{path.name}:{e.lineno}",
         ) from e
+    except UnicodeDecodeError as e:
+        if not user:
+            raise
+        raise RushesError("usage", f"{path.name}: invalid UTF-8", fix=f"save {path.name} as UTF-8", file=path.name) from e
     if name == "edits":
         if not isinstance(doc, dict):
             raise RushesError("usage", f"{path.name}: must be a JSON object", fix="see docs: edits file", file=path.name)
@@ -182,6 +187,8 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
                 doc = {a: b for a, b in doc.items() if a != k}
             doc = _migrate_edits_v1(doc)  # v0.1 file: cut, keep, chapters only; accepted forever
     elif not (isinstance(doc, dict) and "schema" in doc):
+        if name == "history":  # even an older record must have valid turns before we append or restore one
+            _check(name, {"schema": schema_id(name), **doc} if isinstance(doc, dict) else doc, path.name)
         log(f"note: {path.name} has no schema (written by an older rushes); read as is, a re-run rewrites it")
         return doc
     want = schema_id(name)

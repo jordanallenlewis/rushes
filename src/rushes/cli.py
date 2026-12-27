@@ -286,6 +286,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     summary["error"] = f.get("error")
     waits = ctx.events.waits_for(name)  # nothing failed: a person signs off, or approves the storyboard, first
     summary.update(waits or {})
+    if waits and (omit := ctx._shared.get(f"retry_without/{name}")) is not None:
+        summary["retry_without"] = omit
     if f.get("failed_checks"):
         summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
@@ -357,6 +359,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
+    from . import agent_rights, signoff  # noqa: PLC0415
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -371,6 +374,12 @@ def cmd_draft(args: argparse.Namespace) -> int:
         log(f"profile warning: {w}")
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof)
+    # Preview the cut that is waiting for review. This makes no new request on the person's behalf.
+    key = "review.signoff"
+    if not prof.get(key) and prof.source.get(key) != "--set":
+        state = agent_rights.recorded(outdir, "state.json")
+        if signoff.held_render(state) and (state.get("profile_values") or {}).get(key, True):
+            prof.values[key] = True
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
@@ -823,7 +832,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile notes``: style notes to profile values, shown as a mapping; written only with --write."""
-    from . import profile_proposal, style_notes  # noqa: PLC0415
+    from . import origin, profile_proposal, style_notes  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
 
@@ -860,7 +869,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     if args.write:
         extra = (
             [("style.notes", text.strip(), "style notes")]
-            if given is not None and text.strip() != prof.get("style.notes")
+            if given is not None and not origin.guarded() and text.strip() != prof.get("style.notes")
             else []
         )
         path = profile_proposal.write(

@@ -13,8 +13,9 @@ Sign-off is off in every built-in profile: `rushes run` goes straight through, a
 signoff = true
 ```
 
-or for one run with `--set review.signoff=true`. The cut reads this setting too, because it repairs less by itself when you
-look first, so switching it can make the cut again.
+or for one run with `--set review.signoff=true`. A draft made while the render waits for sign-off uses the same review
+setting. If you turned off `cut.lead_pad`, switching review modes can change whether Rushes holds a frame to give the
+first or last word room.
 
 What you ask for once, there or by starting a run with **Hands-on** in the studio, also holds for every later run of an
 [agent program](mcp.md) on the same recordings and profile, and for everything it makes in the same run folder, whatever it
@@ -80,6 +81,8 @@ render settings and the last check are not part of any sign-off of yours either.
 An [agent program](mcp.md) is held more strictly: it may only make the
 video and the vertical cuts exactly as they were when you signed the package, with the same settings, inserts, moves, sound effects and
 blurred areas. A package sign-off from an older Rushes does not say those, so an agent asks you to sign it again.
+If you signed with a one-run setting the agent cannot use, such as `render.audio_bitrate`, finish the run yourself
+with that setting. Signing again leaves the setting unchanged.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
 `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.max_boom` and `qa.warn_only`: changing one of
@@ -95,7 +98,8 @@ those re-opens `look`. The captions stage reads `qa.caption_legible_contrast`: c
   all three re-open: the pieces themselves changed.
 - **A sign-off stays good for what it was given for.** When you undo a change, or go back to a version you signed, that
   sign-off counts again. After you go back to an earlier version, `status` and the studio show what was signed for that
-  version, not for the newer one, and a new sign-off is for the version that is there. `rushes version list` says which versions have every sign-off.
+  version, not for the newer one, and a new sign-off is for the version that is there. In `rushes version list`, `signed`
+  covers the videos in that version. Replacing a thumbnail leaves those videos signed.
 - **The gate checks a render that would run or bring back an earlier video.** A cached master is not re-checked; a render whose inputs changed is.
 - **Your changes come first.** When `edits.json` changed since the stages of a sign-off ran, those stages are listed as
   `waiting` and the sign-off (and every later one) is refused: run first, then sign the result. The studio offers the

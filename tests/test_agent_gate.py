@@ -236,6 +236,23 @@ def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
     assert "RUSHES_AGENT_GUARD" not in os.environ
 
 
+@pytest.mark.parametrize(("tool", "args"), [("rushes_profile_show", {}), ("rushes_styles", {"action": "explain"})])
+def test_style_answers_hide_patterns_even_inside_words(tmp_path, monkeypatch, tool, args):
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["blue ?bird"]\n[package]\ntitle = "Bluebirds demo"\n')
+    env = tools.call_tool(tool, {"name": "mine", **args}, root=tmp_path)
+    assert env["ok"] and "blue" not in json.dumps(env).lower(), env.get("error")
+
+
+def test_bad_hidden_pattern_withholds_the_style(tmp_path, monkeypatch):
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["blue("]\n[package]\ntitle = "Bluebirds demo"\n')
+    env = tools.call_tool("rushes_profile_show", {"name": "mine"}, root=tmp_path)
+    assert _withheld(env, "could not run") and "blue" not in json.dumps(env).lower()
+
+
 STYLE_TOOLS = {  # every call about a style that reads one
     "rushes_profile_show": [{}],
     "rushes_profile_validate": [{}],
@@ -357,6 +374,19 @@ def test_a_project_whose_name_is_hidden_is_not_listed(tmp_path, monkeypatch):
     assert "bluebird" not in json.dumps(named).lower()
     monkeypatch.setattr(gate, "hidden_words", lambda *a: 1 / 0)
     assert _withheld(listed(), "could not run (ZeroDivisionError)")
+
+
+def test_the_session_trash_hides_project_names_and_take_names(tmp_path, monkeypatch):
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["blue ?bird"]\n')
+    for take, style, name in [("harbour", "mine", "Bluebirds"), ("Blue_bird", "vlog", "trip"), ("bay", "vlog", "trip")]:
+        entry = tmp_path / take / "_rushes" / ".trash" / f"{style}~20260101T000000"
+        entry.mkdir(parents=True)
+        (entry / ".trashed.json").write_text(json.dumps({"name": name}))
+    env = _call(tmp_path, "rushes_project", take=".", action="trash")
+    assert env["ok"] and [r["take"] for r in env["data"]["trash"]] == ["bay"]
+    assert "blue" not in json.dumps(env).lower()
 
 
 def test_run_ids_are_not_read_as_phone_or_card_numbers_but_numbers_are():
@@ -507,8 +537,9 @@ def test_the_settings_a_sign_off_is_about_are_not_a_phone_number():
 
     odd = "a" * 20 + "4155550123" + "b" * 34
     state = {"stages": {"sfx": {}}}
-    agent_rights.note_settings(state, "sfx", "done", "k", None, {"sound.sfx": "off"})
+    agent_rights.note_settings(state, "sfx", "done", "k", None, {"sound.sfx": "off"}, {"sound.sfx": "--set"})
     said = {"stages": {"sfx": dict.fromkeys(state["stages"]["sfx"], odd)}, "made_with": dict.fromkeys(state["made_with"], odd)}
+    said["video_overrides"] = dict.fromkeys(state["video_overrides"], odd)
     for value, clean in ((said, True), ({"settings": "415-555-0123"}, False)):
         assert (not detect.scan_text(gate.outgoing_text({"data": value}), True, True, [])) is clean
 

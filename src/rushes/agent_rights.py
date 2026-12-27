@@ -206,14 +206,20 @@ _NOT_IN_IT = tuple(
 _ABOUT_IT = frozenset({"name", "description", "changelog", "locks", "extends", "brand"})
 
 
+def _video_setting(key: str) -> bool:
+    return key not in _ABOUT_IT and not key.startswith(_NOT_IN_IT)
+
+
 def settings(values: dict[str, Any]) -> dict[str, str]:
     """The settings that make the final video, and those of the vertical cuts alone, each as one digest."""
-    rows = {k: v for k, v in values.items() if k not in _ABOUT_IT and not k.startswith(_NOT_IN_IT)}
+    rows = {k: v for k, v in values.items() if _video_setting(k)}
     main = {k: v for k, v in rows.items() if not k.startswith("shorts.")}
     return {"settings": _digest(main), "vertical cuts": _digest({k: v for k, v in rows.items() if k not in main})}
 
 
-def note_settings(state: dict[str, Any], stage: str, status: str, key: Any, before: Any, values: dict[str, Any]) -> None:
+def note_settings(
+    state: dict[str, Any], stage: str, status: str, key: Any, before: Any, values: dict[str, Any], source: dict | None = None
+) -> None:
     """Keep in ``state.json`` what a sign-off given now is about: the settings of the person's last run, or of the run that
     last made a step they look at anew. An agent's run that was only held changes nothing of it."""
     from . import signoff  # noqa: PLC0415
@@ -223,6 +229,20 @@ def note_settings(state: dict[str, Any], stage: str, status: str, key: Any, befo
     looked_at = any(stage in g for g in signoff.GROUPS.values())
     if not origin.guarded() or looked_at and status == "done" and key != before:
         state["made_with"] = settings(values)
+        # profile_values follows even a held run. Keep enough to name a one-run setting without giving its value.
+        state["video_overrides"] = {
+            k: _digest(values[k]) for k, src in (source or {}).items() if src == "--set" and k in values and _video_setting(k)
+        }
+
+
+def different_overrides(run: Path, prof: Any, changed: list[str]) -> tuple[list[str], list[str]]:
+    """One-run settings of the signed edit that differ now, and those this run could leave out."""
+    overrides = recorded(run, "state.json").get("video_overrides") or {}
+    keys = [
+        k for k in prof.values if _video_setting(k) and ("vertical cuts" if k.startswith("shorts.") else "settings") in changed
+    ]
+    signed = [k for k in keys if k in overrides and overrides[k] != _digest(prof.values[k])]
+    return sorted(signed), [k for k in keys if prof.source.get(k) == "--set"]
 
 
 def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) -> dict[str, str | None]:

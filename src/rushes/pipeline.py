@@ -1159,7 +1159,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
             s["edits"] = edits_asked(ctx, REGISTRY[name])
         importlib.import_module(".agent_rights", __package__).note_settings(
-            st, name, status, s.get("key"), before, ctx.profile.values
+            st, name, status, s.get("key"), before, ctx.profile.values, ctx.profile.source
         )
         if name == "render" and status == "done":
             s["made_for"] = _made_for(ctx, st["stages"])

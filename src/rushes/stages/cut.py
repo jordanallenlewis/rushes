@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Signing keeps the draft cut when it allows the same padding. Test: tests/test_signoff.py::test_plain_draft_and_signing_share_the_cut_when_padding_is_the_same
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
@@ -2955,6 +2956,8 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
     """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
     values = soundrun.mood_key({k: v for k, v in values.items() if not music_unread(ctx, k)})
+    if values.get("cut.lead_pad", True):  # signing only changes the cut when it stops automatic padding
+        values.pop("review.signoff", None)
     split = values.get("cut.split_edits", "off") != "off"
     if not split:  # ids that change nothing then
         values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}

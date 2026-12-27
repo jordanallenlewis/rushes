@@ -710,7 +710,7 @@ class Guide:
         ]
 
     def done_style_change(self, args: dict, d: dict) -> list[dict]:
-        if "text" in args and not d.get("rows", True):
+        if "text" in args and not d.get("rows", True) and not d.get("written"):
             return [
                 step(
                     "rushes_style_change",
@@ -846,7 +846,7 @@ class Guide:
         if not self._valid(tool, given):
             tired = [ask("The same call was refused again and again. Tell the person what you wanted to do.")]
             return [*(tired if times >= TIRED else []), *self.wrong_call(tool, given)]
-        if held := self._held(args, data):
+        if held := self._held(args, data, err.get("fix") or ""):
             if times < TIRED or "ask_person" in held[0]:
                 return held
             return [
@@ -954,18 +954,32 @@ class Guide:
 
         return tool in schemas() and jsonschema.Draft202012Validator(schemas()[tool]).is_valid(args)
 
-    def _held(self, args: dict, data: dict) -> list[dict]:
+    def _held(self, args: dict, data: dict, fix: str = "") -> list[dict]:
         """A run that waits for somebody is no failure."""
-        if "held" in (data.get("stages") or {}).values() and "(stale: settings changed)" in str(data.get("error") or ""):
-            own = {k: v for k, v in self._run(args, "")["args"].items() if k != "set"}
-            self.memory.run_args.pop(self._key(args), None)
+        if "held" not in (data.get("stages") or {}).values():
+            return []
+        given = args.get("set") or []
+        omit = data.get("retry_without")
+        if omit is None and re.search(r"\(stale: (?:settings|vertical cuts) changed\)", str(data.get("error") or "")):
+            # Older run results only named the mismatch. Never repeat a run with nothing to drop.
+            omit = [s.partition("=")[0].strip() for s in given]
+            fix = ""
+        if omit is not None:
+            keep = [s for s in given if s.partition("=")[0].strip() not in omit]
+            if keep == given:
+                return [ask(fix or "Ask the person to run the video with the settings they signed.")]
+            own = self._run(args, "")["args"]
+            own.pop("set", None)
+            if keep:
+                own["set"] = keep
+            self.memory.run_args[self._key(args)] = {k: own[k] for k in RUN_ARGS if k in own}
             return [
-                step("rushes_run", own, "The person signed this edit with other settings. This makes the video they signed."),
+                step("rushes_run", own, "Try without the conflicting settings to make the video they signed."),
                 ask(
                     "Or tell the person which settings you would change, and ask them to run it with those and to sign it again."
                 ),
             ]
-        return self._stand(args) if "held" in (data.get("stages") or {}).values() else []
+        return self._stand(args)
 
     def _without(self, tool: str, args: dict, bad: list[str], given: dict) -> list[dict]:
         """The call without the arguments that were refused (a path outside the session, a file where a name belongs)."""
