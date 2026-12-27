@@ -493,8 +493,8 @@ def test_a_short_brings_its_own_words(publish, project, monkeypatch):
     clip.write_bytes(b"clip")
     items = [{"file": str(clip), "title": "Clip", "text": "Words.", "t0": 0.0, "t1": 1.0, "dur": 1.0}]
     project.edits(cut=[3])
-    project.make("cut", "scan", "render", "qa", "shorts")
     project.make(to="qa")
+    project.make("shorts")
     (project.run / "out/shorts.json").write_text(json.dumps({"schema": "rushes.shorts/2", "items": items}))
     error = publish("--short", "1")
     assert error is None

@@ -16,6 +16,15 @@ describe('PublishNote', () => {
     expect(onupdate).toHaveBeenCalledWith({ only: ['package'] });
   });
 
+  it('says that the Shorts are outdated and makes them again', () => {
+    const onupdate = vi.fn();
+    const shorts_outdated = { why: 'the Shorts are from a different edit than the finished video', fix: 'rushes run t', run: {} };
+    render(PublishNote, { status: { shorts_outdated } as Status, live: false, onupdate });
+    expect(screen.getByTestId('shorts-outdated').textContent).toContain('Do not post these Shorts yet. The Shorts are from a different edit than the finished video.');
+    screen.getByRole('button', { name: 'Make the Shorts again' }).click();
+    expect(onupdate).toHaveBeenCalledWith({});
+  });
+
   it('starts nothing twice', () => {
     render(PublishNote, { status: old, live: false, busy: true, onupdate: vi.fn() });
     expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
