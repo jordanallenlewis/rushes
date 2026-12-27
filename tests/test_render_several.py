@@ -193,11 +193,11 @@ def test_the_memory_limit_of_the_run_is_kept(ctx, tmp_path, monkeypatch):
     assert fake.most == 1 and len(fake.order) == 12
 
 
-@pytest.mark.parametrize("end_only", [False, True])
-def test_long_parts_share_the_memory_and_keep_needed_splits(ctx, tmp_path, monkeypatch, end_only):
+@pytest.mark.parametrize(("end_only", "limit", "gap"), [(False, 3, 8), (False, 2.8, 8), (True, 2.4, 8), (True, 2.4, 14)])
+def test_long_parts_share_the_memory_and_keep_needed_splits(ctx, tmp_path, monkeypatch, end_only, limit, gap):
     monkeypatch.setattr(Ctx, "compute_threads", lambda self: 8)
     monkeypatch.setattr(several, "free_memory_bytes", lambda: 10**12)
-    ctx.profile.values["hardware.max_memory_gb"] = 2.4 if end_only else 3
+    ctx.profile.values["hardware.max_memory_gb"] = limit
     base = [(k * 300, Source("take.mp4", k * 345, 300)) for k in range(60)]
     src = WindowSources(FPS, "30/1", 1920, 1080, "yuv420p", base)
     cards = [{"out0": t, "out1": t + 5, "id": str(t)} for t in range(20, 600, 60)]
@@ -205,7 +205,7 @@ def test_long_parts_share_the_memory_and_keep_needed_splits(ctx, tmp_path, monke
         cards = [{"out0": 590, "out1": 600, "id": "end"}]
     ws = limit_runs(split_windows(600, FPS, cards), [at for at, _ in base], FPS, 8)
     read = several.picture_mb(3840, 2160, "yuv420p")
-    todo = several.plan(ctx, ws, src, read, gap_s=8)
+    todo = several.plan(ctx, ws, src, read, gap_s=gap)
     assert todo.threads is not None
     costs = sorted((several.window_mb(w, src, read, todo.threads) for w in todo.windows), reverse=True)
     assert sum(costs[: todo.jobs]) <= ctx.memory_room_gb() * 1000
@@ -671,7 +671,9 @@ def test_sparse_cards_do_not_send_the_whole_film_through_temporary_files(tmp_pat
 
     def report_error(build, bitrate, what):
         result = encode(build, bitrate, what)
-        if str(ctx.take / "take.mp4") in build(bitrate):
+        cmd = build(bitrate)
+        if str(ctx.take / "take.mp4") in cmd:
+            assert int(cmd[cmd.index("-filter_complex_threads") + 1]) < ctx.compute_threads()
             result.stderr = "decode error"
         return result
 
@@ -679,6 +681,61 @@ def test_sparse_cards_do_not_send_the_whole_film_through_temporary_files(tmp_pat
     assert export(4) == serial
     assert live == expected
     assert notices == ["Rushes could not verify the pictures from the recording, so it will make each piece separately."]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("case", ["opaque", "transparent", "yuv444p"])
+def test_downscaling_only_prepares_the_card_when_it_covers_its_box(tmp_path, monkeypatch, case):
+    from rushes import overlays
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.media import probe, video_stream
+    from rushes.stages.render import render
+
+    from .test_render_windows import _full_ctx
+
+    ctx, _ = _full_ctx(tmp_path, **{"graphics.enabled": True})
+    if case == "yuv444p":
+        _ff("-f", "lavfi", "-i", "testsrc=s=320x180:r=30000/1001:d=4", "-pix_fmt", case, "-c:v", "libx264", ctx.take / "take.mp4")
+    plan = read_artifact(ctx.w("picture.json"), "picture")
+    write_artifact(ctx.w("picture.json"), "picture", plan | {"width": 160, "height": 90})
+    ctx.stage = "graphics"
+    for i, at in enumerate((0.2, 1.7)):
+        card = tmp_path / f"card{i}.mkv"
+        fade = ",colorchannelmixer=aa=0.5:enable='eq(n,4)'" if case == "transparent" and i else ""
+        _ff("-f", "lavfi", "-i", "testsrc=s=64x32:r=30:d=1", "-vf", f"format=yuva420p{fade}", "-c:v", "ffv1", card)
+        overlays.register(ctx, str(i), "graphic", at, at + 0.5, (0.1, 0.7, 0.3, 0.2), card, 0)
+    ctx.stage = "render"
+    sizes, live, notices, real = [], [], [], several.compose_all
+
+    def preview(source, **fields):
+        assert source.exists()
+        live.append((fields["piece"], fields["t_out"], video_stream(probe(source))["width"]))
+
+    def measure(*args):
+        parts = real(*args)
+        sizes.extend(video_stream(probe(path))["width"] for path, _ in parts)
+        return parts
+
+    def export(threads):
+        monkeypatch.setattr(Ctx, "compute_threads", lambda self: threads)
+        sizes.clear()
+        live.clear()
+        render(ctx)
+        cmd = ["ffmpeg", "-v", "error", "-i", str(ctx.o("master.mp4")), "-map", "0:v", "-f", "framemd5", "-"]
+        return subprocess.run(cmd, capture_output=True, check=True).stdout
+
+    monkeypatch.setattr(several, "compose_all", measure)
+    monkeypatch.setattr(E.Events, "active", True)
+    monkeypatch.setattr(ctx.events, "frame", preview)
+    monkeypatch.setattr(ctx.events, "notice", lambda level, text: notices.append(text))
+    serial = export(1)
+    expected = live.copy()
+    assert export(4) == serial
+    assert sizes == ([48, 48] if case == "opaque" else [160, 160])
+    assert live == expected
+    assert notices == (
+        ["A card may show the recording behind it, so Rushes will blend them together."] if case == "transparent" else []
+    )
 
 
 @ffmpeg_only

@@ -37,14 +37,17 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
   delivery. Audio and picture must end within one frame of each other.
 
 When a recording plays in order with occasional cards, Rushes can read the plain stretches directly during the
-final encode. It makes the parts with cards in parallel and puts them back at their exact frame numbers. Keeping
+final encode. It makes the parts with cards in parallel and puts them back at their exact frame numbers. When
+shrinking an 8-bit 4:2:0 recording, Rushes can prepare just the cards if they occupy the same rectangle and cover it
+completely in every frame. If it cannot confirm that, it blends each card with the recording as usual and says so. Keeping
 the temporary files, using a remote worker or applying effects such as dissolves keeps the full set of parts.
 
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
 memory that is free when the next one is about to start. Rushes adds up the largest parts that could run together.
-Each part counts both recordings it needs at a dissolve. A part too large to run alone keeps its smaller splits.
-Spare threads go to the decoders only when their extra pictures fit. One part always runs, even when memory is short.
+Each part counts both recordings it needs at a dissolve. If a part is too large to run alone, Rushes can divide
+it at existing cuts even when keyframes are far apart. It budgets one thread per decoder first and adds threads
+only when their extra pictures fit. One part always runs, even when memory is short.
 Rushes splits long parts near existing cuts to avoid reading the same pictures twice. It keeps a part whole when a
 filter needs earlier pictures (denoising), or when reading from an earlier keyframe would cost too much.
 The frames, the order of the parts and the live picture stay the same.
@@ -154,9 +157,10 @@ the mask's ink, so the wall reads as the mark; raise `montage.max_tiles`, often 
 `montage_hold_still`; the command fails when one does. Off by default (`montage.source = ""`).
 
 **Sound peaks.** A lossy sound encode adds a little to the loudest peaks, and on drums or room noise now and then a
-lot. After the encode, render reads the finished sound back. If a peak came out more than 0.4 dB over the mix's loudest
-one, it turns the mix down for that moment only (about a tenth of a second) and makes the sound again; the picture is
-copied, not encoded again. The log says when it did.
+lot. After the encode, Rushes reads the finished sound back. If the peaks stay at or below half of full scale,
+it skips a second scan of the mix. Otherwise it checks for peaks more than 0.4 dB above the mix's loudest one.
+It turns the mix down for those moments only (about a tenth of a second) and makes the sound again, copying the
+picture. The log says when it did.
 
 **Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over
 the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the

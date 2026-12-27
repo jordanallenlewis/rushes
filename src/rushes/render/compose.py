@@ -470,6 +470,14 @@ def _part(dst: Path) -> Path:
     return dst.with_name(dst.stem + ".part" + dst.suffix)
 
 
+def _box(o: dict, sources: WindowSources, gx: int, gy: int) -> tuple[int, int, int, int]:
+    box = o.get("box") or {"x": 0, "y": 0, "w": 1, "h": 1}
+    W, H = sources.width, sources.height
+    bw, bh = max(2, round(float(box["w"]) * W / 2) * 2), max(2, round(float(box["h"]) * H / 2) * 2)
+    bx, by = round(float(box["x"]) * W) // gx * gx, round(float(box["y"]) * H) // gy * gy
+    return bx, by, bw, bh
+
+
 def _write_window(
     w: Window,
     sources: WindowSources,
@@ -602,9 +610,7 @@ def _write_window(
             raise StageFailed(f"overlay {oid!r}: clip {clip!r} not found", fix="re-run the stage that registered the overlay")
         k0 = w.f0 - round(float(o["out0"]) * fps)  # the overlay's own frame 0 sits on its out0 (PTS shift)
         i = add(str(clip), k0, still=_is_still(str(clip)))
-        box = o.get("box") or {"x": 0, "y": 0, "w": 1, "h": 1}
-        bw, bh = max(2, round(float(box["w"]) * W / 2) * 2), max(2, round(float(box["h"]) * H / 2) * 2)
-        bx, by = round(float(box["x"]) * W) // gx * gx, round(float(box["y"]) * H) // gy * gy
+        bx, by, bw, bh = _box(o, S, gx, gy)
         g.append(
             f"[{i}:v]{cfr_filter(fps)},trim=start_pts={k0}:end_pts={k0 + n},{output_pts(S.rate, w.f0)},"
             f"scale={bw}:{bh}:flags=lanczos:{S.col.to_rgb_overlay()},format={ov_fmt}{fade_filters(o)}[ov{k}]"
@@ -860,12 +866,52 @@ def edge_fades(
     return out
 
 
-def direct_picture(windows: list[Window], sources: WindowSources) -> tuple[str, str]:
-    """Read plain stretches once, alongside the lossless parts with overlays. Both inputs skip frames
-    belonging to the other, so give them their original output indices before interleaving."""
+def card_box(windows: list[Window], sources: WindowSources) -> tuple[int, int] | None:
+    """Small cards in the same place can share one stream in the final encode."""
+    if sources.pix_fmt != "yuv420p":
+        return None
+    boxes = set()
+    for w in windows:
+        if not w.overlays:
+            continue
+        o = sources.overlays[w.overlays[0]]
+        if len(w.overlays) != 1 or o.get("plate") or o.get("fade") or not o.get("clip") or _is_still(o["clip"]):
+            return None
+        boxes.add(_box(o, sources, 2, 2))
+    if len(boxes) != 1:
+        return None
+    x, y, width, height = boxes.pop()
+    return (x, y) if width * height < sources.width * sources.height else None
+
+
+def opaque_card(w: Window, sources: WindowSources, enc: EncoderChoice, dst: Path, threads: int) -> bool:
+    """Only an opaque card on the chroma grid gives the same pixels when reduced to 4:2:0 before the blend."""
+    o = sources.overlays[w.overlays[0]]
+    _, _, width, height = _box(o, sources, 2, 2)
+    start = w.f0 - round(float(o["out0"]) * sources.fps)
+    graph = (
+        f"[0:v]{cfr_filter(sources.fps)},trim=start_pts={start}:end_pts={start + w.frames},setpts=PTS-STARTPTS,"
+        f"scale={width}:{height}:flags=lanczos:{sources.col.to_rgb_overlay()},format=yuva444p,split[p][a];"
+        "[a]alphaextract,signalstats,metadata=mode=print:key=lavfi.signalstats.YMIN:file=-,nullsink;"
+        "[p]scale=flags=area,format=yuv420p[v]"
+    )
+    each = ["-threads", str(threads)]
+    cmd = ["ffmpeg", "-v", "error", "-y", "-copyts", "-start_at_zero", "-filter_complex_threads", str(threads)]
+    cmd += [*each, *_input(o["clip"], start, sources.fps), "-filter_complex", graph, "-map", "[v]", "-an"]
+    result = ff.ffmpeg([*cmd, *enc.cargs, *each, *sources.col.args(), "-fps_mode", "passthrough", str(dst)])
+    return (
+        not result.returncode
+        and not result.stderr.strip()
+        and result.stdout.splitlines().count("lavfi.signalstats.YMIN=255") == w.frames
+    )
+
+
+def direct_picture(windows: list[Window], sources: WindowSources, box: tuple[int, int] | None = None) -> tuple[str, str]:
+    """Put the parts at their original output indices. Opaque cards cover only their own rectangle,
+    while full pictures replace frames skipped in the forward read."""
     plain = [w for w in windows if not w.overlays]
     cards = [w for w in windows if w.overlays]
-    runs = [r for w in plain for r in sources.runs("base", w.f0, w.f1)]
+    runs = [r for _, r in sources.base] if box else [r for w in plain for r in sources.runs("base", w.f0, w.f1)]
     keep = any_of([f"between(n,{r.start},{r.start + r.frames - 1})" for r in runs])
 
     def times(parts: list[Window]) -> str:
@@ -880,10 +926,12 @@ def direct_picture(windows: list[Window], sources: WindowSources) -> tuple[str, 
     last = runs[-1]
     base = run_chain("2:v", 0, last.start + last.frames, sources.fps, "take", sources.col, tail_clone=last.tail_clone)
     fit = fit_chain(sources.fit, sources.width, sources.height)
-    return last.path, (
-        f"{base};[take]select='{keep}'[in];{fit};[out]format={sources.pix_fmt},{times(plain)}[plain];"
-        f"[0:v]{times(cards)}[cards];[plain][cards]interleave,"
-    )
+    graph = f"{base};[take]select='{keep}'[in];{fit};[out]format={sources.pix_fmt},"
+    if box:
+        active = any_of([f"between(n,{w.f0},{w.f1 - 1})" for w in cards])
+        graph += f"{times(windows)}[film];[0:v]{times(cards)}[cards];"
+        return last.path, graph + f"[film][cards]overlay={box[0]}:{box[1]}:eof_action=pass:enable='{active}',"
+    return last.path, graph + f"{times(plain)}[plain];[0:v]{times(cards)}[cards];[plain][cards]interleave,"
 
 
 def encode_delivery(
@@ -917,6 +965,9 @@ def encode_delivery(
         path, graph = direct
         script = src.with_suffix(".filter")
         script.write_text(graph + ",".join(vf) + "[v]", encoding="utf-8")
+        if enc.accel == "cpu":
+            # The decoder and encoder already run their own thread pools alongside the scale and blend.
+            cmd += ["-filter_complex_threads", "2"]
         cmd += ["-i", path, filter_script_flag(), str(script), "-map", "[v]", "-map", "1:a"]
     else:
         cmd += ["-map", "0:v", "-map", "1:a", "-vf", ",".join(vf)]

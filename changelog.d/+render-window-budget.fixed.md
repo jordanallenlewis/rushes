@@ -1,1 +1,1 @@
-Long renders share memory between pieces, skip temporary video for plain stretches between cards and keep every picture after successive dissolves. CUDA and VA-API decoding require two complete samples that match the software decode.
+Long renders fit more pieces in memory and keep every picture after successive dissolves. When shrinking a recording with occasional cards, Rushes can prepare just the cards without making full-size copies of the video behind them. CUDA and VA-API decoding require two complete samples that match the software decode.

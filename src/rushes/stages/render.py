@@ -13,6 +13,7 @@ Invariants:
 - Record whether anything in the master was generated. Test: tests/test_generated_media.py::test_a_real_run_notes_it_in_the_finished_files
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 - Plain stretches between sparse cards can go straight to the encoder. Test: tests/test_render_several.py::test_sparse_cards_do_not_send_the_whole_film_through_temporary_files
+- A card can be made separately only if it covers every pixel of its box. Test: tests/test_render_several.py::test_downscaling_only_prepares_the_card_when_it_covers_its_box
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from ..render.camera import Seg
 from ..render.compose import (
     Source,
     WindowSources,
+    card_box,
     compose_window,
     concat_windows,
     conform_bumper,
@@ -510,10 +512,21 @@ def window_path(
     share = 0.8
     extra = selected or _bumpers(ctx) or lead_pad_frames(edl, fps) or tail_pad_frames(edl, fps)
     if not (writer or ass or extra) and _direct(ctx, todo, sources):
-        direct = direct_picture(windows, sources)
-        todo = replace(todo, direct=True)
+        downscale = int(vs.get("width") or 0) * int(vs.get("height") or 0) > sources.width * sources.height
+        box = card_box(windows, sources) if downscale and src_pix == "yuv420p" else None
+        todo = replace(todo, direct=True, card_box=box)
         share = sum(w.frames for w in windows if w.overlays) / edit_frames
-    parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, share))
+    rd.mkdir(parents=True, exist_ok=True)
+    try:
+        parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, share))
+    except several.UnverifiedCard:
+        text = "A card may show the recording behind it, so Rushes will blend them together."
+        log(text)
+        ctx.events.notice("notice", text)
+        todo = replace(todo, card_box=None)
+        parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (share, share))
+    if todo.direct:
+        direct = direct_picture(windows, sources, todo.card_box)
     mix = master_audio(ctx)
     timeline_frames = round(float(edl["runtime"]) * f)
     spans: list[list[int]] = []
@@ -662,7 +675,9 @@ def window_path(
                     log(text)
                     ctx.events.notice("warning", text)
                     direct = None
-                    parts = several.compose_all(ctx, replace(todo, direct=False), sources, ass, enc, rd, (share, share))
+                    parts = several.compose_all(
+                        ctx, replace(todo, direct=False, card_box=None), sources, ass, enc, rd, (share, share)
+                    )
                     concat_windows(parts, fps, listing)
                     pending.insert(0, choice)
                     continue

@@ -231,6 +231,23 @@ def test_consecutive_dissolves_leave_every_other_picture_in_place(tmp_path, rate
 
 
 @ffmpeg_only
+def test_two_dissolves_keep_the_last_shot_in_the_finished_video(tmp_path, monkeypatch):
+    from rushes.pipeline import Ctx
+
+    from . import test_render_timing as timing
+
+    fps = 30
+    ranges = [(0, 35), (100, 156), (60, 90)]
+    pieces = [{"src0": a / fps, "src1": b / fps, "sids": [i]} for i, (a, b) in enumerate(ranges)]
+    monkeypatch.setattr(timing, "RATE", str(fps))
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 4)
+    monkeypatch.setattr("rushes.stages.render.load_dissolves", lambda ctx: {35: 3, 91: 6})
+    _, master, path = timing._render(tmp_path, pieces=pieces, values={"hardware.max_memory_gb": 3})
+    assert master["frames"] == 121
+    assert timing._frame_numbers(path)[97:] == list(range(66, 90))
+
+
+@ffmpeg_only
 def test_a_dissolve_on_a_window_boundary_is_drawn_across_both_windows(tmp_path):
     """Overlay edges and the eight-run split can put a covered cut between two windows: each side still carries its
     blended frame, and the windows together equal one window over the same frames."""
