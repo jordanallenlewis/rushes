@@ -10,7 +10,7 @@ import os
 import re
 import struct
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -550,7 +550,7 @@ def output_colour(stream: dict | None, height: int | None = None) -> Colour:
 
 
 @contextlib.contextmanager
-def sound_reason(path: str | Path) -> Iterator[None]:
+def sound_reason(path: str | Path) -> Generator[None]:
     """Around writing the sound file ``path``. ``soundfile`` says only "System error." when it cannot, so the system is asked
     for its own reason with a small write to the same place: a full disk, a folder that is not theirs (`rushes.firstaid`
     has words for both)."""
