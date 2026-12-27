@@ -70,8 +70,10 @@ No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) us
 
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
 
-A **desktop app** for Windows, macOS and Linux is in the test versions of Rushes 0.4 ([how to get it](docs/desktop.md)).
-**[Rushes Cloud](https://rushes.cloud)**, for people without the hardware, opens soon.
+A **desktop app** for Windows, macOS and Linux comes with Rushes 0.4 ([how to get it](docs/desktop.md)).
+
+This repository is **Rushes OSS**, the free, open source version for your own computer.
+**[Rushes Cloud](https://rushes.cloud)** is the hosted service, for people without the hardware. It opens soon.
 
 If Rushes saved you an edit, a star helps others find it.
 
@@ -107,6 +109,10 @@ Real footage from a public NASA interview, edited in one run. [Make it yourself]
 with the measurements and sources.
 
 ## FAQ
+
+**What is the difference between Rushes OSS and Rushes Cloud?** Rushes OSS is free, open source and runs on your own
+computer. Rushes Cloud is a hosted service that edits on rented computers. Rushes OSS works without it
+([compare them](docs/explanation/surfaces.md)).
 
 **Do I need a graphics card?** No. One makes the picture steps much faster ([hardware](docs/hardware.md)).
 

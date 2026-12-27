@@ -4,14 +4,14 @@ The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux
 need no terminal and no Python. Your footage stays where it is. It leaves the computer only through something you set up or start: another
 computer of yours, a hosted AI service or an upload ([the full list](../SECURITY.md#what-can-use-the-network)).
 
-**Status:** new. The installers are in the test versions of Rushes 0.4, on the
-[releases page](https://github.com/jordanallenlewis/rushes/releases). They are marked Pre-release there.
+**Status:** new with Rushes 0.4. The installers are on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases). Test versions are marked Pre-release there.
 
 ## Install
 
-These links give the newest finished version, so they work once Rushes 0.4 is out. Until then take the file of the same
-name from the newest test version. Every version, with its notes and checksums, is on the
-[releases page](https://github.com/jordanallenlewis/rushes/releases).
+These links give the newest finished version, from Rushes 0.4 on. Every version, with its notes and checksums, is on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases). If a link finds nothing, take the file of the same
+name from the newest version there.
 
 | Computer | Download | How |
 |---|---|---|

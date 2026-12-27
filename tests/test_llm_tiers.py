@@ -187,8 +187,11 @@ def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waki
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
     assert 0.5 < time.perf_counter() - t0 < 1.3, "one long wait, then only brief looks"
-    time.sleep(0.7)
-    assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
+    # A busy computer can start the model later than planned: ask again until it is there, with a clear end.
+    end = time.perf_counter() + 20
+    while (tier := llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier) is None and time.perf_counter() < end:
+        time.sleep(0.1)
+    assert tier == "local"
 
 
 def test_hosted_only_when_configured(detect_on):

@@ -1,8 +1,8 @@
 # Rushes brand assets
 
 The Rushes mark is the `r` of the wordmark: the same letter with the same lean, only scaled. The Rushes Cloud mark is
-that `r` cut out of a cloud, so the hosted service can be told apart from the open-source project. The wordmark is custom
-lowercase lettering. Use these files as they are. After a change to `rushes-wordmark.svg`, run
+that `r` cut out of a cloud, so the hosted service can be told apart from Rushes OSS, the free, open source version. The
+wordmark is custom lowercase lettering. Use these files as they are. After a change to `rushes-wordmark.svg`, run
 `uv run python scripts/build_brand.py` to redraw every mark, icon and lockup from it; `tests/test_brand.py` fails when
 one no longer matches.
 
@@ -27,9 +27,9 @@ one no longer matches.
 
 ## Usage rules
 
-- **Which mark.** The plain `r` stands for the open-source project: the code, the command line, the studio, the docs
-  and anything you run on your own computer. The cloud mark stands only for Rushes Cloud, the hosted service. Do not
-  use the cloud mark for the project, and do not use the plain `r` for the hosted service.
+- **Which mark.** The plain `r` stands for Rushes and for Rushes OSS, the open source project: the code, the command
+  line, the studio, the docs and anything you run on your own computer. The cloud mark stands only for Rushes Cloud, the
+  hosted service. Do not use the cloud mark for the project, and do not use the plain `r` for the hosted service.
 - **Optical centre.** The `r` carries its weight up and to the left, so centred by its box it looks high and to the
   left in a tile. Where it sits alone in a tile, circle or square (app icons, favicons, the avatar, the apple-touch
   icon), centre the point 60 % of the way from the middle of its box to its centre of weight. On the 512 mark the box
@@ -62,21 +62,21 @@ never carries a maintainer's or contributor's personal brand (their logo, intro 
 | Graphics palette | `#ededef`, `#a9a9b2`, `#6b6b75` | Default stroke colours for motion graphics (`graphics/cinetic`) |
 | Type | Inter; JetBrains Mono for code and figures | Both under the SIL Open Font License |
 
-### The one accent: gold
+### The one accent: green
 
-Rushes is black, white and neutral grey with one accent, the gold of GitHub's star. Official material uses no other
+Rushes is black, white and neutral grey with one accent, green. Official material uses no other
 hue: no gradients, colour fields or glows in other colours, in the program, on the site or in films.
 
 | Token | Value | Meaning |
 |---|---|---|
-| Gold | `#e3b341` | You: what the person picked, did or changed (Undo, Keep, a dragged cut, Star) |
-| Gold on light | `#a67c00` lines and fills, `#8e6400` words | The same gold on a light ground, where `#e3b341` is too pale to read |
+| Green | `#4dff4d` | You: what the person picked, did or changed (Undo, Keep, a dragged cut, Star) |
+| Green on light | `#0a7a1f` | Lines, fills and words on a light ground, where `#4dff4d` is too pale to read |
 | Paper | `#f4f4f2` | Light ground for config and code panels |
 
 What Rushes built and keeps is white (solid, in the text colour); what it cut out is dim grey and hatched, struck
-through, hollow or lower. Gold is rare: one or two places in a frame, or it says nothing. The full grammar, with the
-measured contrast, is in `docs/design/DESIGN.md` 8.10. The mark itself stays one solid black or white as described
-above: never gold.
+through, hollow or lower. Green is rare: one or two places in a frame, or it says nothing. It never means "done": that
+is a tick in the text colour. The full grammar, with the measured contrast, is in `docs/design/DESIGN.md` 8.10. The
+mark itself stays one solid black or white as described above: never green.
 
 A profile's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
 Rushes'.
