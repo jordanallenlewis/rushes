@@ -5,7 +5,7 @@ cuts by frame index with ``trim=start_pts:end_pts``; input seeking (``-ss`` with
 never moves a cut. Inside a window: base picture (mezzanine or source pieces, redaction blurs on the source frame first, then the picture filter plan,
 then the camera moves of ``work/moves.json`` per run, at source resolution before the fit, ``rushes.render.camera``),
 then the camera picture-in-picture, then the overlays bottom to top, each PTS-shifted so its own frame 0 lands on its
-``out0``, then captions (ASS, output time) last. Windows are lossless FFV1 parts; the joined picture is encoded once.
+``out0``, then captions (ASS, output time) last. Temporary parts use lossless FFV1. The joined picture is encoded once.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from ..media import (
 from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
-from ..util import filter_script_flag, log, put_in_place
+from ..util import any_of, filter_script_flag, log, put_in_place
 from . import ff, sound_peaks
 from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
@@ -148,8 +148,10 @@ def dissolve_pair(
     lines = [_fan(a, ([f"{n}ah"] if head else []) + [f"{n}al"]), _fan(b, [f"{n}bf"] + ([f"{n}bt"] if tail else []))]
     if head:
         lines.append(f"[{n}ah]trim=end_frame={na - mix},setpts=PTS-STARTPTS[{n}head]")
-    lines.append(f"[{n}al]trim=start_frame={na - mix},setpts=PTS-STARTPTS,{_fan('', last).lstrip()}")
-    lines.append(f"[{n}bf]trim=end_frame={mix},setpts=PTS-STARTPTS,{_fan('', first).lstrip()}")
+    # A previous concat rounded timestamps to microseconds. Pair frames by index on the same clock
+    # or blend can emit an extra picture between ticks. The joined runs get their output times later.
+    lines.append(f"[{n}al]trim=start_frame={na - mix},settb=AVTB,setpts=N,{_fan('', last).lstrip()}")
+    lines.append(f"[{n}bf]trim=end_frame={mix},settb=AVTB,setpts=N,{_fan('', first).lstrip()}")
     if tail:
         lines.append(f"[{n}bt]trim=start_frame={mix},setpts=PTS-STARTPTS[{n}tail]")
     denominator = 2 * mix + 1
@@ -858,6 +860,32 @@ def edge_fades(
     return out
 
 
+def direct_picture(windows: list[Window], sources: WindowSources) -> tuple[str, str]:
+    """Read plain stretches once, alongside the lossless parts with overlays. Both inputs skip frames
+    belonging to the other, so give them their original output indices before interleaving."""
+    plain = [w for w in windows if not w.overlays]
+    cards = [w for w in windows if w.overlays]
+    runs = [r for w in plain for r in sources.runs("base", w.f0, w.f1)]
+    keep = any_of([f"between(n,{r.start},{r.start + r.frames - 1})" for r in runs])
+
+    def times(parts: list[Window]) -> str:
+        gaps, at, end = [], 0, 0
+        for w in parts:
+            if w.f0 > end:
+                gaps.append(f"gte(N,{at})*{w.f0 - end}")
+            at += w.frames
+            end = w.f1
+        return f"settb=1/({sources.rate}),setpts='N+{any_of(gaps) or '0'}'"
+
+    last = runs[-1]
+    base = run_chain("2:v", 0, last.start + last.frames, sources.fps, "take", sources.col, tail_clone=last.tail_clone)
+    fit = fit_chain(sources.fit, sources.width, sources.height)
+    return last.path, (
+        f"{base};[take]select='{keep}'[in];{fit};[out]format={sources.pix_fmt},{times(plain)}[plain];"
+        f"[0:v]{times(cards)}[cards];[plain][cards]interleave,"
+    )
+
+
 def encode_delivery(
     src: Path,
     audio: Path,
@@ -870,6 +898,7 @@ def encode_delivery(
     colour: Colour | None = None,
     fades: list[str] | None = None,
     mark: str | None = None,
+    direct: tuple[str, str] | None = None,
 ) -> None:
     """The single lossy encode: the lossless picture (an ffconcat list of parts, or one file), re-stamped on the
     exact CFR grid, plus the finished audio padded or cut to the picture's duration; colour tags on the output.
@@ -883,8 +912,15 @@ def encode_delivery(
         vf = [f"{output_pts(rate, 0)}[wm_in];{mark};[wm_out]{vf[1]}", *vf[2:]]
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     demux = ["-f", "concat", "-safe", "0"] if Path(src).suffix == ".ffconcat" else []
-    cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
-    cmd += ["-vf", ",".join(vf), *enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
+    cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio)]
+    if direct:
+        path, graph = direct
+        script = src.with_suffix(".filter")
+        script.write_text(graph + ",".join(vf) + "[v]", encoding="utf-8")
+        cmd += ["-i", path, filter_script_flag(), str(script), "-map", "[v]", "-map", "1:a"]
+    else:
+        cmd += ["-map", "0:v", "-map", "1:a", "-vf", ",".join(vf)]
+    cmd += [*enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
 
     def build(bitrate: str) -> list[str]:
         aud = ["-af", "apad", *ff.AAC, "-b:a", bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
@@ -894,5 +930,13 @@ def encode_delivery(
     if res.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"delivery encode with {enc.encoder} failed:\n{res.stderr[-1500:]}")
+    if direct:
+        try:
+            complete = not res.stderr.strip() and count_frames(tmp) == frames
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            complete = False
+        if not complete:
+            tmp.unlink(missing_ok=True)
+            raise StageFailed("Rushes could not verify the pictures read from the recording.")
     sound_peaks.hold(tmp, audio, frames / float(r), audio_bitrate)
     put_in_place(tmp, dst)

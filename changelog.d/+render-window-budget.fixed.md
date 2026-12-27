@@ -1,1 +1,1 @@
-Long renders split near existing cuts and leave memory for each decoder, including both sides of a dissolve. CUDA and VA-API decoding require two complete samples that match the software decode.
+Long renders share memory between pieces, skip temporary video for plain stretches between cards and keep every picture after successive dissolves. CUDA and VA-API decoding require two complete samples that match the software decode.

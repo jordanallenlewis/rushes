@@ -15,7 +15,7 @@ from rushes.pipeline import Ctx, StageFailed
 from rushes.profiles import load
 from rushes.render import several
 from rushes.render.compose import Source, WindowSources, compose_window
-from rushes.render.windows import Window, split_windows
+from rushes.render.windows import Window, limit_runs, split_windows
 
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg missing")
 W, H, FPS = 160, 90, 30.0
@@ -191,6 +191,29 @@ def test_the_memory_limit_of_the_run_is_kept(ctx, tmp_path, monkeypatch):
     fake = Fake(monkeypatch)
     run(ctx, ws, tmp_path, read_mb=12.0)
     assert fake.most == 1 and len(fake.order) == 12
+
+
+@pytest.mark.parametrize("end_only", [False, True])
+def test_long_parts_share_the_memory_and_keep_needed_splits(ctx, tmp_path, monkeypatch, end_only):
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 8)
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: 10**12)
+    ctx.profile.values["hardware.max_memory_gb"] = 2.4 if end_only else 3
+    base = [(k * 300, Source("take.mp4", k * 345, 300)) for k in range(60)]
+    src = WindowSources(FPS, "30/1", 1920, 1080, "yuv420p", base)
+    cards = [{"out0": t, "out1": t + 5, "id": str(t)} for t in range(20, 600, 60)]
+    if end_only:
+        cards = [{"out0": 590, "out1": 600, "id": "end"}]
+    ws = limit_runs(split_windows(600, FPS, cards), [at for at, _ in base], FPS, 8)
+    read = several.picture_mb(3840, 2160, "yuv420p")
+    todo = several.plan(ctx, ws, src, read, gap_s=8)
+    assert todo.threads is not None
+    costs = sorted((several.window_mb(w, src, read, todo.threads) for w in todo.windows), reverse=True)
+    assert sum(costs[: todo.jobs]) <= ctx.memory_room_gb() * 1000
+    assert sum(w.frames for w in todo.windows) == 18000
+    if not end_only:
+        fake = Fake(monkeypatch)
+        several.compose_all(ctx, todo, src, None, ENC, tmp_path, (0.0, 0.8))
+        assert fake.most == todo.jobs == 2
 
 
 @pytest.mark.parametrize("limit", ["profile", "free"])
@@ -594,6 +617,70 @@ def test_the_cards_memory_limits_the_windows_too(ctx, monkeypatch):
 
 
 # --------------------------------------------------------------------------------------------- inside a real render
+@ffmpeg_only
+def test_sparse_cards_do_not_send_the_whole_film_through_temporary_files(tmp_path, monkeypatch):
+    from rushes import overlays
+    from rushes.hardware import EncoderChoice
+    from rushes.render import ff
+    from rushes.stages.render import render
+
+    from .test_render_windows import _full_ctx
+
+    ctx, edl = _full_ctx(tmp_path, **{"graphics.enabled": True})
+    card = tmp_path / "card.mkv"
+    _ff("-f", "lavfi", "-i", "color=blue:s=64x32:r=30:d=1", "-vf", "format=yuva420p", "-c:v", "ffv1", card)
+    ctx.stage = "graphics"
+    for i, at in enumerate((0.2, 1.7)):
+        overlays.register(ctx, str(i), "graphic", at, at + 0.2, (0.1, 0.7, 0.3, 0.2), card, 0)
+    ctx.stage = "render"
+    made, live, real = [], [], several.compose_window
+
+    def record(w, *args, **kwargs):
+        made.append(w)
+        real(w, *args, **kwargs)
+
+    def preview(source, **k):
+        assert source.exists()
+        live.append((k["piece"], k["t_out"]))
+
+    monkeypatch.setattr(several, "compose_window", record)
+    monkeypatch.setattr(ctx.events, "frame", preview)
+    monkeypatch.setattr(E.Events, "active", True)
+    lossless = EncoderChoice("cpu", "libx264", cargs=("-c:v", "libx264", "-qp", "0"), lossless=True)
+    monkeypatch.setattr("rushes.stages.render._delivery_choices", lambda ctx: [lossless])
+
+    def export(threads):
+        monkeypatch.setattr(Ctx, "compute_threads", lambda self: threads)
+        made.clear()
+        live.clear()
+        render(ctx)
+        cmd = ["ffmpeg", "-v", "error", "-i", str(ctx.o("master.mp4")), "-map", "0:v", "-f", "framemd5", "-"]
+        return subprocess.run(cmd, capture_output=True, check=True).stdout
+
+    serial = export(1)
+    expected = live.copy()
+    assert sum(w.frames for w in made) == edl["pieces"][-1]["f1"]
+    assert export(4) == serial
+    assert sum(w.frames for w in made if w.overlays) == 12
+    assert [w.frames for w in made if not w.overlays] == [1, 1, 1]
+    assert live == expected
+
+    notices = []
+    monkeypatch.setattr(ctx.events, "notice", lambda level, text: notices.append(text))
+    encode = ff.delivery_encode
+
+    def report_error(build, bitrate, what):
+        result = encode(build, bitrate, what)
+        if str(ctx.take / "take.mp4") in build(bitrate):
+            result.stderr = "decode error"
+        return result
+
+    monkeypatch.setattr(ff, "delivery_encode", report_error)
+    assert export(4) == serial
+    assert live == expected
+    assert notices == ["Rushes could not verify the pictures from the recording, so it will make each piece separately."]
+
+
 @ffmpeg_only
 def test_the_render_step_makes_its_windows_side_by_side(tmp_path, monkeypatch):
     from .test_render_timing import _render

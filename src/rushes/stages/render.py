@@ -12,6 +12,7 @@ Invariants:
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
 - Record whether anything in the master was generated. Test: tests/test_generated_media.py::test_a_real_run_notes_it_in_the_finished_files
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
+- Plain stretches between sparse cards can go straight to the encoder. Test: tests/test_render_several.py::test_sparse_cards_do_not_send_the_whole_film_through_temporary_files
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ from ..render.compose import (
     compose_window,
     concat_windows,
     conform_bumper,
+    direct_picture,
     edge_fades,
     encode_delivery,
     held_runs,
@@ -333,6 +335,29 @@ def _generated(ctx: Ctx, edl: dict) -> made_facts.Facts:
     return made_facts.safely(find)
 
 
+def _direct(ctx: Ctx, todo: several.Plan, sources: WindowSources) -> bool:
+    """A forward read saves work when most of the recording goes straight to the finished picture."""
+    if todo.jobs < 2 or not sources.base or sources.hwdec or sources.redact or sources.cam or sources.pre or sources.match:
+        return False
+    if sources.moves or sources.dissolves or sources.framing or ctx.p("render.keep_mezzanine"):
+        return False
+    cards = [w for w in todo.windows if w.overlays]
+    frames = sum(w.frames for w in todo.windows)
+    if len(cards) < 2 or sum(w.frames for w in cards) * 2 >= frames:
+        return False
+    end = output = 0
+    for at, run in sources.base:
+        if run.hold or run.start < end or at != output or run.path != sources.base[0][1].path:
+            return False
+        end = run.start + run.frames
+        output += run.frames
+    last = sources.base[-1][1]
+    if output != frames or end > 2 * frames or runs_past(last.path, end, last.tail_clone, sources.fps):
+        return False
+    encode = importlib.import_module("rushes.engines.encode")
+    return not encode.worker_configured() and ctx.p("hardware.where.render") != "remote"
+
+
 def window_path(
     ctx: Ctx,
     ing: dict,
@@ -481,8 +506,14 @@ def window_path(
         ctx.events.notice("notice", f"{text}. Converted once with a video program it is faster.")
     todo = several.plan(ctx, windows, sources, {"": main_mb, **recordings}, gap_s)
     windows = todo.windows  # the long ones in parts
-    # windows are most of the work; the delivery encode is the last fifth
-    parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, 0.8))
+    direct = None
+    share = 0.8
+    extra = selected or _bumpers(ctx) or lead_pad_frames(edl, fps) or tail_pad_frames(edl, fps)
+    if not (writer or ass or extra) and _direct(ctx, todo, sources):
+        direct = direct_picture(windows, sources)
+        todo = replace(todo, direct=True)
+        share = sum(w.frames for w in windows if w.overlays) / edit_frames
+    parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, share))
     mix = master_audio(ctx)
     timeline_frames = round(float(edl["runtime"]) * f)
     spans: list[list[int]] = []
@@ -602,10 +633,12 @@ def window_path(
     tries = choices or _delivery_choices(ctx)
     # one piece over every attempt: a GPU encode that falls back to CPU starts its count again, which the piece (and
     # the stage's high-water mark) keeps from running the fraction backwards
-    with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames, span=(0.8, 1.0)):
-        if choices is None:  # the run's own master (not a draft proxy): the worker's encoder when it is faster (#702)
+    with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames, span=(share, 1.0)):
+        if choices is None and not direct:  # the worker takes a full set of parts (#702)
             used = _remote_delivery(ctx, parts, audio, dst, fps, frames, bitrate, colour, fades, mark, mark_skip, sources, tries)
-        for choice in [] if used is not None else tries:
+        pending = [] if used is not None else list(tries)
+        while pending:
+            choice = pending.pop(0)
             log(f"render: delivery encode with {choice.encoder} ({choice.accel})")
             try:
                 encode_delivery(
@@ -619,10 +652,20 @@ def window_path(
                     colour=colour,
                     fades=fades,
                     mark=mark_chain,
+                    direct=direct,
                 )
                 used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran
                 break
             except StageFailed as e:
+                if direct:
+                    text = "Rushes could not verify the pictures from the recording, so it will make each piece separately."
+                    log(text)
+                    ctx.events.notice("warning", text)
+                    direct = None
+                    parts = several.compose_all(ctx, replace(todo, direct=False), sources, ass, enc, rd, (share, share))
+                    concat_windows(parts, fps, listing)
+                    pending.insert(0, choice)
+                    continue
                 last = e
                 log(
                     f"render: {choice.encoder} failed; "
