@@ -30,8 +30,12 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
   // #684: two checks failed, and the card says so
-  await expect(page.getByRole('status').filter({ hasText: /Failed.*2 checks/ })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('alert')).toContainText('2 checks failed');
+  const said = 'The video is made, but 2 checks failed';
+  await expect(page.locator('.statusbar').getByRole('status')).toHaveText(said, { timeout: 30_000 });
+  await expect(page.locator('.status-strip').getByRole('alert')).toHaveText(said);
+  await expect(page.getByRole('region', { name: 'Final check' }).locator('.summary')).toHaveText(said); // #988: one sentence
+  await expect(page.locator('.status-pill')).toHaveText('2 checks failed');
+  await expect(page.getByText(/video is ready|need a look/i)).toHaveCount(0);
   await page.locator('.status-strip').getByRole('button', { name: 'Details' }).click();
   const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');
   await expect(groups).toHaveCount(2);

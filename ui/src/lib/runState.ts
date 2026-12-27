@@ -118,6 +118,8 @@ export interface Failure {
   groups?: CheckGroup[];
   repair?: FailedCheck;
   title: string;
+  /** The result in one sentence: the headline, the panel beside the video and the status bar say this and nothing else. */
+  said: string;
   why: string;
   stoppedAt: string;
   ranSecs: number | null;
@@ -263,7 +265,13 @@ function runSeconds(r: RunView): number | null {
   return r.started != null && r.lastT != null ? Math.max(0, r.lastT - r.started) : null;
 }
 
-function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | null {
+/** What the final check found, in the words every place uses (#988). `video`: there is one to watch. */
+export function checksSaid(failed: number, video: boolean): string {
+  const what = failed ? `${failed} ${failed === 1 ? 'check' : 'checks'} failed` : 'the final check failed';
+  return video ? `The video is made, but ${what}` : capitalize(what);
+}
+
+function makeFailure(r: RunView, lastSecs: Record<string, number>, video: boolean): Failure | null {
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
   const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
@@ -286,6 +294,7 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
     : 'Rushes stopped before this part of the edit was ready.');
   return {
     title,
+    said: finalCheck ? checksSaid(gates.length, video) : title,
     why,
     stoppedAt: r.lastT == null ? '' : new Date(r.lastT * 1000).toISOString(),
     ranSecs: runSeconds(r),
@@ -366,9 +375,11 @@ export function summarize(i: {
   renderHeld?: boolean;
   stopped: { stage: string; done: number } | null;
   videoSecs?: number | null;
+  /** There is a finished video to watch, whatever its checks say. */
+  video?: boolean;
 }): RunSummary {
   const { r } = i;
-  const detectedFailure = makeFailure(r, i.lastSecs);
+  const detectedFailure = makeFailure(r, i.lastSecs, !!i.video);
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = i.starting ? null : detectedFailure;
   const hold = i.starting ? null : boardHold(r) ?? signoffHold(r, i.signoff, !!i.renderHeld);
@@ -394,7 +405,7 @@ export function summarize(i: {
   else if (kind === 'running') text = current ? `${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Running';
   else if (kind === 'paused') text = current ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
   else if (kind === 'needs-you') text = needsYou?.title ?? 'Waiting for you';
-  else if (kind === 'failed') text = failure?.title ?? 'The run stopped';
+  else if (kind === 'failed') text = failure?.said ?? 'The run stopped';
   else if (kind === 'stopped' && i.stopped) text = `Stopped · ${headline(i.stopped.stage, r.cutMode)}`;
   else if (kind === 'done') {
     const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
@@ -406,7 +417,7 @@ export function summarize(i: {
 
   const pill = { ...PILLS[kind] };
   const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
-  if (kind === 'failed' && failedChecks) pill.label = failedChecks > 1 ? `Failed · ${failedChecks} checks` : 'Failed a check';
+  if (kind === 'failed' && failedChecks) pill.label = checksSaid(failedChecks, false);
   return {
     kind,
     pill,
