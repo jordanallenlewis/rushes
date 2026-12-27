@@ -274,6 +274,27 @@
         "additionalProperties": false
       }
     },
+    "sources": {
+      "type": "object",
+      "description": "Where the pictures of others in the spans are from, by name, mostly the insert's (rushes.footage; within): what the source file beside each says. null: a found picture without a source that fits it",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "required": [
+          "title",
+          "maker",
+          "page",
+          "licence"
+        ]
+      }
+    },
+    "within": {
+      "type": "object",
+      "description": "The names in sources of the pictures an insert shows, where they are not one of its own name: a reel, a wall or another video has several, or two inserts have a name in common",
+      "additionalProperties": {"type": "array", "items": {"type": "string"}}
+    },
     "dropped": {
       "type": "array",
       "items": {

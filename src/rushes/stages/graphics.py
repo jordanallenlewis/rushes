@@ -1177,7 +1177,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     "graphics",
     pins=["graphics"],
     edits=("graphics", "overlays", "redact?"),
-    version=10,
+    version=12,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         "qa.overlay_margin",
@@ -1320,54 +1320,84 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
     """Draw the ``graphics.credit`` line and register it over every interval credited footage is on screen (or the
     whole video, ``when = "always"``), at the right of the top or bottom title-safe edge, clear of the caption band
     (`caption_band.clear_of`) and of the boxes of other overlays shown meanwhile (it takes the left side, else that
-    interval is skipped with the reason, and qa's ``credit_shown`` gate fails). None without a credit text."""
+    interval is skipped with the reason, and qa's ``credit_shown`` gate fails). Footage of a public library shows a line
+    of its own over its span (``graphics.credit.found``). None with nothing to credit."""
     from .broll import load_spans  # noqa: PLC0415
-    from .qa import safe_zone  # noqa: PLC0415
 
     cfg = CR.config(ctx.p("graphics.credit", {}))
-    if not cfg["text"]:
+    bdoc = _read(ctx, "broll", {}) or {}
+    spans = load_spans(ctx)
+    own = CR.found(spans, bdoc.get("sources") or {}, bdoc.get("within")) if cfg["found"] else []
+    if not cfg["text"] and not own:
         return None
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps, runtime = output_fps(edl), float(edl["runtime"])
-    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
-    bdoc = _read(ctx, "broll", {}) or {}
-    spans = load_spans(ctx)
-    if cfg["when"] == "always":
-        plan: list[CR.Interval] = [(0.0, runtime, ("always",))] if runtime > 0 else []
+    H = int(ctx.p("render.height"))
+    plan: list[CR.Interval] = []
+    if not cfg["text"]:
+        pass
+    elif cfg["when"] == "always":
+        plan = [(0.0, runtime, ("always",))] if runtime > 0 else []
     else:
         plan = CR.needed(spans, bdoc.get("inserts") or {}, runtime, bool(cfg["main"]), gap=1.5 / fps)
     px = CR.text_size(float(cfg["size"]), H)
     rec: dict[str, Any] = {k: cfg[k] for k in ("text", "place", "when", "main")} | {"text_px": px, "shown": [], "skipped": []}
-    if not plan:
+    if own:
+        rec["found"] = [{"insert": name, "text": text} for _, _, name, text in own]
+    if not plan and not own:
         rec["reason"] = "no credited footage on screen (no insert with credit = true, graphics.credit.main = false)"
         log(f"graphics: credit: {rec['reason']}")
         return rec
-    w, h = CR.measure(cfg["text"], px)
+    if plan:
+        _credit_line(ctx, cards, rec, cfg["text"], "credit.png", plan)
+    for k, (a, b, name, text) in enumerate(own):
+        _credit_line(ctx, cards, rec, text, f"credit-found-{k:02d}.png", [(a, b, (name,))], of=name)
+    log(f"graphics: credit shown over {len(rec['shown'])} interval(s), {len(rec['skipped'])} skipped")
+    return rec
+
+
+CREDIT_MAX_H = 0.35  # share of the frame's height the line of a found picture may take
+
+
+def _credit_line(
+    ctx: Ctx, cards: list[dict], rec: dict, text: str, name: str, plan: list[CR.Interval], of: str | None = None
+) -> None:  # fmt: skip
+    """Draw one credit line and register it over its intervals; where it shows and where it cannot goes into ``rec``.
+    ``of``: the found picture it credits. Such a line is owed, so it takes as many rows as the frame needs, and where its
+    corner is taken the next free place along the edges."""
+    from .qa import safe_zone  # noqa: PLC0415
+
+    W, H, px = int(ctx.p("render.width")), int(ctx.p("render.height")), rec["text_px"]
     zone = safe_zone(W, H, float(ctx.p("qa.overlay_margin", 0.02)), list(ctx.profile.platforms.values()))
-    left, top, right, bottom = _safe_edges(zone, W, H)
-    if w > round(W * (right - left)) or h > min(H * MARGIN_Y * 2, round(H * (bottom - top))):
-        why = "The credit does not fit inside the title-safe width and height."
-        rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
+    left, top, right, bottom = edges = _safe_edges(zone, W, H)
+    wide, high = round(W * (right - left)), round(H * (bottom - top))
+    drawn = text if of is None else CR.wrap(text, px, wide)
+    w, h = CR.measure(drawn, px)
+    if w > wide or h > min(H * (MARGIN_Y * 2 if of is None else CREDIT_MAX_H), high):
+        why = f"the credit of {of} takes {w} x {h} px at {px} px, too much of the frame"
+        fix = "make graphics.credit.size smaller, or show another picture there"
+        if of is None:
+            why = "The credit does not fit inside the title-safe width and height."
+            fix = "shorten graphics.credit.text"
+        rec["skipped"] += [{"t0": round(a, 3), "t1": round(b, 3), "sources": list(s), "reason": why} for a, b, s in plan]
         log(f"WARNING: graphics: {why}")
-        ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text", video_t=plan[0][0])
-        return rec
-    clip = ctx.w(DIR) / "credit.png"
-    CR.draw(cfg["text"], px, clip)
+        ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix=fix, video_t=plan[0][0])
+        return
+    clip = ctx.w(DIR) / name
+    CR.draw(drawn, px, clip)
     band = reserved(ctx, "graphics")
-    vert = str(cfg["place"])
-    for i, (a, b, src) in enumerate(plan):
+    vert = str(rec["place"])
+    below = [o for o in overlays.load(ctx, _PRIOR_OVERLAY_OWNERS) if o.get("layer") == "base" and o.get("fade")]
+    for i, (a, b, src) in enumerate(plan, len(rec["shown"]) + len(rec["skipped"])):
         others = _overlay_boxes(ctx, a, b) + [
-            tuple(c["box"][k] for k in ("x", "y", "w", "h")) for c in cards if c["out0"] < b and a < c["out1"]
+            tuple(c["box"][k] for k in ("x", "y", "w", "h")) for c in [*cards, *rec["shown"]] if c["out0"] < b and a < c["out1"]
         ]
         box = None
-        for side in ("right", "left"):
-            x = right - w / W if side == "right" else left
-            y = top if vert == "top" else bottom - h / H
-            box0 = (x, y, w / W, h / H)
+        for spot, box0 in _credit_spots(vert, w / W, h / H, edges, [] if of is None else others, stacked=of is not None):
             moved_box, how = clear_of(box0, band, top=top, left=left, right=right)
             if moved_box is not None and not any(_overlaps(moved_box, o) for o in others):
                 if how:
-                    moved(ctx, f"credit line {i} ({vert}-{side})", how, box0, moved_box, band)
+                    moved(ctx, f"credit line {i} ({spot})", how, box0, moved_box, band)
                 box = moved_box
                 break
         if box is None:
@@ -1376,12 +1406,32 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
             log(f"WARNING: graphics: credit {a:.2f}-{b:.2f}s not shown: {why}")
             continue
         oid = f"credit-{i:03d}"
-        overlays.register(ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}")
+        credit = None if of is None else {"insert": of, "text": text}
+        # over one shot the line comes and goes with it, never at full strength over a shot that is leaving
+        fade = next((o["fade"] for o in below if max(abs(o["out0"] - a), abs(o["out1"] - b)) < 1e-3), {})
+        overlays.register(
+            ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}", credit=credit,
+            fade=(fade["in"], fade["out"]) if fade else None, ease=fade.get("ease"),
+        )  # fmt: skip
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
         rec["shown"].append({"id": oid, "out0": round(a, 6), "out1": round(b, 6), "sources": list(src), "box": bx})
-    rec["clip"] = str(clip)
-    log(f"graphics: credit shown over {len(rec['shown'])} interval(s), {len(rec['skipped'])} skipped")
-    return rec
+    rec.setdefault("clip", str(clip))
+
+
+def _credit_spots(
+    vert: str, w: float, h: float, edges: tuple[float, float, float, float], others: list[tuple], stacked: bool
+) -> list[tuple[str, tuple]]:
+    """Where a credit line may go inside ``edges`` (left, top, right, bottom), the best place first: the corners of its edge;
+    ``stacked``: then beside what is in the way there, then the same at the other edge."""
+    left, top, right, bottom = edges
+    out = []
+    for edge in (vert, "top" if vert == "bottom" else "bottom") if stacked else (vert,):
+        y0 = top if edge == "top" else bottom - h
+        corners = [(f"{edge}-{side}", (right - w if side == "right" else left, y0, w, h)) for side in ("right", "left")]
+        out += corners
+        ys = sorted({o[1] - h - 0.01 if edge == "bottom" else o[1] + o[3] + 0.01 for o in others}, reverse=edge == "bottom")
+        out += [(at, (x, y, w, h)) for y in ys if top <= y <= bottom - h for at, (x, _, _, _) in corners]
+    return out
 
 
 def _asked(cue: dict) -> dict:

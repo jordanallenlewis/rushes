@@ -29,6 +29,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..failed_checks import failed_checks
 from ..fonts import BOLD, BUNDLED, INTER_DIR, REGULAR
+from ..footage import owed
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import (
     Colour,
@@ -216,6 +217,13 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return (
         [ctx.w(f) for f in fixed] + audio + overlays_mod.files(ctx) + clips + bumpers + marks + [ctx.take / "edits.json"]
     )  # edits.json: redaction boxes are scan's (redact.json), keyed above
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    """A picture nobody knew counts as unknown in the finished video until it is rendered with its source known; every
+    other render keeps its key."""
+    lost = owed.lost(owed.of_run(ctx.outdir, ctx.p)) if ctx is not None else []
+    return {**values, "lost": lost} if lost else values
 
 
 def _delivery_choices(ctx: Ctx) -> list[EncoderChoice]:
@@ -750,7 +758,8 @@ def in_source_order(pieces: list[dict]) -> bool:
 @stage(
     "render",
     edits=("redact?",),
-    version=6,
+    version=7,
+    key_values=_key_values,
     reads=[
         *(
             "render",
@@ -782,7 +791,15 @@ def in_source_order(pieces: list[dict]) -> bool:
             "work/cards/**",
             "work/scenes/**",
         ),  # overlay clips in manifests
-        *("work/moves.json", "work/broll/**", "work/sfx.json", "work/mix_sfx.wav", "work/type.json", "work/spokentype/**"),
+        *(
+            "work/moves.json",
+            "work/broll.json",
+            "work/broll/**",
+            "work/sfx.json",
+            "work/mix_sfx.wav",
+            "work/type.json",
+            "work/spokentype/**",
+        ),
     ],
     writes=[
         "out/master.json",
@@ -866,6 +883,7 @@ def render(ctx: Ctx) -> None:
         "expected_frames": info["frames"],
         "colour": {"space": colour.space, "primaries": colour.primaries, "trc": colour.trc, "range": "tv"},
         **info,
+        "shown": owed.of_run(ctx.outdir, ctx.p),  # whose pictures are in this very file (rushes.footage.owed)
     }
     out["generated"] = _generated(ctx, edl).record(dst)
     write_artifact(ctx.o("master.json"), "master", out)

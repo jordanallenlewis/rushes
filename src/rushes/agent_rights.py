@@ -21,6 +21,7 @@ One rule answers who may sign, what counts as signed, and which video may be put
 Invariants:
 - Who may sign, what is shown and what counts is one answer. Test: tests/test_agent_rights.py::test_who_may_sign_and_what_counts_is_one_answer
 - An agent puts no video in place that the person did not sign. Test: tests/test_signed_versions.py::test_an_agent_reverts_to_no_version_the_person_did_not_sign
+- Parallel steps finishing later cannot erase the sound effects from a version. Test: tests/test_history.py::test_parallel_stages_do_not_change_the_effects_a_version_records
 - An agent signs a person's project only where the person said so. Test: tests/test_agent_rights.py::test_a_persons_project_stays_theirs
 - With ``none`` an agent signs nothing and its final video waits. Test: tests/test_agent_rights.py::test_none_keeps_every_sign_off
 """
@@ -67,14 +68,10 @@ def _doc(run: Path) -> dict[str, Any]:
 
 
 def _save(run: Path, doc: dict[str, Any]) -> None:
-    from .projects import PROJECT_FILE, PROJECT_SCHEMA  # noqa: PLC0415
-    from .util import jsave  # noqa: PLC0415
+    from .projects import save  # noqa: PLC0415
 
-    path = Path(run) / PROJECT_FILE
-    if path.is_symlink():
-        raise RushesError("usage", f"{path} is a link", fix="remove it by hand")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    jsave(path, {**doc, "schema": PROJECT_SCHEMA})
+    Path(run).mkdir(parents=True, exist_ok=True)
+    save(run, doc)
 
 
 def started_by_agent(run: Path, take: Path | None = None, prof: str | None = None) -> bool:
@@ -234,17 +231,15 @@ def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) ->
     (``signoff.BESIDE``). ``values``: the settings of the run that asks, else those of ``note_settings``."""
     from . import signoff  # noqa: PLC0415
 
-    state, stages, out = recorded(run, "state.json"), _stages(run), {}
+    state = _state(run)
+    stages, out = state["stages"], {}
     for n in ("broll", "cards", "layout", "moves"):
         s = stages.get(n) or {}
         out[n] = (
             str(s["key"]) if s.get("status") == "done" and s.get("key") else "skipped" if s.get("status") == "skipped" else None
         )
-    sound = stages.get("sfx") or {}
-    # by what was placed: the key of the step also depends on which other steps a run has. Not known before it ran
-    ran = sound.get("status") in ("done", "skipped") and not _made_after(stages, str(sound.get("at") or ""))
-    out["effects"] = _digest(recorded(run, "work/sfx.json").get("events") or []) if ran else None
-    out["effects made with"] = sound.get("settings")
+    out["effects"] = _effects(run, state)
+    out["effects made with"] = stages.get("sfx", {}).get("settings")
     noted = state.get("made_with")
     out |= settings(values) if values is not None else noted if isinstance(noted, dict) else {}
     edits = recorded(take, "edits.json") if take else {}
@@ -252,6 +247,26 @@ def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) ->
     if out.get("vertical cuts") and edits.get("shorts"):  # chosen for this video, sentence by sentence
         out["vertical cuts"] = _digest([out["vertical cuts"], edits["shorts"]])
     return {**signoff.fingerprints(stages), **out}
+
+
+def _effects(run: Path, state: dict[str, Any]) -> str | None:
+    """Fingerprint the events placed. The stage key itself depends on which other steps the run includes."""
+    from .pipeline import stage_graph  # noqa: PLC0415
+    from .profiles import Profile  # noqa: PLC0415
+    from .sched import ancestors  # noqa: PLC0415
+
+    sound = state["stages"].get("sfx", {})
+    if sound.get("status") not in ("done", "skipped"):
+        return None
+    if later := _made_after(state["stages"], str(sound.get("at") or "")):
+        # Captions can finish after sfx in the same run. Only steps upstream of sfx can make its placements stale.
+        profile = Profile(str(state.get("profile") or ""), run / "state.json", state.get("profile_values") or {})
+        try:
+            if later & ancestors(stage_graph(profile), "sfx"):
+                return None
+        except (AttributeError, TypeError, ValueError):  # damaged settings leave the dependencies unknown
+            return None
+    return _digest(recorded(run, "work/sfx.json").get("events") or [])
 
 
 def _digest(value: Any) -> str:
@@ -279,17 +294,18 @@ def _is_in_place(run: Path, turn: dict[str, Any], kind: str = "main") -> bool:
     return bool(cards) and sorted(cards, key=str) == sorted(_stamps(run, kind), key=str)
 
 
-def _made_after(stages: dict[str, Any], at: str) -> bool:
-    """Whether a step a sign-off covers was made after ``at``."""
+def _made_after(stages: dict[str, Any], at: str) -> set[str]:
+    """The steps a sign-off covers that were made after ``at``."""
     from . import signoff  # noqa: PLC0415
 
-    rows = [stages.get(n) or {} for g in signoff.GROUPS.values() for n in g]
-    return any(str(r.get("at") or "") > at for r in rows if isinstance(r, dict))
+    return {n for g in signoff.GROUPS.values() for n in g if str(stages.get(n, {}).get("at") or "") > at}
 
 
-def _stages(run: Path) -> dict[str, Any]:
-    got = recorded(run, "state.json").get("stages")
-    return {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
+def _state(run: Path) -> dict[str, Any]:
+    state = recorded(run, "state.json")
+    got = state.get("stages")
+    state["stages"] = {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
+    return state
 
 
 def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict[str, str] | None:
@@ -302,10 +318,10 @@ def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict
     field = "keys" if kind == "main" else "cut_keys"
     if _is_in_place(run, turn, kind) and (field in turn or "reverted_to" in turn):
         return turn.get(field) or {}
-    stages = _stages(run)
+    stages = _state(run)["stages"]
     made = stages.get("render" if kind == "main" else "shorts") or {}
-    if made.get("status") != "done" or _made_after(stages, str(made.get("at") or "")):
-        return {}
+    if made.get("status") != "done" or not made.get("key") or _made_after(stages, str(made.get("at") or "")):
+        return {}  # without a key it is a version somebody went back to, and what the other steps say is about another video
     made_of = steps(run, take)
     if kind == "main":
         made_of.pop("vertical cuts", None)
@@ -315,7 +331,7 @@ def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict
 def put_back_steps(run: Path) -> dict[str, str] | None:
     """After somebody went back to an earlier version: the steps of the video that is there, until a step is made anew.
     None: nobody did, so what the last run made is what there is to sign."""
-    turns, stages = _turns(run), _stages(run)
+    turns, stages = _turns(run), _state(run)["stages"]
     if not turns or not _is_in_place(run, turns[-1]):
         return None
     same = lambda t: [c.get("stamp") for c in t.get("outputs") or [] if c.get("kind") == "main"]  # noqa: E731

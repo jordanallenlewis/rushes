@@ -10,6 +10,7 @@ The pictures are the light copies the storyboard makes (``storyboard.read``); th
 Invariants:
 - A piece starts on the frame the render reads, and holds its frames where the render holds them. Test: tests/test_live_plan.py::test_pieces_are_the_frames_the_render_reads
 - A layer from an older cut is never shown: it is "coming" until its step ran on this cut. Test: tests/test_live_plan.py::test_an_old_layer_is_not_shown_on_a_new_cut
+- A copy missing from this plan keeps the player polling even if it finishes during the build. Test: tests/test_live_plan.py::test_a_copy_that_arrives_during_the_plan_gets_another_poll
 - Nothing here writes a file the run reads. Test: tests/test_live_plan.py::test_the_early_captions_leave_the_run_alone
 """
 
@@ -457,10 +458,8 @@ class Plans:
 
         # -- the pieces, from the recording or, once it is there, from the finished picture
         sources: dict[str, dict] = {}
-        jobs: list[tuple[Path, Callable[[], Any]]] = []
         used: set[str] = set()
         row = _row(Path(ing["main"]), take)
-        sources["main"] = _source(row)
         writer = mezzanine_writer(ctx)
         finished = self._finished(ctx, writer, cut, fps, take) if writer and step(writer, "work/mezz.json") else {}
         wants_picture = [n for n in ("matte", "skin", "bokeh") if ctx.p(f"{n}.enabled", False)]
@@ -469,7 +468,7 @@ class Plans:
             if p.frames <= 0:
                 continue
             start = source_frame(p.src0, off, fps)
-            piece = {
+            piece: dict[str, object] = {
                 "at": p.f0, "frames": p.frames, "start": start, "src0": p.src0, "src1": p.src1,
                 "runs": [[k0, a, n, held] for k0, a, n, held in holds.split(start, p.frames, p.hold)],
             }  # fmt: skip
@@ -488,7 +487,7 @@ class Plans:
                 else:
                     late.append(clip)
             pieces.append(piece)
-        jobs += _jobs(row, _in_order(read.pieces_of(row), order))
+        sources["main"], jobs = _source(row, order)
         blurred = bool(wants_picture) and not (writer and step(writer, "work/mezz.json") and not late)
         says = {
             "matte": "The clean cut-out of the person comes with the finished picture.",
@@ -617,21 +616,20 @@ class Plans:
             else:
                 jobs.append((heard, lambda: make_beats(bus, heard)))
 
-        spot = f"{run}|plan"
-        missing = [j for j in jobs if not j[0].is_file()]
-        self.copies.want(spot, missing)
-        _tidy(take / "_rushes" / read.LOOK_DIR, used)
-        sources["main"] = _source(row)
         intro = intro_frame_range(edl)
         pip = None
         if plan.get("pip") and ing.get("cam"):
             seen = _row(Path(ing["cam"]), take)
-            sources["cam"] = _source(seen)
+            sources["cam"], cam_jobs = _source(seen, order)
+            jobs.extend(cam_jobs)
             pip = {k: plan["pip"].get(k) for k in ("corner", "size", "margin")} | {
                 "offset": float(plan["pip"].get("offset", 0.0))
             }
             pip["aspect"] = seen["width"] / max(1, seen["height"])
-            self.copies.want(f"{run}|cam", [j for j in _jobs(seen, _in_order(read.pieces_of(seen), order)) if not j[0].is_file()])
+        # Count what this plan saw missing. Only the worker rechecks the files, so a copy that arrived
+        # since its layer was read still gets a poll to show it.
+        self.copies.want(f"{run}|plan", jobs)
+        _tidy(take / "_rushes" / read.LOOK_DIR, used)
         if str(plan.get("fit", "")).startswith("blur"):
             stand_ins.append(
                 {"id": "sides", "say": "The soft sides beside the picture come with the finished picture.", "ready": False}
@@ -655,7 +653,7 @@ class Plans:
                 "layout": _stamp(run, ("work/layout.json",)),
             },
             "ready": looks, "stand_ins": stand_ins,
-            "making": lettering + speaking + len([j for j in missing if not self.copies.failed(j[0])]),
+            "making": lettering + speaking + sum(not self.copies.failed(dst) for dst, _ in jobs),
         }  # fmt: skip
         return doc | {"rev": rev_of(doc)}
 
@@ -681,11 +679,14 @@ def _row(path: Path, take: Path) -> dict:
     return read.look_at_file(path, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
 
 
-def _source(row: dict) -> dict:
-    """The light copies of a recording: which of them are there."""
+def _source(row: dict, order: list) -> tuple[dict, list[tuple[Path, Callable[[], Any]]]]:
+    """Read each copy's readiness once for both the player and the work still to do."""
     light = Path(row["dir"]) / "light"
-    files = [f"{k:03d}.mp4" if (light / f"{k:03d}.json").is_file() else None for k, _, _ in read.pieces_of(row)]
-    return {"key": Path(row["dir"]).name, "files": files, "chunk": read.PIECE_S, "fps": read.copy_fps(row["fps"])}
+    pieces = read.pieces_of(row)
+    files = [f"{k:03d}.mp4" if (light / f"{k:03d}.json").is_file() else None for k, _, _ in pieces]
+    missing = [p for p, file in zip(pieces, files) if file is None]
+    source = {"key": Path(row["dir"]).name, "files": files, "chunk": read.PIECE_S, "fps": read.copy_fps(row["fps"])}
+    return source, _jobs(row, _in_order(missing, order))
 
 
 def _voice(ing: dict, take: Path) -> dict:

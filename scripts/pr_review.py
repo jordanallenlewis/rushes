@@ -91,6 +91,15 @@ class Report:
         return not self.must
 
 
+# The owner's cell of the README's Contributors table, as scripts/contributors.py writes it: the only line there that may
+# carry the handle this way. In fragments: this file must not hold the name.
+OWNER = "jor" "danallenlewis"
+OWNER_CELL = re.compile(
+    rf' *<td align="center" valign="top" width="20%"><a href="https://github\.com/{OWNER}">'
+    rf'<img src="https://github\.com/{OWNER}\.png\?size=100" width="100px;" alt="{OWNER}"/>')
+OWNER_WORK = re.compile(rf'<a href="https://github\.com/{OWNER}/rushes/pulls\?q=is%3Apr\+is%3Amerged\+author%3A{OWNER}" title=')
+
+
 def repo_scrub_patterns(text: str | None) -> tuple[re.Pattern | None, re.Pattern | None]:
     """The project's own scrub patterns (the P=( ... ) array in scripts/scrub_check.sh) and its allowed form."""
     if not text:
@@ -295,6 +304,8 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
         if n in SCRUB_ALLOWED_FILES:
             continue
         for line in added_lines(f.get("patch")):
+            if n == "README.md" and OWNER_CELL.match(line):  # same exact form scrub_check allows
+                line = OWNER_WORK.sub("<owner's work>", OWNER_CELL.sub("<owner's picture>", line, count=1))
             text = own.sub("<repo>", line) if own else line
             if n == ".github/CODEOWNERS":
                 text = re.sub(r"@[A-Za-z0-9-]+", "@owner", text)

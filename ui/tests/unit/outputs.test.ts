@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
+import { app } from '../../src/lib/app.svelte';
+import OutputsView from '../../src/views/OutputsView.svelte';
 import { Client } from '../../src/lib/api';
 import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
@@ -146,4 +149,55 @@ it('names the folder of an output without the folders of the person around it', 
   expect(folderName('/srv/videos/takes/launch/_rushes/talking-head', 'out/master.mp4')).toBe('talking-head/out');
   expect(folderName('D:\\videos\\takes\\_rushes\\vlog\\', 'out/shorts/one.mp4')).toBe('vlog/out/shorts');
   expect(folderName(null, 'out/master.mp4')).toBe('out');
+});
+
+it('shows only the credit text from the current listing, even if an earlier read finishes late', async () => {
+  vi.useFakeTimers();
+  try {
+    const files = [f('out/short_1.mp4', 1000, 'video'), f('out/short_1.txt', 50, 'text')];
+    const listing = vi.spyOn(app.client, 'get').mockResolvedValue({ files, running: true });
+    vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>((done) => { finish = done; });
+    const text = (maker: string) => new Response('Title\n\nFootage by ' + maker);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(text('First')).mockReturnValueOnce(pending).mockResolvedValueOnce(text('Last')));
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText('Footage by First')).toBeVisible();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+    await vi.advanceTimersByTimeAsync(4000);
+    finish(text('Middle'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText('Footage by Last')).toBeVisible();
+    vi.spyOn(app, 'toast').mockImplementation(() => undefined as never);
+    const write = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText: write } });
+    vi.mocked(fetch).mockResolvedValueOnce(text('Changed'));
+    await fireEvent.click(screen.getByLabelText('Copy the description'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).not.toHaveBeenCalled();
+    expect(screen.queryByText('Footage by Last')).toBeNull();
+    vi.mocked(fetch).mockResolvedValue(text('Changed'));
+    await fireEvent.click(screen.getByLabelText('Copy the description'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).toHaveBeenCalledWith('Footage by Changed');
+    for (let n = 0; n < 20; n++) {
+      vi.mocked(fetch).mockResolvedValueOnce(text('Maker ' + n));
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(screen.getByText('Footage by Maker ' + n)).toBeVisible();
+    }
+    listing.mockResolvedValue({ files: files.map((x, i) => ({ ...x, mtime: 10 - i })), running: true });
+    vi.mocked(fetch).mockResolvedValue(text('Older'));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+    listing.mockResolvedValue({ files: files.slice(0, 1), running: false });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(screen.queryByLabelText('Copy the description')).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

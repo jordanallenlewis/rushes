@@ -257,6 +257,26 @@ _ALL = [
         lambda a: ["page", a["take"], *_options(a, "address", "look", "screenshot", "fresh")],
     ),
     StudioTool(
+        "rushes_footage",
+        "Free footage for a part of the storyboard, from public libraries, with its source and terms kept. words: what to search "
+        "with, asks nobody. find: sends only the search words. preview: saves a small picture and gives its link. "
+        "use: brings one in and shows it on the part. list: "
+        "what was found and where it is from. Only when the person wants footage of others; refused in a private project.",
+        "footage",
+        {
+            "action": _pick("What to do.", "words", "find", "preview", "use", "list"),
+            "part": _text("The part's number or id.", pattern="^[^-]"),
+            "words": _text("find: one to three words that name what is seen (default: from the part).", 80, pattern="^[^-]"),
+            "kind": _pick("find: what to look for.", "video", "photo", default="video"),
+            "id": _text("preview or use: the id of a result.", 16, pattern="^[0-9a-f]{16}$"),
+            "start": {"type": "number", "minimum": 0, "description": "use: second of the clip (default: the best stretch)."},
+            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "use: how long it shows."},
+            "word": _text("use: the word of the part it starts on.", pattern="^[^-]"),
+        },
+        lambda a: [a["action"], a["take"], *_options(a, "part", "words", "kind", "id", "start", "seconds", "word")],
+        ("action",),
+    ),
+    StudioTool(
         "rushes_storyboard_approve",
         "Approve the storyboard you looked at, or take the approval back. The video then follows it. It is recorded as approved by "
         "an agent. Refused where the person keeps the sign-off: then ask them.",
@@ -553,6 +573,11 @@ COVERS: dict[str, str] = {
     "POST /api/takes/{take}/storyboard/page": "rushes_storyboard_page",
     "PUT /api/takes/{take}/storyboard/page/own": "rushes_storyboard_page",
     "POST /api/takes/{take}/storyboard/page/shot": "rushes_storyboard_edit",
+    "GET /api/takes/{take}/footage": "rushes_footage",
+    "POST /api/takes/{take}/footage/find": "rushes_footage",
+    "POST /api/takes/{take}/footage/get": "rushes_footage",
+    "GET /media/{take}/@found/{id}/{what}": _PAGE,
+    "POST /api/takes/{take}/private": "only the person says whether a project may ask the internet",
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",
     "GET /api/takes/{take}/edits/compare": "rushes_edits",
@@ -670,6 +695,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "copilot": "a second model would look at the video; the agent looks itself with rushes_look",
         "retry_model": "rushes_run_stage with force makes a step again",
         "no_signoff": "nothing an agent does goes round a sign-off",
+    },
+    "POST /api/takes/{take}/footage/find": {"words": "rushes_footage:words", "kind": "rushes_footage:kind"},
+    "POST /api/takes/{take}/footage/get": {
+        "id": "rushes_footage:id", "part": "rushes_footage:part", "words": "rushes_footage:words",
+        "stop": "the tool waits for the file, so there is nothing to stop",
     },
     "POST /api/takes/{take}/rerun": {
         "stage": "rushes_run:from", "set": "rushes_run:set", "signoff": "rushes_run:hands_on", "storyboard": "rushes_run:hands_on",

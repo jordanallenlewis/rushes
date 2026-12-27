@@ -335,6 +335,7 @@ components:
   update_source:
     type: pypi
     id: nvidia-cudnn-cu13
+  auto_bump: false  # torch asks for one exact cuDNN: the pin moves with torch in uv.lock (see .github/dependabot.yml)
   install: 'optional: the desktop app downloads them from PyPI after the person agrees, or the desktop-cuda extra'
   used_by:
   - transcribe
@@ -1554,7 +1555,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "0.84.0"
+  pinned_version: "0.85.0"
   update_source:
     type: npm
     id: '@lottiefiles/dotlottie-web'
@@ -3030,7 +3031,7 @@ components:
   licence_flags:
   - cloud-key
   licence_fit_for_core: plugin
-  pinned_version: "0.179.0"
+  pinned_version: "0.180.0"
   update_source:
     type: npm
     id: '@openai/codex'

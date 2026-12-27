@@ -1065,7 +1065,8 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     args = {"take": str(take), "profile": "talking-head", "hardware": "cpu", "set": sets, "out": str(base / "out")}
     from .test_mcp_guides import edit_reads
 
-    res = FakeAgent([*edit_reads(), ("rushes_run", args)]).run_session(cwd=base)
+    # Both runs must use the same checkout even when the interpreter has another editable install.
+    res = FakeAgent([*edit_reads(), ("rushes_run", args)], pass_env=["PYTHONPATH"]).run_session(cwd=base)
     assert res.ok, res.error
     *guides, env = [e.data["envelope"] for e in res.events if e.kind == "tool_result"]
     assert all(g["ok"] for g in guides) and "rushes" in guides[0]["data"]["skills"]

@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, shortText, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -32,26 +32,42 @@
   let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
-  const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
-  async function read(f: OutputFile) {
+  const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
+  let listing = 0;
+  async function read(f: OutputFile, turn = listing) {
     if (f.path in texts || !out?.text) return;
+    if (/short_\d+\.txt$/.test(f.path)) {
+      const video = out.files.find((v) => v.kind === 'video' && shortText(v.path) === f.path);
+      if (!video || (f.mtime != null && video.mtime != null && f.mtime < video.mtime)) return;
+    }
     try {
-      const r = await fetch(fileUrl(app.client, take, profile, f.path, false));
-      if (r.ok) texts[f.path] = await r.text();
+      const r = await fetch(fileUrl(app.client, take, profile, f.path, false), { cache: 'no-store' });
+      if (!r.ok) return;
+      const text = await r.text();
+      if (turn === listing) texts[f.path] = text;
     } catch {
       /* shown as a plain file */
     }
   }
   async function load() {
+    const turn = ++listing;
     try {
-      out = await loadOutputs(app.client, take, profile);
+      const latest = await loadOutputs(app.client, take, profile);
+      if (turn !== listing) return;
+      texts = {};
+      out = latest;
       failed = false;
     } catch (e) {
+      if (turn !== listing) return;
+      texts = {};
       failed = true;
       app.error(e, 'Could not list the outputs');
       return;
     }
-    for (const f of out.files) if (wanted(f)) await read(f);
+    for (const f of out.files) {
+      if (turn !== listing) return;
+      if (wanted(f)) await read(f, turn);
+    }
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
       const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
@@ -137,6 +153,8 @@
   const desc = $derived(texts['out/description.txt'] ?? '');
   const title = $derived(meta?.title ?? desc.split('\n')[0] ?? '');
   const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
+  /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
+  const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
   const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
@@ -153,6 +171,21 @@
     } catch {
       app.toast('error', `Could not copy ${what}`);
     }
+  }
+  async function copyShort() {
+    if (!current) return;
+    const path = shortText(current.id);
+    const text = out?.files.find((f) => f.path === path);
+    if (!text) return;
+    const before = texts[path];
+    delete texts[path];
+    await read(text);
+    if (!current || shortText(current.id) !== path) return;
+    if (before !== texts[path]) {
+      app.toast('error', 'The description changed or is missing, so nothing was copied.');
+      return;
+    }
+    await copy(shortBody, 'the description');
   }
   async function reveal() {
     if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
@@ -374,6 +407,9 @@
           <button class="btn icon ghost" aria-label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onclick={() => (muted = !muted)}><Icon name={muted ? 'sound-off' : 'sound'} /></button>
           <button class="btn icon ghost" aria-label="Full screen" onclick={() => void video?.requestFullscreen?.()}><Icon name="expand" /></button>
         </Transport>
+        {#if shortBody}
+          <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
+        {/if}
       {:else if current.kind === 'thumbnails'}
         <div class="stage scrolls">
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -528,6 +564,7 @@
   .text > * { max-width: 720px; }
   .field { position: relative; padding: var(--s-4) 72px var(--s-4) 0; }
   .field + .field { border-top: 1px solid var(--c-line); }
+  .field.owes { flex: none; max-height: 34%; overflow: auto; padding: var(--s-6) 88px var(--s-6) var(--s-6); border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .field p { margin-top: var(--s-2); overflow-wrap: anywhere; }
   .big { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: 550; }
   .pre { color: var(--c-muted); white-space: pre-wrap; }

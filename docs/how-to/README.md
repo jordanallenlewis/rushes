@@ -57,6 +57,7 @@ One page per task, for when you know what you want. New here? Start with [your f
 | Make a card design of my own | [card-template.md](card-template.md) |
 | Show large words or drawn explanations | [drawn-scenes.md](drawn-scenes.md) |
 | Show a source I talk about | [source-cards.md](source-cards.md) |
+| Find free footage for a part of the storyboard | [find-footage.md](find-footage.md) |
 | Credit footage on screen | [credit-footage.md](credit-footage.md) |
 
 ## Finish and publish

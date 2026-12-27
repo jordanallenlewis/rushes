@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 from .. import generated_media
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
 from ..endscreen import MIN_VIDEO_S
 from ..endscreen_place import studio_elements
+from ..footage import owed
 from ..lint import lint_text, youtube_metadata
 from ..llm import TierAnswer, ask_tiers, choice_of, halves, in_parts, local_endpoint
 from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title, sentence_case
@@ -91,6 +93,8 @@ def fallback_title(ctx: Ctx, topic: str, sentences: list[str] | None = None, top
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The resolved local endpoint joins the key when package.llm is on, so a server that comes up re-runs package."""
+    if ctx is not None and owed.files_with_a_source(ctx.outdir, ctx.p):  # an intro or outro made of others' pictures
+        values = {**values, "render.intro": ctx.p("render.intro"), "render.outro": ctx.p("render.outro")}
     if not values.get("package.llm"):
         return values
     return {**values, "llm.local_endpoint": local_endpoint(ctx.profile.section("llm"))}
@@ -102,6 +106,22 @@ def describe(template: str, lead: str, chapters: list[dict], links: dict, credit
     d = template.format(lead=lead.strip(), chapters=ch, links=ln, credits=credits or "", hashtags=" ".join(hashtags[:3]))
     d = re.sub(r"\n{3,}", "\n\n", d).strip()
     return d
+
+
+INPUTS = ["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"]
+
+
+def _inputs(ctx: Ctx) -> list[Path]:
+    """work/broll.json and the source files only while the video shows pictures with one: every other package keeps its
+    key."""
+    p = ctx.w("broll.json")
+    shows = p.exists() and read_artifact(p, "broll").get("sources")
+    return [ctx.outdir / p for p in INPUTS] + ([p] if shows else []) + owed.notes(ctx.outdir, ctx.p)
+
+
+def found_credits(ctx: Ctx, room: int = owed.MOST) -> str:
+    """The credit of every picture in the video whose terms ask for one, in at most ``room`` characters."""
+    return owed.block(owed.of_run(ctx.outdir, ctx.p), room)
 
 
 def end_screen_meta(ctx: Ctx, edl: dict) -> dict | None:
@@ -156,8 +176,10 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
 
 @stage(
     "package",
+    version=2,
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
-    inputs=["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"],
+    inputs=_inputs,
+    needs=[*INPUTS, "work/broll.json", "work/ingest.json"],
     outputs=["out/meta.json"],
     writes=["work/followed/package.json", "work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
@@ -292,12 +314,19 @@ def package(ctx: Ctx) -> None:
     for k, v in proper.items():
         title = re.sub(rf"\b{re.escape(k)}\b", v, title, flags=re.I)
         desc = re.sub(rf"(?<![/.\w]){re.escape(k)}\b", v, desc, flags=re.I)
+    ours = desc  # the word rules are for what Rushes writes, not for the names and titles of others
+    if credits := found_credits(ctx, owed.MOST - len(desc) - 2):
+        desc = f"{desc}\n\n{credits}".strip()
     tags = list(dict.fromkeys((P.get("tags") or []) + copy.get("tags", []) + keywords[:5]))[:15]
     while tags and sum(len(t) + 1 for t in tags) > 480:
         tags.pop()
     errs = youtube_metadata(title, desc, tags)
+    if credits and len(desc) > owed.MOST:
+        errs.append(
+            f"{len(credits)} of them are the credits the footage asks for: show fewer found pictures, or shorten the rest"
+        )
     hard = []
-    for s in (title, desc, " ".join(tags)):
+    for s in (title, ours, " ".join(tags)):
         hard += lint_text(s, ctx.p("lint.banned") or [])[0]
     write_artifact(
         ctx.w("copy.json"),

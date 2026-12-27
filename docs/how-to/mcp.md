@@ -169,6 +169,7 @@ The envelope itself gains [`next`](#what-an-answer-holds), and its error and war
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
 | `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, large words, title and music. Draw a [chart or a map](../stages/data-pictures.md) from a table over a part. Answer its questions. |
 | `rushes_storyboard_page` | Open a public web page and read its lines, to show it where it is named. |
+| `rushes_footage` | Find free footage, preview a result as a small picture with its link, and put it in with its source and terms. |
 | `rushes_storyboard_approve` | Approve the version you read, or take that back. |
 | **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |

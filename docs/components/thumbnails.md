@@ -42,7 +42,7 @@ Optional convenience implementation; scipy is already a core dependency.
 
 - **Tier:** plugin (flags: cloud-key)
 - **Licence:** Apache-2.0
-- **Pinned:** `0.179.0`  **Update source:** `npm:@openai/codex`
+- **Pinned:** `0.180.0`  **Update source:** `npm:@openai/codex`
 - **Repo:** https://github.com/openai/codex  **Home:** https://github.com/openai/codex
 - **Install:** `npm i -g @openai/codex   (user-installed; Rushes only calls the `codex` executable)`
 - **Used by:** thumbnails, generate  **Formats:** all  **Hardware:** cpu

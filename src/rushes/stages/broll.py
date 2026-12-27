@@ -38,6 +38,7 @@ from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
+from ..footage import owed, sources
 from ..hardware import mezzanine_encoder
 from ..media import (
     cfr_filter,
@@ -120,17 +121,19 @@ def _inputs(ctx: Ctx) -> list[Path]:
     sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
     shown = [p for p in board_files(ctx).values() if p is not None]
     files += shown + [f for p in shown if (f := p.with_name(p.name + ".json")).is_file() and pages.shot_of(p) is not None]
+    sidecars += [n for f in files for n in owed.notes_of(f)]  # where a found picture is from (rushes.footage)
     return paths + files + sidecars + broll_edits(ctx)
 
 
 def board_files(ctx: Ctx) -> dict[str, Path | None]:
-    """The files the approved storyboard shows, from the take's own folder or the profile's shared one; None: not there."""
+    """The files the approved storyboard shows, from the take's own folder, its found footage
+    (``rushes.footage``) or the profile's shared folder; None: not there."""
     from .ingest import library_videos  # noqa: PLC0415
 
     names = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", [])}
     if not names:
         return {}
-    shared = {p.name: p for p in library_videos(ctx)}
+    shared = {p.name: p for p in [*library_videos(ctx), *sources.files(ctx.take)]}
     return {n: own if (own := ctx.take / n).is_file() else shared.get(n) or pages.file_of(ctx.take, n) for n in sorted(names)}
 
 
@@ -910,6 +913,10 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         "spans": p.spans,
         "dropped": p.dropped,
     }
+    files = board_files(ctx) if board else {k: Path(v["file"]) for k, v in found.items() if not v.get("generated")}
+    shown = {s["insert"]: files.get(s["insert"]) for s in p.spans}
+    # where the pictures of others are from, also the ones inside a reel: the credit and the final check read it
+    doc |= owed.noted(shown, frozenset({ctx.outdir.resolve()}))
     _write_plan(ctx, doc, p.suggestions)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
     for w in p.warnings:

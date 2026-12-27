@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -41,6 +42,7 @@ MARK = "rushes.generate"  # the PNG text chunk of ``rushes.generate``, and how t
 STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".heic", ".tif", ".tiff"}
 SOUND_EXT = AUDIO_EXT | {".aif", ".aiff", ".wma"}  # music may come as these too
 UNKNOWN = "unknown"
+OUTPUT = re.compile(r"(master|(short|thumbnail)_\d+)(\.part)*\.\w+")  # what a run puts into ``out/``, finished or not
 MUSIC = "it plays generated music, and video sites do not agree on whether that counts"
 # Stages whose overlays Rushes draws itself, or that show a recording that is looked at on its own (the camera).
 DRAWN = frozenset({"graphics", "chapterstrip", "captions", "spokentype", "camoverlay", "layout"})
@@ -268,18 +270,23 @@ def _may_come_from(file: Path, record: _Record, filmed: bool) -> bool:
 def _finished(path: Path) -> Facts | None:
     """For a file Rushes finished itself (an earlier master, Short or thumbnail, a montage): what its record says."""
     made = path.with_suffix(".json")  # rushes montage writes opener.json beside opener.mp4
-    if _class(path) == "video" and made.is_file():
+    if (kind := _class(path)) in ("video", "still") and made.is_file():
         try:
             doc = jload(made)
         except ValueError:  # its own first words tell a damaged manifest from the sidecar of another program
             start = made.read_bytes()[:64].lstrip(b"{ \r\n\t")
-            if not start or start.startswith(b'"clip"'):
+            if kind == "video" and (not start or start.startswith(b'"clip"')):
                 return Facts(unsure=[f"{made.name} cannot be read"])
             doc = None
-        if isinstance(doc, dict) and {"clip", "steps", "gates"} <= doc.keys():
+        listed = isinstance(doc, dict) and doc.get("sources_shown") is not None  # a reel, or a copy of a run's output
+        if isinstance(doc, dict) and ({"clip", "steps", "gates"} <= doc.keys() or (listed and "generated" in doc)):
             return from_record(doc.get("generated"), path)
-    if path.parent.name != "out" or not (path.parent / "master.json").is_file():
+    if path.parent.name != "out":
         return None
+    if not (path.parent / "master.json").is_file():  # a run that was stopped, or its video is not made yet
+        ours = OUTPUT.fullmatch(path.name) and (path.parent.parent / "work").is_dir()
+        if not ours:
+            return None
     try:
         if path.name.startswith("thumbnail_"):
             rows = jload(path.parent / "thumbnails.json")["items"]
@@ -295,6 +302,13 @@ def _finished(path: Path) -> Facts | None:
         return from_record(jload(path.parent / "master.json").get("generated"), path if path == master else None)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
         return Facts(unsure=[f"nobody noted how {path.name} was made"])
+
+
+def finished(path: Path) -> Facts | None:
+    """What the record of a file says that Rushes finished (`_finished`); None for any other file. Never fails."""
+    found: list[Facts | None] = []
+    said = safely(lambda: found.append(_finished(Path(path))) or Facts())
+    return found[0] if found else said
 
 
 def file_name(path: object) -> str:

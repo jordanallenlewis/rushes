@@ -24,6 +24,11 @@ CALLS = {
     ],
     "rushes_storyboard": [{}],
     "rushes_storyboard_make": [{}, {"hands_on": False, "sketch": True, "background": True}],
+    "rushes_footage": [
+        {"action": "words", "part": "2"}, {"action": "find", "words": "old boat", "kind": "photo"}, {"action": "list"},
+        {"action": "preview", "id": "0123456789abcdef"},
+        {"action": "use", "part": "2", "id": "0123456789abcdef", "start": 1.5, "seconds": 3, "word": "boat"},
+    ],
     "rushes_storyboard_edit": [{"changes": [{"do": "title", "text": "--force"}]}],
     "rushes_storyboard_page": [{"address": "--fresh", "look": "light"}, {"screenshot": "a.png", "fresh": True}],
     "rushes_storyboard_approve": [{"seen": "0123abcd"}, {"action": "withdraw"}],

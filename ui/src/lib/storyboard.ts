@@ -45,7 +45,9 @@ export interface BoardDoc {
 export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
 export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[]; /** The times that are named. */ times?: Mark[] }
 export type Words = Record<string, Said>;
-export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; source_fps?: number; voice: boolean; light: boolean[]; run?: Run }
+export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; source_fps?: number; voice: boolean; light: boolean[]; run?: Run; found?: boolean; source?: PictureSource }
+/** Whose a found picture is, and its terms. */
+export interface PictureSource { maker: string; terms: string; url: string; page: string; credit: boolean }
 export interface Making {
   state: 'running' | 'done' | 'failed' | 'stopped';
   step: 'speech-model' | 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
@@ -450,6 +452,13 @@ export function seenLines(b: Beat, title?: string): { missing: boolean; lines: s
   for (const t of s.then ?? []) lines.push(`Then the camera turns: ${lower(t)}`);
   for (const c of b.cards ?? []) lines.push(`Text on screen: “${c.kind === 'title-card' && title ? title : c.text}”`);
   return { missing: s.kind === 'missing', lines };
+}
+
+/** The sources of the pictures a part shows, each once. */
+export function sourcesOf(b: Beat, files: Record<string, FileInfo>): PictureSource[] {
+  const s = b.seen;
+  const names = s ? [s, ...(s.more ?? []), ...(s.until_then ? [s.until_then] : [])].map((v) => v.file) : [];
+  return [...new Set(names)].flatMap((n) => (n && files[n]?.source ? [files[n].source!] : []));
 }
 
 export interface Token { text: string; t0: number; t1: number; out: boolean }

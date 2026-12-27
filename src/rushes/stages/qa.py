@@ -44,7 +44,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
   lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
   its opacity on every frame of the fade. ``credit_gate``: ``credit_shown``, credited footage (`rushes.credit`) is never
-  on screen without a credit overlay. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
+  on screen without a credit overlay. ``picture_sources_gate``: ``picture_sources``, every picture of a public library has
+  its source (``rushes.footage``), and the others without one are named. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
 - ``final_picture_family``: ``final_picture_settled``, the video never ends on a half-finished animation: a graphic that
   reaches the end is rendered settled, and a full-frame end card's last frame is as sharp as a second before.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
@@ -127,6 +128,7 @@ from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
+from ..footage import owed
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
@@ -782,7 +784,8 @@ def credit_gate(r: QARun) -> None:
     """``credit_shown`` (`rushes.credit`): wherever credited footage is on screen (the B-roll spans of an insert with
     ``credit = true``, and the main source with ``graphics.credit.main``), a credit overlay shows, within a frame.
     Recomputed from work/broll.json and the registered overlays, so a credit the graphics stage could not place, an
-    empty ``graphics.credit.text`` or graphics turned off all fail. No credited footage: no gate."""
+    empty ``graphics.credit.text`` or graphics turned off all fail. With ``graphics.credit.found`` every found picture
+    needs its own line: the profile's text over it does not count. No credited footage: no gate."""
     from .. import credit as CR  # noqa: PLC0415
     from .. import overlays as overlays_mod  # noqa: PLC0415
 
@@ -790,11 +793,19 @@ def credit_gate(r: QARun) -> None:
     broll = r.art("work/broll.json", "broll", {}) or {}
     fps = r.fps or 30.0
     need = CR.needed(broll.get("spans") or [], broll.get("inserts") or {}, float(r.edl["runtime"]), bool(cfg["main"]))
-    if not need:
+    spans, noted, within = broll.get("spans") or [], (broll.get("sources") or {}) if cfg["found"] else {}, broll.get("within")
+    own = CR.found(spans, noted, within)
+    # a found intro or outro, or a recording with a source: no line is drawn over those
+    bare_files = [n for n, d in owed.others(r.ctx.outdir, r.ctx.p).items() if owed.S.wants_credit(d)] if cfg["found"] else []
+    if not need and not own and not bare_files:
         return
-    shown = [(float(o["out0"]), float(o["out1"])) for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
-    bare = CR.uncovered(need, shown, 1.0 / fps + 1e-6)
+    tol = 1.0 / fps + 1e-6
+    lines = [o for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
+    shown = [(float(o["out0"]), float(o["out1"])) for o in lines if not o.get("credit")]
+    bare = CR.uncovered(need, shown, tol) + CR.unfound(spans, noted, lines, tol, within)
+    bare += [{"t0": 0.0, "t1": 0.0, "sources": [n]} for n in bare_files]
     r.gates["credit_shown"] = not bare
+    need += [(a, b, (n,)) for a, b, n, _ in own]
     r.info["credit"] = {"text": cfg["text"], "needed": [[a, b, list(s)] for a, b, s in need][:50], "uncovered": bare[:50]}
 
 
@@ -4005,14 +4016,18 @@ def _master_frame(master: Path, at: float) -> np.ndarray:
 
 
 def _overlay_frame(clip: Path, frame_i: int, fps: float) -> np.ndarray:
-    """One local RGBA graphics frame; unlike the master, this separates card detail from the picture underneath."""
+    """One local RGBA graphics frame; unlike the master, this separates card detail from the picture underneath. A
+    still (a credit line) is the same at every moment."""
+    from ..render.compose import STILL_SUFFIXES  # noqa: PLC0415
+
+    at = 0 if clip.suffix.lower() in STILL_SUFFIXES else max(0, frame_i)
     p = subprocess.run(
         [
             "ffmpeg",
             "-v",
             "error",
             "-ss",
-            f"{max(0, frame_i) / fps:.6f}",
+            f"{at / fps:.6f}",
             "-i",
             str(clip),
             "-frames:v",
@@ -4961,6 +4976,35 @@ def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
     return [tuple(bytes.fromhex(c.lstrip("#")[:6])) for c in (text, active_colour(brand))]
 
 
+def picture_sources_gate(r: QARun) -> None:
+    """``picture_sources`` (`rushes.footage.sources`): every picture found in a public library still has the source that
+    was written beside it. Every other insert, opening or closing clip whose source nobody wrote down is named too
+    (``info.picture_sources``), without a failure: it can be the person's own."""
+    broll = r.art("work/broll.json", "broll", {}) or {}
+    inserts = broll.get("inserts") or {}
+    shown: owed.Shown = {}  # what is seen of others: over the voice, then in the recordings, the intro and the outro
+    own = []
+    for n in dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")):
+        file = n if "." in n else Path(str((inserts.get(n) or {}).get("file") or n)).name
+        inside = owed.of_insert(broll, n)
+        for k, d in inside.items():  # one by one: another picture in it may have the name of its file
+            owed.join(shown, {file if k == n else k: d})
+        own += [] if inside else [file]
+    owed.join(shown, owed.others(r.ctx.outdir, r.ctx.p, unknown=own))
+    if not shown and not own:
+        return
+    lost = owed.lost(shown)
+    r.info["picture_sources"] = {
+        "known": [{"file": n, **d} for n, d in shown.items() if d],
+        "unknown": [*lost, *own],
+        "lost": lost,
+    }
+    if shown:
+        r.gates["picture_sources"] = not lost
+    if own:
+        r.notices.append(f"Check that you may use {', '.join(own)} because nobody wrote down where they came from.")
+
+
 GATE_FAMILIES: list[Callable[[QARun], None]] = [
     master_gates,
     storyboard_family,
@@ -4979,6 +5023,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     end_card_clear_of_speech_gate,
     card_reading_gate,
     credit_gate,
+    picture_sources_gate,
     sfx_clear_of_speech_gate,
     sfx_family_gate,
     broll_seams_speech_gate,
@@ -5345,8 +5390,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:
         inputs.append(strip)  # older masters without overlay_ids
-    if intro := ctx.p("render.intro"):
-        inputs.append(Path(intro).expanduser())
+    inputs += owed.bumpers(ctx.p) + owed.notes(ctx.outdir, ctx.p)
     try:
         from ..models import model_path  # noqa: PLC0415
         from ..sync_probe import LANDMARKER_MODEL  # noqa: PLC0415
@@ -5387,12 +5431,13 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics", "cut_spans"),
-    version=17,
+    version=18,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
         "scan",
         "render.intro",
+        "render.outro",
         "stages.skip",
         "audio.chain",
         *("audio.joins", "cut.fade_ms"),  # join_sync: how long the parts fade at a join

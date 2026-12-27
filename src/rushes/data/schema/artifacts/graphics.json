@@ -22,6 +22,11 @@
         "text_px": {"type": "integer", "minimum": 1},
         "reason": {"type": "string", "description": "Why it shows nowhere (no credited footage)."},
         "clip": {"type": "string"},
+        "found": {
+          "type": "array",
+          "description": "The lines of footage from public libraries (graphics.credit.found).",
+          "items": {"type": "object", "required": ["insert", "text"]}
+        },
         "shown": {
           "type": "array",
           "items": {

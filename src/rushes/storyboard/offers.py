@@ -225,6 +225,8 @@ class _Finder:
 
         used = {p["file"] for rows in self.shown.values() for p in rows} | {o["file"] for o in self.out}
         for clip in self.have:
+            if clip["of"] == "found footage":
+                continue  # the person looked for it: it is among the pictures to choose from, and no news
             known = self.made.get("files" if clip["of"] == "this take" else "clips")
             if clip["of"] == "a page":
                 continue

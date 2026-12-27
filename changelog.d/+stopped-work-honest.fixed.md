@@ -1,0 +1,1 @@
+When Rushes is stopped at any moment, no video is left with the credit or the note on generated media of another one: not while a new wall or reel takes the place of an old one, not while an undo puts earlier Shorts back, and not while you go back to an earlier version.
