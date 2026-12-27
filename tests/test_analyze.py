@@ -566,9 +566,12 @@ def test_analyze_runs_on_fractional_frame_rates(ctx_factory, tmp_path, fake_face
     assert rush["samples"] == len(rush["faces"]) > 3
 
 
-def test_a_proxy_two_samples_short_still_fails(tmp_path, capsys):
+def test_a_proxy_two_samples_short_still_fails(tmp_path, monkeypatch):
     from rushes.pipeline import StageFailed
     from rushes.stages import analyze as A
+
+    said: list[str] = []
+    monkeypatch.setattr(A, "log", said.append)
 
     clip = _late_picture(tmp_path / "take.mp4", "30000/1001", 150, 0.05)
     proxy = tmp_path / "proxy.mkv"
@@ -576,17 +579,20 @@ def test_a_proxy_two_samples_short_still_fails(tmp_path, capsys):
     subprocess.run([*args[:-1], "-frames:v", "23", args[-1]], check=True, capture_output=True)
     with pytest.raises(StageFailed, match="picture of the recording is damaged"):
         A.validate_proxy(proxy, expected_samples=A.sample_range(clip, 5.0), fps=5.0)
-    assert "23 analyze samples; expected 25" in capsys.readouterr().err  # the numbers are for the log
+    assert "23 analyze samples; expected 25" in said[-1]  # the numbers are for the log
 
 
-def test_proxy_validation_rejects_successful_truncated_output(tmp_path, capsys):
+def test_proxy_validation_rejects_successful_truncated_output(tmp_path, monkeypatch):
     from rushes.pipeline import StageFailed
     from rushes.stages import analyze as A
+
+    said: list[str] = []
+    monkeypatch.setattr(A, "log", said.append)
 
     proxy = _clip(tmp_path / "short.mkv", "testsrc2=size=320x180:rate=5", 1)
     with pytest.raises(StageFailed, match="picture of the recording is damaged"):
         A.validate_proxy(proxy, expected_samples=10, fps=5.0)
-    assert "5 analyze samples; expected 10" in capsys.readouterr().err
+    assert "5 analyze samples; expected 10" in said[-1]
 
 
 def test_low_memory_budget_caps_peak_analysis_ffmpeg_jobs(ctx_factory, monkeypatch):
