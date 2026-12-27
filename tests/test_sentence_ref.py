@@ -181,6 +181,16 @@ def test_a_sentence_in_two_pieces_counts_once():
     assert [(r.n, r.sid) for r in rows] == [(1, 0), (2, 1)]
 
 
+def test_quoted_words_may_hold_an_and_and_two_requests_go_together():
+    said = [*SENTENCES[:5], {**SENTENCES[5], "text": "Salt and pepper, then stir."}]
+    (one,) = directions.parse('remove the sentence "salt and pepper, then stir"', PACK, at=0.0, sentences=said)["changes"]
+    assert one["decision"]["sid"] == 5
+    both = directions.parse("remove the first sentence and put the captions at the top", PACK, at=9.0, sentences=SENTENCES)
+    assert [c.get("profile") or c["decision"]["sid"] for c in both["changes"]] == [0, {"captions.position": 0.2}]
+    half = directions.parse("remove the first sentence and sing a song", PACK, at=9.0, sentences=SENTENCES)
+    assert half["changes"] == []
+
+
 def test_no_video_and_no_words():
     assert _sid("remove the last sentence", pack={"cuts": []}) is None
     assert "no sentence" in sentence_ref.find("remove the last sentence", {"cuts": []}).ask

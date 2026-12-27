@@ -291,15 +291,17 @@ def parse(
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
     words), ``stage`` (where a re-run starts) and ``t``. ``scene(moves_camera)`` gives the captions and faces of the edit
     (`caption_scene`); with it a named place for the captions becomes the nearest line there that stays clear of faces,
-    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. ``sentences`` (``sentences.json``) are the words of the pack's
-    sentences: a request that names one, but not clearly, is ``refused`` as well and ``ask`` is the question; ``meant``:
-    the sentence ids it named when it was said, for one that is applied later (`named_in`). Pure:
+    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works.
+    ``sentences`` (``sentences.json``) are the words of the pack's sentences: a request that names one, but not clearly,
+    is ``refused`` as well and ``ask`` is the question; ``meant``: the sentence ids it named when it was said, for one
+    that is applied later (`named_in`). Pure:
     nothing is written."""
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
     asks = lambda q: {**no(str(q)), "refused": True, "ask": str(q)}  # noqa: E731
     s, question = _words(text)
     ids = list(meant or [])
-    if question and (got := _sentence(text, pack, at, selected, sentences, ids)):  # "could you remove the last sentence?"
+    # as a whole first: "could you remove the last sentence?", and quoted words may hold an "and"
+    if got := _sentence(text, pack, at, selected, sentences, ids):
         return asks(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")

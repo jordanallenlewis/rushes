@@ -50,7 +50,7 @@ _NAMED = [(kind, re.compile(way.format(which))) for kind, which in _WHICH for wa
 # "this" and its kind: what the playhead stands for
 _HERE = re.compile(
     rf"\b(?:{_VERB}|{_APART}|need) (?:this|that|it|here|the (?:whole |entire )?(?:{_NOUN}|{_VAGUE}))\b"
-    rf"|^{_VERB}$|\bunnecessary\b"
+    rf"|^{_VERB}$|(?:^|\b(?:this|that|it|{_NOUN}|{_VAGUE})\b.*)\bunnecessary\b"
 )
 # a word that says which one, so the request is not (only) about the one on screen
 _PLACE = re.compile(
