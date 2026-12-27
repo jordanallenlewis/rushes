@@ -68,7 +68,8 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    and a dated headline needs both a subject and a claim (`1980S WE WENT` is a stub). A reply whose options are all
    fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
    check, and when a mixed staged set needs another headline from the transcript, it takes the first phrase that
-   passes every option check rather than a raw chunk. The model does not choose plates or panels.
+   passes every option check rather than a raw chunk. All of these lines must also be said like that in the video and say
+   something alone ([below](#words-that-the-video-says)). The model does not choose plates or panels.
    Local text models are tried before configured hosted tiers. Frames are included only when
    `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
@@ -106,6 +107,41 @@ and the procedural plate, rotating by candidate. `false` leaves B-roll out of th
 When no creative model answers, the result is deliberately plain: the first headline of that order and the selected
 real frame over a real or procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
 or optional OCR support also degrades without aborting the stage; the item explains the fallback.
+
+### Words that the video says
+
+A viewer knows neither the video nor its title. So words that nobody chose by hand go on a thumbnail only when
+(`rushes.thumbs.said`):
+
+- **they are said:** whole words that follow each other in one sentence of the talk, the title or a card, in that order. Only
+  "a", "an", "the" and an "um" may go. `WE CAN STOP` does not come out of "we can't stop";
+- **they are complete:** the whole sentence, or a clause that leads it, in which something happens, is asked or is denied
+  (`ICE IS MELTING`, `WHY ICE MELTS`), or a number with what it counts, with the "only", "about" or "not" before it
+  (`ONLY 10 DEGREES`). Scraps such as `OTHER DIRECTION` and `HIGHER BASELINE` say nothing;
+- **every word is whole:** a line with letters that are not Latin is left out, never half of it.
+
+This holds for words of a model (which gets the reason and one more try), for a scene's words, for a line from the talk and for a
+title that a rule took out of the talk. A title that a model wrote must be complete too, in words that
+the talk has, and not the opposite of what it says; the folder's name only has to be clear. A title or card that is too long gives a claim, a number or a name ("the oldest
+bridge") out of it. Else the thumbnail has no words: the frame fills it, also in the face-led design. The title, the headline and
+the series text that you write yourself are yours and are not judged; a letter that is not Latin still cannot be drawn in the
+band and poster styles. A title card of the edit has to be clear to a stranger; a number card is used as it is. The rules know English; in another language only a whole
+sentence passes.
+
+### Only clean frames
+
+Each frame that Rushes picks, also from an insert, is held against the second before and after it (`rushes.thumbs.frame_check`).
+It is refused when it is
+
+- **two pictures at once:** a cross-fade, a fade from or to black or white, or one blended frame at a cut;
+- **an effect** between two steady shots: a glitch, a whipped camera;
+- **blurred:** nothing in it is in focus, or the same view is far sharper within half a second;
+- **a face with closed eyes**, whatever the rest of the take is like. Without face landmarks nobody can tell, and the thumbnail
+  says that it needs a look.
+
+A cut, a moving camera, a zoom, a lamp that is dimmed and a dark scene are fine. The next best frame takes the place. A frame that you chose yourself
+is used as it is. When no picture is good enough, the best clean frame of the edit fills one thumbnail, without words
+unless you wrote them, and `notices` says so.
 
 ## Staged scenes
 
@@ -195,7 +231,7 @@ passes, the stage uses the headline-band style: the picture fills the thumbnail,
   closer when that is the better picture. Never two nearly equal pictures, a dissolve,
   or a blurred, black or washed-out picture.
 - **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
-- **A drawn background** only when no frame is usable; `notices` says why.
+- **A drawn background** only when no frame is usable, not even a weak clean one; `notices` says why.
 - **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, `summary` says it in
   one line ("2 thumbnails: the other picture was too weak"), which the studio shows under the pictures, and the stage
   gives a warning with the reason.

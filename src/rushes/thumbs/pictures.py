@@ -431,7 +431,8 @@ def distinct(
     edit cuts one camera shot into many), then a second view within a piece. After a first portrait
     a view of something else goes before an equal second one. A dissolve, a (nearly) blank or washed-out picture and a
     blurred one are never used, so the list can be shorter than ``n`` or empty. ``reread(row)`` gives the factor for the
-    words in a picture; it is slow, so only the pictures about to be chosen are read, at most ``MAX_READS``.
+    words in a picture, 0 for one that may not be used; it is slow, so only the pictures about to be chosen are read, at most
+    ``MAX_READS``.
     ``whole``: previews of the uncropped frames, which must differ too. ``unusable`` receives the best row of each shot that has no usable picture, best first."""
     # During a dissolve the middle picture closely approximates a blend of two different views.
     for left, row, right in zip(rows, rows[1:], rows[2:], strict=False):
@@ -442,7 +443,7 @@ def distinct(
             if 0.15 < mix < 0.85 and (delta**2).mean() > 400 and ((b - a - mix * delta) ** 2).mean() < 0.04 * (delta**2).mean():
                 row["transition"] = True
                 row["total"] *= 0.1
-    usable = [row for row in rows if not row.get("transition") and row["total"] >= MIN_TOTAL]
+    usable = [row for row in rows if not row.get("transition") and not row.get("eyes_closed") and row["total"] >= MIN_TOTAL]
     usable = [row for row in usable if row.get("motion_clarity", 1.0) >= MIN_CLARITY]
     if unusable is not None:
         lost = {row["shot"] for row in rows} - {row["shot"] for row in usable}
@@ -485,6 +486,10 @@ def distinct(
                 for key in ("total", "strength", "scene"):
                     if key in row:
                         row[key] *= row["words_factor"]
+                if row["words_factor"] <= 0:  # no clean picture: another one of its shot may be
+                    pool.remove(row)
+                    usable.remove(row)
+                    continue
                 if row["words_factor"] < 1:
                     continue  # it may no longer be the best
             pool.remove(row)

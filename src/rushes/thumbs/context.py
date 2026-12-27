@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2  # type: ignore[import-not-found]
@@ -44,12 +45,17 @@ def _generated(span: dict) -> bool | None:
     return {"picture": True, "clip": True, "none": False}.get(str(span.get("made")))
 
 
-def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = BROLL_SAMPLES) -> list[dict]:
-    """Return the strongest real frame from each B-roll insert used by the edit."""
+def broll_frames(
+    broll: dict | None,
+    ingest: dict | None = None,
+    samples: int = BROLL_SAMPLES,
+    fault: Callable[[str, float], str | None] = lambda _file, _t: None,
+) -> list[dict]:
+    """Return the strongest real frame from each B-roll insert used by the edit in which ``fault(file, t)`` finds nothing."""
     broll = broll or {}
     inserts = broll.get("inserts") or {}
     metadata = (ingest or {}).get("broll") or {}
-    best: dict[str, dict] = {}
+    found: dict[str, list[dict]] = {}
     for span in broll.get("spans") or []:
         name = str(span.get("insert") or "")
         path = str((inserts.get(name) or {}).get("file") or (metadata.get(name) or {}).get("file") or "")
@@ -67,6 +73,7 @@ def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = 
             score = appeal(stats)
             row = {"insert": name, "file": path, "t": round(at, 3), **stats, "score": round(score, 3)}
             row["generated"] = _generated(span)
-            if name not in best or row["score"] > best[name]["score"]:
-                best[name] = row
-    return sorted(best.values(), key=lambda row: -row["score"])
+            found.setdefault(name, []).append(row)
+    ranked = (sorted(rows, key=lambda row: -row["score"]) for rows in found.values())
+    best = (next((row for row in rows if not fault(row["file"], row["t"])), None) for rows in ranked)
+    return sorted((row for row in best if row), key=lambda row: -row["score"])
