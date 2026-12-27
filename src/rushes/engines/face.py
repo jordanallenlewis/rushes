@@ -47,7 +47,7 @@ class FaceRes:
     path: Path
 
 
-FACE: Port[FaceReq, FaceRes] = Port("face")
+FACE: Port[FaceReq, FaceRes] = Port("face", result=FaceRes)
 
 _PARAMS = {
     "min_score": {

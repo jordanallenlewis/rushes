@@ -69,7 +69,7 @@ class GraphicsRes:
     network_why: str = ""  # with `closed.SETTINGS`: why there was no namespace
 
 
-GRAPHICS: Port[GraphicsReq, GraphicsRes] = Port("graphics")
+GRAPHICS: Port[GraphicsReq, GraphicsRes] = Port("graphics", result=GraphicsRes)
 
 # Engines that draw only some template kinds register them here (engine id -> kinds). An engine absent from the map
 # draws every kind. The graphics stage renders any other kind with the built-in renderer instead of failing the run.

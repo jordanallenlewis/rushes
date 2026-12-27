@@ -72,7 +72,7 @@ class DepthRes:
         return replace(self, depth=dst, frames=n)
 
 
-DEPTH: Port[DepthReq, DepthRes] = Port("depth")
+DEPTH: Port[DepthReq, DepthRes] = Port("depth", result=DepthRes)
 
 _RELEASE: list[Callable[[], None]] = []
 
