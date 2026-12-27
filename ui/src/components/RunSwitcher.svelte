@@ -14,7 +14,7 @@
 
   function pick(p: string) {
     open = false;
-    if (p !== profile) app.go({ profile: p, view: app.route.view === 'outputs' || app.route.view === 'storyboard' ? app.route.view : 'run' });
+    if (p !== profile) app.go({ profile: p, view: app.route.view === 'export' ? 'export' : 'edit' });
   }
   function outside(e: PointerEvent) {
     if (open && root && !root.contains(e.target as Node)) open = false;

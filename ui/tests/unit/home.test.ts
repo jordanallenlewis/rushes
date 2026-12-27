@@ -69,3 +69,10 @@ describe('profiles in groups', () => {
     ]);
   });
 });
+
+it('opens old project links on the matching page and preserves the project and style', () => {
+  const base = '#/take/my%20take/talking-head/';
+  for (const [from, to] of Object.entries({ storyboard: 'edit/parts', review: 'edit', run: 'edit', outputs: 'export', edit: 'edit', export: 'export' })) {
+    expect(hashFor(parseHash(base + from))).toBe(base + to);
+  }
+});

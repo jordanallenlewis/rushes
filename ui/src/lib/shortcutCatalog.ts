@@ -7,10 +7,10 @@ export const SCREEN_SHORTCUTS: Known[] = [
 
   { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', where: 'profiles' },
 
-  { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', where: 'project' },
-  { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', where: 'project' },
-  { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', where: 'project' },
-  { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', where: 'project' },
+  { id: 'view.run', title: 'Edit video', group: 'Project', keys: '1', where: 'project' },
+  { id: 'view.review', title: 'Check the edit', group: 'Project', keys: '2', where: 'project' },
+  { id: 'view.outputs', title: 'Export', group: 'Project', keys: '3', where: 'project' },
+  { id: 'view.storyboard', title: 'Edit parts', group: 'Project', keys: '4', where: 'project' },
   { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', where: 'project' },
   { id: 'panel.history', title: 'Show or hide the history of the edit', group: 'Project', keys: 'H', where: 'project' },
   { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', where: 'project' },
@@ -58,7 +58,7 @@ export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'review.zoom-out', title: 'Zoom the picture out', group: 'Review', keys: '-', where: 'review' },
   { id: 'review.fit', title: 'Fit the picture', group: 'Review', keys: '0', where: 'review' },
 
-  { id: 'outputs.export', title: 'Export the selected output…', group: 'Outputs', keys: 'Mod+E', where: 'outputs' },
+  { id: 'outputs.export', title: 'Save the selected output', group: 'Outputs', keys: 'Mod+E', where: 'outputs' },
   { id: 'outputs.reveal', title: 'Reveal the selected output in its folder', group: 'Outputs', keys: 'Mod+Shift+R', where: 'outputs' },
   { id: 'outputs.copy-path', title: 'Copy the path of the selected output', group: 'Outputs', keys: 'Mod+Shift+C', where: 'outputs' },
   { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', where: 'outputs' },

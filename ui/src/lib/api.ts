@@ -215,6 +215,7 @@ export class Client {
       thread: caps.thread === true,
       versions: caps.versions === true,
       edits: caps.edits === true,
+      export_edits: caps.export_edits === true,
       shorts: caps.shorts === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,

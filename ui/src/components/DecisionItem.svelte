@@ -5,10 +5,10 @@
   import { spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
   import { alternative, type Change } from '../lib/changes';
-  import { app } from '../lib/app.svelte';
+  import { MusicPreview } from '../lib/musicPreview.svelte';
   import { stepName } from '../lib/stepNames';
   import { KIND_WORD, rowState } from '../lib/reviewFilters';
-  import { outdated, type Decision } from '../lib/reviewModel';
+  import { outdated, type Decision, type FeedbackState } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
   import type { ReviewPack } from '../lib/types';
@@ -18,35 +18,18 @@
   import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
-  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+  let { s, d, children, feedback, pack = null, a = null, fps = 30, open = 0, onvote, onhear, onpreview, preview }: { children?: import('svelte').Snippet; feedback?: FeedbackState; onpreview?: (d: Decision, change: Change | null) => void; preview?: Change | null; s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
   const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
   const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
   const track = $derived(d?.kind === 'sound' ? pack?.sound?.find((x) => x.id === d.id)?.track ?? null : null);
-  const voted = $derived(d ? rowState(s.fb, d) : 'open');
+  const voted = $derived(d ? rowState(feedback ?? s.fb, d) : 'open');
   const conf = $derived(confidenceWord(a?.confidence ?? null));
-  let playing = $state('');
-  let audio: HTMLAudioElement | undefined;
-  $effect(() => { void d; return stop; });
-  function stop() {
-    audio?.pause();
-    audio = undefined;
-    playing = '';
-  }
-  function listen(track: string) {
-    const pause = playing === track;
-    stop();
-    if (pause) return;
-    playing = track;
-    const clip = new Audio(app.client.music(s.take, s.profile, 'track-' + track));
-    audio = clip;
-    clip.onended = () => { if (audio === clip) stop(); };
-    void clip.play().catch(() => {
-      if (audio === clip) { stop(); app.toast('info', 'This track is unavailable.'); }
-    });
-  }
+  const music = new MusicPreview();
+  $effect(() => { void d; return () => music.stop(); });
   function useInstead(change: Change) {
-    stop();
+    music.stop();
+    if (d) onpreview?.(d, null);
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter(x => x.id !== change.id), change] }), d?.id);
   }
   function nudge(c: Decision, frames: number) {
@@ -73,9 +56,19 @@
       <h2>{d.label}</h2>
       <p class="when"><span>{KIND_WORD[d.kind]}</span><span class="mono num">{fmtTime(d.t0, true)}{#if d.t1 > d.t0}{' – '}{fmtTime(d.t1, true)}{/if}</span>{#if voted !== 'open'}<span class="state {voted}">{voted}</span>{/if}</p>
     </header>
-    {#if caption}<CaptionText {s} {d} {caption} />{/if}
+    {#if d.votable}
+      <div class="pair">
+        <button class="btn" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
+        <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{d.kind === 'cut' ? voted === 'rejected' ? 'Bring back' : 'Remove part' : d.kind === 'removed' ? voted === 'rejected' ? 'Leave out' : 'Bring back' : voted === 'rejected' ? 'Restore' : 'Remove'}</button>
+      </div>
+    {:else}
+      <p class="muted">Shown for context: single words are cut or kept by the rules, not one by one.</p>
+    {/if}
+
+    {#if caption}<CaptionText captions={pack?.captions} {s} {d} {caption} />{/if}
     {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
     {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
+    {@render children?.()}
     {#if track}<MusicTrack {s} {track} span={d.t1 - d.t0} />{/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
@@ -102,22 +95,17 @@
             <li>
               <span class="alt"><b>{r.label}</b>{#if r.why}<small>{r.why}</small>{/if}</span>
               {#if change}
-                {#if r.track && r.track !== 'none'}<button class="btn sm" onclick={() => listen(r.track!)}>{playing === r.track ? 'Stop' : 'Listen'}</button>{/if}
+                {#if r.track && r.track !== 'none'}<button class="btn sm" onclick={() => music.listen(s, r.track!)}>{music.playing === r.track ? 'Stop' : 'Listen'}</button>{/if}
+                {#if r.scale != null && onpreview}
+                  {@const showing = preview?.id === change.id && preview.label === change.label}
+                  <button class="btn sm" aria-pressed={showing} onclick={() => d && onpreview?.(d, showing ? null : change)}>{showing ? 'Show original' : 'Preview'}</button>
+                {/if}
                 <button class="btn sm" disabled={!!applied} onclick={() => useInstead(change)}>{applied ? 'Selected' : 'Use this instead'}</button>
               {/if}
             </li>
           {/each}
         </ul>
       </div>
-    {/if}
-
-    {#if d.votable}
-      <div class="pair">
-        <button class="btn" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
-        <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? 'Rejected' : 'Reject'}</button>
-      </div>
-    {:else}
-      <p class="muted">Shown for context: single words are cut or kept by the rules, not one by one.</p>
     {/if}
 
     {#if d.kind === 'caption'}

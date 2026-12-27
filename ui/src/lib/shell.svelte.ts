@@ -53,7 +53,7 @@ class Shell {
   /** The profile whose AI service the settings show: the default one, or the one the profile editor asked for. */
   aiProfile = $state('talking-head');
   /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
-  slots = $state.raw<{ actions?: Snippet; item?: Snippet; decisions?: Snippet }>({});
+  slots = $state.raw<{ actions?: Snippet; item?: Snippet; decisions?: Snippet; checks?: number; blocked?: boolean; update?: () => void }>({});
   /** Counts the requests to put the caret in the agent's message box; the project page opens the panel and answers. */
   talkAsk = $state(0);
   talk(): void { this.talkAsk++; }
@@ -78,7 +78,7 @@ class Shell {
   }
 
   private get useRail(): boolean {
-    return this.narrow || (app.route.view === 'review' && compact.current);
+    return this.narrow || (app.route.view === 'edit' && compact.current);
   }
   get rail(): boolean {
     return this.useRail ? !this.narrowOpen : this.railChosen;
@@ -92,7 +92,7 @@ class Shell {
 
   /** Open or not for a view: what was chosen for that view, else open when the window has the room. */
   inspector(view: View = app.route.view): boolean {
-    return this.opened[view] ?? !compact.current;
+    return this.opened[view] ?? (view === 'edit' || (view !== 'export' && !compact.current));
   }
   setInspector(open: boolean, view: View = app.route.view): void {
     this.opened = { ...this.opened, [view]: open };

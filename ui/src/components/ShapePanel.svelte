@@ -102,7 +102,7 @@
     }
   }
   const groups = $derived([
-    { label: 'Proposed · Apply makes them so', list: s.changes.filter(applies), kept: false },
+    ...(!app.caps.edits ? [{ label: 'Next update', list: s.changes.filter(applies), kept: false }] : []),
     { label: 'Not applied · kept as notes', list: s.changes.filter((c) => !applies(c)), kept: true },
   ]);
 </script>
@@ -115,7 +115,7 @@
 {/snippet}
 
 {@render transport?.(controls)}
-<section class="shape" class:bare={(folded || (transport && !editing && !lookOpen)) && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
+<section class="shape" class:bare={(folded || (transport && !editing && !lookOpen)) && !groups.some(g => g.list.length) && !s.fb.notes.length} aria-label="Shape the video">
   <form class="bar" hidden={folded || (!!transport && !editing)} onsubmit={(e) => (e.preventDefault(), submit())}>
     {#if !transport}{@render controls()}{/if}
     {#if editing}
@@ -155,7 +155,7 @@
     </div>
   {/if}
 
-  {#if s.changes.length || s.fb.notes.length}
+  {#if groups.some(g => g.list.length) || s.fb.notes.length}
     <div class="pending">
       {#each groups as g (g.label)}
         {#if g.list.length}

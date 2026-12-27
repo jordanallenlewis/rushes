@@ -36,6 +36,7 @@ EXAMPLES = {
     "cards": ({}, {"cards": [{"url": "https://example.com/a", "t": 1.0, "hide": True}]}),
     "layout": ({}, {"layout": [{"t": 1.0, "hide": True}]}),
     "thumbnail": ({}, {"thumbnail": {"text": "New"}}),
+    "export": ({}, {"export": {"thumbnail": 2}}),
     "shorts": ({}, {"shorts": [{"from": 0, "to": 2}]}),
     "scenes": ({}, {"scenes": [{"t": 1.0, "hide": True}]}),
     "type": ({}, {"type": [{"t": 1.0, "off": True}]}),

@@ -8,6 +8,7 @@
   import BoardStrip from '../components/BoardStrip.svelte';
   import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Timeline from '../components/Timeline.svelte';
   import Transport from '../components/Transport.svelte';
   import Icon from '../components/Icon.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
@@ -25,7 +26,7 @@
 
   let { s, take, profile, videoTitle, readOnly = false, onbuild }: { videoTitle?: string; s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
-  const b = new BoardSession(app.client, take, profile);
+  const b = s?.sketch ?? new BoardSession(app.client, take, profile);
   $effect(() => {
     if (!s) return;
     s.board = b;
@@ -39,8 +40,7 @@
   let time = $state(0);
   let playing = $state(false);
   let starting = $state(false);
-  /** A phone: the part that is folded out. Playing moves on from part to part, but folds nothing. */
-  let unfolded = $state<string | null>(null);
+  let timeline = $state(false);
   let screen = $state<HTMLElement>();
   let player = $state.raw<BoardPlayer | null>(null);
 
@@ -56,7 +56,6 @@
     const ids = kept.filter((p) => rows.some((o) => o.part === p.id)).map((p) => p.id);
     const id = ids[(ids.indexOf(selected ?? '') + 1) % ids.length] ?? part?.id;
     if (!id) return;
-    if (shell.phone) unfolded = id;
     select(id);
   }
   const ratio = $derived(play_ ? play_.width / play_.height : 16 / 9);
@@ -114,16 +113,12 @@
     if (s && part && selected) s.point = { part: part.id, at: part.from, label: b.names[part.id] };
   });
   function select(id: string) {
+    shell.setInspector(true);
+    shell.setTab('item');
     player?.pause();
     selected = id;
     pane = 'part';
     show(b.now?.parts.find((p) => p.id === id));
-  }
-  async function unfold(id: string, row: HTMLElement) {
-    unfolded = unfolded === id ? null : id;
-    select(id);
-    await tick();
-    if (unfolded) row.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   const neighbour = (by: number) => {
     const i = kept.findIndex((p) => p.id === part?.id);
@@ -197,7 +192,7 @@
   const deciding_ = $derived(!!approval && approval.state !== 'approved' && !b.busy && !readOnly);
   async function approve() {
     deciding = true;
-    try { await b.approve(); await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
+    try { await b.approve(); if (!b.refused) await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
   }
   async function takeBack() { try { await b.withdraw(); } catch (e) { app.error(e, 'Could not take it back'); } }
 
@@ -245,7 +240,7 @@
   });
 
   onMount(() => {
-    b.open();
+    if (!s?.sketch) b.open();
     const settle = () => b.settle();
     window.addEventListener('pagehide', settle);
     const ready = () => !!b.now;
@@ -263,13 +258,57 @@
       { id: 'board.start-later', title: 'Start the part one word later', group: 'Storyboard', keys: 'Alt+Shift+ArrowRight', aliases: ['shorten', 'trim', 'cut'], when: on, run: () => trimBy(part!.id, 'start', 1) },
       { id: 'board.undo', title: 'Undo', group: 'Storyboard', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', hint: true, when: () => !!b.steps.undo || !!b.draft, run: () => undo() },
       { id: 'board.redo', title: 'Redo', group: 'Storyboard', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => !!b.steps.redo, run: redo },
-      { id: 'board.history', title: 'Show or hide the history', group: 'Storyboard', keys: 'H', icon: 'clock', aliases: ['changes'], when: ready, run: () => (pane = pane === 'history' ? 'part' : 'history') },
+      { id: 'board.history', title: 'Show or hide the history', group: 'Storyboard', keys: 'H', icon: 'clock', aliases: ['changes'], when: () => !app.caps.edits && ready(), run: () => (pane = pane === 'history' ? 'part' : 'history') },
       { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => deciding_ && !deciding && !s?.active, run: () => void approve() },
       { id: 'board.make', get title() { return b.doc ? 'Make the storyboard again' : 'Make the storyboard'; }, group: 'Storyboard', icon: 'spark', when: () => !b.busy && !readOnly, run: () => void make() },
     ], 'view');
-    return () => { unbind(); window.removeEventListener('pagehide', settle); b.settle(); b.close(); player?.destroy(); };
+    return () => { unbind(); window.removeEventListener('pagehide', settle); b.settle(); if (!s?.sketch) b.close(); player?.destroy(); };
+  });
+  $effect(() => {
+    shell.slots = b.doc ? { item: selection, decisions: overview, checks: general.length + missing.length + (b.now?.edges?.length ?? 0) } : {};
+    return () => { shell.slots = {}; };
   });
 </script>
+
+{#snippet edgeWarnings()}
+  {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
+{/snippet}
+{#snippet overview()}
+  {#if b.doc}
+    <div class="overview">
+      <div class="promise">
+        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : videoTitle || 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
+        {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
+        {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
+        {@render wish()}
+        <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
+          {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
+          {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
+          {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
+        </p>
+        {@render edgeWarnings()}
+        {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
+      </div>
+      {#if thumb}<figure class="thumb" style:--ratio={ratio}><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
+    </div>
+  {/if}
+{/snippet}
+{#snippet selection()}
+      <div class="pane" aria-label="Details">
+        <div class="seg" role="tablist" aria-label="Details">
+          {#if !shell.phone}<button role="tab" aria-selected={pane === 'part'} onclick={() => (pane = 'part')}>This part</button>
+          {:else}<button role="tab" aria-selected={pane === 'part'} onclick={() => (pane = 'part')}>Parts</button>{/if}
+          <button role="tab" aria-selected={pane === 'out'} onclick={() => (pane = 'out')}>Left out<span class="num count">{out.length}</span></button>
+          {#if !app.caps.edits}<button role="tab" data-command="board.history" aria-selected={pane === 'history'} onclick={() => (pane = 'history')}>History</button>{/if}
+        </div>
+        <div class="pane-body" role="tabpanel">
+          {@render edgeWarnings()}
+          {#if pane === 'history'}<BoardHistory {b} onundo={undo} onback={(op) => changed(op, () => b.putBack(op))} />
+          {:else if pane === 'out'}{@render leftOut()}
+          {:else if part}{@render panel(part.id, true)}{/if}
+        </div>
+      </div>
+{/snippet}
 
 {#snippet panel(id: string, head: boolean)}
   <BeatPanel {b} {id} {head} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} onfind={app.caps.footage && !readOnly ? (x) => (finding = x) : undefined} />
@@ -288,9 +327,12 @@
   {:else}<p class="muted">Everything is in the video. What you remove waits here, and one press brings it back.</p>{/if}
 {/snippet}
 {#snippet decision()}
+  {#if !readOnly && (!approval || approval.state === 'approved') && !s?.active && onbuild}
+    <button class="btn primary" disabled={deciding || b.busy} onclick={() => onbuild?.()}>Build video</button>
+  {/if}
   {#if approval && deciding_}
     <div class="decide">
-      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
+      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and update video' : 'Build video'}</button>
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : videoTitle ? 'Approve these parts to make a new version of the video.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
@@ -345,20 +387,6 @@
 {:else}
   <div class="board" class:phone={shell.phone}>
     <header class="top">
-      <div class="promise">
-        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : videoTitle || 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
-        {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
-        {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
-        {@render wish()}
-        <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
-          {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
-          {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
-          {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
-        </p>
-        {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
-        {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
-      </div>
-      {#if thumb}<figure class="thumb" style:--ratio={ratio}><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
       <div class="side-top">
         {@render decision()}
         {#if b.busy}{@render progress()}
@@ -374,45 +402,25 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
-        <Transport {playing} {time} duration={b.now!.seconds} format={clock} primary={!deciding_} command="board.play" ontoggle={toggle}>
+        <Transport {playing} {time} duration={b.now!.seconds} format={clock} primary={!deciding_ && (!!s?.active || readOnly || !onbuild)} command="board.play" ontoggle={toggle}>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
           <button class="btn icon ghost" data-command="board.redo" aria-label="Redo" title="Redo ({redoKeys})" disabled={!b.steps.redo} onclick={redo}><Icon name="redo" /></button>
         </Transport>
       </div>
 
-      <aside class="pane" aria-label="Details">
-        <div class="seg" role="tablist" aria-label="Details">
-          {#if !shell.phone}<button role="tab" aria-selected={pane === 'part'} onclick={() => (pane = 'part')}>This part</button>
-          {:else}<button role="tab" aria-selected={pane === 'part'} onclick={() => (pane = 'part')}>Parts</button>{/if}
-          <button role="tab" aria-selected={pane === 'out'} onclick={() => (pane = 'out')}>Left out<span class="num count">{out.length}</span></button>
-          <button role="tab" data-command="board.history" aria-selected={pane === 'history'} onclick={() => (pane = 'history')}>History</button>
-        </div>
-        <div class="pane-body" role="tabpanel">
-          {#if pane === 'history'}<BoardHistory {b} onundo={undo} onback={(op) => changed(op, () => b.putBack(op))} />
-          {:else if pane === 'out'}{@render leftOut()}
-          {:else if shell.phone}
-            <ol class="list">
-              {#each kept as p (p.id)}
-                {@const beat = b.beats.get(p.id)!}
-                <li class:on={p.id === part?.id}>
-                  <button class="line" data-part={p.id} aria-expanded={p.id === unfolded} onclick={(e) => unfold(p.id, e.currentTarget)}>
-                    {#if b.poster(p.id)}<img src={b.poster(p.id)} alt="" />{:else}<span class="skeleton"></span>{/if}
-                    <span class="what"><b>{nameOf(beat)}</b><small class="muted num">{seconds(p.s)}{#if beat.seen?.kind === 'missing'}<span class="flag"><Icon name="flag" size={12} /> shot missing</span>{/if}</small></span>
-                  </button>
-                  {#if p.id === unfolded}<div class="open">{@render panel(p.id, false)}</div>{/if}
-                </li>
-              {/each}
-            </ol>
-          {:else if part}{@render panel(part.id, true)}{/if}
-        </div>
-      </aside>
     </div></div>
 
-    {#if !shell.phone}
-      <BoardStrip {b} {ratio} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { selected = [...kept].reverse().find(p => p.from <= t)?.id ?? null; cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
+    <div class="parts">
+      <button class="btn sm ghost" aria-expanded={timeline} onclick={() => (timeline = !timeline)}>{timeline ? 'Parts' : 'Timeline'}</button>
+      {#if !timeline}<BoardStrip {b} {ratio} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { shell.setInspector(true); shell.setTab('item'); selected = [...kept].reverse().find(p => p.from <= t)?.id ?? null; cued = null; player?.seek(t); }} onout={(ids) => { shell.setInspector(true); shell.setTab('item'); if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
+      {/if}
+    </div>
+    {#if timeline}
+      <Timeline duration={b.now!.seconds} bind:time={() => time, t => player?.seek(t)} onmarker={select}
+        markers={kept.map(p => ({ id: p.id, t0: p.from, t1: p.from + p.s, label: b.names[p.id], state: 'kept', current: part?.id === p.id }))} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'Approved length ' + b.now?.seconds + ' s.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'Approved length ' + b.now?.seconds + ' s.' : 'The full edit follows these parts once you approve them.'}{/if} {#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 {#if finding && b.now?.parts.some((p) => p.id === finding)}{#key finding}<FindFootage {b} id={finding} onclose={() => (finding = null)} />{/key}{/if}
@@ -436,7 +444,10 @@
   .ghosts span { height: 92px; border-radius: var(--r-md); }
 
   .board { flex: 1; display: flex; flex-direction: column; gap: var(--s-6); min-height: 0; padding: var(--s-7) var(--s-8) var(--s-5); }
-  .top { display: flex; align-items: flex-start; gap: var(--s-8); }
+  .top { display: flex; justify-content: flex-end; }
+  .overview { overflow: auto; padding: var(--s-5); }
+  .parts { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+  .parts :global(.scroll) { flex: 1; min-width: 0; }
   .promise { flex: 1; display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
   .title { width: 100%; margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; resize: none; field-sizing: content; overflow: hidden; transition: background-color var(--m-fast) var(--ease); }
   .title::placeholder { color: var(--c-faint); }
@@ -469,18 +480,18 @@
 
   .middle { flex: 1; min-height: 0; container-type: size; }
   /* the picture as large as it fits, the words right beside it */
-  .fit { display: grid; grid-template-columns: min(100cqw - 340px, (100cqh - 40px) * var(--ratio, 1.78)) minmax(300px, 1fr); gap: var(--s-8); height: 100cqh; }
+  .fit { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-8); height: 100cqh; }
   .watch { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; min-height: 0; }
-  .screen-wrap { background: var(--c-media-bg); flex: 1; display: grid; place-items: center start; min-height: 0; container-type: size; }
+  .screen-wrap { background: var(--c-media-bg); flex: 1; display: grid; place-items: center; min-height: 0; container-type: size; }
   .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; isolation: isolate; background: var(--c-media-bg); cursor: pointer; } /* isolate: the player's layers stay under every dialog */
   .stand { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); border-radius: var(--r-lg); }
   .last { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
-  .pane { display: flex; flex-direction: column; gap: var(--s-7); min-width: 0; min-height: 0; }
+  .pane { padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-7); min-width: 0; min-height: 0; }
   .pane .seg { align-self: stretch; }
   .pane .seg button { flex: 1; padding: 0 var(--s-3); }
   .count { color: var(--c-faint); }
   .pane-body { flex: 1; min-height: 0; overflow: auto; }
-  .outs, .list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+  .outs { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
   .outs li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-5); padding: var(--s-5) 0; }
   .outs li + li { border-top: 1px solid var(--c-line); }
   .outs small { color: var(--c-muted); }
@@ -490,7 +501,7 @@
 
   @media (max-width: 1099px) {
     .board { min-height: auto; padding: var(--s-6); }
-    .middle { container-type: normal; }
+    .middle { flex: none; container-type: normal; }
     .fit { grid-template-columns: minmax(0, 1fr); height: auto; }
     .screen-wrap { flex: none; container-type: inline-size; }
     .screen, .stand { width: min(100cqw, 56dvh * var(--ratio, 1.78)); }
@@ -502,7 +513,13 @@
     .last:not(.refused) { opacity: 0; }
     .last.refused { order: 9; flex: 1 0 100%; padding-bottom: var(--s-3); text-align: left; }
     .watch :global(.ctrl:has(.refused) .tc) { flex: 1; }
-    .board { gap: var(--s-5); padding: 0; }
+    .board { gap: var(--s-2); padding: 0; min-height: 0; }
+    .board .top { order: 2; }
+    .board .honest { order: 3; padding: 0 var(--s-3); }
+    .board .side-top { align-items: center; }
+    .board .decide p:not(.approved) { display: none; }
+    .parts :global(.pic) { height: 48px; }
+    .parts :global(.name), .parts :global(.len) { display: none; }
     .top { gap: var(--s-4); }
     .promise { flex-basis: 100%; }
     .point { font-size: var(--fs-md); line-height: var(--lh-md); }
@@ -514,17 +531,9 @@
     .title { min-height: var(--h-touch); margin: 0; padding: var(--s-3) 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
     .fit { gap: var(--s-6); }
     /* the picture stays in view while a part below it is changed */
-    .watch { position: sticky; z-index: 5; top: 0; gap: var(--s-2); margin: 0 calc(-1 * var(--s-6)); padding: 0 0 var(--s-3); background: var(--c-bg); }
+    .watch { position: sticky; z-index: 5; top: 0; gap: var(--s-2); margin: 0; padding: 0; background: var(--c-bg); }
     .screen { width: min(100cqw, 38dvh * var(--ratio, 1.78)); margin: 0 auto; border-radius: 0; }
     .screen-wrap { place-items: center; }
     .watch :global(.ctrl) { padding: 0 var(--s-6); }
-    .list li + li { border-top: 1px solid var(--c-line); }
-    .line { scroll-margin-top: calc(min(38dvh, 100vw / var(--ratio)) + 64px); display: flex; align-items: center; gap: var(--s-5); width: 100%; padding: var(--s-4) 0; border: 0; background: transparent; text-align: left; }
-    .line img, .line .skeleton { flex: none; width: 104px; height: 58px; border-radius: var(--r-sm); object-fit: cover; }
-    .what { display: flex; flex-direction: column; min-width: 0; }
-    .what b { font-size: var(--fs-lg); line-height: var(--lh-lg); }
-    .what small { display: flex; gap: var(--s-4); }
-    .on .line img { outline: 2px solid var(--c-text); outline-offset: -2px; }
-    .open { padding: var(--s-4) 0 var(--s-7); }
   }
 </style>

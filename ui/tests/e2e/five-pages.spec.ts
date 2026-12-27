@@ -17,30 +17,28 @@ async function withProfiles(page: Page, names = KNOWN) {
   });
 }
 
-test('Review at 1024 x 768: the whole picture and the decisions with their answers are visible together', async ({ page }) => {
+test('Edit at 1024 x 768: the whole picture and the decisions with their answers are visible together', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('#/');
   await page.goto(`${run}/review`);
   const decisions = page.getByRole('region', { name: 'Decisions', exact: true });
-  await expect(decisions.locator('li.dec').first()).toBeVisible();
+  const cards = decisions.locator('[data-check]');
+  await expect(cards.first()).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.stage')).toBeInViewport({ ratio: 1 });
-  for (let i = 0; i < 5; i++) await expect(decisions.locator('li.dec').nth(i)).toBeInViewport({ ratio: 1 });
-  const row = decisions.locator('li.dec').first();
-  await row.hover();
-  await row.getByRole('button', { name: /^Reject/ }).click({ trial: true });
+  await cards.first().getByRole('button', { name: 'Use that instead' }).click({ trial: true });
   const [list, stage] = [await box(decisions), await box(page.locator('.stage'))];
-  expect(list.x + list.width).toBeLessThanOrEqual(stage.x);
+  expect(stage.x + stage.width).toBeLessThanOrEqual(list.x);
   expect(stage.width).toBeGreaterThan(500);
-  // the last decision is reached inside the list; the timelines are still on the page
-  await decisions.locator('li.dec').last().scrollIntoViewIfNeeded();
-  await expect(decisions.locator('li.dec').last()).toBeInViewport();
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards.last()).toBeInViewport();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
   await page.getByTestId('overview').scrollIntoViewIfNeeded();
   await expect(page.getByTestId('overview')).toBeInViewport();
   expect(await noSideways(page)).toBe(true);
 });
 
 for (const [width, height] of [[1024, 768], [390, 844]] as const) {
-  test(`Outputs at ${width} x ${height}: the video first, then every file`, async ({ page }) => {
+  test(`Export at ${width} x ${height}: the video first, then every file`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto('#/');
     await page.goto(`${run}/outputs`);
@@ -51,7 +49,7 @@ for (const [width, height] of [[1024, 768], [390, 844]] as const) {
     expect((await box(video)).y).toBeLessThan((await box(files)).y);
     // no list inside the page: every file is there, one after the other
     expect(await files.locator('.scroll').evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
-    await files.getByText('More files').click();
+    await files.getByText('For other programs').click();
     const last = files.locator('.orow').last();
     await last.click();
     await expect(last).toHaveAttribute('aria-current', 'true');

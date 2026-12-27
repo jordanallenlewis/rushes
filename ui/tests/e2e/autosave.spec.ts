@@ -2,21 +2,25 @@ import { expect, test } from './mock';
 import { applyButton, direct, resetFeedback, seekOverview } from './util';
 
 test.use({ mock: ['--speed', '30', '--signoff', '--cam-corner', '--board'] });
-const review = '#/take/sample-take/talking-head/review';
+const review = '#/take/sample-take/talking-head/edit';
+const caption = (page: import('@playwright/test').Page) => page.locator('.dec[data-id^="caption:"]');
+const captions = (page: import('@playwright/test').Page) => page.locator('.dl summary', { hasText: 'Captions' }).click();
 
-test('Review keeps decisions, notes and both drafts in a new tab without shifting the list', async ({ page, context }) => {
+test('Edit keeps decisions, notes and both drafts in a new tab without shifting the list', async ({ page, context }) => {
   await resetFeedback(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(review);
-  const row = page.locator('li.dec').first();
+  await captions(page);
+  const row = caption(page).first();
   await expect(row).toBeVisible();
   await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveCount(0);
   const tab = page.locator('[data-command="view.review"]:visible');
   const at = async () => [(await row.boundingBox())!.y, (await tab.boundingBox())!.x];
+  await row.scrollIntoViewIfNeeded();
   const before = await at();
   await row.getByRole('button', { name: /^Reject/ }).click();
   await expect(page.locator('.save-state')).toHaveText('Saved');
-  await expect(page.locator('.status-strip')).toContainText('Apply:');
+  await expect(page.locator('.status-strip')).toContainText('1 change not in the video yet.');
   expect(await at()).toEqual(before);
   const note = page.getByRole('button', { name: 'Add note', exact: true });
   await note.click();
@@ -33,16 +37,17 @@ test('Review keeps decisions, notes and both drafts in a new tab without shiftin
   await page.close();
   const reopened = await context.newPage();
   await reopened.goto(url);
-  await expect(reopened.locator('li.dec').first()).toHaveAttribute('data-state', 'rejected');
+  await expect(caption(reopened).first()).toHaveAttribute('data-state', 'rejected');
   await expect(reopened.getByText('Keep this pause').first()).toBeAttached();
   await expect(reopened.getByLabel('Note at the playhead')).toHaveValue('Half a thought');
   await expect(await direct(reopened)).toHaveValue('Another thought');
 });
 
-test('Apply marks the exact vote and reloads the master at the same second', async ({ page }) => {
+test('Update video marks the exact vote and reloads the master at the same second', async ({ page }) => {
   await resetFeedback(page);
   await page.goto(review);
-  const row = page.locator('li.dec').filter({ hasText: 'Caption' }).first();
+  await captions(page);
+  const row = caption(page).first();
   await row.getByRole('button', { name: /^Reject/ }).click();
   await seekOverview(page, 6);
   const video = page.locator('.stage video').first();
@@ -52,34 +57,34 @@ test('Apply marks the exact vote and reloads the master at the same second', asy
   await expect(page.locator('.status-strip')).toContainText('New video ready', { timeout: 30000 });
   await expect(row).toContainText('In the video');
   const apply = page.locator('[data-command="review.apply"]');
-  await expect(apply).toHaveText('Apply');
-  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveCount(0);
   await expect(video).not.toHaveAttribute('src', src!);
   await expect.poll(() => video.evaluate(el => (el as HTMLVideoElement).currentTime)).toBeCloseTo(6, 0);
   await page.reload();
   await expect(row).toContainText('In the video');
   await expect(page.locator('.status-strip h1')).toHaveText('Ready');
-  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveCount(0);
 });
 
 test('a later edit stays pending when the applied change finishes', async ({ page }) => {
   await resetFeedback(page);
   await page.goto(review);
-  const first = page.locator('li.dec').first();
+  await captions(page);
+  const first = caption(page).first();
   await first.getByRole('button', { name: /^Reject/ }).click();
   await applyButton(page).click();
   await expect(first).toContainText('In the next video');
-  const second = page.locator('li.dec').nth(1);
+  const second = caption(page).nth(1);
   await second.getByRole('button', { name: /^Reject/ }).click();
   const apply = page.locator('[data-command="review.apply"]');
-  await expect(apply).toHaveText('Apply 1 more after this run');
+  await expect(page.locator('.status-strip')).toContainText('1 change not in the video yet.');
   await expect(apply).toBeDisabled();
   await expect(page.locator('.save-state')).toHaveText('Saved');
   await page.reload();
   await expect(first).toContainText('In the next video');
   await expect(first).toContainText('In the video', { timeout: 25000 });
   await expect(second).not.toContainText('In the video');
-  await expect(apply).toHaveText('Apply 1 change');
+  await expect(apply).toHaveText('Update video');
   await expect(apply).toBeEnabled();
 });
 
@@ -89,7 +94,8 @@ test('a saved edit can be retried if the render could not start', async ({ page 
     json: { ok: false, error: { kind: 'usage', message: 'This edit needs audio.', fix: '' } },
   }));
   await page.goto(review);
-  await page.locator('li.dec').first().getByRole('button', { name: /^Reject/ }).click();
+  await captions(page);
+  await caption(page).first().getByRole('button', { name: /^Reject/ }).click();
   await applyButton(page).click();
   const line = page.locator('.status-strip');
   await expect(line).toContainText('Your change is saved. The video was not made.');
@@ -112,10 +118,11 @@ test('a slow answer keeps the frame and shows no invented empty state', async ({
   await expect(page.locator('.loading .rows')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/0 kept|No decisions yet|waveform appears|No output is selected/);
   pack();
-  await expect(page.locator('li.dec').first()).toBeVisible();
+  await expect(page.locator('.dl summary').first()).toBeVisible();
 });
 
-test('all four views share a named warning and link to the checks', async ({ page }) => {
+test('Edit and Export share a named warning and link to the checks', async ({ page }) => {
+  await resetFeedback(page);
   await page.route('**/qa?*', async route => {
     const res = await route.fetch();
     const env = await res.json();
@@ -123,9 +130,9 @@ test('all four views share a named warning and link to the checks', async ({ pag
     await route.fulfill({ response: res, json: env });
   });
   await page.goto(review);
-  for (const view of ['run', 'outputs', 'storyboard', 'review']) {
+  for (const view of ['outputs', 'review']) {
     await page.locator('[data-command="view.' + view + '"]:visible').click();
-    await expect(page.locator('.status-strip')).toContainText('Ready. 1 thing to check: shot rhythm');
+    await expect(page.locator('.status-strip')).toContainText('1 thing to check: shot rhythm');
   }
   await page.getByRole('link', { name: /1 thing to check/ }).click();
   await expect(page.locator('details.checks[open]')).toContainText('shot_rhythm');
@@ -133,7 +140,7 @@ test('all four views share a named warning and link to the checks', async ({ pag
 
 test('the keyboard skips to decisions and returns from the shortcut sheet', async ({ page }) => {
   await page.goto(review);
-  const first = page.locator('.dl .dec button').first();
+  const first = page.locator('.dl .question').first();
   await expect(first).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Skip to content' })).toBeFocused();
@@ -147,7 +154,7 @@ test('the keyboard skips to decisions and returns from the shortcut sheet', asyn
 
 test('one connection message disables the controls and recovery reloads the project', async ({ page }) => {
   await page.goto(review);
-  await expect(page.locator('li.dec').first()).toBeVisible();
+  await expect(page.locator('.dl summary').first()).toBeVisible();
   await page.route('**/api/**', route => route.abort('connectionrefused'));
   // The project polls for active runs even when no button is pressed.
   await expect(page.getByText(/Connection to Rushes lost/)).toHaveCount(1);

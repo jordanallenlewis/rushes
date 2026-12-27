@@ -4,6 +4,10 @@ The browser UI for `rushes serve` (ADR 0019): Svelte 5, Vite and TypeScript. It 
 relative URLs, with the session token from the page URL, so the same build works on loopback and from another
 machine on the LAN.
 
+A project opens at `#/take/<take>/<profile>/edit` or `#/take/<take>/<profile>/export`. Edit shares the preview,
+parts, timeline, conversation and history while a build runs. Old Storyboard links open the parts,
+Run and Review links open Edit, and Outputs links open Export.
+
 ## Develop
 
 Use Node 22 LTS. Install from the lockfile without install scripts:
@@ -51,7 +55,7 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   sidebar, and with Mica the toolbar, let the window show through), `onWindowState(tell)` (maximised, full screen),
   `setTheme(theme, background)` (the theme on screen and its window colour; `dist/tokens.json` has both colours for
   the time before the page loads), `setMenus(menus)` and `onCommand(run)` (the menu bar from the command registry;
-  an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Outputs).
+  an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Export).
   `<html>` carries `data-os`, `data-chrome`, `data-inactive` and what the shell said, and the stylesheet does the
   rest (`tests/e2e/native-shell.spec.ts` stands in for a shell).
 - `src/views/`: project list, new project, first run, take shell (storyboard, run, review, outputs), profiles,

@@ -59,7 +59,7 @@ export class EditHistory {
       this.view = done.edits;
       if (!done.ask.length) this.said = done.say;
       else if (step.op) this.asking = { op: step.op, say: done.say, ask: done.ask };
-      if (done.changed) this.onstep?.();
+      if (done.changed && step.action !== 'export') this.onstep?.();
       return done.changed;
     } catch (e) {
       app.error(e, 'Could not change the history');

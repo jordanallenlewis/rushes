@@ -1,13 +1,14 @@
 // One take + profile: its live event stream (WebSocket, reconnecting), the run model, and the run data the views
 // draw from (status, words, EDL, peaks, the live run). Created by a view, closed when it unmounts.
+import { BoardSession } from './boardSession.svelte';
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
-import { changesFrom, plainText, withChanges, type Change } from './changes';
+import { applies, changesFrom, plainText, withChanges, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
-import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
+import { type Decision, emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
@@ -67,8 +68,11 @@ export class Session {
   // Keep dismissals across desktop and phone layouts for this run only.
   answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
   point = $state<import('./conversation').Point | null>(null);
-  board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
-  review = $state.raw<{ list: import('./reviewModel').Decision[]; pick: (id: string) => void; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  readonly sketch: BoardSession;
+  // While planning, send conversation edits to the sketch. Later, the same parts back the cut.
+  board = $state.raw<BoardSession | null>(null);
+  review = $state.raw<{ list: Decision[]; joined: Set<string>; pick: (id: string) => void; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  questions = $state.raw<{ id: string; at?: number; ask: string; choices: string[]; answer: (choice: string) => void }[]>([]);
   hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
@@ -134,11 +138,12 @@ export class Session {
       this.nextVideo = pending.ids;
       this.applying = pending.count;
     }
+    this.sketch = new BoardSession(app.client, take, profile);
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
     this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
     this.edits.onstep = () => {
-      void this.board?.refresh();
+      if (app.caps.storyboard) void this.sketch.refresh();
       if (app.caps.feedback) void this.loadFeedback();
     };
   }
@@ -281,7 +286,10 @@ export class Session {
       this.failLoad(noProject(this.take));
     }
     if (words.status === 'fulfilled') this.words = words.value;
-    if (edl.status === 'fulfilled') this.edl = edl.value;
+    if (edl.status === 'fulfilled') {
+      this.edl = edl.value;
+      if (app.caps.feedback && this.fbAvailable === false) void this.loadFeedback();
+    }
     if (peaks.status === 'fulfilled') this.peaks = peaks.value;
     if (signoff.status === 'fulfilled') this.signoff = signoff.value;
     this.dataLoaded = true;
@@ -564,6 +572,19 @@ export class Session {
   starting = $state(false);
   applyingNow = $state(false);
   preview = $state('');
+  previewSeconds = $state<number | null>(null);
+  // Retain the latest list across Edit and Export. A decision may disappear on a new cut.
+  decisions = $state.raw<Decision[] | null>(null);
+  get rejections() {
+    return Object.entries(this.fb.votes).filter(([id, v]) =>
+      v.action === 'reject' && this.applied[id] !== v.rev && (!this.decisions || this.decisions.some(d => d.id === id)));
+  }
+  get proposed() { return this.changes.filter(applies).length + this.rejections.length; }
+  get unbuilt() {
+    const waiting = this.edits.view?.waiting;
+    // A render underway already includes the changes sent to it. Only the rest need Update video.
+    return this.proposed + Math.max(0, (waiting?.count ?? (waiting ? 1 : 0)) - this.applying);
+  }
   compare = $state(false);
   openChecks = $state(false);
   qa = $state.raw<{ gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: import('./outputs').JobAttempt[] } | null>(null);

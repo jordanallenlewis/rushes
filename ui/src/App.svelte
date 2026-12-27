@@ -61,7 +61,7 @@
   <div class="connection" role="status">Connected again</div>
 {/if}
 <div class="app" inert={app.offline} aria-disabled={app.offline}>
-  <button class="skip btn" onclick={() => (document.querySelector<HTMLElement>('.dl .dec button') ?? document.querySelector<HTMLElement>('.view'))?.focus()}>Skip to content</button>
+  <button class="skip btn" onclick={() => (document.querySelector<HTMLElement>('.dl .question, .dl .answers button, .dl summary, .outputs .save') ?? document.querySelector<HTMLElement>('.view'))?.focus()}>Skip to content</button>
   <Sidebar />
   <div class="col">
     <div class="view" tabindex="-1">

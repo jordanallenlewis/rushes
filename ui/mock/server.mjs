@@ -672,7 +672,7 @@ if (BOARD) {
     send(res, 202, env('storyboard make', { making: boardView(p.take).making }));
   });
 }
-Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
+Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, export_edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
 const partials = new Map(), sentAs = new Map(); // by take, name and which file of that name it is
 const markOf = (req) => new URL(req.url, 'http://x').searchParams.get('mark') ?? '';
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
@@ -1339,7 +1339,7 @@ function pastOf(take) {
   return pasts.get(take);
 }
 const pastOff = (rows) => { const off = new Set(); for (const r of [...rows].reverse()) if (!off.has(r.op)) for (const op of r.undo ?? []) off.add(op); return off; };
-const PAST_STAGES = { cut: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], keep: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], cold_open: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], captions: ['captions', 'render', 'qa', 'shorts'], profile: ['audio', 'sfx', 'render', 'qa', 'shorts'] };
+const PAST_STAGES = { export: ['package'], thumbnail: ['thumbnails'], cut: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], keep: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], cold_open: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], captions: ['captions', 'render', 'qa', 'shorts'], profile: ['audio', 'sfx', 'render', 'qa', 'shorts'] };
 function pastEffect(sections, kept = false) {
   const stages = Object.values(PAST_STAGES).flat().filter((n, i, all) => all.indexOf(n) === i && sections.some((x) => (PAST_STAGES[x] ?? PAST_STAGES.profile).includes(n)));
   const say = !stages.length ? 'Nothing has to be made again.' : kept ? 'Nothing has to be made again: the earlier result is still here.' : `Makes ${stages.length} steps again. Time: about ${stages.length > 5 ? '4 minutes' : '40 seconds'}.`;
@@ -1359,7 +1359,8 @@ function pastView(take) {
     changes: sets.map((r) => ({ op: r.op, say: r.say, by: r.by, at: r.at, state: off.has(r.op) ? 'undone' : 'on', why: [], sections: [r.section] })),
     versions, undo: sets.filter((r) => !off.has(r.op)).at(-1)?.op ?? null, redo, total: rows.length,
     written: ![...runs.values()].some((x) => x.take === take && ['running', 'paused'].includes(x.state)),
-    waiting: differs.length ? pastEffect(differs.map((r) => r.section)) : null,
+    export: Object.assign({}, ...sets.filter(r => r.fields && !off.has(r.op)).map(r => r.fields)),
+    waiting: differs.length ? { ...pastEffect(differs.map((r) => r.section)), count: differs.length } : null,
   };
 }
 function pastStep(take, b) {
@@ -1367,6 +1368,12 @@ function pastStep(take, b) {
   const off = pastOff(rows);
   const row = rows.find((r) => r.op === b.op);
   const push = (what) => rows.push(pastRow('person', what));
+  if (b.action === 'export') {
+    const manual = ['frame', 'text'].includes(b.field);
+    const say = 'Changed the ' + b.field;
+    push({ say, section: manual ? 'thumbnail' : 'export', set: [b.field], fields: { [b.field]: b.value, ...(b.frame != null ? { frame: b.frame } : {}), ...(manual ? { thumbnail: 1 } : {}) } });
+    return { changed: true, say };
+  }
   if (b.action === 'name') { push({ name: b.name.trim() }); return { changed: true, say: `Named this version “${b.name.trim()}”.` }; }
   if (b.action === 'forget') { push({ undo: [b.op] }); return { changed: true, say: `Took the name “${row.name}” away. The changes stay.` }; }
   if (b.action === 'back') {
@@ -1428,8 +1435,8 @@ route('GET', '/api/takes/{take}/edits/compare', (req, res, { take }, url) => {
 route('POST', '/api/takes/{take}/edits', async (req, res, { take }, url) => {
   if (!takeOk(res, take, prof(url))) return;
   const b = (await body(req)) ?? {};
-  if (!['undo', 'redo', 'back', 'name', 'forget'].includes(b.action)) return fail(res, 400, 'edits step', 'usage', 'There is no such step.', 'Use undo, redo, back, name or forget.');
-  if (b.action !== 'name' && b.op !== 'start' && !pastOf(take).rows.some((r) => r.op === b.op)) return fail(res, 400, 'edits step', 'usage', 'This change is not in the history.', 'Reload the page.');
+  if (!['export', 'undo', 'redo', 'back', 'name', 'forget'].includes(b.action)) return fail(res, 400, 'edits step', 'usage', 'There is no such step.', 'Use undo, redo, back, name or forget.');
+  if (b.action !== 'export' && b.action !== 'name' && b.op !== 'start' && !pastOf(take).rows.some((r) => r.op === b.op)) return fail(res, 400, 'edits step', 'usage', 'This change is not in the history.', 'Reload the page.');
   const done = pastStep(take, b);
   const seen = pastView(take);
   send(res, 200, env('edits step', { ops: [], ask: [], written: seen.written, effect: seen.waiting ?? pastEffect([]), ...done, edits: seen }));

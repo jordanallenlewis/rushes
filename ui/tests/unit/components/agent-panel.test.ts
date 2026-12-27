@@ -136,7 +136,7 @@ it('uses the selected storyboard part and the existing board undo log', async ()
   const part = board.now!.parts.find(p => p.keep)!;
   s.point = { at: part.from, part: part.id, label: board.names[part.id] };
   await send('Remove this');
-  const undo = await screen.findByRole('button', { name: 'Undo' });
+  const undo = await screen.findByRole('button', { name: /^Undo / });
   expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(false);
   expect(app.client.say).not.toHaveBeenCalled();
   await fireEvent.click(undo);

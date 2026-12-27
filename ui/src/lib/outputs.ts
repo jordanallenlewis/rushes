@@ -75,9 +75,9 @@ export function bytes(n: number | null | undefined): string {
 /** Where a file is served: images and videos through preview, the rest through the file endpoint. */
 export function fileUrl(c: Client, take: string, profile: string, path: string, download = false): string {
   // preview() refuses an empty, absolute or dot segment: such a name gets no link
-  if (previewable(path) && !download) return c.preview(take, profile, path) ?? 'about:blank';
+  if (previewable(path)) return c.preview(take, profile, path) ?? 'about:blank';
   const name = path.replace(/^out\//, '');
-  return previewable(path) ? (c.preview(take, profile, path) ?? 'about:blank') : c.media(take, profile, `file/${encodeURIComponent(name)}`, download ? { download: 1 } : {});
+  return c.media(take, profile, `file/${encodeURIComponent(name)}`, download ? { download: 1 } : {});
 }
 /** A link to share or paste: the same URL without the session token (the browser's cookie carries it). */
 export function shareLink(url: string): string {
@@ -163,7 +163,7 @@ export function outputItems(files: OutputFile[], draft = false, choose = false):
   if (g.thumbnails?.length) items.push({ id: 'thumbnails', kind: 'thumbnails', label: 'Thumbnails', group: 'Package', files: g.thumbnails, thumb: first });
   if (g.captions?.length) items.push({ id: 'captions', kind: 'captions', label: 'Captions', group: 'Package', files: g.captions, thumb: null });
   if (g.words?.length) items.push({ id: 'words', kind: 'words', label: GROUP_TITLE.words, group: 'Package', files: g.words, thumb: null });
-  const rest = [...(g.checks ?? []), ...(g.edit ?? []), ...(g.video ?? []).filter((f) => f !== master), ...(g.other ?? [])];
+  const rest = [...(g.checks ?? []), ...(g.edit ?? []), ...(g.video ?? []).filter((f) => f !== master), ...(g.other ?? []), ...(g.words ?? []).filter(f => f.kind === 'json')];
   for (const f of rest) items.push({ id: f.path, kind: f.kind === 'image' ? 'image' : 'file', label: FILE_LABEL[f.path] ?? fileName(f.path), group: 'Files', files: [f], thumb: f.kind === 'image' ? f.path : null });
   return items;
 }
@@ -207,7 +207,7 @@ export function generatedNote(text: string | undefined): string {
 }
 
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */
-export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+export interface ThumbnailInfo { text?: string; source_t?: number; file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
 /** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
 export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
   try {
@@ -227,23 +227,17 @@ export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: 
   return { text: 'Passes checks', bad: false };
 }
 
-/** One line of the Quick Export menu. No `files` and not `soon`: nothing in this run fits it. */
-export interface ExportChoice { id: string; label: string; detail: string; files: OutputFile[]; soon: boolean }
-/**
- * What "Export…" offers for a row. The master gets the presets: the ones a file of this run already satisfies save
- * it, the ones that need a new encode are marked as coming. Everything else saves its files.
- */
-export function exportChoices(item: OutputItem, all: OutputFile[]): ExportChoice[] {
-  if (item.id === 'out/master.mp4') {
-    const shorts = grouped(all).shorts ?? [];
-    return [
-      { id: 'youtube', label: 'YouTube', detail: `The master as it is, ${bytes(item.files[0]?.size)}`, files: item.files, soon: false },
-      { id: 'vertical', label: 'Shorts / vertical', detail: shorts.length ? `${shorts.length} ${shorts.length === 1 ? 'clip' : 'clips'}` : 'No Shorts in this run', files: shorts, soon: false },
-      { id: 'prores', label: 'ProRes master', detail: 'Needs a new encode', files: [], soon: true },
-      { id: 'small', label: 'H.264 small', detail: 'Needs a new encode', files: [], soon: true },
-    ];
+/** A download name, never a path. Leave room for the extension on common filesystems. */
+export function videoName(title: string): string {
+  const clean = title.replace(/[<>:"/\\|?*\p{Cc}]/gu, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/\.mp4$/i, '').replace(/^[. ]+|[. ]+$/g, '');
+  const encoder = new TextEncoder();
+  let base = '';
+  for (const ch of clean) {
+    if (encoder.encode(base + ch).length > 240) break;
+    base += ch;
   }
-  return item.files.map((f) => ({ id: f.path, label: /^out\/short_/.test(f.path) ? 'Shorts / vertical' : `Save ${fileName(f.path)}`, detail: bytes(f.size), files: [f], soon: false }));
+  return (base.trim() || 'Video') + '.mp4';
 }
 
 /** Where a file is on disk, when the run's folder is known: the separator follows the folder's own. */

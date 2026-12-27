@@ -31,7 +31,7 @@ test('outputs: the words for the upload say what is generated in the video', asy
 test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('#/take/sample-take/talking-head/outputs');
-  await expect(page.getByRole('tab', { name: /Outputs/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Export' })).toHaveAttribute('aria-selected', 'true');
   const list = page.getByRole('navigation', { name: 'Outputs' });
   const row = (name: RegExp) => list.getByRole('button', { name });
   const pane = page.locator('section.pane');
@@ -46,20 +46,17 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
   await expect(pane.locator('.grid3 img')).toHaveCount(3);
   await expect(pane).toContainText('Fails contrast');
   await expect(pane).toContainText('Passes checks');
-  await expect(pane.getByText('Best', { exact: true })).toHaveCount(1);
+  await expect(pane.getByText('In use', { exact: true })).toHaveCount(1);
 
   await row(/^Title, description, tags/).click();
-  await expect(pane.getByText('Welcome to the sample take')).toBeVisible();
+  await expect(pane.getByLabel('Title', { exact: true })).toHaveValue('Welcome to the sample take');
   await expect(pane).toContainText('talking head');
   await pane.getByRole('button', { name: 'Copy the title' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Welcome to the sample take');
 
   await row(/^Captions/).click();
   await expect(pane).toContainText('Welcome to this short sample');
-  await pane.getByRole('button', { name: 'Export…' }).click();
-  const menu = page.getByRole('menu', { name: 'Quick export' });
-  await expect(menu.getByRole('menuitem')).toHaveCount(2);
-  const [saved] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem', { name: /Save captions\.srt/ }).click()]);
+  const [saved] = await Promise.all([page.waitForEvent('download'), pane.getByRole('link', { name: 'Save captions' }).click()]);
   expect(saved.suggestedFilename()).toBe('captions.srt');
   expect(saved.url()).toContain('/file/captions.srt');
   // the other format: the link is about the file that is chosen, without the session token
@@ -72,12 +69,12 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
 
   await expect(list.locator('details.checks summary')).toHaveText(/\d+ of \d+ checks passed/);
   await expect(row(/timeline\.edl/)).toBeHidden();
-  await list.getByText('More files').click();
+  await list.getByText('For other programs').click();
   await expect(row(/timeline\.edl/)).toBeVisible();
   await page.keyboard.press('1');
-  await expect(page.getByRole('tab', { name: /Run/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Edit' })).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('3');
-  await expect(page.getByRole('tab', { name: /Outputs/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Export' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('run switcher: every run of the take with its profile, status and time, newest first (#16)', async ({ page }) => {

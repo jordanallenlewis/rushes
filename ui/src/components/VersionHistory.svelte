@@ -9,7 +9,7 @@
 
   // Each kept version of the project (#43): pick two to play side by side, or go back to one. Going back restores
   // that version's edits and outputs as a new version.
-  let { take, profile, versions, onreverted }: { take: string; profile: string; versions: Version[]; onreverted?: () => void } = $props();
+  let { take, profile, versions, onreverted, expanded = false }: { expanded?: boolean; take: string; profile: string; versions: Version[]; onreverted?: () => void } = $props();
 
   let open = $state(false); // closed, so the finished video keeps the space on the run screen
   let picked = $state<number[]>([]);
@@ -52,8 +52,8 @@
 </script>
 
 <section class="versions" aria-label="Versions">
-  <button class="summary" aria-expanded={open} aria-controls="version-rows" onclick={() => (open = !open)}><span>Versions</span> <span class="num">{versions.length}</span><Icon name={open ? 'up' : 'down'} size={12} /></button>
-  <div id="version-rows" class="body" hidden={!open}>
+  {#if !expanded}<button class="summary" aria-expanded={open} aria-controls="version-rows" onclick={() => (open = !open)}><span>Versions</span> <span class="num">{versions.length}</span><Icon name={open ? 'up' : 'down'} size={12} /></button>{/if}
+  <div id="version-rows" class="body" hidden={!open && !expanded}>
   {#if !versions.length}
     <p class="quiet">Each run that renders keeps a version here.</p>
   {:else}

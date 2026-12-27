@@ -1,11 +1,11 @@
 <script lang="ts">
-  // The decision list: the primary surface of Review. One 52 px row per decision; the row's state is a 2 px bar on
-  // its left. Keep and reject are keys on the selected row (A, R); the two buttons show on hover, focus and the
-  // selected row, and always on touch.
-  import { flip } from 'svelte/animate';
+  import { MusicPreview } from '../lib/musicPreview.svelte';
+  import type { Session } from '../lib/session.svelte';
+  import type { Snippet } from 'svelte';
+  import { decisionQuestion } from '../lib/conversation';
+  import { alternative, type Change } from '../lib/changes';
   import type { Decided } from '../lib/agentModel';
-  import { reducedMotion } from '../lib/motion';
-  import { FILTERS, filterDecisions, isUnsure, rowState, type FilterId } from '../lib/reviewFilters';
+  import { isUnsure, rowState, inVideo } from '../lib/reviewFilters';
   import type { Decision, FeedbackState } from '../lib/reviewModel';
   import { outdated, tally } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
@@ -17,9 +17,8 @@
     fb,
     applied = {},
     next = [],
-    filter = $bindable('all'),
+    checks = [], parts, extra, s, onanswered, onuse, onpreview, preview, partsOpen = false,
     agent = new Map(),
-    worth = new Set(),
     picture,
     onseek,
     onvote,
@@ -30,65 +29,87 @@
     fb: FeedbackState;
     applied?: Record<string, string>;
     next?: string[];
-    filter?: FilterId;
+    checks?: Decision[];
+    s?: Session;
+    onanswered?: () => void;
+    parts?: Decision[];
+    extra?: Snippet;
+    onuse?: (d: Decision, change: Change) => void;
+    onpreview?: (d: Decision, change: Change | null) => void;
+    preview?: Change | null;
+    partsOpen?: boolean;
     /** The agent's own account of a decision, by decision id (how sure it was). */
     agent?: Map<string, Decided>;
-    /** Ids of the decisions the agent would have you look at. */
-    worth?: Set<string>;
     /** The address of a picture for a decision without words; null when there is none to show. */
     picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
   } = $props();
 
-  const visible = $derived(filterDecisions(list, filter, agent, worth));
-  const counts = $derived(tally(fb, list));
-  const badge = $derived<Partial<Record<FilterId, number>>>({ worth: worth.size, unsure: list.filter((d) => isUnsure(agent.get(d.id))).length });
-  const currentId = $derived(current >= 0 ? list[current]?.id : undefined);
+  const music = new MusicPreview();
+  $effect(() => () => music.stop());
 
-  let box = $state<HTMLOListElement | null>(null);
-  $effect(() => {
-    const id = currentId;
-    if (!id || !box) return;
-    const el = box.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
-    if (r.top < b.top || r.bottom > b.bottom) el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
-  });
-  function filterKey(e: KeyboardEvent) {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    e.stopPropagation();
-    const at = FILTERS.findIndex((f) => f.id === filter);
-    filter = FILTERS[(at + (e.key === 'ArrowRight' ? 1 : -1) + FILTERS.length) % FILTERS.length].id;
-    const tabs = (e.currentTarget as HTMLElement).parentElement;
-    requestAnimationFrame(() => tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+  function answer(d: Decision, change?: Change | null, keep = false) {
+    music.stop();
+    if (change && onuse) onuse(d, change);
+    else onvote(d, keep ? 'approve' : 'reject');
+    onanswered?.();
   }
+
+  const counts = $derived(tally(fb, list));
+  const currentId = $derived(list[current]?.id);
+  // An autosave or a new cut can replace the rows while someone is working through them.
+  const opened = $state<Record<string, boolean>>({});
+  $effect(() => { opened.Parts = partsOpen; });
+  const groups = $derived([
+    { name: 'Parts', rows: parts ?? list.filter(d => inVideo(d, fb)) },
+    { name: 'Left out', rows: list.filter(d => d.kind === 'trim' || (['cut', 'removed'].includes(d.kind) && !inVideo(d, fb))) },
+    { name: 'Sound', rows: list.filter(d => d.kind === 'sound') },
+    { name: 'Look', rows: list.filter(d => ['graphic', 'overlay', 'move', 'picture', 'chapter'].includes(d.kind)) },
+    { name: 'Captions', rows: list.filter(d => d.kind === 'caption') },
+  ]);
 </script>
 
 <section class="dl" aria-label="Decisions">
-  <header>
-    <h2 class="label">Decisions</h2>
-    <span class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</span>
-  </header>
-  <div class="filters" role="tablist" aria-label="Which decisions to list">
-    {#each FILTERS as f (f.id)}
-      <button role="tab" aria-selected={filter === f.id} tabindex={filter === f.id ? 0 : -1} data-filter={f.id} onclick={() => (filter = f.id)} onkeydown={filterKey}>{f.label}{#if badge[f.id] != null}{' '}<span class="n num">{badge[f.id]}</span>{/if}</button>
-    {/each}
-  </div>
-  {#if !list.length}
-    <p class="empty">No decisions yet: run at least up to the cut.</p>
-  {:else if !visible.length}
-    <p class="empty">{filter === 'worth' ? 'No review decisions were flagged for a closer look.' : filter === 'unsure' ? 'No review decisions were marked unsure.' : 'No decisions of this kind.'}</p>
-  {:else}
-    <ol bind:this={box}>
-      {#each visible as d (d.id)}
+  {#each checks as d (d.id)}
+    {@const a = agent.get(d.id)}
+    {@const still = picture?.(d)}
+    {@const choice = a?.rejected.find(r => alternative(d, r))}
+    {@const other = choice && alternative(d, choice)}
+    {@const trying = !!other && preview?.id === other.id}
+    <article data-check={d.id}>
+      <button class="question" onclick={() => onseek(d)}>
+        {#if still}<img alt="" src={still} loading="lazy" />{/if}
+        <span><small class="num">{d.label} · {fmtTime(d.t0)}</small>
+          {d.reason?.endsWith('?') ? d.reason : a ? decisionQuestion(a).ask : d.stale || outdated(fb, d) ? 'Does this still fit the new cut?' : d.text}
+        </span>
+      </button>
+      {#if choice}
+        <div class="choice">{choice.label}
+          {#if choice.scale != null && other && onpreview}<button class="btn sm ghost" aria-pressed={trying} onclick={() => onpreview?.(d, trying ? null : other)}>{trying ? 'Show original' : 'Preview'}</button>
+          {:else if s && choice.track && choice.track !== 'none'}<button class="btn sm ghost" onclick={() => music.listen(s!, choice.track!)}>{music.playing === choice.track ? 'Stop' : 'Listen'}</button>{/if}
+        </div>
+      {:else}
+        <div class="choice">{d.kind === 'removed' ? 'Bring this part back' : d.kind === 'cut' ? 'Leave this part out' : 'Remove ' + d.label.toLowerCase()}</div>
+      {/if}
+      <div class="answers">
+        <button class="btn" onclick={() => answer(d, null, true)}>Keep</button>
+        <button class="btn" title={other?.label ?? (d.kind === 'removed' ? 'Bring back' : 'Remove ' + d.label)} onclick={() => answer(d, other)}>Use that instead</button>
+      </div>
+    </article>
+  {/each}
+  {@render extra?.()}
+  {#each groups as group (group.name)}
+    {#if group.rows.length}
+    <details bind:open={opened[group.name]}>
+      <summary>{group.name} <span class="num">{group.rows.length}</span></summary>
+      <ol>
+      {#each group.rows as d (d.id)}
         {@const v = fb.votes[d.id]}
         {@const state = rowState(fb, d)}
         {@const a = agent.get(d.id)}
         {@const still = d.shot ? picture?.(d) ?? null : null}
-        <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
+        <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
           <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
@@ -112,21 +133,27 @@
           </span>
         </li>
       {/each}
-    </ol>
-  {/if}
+      </ol>
+    </details>
+    {/if}
+  {/each}
+  <p class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</p>
 </section>
 
 <style>
-  .dl { flex: 1; container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
-  header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--h-md); padding: var(--s-2) var(--s-5) 0; }
-  /* larger text: the counts go under the heading instead of out of the pane */
-  header { flex-wrap: wrap; column-gap: var(--s-4); row-gap: 0; }
-  .tally { color: var(--c-muted); font-size: var(--fs-sm); }
-  .filters { flex: none; display: flex; flex-wrap: wrap; padding: var(--s-2) var(--s-2) var(--s-4); border-bottom: 1px solid var(--c-line); }
-  .filters button { display: inline-flex; align-items: center; gap: var(--s-1); height: var(--h-xs); padding: 0 var(--s-3); border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
-  .filters button:hover { color: var(--c-text); }
-  .filters button[aria-selected='true'] { background: var(--c-hover); color: var(--c-text); }
-  .n { color: var(--c-faint); }
+  .dl { flex: 1; container-type: inline-size; min-width: 0; overflow: auto; background: var(--c-surface); }
+  article { padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
+  .question { display: flex; align-items: center; gap: var(--s-4); text-align: left; color: inherit; background: transparent; border: 0; padding: 0; width: 100%; }
+  .question small { display: block; color: var(--c-muted); }
+  .question img { width: min(32%, 120px); aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); }
+  .choice, .answers { display: flex; gap: var(--s-2); align-items: center; margin-top: var(--s-3); }
+  .choice { justify-content: space-between; color: var(--c-muted); }
+  .answers button { flex: auto; }
+  summary { padding: var(--s-4) var(--s-5); cursor: pointer; border-bottom: 1px solid var(--c-line); }
+  summary:hover, .question:hover { background: var(--c-hover); }
+  summary span { float: right; color: var(--c-muted); }
+  .tally { padding: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
+  @media (pointer: coarse) { .btn, summary { min-height: var(--h-touch); } }
   ol { flex: 1; min-height: 0; margin: 0; padding: var(--s-2) 0; overflow: auto; list-style: none; }
   .dec { position: relative; display: flex; align-items: stretch; min-height: 52px; transition: background-color var(--m-fast) var(--ease); }
   /* the state bar: open, kept, rejected */
@@ -165,11 +192,7 @@
   .yn:hover { background: color-mix(in oklch, var(--c-text) 12%, transparent); color: var(--c-text); }
   .yn[aria-pressed='true'] { color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-text); }
   .ro { padding: 0 var(--s-3); color: var(--c-faint); font-size: var(--fs-sm); }
-  .empty { padding: var(--s-6) var(--s-5); color: var(--c-muted); }
   @media (pointer: coarse) {
-    header { height: auto; padding-top: var(--s-4); }
-    .filters { gap: var(--s-4); padding-right: var(--s-4); padding-left: var(--s-4); }
-    .filters button { height: var(--h-touch); min-width: var(--h-touch); }
     .dec { gap: var(--s-4); padding: var(--s-2) var(--s-4); }
     .dec::before { left: var(--s-2); }
     .body { min-height: var(--h-touch); padding-right: 0; padding-left: var(--s-4); }
@@ -179,7 +202,5 @@
   }
   /* a phone: one row of kinds that slides sideways, so the first decision is in view under the picture */
   @media (max-width: 600px) {
-    .filters { flex-wrap: nowrap; gap: var(--s-1); padding-block: 0; overflow-x: auto; scrollbar-width: none; }
-    .filters button { flex: none; }
   }
 </style>

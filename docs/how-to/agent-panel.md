@@ -1,8 +1,7 @@
 # Talk to the Agent
 
-Choose **Agent** on Storyboard, Run or Review. On Storyboard and Review the top of the panel shows the current step and
-what comes next; on Run that line is above the video.
-On a phone the Agent button counts open questions. **Pause** stays available while work continues.
+On **Edit**, the conversation sits below the selection or the questions in **To check**.
+The line above the picture shows build progress. On a phone, open the sheet below the picture to answer a question. **Pause** stays available while work continues.
 A required sign-off stops the run. Choose **Sign off** to review that group.
 
 The conversation starts at the top and follows new messages as it fills up. Expand **steps completed** for

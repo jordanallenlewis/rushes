@@ -3,6 +3,7 @@
   // words), what it is not sure about, what it asks, and a box to talk to it. Routine choices fold into one quiet line;
   // a single open question follows the history, beside the answer box.
   import { tick, untrack } from 'svelte';
+  import { shell } from '../lib/shell.svelte';
   import { app } from '../lib/app.svelte';
   import type { CopilotLevel } from '../lib/types';
   import type { Session } from '../lib/session.svelte';
@@ -89,9 +90,19 @@
   const settledOn = $derived(strategy?.decisions.filter(d => d.chosen && !boardAsks.includes(d)) ?? []);
   const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
   const decisions = $derived(a.decisions.filter(d => !s.board && unsure(d) && asking).reverse());
-  const doubts = $derived(decisions.filter(d => !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
+  const doubts = $derived(decisions.filter(d => !s.review?.joined.has(d.id) && !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
   const remaining = $derived(Number(!!offer) + boardAsks.length + questions.length + doubts.length);
   $effect(() => { count = remaining + Number(blocking); });
+  // Share the conversation's unresolved choices and the exact same answer operations with Edit.
+  $effect(() => {
+    s.questions = [
+      ...questions.map(q => ({ id: q.id, ask: wording(q), choices: choices(q), answer: (value: string) => answer(value, value, q) })),
+      ...doubts.map(d => {
+        const q = decisionQuestion(d);
+        return { id: key(d), at: d.video_t ?? undefined, ask: q.ask, choices: [q.keep, q.remove], answer: (value: string) => decide(d, value) };
+      }),
+    ];
+  });
   const plan = $derived(boardAsks[0]);
   const ask = $derived(questions[0]);
   const doubt = $derived(doubts[0]);
@@ -179,7 +190,7 @@
       });
     }
   }
-  function answer(value: string, words = value) {
+  function answer(value: string, words = value, ask = questions[0]) {
     if (!ask) return;
     if (ask.default && option(value, [ask.default, 'Keep it'])) return close(ask.id, 'Kept: ' + lower(ask.default));
     const subject = questionLabel(ask);
@@ -454,7 +465,7 @@
     {@const lines = item.op.say.split('\n')}
     {#if lines.length > 1}<div class="msg you">{lines.slice(0, -1).join('\n')}</div>{/if}
     <div class="msg enter"><p class:off>{lines.at(-1)}.</p>
-      <div class="acts"><button class="btn sm" disabled={readOnly} onclick={() => off ? s.board?.putBack(item.op.op) : s.undoOnBoard(item.op.op)}>{off ? 'Put back' : 'Undo'}</button></div>
+      <div class="acts"><button class="btn sm" disabled={readOnly} aria-label={(off ? 'Put back ' : 'Undo ') + item.op.say} onclick={() => off ? s.board?.putBack(item.op.op) : s.undoOnBoard(item.op.op)}>{off ? 'Put back' : 'Undo'}</button></div>
     </div>
   {/if}
 {/snippet}
@@ -534,7 +545,7 @@
   {#if target}
     {#key target.id}
       <div class="msg enter" role="group" aria-label={target.label} data-question data-testid="agent-question" tabindex="-1">
-        <small>Optional, {answered + 1} of {answered + remaining}. {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
+        <small>{#if shell.slots.checks != null}To check ({shell.slots.checks + count}).{:else}Optional, {answered + 1} of {answered + remaining}.{/if} {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
         {#if offer}
           <p>{offer.about}: “{offer.chosen}”, the same answer in your last {offer.times} videos. Should I always do it like this and stop asking?
             <span class="why">{offer.own ? `It goes into your profile ${offer.name}. You can change it there.` : `The profile you use stays as it is. I make your own from it: ${offer.name}.`}</span></p>
@@ -607,7 +618,7 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} question={s.review && shell.tab(undefined, 'decisions') === 'decisions' && (ask || doubt) && !offer ? undefined : question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before applying." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />

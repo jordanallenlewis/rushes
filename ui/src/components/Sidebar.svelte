@@ -2,13 +2,13 @@
   // The sidebar: where you are in the app. Projects (and the recent ones, each with its state as a dot), Settings, and
   // at the foot the runs that are going and the version. It folds to a rail of icons; a phone gets the same list as a sheet.
   import { onMount } from 'svelte';
-  import { app } from '../lib/app.svelte';
+  import { app, hashFor } from '../lib/app.svelte';
   import { rememberRow, rowSeen } from '../lib/capsSeen';
   import { commands } from '../lib/commands.svelte';
   import { projectState } from '../lib/home';
   import { dragRegion } from '../lib/platform';
   import { projectName } from '../lib/projects';
-  import { leadRun, runTime, type RunRow } from '../lib/runs';
+  import { leadRun, runTime, viewOf, type RunRow } from '../lib/runs';
   import { hub } from '../lib/hub.svelte';
   import { shell } from '../lib/shell.svelte';
   import { uploads } from '../lib/uploads.svelte';
@@ -29,7 +29,7 @@
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
-        const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
+        const href = run || !app.caps.new_take ? hashFor({ view: run ? viewOf(run) : 'edit', take: t.take, profile }) : `#/new/${encodeURIComponent(t.take)}`;
         return { take: t.take, name: projectName(t.take, run, t).name, state: state.label, kind: state.kind, href, at: (run && runTime(run)) || t.updated || 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.kind === 'review') - Number(a.kind === 'review') || Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))

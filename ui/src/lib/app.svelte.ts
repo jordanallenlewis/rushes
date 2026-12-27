@@ -7,7 +7,7 @@ import { notices } from './notices.svelte';
 import { plainError } from './plainError';
 import type { Capabilities } from './types';
 
-export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'styles' | 'storyboard' | 'run' | 'review' | 'outputs';
+export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'styles' | 'edit' | 'export' | 'storyboard' | 'run' | 'review' | 'outputs';
 export interface Route {
   view: View;
   take: string | null;
@@ -42,8 +42,9 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
   if (parts[0] === 'settings') return { view: 'settings', take: null, profile: 'talking-head', section: parts[1] || undefined };
   if (parts[0] === 'take' && parts[1]) {
-    const view = (['storyboard', 'review', 'outputs'] as const).find((v) => v === parts[3]) ?? 'run';
-    return { view, take: parts[1], profile: parts[2] || 'talking-head' };
+    const view = parts[3] === 'export' || parts[3] === 'outputs' ? 'export' : 'edit';
+    const section = parts[3] === 'storyboard' ? 'parts' : parts[4];
+    return { view, take: parts[1], profile: parts[2] || 'talking-head', ...(section ? { section } : {}) };
   }
   return { view: 'takes', take: null, profile: 'talking-head' };
 }
@@ -55,7 +56,9 @@ export function hashFor(r: Partial<Route>): string {
   if (r.view === 'setup') return r.section === 'reports' ? '#/setup/reports' : '#/setup';
   if (r.view === 'hardware') return '#/hardware';
   if (!r.take || r.view === 'takes') return '#/';
-  return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
+  const page = r.view === 'outputs' || r.view === 'export' ? 'export'
+    : r.view === 'storyboard' || (r.view === 'edit' && r.section === 'parts') ? 'edit/parts' : 'edit';
+  return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${page}`;
 }
 
 class AppState {
@@ -72,7 +75,15 @@ class AppState {
 
   async init(): Promise<void> {
     if (typeof window !== 'undefined') {
-      window.addEventListener('hashchange', () => (this.route = parseHash(location.hash)));
+      const navigate = () => {
+        this.route = parseHash(location.hash);
+        if (this.route.view === 'edit' || this.route.view === 'export') {
+          const hash = hashFor(this.route);
+          if (hash !== location.hash) history.replaceState(history.state, '', hash);
+        }
+      };
+      window.addEventListener('hashchange', navigate);
+      navigate();
       // Keep the token out of the address bar once read (the cookie and the client carry it).
       if (this.client.token && history.replaceState) {
         const u = new URL(location.href);
@@ -131,7 +142,7 @@ class AppState {
   }
 
   go(r: Partial<Route>): void {
-    location.hash = hashFor({ ...this.route, ...r });
+    location.hash = hashFor({ ...this.route, ...(r.view ? { section: undefined } : {}), ...r });
   }
 
   /** A short confirmation, or what went wrong. One follow-up action, such as Undo after a delete, makes it stay longer. */

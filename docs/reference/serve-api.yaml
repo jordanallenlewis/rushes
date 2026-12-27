@@ -2491,7 +2491,10 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [undo, redo, back, name, forget]}
+                action: {enum: [undo, redo, back, name, forget, export]}
+                frame: {type: number, minimum: 0, description: "With text, keep this moment of the chosen thumbnail."}
+                field: {enum: [title, description, thumbnail, text, frame], description: "For export, one choice for the next build. The edits list returns these in export."}
+                value: {type: [string, number], description: "Literal text, an existing thumbnail number or a source time in seconds."}
                 op: {type: string, description: "the change or named version; without it undo and redo take the last one, back also takes `start`"}
                 name: {type: string, minLength: 1, maxLength: 80, description: "for `name`: what this state is called"}
                 agreed: {type: array, items: {type: string}, description: "later changes that may be undone with it"}

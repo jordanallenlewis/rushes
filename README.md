@@ -79,6 +79,7 @@ If Rushes saved you an edit, a star helps others find it.
 
 | Part | What Rushes does |
 |---|---|
+| **Studio** | On Edit, check suggestions beside the picture and switch between parts and the timeline. On Export, save the video under its title and choose the thumbnail and upload text. |
 | **Storyboard** | See the video as a sketch, show the real pages you name, find free footage with its source and terms, and change it before anything is rendered |
 | **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
 | **Sound** | A cleaner voice, even loudness, music and effects |

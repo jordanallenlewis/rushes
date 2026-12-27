@@ -70,6 +70,26 @@
   <p class="said" role="status">{h.said}</p>
 
   <div class="scroll">
+    {#if s.proposed}
+      <section class="pad">
+        <h3>Next update</h3>
+        {#each s.rejections as [id] (id)}
+          {@const d = s.decisions?.find(x => x.id === id)}
+          <p class="line">{d?.kind === 'removed' ? 'Bring back' : 'Remove'} {d?.label ?? id}
+            {#if !readOnly}<button class="btn sm ghost" onclick={() => s.edit((fb, changes) => {
+              const votes = { ...fb.votes };
+              delete votes[id];
+              return { fb: { ...fb, votes }, changes };
+            }, id)}>Undo</button>{/if}
+          </p>
+        {/each}
+        {#each s.changes as change (change.id)}
+          <p class="line">{change.label}
+            {#if !readOnly}<button class="btn sm ghost" onclick={() => s.edit((fb, changes) => ({ fb, changes: changes.filter(x => x.id !== change.id) }), change.id)}>Undo</button>{/if}
+          </p>
+        {/each}
+      </section>
+    {/if}
     {#if h.failed && !view}<p class="muted pad">The history could not be read: {h.failed}</p>{/if}
     {#if view && (waits || !view.written)}
       <div class="waits">

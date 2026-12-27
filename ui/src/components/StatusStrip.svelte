@@ -9,9 +9,10 @@
   import Icon from './Icon.svelte';
 
   let {
-    s, oncancel, onanswer, oncontrol, summary, detailsOpen = false, allSigned = false, busy = false,
+    s, onupdate, ondetails, expanded, oncancel, onanswer, oncontrol, summary, detailsOpen = false, allSigned = false, busy = false,
     ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
+    onupdate?: () => void; ondetails?: () => void; expanded?: boolean;
     s?: Session; oncancel?: () => void; onanswer?: () => void;
     oncontrol?: () => void; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onboard?: () => void; onreview: () => void;
@@ -21,8 +22,11 @@
     readOnly?: boolean;
   } = $props();
   const finalCheck = $derived(!!summary.failure?.checks);
-  // Review owns Apply, Outputs owns Export, and the storyboard owns its build action.
-  const main = $derived(!s || app.route.view === 'run');
+  const main = $derived(!s || app.route.view === 'edit');
+  const pending = $derived(s?.unbuilt ?? 0);
+  const estimate = $derived(Math.max(s?.previewSeconds ?? 0, s?.edits.view?.waiting?.seconds ?? 0));
+  const changes = $derived(pending + (pending === 1 ? ' change' : ' changes') + ' not in the video yet.' +
+    (estimate > 0 ? ' About ' + (estimate < 45 ? Math.ceil(estimate) + ' s.' : Math.round(estimate / 60) + ' min.') : ''));
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
   const progress = $derived(summary.progress);
@@ -33,6 +37,7 @@
     if (going || summary.needsYou) return summary.headline;
     if (unmade) return 'Your change is saved. The video was not made.';
     if (summary.failure) return s?.applying ? 'Your change is saved. ' + summary.headline : summary.headline;
+    if (pending) return changes;
     if (shell.doing && summary.kind === 'idle') return shell.doing;
     if (fresh) return 'New video ready' + (s?.ready ? ` · ${s.ready} change${s.ready === 1 ? '' : 's'}` : '');
     if (s && summary.kind === 'idle' && (!s.runKnown || (!s.run.run && s.conn !== 'norun'))) return 'Loading…';
@@ -83,16 +88,21 @@
   }
 </script>
 
-<section class="status-strip {summary.kind}" class:run={app.route.view === 'run'}>
+<section class="status-strip {summary.kind}" class:run={app.route.view === 'edit'}>
   <div class="top" role="status">
     <div class="line">
       {#if summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'failed'}<span class="status-pill">{summary.pill.label}</span>{/if}
-      <h1 class="num" role={summary.failure ? 'alert' : undefined} title={title}>{title}{#if !unmade && summary.checks?.length}. <a
-        href={`#/take/${encodeURIComponent(s?.take ?? '')}/${encodeURIComponent(s?.profile ?? '')}/outputs`}
+      <h1 class="num" role={summary.failure ? 'alert' : undefined} title={title}>{title}{#if !unmade && summary.checks?.length}{title.endsWith('.') ? ' ' : '. '}<a
+        href={`#/take/${encodeURIComponent(s?.take ?? '')}/${encodeURIComponent(s?.profile ?? '')}/export`}
         onclick={() => { if (s) s.openChecks = true; }}>{summary.pill.label.slice('Ready. '.length)}</a>{/if}</h1>
       {#if why && !(detailsOpen && summary.failure)}<span class="why" title={why}>{why}</span>{/if}
     </div>
-    {#if s?.preview && !going}<span class="effect" title={s.preview}>Apply: {s.preview.charAt(0).toLowerCase()}{s.preview.slice(1)}</span>{/if}
+    {#if pending && going}<span class="effect">{changes}</span>{/if}
+    {#if ondetails && !summary.failure}<button class="btn ghost" aria-expanded={expanded} onclick={ondetails}>Details</button>{/if}
+    {#if pending && !s?.board && onupdate && !readOnly}
+      <button class="btn" class:primary={!going} data-command="review.apply" title={s?.preview || changes}
+        disabled={busy || s?.conflict || s?.applyingNow || s?.starting || shell.slots.blocked || (going && (!app.caps.live_edit || !s?.proposed))} onclick={onupdate}>{s?.edits.view?.waiting?.approve ? 'Approve and update video' : 'Update video'}</button>
+    {/if}
     {#if s?.conflict}<button class="btn" onclick={() => s?.loadTheirs()}>Load theirs</button>{/if}
     {#if onanswer}<button class="btn" onclick={onanswer}>Answer</button>{/if}
     {#if going}
@@ -101,18 +111,18 @@
       {#if summary.kind === 'paused' && oncancel}<button class="btn ghost" aria-disabled={busy} onclick={() => !busy && oncancel?.()}>Cancel</button>{/if}
     {:else if unmade && !readOnly}
       <button class="btn" class:primary={main} disabled={busy} onclick={onretry}>Try again</button>
-    {:else if fresh && s}
+    {:else if fresh && s && !pending && app.route.view !== 'export'}
       {#if s.ready}<button class="btn ghost" onclick={() => { if (s) s.compare = true; onreview(); }}>Compare with before</button>{/if}
       <button class="btn" onclick={onoutputs}>Watch</button>
       <button class="btn ghost icon" aria-label="Dismiss new video" onclick={() => { if (s) s.ready = null; }}><Icon name="x" /></button>
-    {:else if summary.kind === 'done' && (!s || app.route.view === 'run')}
-      <button class="btn" class:primary={main} onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
+    {:else if summary.kind === 'done' && !s}
+      <button class="btn" class:primary={main} onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Export' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn" class:primary={main} disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
       {#if summary.needsYou.next === 'sign'}<button class="btn" class:primary={main} disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
       {:else if summary.needsYou.next === 'build'}<button class="btn" class:primary={main} disabled={busy} onclick={onresume}>Build</button>
-      {:else}<button class="btn" class:primary={main} onclick={onboard}>Open the storyboard</button>{/if}
+      {:else if !s?.board}<button class="btn" class:primary={main} onclick={onboard}>Review parts</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
       {#if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
