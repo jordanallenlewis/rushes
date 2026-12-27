@@ -71,10 +71,12 @@ height = 2160
 fps = 25          # 0 = the rate of your recording
 ```
 
-- A recording smaller than the size you ask for is not blown up. A 640x360 recording gives a 640x360 video. Set
-  `upscale = true` under `[render]` when a site needs the exact size.
-- When the shapes differ, `picture.fit` decides: `crop` fills the frame and cuts off the edges, `pad` adds black bars,
-  `blur` fills the bars with a blurred copy. `talking-head` crops, `screen-tutorial` pads.
+- For a smaller recording, Rushes reduces the frame size and keeps the style's shape. A 640x360 recording in a
+  1920x1080 style gives a 640x360 video. Set `upscale = true` under `[render]` when a site needs the exact size.
+- When the shapes differ, `picture.fit` decides how to fill the frame. `crop` cuts off the edges, `pad` adds black bars,
+  and `blur` fills the bars with a blurred copy. `talking-head` crops, `screen-tutorial` pads.
+  Cropping can enlarge the part you keep. If it cuts off at least a quarter of the picture, Rushes tells you how much
+  at the start of the run and in the final check. Add `--set picture.fit=blur` to keep the whole picture.
 - For an upright video, start from the profile `short-vertical` (1080x1920).
 
 ## Set the quality
