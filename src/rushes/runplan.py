@@ -184,6 +184,8 @@ def paired(*, timed: bool = True, answer_s: float | None = None) -> list[dict[st
             found = {"state": "busy" if isinstance(e, remote.WorkerBusy) else "unavailable", "why": remote.printable(str(e), 200)}
         else:
             found = _offer(health)
+            if remote.still_looking(health):
+                found["why"] = remote.NOT_KNOWN
             found["name"] = str(health.get("computer") or health.get("machine") or row["name"])
             cid = row["id"]
             if timed and lanes.known(cid, "upload") is None:

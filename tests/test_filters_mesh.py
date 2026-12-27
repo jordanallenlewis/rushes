@@ -25,7 +25,9 @@ def there(tmp_path, monkeypatch):
     for eng in (frames.skin_piece, frames.bokeh_piece):
         monkeypatch.setattr(eng, "_probe", lambda b: b == "cpu" or (b == "cuda" and state["ready"]))
     monkeypatch.setattr(filters, "lacking", lambda vendors: "app" if "nvidia" in vendors and not state["ready"] else "")
-    monkeypatch.setattr(hardware, "detect", lambda **kw: {"gpus": {"nvidia": {"devices": ["Example"]}}})
+    cards = {"nvidia": {"devices": ["Example"]}}
+    monkeypatch.setattr(hardware, "detect", lambda **kw: {"gpus": cards})
+    monkeypatch.setattr(hardware, "graphics", lambda: (cards, []))
     w = Running(Worker(token=TOKEN, root=tmp_path / "worker", engines=["skin/torch", "bokeh/torch"]))
     monkeypatch.setattr(w.worker, "machine", lambda: STUDIO)
     monkeypatch.setenv("RUSHES_REMOTE_URL", w.url)

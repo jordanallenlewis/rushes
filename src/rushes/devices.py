@@ -198,9 +198,8 @@ def _gpu_rows(caps: dict, usable: str | None, *, models: bool = True, export: st
     return rows
 
 
-def worker_components(backends: list[str]) -> list[dict]:
-    """Names for the worker's model devices, plus the processor and any other graphics."""
-    caps = hardware.detect(probe_encoders=False)
+def worker_components(backends: list[str], caps: dict) -> list[dict]:
+    """Names for the worker's model devices, plus the processor and any other graphics (``caps``: `hardware.detect`)."""
     components = []
     used = set()
     for backend in backends:
@@ -493,6 +492,7 @@ def _worker_row(remote: str) -> dict[str, Any] | None:
         **workers.identity(st, st.worker),
         "memory_gb": round(mem[0]) if mem else None,
         "state": st.state if st.state in ("ok", "busy") else "missing",
+        "checking": st.checking,
         "why": st.reason,
         "chosen": remote != "off",
     }

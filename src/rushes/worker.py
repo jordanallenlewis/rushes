@@ -110,6 +110,7 @@ MAX_CONNECTIONS = 64
 MAX_CONNECTIONS_PER_ADDRESS = 16
 RESERVED_CONNECTIONS = 16  # of the total, kept for addresses that have shown a pair's token since sharing started
 PROBE_S = 60.0  # how long the answer about engines and devices holds
+ANSWER_WAIT_S = 0.5  # how long a health request waits for a look at the devices that has not ended yet
 AUTHENTICATED_S = 120.0  # a paired computer may be silent this long inside a request (one that went to sleep is let go)
 
 
@@ -870,6 +871,8 @@ class Worker:
         self._pieces, self._piece_at = 0, float("-inf")  # of footage that arrive now, and when the last one had
         self._probe_lock = threading.Lock()
         self._probed: tuple[float, dict] | None = None
+        self._names_lock = threading.Lock()
+        self._names: tuple[bool, list[dict]] = (False, [])  # the devices by name, and whether all of them are known
         self.tidier = copies.Tidier(lambda: self.store, _log)
         if clean:  # a shared computer cleans only once it holds the folder and its port (`Sharing.start`)
             self.clean()
@@ -909,7 +912,8 @@ class Worker:
             return {}
 
     def _probe_engines(self) -> None:
-        """What each engine can run on here: seconds of work (it starts ffmpeg and loads the model runtimes)."""
+        """What each engine can run on here: seconds of work (it loads the model runtimes). The devices' names come after
+        it and apart from it (`_name_devices`): no work waits for a name."""
         with self._probe_lock:
             now = time.monotonic()
             if self._probed is not None and now - self._probed[0] <= PROBE_S:
@@ -932,41 +936,67 @@ class Worker:
                         materials[backend] = material
                 if materials:
                     info[eid]["cache_material"] = materials
-            from . import devices  # noqa: PLC0415
-
-            components = []
-            try:
-                components = devices.worker_components(list(mem))
-            except Exception:  # noqa: BLE001 - missing hardware details must not prevent work
-                pass
             lacking = ""
             if not any(b != "cpu" for eid in filters.ENGINES for b in (info.get(eid) or {}).get("backends", ())):
                 try:
-                    lacking = filters.lacking(hardware.detect(probe_encoders=False).get("gpus") or ())
+                    lacking = filters.lacking(hardware.graphics()[0])
                 except Exception:  # noqa: BLE001 - only a hint
                     pass
-            self._probed = (
-                now,
-                {"engines": info, "device_memory_gb": mem, "components": components, "graphics_filters": lacking},
-            )
+            self._machine = self._machine or self._read_machine()  # read here, so that no answer waits for it
+            self._probed = (now, {"engines": info, "device_memory_gb": mem, "graphics_filters": lacking})
 
-    def health(self) -> dict:
-        if self._probed is None or time.monotonic() - self._probed[0] > PROBE_S:
-            if self.pairing is None or self._probed is None:
-                self._probe_engines()
-            elif not self._probe_lock.locked():  # a paired studio waits a few seconds at most: refresh behind this answer
-                threading.Thread(target=self._probe_engines, daemon=True, name="rushes-probe").start()
+    def _name_devices(self) -> None:
+        """Names for the devices (`devices.worker_components`), once at a time. While a graphics program gives no answer the
+        names it gave before stay."""
+        probed = self._probed
+        if probed is None or not self._names_lock.acquire(blocking=False):
+            return
+        try:
+            from . import devices, hardware  # noqa: PLC0415
+
+            caps = hardware.detect(probe_encoders=False)
+            whole = not caps.get("not_known")
+            if whole or not self._names[0]:
+                self._names = (whole, devices.worker_components(list(probed[1]["device_memory_gb"]), caps))
+        except Exception as e:  # noqa: BLE001 - missing hardware details must not prevent work
+            _log(f"naming the devices: {type(e).__name__}: {e}")
+            self._names = (True, self._names[1])  # another look says the same
+        finally:
+            self._names_lock.release()
+
+    def look(self) -> None:
+        """Look at the engines and devices again: what `health` answers with."""
+        self._probe_engines()
+        self._name_devices()
+
+    def health(self, wait_s: float | None = None) -> dict:
+        """What this computer offers. ``wait_s``: answer after that long with what is known (``checking`` names the rest:
+        ``engines`` with their memory, ``devices``: the names); None waits for a first look."""
+        seen = self._probed
+        if seen is None or time.monotonic() - seen[0] > PROBE_S:
+            if wait_s is None and (self.pairing is None or seen is None):
+                self.look()
+            else:
+                if not self._probe_lock.locked():
+                    threading.Thread(target=self.look, daemon=True, name="rushes-probe").start()
+                # a paired studio refreshes behind this answer; it waits only for the first one
+                end = time.monotonic() + (wait_s or 0.0 if self.pairing is None or seen is None else 0.0)
+                while self._probed is seen and time.monotonic() < end:
+                    time.sleep(0.02)
         from . import workers  # noqa: PLC0415
 
-        probed = self._probed[1]
+        probed = self._probed[1] if self._probed is not None else None
+        checking = [k for k, missing in (("engines", probed is None), ("devices", not self._names[0])) if missing]
+        probed = probed or {"engines": {}, "device_memory_gb": {}, "graphics_filters": ""}
+        machine = (self._machine or "") if "engines" in checking else self.machine()
         # Model fetches happen outside the worker process. Refresh their cheap verified-stamp status on every health
         # request, even while the slower runtime/backend probes above stay cached for 60 seconds.
         from .engines.ports import manifest_models  # noqa: PLC0415
         from .models import model_path  # noqa: PLC0415
 
-        for eid, eng in self.engines().items():
+        for eid, eng in self.engines().items() if probed["engines"] else ():
             declared = manifest_models(eng.manifest)
-            if not declared:
+            if not declared or eid not in probed["engines"]:
                 continue
             present = []
             for model in declared:
@@ -981,9 +1011,10 @@ class Worker:
             "rushes_worker_minor": PROTOCOL_MINOR,
             "version": __version__,
             "busy": self.busy_check() or False,
-            "machine": self.machine(),
-            "computer": workers.local_name(self.machine()),
-            "components": probed.get("components", []),
+            "machine": machine,
+            "computer": workers.local_name(machine),
+            "components": self._names[1],
+            "checking": checking,
             "graphics_filters": probed.get("graphics_filters", ""),
             "engines": probed["engines"],
             "device_memory_gb": probed["device_memory_gb"],
@@ -1003,27 +1034,31 @@ class Worker:
                 gb = self.device_memory(b)
             except Exception:  # noqa: BLE001 - unknown memory is a valid answer
                 gb = None
+            if gb is None and self._probed is not None:  # it did not say this time: what it said last
+                gb = self._probed[1]["device_memory_gb"].get(b)
             out[b] = round(float(gb), 2) if isinstance(gb, (int, float)) and gb > 0 else None
         return out
 
     def machine(self) -> str:
         """The GPU's marketing name for ``rushes bench`` labels (never a host name); empty when it cannot be read."""
         if self._machine is None:
-            name = ""
-            try:
-                p = subprocess.run(  # noqa: S603 - fixed command
-                    ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    encoding="utf-8",
-                    errors="replace",
-                )
-                name = p.stdout.strip().splitlines()[0].strip() if p.returncode == 0 and p.stdout.strip() else ""
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            self._machine = name
+            self._machine = self._read_machine()
         return self._machine
+
+    @staticmethod
+    def _read_machine() -> str:
+        try:
+            p = subprocess.run(  # noqa: S603 - fixed command
+                ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return p.stdout.strip().splitlines()[0].strip() if p.returncode == 0 and p.stdout.strip() else ""
 
     # ---- blobs
     def blob(self, sha: str) -> Path:
@@ -1996,7 +2031,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if path == "/v1/readiness" and shared:
                 return self._prepare()
             if path == "/v1/health":
-                health = worker.health()
+                health = worker.health(ANSWER_WAIT_S)
                 if query.get("live") == ["1"]:
                     from .devices import meter_id  # noqa: PLC0415
                     from .utilization import meters  # noqa: PLC0415
@@ -2344,7 +2379,7 @@ class Sharing:
         url = f"https://{shown_host}:{srv.server_address[1]}"
         thread = threading.Thread(target=worker.serve, args=(srv,), daemon=True, name="rushes-share")
         thread.start()
-        threading.Thread(target=worker._probe_engines, daemon=True, name="rushes-probe").start()  # ready when asked
+        threading.Thread(target=worker.look, daemon=True, name="rushes-probe").start()  # ready when asked
         sharing = cls(worker, srv, thread, url, pairing, hold)
         threading.Thread(target=sharing._watch, daemon=True, name="rushes-share-pairs").start()
         with contextlib.suppress(OSError):

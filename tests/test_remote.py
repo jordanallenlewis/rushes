@@ -812,7 +812,7 @@ def _count_health(w: Running) -> list[int]:
     calls: list[int] = []
     real = w.worker.health
 
-    def counted() -> dict:
+    def counted(wait_s=None) -> dict:  # noqa: ANN001, ARG001 - always the whole answer
         calls.append(1)
         return real()
 

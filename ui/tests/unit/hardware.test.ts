@@ -48,6 +48,16 @@ describe('paired workers as rows', () => {
     expect(row(rows, 'paired-def456-rocm').size).toBe('');
   });
 
+  it('says that a graphics card is not known yet, never that the computer is offline', () => {
+    const cpu = { backend: 'cpu', kind: 'CPU', name: 'Example processor', memory_gb: null, on: true };
+    const rows = deviceRows(hw({ worker: { address: 'http://gpu-box.example:8477', name: 'Studio', memory_gb: null, state: 'ok', why: '', chosen: true, checking: true } }), null, on, null, [
+      paired({ checking: true, devices: [] }), paired({ id: 'def456', checking: true, devices: [cpu] }),
+    ]);
+    for (const id of ['worker', 'paired-abc123', 'paired-def456']) expect(row(rows, id)).toMatchObject({ toggles: id === 'worker' ? 'worker' : null, state: { text: 'Not known yet', tone: 'muted' } });
+    expect(row(rows, 'paired-def456-cpu').state.text).toBe('Ready');
+    expect(rows.some((r) => r.state.text === 'Offline')).toBe(false);
+  });
+
   it('says when a paired worker does not answer or runs another version, whatever its switch, and leaves out the environment one', () => {
     const rows = deviceRows(hw(), null, on, null, [
       paired({ state: 'missing', devices: [] }),

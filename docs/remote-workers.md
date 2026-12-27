@@ -265,6 +265,13 @@ health requests skip sampling, and live samples never enter the worker health ca
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
 
+A worker answers within about a second, with what it knows. `checking` lists what it still looks up: `engines` (what its
+graphics card can do) or `devices` (the names). The client asks again until the engines are known, at most for the probe
+timeout, and then uses what this worker said last; with nothing to go by, the studio shows the graphics card as "Not
+known yet" and a run works without it. The programs that name the graphics cards (`vulkaninfo`, `nvidia-smi`,
+`rocminfo`) run apart from the answer. One that takes longer than 10 seconds is ended with everything it started, its
+last good answer stays, and it is asked again after a minute.
+
 A worker's processor is a device of its own beside its GPU, with its own switch on the Hardware page. It takes pieces of
 work that need no model: the second half of a matte piece (`matte_finish/tiles`), while this computer finishes
 another one, and the search of a matte for frames that could have a hole (`qa_alpha/screen`). That search only names the

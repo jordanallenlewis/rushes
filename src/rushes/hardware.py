@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import procs
 from .util import find_deep_filter, log, user_cache_dir, which
 
 # The backend vocabulary, in one place.
@@ -92,6 +93,62 @@ def _cmd_bounded(args: list[str], timeout: int = 10) -> str:
     return out[0] if out else ""
 
 
+CHECK_S = 10.0  # time limit of one graphics check
+CHECK_AGAIN_S = 60.0  # after one that gave no answer in time, how long nobody asks that program again
+
+
+class Check:
+    """A program that names the graphics cards and can hang in their driver (``vulkaninfo``, ``nvidia-smi``).
+
+    It runs apart from whoever asks, once at a time for all of them, and has `CHECK_S`: then it is ended with everything
+    it started. Its last answer is kept for the times when it gives none."""
+
+    def __init__(self, *command: str) -> None:
+        self.command = list(command)
+        self._lock = threading.Lock()
+        self._kept: str | None = None
+        self._running: tuple[float, threading.Event] | None = None
+        self._late = float("-inf")
+
+    def ask(self) -> str | None:
+        """What the program says now, else what it said last; None: not known yet (it never answered in time)."""
+        with self._lock:
+            if self._running is None:
+                if time.monotonic() - self._late < CHECK_AGAIN_S:
+                    return self._kept
+                self._running = (time.monotonic(), threading.Event())
+                threading.Thread(target=self._run, args=(self._running[1],), name="rushes-check", daemon=True).start()
+            began, done = self._running
+        # a program held in the kernel cannot even be ended: the wait has an end of its own
+        done.wait(max(0.0, began + CHECK_S + 1 - time.monotonic()))
+        with self._lock:
+            return self._kept
+
+    def _run(self, done: threading.Event) -> None:
+        said, late = "", False
+        try:
+            r = procs.run_group(self.command, timeout=CHECK_S, encoding="utf-8", errors="replace")
+            said = r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            late = True
+            log(f"hardware: {self.command[0]} gave no answer in {CHECK_S:g} s and was ended")
+        except OSError:
+            pass  # it cannot start here: that is an answer
+        finally:
+            with self._lock:
+                if late:
+                    self._late = time.monotonic()
+                else:
+                    self._kept = said
+                self._running = None
+            done.set()
+
+
+_NVIDIA = Check("nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader")
+_ROCM = Check("rocminfo")
+_VULKAN = Check("vulkaninfo", "--summary")
+
+
 def _pci_vendors() -> set[str]:
     v = set()
     for p in Path("/sys/class/drm").glob("card*/device/vendor"):
@@ -152,16 +209,16 @@ def cpu_name(cpuinfo: str | None = None) -> str | None:
     return " ".join(m[1].split()) if m else (platform.processor() or None)
 
 
-def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
-    """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build).
-    ``accel`` is the profile's ``hardware.accel``: with ``cpu`` the Vulkan driver is not asked at all."""
-    from .compute import available_cores  # noqa: PLC0415
-
+def graphics() -> tuple[dict[str, dict], list[str]]:
+    """The graphics cards by vendor (`detect`'s ``gpus``), and the programs that never said what they see (`Check`)."""
     sysname, mach = platform.system(), platform.machine()
-    vendors = _pci_vendors()
+    vendors, silent = _pci_vendors(), []
     gpus: dict[str, dict] = {}
     if which("nvidia-smi"):
-        q = _cmd_bounded(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip()
+        said = _NVIDIA.ask()
+        if said is None:
+            silent.append("nvidia-smi")
+        q = (said or "").strip()
         if q and "failed" not in q.lower():
             gpus["nvidia"] = {"devices": [x.strip() for x in q.splitlines()]}
     if "0x10de" in vendors and "nvidia" not in gpus:
@@ -169,7 +226,10 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
     if "0x1002" in vendors:
         info: dict = {"devices": ["AMD GPU"]}
         if which("rocminfo"):
-            names = re.findall(r"Marketing Name:\s+(.+)", _cmd_bounded(["rocminfo"]))
+            said = _ROCM.ask()
+            if said is None:
+                silent.append("rocminfo")
+            names = re.findall(r"Marketing Name:\s+(.+)", said or "")
             info["rocm"] = True
             if names:
                 info["devices"] = sorted(set(n.strip() for n in names if "CPU" not in n))
@@ -178,8 +238,21 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
         gpus["intel"] = {"devices": ["Intel GPU"]}
     if sysname == "Darwin":
         gpus["apple"] = {"devices": [f"Apple {mach}"], "metal": mach == "arm64"}
-    # a wedged GPU driver holds vulkaninfo in the kernel for good: never wait for it, and never ask when the GPU is off
-    vk = _cmd_bounded(["vulkaninfo", "--summary"]) if accel != "cpu" and which("vulkaninfo") else ""
+    return gpus, silent
+
+
+def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
+    """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build).
+    ``accel`` is the profile's ``hardware.accel``: with ``cpu`` the Vulkan driver is not asked at all.
+    ``not_known`` names the graphics programs that have given no answer in time (`Check`)."""
+    from .compute import available_cores  # noqa: PLC0415
+
+    sysname, mach = platform.system(), platform.machine()
+    gpus, silent = graphics()
+    vk = _VULKAN.ask() if accel != "cpu" and which("vulkaninfo") else ""
+    if vk is None:
+        silent.append("vulkaninfo")
+        vk = ""
     vulkan = "deviceName" in vk
 
     ff = {"present": bool(which("ffmpeg"))}
@@ -226,6 +299,7 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
         "cpu_count": available_cores(),
         "cpu_name": cpu_name(),
         "gpus": gpus,
+        "not_known": silent,
         "vulkan": vulkan,
         "vulkan_devices": vulkan_devices(vk),
         "vaapi_device": render_node(),

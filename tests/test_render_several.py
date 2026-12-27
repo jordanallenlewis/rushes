@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -361,12 +362,15 @@ def test_progress_and_the_live_picture_go_forward(ctx, tmp_path, monkeypatch):
     assert max(inside) > 60 and max(inside) <= 240  # the windows beside each other count together
 
 
+LONG = [sys.executable, "-c", "import time; time.sleep(30)"]  # a program that runs for a while, on every system
+
+
 def test_a_failed_piece_stops_the_others(ctx, tmp_path, monkeypatch):
     def act(w):
         if w.f0 == 30:
             time.sleep(0.1)
             raise StageFailed("window 30-60: wrote 29 frames, the plan needs 30", kind="gate_failed")
-        subprocess.run(["sleep", "30"], check=True)
+        subprocess.run(LONG, check=True)
 
     fake = Fake(monkeypatch, act)
     t = time.monotonic()
@@ -376,7 +380,7 @@ def test_a_failed_piece_stops_the_others(ctx, tmp_path, monkeypatch):
 
 
 def test_an_interrupted_run_stops_every_piece(ctx, tmp_path, monkeypatch):
-    fake = Fake(monkeypatch, lambda w: subprocess.run(["sleep", "30"], check=True))
+    fake = Fake(monkeypatch, lambda w: subprocess.run(LONG, check=True))
     children, failed = procs.Children(), []
 
     def stage():
@@ -386,14 +390,16 @@ def test_an_interrupted_run_stops_every_piece(ctx, tmp_path, monkeypatch):
         except Exception as e:  # noqa: BLE001
             failed.append(e)
 
-    t = threading.Thread(target=stage)
+    t = threading.Thread(target=stage, daemon=True)
     t.start()
-    while fake.now < 4:
+    end = time.monotonic() + 20
+    while fake.now < 4 and t.is_alive() and time.monotonic() < end:
         time.sleep(0.01)
+    up = fake.now
     time.sleep(0.1)
     children.cancel()
     t.join(5)
-    assert not t.is_alive() and failed and len(fake.order) <= 8
+    assert up == 4 and not t.is_alive() and failed and len(fake.order) <= 8
 
 
 def test_the_runner_tells_the_render_what_the_other_steps_leave(ctx):

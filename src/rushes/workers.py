@@ -486,6 +486,7 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
         "source": "paired" if cfg.worker_id else "environment",
         "version": st.version,
         "state": state,
+        "checking": st.checking,  # it answers, and what its graphics card can do is not known yet
         "why": why,
         "update": side,
         "devices": devices,

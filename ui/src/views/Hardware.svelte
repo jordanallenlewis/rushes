@@ -378,6 +378,7 @@
           <p class="mono url" data-testid="worker-url">{pairedOf.address}</p>
           <p class="note">Paired: an encrypted connection to the certificate it had when you paired. It gets the footage its models need.{pairedOf.version ? ` Rushes ${pairedOf.version}.` : ''}</p>
           {#if pairedOf.state === 'missing' || pairedOf.state === 'update'}<p class="note bad"><Icon name="warn" size={12} />{pairedOf.why}</p>{/if}
+          {#if pairedOf.checking && current.state.tone === 'muted'}<p class="note" data-testid="worker-checking">It answers. What its graphics card can do is not known yet; this page looks again by itself.</p>{/if}
           {#if pairedOf.state === 'off'}<p class="note" data-testid="worker-off">Not used now: {pairedOf.why}.</p>{/if}
           {#if pairedOf.both}<p class="note" data-testid="worker-both">{sharing && !sharing.on ? 'This device uses that one. It cannot use this device while Others may use this device is off.' : pairedOf.reached === false ? 'This device uses that one. That one gets no answer from this device yet: look under Others may use this device. This changes by itself once it gets through.' : 'You may use each other.'}</p>
           {:else if pairedOf.offer}<p class="note" role="status" data-testid="worker-offer">Its screen shows <b class="mono">{pairedOf.offer}</b> now. Agree there when the number is the same.</p>

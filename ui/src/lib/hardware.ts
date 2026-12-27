@@ -114,9 +114,10 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
     const since = l?.since ?? offlineSince;
     const state: DeviceRow['state'] = env?.state === 'update' ? pairedState(env, true) : offline ? { text: since ? `Offline since ${clock(since)}` : 'Offline', tone: 'danger' }
       : !choice.worker ? { text: 'Off', tone: 'muted' }
+      : hw.worker.checking ? NOT_KNOWN
       : (busy(l) ?? (hw.worker.state === 'busy' && !l ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' }));
     rows.push({
-      id: 'worker', worker: 'env', name: model || fallback || (first ? first.backend.toUpperCase() : 'Connection'),
+      id: 'worker', worker: 'env', name: model || fallback || (first ? first.backend.toUpperCase() : hw.worker.checking ? 'Graphics card' : 'Connection'),
       kind: first?.kind || 'Remote GPU', toggles: 'worker', on: choice.worker, state, warning: null, does: '', about: '',
       ...meters(l), size: first?.memory_gb ? `${first.memory_gb} GB` : hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
     });
@@ -131,6 +132,9 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
   rows.push(...pairedRows(paired, live));
   return rows;
 }
+
+/** A computer that answers while it still looks at its graphics card: never "Offline". */
+const NOT_KNOWN: DeviceRow['state'] = { text: 'Not known yet', tone: 'muted' };
 
 /** A paired worker's state, whatever its device's switch says: one that does not answer or needs an update says so. */
 function pairedState(w: PairedWorker, on: boolean): DeviceRow['state'] {
@@ -152,7 +156,9 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
       const state = w.state === 'update' || w.state === 'off' ? w.state : reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
       return { id, ...meters(reading), state: pairedState({ ...w, state }, on) };
     }
-    if (!w.devices.length && !w.components?.length) {
+    if (w.checking && (w.state === 'ok' || w.state === 'busy')) {
+      rows.push({ ...base, ...sample(`paired-${w.id}`, true), name: 'Graphics card', state: NOT_KNOWN, kind: w.address, toggles: null, on: false, size: '' });
+    } else if (!w.devices.length && !w.components?.length) {
       rows.push({ ...base, name: 'Connection', ...sample(`paired-${w.id}`, false), kind: w.address, toggles: null, on: false, size: '' });
       continue;
     }

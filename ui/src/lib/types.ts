@@ -123,7 +123,7 @@ export interface HardwareGpu {
   id: string; name: string; kind: string; builtin: boolean; memory_gb: number | null; backend: string | null; usable: boolean;
   does: 'models_and_export' | 'models' | 'export' | 'none'; does_text: string; why: string;
 }
-export interface HardwareWorker { machine?: string; default_name?: string; address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
+export interface HardwareWorker { checking?: boolean; machine?: string; default_name?: string; address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
 export interface Hardware {
   name?: string; address?: string | null;
   graphics_mb?: number;
@@ -156,6 +156,8 @@ export interface PairedWorker {
   components?: { name: string; kind: string }[];
   id: string; address: string; name: string; source: 'paired' | 'environment'; version: string;
   state: 'ok' | 'busy' | 'missing' | 'update' | 'off'; why: string;
+  /** It answers, and what its graphics card can do is not known yet. */
+  checking?: boolean;
   /** Which computer to update when the versions differ: "this computer" or "the other device". */
   update: string | null;
   devices: { name?: string; kind?: string; backend: string; memory_gb: number | null; on: boolean }[];
