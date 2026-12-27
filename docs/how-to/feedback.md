@@ -108,6 +108,7 @@ these without a language model:
 | "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
 | "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
+| "remove the last sentence", "cut the second sentence", "drop the next line", "remove sentence 3", "remove the sentence “…”" | `sid`, that sentence of the piece it is in |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
@@ -123,6 +124,11 @@ nothing. A name ("the map", "the lower third", "piece 2") must be a decision of 
 intro" when there is none) is not understood, and the selected decision is never changed instead. When several share a
 name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
 "and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
+
+A sentence is counted in the finished video, in the order it plays, and is the same one wherever the playhead is. Only
+"previous" and "next" start from the playhead. When your words do not say exactly one ("the last two sentences", "the
+sentence about the dog"), nothing changes, `refused` is true and `ask` is the question, with the sentences it may be. The
+same goes for a note: "remove the last sentence" never cuts what is on screen at the time of the note.
 
 A place for the captions is checked against the whole video first: Rushes takes the nearest line in that part of the
 picture that stays clear of faces and of the camera picture, one line for all captions. When there is none, nothing

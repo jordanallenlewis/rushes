@@ -98,7 +98,7 @@ SECTION["cold_open"] = "cold_open"
 SECTION["split"] = "joins"
 ID_LISTS = ("sound.sfx_mute", "cut.straight_joins")  # per-take profile values that are lists of decision ids left out
 CHANGE_FIELDS = {
-    "cuts": ("edges", "words"),
+    "cuts": ("edges", "words", "sid"),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -262,6 +262,10 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             v = entry.get(f)
             if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
                 errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
+    if sec == "cuts" and act == "change" and "sid" in entry and entry["sid"] not in (e.get("sids") or []):
+        errs.append(
+            f"decision {i}: sid must be a sentence of that piece ({', '.join(map(str, e.get('sids') or [])) or 'it has none'})"
+        )
     if sec == "cold_open" and act == "change" and "sid" in entry:
         if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
             errs.append(f"decision {i}: sid must be a sentence id (work/transcript.txt)")
@@ -324,6 +328,16 @@ def _set(ed: dict, field: str, add: set | tuple = (), drop: set | tuple = ()) ->
         ed[field] = sorted(new)
 
 
+def _leave_out(ed: dict, sids: set[int]) -> list[dict]:
+    """Sentences ``edits.json`` cuts from here on, and no longer keeps."""
+    _set(ed, "cut", add=sids)
+    _set(ed, "keep", drop=sids)
+    return [
+        {"path": "cut", "op": "add", "value": sorted(sids)},
+        {"path": "keep", "op": "remove", "value": sorted(sids)},
+    ]
+
+
 def _upsert(items: list[dict], match: dict, update: dict, drop: tuple[str, ...] = ()) -> list[dict]:
     """``items`` with the one item whose ``match`` fields equal ``match`` updated (or appended), sorted canonically."""
     out, hit = [], False
@@ -362,12 +376,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         sids = {int(s) for s in e.get("sids") or []}
         if not sids:
             return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
-        _set(ed, "cut", add=sids)
-        _set(ed, "keep", drop=sids)
-        return [
-            {"path": "cut", "op": "add", "value": sorted(sids)},
-            {"path": "keep", "op": "remove", "value": sorted(sids)},
-        ], None
+        return _leave_out(ed, sids), None
     if sec == "removed" and e.get("sid") is None:  # a stretch without words: it leaves cut_spans
         return cut_spans.edit(ed, "keep_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
     if sec == "removed":
@@ -1040,6 +1049,9 @@ def apply(
             if "words" in entry:
                 more, no = _words(e, entry, ed, pack)
                 ch, why = ch + more, no
+            if "sid" in entry and not why:  # one sentence of the piece goes, the others stay
+                more, why = ([], COPY) if e.get("cold_open") else (_leave_out(ed, {int(entry["sid"])}), None)
+                ch = ch + more
         else:
             ch, why = map_decision(sec, e, entry)
         if why:
@@ -1600,7 +1612,7 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
     decided = []
     for r in res["applied"]:
         entry = entries.get(r["entry"]) or {"id": r["id"], "action": r["action"]}
-        decided.append((r["changes"], directions.describe(entry, pack).rstrip("."), r.get("by") or origin.who()))
+        decided.append((r["changes"], directions.describe(entry, pack, sentences).rstrip("."), r.get("by") or origin.who()))
     for n in res["notes"]:
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))

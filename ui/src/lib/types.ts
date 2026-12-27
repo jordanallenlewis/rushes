@@ -835,6 +835,8 @@ export interface ChangeFields {
   words?: { out?: string[]; back?: string[] };
   /** A graphic's or a B-roll span's start, output seconds. */
   time?: number;
+  /** One sentence of a kept piece to leave out (cut: ids): "remove the last sentence". */
+  sid?: number;
 }
 export interface FeedbackDecision extends ChangeFields {
   id: string;

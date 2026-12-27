@@ -222,6 +222,28 @@ def test_a_message_during_a_run_is_picked_up(root):
     assert said["waiting"][0]["state"] == "applied"
 
 
+def test_a_sentence_named_during_a_run_is_the_one_it_was_when_it_was_said(root):
+    """The run cuts the video again before it picks the message up: another sentence is the last one by then."""
+    box = Box(root, [["matte"], []])
+    box.start()
+    take = next(p for p in root.rglob("edl.json") if "draft" not in p.parts)
+    edl = json.loads(take.read_text())
+    said = [s for p in edl["pieces"] for s in p["sids"]]
+    assert len(said) > 1
+    r = box.c.post(
+        "/api/takes/take1/thread", json={"mode": "change", "text": "remove the last sentence", "at": 0.0, "during": True}
+    )
+    assert r.status_code == 202, r.text
+    for p in edl["pieces"]:  # an earlier request took it out already
+        p["sids"] = [s for s in p["sids"] if s != said[-1]]
+    edl["kept_sentences"] = said[:-1]
+    take.write_text(json.dumps(edl))
+    box.finish("matte")
+    box.until(lambda: box.waiting()[0]["state"] != "waiting")
+    answer = box.c.get("/api/takes/take1/thread").json()["data"]["messages"][-1]["text"]
+    assert "cut" not in box.edits() and "not in the video any more" in answer
+
+
 @pytest.mark.parametrize(
     ("argv", "to"),
     [

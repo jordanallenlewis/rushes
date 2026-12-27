@@ -5,8 +5,10 @@ a B-roll span's length, a piece of the cut), remove this, put this back (a remov
 the captions to a place. The grammar must account for the WHOLE direction, after "please" and end punctuation; one
 word it cannot account for ("do not", "why", "maybe", "if", "than") means it is not understood. A named target ("the
 map", "the lower third") must name a real decision, never the selected one instead. Two requests joined by "and" or
-"then" are both understood or neither is. A length is kept to what is possible (the take, the next span or piece, the
-end of the video, half a second at least) and the words say so.
+"then" are both understood or neither is. A sentence named by its place or its words ("the last sentence", "sentence 3")
+is looked up in the finished video (`rushes.sentence_ref`); when that is not clear the answer is a question and nothing
+changes. A length is kept to what is possible (the take, the next span or piece, the end of the video, half a second at
+least) and the words say so.
 
 Each request becomes a normal feedback entry (``rushes.feedback/1``) or per-take profile value, said in plain words,
 that the reviewer sees before Apply; nothing is written here. Anything it does not understand goes to the language
@@ -24,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
+from . import notes, sentence_ref
 from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
@@ -235,15 +238,69 @@ def _say(*parts: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None) -> dict:
+class _Question(str):
+    """Why there is no change, when the person has to say which one they mean: nobody guesses it, a model neither."""
+
+
+def _sentence(
+    text: str, pack: dict, at: float | None, selected: str | None, sentences: list[dict] | None, meant: list[int]
+) -> list[dict] | _Question | None:
+    """The one sentence of the finished video that a request to remove names; None when it names none like that.
+    ``meant``: which one it was when it was said, when the video may have been cut again since (taken from the list)."""
+    if at is None and selected and (hit := _index(pack).get(selected)) and (span := _span(*hit)):
+        at = span[0]  # "the next sentence" after the one that is selected
+    found = sentence_ref.find(text, pack, sentences, at=at)
+    if found is None:
+        return None
+    if found.row is None:
+        return _Question(found.ask)
+    row = found.row
+    if meant:
+        was = meant.pop(0)
+        now = next((r for r in sentence_ref.played(pack, sentences) if r.sid == was), None)
+        if now is None:
+            return _Question("That sentence is not in the video any more.")
+        row = now
+    say = f"Remove sentence {row.n}" + (f", “{row.text}”" if row.text else "") + f", at {_fmt(row.out0)}"
+    entry = {"id": row.piece["id"], "rev": row.piece["rev"], "action": "change", "sid": row.sid, "note": say}
+    return [_change(entry, "cuts", say, row.out0, row.piece)]
+
+
+def _which(text: str, pack: dict, at: float | None, sentences: list[dict] | None) -> _Question | None:
+    """The question for a request to cut that says which sentence, but not clearly, or that has no "this" to point at."""
+    if not notes.cuts(text):
+        return None
+    if sentence_ref.names_one(text):
+        return _Question(sentence_ref.unclear(text, pack, sentences).ask)
+    if at is None and sentence_ref.points_here(text):
+        return _Question("Which one? Move the playhead onto it or select it, then say it again.")
+    return None
+
+
+def parse(
+    text: str,
+    pack: dict,
+    *,
+    at: float | None = None,
+    selected: str | None = None,
+    scene: Any = None,
+    sentences: list[dict] | None = None,
+    meant: list[int] | None = None,
+) -> dict:
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
     words), ``stage`` (where a re-run starts) and ``t``. ``scene(moves_camera)`` gives the captions and faces of the edit
     (`caption_scene`); with it a named place for the captions becomes the nearest line there that stays clear of faces,
-    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. Pure:
+    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. ``sentences`` (``sentences.json``) are the words of the pack's
+    sentences: a request that names one, but not clearly, is ``refused`` as well and ``ask`` is the question; ``meant``:
+    the sentence ids it named when it was said, for one that is applied later (`named_in`). Pure:
     nothing is written."""
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
+    asks = lambda q: {**no(str(q)), "refused": True, "ask": str(q)}  # noqa: E731
     s, question = _words(text)
+    ids = list(meant or [])
+    if question and (got := _sentence(text, pack, at, selected, sentences, ids)):  # "could you remove the last sentence?"
+        return asks(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
     if match := _CAPTION.fullmatch(" ".join(text.split())):
@@ -270,7 +327,9 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     parts = _JOIN.split(s)
     changes: list[dict] = []
     for part in parts:
-        got = _clause(part, pack, at, selected)
+        got = _sentence(part, pack, at, selected, sentences, ids) or _clause(part, pack, at, selected)
+        if isinstance(got, str) and (ask := got if isinstance(got, _Question) else _which(text, pack, at, sentences)):
+            return asks(ask)
         if isinstance(got, str):
             return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else ""))
         changes += got
@@ -285,6 +344,12 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
                 return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else "")) | {"refused": True}
             changes[i] = got
     return {"understood": True, "changes": changes, "message": "; ".join(c["say"] for c in changes)}
+
+
+def named_in(parsed: dict) -> list[int]:
+    """The sentences a parsed direction names to leave out, in the order it names them."""
+    decisions = [c["decision"] for c in parsed.get("changes") or [] if "decision" in c]
+    return [d["sid"] for d in decisions if "sid" in d and d["id"].startswith("cut:")]
 
 
 def _clause(s: str, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
@@ -572,7 +637,7 @@ def _length(
     return [_change(entry, sec, say + note, float(e["out1"]))]
 
 
-def describe(entry: dict, pack: dict) -> str:
+def describe(entry: dict, pack: dict, sentences: list[dict] | None = None) -> str:
     """Any feedback entry in plain words (a model's proposal, before the reviewer takes it)."""
     hit = _index(pack).get(str(entry.get("id")))
     sec, e = hit if hit else (fb._section(str(entry.get("id"))) or "decision", {})
@@ -600,6 +665,9 @@ def describe(entry: dict, pack: dict) -> str:
         for k, do in (("out", "take out"), ("back", "put back")):
             if refs := entry["words"].get(k):
                 parts.append(f"{do} “{' '.join(text.get(r, r) for r in refs)}”")
+    if "sid" in entry and sec == "cuts":
+        said = next((r.text for r in sentence_ref.played(pack, sentences) if r.sid == entry["sid"] and r.text), "")
+        parts.append(f"remove “{said}”" if said else f"remove one sentence of {what}")
     if "edges" in entry:
         parts.append(f"move the edges of {what} to " + ", ".join(f"{k} {float(v):g} s" for k, v in entry["edges"].items()))
     if "move" in entry:
@@ -617,6 +685,7 @@ def parse_to_run(
     llm: bool = False,
     messages: list[dict] | None = None,
     structure_only: bool = False,
+    meant: list[int] | None = None,
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
@@ -644,7 +713,16 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
+    sp = run / "work" / "sentences.json"
+    r = parse(
+        text,
+        pack,
+        at=at,
+        selected=selected,
+        scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera),
+        sentences=list(read_artifact(sp, "sentences")) if sp.exists() else None,
+        meant=meant,
+    )
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":
@@ -652,7 +730,8 @@ def parse_to_run(
         return {**r, "via": "rules", "text": text}
     why = r["message"]
     if r.get("refused"):  # it was understood: a language model must not do it anyway, and no note asks for it again
-        return {**r, "via": "rules", "text": text, "message": f"{NOT_APPLIED}: {why}."}
+        said = f"Nothing has changed yet. {r['ask']}" if r.get("ask") else f"{NOT_APPLIED}: {why}."
+        return {**r, "via": "rules", "text": text, "message": said}
     if not llm:
         return {**r, "via": None, "text": text, "message": f"{NOT_APPLIED}: {why}. {KEPT}"}
     # edits.json never picks where notes go.

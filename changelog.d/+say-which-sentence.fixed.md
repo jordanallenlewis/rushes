@@ -1,0 +1,1 @@
+“Remove the last sentence” removes the last sentence of the finished video, not the one on screen. First, second, previous, next, a number (“remove sentence 3”) and the words of a sentence work too, in the studio, in notes and on the command line. When it is not clear which one you mean, Rushes asks and changes nothing.

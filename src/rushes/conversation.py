@@ -205,8 +205,17 @@ def _undo(ctx: Any, reply: dict) -> None:
 
 
 def turn(
-    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+    ctx: Any,
+    mode: str,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    undo: str | None,
+    words: str | None = None,
+    meant: list[int] | None = None,
 ) -> dict:
+    """``meant``: the sentences a change named when it was said (`directions.named_in`), for one that waited for a run:
+    the video may have another last sentence, and other numbers, by now."""
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
@@ -246,7 +255,7 @@ def turn(
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
-            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
+            parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant)
             note = {"text": text, "scope": "video", "t": float(at or 0)}
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             unavailable = parsed.get("unavailable")
@@ -270,7 +279,9 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                # a sentence named by its place is done with once it is applied: the next video has another last one
+                stays = [c for c in parsed["changes"] if "sid" not in c.get("decision", {})]
+                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], {**parsed, "changes": stays}, note), profile)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None

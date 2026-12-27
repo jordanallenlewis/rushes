@@ -340,6 +340,9 @@ Remove the chip to clear the reference. Rushes understands directions such as th
 - "2 seconds longer", "half a second shorter": a graphic or a B-roll insert stays on screen longer or shorter; a piece
   of the cut ends later or earlier (whole sentences, as when you drag its edge).
 - "remove this", "put this back": leave it out, or bring back the sentence the cut left out there.
+- "remove the last sentence", "cut the second sentence", "remove the next sentence", "remove sentence 3": that sentence of
+  the finished video, wherever the playhead is ("previous" and "next" start from it). If it is not clear which one you
+  mean, Rushes asks and changes nothing.
 - "move the camera to the top left", "put the captions at the top".
 - "make the map 5 seconds long", "remove the lower third": a decision named by its name instead of "this".
 
