@@ -326,8 +326,8 @@
       <section class="aisec" aria-labelledby="pf-ai">
         <h3 class="label" id="pf-ai">AI service</h3>
         <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
-        <p class="note">{ai.own ? 'This profile names its own service in its file.' : 'It follows the choice in the settings.'}</p>
-        <button class="btn" onclick={openAi}>AI services for this profile</button>
+        <p class="note">{ai.own ? 'This profile names its own service in its file.' : 'It follows the choice in the settings, which is for every profile that does not name its own service.'}</p>
+        <button class="btn" onclick={openAi}>{ai.own ? 'AI services for this profile' : 'AI services for all profiles'}</button>
       </section>
     {/if}
   </div>

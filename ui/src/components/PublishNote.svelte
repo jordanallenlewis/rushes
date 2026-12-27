@@ -1,6 +1,6 @@
 <script lang="ts">
   // Before "Publish": the title, the description, the chapters, the captions or the thumbnails are not those of the
-  // finished video (#1117), or changes wait that this video does not have. Says why as `rushes publish` does, with the
+  // finished video (#1117), the Shorts are not (#1115), or changes wait that this video does not have. Says why as `rushes publish` does, with the
   // one button that puts it right.
   import type { RunRequest, Status } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -9,6 +9,7 @@
   let { status, live, busy = false, waiting = false, onupdate }: { status: Status | null; live: boolean; busy?: boolean; waiting?: boolean; onupdate?: (run: RunRequest) => void } = $props();
   const notes = $derived([
     { id: 'publish-outdated', icon: 'warn' as const, title: 'Not ready to publish.', about: status?.publish_outdated, how: 'To bring them up to date:', button: 'Bring them up to date' },
+    { id: 'shorts-outdated', icon: 'warn' as const, title: 'Do not post these Shorts yet.', about: status?.shorts_outdated, how: 'To make them again:', button: 'Make the Shorts again' },
     { id: 'publish-waits', icon: 'clock' as const, title: '', about: waiting ? status?.publish_waits : undefined, how: 'To make them:', button: 'Update the video' },
   ]);
 </script>

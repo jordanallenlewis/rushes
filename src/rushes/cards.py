@@ -33,6 +33,7 @@ from urllib.request import url2pathname
 
 from PIL import Image
 
+from . import procs
 from .broll import kept_words, norm, phrase_tokens
 from .closed import page_env
 from .decision_id import decision_key, ms
@@ -1354,52 +1355,6 @@ def _descendant_processes(roots: set[int]) -> set[int]:
             pending.extend(new)
         return found
 
-    if os.name == "nt":  # pragma: no cover - exercised on Windows CI
-        import ctypes  # noqa: PLC0415
-        from ctypes import wintypes  # noqa: PLC0415
-
-        class ProcessEntry(ctypes.Structure):
-            _fields_ = [
-                ("dwSize", wintypes.DWORD),
-                ("cntUsage", wintypes.DWORD),
-                ("th32ProcessID", wintypes.DWORD),
-                ("th32DefaultHeapID", ctypes.c_size_t),
-                ("th32ModuleID", wintypes.DWORD),
-                ("cntThreads", wintypes.DWORD),
-                ("th32ParentProcessID", wintypes.DWORD),
-                ("pcPriClassBase", wintypes.LONG),
-                ("dwFlags", wintypes.DWORD),
-                ("szExeFile", wintypes.WCHAR * 260),
-            ]
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
-        kernel32.Process32FirstW.restype = wintypes.BOOL
-        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
-        kernel32.Process32NextW.restype = wintypes.BOOL
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
-        if snapshot == ctypes.c_void_p(-1).value:
-            return found
-        children_by_parent: dict[int, set[int]] = {}
-        entry = ProcessEntry()
-        entry.dwSize = ctypes.sizeof(entry)
-        try:
-            more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
-            while more:
-                children_by_parent.setdefault(int(entry.th32ParentProcessID), set()).add(int(entry.th32ProcessID))
-                more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
-        finally:
-            kernel32.CloseHandle(snapshot)
-        while pending:
-            new = children_by_parent.get(pending.pop(), set()) - roots - found
-            found.update(new)
-            pending.extend(new)
-        return found
-
     try:
         result = subprocess.run(  # noqa: S603 - fixed system process-list command
             ["ps", "-Ao", "pid=,ppid="],
@@ -1427,25 +1382,13 @@ def _descendant_processes(roots: set[int]) -> set[int]:
 
 
 def _kill_browser_tree(process: subprocess.Popen, tracked: set[int] | None = None) -> None:
-    descendants = set(tracked or ())
     if os.name == "nt":  # pragma: no cover - exercised on Windows CI
-        descendants.update(_descendant_processes({process.pid, *descendants}))
-        for pid in (process.pid, *descendants):
-            try:
-                subprocess.run(  # noqa: S603 - fixed system process-tree termination command
-                    ["taskkill", "/PID", str(pid), "/T", "/F"],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-        try:
-            process.kill()
-        except OSError:
-            pass
+        # Its job holds exactly what it started. Never go by process numbers here: Windows keeps the number of a parent
+        # that has ended and gives it out again, so a stranger's programs can look like children of the browser.
+        procs._kill(process)
+        procs.close_job(process)
     elif os.name == "posix":
+        descendants = set(tracked or ())
         if sys.platform.startswith("linux") and process.poll() is None:
             try:
                 process.terminate()
@@ -1586,18 +1529,19 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None,
             stderr=subprocess.DEVNULL,
             env=page_env() | {k: v for k, v in os.environ.items() if k.startswith("_RUSHES_")},
             start_new_session=os.name == "posix",
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0,
+            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0) | procs.start_flags(),
         )
         lines: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         # a thread reads the pipe: Windows can wait on sockets only, so a selector fails there
         reader = threading.Thread(target=_read_lines, args=(process.stdout, lines), daemon=True)
         tracked: set[int] = set()
         try:
+            procs.put_in_job(process)  # Windows: it runs only once it is in its job; nothing elsewhere
             if process.stdout is None:
                 raise RuntimeError("browser worker response pipe is unavailable")
             reader.start()
             while process.poll() is None:
-                if not sys.platform.startswith("linux"):
+                if os.name == "posix" and not sys.platform.startswith("linux"):
                     tracked.update(_descendant_processes({process.pid, *tracked}))
                 remaining = _remaining_seconds(deadline, time.monotonic)
                 try:

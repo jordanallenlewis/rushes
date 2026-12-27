@@ -240,6 +240,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         summary |= before_publishing(ctx, _run_again(args))
         if old := summary.get("publish_outdated"):
             log(f"not ready to publish: {old['why']}. To bring them up to date: {old['fix']}")
+        if old := summary.get("shorts_outdated"):
+            log(f"not ready to publish: {old['why']}. To make them again: {old['fix']}")
         if more := summary.get("publish_waits"):
             log(_waiting(more))
     if "copilot" in ctx._shared:
@@ -2151,6 +2153,12 @@ def _run_again(args: argparse.Namespace) -> str:
 CREDITS_GO_ALONG = "it shows pictures whose terms ask for credit: publish it with the text of {}"
 
 
+def _short_there(number: int, shorts: list) -> None:
+    if not 1 <= number <= len(shorts):
+        many = f"a number from 1 to {len(shorts)}" if len(shorts) > 1 else "--short 1, the only one"
+        raise RushesError("usage", f"there is no short {number} in this run", fix=f"use {many}")
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
     from . import generated_media, shorts_choice  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
@@ -2166,9 +2174,16 @@ def cmd_publish(args: argparse.Namespace) -> int:
     outdir = _outdir(take, prof.name, args.out)
     meta_p = outdir / "out" / "meta.json"
     # gate_failed unless qa passed after the latest render (DESIGN 10.15); a Short brings its own words
-    ctx = None if args.short else _ctx(take, outdir, prof)
-    check_publishable(outdir, ctx, _run_again(args), short=bool(args.short))
-    waiting = waits(ctx, _run_again(args)) if ctx else None  # said, and no reason to refuse
+    ctx, short = _ctx(take, outdir, prof), args.short is not None
+    if short:  # a wrong number is said first: making the Shorts again would not help
+        try:
+            there = jload(outdir / "out" / "shorts.json")["items"]
+        except (OSError, ValueError, LookupError, TypeError):  # reported below
+            there = None
+        if isinstance(there, list) and there:
+            _short_there(args.short, there)
+    check_publishable(outdir, ctx, _run_again(args), short=short)
+    waiting = None if short else waits(ctx, _run_again(args))  # said, and no reason to refuse
     if not meta_p.exists():
         raise RushesError(
             "usage",
@@ -2185,16 +2200,12 @@ def cmd_publish(args: argparse.Namespace) -> int:
             ) from e
         if not isinstance(sh, list) or not sh:
             raise RushesError("usage", "There are no Shorts in this run.", fix="Run the edit again with Shorts on.")
-        if not 1 <= args.short <= len(sh):
-            many = f"a number from 1 to {len(sh)}" if len(sh) > 1 else "--short 1, the only one"
-            raise RushesError("usage", f"there is no short {args.short} in this run", fix=f"use {many}")
+        _short_there(args.short, sh)
         s = sh[args.short - 1]
         if not shorts_choice.verified(s, outdir / "work"):
-            raise RushesError(
-                "usage",
-                "Rushes could not check that this Short matches the current cut.",
-                fix="Run the edit again before uploading.",
-            )
+            again = _run_again(args)
+            why = "Rushes could not check that this Short matches the current cut. To make the Shorts again: "
+            raise RushesError("usage", why + again, fix=again)  # a terminal shows the message only
         if Path(s["file"]).stem != f"short_{args.short}":  # its own entry went when a build was stopped, others moved up
             fix = f"{_run_again(args)} --from shorts"
             raise RushesError("gate_failed", f"nobody knows what Short {args.short} shows", fix=fix)

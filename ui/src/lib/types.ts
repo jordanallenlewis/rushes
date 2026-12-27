@@ -423,6 +423,8 @@ export interface Status {
   /** The title, the description, the chapters, the captions or the thumbnails are not those of the finished video, so
    *  publish refuses (#1117). */
   publish_outdated?: PublishAnswer;
+  /** The Shorts are not of the finished video, so publish refuses to send one (#1115). */
+  shorts_outdated?: PublishAnswer;
   /** Changes of the edits that no run has made yet: publish says it and sends the video without them. */
   publish_waits?: PublishAnswer;
   profile_missing?: ProfileMissing;

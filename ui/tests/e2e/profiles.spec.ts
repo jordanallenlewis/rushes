@@ -337,6 +337,20 @@ test('an older Rushes: answers only, no sample, and the keys to write by hand', 
   await expect(page.getByRole('heading', { name: 'No sample from here yet' })).toBeVisible();
 });
 
+test('a profile without a service of its own says that the choice is for all profiles (#1031)', async ({ page }) => {
+  await page.route(/\/api\/ai(\?|$)/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    body.data.own = false;
+    await route.fulfill({ response: r, json: body });
+  });
+  await open(page, 'podcast-2cam');
+  await expect(style(page).getByText('which is for every profile that does not name its own service')).toBeVisible();
+  await expect(style(page).getByRole('button', { name: 'AI services for this profile' })).toHaveCount(0);
+  await style(page).getByRole('button', { name: 'AI services for all profiles' }).click();
+  await expect(page).toHaveURL(/#\/settings\/ai$/);
+});
+
 test('a profile says which AI service it uses, and opens the settings for it', async ({ page }) => {
   await open(page, 'podcast-2cam');
   await expect(style(page).getByTestId('profile-ai')).toContainText('Sends');

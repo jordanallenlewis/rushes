@@ -5,7 +5,7 @@ import json
 import pytest
 
 from rushes import edit_effects as fx
-from rushes import edit_history, edit_log, kept
+from rushes import edit_history, edit_log, kept, origin
 from rushes.pipeline import load_stages, load_state, stage_enabled
 from rushes.storyboard import approve, bind, pins
 
@@ -96,7 +96,8 @@ def test_a_withdrawn_approval_brings_back_the_video_from_before_it(approved_run,
     # somebody who is asked waits for a new approval; what waits is the same video, so nothing is announced
     assert go(run, capsys)[0] != 0 and started == []
     assert master(run) == first
-    told = fx.waiting(ctx_of(run, "review.storyboard=off"), entries(run))
+    with origin.acting(origin.PERSON):
+        told = fx.waiting(ctx_of(run, "review.storyboard=off"), entries(run))
     assert told["kept"] and not told["approve"]
     assert go(run, capsys, ask="off")[0] == 0
     assert started == [] and not (run.out / "work/pins").exists()

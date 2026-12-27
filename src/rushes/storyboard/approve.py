@@ -13,6 +13,7 @@ Invariants:
 - ``off`` without an approved storyboard changes no key and writes nothing. Test: tests/test_storyboard_approve.py::test_off_changes_nothing
 - Changing one part keeps the approval of the others. Test: tests/test_storyboard_approve.py::test_one_changed_part_keeps_the_other_approvals
 - Full words that do not support a part hold the run until a person has seen which part and why. Test: tests/test_storyboard_bind.py::test_a_part_the_recording_does_not_say_holds_the_run
+- Only the person takes back that they want to see the storyboard first. Test: tests/test_storyboard_approve.py::test_only_the_person_takes_back_the_question
 - What an agent asks for itself is no request of the person. Test: tests/test_signoff.py::test_an_agents_own_hands_on_is_no_request_of_the_person
 - An agent approves only what ``agent_rights`` lets it, naming the version it looked at, and is recorded as the agent. Test: tests/test_storyboard_approve.py::test_an_agent_cannot_approve_a_persons_storyboard
 """
@@ -20,6 +21,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,6 +31,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
 from ..decision_id import rev_of
+from ..lease import STUDIO_ENV
 from ..util import jsonable, log, now
 from . import bind, edits, pins, strategy
 from .board import spell
@@ -40,6 +43,10 @@ if TYPE_CHECKING:
 LIGHT = ("ingest", "analyze", "transcribe", "retakes")  # what the storyboard is checked against; everything else waits
 MODES_FILE = "storyboard-modes.json"  # <take>/_rushes: per profile what was last asked for
 OWN = "ask-agent"  # in it: an agent session wants to look first itself. That holds its own runs, never a person's
+KEPT = (
+    "the person asked to see it before the video is made, and only they can change that: in the studio, or by running "
+    "this command themselves in a terminal"
+)
 _LOCK = threading.RLock()
 
 
@@ -337,7 +344,18 @@ def remember(take: Path, prof: str, mode: str, *, own: bool = False) -> None:
                 tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
 
 
+def _takes_back(ctx: Ctx) -> bool:
+    """Whether an agent's ``--set`` would take back that a person asked to see the storyboard first (#1119). Only the person
+    can: in the studio, or at a terminal. A command that a program ran counts as an agent's (``origin.who``)."""
+    if ctx.profile.source.get("review.storyboard") != "--set" or ctx.p("review.storyboard", "off") == "ask":
+        return False
+    agent = origin.guarded() or (origin.who() == origin.AGENT and not os.environ.get(STUDIO_ENV))
+    return agent and asked_by_person(ctx.take, ctx.profile.name) == "ask"
+
+
 def mode_of(ctx: Ctx) -> str:
+    if _takes_back(ctx):
+        return "ask"
     value = str(ctx.p("review.storyboard", "off") or "off")
     source = ctx.profile.source.get("review.storyboard", "")
     if value != "off" or (source and Path(source).name != "base.toml"):
@@ -514,7 +532,9 @@ def open_run(ctx: Ctx) -> Gate | None:
     mode = mode_of(ctx)
     value = str(ctx.p("review.storyboard", "off") or "off")
     source = ctx.profile.source.get("review.storyboard", "")
-    if value != "off" or source == "--set":
+    if _takes_back(ctx):
+        log(f"storyboard: {KEPT}")
+    elif value != "off" or source == "--set":
         remember(Path(ctx.take), ctx.profile.name, value, own=origin.guarded() and source == "--set")
     if mode == "off" and not (run_folder(ctx) / FILE).is_file():
         pins.write(ctx.work, {})  # what a withdrawn approval asked for

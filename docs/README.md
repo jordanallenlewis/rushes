@@ -3,6 +3,9 @@
 Rushes edits recordings on your own computer: raw recording in, finished video out. You can see why every cut was made,
 and change any of them. It runs without a graphics card and is faster with one.
 
+These pages are about Rushes OSS, the free, open source version for your own computer. Rushes Cloud is the hosted service:
+[how they differ](explanation/surfaces.md).
+
 Pick the row that fits you now.
 
 | You want to | Go to |
