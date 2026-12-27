@@ -21,7 +21,7 @@ fix bugs. This page says what 1.0 means and where you can help. The live issue l
 6. **Documented**: every page follows [Diátaxis](https://diataxis.fr/), with a check that catches drift.
 
 Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is
-new: its installers come with the test versions of 0.4. Neither blocks 1.0. Rushes Cloud, the hosted service at
+new: its installers come with Rushes 0.4. Neither blocks 1.0. Rushes Cloud, the hosted service at
 [rushes.cloud](https://rushes.cloud), is opening soon; it is separate from this roadmap, and Rushes OSS, the free, open
 source version on your own computer, never depends on it. How the three compare: [which one to use](explanation/surfaces.md).
 
