@@ -25,16 +25,16 @@ export interface Told {
   asked: boolean;
   during: 'check' | 'download' | 'install' | null; why: string | null; seconds: number; checked: number | null; auto: boolean; later: boolean;
 }
-interface PendingEdit { take: string; profile: string; reason: 'running' | 'storyboard' | 'signoff'; steps: string[] }
+interface PendingEdit { take: string; /** what the studio calls the project */ name?: string; profile: string; reason: 'running' | 'storyboard' | 'signoff'; steps: string[] }
 /** GET /api/going?update=1: everything an update waits for, including review stops. */
 export interface Going { busy: boolean; closed: boolean; work: { kind: string; count: number }[]; edits?: PendingEdit[] }
 
 export function editWarning(edits: PendingEdit[] = [], installed = false): string {
-  return edits.map(({ take, profile, reason, steps }) => {
+  return edits.map(({ take, name, profile, reason, steps }) => {
     const state = reason === 'running' ? 'is running' : reason === 'storyboard' ? 'waits for storyboard approval' : 'waits for sign-off';
     const when = installed ? 'Rushes keeps compatible results but may need to repeat' : 'Updating now could make Rushes repeat';
     const risk = steps.length ? ` ${when} ${steps.map(stepName).join(', ')}.` : '';
-    return `${take} (${profile}) ${state}.${risk}`;
+    return `${name || take} (${profile}) ${state}.${risk}`;
   }).join(' ');
 }
 

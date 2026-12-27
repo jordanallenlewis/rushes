@@ -175,7 +175,7 @@ def cmd_update(args: argparse.Namespace) -> int:
         for edit in state["edits"]:
             steps = ", ".join(edit["steps"])
             risk = f" Updating now could repeat {steps}." if steps else ""
-            lines.append(f"{edit['take']} ({edit['profile']}) is still in progress.{risk}")
+            lines.append(f"{edit['name']} ({edit['profile']}) is still in progress.{risk}")
         lines.append("Run this command again when the edit finishes.")
     elif state["method"] == "menu":
         lines = ["Open Settings, Updates in the Rushes app."]

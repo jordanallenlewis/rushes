@@ -693,7 +693,7 @@ def _engine_choice(ctx: Ctx, st: Stage) -> dict[str, Any] | None:
 
 @functools.cache
 def _legacy_review_code() -> dict[str, tuple[str, ...]]:
-    """Distinct cache.code_fingerprint(stage.module) values on main from 0.4 beta 1 through 882f21a9c.
+    """Distinct cache.code_fingerprint(stage.module) values on main from 0.4 beta 1 through 651c06a50.
     Those builds saved only the combined key. Later builds record the code in state.json."""
     table = jload(Path(__file__).with_name("data") / "review-code.json")
     return {name: tuple(codes) for name, codes in table.items()}
@@ -1501,6 +1501,22 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
     kept.bring_back(ctx, stages, names, deps, wait=wait)
 
 
+def _under_review(ctx: Ctx, records: dict[str, dict]) -> bool:
+    """Whether a person is in the middle of approving this edit: a step waits for them, or they approved the storyboard or
+    signed a part and the video is not made yet, also when a step failed or the run was stopped since. An ordinary build
+    after the render follows the current source again."""
+    if any(r.get("status") == "held" for r in records.values()):
+        return True
+    if (records.get("render") or {}).get("status") == "done":
+        return False
+    if (ctx.outdir / importlib.import_module("rushes.storyboard.approve").FILE).is_file():
+        return True
+    try:
+        return bool(importlib.import_module(".signoff", __package__).load(ctx.outdir)["signoffs"])
+    except (OSError, ValueError, RushesError):  # the gate says what is wrong with it
+        return False
+
+
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     """Whether ``name`` may start: a light step always, every other one once the storyboard is settled
     (``rushes.storyboard.approve``)."""
@@ -1560,10 +1576,9 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
-            # A sign-off starts a new process. Snapshot before planning or lifting the storyboard hold, and
-            # only for this continuation. An ordinary build after the render follows the current source again.
+            # A sign-off starts a new process. Snapshot before planning or lifting the storyboard hold.
             records = load_state(ctx)["stages"]
-            if any(r.get("status") == "held" for r in records.values()):
+            if _under_review(ctx, records):
                 ctx._shared["review_keys"] = {n: finished_record(r).get("key") for n, r in records.items()}
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)

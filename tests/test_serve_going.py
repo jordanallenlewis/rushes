@@ -105,7 +105,7 @@ def test_only_an_update_waits_for_review_even_after_restarting_the_studio(root, 
     state.write_text(json.dumps(data))
     client = make_client(root)
     path = "/api/going?update=1"
-    edits = [{"take": "take1", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
+    edits = [{"take": "take1", "name": "take1", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
     assert work(client) == {}  # ordinary Quit leaves the project intact
     assert client.get(path, headers=AUTH).json()["data"] == {
         "busy": True,

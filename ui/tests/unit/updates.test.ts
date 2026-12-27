@@ -48,6 +48,8 @@ describe('words', () => {
     expect(s.text).toContain('Talk (base) waits for sign-off');
     expect(standing(v, null, { ...i, oldPage: true }).text).toContain('Transcript, Blur');
     expect(standing({ ...v, edits: [] }, null, i).command).toBe(here.command);
+    // by the name the studio shows, not the one of its folder
+    expect(standing({ ...v, edits: [{ ...edits[0], name: 'My garden film' }] }, null, i).text).toContain('My garden film (base) waits for sign-off');
   });
   it('the version line and what is copied', () => {
     expect(versionLine(here, null, false)).toEqual({ label: 'Rushes 0.4.0b2', short: '0.4.0b2', news: '' });

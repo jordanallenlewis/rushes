@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import __version__, settings
@@ -201,8 +201,8 @@ def _update_runs(root: Path) -> Iterator[Path]:
             yield here
 
 
-def _inside_project(root: Path, run: Path) -> bool:
-    """Only the run start records both folders. A custom --out can also end in _rushes/<profile>."""
+def _begun(root: Path, run: Path) -> tuple[PurePosixPath, PurePosixPath] | None:
+    """The project folder and the run folder as the newest run in ``run`` had them; None where it left no record."""
     from .serve.guard import Refused, open_beneath  # noqa: PLC0415
 
     try:
@@ -210,22 +210,52 @@ def _inside_project(root: Path, run: Path) -> bool:
         with open(open_beneath(root, rel), encoding="utf-8") as f:
             start = json.loads(f.readline(MAX_BYTES))
     except (Refused, OSError, ValueError):
-        return False
+        return None
     if not isinstance(start, dict) or start.get("type") != "run_start":
-        return False
+        return None
     take, out = start.get("take"), start.get("outdir")
-    if not isinstance(take, str) or not take or not isinstance(out, str):
+    if not isinstance(take, str) or not take or not isinstance(out, str) or not out:
+        return None
+    return PurePosixPath(take.replace("\\", "/")), PurePosixPath(out.replace("\\", "/"))
+
+
+def _has_footage(folder: Path) -> bool:
+    from .stages.ingest import media_files  # noqa: PLC0415
+
+    try:
+        return (folder / "_rushes/start.json").is_file() or bool(media_files(folder))
+    except OSError:
         return False
-    return Path(out.replace("\\", "/")) == Path(take.replace("\\", "/")) / "_rushes" / run.name
+
+
+def _project(root: Path, run: Path, recorded: object) -> tuple[Path | None, str]:
+    """The project folder ``run`` lies in, None when it lies elsewhere (``--out``), and what the project's folder is called.
+    A path in a record is from before the folder was renamed or moved: where it says that the run lay in its project, the
+    folder of today counts. ``recorded``: the project folder in state.json, for a run that left no record of its start."""
+    own = run.parent.parent if run.parent.name == "_rushes" else None
+    if begun := _begun(root, run):
+        take, out = begun
+        inside = out.parts[len(take.parts) :] if out.is_relative_to(take) else ()
+        if inside and run.parts[-len(inside) :] == inside:
+            folder = run.parents[len(inside) - 1]
+            return folder, folder.name
+        if own is not None and len(inside) == 2 and inside[0] == "_rushes":  # the run folder has another name now, too
+            return own, own.name
+        return None, take.name or run.name
+    name = PurePosixPath(recorded.replace("\\", "/")).name if isinstance(recorded, str) else ""
+    if own is not None and (not name or name == own.name or _has_footage(own)):
+        return own, own.name
+    return None, name or run.name
 
 
 def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[dict]:
     """Edits an update must wait for, including runs started outside the studio or held across a restart.
 
     Read the lock first. A process lets go of it only after writing its review stop. A stale lock file or a
-    "running" record left by a crash is not a reason to wait. Only return project names and step names.
+    "running" record left by a crash is not a reason to wait. Only return project names and step names: ``take`` is the
+    project's folder, ``name`` what the studio calls it.
     """
-    from . import signoff  # noqa: PLC0415
+    from . import projects, signoff  # noqa: PLC0415
     from .pipeline import STAGE_NAMES, STATE_SCHEMA, finished_record  # noqa: PLC0415
     from .profiles import name_problem  # noqa: PLC0415
     from .serve.guard import Refused, open_beneath  # noqa: PLC0415
@@ -247,13 +277,9 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
         known = state.get("schema") in (STATE_SCHEMA, 2)
         if not standard and not active and not known:
             continue
+        folder: Path | None = run.parent.parent if standard else None
         if known or not standard:
-            recorded = state.get("take")
-            name = Path(recorded.replace("\\", "/")).name if isinstance(recorded, str) else ""
-            if not standard:
-                take = name or run.name
-            elif name and name != take and not _inside_project(root, run):
-                take = name
+            folder, take = _project(root, run, state.get("take"))
             profile = state.get("profile") or (profile if standard else "custom")
             if name_problem(profile):
                 profile = "custom"
@@ -278,7 +304,9 @@ def pending_edits(root: Path, live: set[tuple[str, str]] | None = None) -> list[
         else:
             continue
         steps = [n for n, r in records.items() if finished_record(r)]
-        edits.append({"take": take, "profile": profile, "reason": reason, "steps": steps})
+        # the studio lists a project by the name a person or its video gave it, and so does this
+        name = projects.display_name(take, run)["name"] if standard and folder == run.parent.parent else take
+        edits.append({"take": take, "name": name, "profile": profile, "reason": reason, "steps": steps})
     return edits
 
 

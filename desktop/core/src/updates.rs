@@ -23,7 +23,7 @@ pub fn edit_warning(body: &str) -> Option<String> {
     let answer: Value = serde_json::from_str(body).ok()?;
     let mut lines = Vec::new();
     for edit in answer.get("data")?.get("edits")?.as_array()? {
-        let take = edit.get("take")?.as_str()?;
+        let project = edit.get("name").or_else(|| edit.get("take"))?.as_str()?;
         let profile = edit.get("profile")?.as_str()?;
         let steps = edit
             .get("steps")?
@@ -31,7 +31,7 @@ pub fn edit_warning(body: &str) -> Option<String> {
             .iter()
             .filter_map(Value::as_str)
             .collect::<Vec<_>>();
-        let mut line = format!("{take} ({profile}) is still in progress.");
+        let mut line = format!("{project} ({profile}) is still in progress.");
         if !steps.is_empty() {
             line.push_str(&format!(" Updating now could repeat {}.", steps.join(", ")));
         }
@@ -333,7 +333,7 @@ mod tests {
         use crate::background::Work;
         let answer = json!({"data": {
             "busy": true, "work": [{"kind": "edit", "count": 1}],
-            "edits": [{"take": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
+            "edits": [{"take": "clip-0042", "name": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe", "bokeh"]}]
         }}).to_string();
         assert!(!Work::parse(&answer).unwrap().is_none());
         assert_eq!(

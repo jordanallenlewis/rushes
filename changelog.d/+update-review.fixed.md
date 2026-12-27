@@ -1,3 +1,1 @@
-Updates wait through storyboard approval and Hands-on sign-offs, including edits with a custom output folder.
-The studio and `rushes update` name the edits and finished steps at risk, even after you rename a project folder. Rushes keeps compatible results
-and their sign-offs when updating from either 0.4 beta or a later build it recognises.
+An update no longer starts a half-finished edit over: Rushes keeps the finished steps and sign-offs of an edit that you are approving, also when a step fails afterwards, and runs again only what the new version makes differently. The app, the studio and the new command `rushes update` wait for such an edit and name it, by its new name when you renamed it, with the steps at risk.

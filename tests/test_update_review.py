@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from rushes import cache, newest, pipeline, runplan, signoff
+from rushes import cache, newest, pipeline, projects, runplan, signoff
 from rushes.artifacts import write_artifact
 from rushes.cache import RunLock
 from rushes.cli import main
@@ -96,6 +96,8 @@ def test_update_between_two_signoffs_runs_no_finished_step_again(edit):
 @pytest.mark.parametrize(
     "codes",
     [
+        ("40bb5c0b38dd46ec",) * 3,  # 651c06a50
+        ("40bb5c0b38dd46ec",) * 3,  # 651c06a50
         ("f74da0ee4c10af6d",) * 3,  # 882f21a9c
         ("f39854b2a385b4df",) * 3,  # 671a81f0a
         ("5d18ae5577bb098b",) * 3,  # 2cc453fdd
@@ -142,6 +144,87 @@ def test_storyboard_stop_also_preserves_the_light_steps(edit, monkeypatch):
     monkeypatch.setenv(STUDIO_ENV, "1")  # only the person takes the question back (#1119): in the studio
     run("review.storyboard=off")
     assert "bokeh" in calls and not set(calls).intersection(light)
+
+
+def _sign_all(ctx):
+    keys = signoff.fingerprints(pipeline.load_state(ctx)["stages"])
+    for group in signoff.ORDER:
+        signoff.save(ctx.outdir, signoff.sign(signoff.load(ctx.outdir), group, keys, at="now"))
+
+
+def _breaks(ctx):
+    raise pipeline.StageFailed("the disk is full")
+
+
+def _run_that_fails(run, monkeypatch, name, *settings):
+    with monkeypatch.context() as broken:
+        broken.setattr(pipeline.REGISTRY[name], "fn", _breaks)
+        with pytest.raises(AssertionError):  # ``run`` expects it to finish
+            run(*settings, wait=None)
+
+
+def test_a_render_that_fails_after_the_last_signoff_does_not_start_the_edit_over(edit, monkeypatch):
+    run, calls, source = edit
+    ctx = run()
+    _sign_all(ctx)
+    source.write_text("BUILD = 22\n")
+    _run_that_fails(run, monkeypatch, "render")
+    assert pipeline.load_state(ctx)["stages"]["render"]["status"] == "failed" and not calls
+    source.write_text("BUILD = 333\n")  # and another update on top
+    run(wait=None)
+    assert calls == ["render"]
+
+
+def test_a_step_that_fails_after_the_storyboard_was_approved_keeps_the_ones_before_it(edit, monkeypatch):
+    run, calls, source = edit
+    ctx = run()
+    (ctx.outdir / "signoff.json").unlink(missing_ok=True)
+    state = pipeline.load_state(ctx)
+    state["stages"]["render"] = {"status": "failed"}
+    pipeline.state_path(ctx).write_text(json.dumps(state))
+    assert not pipeline._under_review(ctx, state["stages"])
+    (ctx.outdir / "storyboard.json").write_text("{}")
+    assert pipeline._under_review(ctx, state["stages"])
+    state["stages"]["render"] = {"status": "done", "key": "x"}
+    assert not pipeline._under_review(ctx, state["stages"])
+
+
+def test_an_edit_nobody_reviews_follows_the_new_build(edit, monkeypatch):
+    """Only what a person is approving is held to the build that made it."""
+    run, calls, source = edit
+    run("review.signoff=false", wait=None)
+    done = calls.copy()
+    pipeline.REGISTRY["render"].version += 1
+    _run_that_fails(run, monkeypatch, "render", "review.signoff=false")
+    assert not calls  # the same build: nothing before the render again
+    source.write_text("BUILD = 22\n")
+    run("review.signoff=false", wait=None)
+    assert calls == done
+
+
+def test_a_finished_video_follows_the_new_build(edit):
+    run, calls, source = edit
+    ctx = run()
+    done = calls.copy()
+    _sign_all(ctx)
+    run(wait=None)
+    source.write_text("BUILD = 22\n")
+    run()
+    assert calls == done
+
+
+def test_a_result_that_really_changed_runs_again_with_all_that_is_made_from_it(edit):
+    """The version of a step says that its old result is no good; what it made then decides about the steps after it."""
+    run, calls, source = edit
+    ctx = run()
+    _sign_all(ctx)
+    source.write_text("BUILD = 22\n")
+    pipeline.REGISTRY["transcribe"].version += 1
+    made = pipeline.REGISTRY["transcribe"].fn
+    pipeline.REGISTRY["transcribe"].fn = lambda ctx: (made(ctx), ctx.w("transcribe.txt").write_text("other words"))
+    ctx = run()
+    assert calls == ["transcribe", "bokeh"]
+    assert {b["group"] for b in signoff.holding(ctx)} == {"cut", "look"}  # signed for what is not there any more
 
 
 def test_update_keeps_a_fallback_only_while_the_planned_worker_is_still_busy(edit, monkeypatch):
@@ -227,6 +310,77 @@ def test_update_names_the_renamed_project_at_signoff(edit, tmp_path, capsys, res
     assert "Greenhouse (base)" in text and "Talk (base)" not in text
 
 
+def _names(root):
+    return [(e["take"], e["name"], e["profile"]) for e in newest.pending_edits(root)]
+
+
+@pytest.mark.parametrize("sign", ["recording.mp4", "_rushes/start.json"])
+def test_a_renamed_project_without_a_record_of_its_run_has_its_new_name(edit, tmp_path, sign):
+    """The record of the run (work/events.ndjson) is gone, or an older Rushes wrote none."""
+    run, _, _ = edit
+    ctx = run()
+    ctx.w("events.ndjson").unlink()
+    (ctx.take / sign).write_text("{}")
+    ctx.take.rename(tmp_path / "Greenhouse")
+    assert _names(tmp_path) == [("Greenhouse", "Greenhouse", "base")]
+
+
+def test_a_run_folder_renamed_with_its_project_has_the_new_name(edit, tmp_path):
+    run, _, _ = edit
+    ctx = run()
+    (ctx.outdir).rename(ctx.outdir.parent / "second")
+    ctx.take.rename(tmp_path / "Greenhouse")
+    assert _names(tmp_path) == [("Greenhouse", "Greenhouse", "base")]
+
+
+@pytest.mark.parametrize("out", ["Talk/Custom edit", "Exports/First"])
+def test_a_custom_output_of_a_renamed_project_has_the_new_name(tmp_path, out):
+    """Inside the project the folder of today counts, elsewhere the newest run (state.json keeps the first name)."""
+    folder, inside = tmp_path / out, out.startswith("Talk/")
+    (folder / "work").mkdir(parents=True)
+    stages = {"render": {"status": "held", "waits_for": "signoff"}}
+    state = {"schema": pipeline.STATE_SCHEMA, "take": "/films/Talk", "profile": "base", "stages": stages}
+    (folder / "state.json").write_text(json.dumps(state))
+    take = "/films/Talk" if inside else "/films/Greenhouse"
+    start = {"type": "run_start", "take": take, "outdir": f"/films/{out}"}
+    (folder / "work/events.ndjson").write_text(json.dumps(start) + "\n")
+    if inside:
+        (tmp_path / "Talk").rename(tmp_path / "Greenhouse")
+    assert _names(tmp_path) == [("Greenhouse", "Greenhouse", "base")]
+
+
+def test_a_run_put_beside_another_project_keeps_the_name_of_its_own(tmp_path):
+    folder = tmp_path / "Exports/_rushes/base"
+    (folder / "work").mkdir(parents=True)
+    (tmp_path / "Exports/other.mp4").write_text("x")
+    stages = {"render": {"status": "held", "waits_for": "signoff"}}
+    state = {"schema": pipeline.STATE_SCHEMA, "take": "/films/Talk", "profile": "base", "stages": stages}
+    (folder / "state.json").write_text(json.dumps(state))
+    start = {"type": "run_start", "take": "C:\\films\\Talk", "outdir": "C:\\films\\Exports\\_rushes\\base"}
+    (folder / "work/events.ndjson").write_text(json.dumps(start) + "\n")
+    assert _names(tmp_path) == [("Talk", "Talk", "base")]
+
+
+def test_update_calls_a_project_what_the_studio_calls_it(edit, tmp_path, capsys):
+    run, _, _ = edit
+    ctx = run()
+    projects.rename(ctx.take, "base", "My garden film")
+    assert _names(tmp_path) == [("Talk", "My garden film", "base")]
+    assert main(["update", "--root", str(tmp_path)]) == 0
+    assert "My garden film (base) is still in progress" in capsys.readouterr().out
+    ctx.take.rename(tmp_path / "Greenhouse")
+    assert _names(tmp_path) == [("Greenhouse", "My garden film", "base")]
+
+
+def test_a_renamed_project_keeps_its_finished_steps_through_an_update(edit, tmp_path):
+    run, calls, source = edit
+    ctx = run()
+    renamed = ctx.take.rename(tmp_path / "Greenhouse")
+    source.write_text("BUILD = 22\n")
+    run(folder=renamed)
+    assert not calls
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -253,7 +407,7 @@ def test_update_checks_both_levels_and_custom_outputs(tmp_path, capsys, monkeypa
     assert main(["update", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
     assert not data["command"]
-    assert data["edits"] == [{"take": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe"]}]
+    assert data["edits"] == [{"take": "Talk", "name": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe"]}]
 
 
 def test_update_counts_parent_child_and_custom_lock_but_not_trash(tmp_path):
@@ -284,4 +438,4 @@ def test_update_rechecks_after_looking_up_the_release(tmp_path, capsys, monkeypa
     assert main(["update", "--root", str(take), "--json"]) == 0
     state = json.loads(capsys.readouterr().out)["data"]
     assert state["how"] == "Update after this edit" and not state["command"]
-    assert state["edits"] == [{"take": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe"]}]
+    assert state["edits"] == [{"take": "Talk", "name": "Talk", "profile": "base", "reason": "signoff", "steps": ["transcribe"]}]

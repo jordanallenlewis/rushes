@@ -198,7 +198,8 @@ Then a card in the studio says **Rushes X is ready**, with a line about what is 
 - **Update after this edit** waits through storyboard approval and all three Hands-on sign-offs. The card names the
   project and the finished steps that an early update could make Rushes repeat. You can still approve the storyboard
   and sign off while the update waits. If you install a new build yourself during review, Rushes checks each saved
-  result when you resume. It keeps compatible results and their sign-offs.
+  result when you resume. It keeps compatible results and their sign-offs, also when the last step fails and you
+  start it again. A step that the new version makes differently runs again.
 - While something is going the button says what it waits for, as in **Update when this edit finishes**. The update never
   interrupts an edit, a storyboard that is being made, files you are adding, feedback that is being applied, a download or a
   paired device that uses this one: it waits, then says that it restarts in ten seconds, and you can still say **Not now**.
