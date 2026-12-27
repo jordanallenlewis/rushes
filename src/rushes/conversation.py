@@ -18,7 +18,7 @@ from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
 from .llm import LLMError, NoRoom, Provider, ask_json
-from .profiles import with_take_values
+from .profiles import load, with_take_values
 from .util import jsave, now
 
 
@@ -63,7 +63,12 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
     kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
     if not provider.enabled:
-        return "Choose a service in Settings to ask questions. You can still request simple edits."
+        where = "Choose a service in Settings"
+        if provider.cfg.get("provider") == "none" and ctx.profile.source.get("llm.provider") != load("builtin:base").source.get(
+            "llm.provider"
+        ):  # the settings would change nothing
+            where = "AI is off for this profile. Choose a service for it in Profiles"
+        return f"{where} to ask questions. You can still request simple edits."
     rows = []
     for section in feedback.KINDS:
         for item in pack.get(section) or []:

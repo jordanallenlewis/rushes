@@ -129,7 +129,7 @@
         <Appearance />
 
       {:else if section === 'ai'}
-        <p class="lede">Rushes works without AI. A service you turn on gets only what its row says.</p>
+        <p class="lede">Rushes works without AI. A service you turn on here is for all profiles that have none of their own, and gets only what its row says.</p>
         <AiChoice />
 
       {:else if section === 'models'}

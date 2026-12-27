@@ -21,6 +21,7 @@ from typing import Any
 
 from . import profiles
 from .cache import read_text_shared, rename_shared, replace_shared
+from .profile_edit import toml_value
 
 
 class ProfileBuilderError(profiles.ProfileError):
@@ -524,11 +525,89 @@ def save_profile(
     directory: Path | None = None,
     keys: dict[str, Any] | None = None,
     search: list[str] | None = None,
+    copy_of: str | None = None,
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
-    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
+    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles).
+
+    The questions do not ask about the AI service, so saving keeps what the replaced file says about it. Saved under another
+    name (``copy_of``: the profile the draft was made from) only No AI comes along: a service gets nobody's words unasked."""
     text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    if overwrite:
+        text = _with_service(text, (directory or user_profiles_dir()).expanduser() / f"{slug}.toml")
+    # the new file is built on a built-in profile: a No AI that came from the one it was made or built on has to be said in it
+    from_ = [n for n in (copy_of, slug if overwrite else None) if n]
+    if "provider" not in tomllib.loads(text).get("llm", {}) and any(_own_no_ai(n, search) for n in from_):
+        table, off = "\n[llm]\n", '\n[llm]\nprovider = "none"\n'  # what the file says of the service beside it stays
+        text = text.replace(table, off, 1) if table in text else text + off
+    if overwrite:
+        path = (directory or user_profiles_dir()).expanduser() / f"{slug}.toml"
+        text = _still_off(text, path.resolve(), search)
     return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
+
+
+def _still_off(text: str, path: Path, search: list[str] | None) -> str:
+    """``text`` for ``path``, so that No AI stays for the profiles built on it: it may have come from below the old file, which the
+    new one is not built on any more."""
+
+    def off() -> set[str]:
+        out = set()
+        for name, file, _ in profiles.list_profiles(search):
+            try:
+                p = profiles.load(name, search, validate_it=False)
+            except (profiles.ProfileError, OSError, ValueError):
+                continue
+            if p.get("llm.provider") == "none" and file.resolve() != path and path in p.chain:
+                out.add(name)
+        return out
+
+    before = off()
+    if not before:
+        return text
+    mark, other = toml_value(profiles.ONE_PROFILE), toml_value(profiles.ONE_PROFILE_ELSE_OFF)
+    for new in (text, text.replace(f" = {mark}", f" = {other}")):
+        with profiles.as_if({path: new}):
+            if before <= off():
+                return new
+    raise ProfileBuilderError(f"a profile built on '{path.stem}' would start to use an AI service; choose for it first")
+
+
+def _own_no_ai(name: str, search: list[str] | None) -> bool:
+    """Whether the profile ``name`` says No AI by itself, not only through the choice for all profiles."""
+    try:
+        p = profiles.load(name, search)
+    except profiles.ProfileError:  # deleted meanwhile, or it cannot be read and is replaced
+        return False
+    everybody = profiles.load("builtin:base").source.get("llm.provider")
+    return p.get("llm.provider") == "none" and p.source.get("llm.provider") != everybody
+
+
+def _with_service(text: str, old: Path) -> str:
+    """``text`` with the ``[llm]`` of the file it replaces, and where that came from."""
+    raw = ""
+    try:
+        raw = read_text_shared(old)
+        before = tomllib.loads(raw)
+    except FileNotFoundError:
+        return text
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        if raw and "llm" not in raw:
+            return text
+        raise ProfileBuilderError(
+            f"'{old.stem}' cannot be read, so what it says about AI would be lost; save under another name"
+        ) from e
+    llm = before.get("llm")
+    if not isinstance(llm, dict) or not llm:
+        return text
+    marks = before.get("provenance")
+    notes = {k: v for k, v in marks.items() if k.startswith("llm.")} if isinstance(marks, dict) else {}
+    text += "\n[llm]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in llm.items())
+    if notes:
+        text += "\n[provenance]\n" + "".join(f"{toml_value(k)} = {toml_value(v)}\n" for k, v in notes.items())
+    after = tomllib.loads(text)
+    if after.get("llm") != llm or after.get("provenance", {}) != notes:
+        raise ProfileBuilderError(f"'{old.stem}': its choice of an AI service could not be kept")
+    return text
 
 
 def publish_text(

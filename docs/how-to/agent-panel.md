@@ -119,7 +119,7 @@ the run ends. Use **Cancel** to withdraw a queued request, and keep the panel op
 of work, Studio asks before making a change. The estimate uses the affected steps when known, otherwise the last run.
 Without timings, the estimate is unavailable. Cached work can make the update faster.
 
-Choose a service in **Settings → AI services** for questions and more flexible directions. Simple edits work without
+Choose a service in **Settings → AI services**, or [for one profile](../models.md#a-service-for-one-profile), for questions and more flexible directions. Simple edits work without
 one. Answers use the existing review and style notes service. Recent messages, editing reasons and relevant take text
 may go to that service under the project's disclosure checks. An answer has no tools. Automatic edit proposals use
 decision references and times, without the words of the footage. Rushes checks proposed changes before applying them.

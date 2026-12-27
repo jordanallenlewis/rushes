@@ -41,6 +41,12 @@ DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
 HUB = "hub:"
 SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
+# The settings that say which AI service gets a take. The studio writes them into one profile's file, marked under
+# [provenance]: a service somebody turned on for one profile is never used by another one that builds on it, which would
+# share recordings nobody meant to share. "No AI" carries no mark: it holds for what builds on the profile too.
+SERVICE_KEYS = ("provider", "model", "api_key_env", "detect", "routing", "services", "pins", "frames")
+ONE_PROFILE = "chosen in the studio, for this profile only"
+ONE_PROFILE_ELSE_OFF = f"{ONE_PROFILE}; no AI for profiles built on it"  # the file named a service or No AI for them before
 NAME_BYTES = 200  # a file name has at most 255 bytes, and the trash adds the time to a run folder's
 NAME_FIX = "the names are in `rushes profile list` (GET /api/profiles in the web API)"
 
@@ -544,6 +550,22 @@ def links(path: Path, extra: list[str] | None = None) -> Iterator[Path]:
             p = None
 
 
+def one_profile_only(data: dict[str, Any]) -> bool:
+    """Whether the AI service this file names was chosen for this one profile."""
+    marks = data.get("provenance")
+    return isinstance(marks, dict) and marks.get("llm.provider") in (ONE_PROFILE, ONE_PROFILE_ELSE_OFF)
+
+
+def _for_what_builds_on_it(data: dict[str, Any]) -> dict[str, Any]:
+    """A profile's file as another profile inherits it: without the AI service that was chosen for this one only."""
+    if not isinstance(data.get("llm"), dict) or not one_profile_only(data):
+        return data
+    llm = {k: v for k, v in data["llm"].items() if k not in SERVICE_KEYS}
+    if data["provenance"]["llm.provider"] == ONE_PROFILE_ELSE_OFF:
+        llm["provider"] = "none"
+    return {**data, "llm": llm}
+
+
 def check_base(path: Path, text: str, extra: list[str] | None = None) -> None:
     """Refuse the text of a profile that would build on itself, or on one that cannot be read, before it is written. A base
     that is not on this computer is left to the caller."""
@@ -578,6 +600,8 @@ def load(
             data, kept = _share().parted(data)
             _as_made(flat, source, kept, str(f), entries)
             made.update({k: (str(f), source[k]) for k in kept})
+        if f != path:
+            data = _for_what_builds_on_it(data)
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):

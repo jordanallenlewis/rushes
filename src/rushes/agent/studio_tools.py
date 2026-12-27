@@ -664,6 +664,7 @@ FIELDS: dict[str, dict[str, str]] = {
     "POST /api/profile/save": {
         "answers": "rushes_style_change:text", "set": "rushes_style_change:settings",
         "overwrite": "an agent changes a style of the person, with its history, and never replaces one",
+        "copy_of": "an agent has rushes_style_new: from for a style made from another one",
     },
     "POST /api/look/save": {
         "id": "the tool reads the video and saves in one call", "name": "rushes_style_from_video:name",

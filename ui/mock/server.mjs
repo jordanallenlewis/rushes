@@ -507,6 +507,7 @@ route('POST', '/api/profile/save', async (req, res) => {
   if (save.error) return fail(res, 400, 'profile save', 'usage', save.error, 'send answers and overwrite only');
   const { answers } = save;
   const draft = profileDraft(answers);
+  if (save.copyOf && profileChoices.get(save.copyOf)?.service === 'none') profileChoices.set(profileSlug(answers.name), { service: 'none', model: null });
   if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the profile answers and preview them again');
   const slug = profileSlug(answers.name);
   if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in profile`, 'save it under another name');
@@ -781,20 +782,23 @@ CAPS.ai_services = !argv.includes('--no-ai-services');
 const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
 let aiChoice = { service: argv.includes('--no-service') ? 'none' : 'local', model: null }; // what POST /api/ai/choose last wrote
 let aiJobs = { mode: '', frames: false, services: [], pins: {} };
+const profileChoices = new Map(); // a profile's own choice, as POST /api/ai/choose with "profile" saves it
 const AI_JOBS = [
   ['plan', 'Content plan', false, true], ['retakes', 'Best takes'], ['package', 'Titles and description'], ['shorts', 'Shorts picks'],
   ['copilot', 'Edit brief and direction', false, true], ['critic', 'Co-pilot draft critic', false, true],
   ['ideas', 'Cards and B-roll ideas'], ['concept', 'Thumbnail concepts', false, true], ['judge', 'Thumbnail judging', true, true], ['review', 'Draft review', true, true],
 ];
 function aiServices(profile) {
-  const on = (id) => aiChoice.service === id;
+  const choice = profileChoices.get(profile) ?? aiChoice;
+  const own = profileChoices.has(profile);
+  const on = (id) => choice.service === id;
   return {
-    profile, provider: on('local') ? 'auto' : aiChoice.service, own: profile === 'podcast-2cam',
+    profile, provider: on('local') ? 'auto' : choice.service, own, here: own, can_choose: mockProfiles.has(profile),
     none: { sends: 'nothing', in_use: on('none') },
     local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: on('local') },
     providers: [
       { id: 'anthropic', label: 'Anthropic API', sends: 'text', key_env: 'ANTHROPIC_API_KEY', key_set: false, installed: false, install: 'pip install "rushes[llm-anthropic]"', model: null, in_use: false },
-      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? aiChoice.model : null, in_use: on('openai') },
+      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? choice.model : null, in_use: on('openai') },
     ],
     agents: [
       agent('demo-agent', { login: 'signed-in', adapter: true }),
@@ -837,8 +841,16 @@ route('POST', '/api/ai/choose', async (req, res) => {
     aiJobs = j;
     return send(res, 200, env('serve ai choose', { service: 'jobs' }));
   }
-  if (!b || !['none', 'local', 'openai'].includes(b.service)) return fail(res, 400, 'serve ai choose', 'usage', `service ${JSON.stringify(b?.service)}`, 'none, local or openai');
+  if (b && 'profile' in b) {
+    if (!mockProfiles.has(b.profile)) return fail(res, 400, 'serve ai choose', 'usage', `${b.profile} comes with Rushes, so it holds no choice of its own`, 'duplicate it, save the copy, then choose');
+    if (b.service === 'inherit') { profileChoices.delete(b.profile); return send(res, 200, env('serve ai choose', { service: 'inherit', profile: b.profile, off_too: [] })); }
+  }
+  if (!b || !['none', 'local', 'openai', 'cli:demo-agent'].includes(b.service)) return fail(res, 400, 'serve ai choose', 'usage', `service ${JSON.stringify(b?.service)}`, 'none, local or openai');
   if (b.service === 'openai' && !b.model) return fail(res, 400, 'serve ai choose', 'usage', 'OpenAI API needs a model name', 'send the model you want to use');
+  if ('profile' in b) {
+    profileChoices.set(b.profile, { service: b.service, model: b.model ?? null });
+    return send(res, 200, env('serve ai choose', { service: b.service, profile: b.profile, off_too: [] }));
+  }
   aiChoice = { service: b.service, model: b.model ?? null };
   aiJobs = { mode: '', frames: false, services: [], pins: {} };
   send(res, 200, env('serve ai choose', { service: b.service }));

@@ -60,7 +60,6 @@ class Shell {
   /** What a command asked the Hardware screen for, when it was not the open screen yet. */
   hardwareAsk = $state<'add-worker' | 'gpu' | null>(null);
   /** The profile whose AI service the settings show: the default one, or the one the profile editor asked for. */
-  aiProfile = $state('talking-head');
   /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
   slots = $state.raw<{ actions?: Snippet; item?: Snippet }>({});
   /** Counts the requests to put the caret in the agent's message box; the project page opens the panel and answers. */

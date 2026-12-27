@@ -111,8 +111,19 @@ def set_keys(
 ) -> None:
     """Verify the entire batch in memory before replacing the profile once; the old file goes into the profile's
     history first (``rushes.profile_history``, with ``reason``)."""
-    from .cache import atomic_write  # noqa: PLC0415
-    from .profile_history import snapshot  # noqa: PLC0415
+    put(path, edited(path, changes, lock=lock, effective_locks=effective_locks), reason)
+
+
+def edited(
+    path: Path,
+    changes: list[tuple[str, Any, str]],
+    *,
+    remove: tuple[str, ...] = (),
+    lock: bool = True,
+    effective_locks: tuple[str, ...] = (),
+) -> str:
+    """The text of the profile file ``path`` without the keys of ``remove`` and with ``changes``, for ``put``. Nothing is
+    written."""
     from .profiles import hub_ref, shared_file  # noqa: PLC0415
 
     path = Path(path)
@@ -125,21 +136,31 @@ def set_keys(
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
     text = read_text_shared(path)
+    if remove:
+        text = _without(path, text, remove)
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
-    snapshot(path, reason)
-    with atomic_write(path) as tmp:
+    return text
+
+
+def put(path: Path, text: str, reason: str) -> None:
+    """Replace a profile file with a checked text; the old file goes into the profile's history."""
+    from .cache import atomic_write  # noqa: PLC0415
+    from .profile_history import snapshot  # noqa: PLC0415
+
+    snapshot(Path(path), reason)
+    with atomic_write(Path(path)) as tmp:
         Path(tmp).write_text(text, encoding="utf-8")
 
 
 def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     """Take ``keys`` and their provenance out of the profile file, so that what it builds on holds again. Verified before
     it is written; the old file goes into the profile's history."""
-    from .cache import atomic_write  # noqa: PLC0415
-    from .profile_history import snapshot  # noqa: PLC0415
-
     path = Path(path)
-    text = path.read_text(encoding="utf-8")
+    put(path, _without(path, path.read_text(encoding="utf-8"), tuple(keys)), f"{reason}: {', '.join(keys)}")
+
+
+def _without(path: Path, text: str, keys: tuple[str, ...]) -> str:
     before, lines, table = tomllib.loads(text), [], ""
     gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
     for line in text.splitlines():
@@ -158,9 +179,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
         raise RushesError(
             "usage", f"{path.name}: cannot take {', '.join(keys)} out by line edits", fix="take them out by hand", file=str(path)
         )
-    snapshot(path, f"{reason}: {', '.join(keys)}")
-    with atomic_write(path) as tmp:
-        Path(tmp).write_text(new, encoding="utf-8")
+    return new
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:

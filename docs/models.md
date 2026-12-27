@@ -294,6 +294,27 @@ every tie the model preferred the same place twice. The checks refused 18 of the
 20 without. The storyboards took about 10 % longer to make, leaving out the walk, whose time includes loading the model. The plan, the ideas, the critic and the notes use the new
 skills too, and were not measured.
 
+## A service for one profile
+
+The settings are for all profiles. To share only some recordings with a service, or none, give a profile a choice of its
+own: open it in **Profiles** and press **AI services for this profile**. The choice is saved in the profile's file.
+
+* A profile that came with Rushes holds no choice. Duplicate it, save the copy, then choose for the copy.
+* A single service replaces all job choices for this profile, and it gets no pictures.
+* **No AI** also holds for profiles built on this one. A service does not: they keep what they had. If this profile
+  named a service or No AI before, AI is off for them until they name their own.
+* Save the profile again from its questions and the choice stays. Saved under a new name, the copy keeps **No AI**, but
+  never a service.
+* **Follow the settings** takes the choice out again. Rushes refuses this while it would turn a service on for a profile
+  built on this one.
+* An edit that is running keeps the choice it started with.
+* An agent session refuses a profile that names a service. **No AI** it accepts.
+
+With **No AI** nothing goes to a service. That covers the text jobs, the programs and addresses that make pictures, clips,
+music, voices and sounds, and a speech program named in `[generate]`. What Rushes makes itself is still made. With No AI
+in Settings `rushes agent` starts no agent either. Two things you do by hand are not covered: **Test** sends a fixed sentence
+to the service you test, and an agent you connect yourself works with what you give it.
+
 ## Co-pilot
 
 The co-pilot is off by default. Off starts no co-pilot program and sends no data for these jobs.

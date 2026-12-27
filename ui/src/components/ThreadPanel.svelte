@@ -54,7 +54,7 @@
   let box = $state<HTMLTextAreaElement>();
   let following = true;
   let fresh = $state(false);
-  let noService = $state(false);
+  let noService = $state(false); let offHere = $state(false);
   const rows = $derived(merge(items, messages, join));
   const seconds = $derived(s ? estimate(s.run, s.lastSecs) : 0);
   const point = $derived(s?.point);
@@ -99,6 +99,7 @@
   $effect(() => {
     if (s && enabled && app.caps.ai_services) void app.client.aiServices(profile).then(data => {
       noService = data.none.in_use || (data.provider === 'auto' && !data.local.in_use && !data.routing?.available.length);
+      offHere = !!data.own && data.none.in_use;
     }).catch(() => {});
   });
   // A change said while a run works: when the run has picked it up, the message and its answer are in the conversation.
@@ -377,7 +378,7 @@
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
-    {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
+    {#if noService && !target}<small>{offHere ? 'AI is off for this profile. Questions need a service: choose one in Profiles.' : 'Choose a service in Settings for questions.'}</small>{/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}

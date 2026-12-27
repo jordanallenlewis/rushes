@@ -1,0 +1,1 @@
+Profiles: choose an AI service, or No AI, for one profile only. It is saved in that profile, the settings say at each switch that they are for all profiles, and no other profile starts to use the service.

@@ -158,10 +158,10 @@ export function validateDraftBody(body) {
 export function validateSaveBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Answers must be a JSON object' };
   if ('answers' in body) {
-    const unknown = Object.keys(body).filter((key) => !['answers', 'overwrite'].includes(key)).sort();
+    const unknown = Object.keys(body).filter((key) => !['answers', 'overwrite', 'copy_of'].includes(key)).sort();
     if (unknown.length) return { error: `unknown profile save field '${unknown[0]}'` };
   }
   if ('overwrite' in body && typeof body.overwrite !== 'boolean') return { error: 'overwrite must be true or false' };
   const answers = 'answers' in body ? body.answers : Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'overwrite'));
-  return { answers, overwrite: body.overwrite ?? false, error: null };
+  return { answers, overwrite: body.overwrite ?? false, copyOf: body.copy_of, error: null };
 }

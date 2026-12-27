@@ -205,7 +205,8 @@ paths:
               properties:
                 answers: {type: object, additionalProperties: true}
                 set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
-                overwrite: {type: boolean, default: false}
+                overwrite: {type: boolean, default: false, description: "the [llm] of the replaced profile is kept"}
+                copy_of: {type: string, description: "the saved profile these answers come from: its No AI is kept in the copy, a service is not"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -279,7 +280,7 @@ paths:
   /api/ai:
     get:
       tags: [serve]
-      summary: "AI services for a profile's [llm], report only: {profile, own (the profile names its own service), provider, routing: {mode, frames, services, available, pins, jobs}, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
+      summary: "AI services for a profile's [llm], report only: {profile, own (the profile or one it builds on names its service), here (its own file does), can_choose (a choice can be saved in it), provider, routing: {mode, frames, services, available, pins, jobs}, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
       parameters:
         - {name: job, in: query, schema: {enum: [copilot]}, description: "Return only {copilot: boolean} for the permitted services and local model. No program is started."}
         - {name: profile, in: query, required: false, schema: {type: string, default: talking-head}}
@@ -331,7 +332,7 @@ paths:
   /api/ai/choose:
     post:
       tags: [serve]
-      summary: "Use one AI service on this computer from now on: writes llm.* to settings.toml. An API provider needs its key's variable set and a model name; the key itself is never read here or written"
+      summary: "Use one AI service from now on: for all profiles that name none (llm.* in settings.toml), or for one profile (in its file). An API provider needs its key's variable set and a model name; the key itself is never read here or written"
       requestBody:
         required: true
         content:
@@ -341,6 +342,7 @@ paths:
               required: [service]
               additionalProperties: false
               properties:
+                profile: {type: string, description: "save the choice in this profile and nowhere else; then service may also be inherit, which takes it out again"}
                 service: {type: string, description: "none, local, cli:claude-code, cli:codex, or a provider id from GET /api/ai; jobs: a choice per job instead of one service"}
                 model: {type: string, maxLength: 200}
                 jobs: {type: object, description: "only with service jobs, and then without model: all four of mode (local, first, best), frames (boolean), services (list) and pins (job: service, off or auto)"}
