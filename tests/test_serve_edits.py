@@ -468,6 +468,7 @@ def test_preview_one_thumbnail_does_not_save_or_pick(client, take, monkeypatch):
         return path
 
     monkeypatch.setattr(thumbnails, "_grab", grab)
+    monkeypatch.setattr(thumbnails.pick, "clean_frame", lambda _path, at, _track: at != 4.5)
     monkeypatch.setattr(thumbnails, "_screen_pieces", lambda *_: [])
 
     def preview(**change):
@@ -482,7 +483,7 @@ def test_preview_one_thumbnail_does_not_save_or_pick(client, take, monkeypatch):
     assert new != preview(text="BLUE")
     assert new == preview(text="AT SEA", frame=1.5)
     assert new != preview(text="AT SEA", frame=4.25)
-    for change in ({"frame": 0}, {"frame": 2.5}, {"frame": 5.99}, {"file": "unknown"}):
+    for change in ({"frame": 0}, {"frame": 2.5}, {"frame": 4.5}, {"frame": 5.99}, {"file": "unknown"}):
         assert client.post(url, json={"slot": 1, "change": change}).status_code == 400
     assert grabbed == [4.25]
     (work / "scan.json").write_text(json.dumps({"prohibited": [[1, 3, "scan"]]}))

@@ -755,6 +755,22 @@
     "say": "I couldn’t make one of the Shorts you chose, because sentence 5 comes after sentence 2 in the finished video."
    }
   ],
+  "stages/thumbnails.py::thumbnails": [
+   {
+    "message": "A stronger frame at 42.6 s in the recording is outside the edit. It was left out. Keep that moment in the edit to use it.",
+    "say": "There’s a stronger thumbnail picture at 42.6 seconds in the recording. To use it, keep that moment in the edit."
+   },
+   {
+    "message": "The chosen frame is not a clear, kept moment. Picking another frame.",
+    "say": "I couldn’t use the frame you chose. I’ll look for a clear picture in the finished video."
+   }
+  ],
+  "stages/thumbnails.py::thumbnails.finish": [
+   {
+    "message": "Thumbnail 2 kept its original picture. Check whole head.",
+    "say": "I kept the original picture for thumbnail 2 because the change didn’t pass the checks."
+   }
+  ],
   "stages/thumbnails.py::_missing": [
    {
     "message": "thumbnails: 2 of 3 made: the rest of the edit is nearly the same picture, blurred, or too dark or bright",

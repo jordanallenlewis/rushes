@@ -29,6 +29,7 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from . import integrity
 from .compositor import edge_halo, ground_shadow, in_corner, match_texture
 from .concept import MAX_WORDS, word_count
 from .score import spectral_residual, text_contrast
@@ -322,7 +323,7 @@ def _face_ellipse(shape: tuple[int, int], box: tuple[float, float, float, float]
 
 def _place(
     person: Person, size: tuple[int, int], side: str, face_top: float = FACE_TOP
-) -> tuple[np.ndarray, np.ndarray, tuple[float, ...], list[str]]:
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float, float], list[str]]:
     """The person scaled and positioned on the canvas: RGB, alpha, the face box on the canvas, notes."""
     width, height = size
     fx, fy, fw, fh = person.face
@@ -396,7 +397,7 @@ def compose_scene(
         wrap = np.clip(1 - inside / max(2.0, 0.025 * face_box[2]), 0, 1) * alpha * 0.22 * (1 - face)
         rgb = rgb * (1 - wrap[..., None]) + cv2.GaussianBlur(plate, (0, 0), 0.01 * width) * wrap[..., None]
         canvas = canvas * (1 - alpha[..., None]) + rgb * alpha[..., None]
-        masks["subject"], masks["face"] = alpha, (_face_ellipse(alpha.shape, face_box) * (alpha > 0.5))
+        masks["subject"], masks["face"] = alpha, _face_ellipse(alpha.shape, face_box)
         skin = (masks["face"] > 0.5) & (alpha > 0.95)
         metrics.update(
             {
@@ -460,6 +461,8 @@ def checks(staged: Staged, limits: dict[str, Any] | None = None) -> dict[str, bo
     )
     lightness = m.get("face_lightness")
     return {
+        "whole_head": "subject" not in staged.masks
+        or ("the head reaches the top edge" not in staged.notes and integrity.whole_head(staged.masks)),
         "text_readable_at_320": bool(readable),
         "face_not_covered": float(m.get("face_covered", 0.0)) <= float(lim["max_face_covered"]),
         "face_not_burnt_out": float(m.get("face_clipped_fraction", 0.0)) <= float(lim["max_face_clipped"])
@@ -470,6 +473,7 @@ def checks(staged: Staged, limits: dict[str, Any] | None = None) -> dict[str, bo
 
 
 REASONS = {
+    "whole_head": "the cut-out loses part of the head",
     "text_readable_at_320": "the words do not read at 320 px wide",
     "face_not_covered": "the words cover the face",
     "face_not_burnt_out": "the face is burnt out",

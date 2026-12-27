@@ -204,7 +204,7 @@ def test_a_frame_with_words_is_passed_over_for_the_next_best():
 
 
 @ffmpeg_only
-def test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span(tmp_path, monkeypatch):
+def test_a_strong_outtake_is_only_a_suggestion_and_never_from_an_excluded_span(tmp_path, monkeypatch):
     frame, face = _person()
     view = np.random.default_rng(4).normal(90, 12, (360, 640, 3)).clip(0, 255).astype(np.uint8)
     video = tmp_path / "take.mp4"
@@ -219,14 +219,18 @@ def test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_exclude
     faces = [{"t": t / 2, "box": box if 40 <= t < 44 else None, "score": 0.9, "yaw": 0.4} for t in range(80)]
     analysis = {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces, "scenes": [{"t": 10.0}]}}}
 
+    outside = []
+
     def picks(excluded):  # noqa: ANN001, ANN202
         return pick.pick_frame_scores(
-            analysis, video, 3, measure=None, windows=[(0, 5)], excluded=excluded, pictures_only=True
+            analysis, video, 3, measure=None, windows=[(0, 5)], excluded=excluded, pictures_only=True, outside=outside
         )  # fmt: skip
 
-    first = picks([])[0]
-    assert 20 <= first["t"] < 22 and first["in_edit"] is False
+    rows = picks([])
+    assert rows and all(row["t"] < 5 and row["in_edit"] for row in rows)
+    assert 20 <= outside.pop() < 22
     assert all(row["t"] < 5 and row["in_edit"] for row in picks([(19.9, 22.1)]))
+    assert not outside
 
 
 def test_a_headline_over_a_portrait_shrinks_to_the_free_edge():
@@ -326,7 +330,7 @@ def test_a_portrait_from_far_outside_the_edit_needs_the_same_place(tmp_path, mon
     box = [face["box"][0] / 640, face["box"][1] / 360, face["box"][2] / 640, face["box"][3] / 360]
     monkeypatch.setattr(pick, "_face_hints", lambda: None)
 
-    def first(edit: np.ndarray, far: np.ndarray, at: float) -> bool:
+    def suggested(edit: np.ndarray, far: np.ndarray, at: float) -> bool:
         def grabbed(_rush, times, *_a, **_k):  # noqa: ANN001, ANN002, ANN003, ANN202
             for t in times:
                 yield [t], far if t >= 10 else edit
@@ -334,14 +338,18 @@ def test_a_portrait_from_far_outside_the_edit_needs_the_same_place(tmp_path, mon
         monkeypatch.setattr(pick, "grab_many", grabbed)
         faces = [{"t": at, "box": box, "score": 0.9, "yaw": 0.0}]
         analysis = {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces, "scenes": [{"t": 10.0}]}}}
-        rows = pick.pick_frame_scores(analysis, tmp_path / "take.mp4", 3, measure=None, windows=[(0, 5)], pictures_only=True)
-        return rows[0]["t"] == at
+        outside = []
+        rows = pick.pick_frame_scores(
+            analysis, tmp_path / "take.mp4", 3, measure=None, windows=[(0, 5)], pictures_only=True, outside=outside
+        )
+        assert rows and all(row["t"] < 5 for row in rows)
+        return at in outside
 
     place = portrait.copy()
     place[110:240, 120:220] = place[110:240, 400:500]
-    assert first(place, portrait, 300.0), "the same place"
-    assert not first(place, elsewhere, 300.0), "another place, far away"
-    assert first(place, elsewhere, 20.0), "within half a minute it belongs to the scene"
+    assert suggested(place, portrait, 300.0), "the same place"
+    assert not suggested(place, elsewhere, 300.0), "another place, far away"
+    assert suggested(place, elsewhere, 20.0), "within half a minute it belongs to the scene"
 
 
 def _say(ctx, meta):

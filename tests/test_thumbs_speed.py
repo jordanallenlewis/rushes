@@ -196,7 +196,7 @@ def test_picker_hard_filters_cropped_heads_before_expression_ranking(tmp_path, m
 
 
 @ffmpeg_only
-def test_picker_marks_every_fallback_when_no_whole_head_frame_passes(tmp_path, monkeypatch):
+def test_picker_refuses_frames_when_no_whole_head_passes(tmp_path, monkeypatch):
     from rushes.thumbs import pick as P
 
     rush = _ntsc_clip(tmp_path, seconds=6)
@@ -208,9 +208,8 @@ def test_picker_marks_every_fallback_when_no_whole_head_frame_passes(tmp_path, m
         return {"ear": 0.3, "mar": 0.04, "smile": 0.4, "pucker": 0.0}
 
     picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=measure)
-    assert picks and all(pick.get("head_cropped") is True for pick in picks)
+    assert not picks
     assert "relaxed whole-head filter to step 1" in "\n".join(messages)
-    assert "relaxed whole-head filter to step 4" in "\n".join(messages)
 
 
 @ffmpeg_only

@@ -150,6 +150,8 @@ def thumbnail_preview(take: Path, run: Path, prof: str, dirs: list[str], body: d
                 if not photo:
                     raise RushesError("usage", "Choose a clear frame inside a kept shot.", fix="Try a suggested frame.")
             made = rounds.draw(photo, design, text, (width, height), "auto", final=False)
+            if not made.gates["whole_head"]:
+                raise RushesError("usage", "This crop cuts through a head.", fix="Try a suggested frame.")
             jpg = io.BytesIO()
             made.image.save(jpg, format="JPEG", quality=90)
             return {"jpeg": base64.b64encode(jpg.getvalue()).decode("ascii")}

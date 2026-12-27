@@ -79,9 +79,11 @@ It cannot establish audience click rates or how real presenters will fare.
    A thumbnail idea approved in the storyboard is a moment of a recording: that frame is the first candidate, as if it
    was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
    not a moment of the recording the thumbnails are made from, when something private is there, or when a still is used.
-1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
-   whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
-   when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
+1. `pick_frame_scores` chooses only moments in the edit. The same rule applies when moving to a pause or a nearby
+   frame, and to frames chosen in Review or the storyboard. Private spans, damaged frames and pictures replaced by
+   holds are excluded, even when the edit keeps their audio. The picker checks the uncropped picture for black blocks
+   and compares nearby frames for frozen regions and dissolves. A portrait needs room for the whole head and hair.
+   The last pass still rejects blinks, half-closed eyes and cropped heads. The stage then offers only the
    picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
    passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
    fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
@@ -123,7 +125,8 @@ It cannot establish audience click rates or how real presenters will fare.
    and a dated headline needs both a subject and a claim (`1980S WE WENT` is a stub). A reply whose options are all
    fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
    check, and when a mixed staged set needs another headline from the transcript, it takes the first phrase that
-   passes every option check rather than a raw chunk. The model does not choose plates or panels.
+   passes every option check. Prefer a complete short question from the edit or a concrete result. Leave out
+   abstract labels and fractions without a unit. The model does not choose plates or panels.
    Local text models are tried before configured hosted tiers. Frames are included only when
    `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
@@ -213,8 +216,8 @@ passes, the stage uses the poster style and the picture fills the thumbnail.
 
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
   footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
-  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
-  a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
+  least a tenth of the picture tall. The picker can compare a small sample of outtakes separately. When one is
+  substantially stronger, a notice gives its time in the recording. To use it, keep that moment in the edit.
 - **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
   of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
   head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
@@ -343,8 +346,9 @@ The retained gates are independent of the deleted layout system:
 - face present and eyes open on the selected source frame;
 - source time outside every redaction window and fail-closed privacy checks for screen panels;
 - smallest headline type legible at 320 px;
-- no clipped skin or clipped text, no long straight vertical source-frame edge inside the canvas, and no bright halo
-  around the cut-out (`max_edge_halo`);
+- no clipped skin or text, long straight source edges or bright halos around the cut-out (`max_edge_halo`).
+  After placement, the final crop must keep each visible head whole and the matte must cover the face without
+  gaps. A failed head or edge check sends the slot back to the next ranked frame.
 - no unintended subject bleed;
 - perceptual distance from earlier candidates.
 

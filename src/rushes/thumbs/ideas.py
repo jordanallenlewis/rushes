@@ -92,6 +92,7 @@ def _value(title: str, question: str, words: str, design: str) -> tuple:
     content = word_key(words or question)
     return (
         int(bool(words) and adds(words, title)),
+        int(words.endswith("?")),
         int(bool(OUTCOME.search(words))),
         int(design in ("number", "contrast")),
         int("?" in question),
@@ -131,7 +132,7 @@ def propose(
     passages: list[tuple[str, float, tuple[float, float]]] = []
 
     def offer(line: str, evidence: str, at: float | None = None, shot: tuple[float, float] | None = None) -> None:
-        line = line.strip(" ,.!?:;")
+        line = line.strip(" ,.!:;")
         key = word_key(line)
         if (
             not 1 <= len(line.split()) <= maximum
@@ -143,7 +144,7 @@ def propose(
             return
         design = layout(line)
         seen.append(key)
-        pool.append(Idea(line + "?", line.upper(), design, evidence, at, shot))
+        pool.append(Idea(line.rstrip("?") + "?", line.upper(), design, evidence, at, shot))
 
     for kind in ("stat-card", "title-card"):
         for text in card_texts(cues, kind):
@@ -167,11 +168,26 @@ def propose(
             if len(evidence) <= 150 and len(spoken) > 2 and safe:
                 passages.append((evidence, sentence[0]["t0"], (start, end)))
             if safe and not QUALIFIED.search(evidence):
+                # Keep a short question intact. Dropping its opening words can turn it into a claim.
+                if evidence.endswith("?"):
+                    offer(evidence, evidence, sentence[0]["t0"], (start, end))
+                    sentence = []
+                    continue
                 # An outcome can be the complete predicate after the auxiliary ("were paid twice").
                 spans = list(whole_spans(spoken, maximum))
                 if len(spoken) <= maximum:
                     spans.append((0, len(spoken)))
                 for k, w in enumerate(spoken):
+                    # A change can stand alone with its subject when the full measure would not fit.
+                    # "The lake rose a quarter of a metre" keeps "lake rose", never "rose a quarter".
+                    if (
+                        k in (1, 2)
+                        and (k == 1 or spoken[0].lower() == "the")
+                        and w.lower() in ("rose", "fell", "grew", "shrank", "warmed", "cooled")
+                        and k + 1 < len(spoken)
+                        and spoken[k + 1].lower() in ("a", "by")
+                    ):
+                        spans.append((k - 1, k + 1))
                     if NUMBER.match(w) and k and spoken[k - 1].lower() in ("was", "were", "is", "are"):
                         spans.extend((k, k + j) for i, j in whole_spans(spoken[k:], maximum) if i == 0)
                     if w.lower() in ("were", "was", "has", "have") and k + 2 < len(spoken):
@@ -202,7 +218,8 @@ def propose(
                         continue
                     line = " ".join(spoken[i:j])
                     if is_function(spoken[i]) and not NUMBER.match(spoken[i]):
-                        continue
+                        if spoken[i].lower() != "only" or j - i < 3 or not NUMBER.match(spoken[i + 1]):
+                            continue
                     if re.search(r"\b(?:I|my|we|you|your|me|our|wait|um|uh|let|hello|thanks)\b", line, re.I):
                         continue
                     # A dangling verb, adverb, or count is a poor stand-alone noun phrase.
@@ -215,7 +232,7 @@ def propose(
                     # Neither drop an approximation nor turn "a hundred and forty" into "forty".
                     before = " ".join(spoken[:i]).lower()
                     if re.search(
-                        r"\b(?:about|nearly|almost|roughly|over|under|half a|at least|at most|more than|less than)$", before
+                        r"\b(?:about|nearly|almost|roughly|only|over|under|half a|at least|at most|more than|less than)$", before
                     ):
                         continue
                     if re.search(r"\b(?:hundred|thousand|million|billion)(?: and)?$", before) or (

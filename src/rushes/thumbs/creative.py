@@ -228,7 +228,7 @@ Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genui
 
 Be strictly true to the video. EVERY headline word must appear in the supplied title, transcript, or on-screen text. Every numeral token, including a decade such as 1800S, must match a numeral token there verbatim (apart from headline capitalization). Never convert a spelled-out number to digits or digits to a word. Do not add clickbait unsupported by that data. Do not use a person's name unless it appears in the title. Prefer a hook that promises a concrete fact: a number with its noun, a contrast, or a result. Do not merely repeat the title or its first words as a topic label.
 
-Every headline must read as a natural English phrase: either a subject with a predicate or a plain noun phrase. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad) and "HISTORY OF" (dangling fragment). Good generic examples: "3 TREES SURVIVED" (number, noun, result) and "WINTER GARDEN" (plain noun phrase).
+Write a short line that makes sense without the transcript and raises a question the video answers. Prefer a specific question or a subject and a surprising result. Avoid abstract topic labels and fractions without a unit. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad) and "HISTORY OF" (dangling fragment). Good generic examples: "3 TREES SURVIVED" (number, noun, result) and "WINTER GARDEN" (plain noun phrase).
 
 For a number with a comparison or change, name what changed. Only these headlines may use a fifth word to include the subject. Use "RIVER 2 METERS HIGHER" or "CITY TRAINS 20 PERCENT FASTER", never just "20 PERCENT FASTER". Avoid a bare measurement followed by a past-tense verb. Put the verb first ("ROSE 2 METERS") or supply a subject ("RIVER ROSE 2 METERS").
 
@@ -491,6 +491,15 @@ def headline_fragment(words: list[str]) -> str | None:
         return f"headline fragment: ends on {words[-1]!r}, half a phrase"
     if (half := half_phrase(words)) or is_adverb(words[-1]):
         return f"headline fragment: {half or f'ends on {words[-1]!r}'}"
+    if words[-2:] != ["IN", "HALF"] and re.fullmatch(
+        r"(?:HALF|HALVES|QUARTERS?|THIRDS?|FOURTHS?|FIFTHS?|SIXTHS?|SEVENTHS?|EIGHTHS?|NINTHS?|TENTHS?|HUNDREDTHS?)", words[-1]
+    ):
+        return "headline fragment: a fraction needs to say what it measures"
+    if len(content) == 2 and not (_is_number(content[0]) or _verb_like(content[0])):
+        if content[-1].endswith(("ABILITY", "IBILITY", "ALITY", "IVITY", "NESS")) or (
+            content[0] in _CHANGES and content[-1] in {"BASELINE", "LEVEL", "RATE", "AVERAGE"}
+        ):
+            return "headline fragment: a topic label needs a question or result"
     dated = any(_is_date(word) or word in _DATE_WORDS - _LOOSE_DATES for word in words)
     if dated:
         rest = [word for word in content if not _is_date(word) and word not in _DATE_WORDS]
@@ -697,6 +706,8 @@ def _title_words(title: str) -> list[str]:
 def plain_creative(request: CreativeRequest) -> dict[str, Any]:
     """Make one deliberately plain, deterministic layout with no inferred theme or hook."""
     words = _title_words(request.title)[:4]
+    if request.title.endswith("?") and " ".join(words) == request.title[:-1].upper() and words:
+        words[-1] += "?"
     while len(words) > 1 and words[-1] in _CONNECTORS:  # never end on a dangling "AND" / "OF"
         words.pop()
     while len(words) > 1 and words[0] in _CONNECTORS:

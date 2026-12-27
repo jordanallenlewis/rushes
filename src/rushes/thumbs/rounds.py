@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 
 from ..llm import TierBudget
 from ..util import jsave
-from . import ideas, judge, offer
+from . import ideas, integrity, judge, offer
 from .band import BandResult, cover_crop, render_band
 from .concept import word_key
 from .pick import frame_flattering
@@ -126,6 +126,7 @@ def draw(
         )
     if design == "detail":
         _mark(made, [*photo.faces, *photo.writing])
+    made.gates["whole_head"] = integrity.whole_crop(made.metrics["crop"], photo.faces)
     made.brief.update(frame=str(photo.path), design=design)
     return made
 
@@ -261,6 +262,20 @@ def _question(pool: list[dict], words: str, design: str, at: float | None) -> st
         if directions:
             return min(directions, key=lambda i: abs(i["at"] - at))["question"]
     return ideas.LAYOUTS[design]
+
+
+def damaged_head(card: dict) -> bool:
+    """A change to the words or light cannot repair a missing piece of a head."""
+    edges = (
+        "whole_head",
+        "subject_not_bleeding",
+        "subject_vertical_edge",
+        "subject_horizontal_edge",
+        "edge_halo",
+        "no_cutout_halo",
+        "face_not_covered",
+    )
+    return (card["layout"] == "subject" or bool(card.get("staged"))) and any(not card["gates"].get(name, True) for name in edges)
 
 
 def review(
@@ -460,7 +475,10 @@ def review(
             rejected.append(", ".join(_faults(best)))
 
     for slot, base in enumerate(cards, 1):
-        improve(slot, base)
+        if damaged_head(base):
+            rejected.append(", ".join(_faults(base)))
+        else:
+            improve(slot, base)
     cards[:] = kept
     return rounds, rejected
 
