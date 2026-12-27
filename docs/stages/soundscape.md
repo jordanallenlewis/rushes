@@ -89,6 +89,7 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
       that on the drawn clip: a card stands about 4 frames after its cue at 30 fps, the end card about 8. For the large
       words and quick camera moves it is worked out from the plan.
     - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The heavier moment is placed first.
+      If less than 30 ms would pass between two sounds, only the heavier one plays.
       A small layout sweep aims for 11 dB below the main reveal. If speech would put the gap outside 8 to 12 dB,
       Rushes leaves out the small sweep and records the gap in `work/sfx.json`.
     - The most important sentence (highest score in `work/salience.json`) is the main message. Of the moments at it, one gets
@@ -107,6 +108,10 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
 
     `qa` measures these rules on the finished mix (`sfx_family`, with the numbers of every sound in `qa.json`
     `info.sfx_family`). `sound.sfx = "off"` stays without any sound, and without a family nothing changes.
+
+    In one blind comparison, all three families played the same cues alone and alongside the sample take's voice.
+    `soft` was the preference under speech. Its clicks and pops stayed distinct. `clean` sounded sharper, and
+    `deep` had a fuller sweep but less distinct short sounds.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider

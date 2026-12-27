@@ -1,8 +1,8 @@
 """Two versions of Rushes, each frozen as it is now, and what each of them makes of a recording.
 
 A version is a folder or a commit. Its code is copied aside first, so somebody may go on editing the folder meanwhile.
-Both versions get the same everything else: recording, transcript, profile, model, settings, packages and weights. Each
-works on its own copy of the recording, because Rushes keeps what it read beside the take.
+Both versions get the same recording, transcript, profile name and overrides. Each resolves its own defaults and works
+on its own copy of the recording, because Rushes keeps what it read beside the take.
 """
 
 from __future__ import annotations
@@ -29,13 +29,14 @@ from rushes import procs, settings
 from rushes.cache import file_lock
 
 from . import views
-from .clean import Clean
+from .clean import Clean, cleaner, everywhere
+from .clean import settings as public_settings
 from .recordings import digest, load, store
 
 HERE = Path(__file__).resolve().parents[2]
 PARTS = ("src/rushes", "skills", "components", "pyproject.toml", "uv.lock")  # what running a version needs
 SKIP = {"__pycache__", "node_modules", ".git"}
-RECIPE = 2  # raise it when what is kept of a result changes
+RECIPE = 3  # raise it when what is kept of a result changes
 WHAT = ("storyboards", "thumbnails")
 
 
@@ -179,29 +180,41 @@ def _env(version: Version, config: Path) -> dict[str, str]:
     }
 
 
-STAGES = """
-import sys
-from rushes.pipeline import stage_graph
+SETUP = """
+import json, sys
+from pathlib import Path
+from rushes.pipeline import Ctx
 from rushes.profiles import load
-from rushes.sched import ancestors
-print(*sorted({"thumbnails"} | ancestors(stage_graph(load(sys.argv[1], overrides=sys.argv[2:])), "thumbnails")))
+what, take, run, profile, hardware, *sets = sys.argv[1:]
+ctx = Ctx(Path(take), Path(run), load(profile, hardware=hardware or None, overrides=sets))
+steps = []
+if what == "thumbnails":
+    from rushes.pipeline import stage_graph
+    from rushes.sched import ancestors
+    steps = sorted({"thumbnails"} | ancestors(stage_graph(ctx.profile), "thumbnails"))
+print(json.dumps([steps, ctx.profile.values, list(getattr(ctx, "own", {}))]))
 """
 
 
-def _command(what: str, version: Version, take: Path, run: Path, profile: str, options: list[str], env: dict) -> list[str]:
-    """How this version is asked. Thumbnails: only the steps they depend on, by the version's own account. Sound, captions
-    and the finished film cost minutes and change nothing about them; a version that needs the film says so itself."""
+def _command(
+    what: str, version: Version, take: Path, run: Path, profile: str, options: list[str], launch: dict
+) -> tuple[list[str], dict]:
+    """Ask this version for its settings on this take, and for thumbnails only the steps they depend on."""
     head = [version.python, "-P", "-m", "rushes"]
     tail = [str(take), "-p", profile, "--out", str(run), "--json", *options]
-    if what == "storyboards":
-        return [*head, "storyboard", "make", *tail]
     sets = [v for k, v in zip(options, options[1:], strict=False) if k == "--set"]
-    cmd = [version.python, "-P", "-c", STAGES, profile, *sets]
-    said = subprocess.run(
-        cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace"
-    )
-    steps = said.stdout.split() if said.returncode == 0 else []
-    return [*head, "run", *tail, *(["--only", *steps] if "thumbnails" in steps else ["--to", "thumbnails"])]
+    hardware = options[options.index("--hardware") + 1] if "--hardware" in options else ""
+    cmd = [version.python, "-P", "-c", SETUP, what, str(take), str(run), profile, hardware, *sets]
+    said = procs.run_group(cmd, **launch)
+    steps, setup = [], {}
+    if said.returncode == 0 and said.stdout.strip():
+        steps, values, own = json.loads(said.stdout.strip().splitlines()[-1])
+        llm = {k[4:]: v for k, v in values.items() if k.startswith("llm.")}
+        choices = everywhere(public_settings(values), cleaner(llm))
+        setup = {"settings": choices, "take_keys": [k for k in own if k in choices]}
+    if what == "storyboards":
+        return [*head, "storyboard", "make", *tail], setup
+    return [*head, "run", *tail, *(["--only", *steps] if "thumbnails" in steps else ["--to", "thumbnails"])], setup
 
 
 def _own_pictures(beats: Any, run: Path) -> dict[str, Path]:
@@ -336,8 +349,10 @@ def _once(
         if p.is_file():
             shutil.copyfile(p, copy / p.name)
     env = _env(version, folder / "work" / "config")
-    cmd = _command(what, version, copy, run, profile, options, env)
+    launch = dict(timeout=minutes * 60, env=env, cwd=str(folder), encoding="utf-8", errors="replace")
+    cmd, setup = _command(what, version, copy, run, profile, options, launch)
     started = time.monotonic()
-    r = procs.run_group(cmd, timeout=minutes * 60, env=env, cwd=str(folder), encoding="utf-8", errors="replace")
+    r = procs.run_group(cmd, **launch)
     seconds = round(time.monotonic() - started, 1)
-    return r, (_kept_storyboard if what == "storyboards" else _kept_thumbnails)(run, folder), seconds
+    kept = (_kept_storyboard if what == "storyboards" else _kept_thumbnails)(run, folder)
+    return r, (kept | setup if kept else {}), seconds

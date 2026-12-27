@@ -220,6 +220,24 @@ def test_force_overwrites_after_a_dated_backup_of_every_file(tmp_path, capsys):
     assert [v["reason"] for v in kept] == ["before rushes style import --force"]
 
 
+def test_a_kit_is_saved_beside_the_target_of_a_link(tmp_path):
+    out = tmp_path / "profiles"
+    out.mkdir()
+    real = tmp_path / "show.toml"
+    real.write_text('extends = "talking-head"\n')
+    link = out / "demo.toml"
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip("this system makes no links here")
+    brand = tmp_path / "brand-demo.toml"
+    brand.write_text("[brand]\n")
+    result = import_kit(kit(tmp_path), out, name="demo", extends="talking-head", force=True)
+    assert profiles.load("demo", [str(out)]).get("brand_values.font") == "Anton"
+    assert link.is_symlink() and Path(result["brand"]) == brand
+    assert any(Path(p).read_text() == "[brand]\n" for p in result["backups"])
+
+
 def test_json_palette_roles_are_read_as_named():
     assert colour_roles('{"accent":"#000000","text":"#FF0000","outline":"#FFFFFF"}') == {
         "accent": "#000000",

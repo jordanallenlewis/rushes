@@ -521,10 +521,15 @@ def call_tool(
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments
         return envelope(short(tool), False, {}, e)
     env = gate.hide_words(sendable(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a))))
-    if tool in gate.NO_TAKE or (env.get("error") or {}).get("kind") == "profile_invalid":
-        env = gate.hide_in_style(env, a)
-    if tool in gate.NAMES:
-        env = _without_hidden_names(env, root)
+    try:
+        if tool in gate.NO_TAKE or (env.get("error") or {}).get("kind") == "profile_invalid":
+            env = gate.hide_in_style(env, a)
+        if tool in gate.NAMES:
+            env = gate.hide_names(env, root)
+        elif tool == "rushes_project" and a["action"] == "trash":
+            env = gate.hide_names(env, Path(a["take"]))
+    except Exception as e:  # noqa: BLE001 - fail closed; the message could quote a style
+        return gate.withheld(env, f"the privacy check could not run ({type(e).__name__})")
     if isinstance(env.get("data"), dict):
         env["data"].pop("utilization", None)  # how busy the processor was: long, and of no use to an agent
     err = env.get("error") or {}
@@ -533,13 +538,6 @@ def call_tool(
         env["error"] = {**err, "kind": "usage", "message": said, "fix": "run the video with rushes_run: it makes them in order"}
     why = gate.refusal(tool, a, env)
     return env if why is None else gate.withheld(env, why)
-
-
-def _without_hidden_names(env: dict, root: Path) -> dict:
-    try:
-        return gate.hide_names(env, root)
-    except Exception as e:  # noqa: BLE001 - fail closed; the message could quote a style
-        return gate.withheld(env, f"the privacy check could not run ({type(e).__name__})")
 
 
 _HALF = re.compile("[\ud800-\udfff]")

@@ -220,6 +220,12 @@ def test_every_reader_is_a_test_file_that_is_there():
     assert outside.READERS and not [f for f in outside.READERS if not (ROOT / f).is_file()]
 
 
+def test_relative_paths_and_folder_names_containing_url_count_as_readers():
+    for path in ('"docs/a.png"', '"./docs/a.png"', r'r"docs\a.png"', 'urls_root / "docs/a.png"', 'url / "docs/a.png"'):
+        assert outside.named(f"cv2.imread({path})") == {"docs/a.png"}
+    assert outside.named('cv2.imread("docs2/a.png"); cv2.imread(tmp_path / "docs/a.png")') == set()
+
+
 def test_no_other_test_file_names_a_place_outside():
     """The second look, for what the watch cannot see."""
     files = sorted(f.relative_to(ROOT).as_posix() for f in (ROOT / "tests").rglob("test_*.py"))

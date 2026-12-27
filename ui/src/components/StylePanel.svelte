@@ -216,7 +216,9 @@
           </li>
         {/each}
       </ul>
-      {#if match.has_look}
+      {#if match.look_problem}
+        <p class="bad" role="status"><Icon name="warn" size={14} />{match.look_problem}. Choose “Use the look of a video” to save a new profile.</p>
+      {:else if match.has_look}
         {#if look}
           <h3 id="sp-lookmatch">The look, against the video it comes from</h3>
           <p class="score" data-testid="look-score">{look.score === null ? 'No score' : `${look.score} / 100`}<small>{take}</small></p>

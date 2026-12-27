@@ -587,3 +587,28 @@ def test_repository_links_with_queries_still_check_files_headings_and_lines(tmp_
 def test_the_index_says_which_links_ci_checks():
     page = " ".join((ROOT / "docs/README.md").read_text("utf-8").split())
     assert "outside" in page and "--urls" in page
+
+
+def test_only_the_nightly_check_contacts_other_sites(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    import yaml
+
+    workflow = yaml.load((ROOT / ".github/workflows/docs-links.yml").read_text("utf-8"), Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
+    assert workflow["on"]["schedule"][0]["cron"].endswith(" * * *")
+    command = workflow["jobs"]["links"]["steps"][-1]["run"]
+    assert command == "python3 scripts/docs_check.py --only url"
+    asked, local = [], []
+
+    def gone(request, **_):
+        asked.append(request.full_url)
+        raise urllib.error.HTTPError(request.full_url, 410, "Gone", {}, None)
+
+    monkeypatch.setattr(dc, "check", lambda *_: local.append(True) or [])
+    monkeypatch.setattr(dc, "page_names", lambda _: ["README.md"])
+    monkeypatch.setattr(dc, "_page", lambda _, name: dc.parse(name, "[gone](https://docs.python.org/gone)"))
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+    assert dc.main([]) == 0 and not asked and local == [True]
+    assert dc.main(command.split()[2:]) == 1 and asked == ["https://docs.python.org/gone"] and local == [True]

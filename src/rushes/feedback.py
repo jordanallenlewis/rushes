@@ -11,6 +11,7 @@ decision            reject                                               change
 ``cut:``            its sentences into ``cut`` (out of ``keep``)         ``edges`` ``{src0, src1}`` (take s, a dragged
                                                                          start / end): the sentences (and cut fillers)
                                                                          it passes the middle of, kept or cut;
+                                                                         ``sid``: leave one of its sentences out;
                                                                          ``words`` ``{out, back}``: words of the piece
                                                                          out of it (``cut_words``) or back in
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
@@ -98,7 +99,7 @@ SECTION["cold_open"] = "cold_open"
 SECTION["split"] = "joins"
 ID_LISTS = ("sound.sfx_mute", "cut.straight_joins")  # per-take profile values that are lists of decision ids left out
 CHANGE_FIELDS = {
-    "cuts": ("edges", "words"),
+    "cuts": ("edges", "words", "sid"),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -237,6 +238,11 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: change names nothing to change (give {', '.join(allowed)})")
     elif given:
         errs.append(f"decision {i}: {', '.join(given)} only go with action 'change'")
+    if sec == "cuts" and act == "change" and "sid" in entry:
+        if type(entry["sid"]) is not int or entry["sid"] not in e.get("sids", []):
+            errs.append(f"decision {i}: sid must name a sentence of this piece")
+        if len(given) != 1:
+            errs.append(f"decision {i}: leave a sentence out separately from changing edges or words")
     if sec == "cuts" and act == "change" and isinstance(entry.get("edges"), dict):
         g = {k: v for k, v in entry["edges"].items() if k in ("src0", "src1")}
         if not g:
@@ -359,7 +365,7 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "cuts" and e.get("cold_open"):
         return [], COPY
     if sec == "cuts":
-        sids = {int(s) for s in e.get("sids") or []}
+        sids = {entry["sid"]} if "sid" in entry else {int(s) for s in e.get("sids") or []}
         if not sids:
             return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
         _set(ed, "cut", add=sids)
@@ -1034,7 +1040,7 @@ def apply(
             approved.append({**rec, "changes": []})
             continue
         before = copy.deepcopy(ed) if scoped else None
-        if sec == "cuts" and entry["action"] == "change":
+        if sec == "cuts" and entry["action"] == "change" and "sid" not in entry:
             ch, why, warn = _edges(e, entry, ed, pack) if "edges" in entry else ([], None, [])
             warnings += [f"{i}: {w}" for w in warn]
             if "words" in entry:

@@ -189,8 +189,8 @@ is the weighted mean. A target that is off names the profile keys that move it. 
 graphics file, no caption cues) is shown as not measured and left out of the score.
 
 `--json` gives the same result for scripts and agents: `score`, `targets` (metric, value, tolerance, weight, measured,
-error, score, direction, keys), `measured` (every metric), `unmeasured`, `pack`, `has_look` (the profile was made from the look of a video) and, with
-`--look`, `look`. The command rebuilds the run's
+error, score, direction, keys), `measured` (every metric), `unmeasured`, `pack`, `has_look` (the saved look can be compared) and, with
+`--look`, `look`. If the look file is damaged or belongs to another profile, `look_problem` names it. The command rebuilds the run's
 review pack (`work/draft/review.json`) first, because that is what it measures.
 
 ## 5. Adjust and re-run

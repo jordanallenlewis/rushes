@@ -267,12 +267,13 @@ def _shown(value: Any) -> str:
     return "".join(f"\\u{ord(char):04x}" if ord(char) < 32 or ord(char) == 127 else char for char in str(value))
 
 
-def _reviewed(keys: object) -> dict[str, Any]:
+def _reviewed(keys: object, file: Path) -> dict[str, Any]:
     """Keys set beside the answers (serve's ``set``, the studio's profile editor): only the reviewed keys of
     ``rushes.setkeys`` and what style notes can write into a profile (``rushes.style_notes``: without them, saving a
     profile again from the studio would quietly undo approved notes), each a plain value. The profile validator then
     checks each against the schema. ``review.level`` is the person's own, as in ``style_notes.approved``: the studio may
-    keep it in their profile, an agent session may not, and a shared style never holds it (``rushes.share``)."""
+    keep the saved level even in an agent session, and a shared style never holds it (``rushes.share``)."""
+    from . import origin  # noqa: PLC0415
     from .profile_proposal import not_an_agent  # noqa: PLC0415
     from .setkeys import is_safe_set_key  # noqa: PLC0415
     from .style_notes import proposable  # noqa: PLC0415
@@ -283,7 +284,8 @@ def _reviewed(keys: object) -> dict[str, Any]:
         raise ProfileBuilderError("set must be an object of profile keys")
     for key, value in keys.items():
         if key == "review.level":
-            not_an_agent()
+            if origin.guarded() and (not file.is_file() or profiles.load(str(file)).get(key) != value):
+                not_an_agent()
         elif not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
         if not isinstance(value, (str, int, float)):  # bool is an int
@@ -291,10 +293,12 @@ def _reviewed(keys: object) -> dict[str, Any]:
     return dict(keys)
 
 
-def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> tuple[profiles.Profile, dict, dict]:
+def draft_profile(
+    given: dict[str, Any], keys: dict[str, Any] | None = None, *, directory: Path | None = None
+) -> tuple[profiles.Profile, dict, dict]:
     """The validated profile, normalized answers and differences from the base, without saving."""
-    extra = _reviewed(keys)
     answer = _normalise(given)
+    extra = _reviewed(keys, (directory or user_profiles_dir()).expanduser() / f"{profile_slug(answer['name'])}.toml")
     try:
         base = profiles.load(
             str(profiles.BUILTIN / f"{answer['base_profile']}.toml"),
@@ -319,10 +323,10 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     return candidate, answer, changed
 
 
-def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> str:
+def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None, *, directory: Path | None = None) -> str:
     """Build a validated TOML layer, containing only settings that differ from its selected base. ``keys`` are
     reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
-    candidate, answer, changed = draft_profile(given, keys)
+    candidate, answer, changed = draft_profile(given, keys, directory=directory)
     description = candidate.get("description")
     lines = ["# Built by `rushes profile new --ask`. Only settings that differ from the selected base are written."]
     lines.extend(f"# Answer: {q.label} = {_shown(answer[q.id])}" for q in _QUESTIONS)
@@ -527,7 +531,7 @@ def save_profile(
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
     and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
-    text, slug = build_profile(given, keys), profile_slug(given.get("name"))
+    text, slug = build_profile(given, keys, directory=directory), profile_slug(given.get("name"))
     return publish_text(text, slug, overwrite=overwrite, directory=directory, search=search)
 
 

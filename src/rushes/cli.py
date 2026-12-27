@@ -286,6 +286,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     summary["error"] = f.get("error")
     waits = ctx.events.waits_for(name)  # nothing failed: a person signs off, or approves the storyboard, first
     summary.update(waits or {})
+    if waits and (omit := ctx._shared.get(f"retry_without/{name}")) is not None:
+        summary["retry_without"] = omit
     if f.get("failed_checks"):
         summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
@@ -357,6 +359,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
+    from . import agent_rights, signoff  # noqa: PLC0415
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -371,6 +374,12 @@ def cmd_draft(args: argparse.Namespace) -> int:
         log(f"profile warning: {w}")
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof)
+    # Preview the cut that is waiting for review. This makes no new request on the person's behalf.
+    key = "review.signoff"
+    if not prof.get(key) and prof.source.get(key) != "--set":
+        state = agent_rights.recorded(outdir, "state.json")
+        if signoff.held_render(state) and (state.get("profile_values") or {}).get(key, True):
+            prof.values[key] = True
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
@@ -823,7 +832,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile notes``: style notes to profile values, shown as a mapping; written only with --write."""
-    from . import profile_proposal, style_notes  # noqa: PLC0415
+    from . import origin, profile_proposal, style_notes  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
 
@@ -860,7 +869,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     if args.write:
         extra = (
             [("style.notes", text.strip(), "style notes")]
-            if given is not None and text.strip() != prof.get("style.notes")
+            if given is not None and not origin.guarded() and text.strip() != prof.get("style.notes")
             else []
         )
         path = profile_proposal.write(
@@ -915,8 +924,10 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     then = {path: H.version_file(path, n).read_bytes()}
     keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes profile restore {name}@{n}")
     if origin.guarded():
-        now, back = (P.load(str(p), args.profile_path, validate_it=False).values for p in (path, H.version_file(path, n)))
-        _agent_keeps_guards(now, back)
+        now = P.load(str(path), args.profile_path, validate_it=False)
+        with P.as_if(then):
+            back = P.load(name, args.profile_path)
+        _agent_keeps_guards(now.values, back.values)
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
@@ -2793,7 +2804,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             )
             signoff.save(ctx.outdir, doc)
     rows = signoff.standing(ctx, known=not missing)[1]
-    data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
+    enforced = signoff.enforced(ctx) or signoff.run_waits(agent_rights.recorded(ctx.outdir, "state.json"))
+    data = {"path": str(signoff.path(ctx.outdir)), "enforced": enforced, "signed": group, "groups": rows}
     if missing:
         data["profile_missing"] = missing
     lines = [f"signed {group}" if group else f"sign-offs in {data['path']}"]
@@ -2986,11 +2998,10 @@ def _look_match(take: Path, prof: Any, out: str | None) -> dict:
     from .look import match, read, save  # noqa: PLC0415
 
     look = save.load(prof.path, prof.get)
-    held = save.look_file(Path(prof.path))
-    if look is None and held.is_file():
+    if look is None and (problem := save.problem(prof.path)):
         raise RushesError(
             "usage",
-            f"what was read from the video for {prof.name} is damaged, or belongs to another profile ({held.name})",
+            problem,
             fix="read the video again: rushes profile suggest <video> --look --as my-look",
         )
     if look is None:
@@ -3042,6 +3053,8 @@ def cmd_style_match(args: argparse.Namespace) -> int:
     from .look import save  # noqa: PLC0415
 
     r["has_look"] = save.load(prof.path) is not None
+    if not r["has_look"] and (problem := save.problem(prof.path)):
+        r["look_problem"] = problem
     text = style_match.text_report(r)
     if args.look:
         from .look import match  # noqa: PLC0415
@@ -3196,6 +3209,8 @@ def cmd_version(args: argparse.Namespace) -> int:
         d |= {k: d[k] | about(d[k]["n"]) for k in ("a", "b")}
         lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
         lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
+        for key, label in (("left_out", "Left out"), ("put_back", "Put back")):
+            lines.extend(f"{label} “{s['text']}”" for s in d.get(key, []))
         _out(args, d, "\n".join(lines))
         return 0
     if len(nums) != 1:

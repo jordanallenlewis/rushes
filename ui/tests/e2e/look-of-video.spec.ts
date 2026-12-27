@@ -18,7 +18,7 @@ async function ready(page: Page) {
   });
   await page.route('**/api/look/video/**', (route) => route.fulfill(ok(READ)));
   await page.route('**/api/look/picture', (route) => { sent.picture.push(route.request().postDataJSON()); return route.fulfill(ok({ picture: PIXEL })); });
-  await page.route('**/api/look/save', (route) => { sent.save.push(route.request().postDataJSON()); return route.fulfill(ok({ name: 'my-look', path: 'x', open: [], kept: [] })); });
+  await page.route('**/api/look/save', (route) => { sent.save.push(route.request().postDataJSON()); return route.fulfill(ok({ name: 'my-look', path: 'x', open: [], kept: [], brand: ['Letters', 'Second colour'] })); });
   await page.goto('#/profiles');
   await page.getByRole('button', { name: 'Use the look of a video' }).click();
   return sent;
@@ -42,6 +42,7 @@ for (const [name, size] of [['wide', { width: 1600, height: 900 }], ['phone', { 
     await box(page).getByLabel('Name').fill('My look');
     await box(page).getByRole('button', { name: 'Save as profile' }).click();
     await expect(box(page)).toHaveCount(0);
+    await expect(page.getByTestId('profile-status')).toContainText('The brand file sets Letters and Second colour.');
     expect(sent.save).toEqual([{ id: 'k1', name: 'My look', extends: 'talking-head', answers: { hits: 'b', ink: '#112233' } }]);
   });
 }

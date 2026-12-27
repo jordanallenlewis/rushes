@@ -1,0 +1,1 @@
+`rushes publish` flags missing subtitle files. Sound effects in a family leave 30 ms between sounds, cut-outs and face effects start on the same frame, and the start page accepts MXF footage and explains the browser preview limit.

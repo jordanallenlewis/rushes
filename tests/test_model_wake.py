@@ -93,7 +93,7 @@ def project(tmp_path, monkeypatch):
     result."""
     ran: list[str] = []
 
-    def make(url: str, meanwhile=lambda: None, **values):
+    def make(url: str, meanwhile=lambda: None, after_plan=lambda: None, **values):
         def ingest(ctx):
             ran.append("ingest")
             meanwhile()
@@ -109,6 +109,7 @@ def project(tmp_path, monkeypatch):
         def plan(ctx):
             ran.append("plan")
             real.fn(ctx)
+            after_plan()
 
         stages = {
             "ingest": Stage("ingest", ingest, [], [], ["work/sentences.json"], "footage"),
@@ -316,6 +317,39 @@ def test_a_model_started_since_that_still_loads_is_waited_for(tiers):
         server.close()
 
 
+@pytest.mark.parametrize("woken", [False, True])
+@pytest.mark.parametrize("tiers", [False, True])
+def test_a_model_restarted_after_the_stage_key_is_waited_for(sleeper, tiers, woken):
+    server = sleeper(loaded=True)
+    cfg = {"provider": "openai-compatible", "base_url": server.url, "job": "plan", "timeout": 5}
+    if woken:
+        wake.start(cfg)
+        assert wake.settle(server.url, 5) == "ready"
+    skill_guides.fingerprint("plan", cfg, for_key=True)
+    before = len(server.completions)
+    server.starting = True
+    server.loading = lambda: not any(r["body"]["max_tokens"] == 1 for r in server.completions[before:])
+    if tiers:
+        assert llm.ask_tiers(cfg, "job", "word", ONE).tier == "local"
+    else:
+        assert llm.ask_json(llm.Provider(cfg), "job", "word", ONE)["topic"]
+    assert server.completions[before]["body"]["max_tokens"] == 1
+
+
+def test_a_silent_port_costs_only_one_short_look_per_later_question(monkeypatch):
+    waits = []
+
+    def silent(request, timeout):
+        waits.append(timeout)
+        raise TimeoutError
+
+    monkeypatch.setattr(llm._DIRECT, "open", silent)
+    cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "detect_timeout": 0.5, "timeout": 10}
+    for _ in range(2):
+        assert "endpoint down" in llm.ask_tiers(cfg, "job", "word", ONE).why
+    assert waits == [0.5, 0.5, 10, 0.5]
+
+
 def test_a_reply_made_beside_a_server_that_just_started_is_found_again(tmp_path):
     """Within one step the server counts as down for the question, or not, but its key says one thing."""
     cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "plan", "detect_timeout": 5}
@@ -369,6 +403,26 @@ def test_a_model_started_between_two_steps_is_used_and_the_step_stays_finished(p
         assert "without_model" not in pipeline.load_state(ctx)["stages"]["plan"] and plan["text_tier"]["tier"] == "local"
         run()
         assert project.ran == [], "its key says the size the model has"
+    finally:
+        for s in servers:
+            s.close()
+
+
+def test_a_model_started_after_the_plan_gave_up_does_not_repeat_it(project):
+    url, servers = closed_port_url(), []
+
+    def start_after():
+        if not servers:
+            servers.append(_started(url, "props", 64_000))
+
+    run = project(url, after_plan=start_after)
+    try:
+        ctx, _, _ = run()
+        assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
+        run()
+        assert project.ran == []
+        _, plan, _ = run(retry_model=True)
+        assert project.ran == ["plan", "after"] and plan["text_tier"]["tier"] == "local"
     finally:
         for s in servers:
             s.close()

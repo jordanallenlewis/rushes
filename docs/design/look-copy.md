@@ -38,10 +38,11 @@ hand on 4 cores, an hour of 720p took 76 s and 450 MB.
 | Order | filmed and drawn parts one after the other, for a video of up to 2 minutes | told, not set | none |
 | Music, hits | tones against noise in the pauses of the voice; how a change of the picture sounds against all other moments | clear tones or a steady room; 3 changes or more | `sound.music`, `.music_under_db`, `.sfx*` |
 
-Letters that join, hang from a line or fill a square can escape a reader of shapes. So where no words were read, the pictures are gone
-through once more without looking for letters (`passing.py`): points that jump, stand still and jump again together, as thin strokes
-side by side in one or two colours. Where nothing else in the picture stirs, faint points count too, so that a blurred copy is not
-missed. Two such things after each other in one place, three in any places, or one as long as a line, make "no words" a question. So do
+Letters that join, hang from a line or fill a square can escape a reader of shapes. As the letter reader works, `passing.py` checks
+the same pictures for thin strokes in rows or columns that appear, stand still and disappear together in one or two colours.
+This check stops as soon as a strong row of letters appears. If that row turns out to be a clock or sign, the check can run again.
+On a nearly still picture a second pass can find faint strokes. Keeping all the pictures for that pass would cost too much memory.
+Two such things after each other in one place, three in any places, or one as long as a line, make "no words" a question. So do
 poor rows of letters that follow each other on one line, as captions that change with the picture leave. A very blurred copy, one short
 word in the whole video, one line that stands nearly all the time, and Hindi captions that change only with the picture can still be
 missed. Drawn icons or bars that appear or go away can be asked about without need. Captions are never switched off from a question: it

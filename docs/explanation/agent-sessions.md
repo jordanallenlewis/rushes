@@ -151,8 +151,8 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   `RUSHES_AGENT_GUARD=1`: any profile layer that is not built in (your config profiles, their `extends` chain, a
   hardware preset) may not set `llm.*`, `cards.*`, `generate.*`, `hardware.remote` (except `"off"`, which keeps work on
   this machine), `hardware.remote_families` or any `*_env` key during an agent session; such a profile fails with `profile_invalid`. The
-  same keys in `settings.toml` (your choices from `rushes setup`) are left out of the session instead; `llm.provider =
-  "none"` is kept, because it only sends less. A relative
+  same keys in `settings.toml` (your choices from `rushes setup`) are left out of the session. Rushes keeps
+  `llm.provider = "none"` and `llm.detect = false` so you can turn off the storyboard's local model search. A relative
   `extends` in such a profile resolves against that profile's own folder, never the working folder, and must stay
   inside the built-in or user profile folders. Other keys in your own profiles (brand, ingest globs, intro, music,
   `publish.*`, which only the `rushes publish` command reads and no agent tool runs) stay usable, because they only

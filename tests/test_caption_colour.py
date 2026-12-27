@@ -517,10 +517,23 @@ def test_the_large_words_that_a_line_meets_are_found():
     assert not meets(1, ends) and meets(1, ends, {0: (30, 38)}) and not meets(1, ends, {0: (36, 38)})
     own = group(5, 6, 121, 130)  # the last line has no next place: its end runs on in its own
     assert not meets(2, own) and meets(2, own, {2: (120, 126)})
-    for first, up in (("Über", 0.1), ("år", 0.1), ("E\u0301lan", 0.1), ("it’s", 0.0)):  # the marks stand above the block
+    for first, up in (("Über", 0.1), ("år", 0.1), ("E\u0301lan", 0.1), ("it’s", 0.036), ("sea", 0.0)):
         words = [{"text": first, "line": 0, "size": 0.2}, {"text": "É", "line": 1, "size": 0.3}]
         (box,) = large_boxes(1, spans, frames, {}, [before | {"words": words}], 2)
         assert box == pytest.approx([0.1, 0.3 - up, 0.5, 0.2 + up]), first
+
+
+def test_the_large_box_covers_tall_letters_in_the_poster_font():
+    from rushes.bigtype import draw
+    from rushes.stages.captions import large_boxes
+
+    size, top = 0.24, 0.3
+    word = {"text": "fjord", "line": 0, "size": size}
+    group = {"w0": 0, "w1": 0, "f0": 0, "f1": 30, "box": [0.1, top, 0.5, size], "words": [word]}
+    (box,) = large_boxes(0, [None], [(0, 30)], {}, [group], 0)
+    ink = draw.sprite(draw.face("poster", "big"), "fjord", 0, (top + 0.76 * size) * 1080, size * 1080)
+    assert box[1] * 1080 <= ink.y + np.nonzero(ink.mask)[0].min()
+    assert box[1] + box[3] == pytest.approx(top + size)
 
 
 @needs_ocr

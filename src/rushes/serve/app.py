@@ -41,6 +41,7 @@ from .. import projects, speech_model
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..footage import find as footage_find
+from ..media import AUDIO_EXT, VIDEO_EXT
 from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
@@ -59,8 +60,6 @@ from .guard import Refused, check_host, check_origin, confine, cookie_name, safe
 from .runs import LIVE, Runs
 from .tokens import TokenReader
 
-VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mts"}
-AUDIO_EXT = {".wav", ".flac", ".m4a", ".mp3", ".aac", ".ogg", ".opus"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 # out/ files served as text/plain (never as a page); anything else that is not media is application/octet-stream
 TEXT_EXT = {
@@ -113,6 +112,7 @@ SOURCE_TYPES = {
     ".webm": "video/webm",
     ".avi": "video/x-msvideo",
     ".mts": "video/mp2t",
+    ".mxf": "application/mxf",
     ".wav": "audio/wav",
     ".flac": "audio/flac",
     ".m4a": "audio/mp4",

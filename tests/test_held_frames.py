@@ -165,6 +165,18 @@ def test_a_short_held_piece_gets_its_blur_with_its_cut_out(ctx_factory, tmp_path
     assert len(tb._yuv(ctx.w("bokeh") / "0000.mkv", card + person)) == card + person
 
 
+def test_picture_layers_agree_at_half_a_frame(ctx_factory, tmp_path, asked):
+    """(0.8 + 0.15) * 30 is exactly 28.5. Starting at 29 would put the last frame beyond the two allowed clones."""
+    ctx, _ = _take(ctx_factory, tmp_path, 24, 38, hold=[], **{"skin.enabled": True, "depth.engine": "depth/red"})
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    write_artifact(ctx.w("ingest.json"), "ingest", ing | {"offsets": {"main": 0.15}})
+    _faces(ctx, (0.9, None))
+    for name in ("matte", "skin", "bokeh"):
+        _run(ctx, name)
+        rec = read_artifact(ctx.w(f"{name}.json"), name)["pieces"]["0000"]
+        assert rec["src"] == [28, 42] and "no face" in rec["skipped"], (name, rec)
+
+
 def test_every_stage_asks_the_same_about_a_face_in_a_held_piece(ctx_factory, tmp_path, asked):
     """Blur and skin go by the picture the render shows, as the cut-out does."""
     from rushes.stages.matte import _shows_face

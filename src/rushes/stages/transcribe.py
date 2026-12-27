@@ -5,6 +5,7 @@ Invariants:
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
 - Ask every recogniser window for written sentences. Test: tests/test_asr_context.py::test_every_window_is_asked_for_written_sentences
 - Tied DTW starts keep token order without overlaps. Test: tests/test_asr_context.py::test_equal_dtw_starts_keep_word_order
+- Distinct words at one instant get a chance to align. Test: tests/test_hearing.py::test_distinct_words_at_one_instant_are_kept_and_named
 - Deduplicate vocabulary case-insensitively in first-seen order and count excess terms. Test: tests/test_asr_context.py::test_vocabulary_pack_dedupes_caps_and_keeps_order
 - A multi-token whisper.cpp word starts at its first DTW timestamp and ends by the next word. Test: tests/test_asr_context.py::test_whisper_cli_dtw_words_of_several_tokens_stay_ordered
 """
@@ -20,7 +21,6 @@ import subprocess
 import sys
 import threading
 import warnings
-from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
@@ -843,15 +843,18 @@ def _check_transcript(
         result, issues = repair(result, speech, duration, partial(decode, around), timing=not any(around))
         if not issues:
             break
-    for issue in issues[:5]:
+    for issue in list(dict.fromkeys(issues))[:5]:  # four words at one instant make two identical triples
         message = f"Check the transcript at {issue.start:.2f}–{issue.end:.2f} seconds: {issue.reason}."
+        if issue.start == issue.end:
+            tied = " ".join(w["w"] for w in result if w["t0"] == w["t1"] == issue.start)
+            message = f'Check the timing of "{tied}" at {issue.start:.2f} seconds. The words all have the same time.'
         log(f"transcribe: {message}")
         ctx.events.notice("warning", message)
     gaps = [{"t0": p.start, "t1": p.end, "speech_s": p.seconds} for p in issues if p.missing]
     return result, gaps
 
 
-HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 5  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -907,7 +910,7 @@ def _hear(
     if wav16.is_file():
         import soundfile as sf  # noqa: PLC0415
 
-        words = _in_time(words, sf.info(wav16).duration)
+        words = _in_time(words, sf.info(wav16).duration, ctx)
     if amode == "ctc" and words:
         words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
     if spans is None and words:
@@ -922,24 +925,23 @@ def _hear(
     return {"words": words, "gaps": gaps, "left": left, "record": record, "ran": ran}
 
 
-def _told_left_out(words: list[dict], kept: list[dict], why: str) -> list[dict]:
+def _told_left_out(words: list[dict], kept: list[dict], why: str, ctx: Ctx | None = None) -> list[dict]:
     """What ``kept`` has not of ``words``, in the log too."""
     there = {id(w) for w in kept}
     gone = [w for w in words if id(w) not in there]
     if gone:
         said = ", ".join(f"'{w['w']}' at {w['t0']:.2f}s" for w in gone[:8]) + (" ..." if len(gone) > 8 else "")
         log(f"transcribe: {len(gone)} words left out because {why}: {said}")
+        if ctx is not None:
+            ctx.events.notice("notice", f"Left out because {why}: {said}.")
     return gone
 
 
-def _in_time(words: list[dict], end: float) -> list[dict]:
-    """``words`` without those nobody can have said: after the ``end`` of the sound, three and more in one instant, and one
-    word again in no time at all. A recogniser writes them at a cut-off end ("the, the, the")."""
-    at_once = Counter(w["t0"] for w in words if w["t1"] <= w["t0"])
+def _in_time(words: list[dict], end: float, ctx: Ctx | None = None) -> list[dict]:
+    """Drop only words past the sound and instant repeats. Distinct words timed together may still align."""
     again = {id(b) for a, b in zip(words, words[1:]) if b["t1"] <= b["t0"] and norm(a["w"]) == norm(b["w"])}
-    late = {id(w) for w in words if w["t0"] >= end or (w["t1"] <= w["t0"] and at_once[w["t0"]] >= 3)}
-    kept = [w for w in words if id(w) not in again | late]
-    _told_left_out(words, kept, "nobody can say them in that time")
+    kept = [w for w in words if w["t0"] < end and id(w) not in again]
+    _told_left_out(words, kept, "nobody can say them in that time", ctx)
     return kept
 
 

@@ -49,6 +49,7 @@ async def _look_and_sign(call: Client, run: dict) -> None:
     take = {"take": run["take"]}
     held = await call.job("rushes_run", **run)
     assert not held["ok"] and held["data"]["stages"]["render"] == "held", held["error"]
+    assert (await call("rushes_signoff", action="status", **take))["enforced"]
     assert "sign it off" in (await call("rushes_project", action="show", **take))["next"]
     drawn = await call("rushes_look", of="storyboard", **take)
     assert drawn["pictures"] and all(p["id"] for p in drawn["pictures"])
@@ -97,9 +98,21 @@ async def _a_whole_video(call: Client) -> None:
     assert seen["of"] == "video" and seen["pictures"][0]["at"] == 1.0
     assert "pass" in await call("rushes_qa_result", **take)
     first = await call("rushes_versions", action="list", **take)
+    seconds = next(o["duration_s"] for o in first["versions"][-1]["outputs"] if o["kind"] == "main")
+    assert made["data"]["seconds"] == pytest.approx(seconds, rel=0.08)
+    assert board["estimated"] and board["seconds"] == pytest.approx(seconds, rel=0.08)
+    finished = await call("rushes_storyboard", **take)
+    assert not finished["estimated"] and finished["seconds"] == seconds
 
     await call.read("feedback")
     pack = await call("rushes_review_pack", **take)
+    await call("rushes_say", text="Leave out this sentence: Thanks for watching.", **take)
+    shorter = await call("rushes_storyboard", **take)
+    assert shorter["estimated"] and shorter["seconds"] < seconds
+    text = " ".join(p["text"] for p in shorter["parts"])
+    assert "Thanks for watching" not in text and "That is the whole idea" in text
+    await call("rushes_edits", action="undo", **take)
+    assert (await call("rushes_storyboard", **take))["parts"] == finished["parts"]
     cut = pack["cuts"][-1]["id"]
     await call("rushes_feedback", decisions=[{"id": cut, "action": "reject"}], **take)
     await call("rushes_feedback_apply", **take)
@@ -109,10 +122,11 @@ async def _a_whole_video(call: Client) -> None:
     after = await call("rushes_versions", action="list", **take)
     assert len(after["versions"]) == len(first["versions"]) + 1
     compared = await call("rushes_versions", action="compare", versions=[1, 2], **take)
-    assert compared
+    assert "Thanks for watching." in [s["text"] for s in compared["left_out"]]
     assert await call("rushes_versions", action="revert", versions=[1], **take)
     back = await call("rushes_project", action="show", **take)
     assert back["step"] == "done" and back["changes_waiting"] is None  # its video and its edits are there again
+    assert (await call("rushes_storyboard", **take))["seconds"] == seconds
     assert len((await call("rushes_versions", action="list", **take))["versions"]) == 3
 
 

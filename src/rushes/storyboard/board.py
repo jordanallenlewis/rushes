@@ -70,6 +70,34 @@ def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float,
     return round(out, 2), gone
 
 
+def speech_spans(
+    times: list[tuple[float, float]],
+    idx: list[int],
+    prof: Any,
+    last: bool,
+    duration: float | None,
+    before: float | None = None,
+    after: float | None = None,
+) -> list[list[float]]:
+    """Estimate the cut's rolls around speech. Two parts share the quiet between neighbouring words."""
+    pre, post = prof.get("cut.pre_roll", 0.35), prof.get("cut.post_roll", 0.45)
+    most = prof.get("cut.max_pause", 0.9)
+    scale = most / (pre + post) if pre + post > most else 1.0
+    spans = []
+    for k, i in enumerate(idx):
+        a, b = times[i]
+        left = times[i - 1][1] if i else before
+        right = times[i + 1][0] if i + 1 < len(times) else after
+        tail = max(post, prof.get("cut.tail", 0.7)) if last and i == idx[-1] else post
+        start = max(0.0, a - pre) if left is None else a - min(pre * scale, max(0.0, (a - left) / 2))
+        end = min(duration or b + tail, b + tail) if right is None else b + min(tail * scale, max(0.0, (right - b) / 2))
+        if k and i == idx[k - 1] + 1 and a - times[i - 1][1] <= most:
+            spans[-1][1] = end
+        else:
+            spans.append([start, end])
+    return spans
+
+
 def _clean(words: list[dict], idx: list[int]) -> str:
     """The words as a person would write them down: a dash or comma left alone by a cut stumble goes."""
     said = [words[i]["w"] for i in idx]
@@ -137,6 +165,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
         start += float(r["duration"]) or 5.0
     for r in talk:
         words = r["words"]
+        times = [(w["t0"], w["t1"]) for w in words]
         sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "en")
         flags = flag_sentences(
             sents, set(prof.get("retakes.filler_words") or []), prof.get("retakes.editor_phrases") or [],
@@ -159,12 +188,15 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             whole = _apart(words, idx, r.get("unclear") or [])
             parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
             for n, part in enumerate(parts):
-                played, trimmed = _played(words, part, max_pause)
+                spans = speech_spans(times, part, prof, part[-1] == len(words) - 1, r["duration"])
+                trimmed = [[round(x[1], 2), round(y[0], 2)] for x, y in zip(spans, spans[1:])]
+                played = round(sum(y - x for x, y in spans), 2)
                 a, b = words[part[0]]["t0"], words[part[-1]]["t1"]
                 before = words[part[0] - 1]["t1"] if part[0] else 0.0
                 out.append(
                     {
                         "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": played, "idx": part, "trims": trimmed,
+                        "start": spans[0][0], "end": spans[-1][1],
                         "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
@@ -346,10 +378,8 @@ def _parted(units: dict[int, dict], a: int, b: int) -> bool:
     return any(units[n]["flag"] == "unclear" for n in range(a + 1, b) if n in units)
 
 
-def _length(units: dict[int, dict], part: list[int], pause: float = 0.35) -> float:
-    return sum(units[n]["s"] for n in part) + sum(
-        min(max(0.0, units[b]["t0"] - units[a]["t1"]), pause) for a, b in zip(part, part[1:]) if b == a + 1
-    )
+def _length(units: dict[int, dict], part: list[int]) -> float:
+    return sum(units[n]["s"] for n in part)
 
 
 def _fit(units: dict[int, dict], part: list[int]) -> list[list[int]]:
@@ -450,9 +480,10 @@ def _runs_in(by_n: dict[int, dict], first: int) -> list[int]:
 def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
     """Start on the first sentence the final check accepts and end on the last one that sounds finished
     (``edges.unclean_words``; the check itself lets every approved ending pass). What lies outside goes, unless that is over half of the video or something loud: then the part stays and the page says so."""
+    # A different order can put those lines in the middle. Reconsider just the drops made here, from the same total.
+    plan.drop = {n: why for n, why in plan.drop.items() if why not in (NO_START, NO_END)}
     row = [n for n in plan.order if n not in plan.drop]
-    # what an earlier look at the same plan left out here counts too: half of what is left, again and again, is no limit
-    least = 0.5 * sum(by_n[n]["s"] for n in plan.order if plan.drop.get(n) in (None, NO_START, NO_END))
+    least = 0.5 * sum(by_n[n]["s"] for n in row)
 
     def leave(gone: list[int], why: str) -> bool:
         stay = sum(by_n[n]["s"] for n in row if n not in gone)
@@ -564,7 +595,9 @@ def lay_out(
             at |= {"words": [words[i]["w"] for i in idx[:3]], "end": [words[i]["w"] for i in idx[-2:]]}
         cuts = [t for u in us for t in u["trims"]]
         cuts += [
-            [round(a["t1"] + 0.1, 2), round(b["t0"] - 0.1, 2)] for a, b in zip(us, us[1:]) if b["t0"] - a["t1"] > 0.6
+            [round(a["end"], 2), round(b["start"], 2)]
+            for a, b in zip(us, us[1:])
+            if "end" in a and "start" in b and b["start"] > a["end"] + 0.05
         ]  # a pause, or a part left out, between two units
         beat: dict[str, Any] = {
             "id": decision_key("beat", [at["file"], ms(at["t0"]), *(["again"] if us[0].get("again") else [])]),

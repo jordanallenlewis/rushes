@@ -13,14 +13,15 @@ source. A branch from elsewhere has to be fetched first (`git fetch origin NAME:
 
 You get three things in the folder it names at the end:
 
-- `report.md`: wins, losses and ties, how sure that is, and the reason for each recording in one sentence.
+- `report.md`: wins, losses and ties, how sure that is, the reason for each recording and the settings used.
 - `page.html`: both sides beside each other, so that you can vote yourself. One file, it opens anywhere, also on a phone.
 - `result.json`: everything, for a program.
 
 ## What happens
 
 1. **Both versions are frozen.** The code is copied aside, so you can go on working. Both get the same recordings, words,
-   profile, model and settings, and the same packages unless one of them asks for others. Nothing learned from your own projects is used, and no usage report is sent.
+   profile name and overrides, and the same packages unless one of them asks for others. Each version reads its own
+   defaults and the recording's `edits.json`. Nothing learned from your other projects is used, and no usage report is sent.
 2. **Both make their result.** Ten recordings of five kinds: interview, screen recording, vlog, talk and product. See
    [where they come from](../../examples/taste/MANIFEST.md) or run `taste_bench.py recordings`. The first start fetches about
    240 MB and draws the others, about a minute each. For thumbnails only the steps they depend on are run, by each
@@ -86,10 +87,15 @@ The command ends with:
 | 3 | no verdict: nobody could judge, you wished for no judge (`--no-judge`), the judge failed its check, or nothing was decided |
 | 130 | you stopped it |
 
-The model that *makes* the storyboards is the same for both versions. Set it with `--set`, like any profile key:
+Use `--set` to ask both versions for the same model to *make* the storyboards, like any profile key:
 `--set llm.provider=none` compares the built-in rules alone. The judge stays the connected model whatever you set here;
 only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`, `judge=off`, a service left out of `llm.services`)
 holds for it as well.
+
+The report and `result.json` list the judge's settings separately from each recording's profile, overrides and
+model settings. When defaults differ, you see the values for each version. Older versions that cannot report a
+setting show “not reported”. Addresses, key names and private text stay out of the settings. The voting page
+and the questions the judge gets leave the settings out.
 
 Ten recordings need about 200 to 230 short questions. A model on your computer gets them one at a time, a service four at a
 time (`--at-once`). `--judges 1` asks a third. Stopped half way, or a limit reached? The same command goes on where it was.

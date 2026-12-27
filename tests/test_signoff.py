@@ -746,7 +746,12 @@ def test_an_agents_own_hands_on_is_no_request_of_the_person(tmp_path, monkeypatc
     _as_agent(monkeypatch)
     assert main([*only, "--set=review.signoff=true"]) == 1  # it waits, as the agent wanted
     assert not signoff.asked(take, "talking-head", run)
+    capsys.readouterr()
+    status = ["signoff", "status", str(take), "--json"]
+    assert main(status) == 0 and _env(capsys)["data"]["enforced"] is True
     assert main(only) == 0 and "talking-head" not in signoff._modes(take)
+    capsys.readouterr()
+    assert main(status) == 0 and _env(capsys)["data"]["enforced"] is False
     approve.remember(take, "talking-head", "ask", own=True)
     ctx = pipeline.Ctx(take=take, outdir=run, profile=load("talking-head"))
     assert approve.mode_of(ctx) == "ask"  # it goes on waiting for what it wanted to look at
@@ -797,6 +802,45 @@ def test_an_agent_runs_the_cut_as_the_person_did(tmp_path, monkeypatch, capsys):
     main([*run, "--set", "review.signoff=true"])
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert main(run) == 0 and seen == [True, True]
+
+
+@pytest.mark.parametrize("agent", [False, True])
+def test_a_plain_draft_previews_the_run_waiting_for_signoff(tmp_path, monkeypatch, capsys, agent):
+    from rushes import draft
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    _as_agent(monkeypatch, agent)
+    where = [str(take), "--out", str(out), "--set=cut.lead_pad=false", "--json"]
+    assert main(["run", *where, "--only", "render", "--force", "--set=review.signoff=true"]) == 1
+    assert _env(capsys)["data"]["waits_for"] == "signoff"
+    seen = []
+
+    def preview(ctx, *args):
+        seen.append(ctx.p("review.signoff"))
+        raise RushesError("usage", "enough")
+
+    monkeypatch.setattr(draft, "run_draft", preview)
+    main(["run", *where, "--tier", "draft"])
+    assert seen == [True]
+    assert signoff.asked(take, "talking-head", out) is not agent
+
+
+def test_plain_draft_and_signing_share_the_cut_when_padding_is_the_same(tmp_path):
+    from rushes.draft import SharedCtx
+    from rushes.pipeline import Ctx, cache_key
+    from rushes.profiles import load
+
+    stage = load_stages()["cut"]
+    run = tmp_path / "_rushes" / "talking-head"
+    for pad in (True, False):
+        profile = load("talking-head")
+        profile.values["cut.lead_pad"] = pad
+        draft = SharedCtx(take=tmp_path, outdir=run, profile=profile)
+        key = cache_key(draft, stage)
+        profile.values["review.signoff"] = True
+        full = Ctx(take=tmp_path, outdir=run, profile=profile)
+        assert (key == cache_key(full, stage)) is pad
 
 
 def test_contract_lists_signoff():

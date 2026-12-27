@@ -365,6 +365,7 @@ def pack(
             # drop it when edits.json keep does not hold it (a drag back then only lets go of the keep)
             e["sentences"] = [
                 {"sid": s, "src0": _r(S[s]["t0"]), "src1": _r(S[s]["t1"])}
+                | ({"text": S[s]["text"]} if len(sids) > 1 and "text" in S[s] else {})
                 | ({"reasons": why} if (why := off_unless_kept(s)) else {})
                 for s in sids
                 if s in S

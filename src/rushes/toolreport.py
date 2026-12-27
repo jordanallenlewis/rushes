@@ -453,12 +453,16 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
     return result
 
 
-def preflight(cfg: Cfg, ready: Ready, stages: list[str]) -> list[str]:
+def preflight(cfg: Cfg, ready: Ready, stages: list[str], *, ctx: Any = None) -> list[str]:
+    from .generate import image_ready  # noqa: PLC0415
+
     return [
         f"{job}: {tool} is not ready; {ready[tool][1]}"
         for stage, job, tool in requests(cfg)
         if stage in stages
         and not ready[tool][0]
+        # The first choice is missing, but another local model may still draw the thumbnail scene.
+        and not (job == "thumbnails" and ctx is not None and image_ready(ctx, local_only=True, prompted=True)[0])
         # Auto can use a supplied transcript or exact times. Only transcribe can tell whether a tool is needed.
         and not (job == "transcription" and cfg("transcribe.engine", "auto") == "auto")
         and not (job == "word alignment" and cfg("transcribe.align", "auto") == "auto")

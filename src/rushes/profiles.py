@@ -170,7 +170,7 @@ def search_path(extra: list[str] | None = None) -> list[Path]:
 # needs its own command, which no agent tool offers.
 AGENT_GUARDED_SECTIONS = ("llm", "cards", "generate")
 AGENT_GUARDED_KEYS = ("hardware.remote", "hardware.remote_families")
-AGENT_ALLOWED_VALUES = {"hardware.remote": "off", "llm.provider": "none"}
+AGENT_ALLOWED_VALUES = {"hardware.remote": "off", "llm.provider": "none", "llm.detect": False}
 
 
 def _agent_refused(flat: dict[str, Any]) -> list[str]:

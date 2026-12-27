@@ -7,10 +7,10 @@ use crate::links::{safe_name, take_route};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The engine's own lists (`VIDEO_EXT` and `AUDIO_EXT` in `src/rushes/serve/app.py`; a test compares them).
-pub const MEDIA: [&str; 14] = [
-    "mp4", "mov", "mkv", "webm", "m4v", "avi", "mts", "wav", "flac", "m4a", "mp3", "aac", "ogg",
-    "opus",
+/// The engine's own lists (`VIDEO_EXT` and `AUDIO_EXT` in `src/rushes/media.py`; a test compares them).
+pub const MEDIA: [&str; 15] = [
+    "mp4", "mov", "mkv", "webm", "m4v", "avi", "mts", "mxf", "wav", "flac", "m4a", "mp3", "aac",
+    "ogg", "opus",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]

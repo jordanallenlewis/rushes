@@ -264,6 +264,10 @@
                   "type": "integer",
                   "minimum": 0
                 },
+                "text": {
+                  "type": "string",
+                  "description": "The full sentence when several share this piece."
+                },
                 "src0": {
                   "type": "number",
                   "minimum": 0

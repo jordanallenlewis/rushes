@@ -55,7 +55,7 @@ from ..exposure_match import grade
 from ..ffpipe import Pipe
 from ..holds import held_sources
 from ..holds import split as split_holds
-from ..media import fps_rational, output_colour, probe, video_stream
+from ..media import fps_rational, output_colour, probe, source_frame, video_stream
 from ..picture import camoverlay as C
 from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
@@ -361,7 +361,8 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
         tail_clone = video_tail_clone_frames(ing, role, fps)
         drawn = []
         for k, (p, _, _) in enumerate(placed):
-            why = _coverage(p, round((p.src0 + cam_off) * fps), n_rush, role, fps, tail_clone) if p.frames > 0 else "empty"
+            raw0 = source_frame(p.src0, cam_off, fps, clamp=False)
+            why = _coverage(p, raw0, n_rush, role, fps, tail_clone) if p.frames > 0 else "empty"
             if why is None and _has_face(track, p.src0, p.src1) is False:
                 why = "no face"
             if why is None:
@@ -552,7 +553,7 @@ def camoverlay(ctx: Ctx) -> None:
     drawn: list[int] = []
     for k, (p, _, _) in enumerate(placed):
         key = f"{k:04d}"
-        raw0 = round((p.src0 + cam_off) * fps)
+        raw0 = source_frame(p.src0, cam_off, fps, clamp=False)
         reason = _coverage(p, raw0, n_rush, role, fps, tail_clone) if p.frames > 0 else "empty piece"
         if reason is None and _has_face(track, p.src0, p.src1) is False:
             reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"

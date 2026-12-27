@@ -76,7 +76,7 @@ from ..events import tick
 from ..ffpipe import Pipe
 from ..frame_pool import frame_pool_pending, frame_workers, ordered_frame_pool
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..media import conformed_read, fps_rational, output_colour, probe, video_stream
+from ..media import conformed_read, fps_rational, output_colour, probe, source_frame, video_stream
 from ..picture.bokeh import (
     EDGE_LO,
     band_range_luma,
@@ -1391,7 +1391,7 @@ def bokeh(ctx: Ctx) -> None:
         bspans = load_spans(ctx)
         for k, (p, _, _) in enumerate(placed):
             key = mezzanine.piece_name(k)
-            raw0 = round((p.src0 + offset) * out_fps)
+            raw0 = source_frame(p.src0, offset, out_fps, clamp=False)
             s0, s1 = piece_range(p, out_fps, out_fps, offset=offset)
             dst = piece_file(ctx, role, key)
             dst.parent.mkdir(parents=True, exist_ok=True)

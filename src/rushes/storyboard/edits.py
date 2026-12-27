@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from typing import Any
 
 from ..clip_time import SENTENCE_S, times
@@ -56,8 +57,13 @@ def r3(x: float) -> float:
     return math.floor(x * 1000 + 0.5) / 1000
 
 
-def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
+def resolve(
+    doc: dict, words: dict[str, dict], entries: dict[str, Any], *, play: Callable[[list[dict]], None] | None = None
+) -> dict:
     """The parts in playing order, removed ones among them where they would play.
+
+    For the finished cut, ``play`` applies later removals and the cut's timing before numbering the parts and joins.
+    Without it the page plays the light copies.
 
     ``words``: part id -> ``{"words": [[text, t0, t1], ...], "before": s | None, "after": s | None}``: what is said in the
     part, the end of the word before it and the start of the word after it. ``no_start`` and ``no_end`` in it are the word
@@ -87,6 +93,8 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
             }
         )
     rows.sort(key=lambda r: (r["rank"], r["id"]))
+    if play:
+        play(rows)
     follows = {a["id"]: b["id"] for a, b in zip(doc["beats"], doc["beats"][1:])}
     joins = {b["id"]: (b["next"] or {}).get("join", "cut") for b in doc["beats"]}
     clock, n = 0.0, 0

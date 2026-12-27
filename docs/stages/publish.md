@@ -30,7 +30,7 @@ Not available through the API, so they stay manual: end screens, cards, and Test
 | All of them | They were made from another cut or other words than the video. |
 | Title, description, chapters, thumbnails | They were made with another recording, other blurred places, another picture or other added clips than the video. The text also has to be of the topic and the storyboard that are there, and the thumbnails of the title. |
 | Title, description, chapters, thumbnails | You asked for something else in the edits that is only about them, such as another title or other words on the thumbnail, and no run has made it yet. |
-| Captions | The video shows earlier captions. If the render recorded that it left captions out of the picture, you can update the separate subtitles for the same cut and words without making the video again. |
+| Captions | The video shows earlier captions, or the run made `out/captions.srt` and the file went missing. If the render recorded that it left captions out of the picture, you can update the separate subtitles for the same cut and words without making the video again. |
 | Title, description, chapters | `out/meta.json` is damaged. |
 | All of them | Their step failed, was stopped or still runs, also when that left no file at all. To go without a thumbnail, delete `out/thumbnail_1.jpg` and switch the step off for publish: `--set 'stages.skip=["thumbnails"]'`. |
 

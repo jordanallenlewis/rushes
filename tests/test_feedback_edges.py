@@ -61,7 +61,14 @@ def _doc(*decisions):
 def test_cut_entries_carry_their_sentences_take_times():
     p = _pack()
     second = p["cuts"][1]
-    assert second["sentences"] == [{"sid": 2, "src0": 4.5, "src1": 5.925}, {"sid": 3, "src0": 6.5, "src1": 7.925}]
+    assert second["sentences"] == [
+        {"sid": 2, "src0": 4.5, "src1": 5.925, "text": TEXT[2]},
+        {"sid": 3, "src0": 6.5, "src1": 7.925, "text": TEXT[3]},
+    ]
+    entry = {"id": second["id"], "action": "change", "sid": 2}
+    assert fb.check_entry(entry, fb._index(p)) == []
+    assert fb.check_entry({**entry, "sid": 1}, fb._index(p))
+    assert fb.check_entry({**entry, "edges": {"src0": 5.0}}, fb._index(p))
 
 
 def test_dragging_a_start_outwards_brings_the_removed_sentence_back():

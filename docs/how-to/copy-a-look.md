@@ -11,9 +11,10 @@ It copies a manner. No picture, music, logo, font or text of the video goes into
 2. Choose the video. The copy is deleted once it is read. **Cancel** stops the reading at once.
 3. Look through what was read. A still shows it on the sample; choose one of your projects under **Shown on** to see your own recording.
 4. Answer the questions at the top: these are the things Rushes could not read well. What you leave open stays as it is.
-5. Give it a name and save. Choose the profile when you start a project.
+5. Give it a name and save. If a brand file overrides any choices, the studio lists them. Choose the profile when you start a project.
 
-After an edit, open the profile's **Style** tab and choose **Compare the look**.
+After an edit, open the profile's **Style** tab and choose **Compare the look**. If the tab reports a damaged look file,
+choose **Use the look of a video** again and save under a new name.
 
 ## On the command line
 
@@ -33,6 +34,7 @@ rushes profile suggest film.mp4 --look --as my-look --answer letters=serif --ans
 `leave` keeps the setting of the profile it builds on (`--extends`, `talking-head` if you name none). Everything the look does not set
 stays as it is there. The folder of fonts that profile may name is left out when you take the letters of the video, because those come
 with Rushes. A brand file it uses keeps the last word: the command says which parts that file decides. With `--dir` the profile goes into a folder of your own, and the printed command names that folder.
+If you give `--extends` a file, the new profile stores its full path so you can run it from another folder.
 
 ## With a connected agent
 
@@ -45,7 +47,8 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
 - **Scripts.** The reader was made with Latin letters. Captions in Arabic, Hebrew, Hindi, Thai, Chinese and Korean were tried as well,
   on made clips: 26 for each script, in one font each. Rushes found the captions or asked whether there are words, and never said for
   sure that there are none. Other scripts were not tried.
-  - It may still say so, in any script, in a very blurred copy, where one short word is all there is, where one line stands nearly the
+  - Rushes also checks for vertical captions. It can ask about a column of words, but it cannot copy the vertical layout.
+  - It can still miss words in any script in a very blurred copy, where one short word is all there is, where one line stands nearly the
     whole time, or where captions in letters that join change only when the whole picture does.
   - What it reads about these letters is less reliable. Their colour, weight and place can be wrong even without a question mark, so
     look through these rows before you save.

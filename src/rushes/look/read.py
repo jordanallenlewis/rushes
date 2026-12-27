@@ -10,6 +10,7 @@ Invariants:
 - A video without text says so and guesses no letters. Test: tests/test_look_read.py::test_a_video_without_text_guesses_nothing
 - That there are no words is only sure where nothing like them was seen to come, stand and go, in whatever script.
   Test: tests/test_look_scripts.py::test_captions_in_other_scripts_are_never_surely_none
+- The stroke check shares the letter reader's pictures. Test: tests/test_look_scripts.py::test_a_wordless_video_is_decoded_once_for_text
 """
 
 from __future__ import annotations
@@ -632,13 +633,22 @@ def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
     # the threads end with the reading, also with one that is stopped
     with ThreadPoolExecutor(3) as pool:
         moving = pool.submit(shots.read, v)
-        for a, b in v.windows():
+        likely = False
+
+        def samples(a: float, b: float) -> Iterator[np.ndarray]:
+            nonlocal likely
             for k, (pic, rows) in enumerate(_rows_in(v.each(a, b, STEP_FPS, size), pool)):
                 looks.append((a + k / STEP_FPS, rows))
                 if k % round(STEP_FPS) == 0:
                     pics.append((a + k / STEP_FPS, picture.small(pic)))
                     if (edge := picture.soft(pic)) is not None:
                         sharp.append(edge)
+                # Stop checking for strokes once we see writing. If it proves to be a clock or a sign, scan again below.
+                likely = likely or any(L.worth(r) >= WORDS for r in rows)
+                if not likely:
+                    yield pic
+
+        first = passing.scan((a, samples(a, b)) for a, b in v.windows())
         if not pics:
             from ..contract import RushesError  # noqa: PLC0415
 
@@ -653,7 +663,7 @@ def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
         if not found:
             every = tracks_of(before)
             _nothing(out, tracks, sharp, v, [k.row for k in every if not any(k is o for o in tracks)])
-            if out["text.kind"]["sure"] >= SURE and (at := passing.seen(v, size)):
+            if out["text.kind"]["sure"] >= SURE and (at := passing.seen(v, size, None if likely else first)):
                 _put(out, "text.kind", "none", 0.55, at, "something comes and goes in one place and could be words")
         _moves(out, v, moving.result())
     if out["frame.split"]["value"] and not out["rhythm.cuts_per_min"]["changes"]:

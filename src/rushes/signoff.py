@@ -307,16 +307,26 @@ def remember(take: Path, prof: str, asks: bool | None) -> None:
             log(f"sign-off: the request could not be kept for later runs ({type(e).__name__})")
 
 
+def held_render(state: dict) -> bool:
+    """Whether the last render stopped for sign-offs, whoever requested them."""
+    stages = state.get("stages")
+    held = stages.get(GATED_STAGE) if isinstance(stages, dict) else None
+    return isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
+
+
+def run_waits(state: dict) -> bool:
+    """The run's own setting, including Hands-on chosen for just that run."""
+    values = state.get("profile_values")
+    return held_render(state) or (isinstance(values, dict) and values.get("review.signoff") is True)
+
+
 def _waits(run: Path, take: Path, prof: str) -> bool:
     """Whether the last run of a person's project asked for the sign-offs, by its style or before requests were kept, and
     nobody took that back for the style it was made in."""
     from .agent_rights import asked_itself, recorded, started_by_agent  # noqa: PLC0415
 
     state = recorded(run, "state.json")
-    stages, values = state.get("stages"), state.get("profile_values")
-    held = stages.get(GATED_STAGE) if isinstance(stages, dict) else None
-    waits = isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
-    if not waits and not (isinstance(values, dict) and values.get("review.signoff") is True):
+    if not run_waits(state):
         return False
     taken_back = (_modes(take) or {}).get(str(state.get("profile") or prof)) is False
     return not taken_back and not started_by_agent(run) and not asked_itself(run)
@@ -477,6 +487,8 @@ def describe(bad: list[dict]) -> str:
 def gate(ctx: Ctx, *, override: bool = True, stage: str = GATED_STAGE) -> RushesError | None:
     """Why the render may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
     ``override=False``), or all three signed for the current stage keys."""
+    from . import agent_rights  # noqa: PLC0415
+
     if not enforced(ctx, stage) or (override and getattr(ctx, "no_signoff", False)):
         return None
     bad = holding(ctx, stage)
@@ -484,9 +496,20 @@ def gate(ctx: Ctx, *, override: bool = True, stage: str = GATED_STAGE) -> Rushes
         return None
     first = bad[0]["group"]
     at = where(ctx)
+    fix = f"review, then `rushes signoff {first} {at}` (see `rushes signoff status {at}`), or pass --no-signoff"
+    changed = bad[0]["changed"]
+    if len(bad) == 1 and changed and set(changed) <= {"settings", "vertical cuts"}:
+        names, own = agent_rights.different_overrides(ctx.outdir, ctx.profile, changed)
+        # The two videos can be held together. Tell the caller which overrides it can drop for this one.
+        ctx._shared[f"retry_without/{stage}"] = [] if names else own
+        if names or not own:
+            what = f" ({', '.join(names)})" if names else " for the vertical cuts" if changed == ["vertical cuts"] else ""
+            fix = f"Ask the person to run the video with the settings they signed{what}."
+        else:
+            fix = f"Try the run without {', '.join(own)}, or ask the person to run it with the settings they signed."
     return RushesError(
         "gate_failed",
         f"{SAYS} and the final render needs cut, look and package signed for the current stage keys: {describe(bad)}",
         stage=stage,
-        fix=f"review, then `rushes signoff {first} {at}` (see `rushes signoff status {at}`), or pass --no-signoff",
+        fix=fix,
     )

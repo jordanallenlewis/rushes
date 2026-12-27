@@ -10,6 +10,7 @@ Invariants:
 - A file that does not open, or breaks half way, never stops the others. Test: tests/test_storyboard_read.py::test_a_damaged_file_does_not_stop_the_rest
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
+- Both playback and recognition use the ingest track. Test: tests/test_hearing.py::test_the_storyboard_listens_to_the_same_track_as_ingest
 - In a single recording even a short line counts as talking, as in the full edit. Test: tests/test_made_up_words.py::test_a_short_countdown_keeps_the_same_launch_with_a_storyboard
 - Among several recordings a shout does not make a clip the talk. Test: tests/test_storyboard_read.py::test_a_shout_in_one_of_several_clips_leaves_them_all_footage
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
@@ -37,7 +38,7 @@ import numpy as np
 
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
-from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
+from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript, words_file  # noqa: F401 - RECIPE: part of the names of what is kept
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
@@ -135,7 +136,10 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
                 raise ValueError("no picture in it")
             row |= {"kind": "still", "width": int(vs["width"]), "height": int(vs["height"])}
         else:
-            row |= {"duration": round(length_of(pr, path), 3), "sound": bool(audio_streams(pr))}
+            audio = audio_streams(pr)
+            row |= {"duration": round(length_of(pr, path), 3), "sound": bool(audio)}
+            if len(audio) > 1:
+                row["tracks"] = [{"tags": stream.get("tags")} for stream in audio]
             if vs is None:
                 if not row["sound"]:
                     raise ValueError("neither picture nor sound in it")
@@ -160,10 +164,15 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     """(24 kHz mono for playing, 16 kHz mono for the recogniser)."""
     folder = Path(row["dir"])
     play, hear = folder / "voice24.wav", folder / VOICE
-    if not play.is_file() or not hear.is_file():
+    track = 0
+    if row.get("tracks"):
+        from ..stages.ingest import choose_audio_track  # noqa: PLC0415
+
+        track = choose_audio_track(row["tracks"], row.get("audio_track", "auto")).index
+    if not play.is_file() or not hear.is_file() or (row.get("tracks") and _load(folder / "track.json") != track):
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
-            one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
+            one = ["-map", f"0:a:{track}", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
             # by the same steps as the full edit (``ingest``, then ``transcribe``): several channels mixed at 48 kHz without
             # rounding, then 16 kHz. Mixed in 16 bits they come out 3 dB quieter, and another level is heard differently.
             mixed = ["-af", "aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"]
@@ -176,6 +185,8 @@ def voice_files(row: dict) -> tuple[Path, Path]:
             )
             if a.stat().st_size <= 44 if a.is_file() else True:
                 raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
+        if row.get("tracks"):
+            _store(folder / "track.json", track)
     return play, hear
 
 
@@ -219,7 +230,7 @@ def edges_tag(prof: Any) -> str:
     from .. import edges  # noqa: PLC0415
     from ..util import vhash  # noqa: PLC0415
 
-    return vhash([edges.room_of(prof.get), RECIPE])[:8]
+    return vhash([edges.room_of(prof.get), prof.get("ingest.audio_track", "auto"), RECIPE])[:8]
 
 
 def edges_file(folder: Path, words: list[dict], tag: str) -> Path:
@@ -243,6 +254,9 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     from ..footage_log import sidecar_of  # noqa: PLC0415
     from ..stages import transcribe as T  # noqa: PLC0415
 
+    if row.get("tracks"):
+        row["audio_track"] = ctx.p("ingest.audio_track", "auto")
+        voice_files(row)  # switch playback and recogniser together, also on a transcript cache hit
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
@@ -252,7 +266,7 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
     engine = "whisper.cpp" if T.asr_engine(ctx, sidecar=False) == "whisper.cpp" else "faster-whisper"
     amode, _ = T.align_mode(ctx, engine)
-    kept = Path(row["dir"]) / f"words-{T.hear_key(ctx, engine, amode)}.json"
+    kept = words_file(Path(row["dir"]), T.hear_key(ctx, engine, amode))
     if (old := transcript(kept)) is not None and "timing" in old:
         os.utime(kept)
         return old

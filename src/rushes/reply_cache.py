@@ -211,7 +211,7 @@ def fingerprint(cfg: dict[str, Any], store: ReplyStore) -> str | None:
     name = f"endpoint:{base}|{model}"
     props = _props(base, detect_timeout(cfg))
     if props is not None:
-        forget_down(base)  # it answers now: the question and its key both go by that
+        forget_down(base, answered=True)  # it answers now: the question and its key both go by that
     if props is None:  # down: the model it served when it last answered
         fp = store.memo(name)
         return fp if isinstance(fp, str) else f"openai-compatible:{model}@undated"

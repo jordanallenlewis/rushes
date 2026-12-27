@@ -96,6 +96,18 @@ def test_style_match_scores_a_run(root):
     c = make_client(root)
     d = c.get("/api/takes/take1/style-match", headers=AUTH, params={"profile": "mine"}).json()
     assert d["ok"] and d["data"]["profile"] == "mine" and d["data"]["measured"]["cuts_per_min"] == pytest.approx(1.5)
+    assert not d["data"]["has_look"] and "look_problem" not in d["data"]
+
+
+def test_style_match_reports_a_damaged_look_before_comparing(root):
+    from tests.test_style_match import _run_with_edl
+
+    _run_with_edl(root / "take1" / "_rushes" / "mine")
+    (root / "profiles" / "mine.look.json").write_text("{")
+    c = make_client(root)
+    d = c.get("/api/takes/take1/style-match", headers=AUTH, params={"profile": "mine"}).json()
+    assert d["ok"] and not d["data"]["has_look"]
+    assert "mine.look.json" in d["data"]["look_problem"] and "damaged" in d["data"]["look_problem"]
 
 
 def test_contract_says_the_style_panel_is_there(root):

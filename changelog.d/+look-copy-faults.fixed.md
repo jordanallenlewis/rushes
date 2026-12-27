@@ -1,0 +1,1 @@
+Copying a look now checks for vertical captions, asks about blurred words on grey and reuses the pictures already read. A base profile given as a file works from other folders. Hex colours match regardless of case. The studio lists brand overrides and names damaged look files.

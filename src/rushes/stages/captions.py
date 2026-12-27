@@ -642,7 +642,7 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
         placed, shown = words_in_pieces([by_i[i] for i in part], ps), set(part)
         for k, (token, i) in enumerate(zip(placed, part)):
             again = i - 1 in by_i and i - 1 not in shown and _same_word_again(by_i[i - 1]["w"], token[2])
-            if again and not _in_a_name(placed, k):
+            if again and k and not placed[k - 1][2].endswith(":") and not _in_a_name(placed, k):
                 token[2] = token[2][:1].lower() + token[2][1:]
         starts |= _cover_restarts(placed, part, ps, by_i, edl, items)
         ow, src = ow + placed, src + part
@@ -654,7 +654,10 @@ def _in_a_name(ow: list[list], k: int) -> bool:
     ``settle_capitals``). A function word is no such neighbour ("A Fifth", "Fifth I think")."""
     name = lambda j: ow[j][2][:1].isupper() and not is_function(bare(ow[j][2]))  # noqa: E731
     joined = lambda j: bool(re.search(r"\w$", ow[j][2]))  # noqa: E731 - no comma or full stop between j and the next
-    return (k + 1 < len(ow) and joined(k) and name(k + 1)) or (k > 0 and joined(k - 1) and name(k - 1))
+    after = k + 1
+    if after < len(ow) and ow[after][2].lower() == "and":  # "Fifth and Broadway"
+        after += 1
+    return (after < len(ow) and joined(k) and name(after)) or (k > 0 and joined(k - 1) and name(k - 1))
 
 
 def _same_word_again(broken: str, word: str) -> bool:
@@ -2324,6 +2327,7 @@ def _large_words(ctx: Ctx) -> dict:
 
 
 ACCENT_EM = 0.5  # a letter's marks ("Über", "år") reach at most this far above a block of large type, in font sizes (Anton: 0.47)
+ASCENDER_EM = 0.18  # Anton's dotted letters reach 0.93 em above the baseline, the block allows 0.76
 
 
 def _shown_large(own: Sequence[int] | None, group: dict) -> bool:
@@ -2337,7 +2341,7 @@ def large_boxes(
 ) -> list[list[float]]:
     """Where large type stands while the line of cue ``k`` shows, its end that runs on over the next picture, or that end of
     the line before, which stands in the place of cue ``k`` (``tails``: `picture_tails`; such an end does not step aside).
-    A line may last until the next one starts (``gap``). A box reaches up to the accents on its first line."""
+    A line may last until the next one starts (``gap``). A box reaches up to the accents and ascenders on its first line."""
     f0, f1 = frames[k][:2]
     if k + 1 < len(frames) and frames[k + 1][0] - f1 <= gap:
         f1 = frames[k + 1][0]
@@ -2348,8 +2352,14 @@ def large_boxes(
     out = []
     for g in met:
         x, y, w, h = g["box"]
-        marks = [t["size"] for t in g["words"] if t["line"] == 0 and marked(t["text"])]
-        up = ACCENT_EM * max(marks, default=0.0)
+        up = 0.0
+        for t in g["words"]:
+            if t["line"] != 0:
+                continue
+            if marked(t["text"]):
+                up = max(up, ACCENT_EM * t["size"])
+            elif re.search("[A-Z0-9bdfhijklt]", t["text"]):
+                up = max(up, ASCENDER_EM * t["size"])
         out.append([x, y - up, w, h + up])
     return out
 

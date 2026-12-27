@@ -41,7 +41,7 @@ ON_SCREEN = ("graphics", "broll", "cards", "moves", "overlays", "layout", "capti
 LENGTHS = ("graphics", "broll", "cuts")
 MIN_S = 0.5  # the shortest a direction makes a graphic, an insert or a piece
 UNDERSTANDS = (
-    "it understands “2 seconds longer” or “shorter”, “5 seconds long”, “remove this”, “put this back”, "
+    "it understands “2 seconds longer” or “shorter”, “5 seconds long”, “remove this”, “leave out this sentence: …”, “put this back”, "
     "“take out the uh at 1:44”, “move the camera to the top left” and “put the captions at the top”, about the selected decision, the one at "
     "the playhead or one named by its name"
 )
@@ -235,6 +235,32 @@ def _say(*parts: str) -> str:
     return s[:1].upper() + s[1:]
 
 
+def _leave_out(text: str, pack: dict, selected: str | None) -> dict | str:
+    """Match a whole sentence, counting a line split over two pieces just once."""
+    from .broll import phrase_tokens  # noqa: PLC0415
+
+    want = phrase_tokens(text.replace("’", "'"))
+    found = {}
+    for cut in pack.get("cuts") or []:
+        if cut.get("cold_open") or cut.get("stale") or (selected and cut["id"] != selected):
+            continue
+        sids = cut.get("sids") or []
+        if len(sids) == 1:
+            lines = [(sids[0], cut.get("text", ""))]
+        else:
+            lines = [(s["sid"], s["text"]) for s in cut.get("sentences", []) if "text" in s]
+        for sid, line in lines:
+            if want and phrase_tokens(line.replace("’", "'")) == want:
+                found[sid] = cut, line
+    if not found:
+        return "No kept sentence matches those words. Use the whole sentence from the review pack"
+    if len(found) > 1:
+        return "More than one kept sentence matches those words. Select the piece you mean"
+    ((sid, (cut, line)),) = found.items()
+    action = {"action": "reject"} if len(cut["sids"]) == 1 else {"action": "change", "sid": sid}
+    return _change({"id": cut["id"], "rev": cut["rev"], **action}, "cuts", f"Leave out “{line}”", cut.get("out0"))
+
+
 def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None) -> dict:
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
@@ -243,6 +269,11 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. Pure:
     nothing is written."""
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
+    if match := re.fullmatch(r"(?:please )?leave out this sentence:\s*(.*)", " ".join(text.split()), re.I):
+        change = _leave_out(match[1], pack, selected)
+        if isinstance(change, str):
+            return {**no(change), "refused": True}  # never read the quoted words as a separate request
+        return {"understood": True, "changes": [change], "message": change["say"]}
     s, question = _words(text)
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")

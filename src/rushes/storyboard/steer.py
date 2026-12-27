@@ -22,10 +22,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .. import clip_time, edit_log, origin
+from .. import clip_time, cut_spans, edit_log, origin
+from ..artifacts import read_artifact
 from ..broll import INSERT_DEFAULTS, norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, in_time, offers, pages, run_on, strategy
+from . import approve, edits, in_time, offers, pages, pins, run_on, strategy
+from .board import speech_spans, spell
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
@@ -61,6 +63,7 @@ WORDS_MOST = 2000
 STYLE_KEYS = (
     "audio.music", "broll.enabled", "broll.inserts", "broll.library", "cut.false_starts", "cut.filler_words",
     "cut.fillers", "cut.loud_max_s", "cut.loud_moments", "cut.max_pause", "cut.repeats", "cut.selector", "cut.selector_target_s", "cut.shot_max_s", "cut.target_s",
+    "cut.pre_roll", "cut.post_roll", "cut.tail", "ingest.audio_track",
     "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.enabled", "plan.chapter_every",
     "retakes.editor_phrases", "retakes.enabled", "retakes.filler_words", "retakes.min_shared_words", "sound.music",
     "sound.music_mood", "sound.music_where", "style.notes", "transcribe.language", "transcribe.sentence_gap",
@@ -176,13 +179,33 @@ def style_changes(doc: dict, ctx: Any) -> list[str]:
     was, now = doc["made"], style_of(ctx)
     if "style" not in was:
         return []
-    out = [k for k in STYLE_KEYS if was["style"].get(k) != jsonable(now["style"][k])]
+    out = [k for k in STYLE_KEYS if k in was["style"] and was["style"][k] != jsonable(now["style"][k])]
     new = [n for n in now["clips"] if n not in was.get("clips", [])]
     gone = [n for n in was.get("clips", []) if n not in now["clips"]]
     return out + [f"new clip {n}" for n in new] + [f"clip {n} is gone" for n in gone]
 
 
 # --------------------------------------------------------------------------------------------------- the board as it is
+def _left_out(run: Path, entries: dict, files: set[str]) -> tuple[dict, dict]:
+    """Speech and silent stretches cut in Review, on each recording's clock."""
+    doc = edit_log.document(entries)
+    cut = set(doc.get("cut", [])) - set(doc.get("keep", []))
+    silent = cut_spans.seconds(doc, "cut_spans")
+    work = run / "work"
+    if not cut and not silent:
+        return {}, {}
+    if (work / "ingest.json").is_file():
+        offsets = pins.places(read_artifact(work / "ingest.json", "ingest"))
+    else:
+        offsets = dict.fromkeys(files, 0.0) if len(files) == 1 else {}
+    sents = read_artifact(work / "sentences.json", "sentences") if cut and (work / "sentences.json").is_file() else []
+
+    def local(spans: list) -> dict:
+        return {name: [(a - offset, b - offset) for a, b in spans] for name, offset in offsets.items()}
+
+    return local([(s["t0"], s["t1"]) for s in sents if s["id"] in cut]), local(silent)
+
+
 class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
@@ -218,9 +241,60 @@ class Table:
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
         self.large()
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
-        now = edits.resolve(self.doc, self.said, self.entries)
+        self.text: dict[str, str] = {}
+        now = edits.resolve(self.doc, self.said, self.entries, play=self._playing)
         self.rows, self.unclean = now["parts"], [edits.edge_text(n, self.said) for n in now.get("edges", [])]
         self.tabled: dict[str, list[dict]] = {}  # part -> its pictures of numbers, once they were looked at
+
+    def _playing(self, rows: list[dict]) -> None:
+        """Show the edit over the approved plan. Never rewrite what somebody signed."""
+        gone, silent = _left_out(self.run, self.entries, {b["at"]["file"] for b in self.beats.values()})
+        spelling = {s["heard"]: s["write"] for s in self.doc.get("spelling", [])}
+        last = True
+        for r in reversed(rows):  # only the last surviving part gets the closing pause
+            if not r["keep"]:
+                continue
+            key = r["id"]
+            b = self.beats[key]
+            name, said = b["at"]["file"], self.said.get(key)
+            if said and (words := approve.said_in(r, said, b["heard"]["trims"])):
+                out = gone.get(name, [])
+                kept = [w for w in words if not any(a <= (w[1] + w[2]) / 2 < z for a, z in out)]
+                if not kept:
+                    r["keep"] = False
+                    continue
+                if kept != words:
+                    r.update(cut=True, t0=kept[0][1], t1=kept[-1][2])
+                self.text[key] = spell(" ".join(w[0] for w in kept), spelling)
+                times = [(a, b) for _, a, b in said["words"]]
+                chosen = {tuple(w) for w in kept}
+                idx = [i for i, w in enumerate(said["words"]) if tuple(w) in chosen]
+                duration = self.files.get(name, {}).get("duration")
+                r["spans"] = speech_spans(times, idx, self.prof, last, duration, said["before"], said["after"])
+            elif silent.get(name):
+                spans = [(a, b) for a, b in cut_spans.minus(r["spans"], silent[name]) if b - a >= cut_spans.SHORTEST_S]
+                if not spans:
+                    r["keep"] = False
+                    continue
+                if spans != [(a, b) for a, b in r["spans"]]:
+                    r.update(cut=True, t0=spans[0][0], t1=spans[-1][1], spans=spans)
+            r["s"] = edits.r3(sum(b - a for a, b in r["spans"]))
+            last = False
+
+    def master_seconds(self) -> float | None:
+        """Use the measured duration only for a finished video made with these edits and this approval."""
+        from .. import agent_rights, kept, project_desk  # noqa: PLC0415
+        from ..pipeline import Ctx  # noqa: PLC0415
+
+        if not (self.run / "out/master.mp4").is_file():
+            return None
+        ctx = Ctx(take=self.take, outdir=self.run, profile=self.prof, apply_take_profile=False)
+        last, approved = kept.last(ctx), approve.load(self.run)
+        if not last or not approved or last[1].get("qa") != [approve.said_rev(approved)]:
+            return None
+        if edit_log._entries(last[0]) != edit_log.file_part(self.entries) and not project_desk._put_back(ctx):
+            return None
+        return agent_rights.recorded(self.run, "out/master.json").get("runtime")
 
     def look_at_numbers(self) -> list[dict]:
         """Draw what the parts show of numbers, to know what is wrong with it; the scenes as the storyboard plays them."""
@@ -398,7 +472,6 @@ def view(take: Path, run: Path, prof: Any) -> dict:
 
     t = Table(take, run, prof)
     t.large(make=True)
-    playing = {p["id"]: p["text"] for p in approve.parts_of(t.doc, t.entries, t.said)}
     pictures = t.pictures()
     clips = {p["file"]: dict(p) for p in pictures}
     for name, clip in clips.items():
@@ -407,7 +480,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     speaker = speaker_over(t.run, t.prof)
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
     t.look_at_numbers()
-    parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
+    parts = [_part(t, r, t.text.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
     _no_flash([pic for p in parts for pic in p.get("pictures", [])], clips)
@@ -440,8 +513,10 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     ]
     notices += t.doc["problems"]
     note = str(t.doc["made"].get("note") or "")
+    master = t.master_seconds() if state["state"] == "approved" else None
     return {
-        "title": everything["title"], "point": t.doc["point"], "seconds": edits.r3(sum(r["s"] for r in t.rows if r["keep"])),
+        "title": everything["title"], "point": t.doc["point"], "seconds": master or edits.r3(sum(r["s"] for r in t.rows if r["keep"])),
+        "estimated": master is None,
         "brief": t.entries.get("brief", ""), "music": everything["music"], "sound": everything.get("sound", {}),
         "made": {"by": t.doc["made"]["by"], **({"note": note} if note else {})},
         "parts": [p for p in parts if p["n"] is not None],

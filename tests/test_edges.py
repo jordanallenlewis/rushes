@@ -1365,6 +1365,12 @@ def test_a_last_word_timed_past_the_recording_end_is_a_fragment():
     assert edges.edge_fragments(words, sents, env, duration, edges.floor_db(env))["end"] == sents[-1]["id"]
 
 
+def test_a_pause_too_far_back_still_allows_a_nearby_sentence_end():
+    words = words_of([("First.", 0.5, 1.0), ("Finished.", 17.0, 18.0), ("Almost-", 18.1, 21.0)])
+    sents = [{"id": i, "w0": i, "w1": i} for i in range(3)]
+    assert edges.incomplete_ending(sents, words, within=15, end_t=21.0, pause=lambda w: w is words[0]) == [2]
+
+
 def test_the_text_alone_never_chooses_an_ending_the_check_refuses():
     words = words_of([("All", 1.0, 1.2), ("done.", 1.3, 1.8), ("And", 1.9, 2.2), ("more.", 2.3, 2.7)])
     sents = [{"id": 0, "w0": 0, "w1": 1}, {"id": 1, "w0": 2, "w1": 3}]

@@ -46,6 +46,9 @@ the stage that wrote it and the command that re-runs that stage (`rushes run <ta
 Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time, and `f0`/`f1` are output frames at
 `out_fps`.
 
+If a piece contains several sentences, each entry in `sentences` includes its own `text`. To leave just one out,
+give the piece's decision ID, `"action": "change"` and that sentence's `sid`. Rejecting the piece leaves all of them out.
+
 | Key | Entry | Fields |
 |---|---|---|
 | `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it), `words` (each word of its sentences: `ref`, `text`, `src0`, `src1`; one that does not play has `out`: `hand` a person took it out, `trim` the cut did, `left` the approved storyboard or the cut left it out; `rest` says that a piece ends right beside it, so a part of its sound can still be heard and `out` cuts it closer. `tight` on one that plays: it runs into the word beside it, so taking it out may be heard. Feedback `words` takes the `ref`); a piece without words has no `text` or `sentences` but a `reason`: why it is in the edit, in plain words |

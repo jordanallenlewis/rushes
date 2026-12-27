@@ -49,5 +49,5 @@ All four are listed in [use cases](use-cases/README.md).
 
 These pages are checked against the code: `scripts/docs_check.py` compares the commands, options, names of
 settings, files and defaults in tables and in plain forms such as "the default is 5". Every pull request checks links
-to files, headings and line numbers in this repository. The link check in CI does not contact outside sites. To check those links too,
-run `python scripts/docs_check.py --urls`.
+to files, headings and line numbers in this repository. [A separate nightly check](../.github/workflows/docs-links.yml)
+visits outside sites and reports links that return HTTP 404 or 410. To check those links too, run `python scripts/docs_check.py --urls`.

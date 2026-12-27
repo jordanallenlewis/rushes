@@ -217,8 +217,7 @@ def test_detection_needs_a_well_formed_model_list(detect_on, doc):
         f.close()
 
 
-def test_agent_sessions_never_detect(detect_on, fake, monkeypatch):
-    """RUSHES_AGENT_GUARD=1: a transcript goes to a local model only when the profile names one explicitly."""
+def test_only_storyboards_detect_a_local_model_in_agent_sessions(detect_on, fake, monkeypatch):
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     cfg = {"provider": "auto", "base_url": fake.url, "local_urls": []}
     url, _, why = llm.detect_local(cfg)
@@ -226,6 +225,13 @@ def test_agent_sessions_never_detect(detect_on, fake, monkeypatch):
     assert llm.tiers(cfg)[0] == [] and not llm.Provider(cfg).enabled
     ts, _ = llm.tiers({**cfg, "provider": "openai-compatible"})
     assert [t.name for t in ts] == ["local"]  # named outright: used
+    board = {**cfg, "job": "storyboard"}
+    assert not llm.tiers({**board, "detect": False})[0] and not fake.requests
+    fake.replies = ['{"topic": "A boat comes home"}']
+    assert llm.ask_tiers(board, "s", "u", SCHEMA, _check).tier == "local"
+    assert not llm.tiers({**cfg, "job": "notes"})[0]
+    monkeypatch.setenv(llm.DETECT_ENV, "0")
+    assert not llm.tiers(board)[0]
 
 
 def test_detected_server_is_logged_once_with_url_and_model(detect_on, fake, monkeypatch):

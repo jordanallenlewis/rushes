@@ -14,7 +14,8 @@ music is unsure: sites differ on it, so the person is asked. A file without any 
 the person's own; Rushes cannot see that another program made it.
 
 Invariants:
-- What cannot be read, found or matched is unsure and never clean. Test: tests/test_generated_media.py::test_unsure_is_never_no
+- A damaged Rushes record is unsure and never clean. Test: tests/test_generated_media.py::test_unsure_is_never_no
+- Unrelated sidecars say nothing. Test: tests/test_generated_media.py::test_another_programs_sidecar_does_not_mark_or_block_an_upload
 - A copy of a generated file that was cut, resized or converted is not clean while the original or its record lies beside
   it. Test: tests/test_generated_media.py::test_a_changed_copy_beside_its_original_is_not_clean
 - Looking never fails the stage that asks. Test: tests/test_generated_media.py::test_a_damaged_file_never_ends_a_run
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -46,7 +48,15 @@ OUTPUT = re.compile(r"(master|(short|thumbnail)_\d+)(\.part)*\.\w+")  # what a r
 MUSIC = "it plays generated music, and video sites do not agree on whether that counts"
 # Stages whose overlays Rushes draws itself, or that show a recording that is looked at on its own (the camera).
 DRAWN = frozenset({"graphics", "chapterstrip", "captions", "spokentype", "camoverlay", "layout"})
-_COUNTS = {"image": "picture", "video_clip": "clip", "voice": "voice", "music": "music", "sfx": "", "backdrop": ""}
+_COUNTS = {
+    "image": "picture",
+    "video-clip": "clip",
+    "video_clip": "clip",
+    "voice": "voice",
+    "music": "music",
+    "sfx": "",
+    "backdrop": "",
+}
 
 
 @dataclass
@@ -138,63 +148,84 @@ def _entry(row: dict | None, kind: str, file: Path, speaks: bool = False) -> _Re
     return _Record(kind, file, row.get("bytes"), row.get("sha256"), speaks or "voice" in kind, seconds)
 
 
-def _emptied(doc: Any) -> bool:
-    """A record of ours that lost what it said: nothing is left in it, or not whether the file was generated."""
-    if not doc or not isinstance(doc, dict):
-        return not doc
-    ours = str(doc.get("schema")).startswith("rushes.") or "capability" in doc
-    return ours and not isinstance(doc.get("generated"), bool)
+def _sidecar(path: Path) -> dict | None:
+    """A Rushes record, even if damaged. Neither a media file's name nor a 'generated' key identifies one."""
+    try:
+        doc = jload(path)
+    except json.JSONDecodeError as e:
+        # A truncated record may still say whose it is. Never take an answer from it.
+        doc = dict(re.findall(r'"(schema|capability)"\s*:\s*"([^"]+)"', e.doc))
+    except (ValueError, RecursionError):
+        doc = None
+    except OSError:
+        return {}  # could not check it
+    if path.name == "voiceover.json":
+        if not isinstance(doc, dict) or not doc:
+            return {}  # a damaged narration record
+        if "schema" not in doc and "generated" in doc:  # older narrations have just the answer
+            return doc
+        return doc if str(doc.get("schema")).startswith("rushes.voiceover/") else None
+    if isinstance(doc, dict):
+        if str(doc.get("schema")).startswith("rushes.generated-asset/"):
+            return doc
+        if "schema" not in doc and str(doc.get("capability")) in _COUNTS:
+            return doc
+    return None
 
 
-def _records(folder: Path) -> list[_Record]:
+def _records(folder: Path) -> tuple[_Record, ...]:
     """Every generated file that ``folder`` has a record of, whether the file is still there or not."""
+    files = []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not entry.name.endswith(".json") or entry.name.startswith("._"):
+                continue
+            try:
+                stat = entry.stat()
+            except OSError:
+                continue  # a link that leads nowhere
+            files.append((entry.name, stat.st_size, stat.st_mtime_ns, stat.st_ino))
+    return _read_records(folder, folder.stat().st_mtime_ns, tuple(sorted(files)))
+
+
+@lru_cache(maxsize=8)
+def _read_records(folder: Path, _mtime_ns: int, notes: tuple[tuple[str, int, int, int], ...]) -> tuple[_Record, ...]:
+    """Cache whole folders, even with thousands of transcripts. The folder time catches a renamed montage,
+    the individual file times catch records edited in place."""
     out = []
-    for path in sorted(p for p in folder.glob("*.json") if not p.name.startswith("._")):  # a Mac's notes on a file
+    for name, size, *_ in notes:
+        path = folder / name
         named = path.name == "voiceover.json"
         file = path.with_suffix("")  # talk.wav.json -> talk.wav
         if not named and not _class(file):
-            if (left := _left_manifest(path)) is not None:
+            if (left := _left_manifest(path, size)) is not None:
                 out.append(left)
             continue
-        try:
-            doc = jload(path)
-        except (OSError, ValueError):
-            doc = None  # there is a record, and nobody can read it
+        doc = _sidecar(path)
+        if doc is None or doc.get("generated") is False:
+            continue
         if named:
-            kind = UNKNOWN if not isinstance(doc, dict) or _emptied(doc) else "voice" if doc.get("generated") is True else ""
-            files = (doc.get("files") if isinstance(doc, dict) else None) or {}
-            if kind:
-                under = [k for k in doc.get("under") or [] if isinstance(k, str)] if isinstance(doc, dict) else []
-                out.append(_entry(files.get("screen.mkv"), "+".join([kind, *under]), folder / "screen.mkv", True))
-                out.append(_entry(files.get("narration.wav"), kind, folder / "narration.wav", True))
-        elif _emptied(doc):
-            out.append(_Record(UNKNOWN, file))
-        elif isinstance(doc, dict) and doc.get("generated") is True:
+            kind = "voice" if doc.get("generated") is True else UNKNOWN
+            files = doc.get("files") or {}
+            under = [k for k in doc.get("under") or [] if isinstance(k, str)]
+            out.append(_entry(files.get("screen.mkv"), "+".join([kind, *under]), folder / "screen.mkv", True))
+            out.append(_entry(files.get("narration.wav"), kind, folder / "narration.wav", True))
+        elif doc.get("generated") is True:
             out.append(_entry(doc, _kind_of(doc, file), file))
-    return out
+        else:
+            out.append(_Record(UNKNOWN, file))
+    return tuple(out)
 
 
-@lru_cache(maxsize=4096)  # a folder can hold many long transcripts, and every file of a video asks about its folder
-def _montage_of(path: Path, size: int, _mtime_ns: int) -> str | None:
-    """The file an older montage manifest speaks of; None for any other JSON file."""
+def _left_manifest(path: Path, size: int) -> _Record | None:
+    """The manifest of a montage from before the mark inside it, whose file has another name now or is gone."""
     try:
         doc = jload(path) if size < 1 << 22 else None
     except (OSError, ValueError, RecursionError):
         return None  # another program's file
     if not isinstance(doc, dict) or not {"clip", "steps", "gates"} <= doc.keys() or isinstance(doc.get("generated"), dict):
         return None
-    return file_name(doc["clip"]) or "a montage.mp4"
-
-
-def _left_manifest(path: Path) -> _Record | None:
-    """The manifest of a montage from before the mark inside it, whose file has another name now or is gone."""
-    try:
-        stat = path.stat()
-    except OSError:
-        return None  # a link that leads nowhere
-    if (clip := _montage_of(path, stat.st_size, stat.st_mtime_ns)) is None:
-        return None
-    film = path.with_name(clip)
+    film = path.with_name(file_name(doc["clip"]) or "a montage.mp4")
     return None if film.is_file() else _Record(UNKNOWN, film)
 
 
@@ -226,18 +257,18 @@ def _marked(path: Path) -> str | None:
             for part in (info.get("format") or {}, *(info.get("streams") or [])):  # Ogg keeps it with the sound
                 said = next((str(v) for k, v in (part.get("tags") or {}).items() if k.lower() == "comment"), "")
                 if said.startswith(f"{MARK}: "):
-                    named = said.removeprefix(f"{MARK}: ").split("+")
+                    named = said.splitlines()[0].removeprefix(f"{MARK}: ").split("+")
                     return "+".join(k if k in (*KINDS, "music") else UNKNOWN for k in named)
     except Exception:  # noqa: BLE001 - a file that does not open says nothing; the stage that uses it reports it
         return None
     return None
 
 
-def _same_bytes(path: Path, record: _Record) -> bool:
-    size = path.stat().st_size
+def _candidate_hash(record: _Record, size: int) -> str | None:
+    """The hash to compare against, only for a possible byte-for-byte copy."""
     if record.file.is_file():
-        return record.file.stat().st_size == size and sha256_of(record.file) == sha256_of(path)
-    return record.sha is not None and record.size in (None, size) and record.sha == sha256_of(path)
+        return sha256_of(record.file) if record.file.stat().st_size == size else None
+    return record.sha if record.size in (None, size) else None
 
 
 @lru_cache(maxsize=4096)
@@ -273,10 +304,11 @@ def _finished(path: Path) -> Facts | None:
     if (kind := _class(path)) in ("video", "still") and made.is_file():
         try:
             doc = jload(made)
-        except ValueError:  # its own first words tell a damaged manifest from the sidecar of another program
-            start = made.read_bytes()[:64].lstrip(b"{ \r\n\t")
-            if kind == "video" and (not start or start.startswith(b'"clip"')):
+        except json.JSONDecodeError as e:  # a damaged montage manifest still names its clip
+            if kind == "video" and e.doc.lstrip("{ \r\n\t").startswith('"clip"'):
                 return Facts(unsure=[f"{made.name} cannot be read"])
+            doc = None
+        except (ValueError, RecursionError):
             doc = None
         listed = isinstance(doc, dict) and doc.get("sources_shown") is not None  # a reel, or a copy of a run's output
         if isinstance(doc, dict) and ({"clip", "steps", "gates"} <= doc.keys() or (listed and "generated" in doc)):
@@ -384,7 +416,7 @@ def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = Fals
     """What the records in the file's own folder and the mark inside it say of it (it is there)."""
     name = name or file.name
     home = file.resolve()  # a link in the take: the record lies beside the file itself
-    records = _records(file.parent) + (_records(home.parent) if home.parent != file.parent.resolve() else [])
+    records = _records(file.parent) + (_records(home.parent) if home.parent != file.parent.resolve() else ())
     for r in records:
         if r.file.name == file.name or r.file == home:
             counts = _counted(r.kind, name, shown, heard)
@@ -394,12 +426,15 @@ def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = Fals
     if (kind := _marked(file)) is not None:
         return _counted(kind, name, shown, heard)
     out = Facts()
+    size, digest = file.stat().st_size, None
     for r in records:
         counts = _counted(r.kind, name, shown, heard)
         if counts.generated is False:
             continue
-        if _same_bytes(file, r):  # it was copied or renamed
-            return counts
+        if other := _candidate_hash(r, size):
+            digest = digest or sha256_of(file)  # once, however many records could match
+            if digest == other:
+                return counts
         if _may_come_from(file, r, filmed):
             may = "be made from" if r.file.is_file() else "be"
             out += Facts(unsure=[f"{name} may {may} {r.file.name}, which was generated"])

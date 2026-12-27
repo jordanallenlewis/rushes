@@ -1,0 +1,1 @@
+The storyboard follows the edit's microphone choice and rechecks the opening and ending after a reorder. Short answers and distinct words timed together survive more often. Broken starts get more accurate negation warnings, and captions keep names capitalised and clear chart labels beside large type.

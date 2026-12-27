@@ -245,7 +245,7 @@
               <span class="dim">or choose files from this computer</span>
             {/if}
           </button>
-          <input class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" accept="video/*,audio/*,.mkv,.mts" bind:this={picker} onchange={(e) => { files = [...(e.currentTarget.files ?? [])]; }} />
+          <input class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" accept="video/*,audio/*,.mkv,.mts,.mxf" bind:this={picker} onchange={(e) => { files = [...(e.currentTarget.files ?? [])]; }} />
         {:else if !app.caps.new_take}
           <p class="note">New projects cannot be made here. Put a folder with your footage into the projects folder; it then shows up in the list.</p>
         {/if}

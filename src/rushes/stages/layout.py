@@ -36,7 +36,7 @@ from ..engines.face import display_size
 from ..exposure_match import grade, source_filter
 from ..hardware import mezzanine_encoder
 from ..holds import held_sources
-from ..media import count_frames, output_colour, probe, video_stream
+from ..media import count_frames, output_colour, probe, source_frame, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
 from ..render import ff
@@ -146,7 +146,7 @@ def blocked_intervals(ctx: Ctx, ing: dict, fps: float, track: dict | None) -> li
     for p, _, _ in placed:
         if p.frames <= 0:
             continue
-        why = _coverage(p, round((p.src0 + cam_off) * fps), n_rush, "cam", fps, tail_clone)
+        why = _coverage(p, source_frame(p.src0, cam_off, fps, clamp=False), n_rush, "cam", fps, tail_clone)
         if why is None and _has_face(track, p.src0, p.src1) is False:
             why = "no face in the camera"
         if why:

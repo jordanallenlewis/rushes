@@ -1037,14 +1037,14 @@ export interface StyleTarget {
   metric: string; what: string; value: number; tolerance: number; weight: number;
   measured: number | null; error: number | null; score: number | null; direction: 'lower' | 'higher' | null; keys: string[];
 }
-export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string; /** The profile was made from the look of a video. */ has_look?: boolean; look?: LookMatch }
+export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string; /** The profile has a readable look. */ has_look?: boolean; look_problem?: string; look?: LookMatch }
 /** One thing read from a video. ask: it could not be read well; guess is what it looks like, pick stays null until answered. */
 export interface LookRow {
   id: string; part: string; title: string; says: string; sure: number; ask: boolean; at: number[]; seen: string;
   guess: string; pick: string | null; choices: { id: string; label: string }[]; custom?: 'colour' | 'accent'; colour?: string;
 }
 export interface LookRead { id: string; rows: LookRow[]; cannot: { part: string | null; what: string; instead: string }[]; not_read: string[]; summary: string }
-export interface LookSaved { name: string; path: string; open: string[]; kept: { part: string | null; what: string; why: string }[] }
+export interface LookSaved { name: string; path: string; open: string[]; kept: { part: string | null; what: string; why: string }[]; brand?: string[] }
 export interface LookMatch { score: number | null; parts: { part: string; title: string; score: number | null; on_purpose: boolean; why?: string }[]; kept: { part: string | null; what: string; why: string; /** Asked and not answered: nobody knows whether it differs. */ unknown?: boolean }[]; /** Why there is no score. */ why?: string }
 /** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
 export interface ExplainRow { key: string; value: unknown; from: string; /** The key in plain words, and what it does (servers since 0.4). */ label?: string; about?: string }

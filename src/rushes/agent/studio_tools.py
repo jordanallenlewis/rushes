@@ -216,7 +216,8 @@ _ALL = [
         "rushes_storyboard",
         "The storyboard as it stands, before anything slow runs: every part with its words, length, reason and pictures (where "
         "each lands and how much of a clip fits), what was left out, the pictures there are, the open questions with their options, "
-        "and notices, such as a style that changed since. approval.seen is the version to approve.",
+        "and notices, such as a style that changed since. Part times are estimates. When estimated is false, seconds is the "
+        "finished video's duration. approval.seen is the version to approve.",
         "storyboard",
         {},
         lambda a: ["view", a["take"]],
@@ -320,8 +321,9 @@ _ALL = [
     ),
     StudioTool(
         "rushes_say",
-        "Ask for a change of the cut in plain words, such as `hold the map two seconds longer` or `take out the word uh at 1:44`, about a decision (id) or a moment "
-        "(at). The answer says what was understood and changed; data.next is the run that makes it. show: what was said so far. "
+        "Ask for a change of the cut in plain words. Use `Leave out this sentence: …` with the whole sentence from rushes_review_pack, "
+        "or name a decision (id) or a moment (at) for requests like `hold the map two seconds longer` or `take out the word uh at 1:44`. "
+        "The answer says what changed and data.next gives the run that makes it. Use show to read the conversation. "
         "To leave out, move or shorten a whole part, use rushes_storyboard_edit and approve again: the video follows the storyboard.",
         "thread",
         {
@@ -390,8 +392,8 @@ _ALL = [
     ),
     StudioTool(
         "rushes_versions",
-        "The finished versions of the video. list; compare two: what changed; revert to one: its video and its edits come back as "
-        "the newest version. Where the sign-offs are the person's, only to one they signed (may_go_back in list).",
+        "List finished versions, compare two to see the changes including sentences left out or put back, or revert to one "
+        "to restore its video and edits as the newest version. Where the sign-offs are the person's, only to one they signed (may_go_back in list).",
         "version",
         {
             "action": _pick("What to do.", "list", "compare", "revert"),

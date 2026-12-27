@@ -3,6 +3,8 @@
 Invariants:
 - A frame is one colour that never changes at an edge, in every look; a dark scene is none.
   Test: tests/test_look_shots.py::test_bars_sides_borders_and_splits
+- Weak edges that survive further blurring still tell how soft the picture is.
+  Test: tests/test_look_scripts.py::test_very_blurred_words_on_flat_grey
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ def soft(pic: np.ndarray) -> float | None:
     for a in (g, cv2.GaussianBlur(g, (0, 0), 2.0)):
         m = cv2.magnitude(cv2.Sobel(a, cv2.CV_32F, 1, 0, scale=0.125), cv2.Sobel(a, cv2.CV_32F, 0, 1, scale=0.125))
         steep.append(float(np.percentile(m, 99.7)))
-    if steep[0] < 6:
+    if min(steep) < 1:  # no measurable edge in one of the two pictures
         return None
     return float((4.0 / max(1e-3, (steep[0] / steep[1]) ** 2 - 1)) ** 0.5)  # a blur of 2 px flattens a sharp edge most
 

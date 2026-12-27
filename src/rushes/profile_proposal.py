@@ -62,15 +62,24 @@ def not_an_agent(fix: str = "answer it yourself") -> None:
         raise RushesError("usage", "an agent session cannot decide what you are asked", fix=fix)
 
 
-def _asks(file: Path, extra: list[str]) -> tuple[dict[str, Any], str]:
+def _asks(file: Path, extra: list[str], changed: set[str], stable: dict) -> tuple[dict[str, Any], str]:
     """What a profile asks the person (``[review]``, with what it inherits), and why it does not load, if it does not: then
     as far as its files say."""
     from . import profiles as P  # noqa: PLC0415
 
     layers, why = [], ""
+    same = True
     try:
         for f in P.links(file, extra):
-            layers.append({k: v for k, v in P.flatten(P._read(f)).items() if k.partition(".")[0] == "review"})
+            data = P._read(f)
+            # A write can replace a file or shadow a name anywhere in the chain. Path-like references
+            # also depend on whether the search is narrowed, so always check those in each view.
+            ext = data.get("extends")
+            if f.stem.casefold() in changed:
+                same = False
+            if isinstance(ext, str) and not ext.startswith("builtin:") and (not P.is_bare(ext) or ext.casefold() in changed):
+                same = False
+            layers.append(P.flatten({k: v for k, v in data.items() if k.partition(".")[0] == "review"}))
     except (P.ProfileError, RushesError, OSError, ValueError, RuntimeError) as e:  # RuntimeError: a ~name nobody has
         why = str(e)
         layers.append(P.flatten({"review": P._read(P.BUILTIN / "base.toml")["review"]}))
@@ -79,17 +88,21 @@ def _asks(file: Path, extra: list[str]) -> tuple[dict[str, Any], str]:
         asks |= layer
     # one the profile sets itself wins over what the person asked for in a video, also "off" (storyboard.approve.mode_of)
     asks["storyboard is its own"] = any("review.storyboard" in layer for layer in layers[:-1])
+    if same and not why:
+        stable[file] = asks, why
     return asks, why
 
 
-def _all_ask(texts: dict[Path, Any], kinds: set[str], extra: list[str], read: dict) -> dict[Path | str, tuple[dict, str]]:
+def _all_ask(
+    texts: dict[Path, Any], kinds: set[str], extra: list[str], read: dict, changed: set[str], stable: dict
+) -> dict[Path | str, tuple[dict, str]]:
     """`_asks` for each profile file on the search path, and for each name: the file it means."""
     from . import profiles as P  # noqa: PLC0415
 
     with P.as_if(texts, kinds, read):
         there = {q for d in P.search_path(extra) for q in d.glob("*.toml")} | texts.keys()
         files = {f.resolve() for f in there}
-        rows: dict[Path | str, tuple[dict, str]] = {f: _asks(f, extra) for f in files}
+        rows: dict[Path | str, tuple[dict, str]] = {f: stable.get(f) or _asks(f, extra, changed, stable) for f in files}
         for name in {f.stem for f in there}:  # as it stands in the folder: a link has the name, not the file it leads to
             try:
                 rows[name] = rows[P.find(name, extra)]
@@ -116,8 +129,20 @@ def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None
     everything = set(P.SEARCH_KINDS)
     looks = ((everything, where, True), (P._search_kinds(), where, True))
     looks += ((everything, extra or [], False), ({"cwd", "user", "builtin"}, [], False), ({"user", "builtin"}, where, False))
+    changed = {p.stem.casefold() for f in texts for p in (f, f.resolve())}
+    seen = set()
+    cached: dict = {}
     for kinds, order, must_load in looks:
-        now, then = _all_ask({}, kinds, order, read), _all_ask(texts, kinds, order, read)
+        with P.as_if(texts, kinds):
+            folders = tuple(dict.fromkeys(P.search_path(order)))
+        # Identical searches are common. The stricter checks come first.
+        search = folders, everything <= kinds
+        if search in seen:
+            continue
+        seen.add(search)
+        stable = cached.setdefault(folders, {})
+        now = _all_ask({}, kinds, order, read, changed, stable)
+        then = _all_ask(texts, kinds, order, read, changed, stable)
         for key, (asked, broken) in now.items():
             if broken and not must_load:
                 continue

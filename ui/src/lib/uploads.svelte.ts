@@ -22,7 +22,7 @@ export interface Upload {
   left: number | null;
 }
 
-export const MEDIA = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
+export const MEDIA = /\.(mp4|mov|mkv|webm|m4v|avi|mts|mxf|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
 export function refusedFile(file: File): string {
   if (!MEDIA.test(file.name)) return `${file.name} is not a kind of file Rushes can read.`;
   return file.size ? '' : `${file.name} is empty.`;

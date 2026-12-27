@@ -4,7 +4,8 @@
     uv run python scripts/docs_check.py                 every check on every page (what CI runs)
     uv run python scripts/docs_check.py docs/review.md  the same checks, these pages only
     uv run python scripts/docs_check.py --only link     one kind of check (repeat for more)
-    uv run python scripts/docs_check.py --urls          also ask every outside link (needs the network; not in CI)
+    uv run python scripts/docs_check.py --urls          also ask every outside link (needs the network)
+    python3 scripts/docs_check.py --only url            outside links alone (nightly)
 
 It reads the pages and asks the code itself, never a second list: the argument parser of the command line, the profile
 schema, the base profile, the engine registry, the stage registry, the API description and the files on disk. Nothing
@@ -1515,7 +1516,7 @@ def main(argv: list[str] | None = None) -> int:
     names = [_page_name(ap, p) for p in a.pages] or None
     if names and (whole := [k for k in a.only or () if k in WHOLE_KINDS]):
         ap.error(f"--only {whole[0]} is about all pages together: name no page with it")
-    found = check(ROOT, names)
+    found = [] if a.only == ["url"] else check(ROOT, names)
     if a.urls or "url" in (a.only or ()):
         found += check_urls([_page(ROOT, n) for n in names or page_names(ROOT)])
     found = [f for f in found if not a.only or f.kind in a.only or (a.urls and f.kind == "url")]

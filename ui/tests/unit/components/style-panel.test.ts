@@ -50,6 +50,14 @@ describe('StylePanel', () => {
     expect(screen.getByText(/Settings that move it/)).toHaveTextContent('cut.max_pause');
   });
 
+  it('names a damaged look file while still showing the style score', async () => {
+    const c = client({ styleMatch: vi.fn(async () => ({ ...match, has_look: false, look_problem: 'mine.look.json is damaged or belongs to another profile' })) });
+    render(StylePanel, { profile: 'mine', own: true, client: c });
+    expect(await screen.findByTestId('style-score')).toHaveTextContent('72 / 100');
+    expect(screen.getByText(/mine\.look\.json is damaged/)).toHaveTextContent('Use the look of a video');
+    expect(screen.queryByRole('button', { name: 'Compare the look' })).not.toBeInTheDocument();
+  });
+
   it('gives no score for a look nobody could read, and says why', async () => {
     const parts = [{ part: 'ink', title: 'Colour of the words', score: null, on_purpose: false }];
     const kept = [{ part: 'camera', what: 'Camera moves', why: 'It could not be read well and nobody answered.', unknown: true }, { part: null, what: 'Black bars', why: 'The picture fills the frame.' }];

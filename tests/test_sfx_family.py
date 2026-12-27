@@ -264,6 +264,28 @@ def test_changes_that_follow_each_other_closely_are_one_sound():
     assert f and all(b - a >= fam.MERGE for a, b in zip(f, f[1:], strict=False))
 
 
+@pytest.mark.parametrize("heavier", [0, 1])
+def test_thirty_ms_between_sounds_even_in_a_list(heavier):
+    # A click starts 3 ms before its frame and ends 30 ms after it. Three frames apart can still be too close.
+    events = [ev(1 + i * 0.06, weight=0.2 if i != heavier else 0.5, step=i, list="l") for i in range(2)]
+    sounds, left = fam.arrange(events, [], 50, 3, 10, 0.5, None)
+    assert [s["id"] for s in sounds] == [events[heavier]["id"]]
+    assert sounds[0]["step"] == 0 and "run into" in left[0]["reason"]
+
+
+def test_thirty_ms_of_space_is_enough():
+    # The pop ends 90 ms after its frame. The sweep starts four frames (80 ms) before its own.
+    sounds, left = fam.arrange([ev(1, "answer"), ev(1.2, "sweep", 0.1)], [], 50, 3, 10, 0, None)
+    assert len(sounds) == 2 and not left
+    assert sounds[1]["span"][0] - sounds[0]["span"][1] == pytest.approx(0.03)
+    base = np.zeros((3 * SR, 2), np.float32)
+    out, recs, hushes, _ = fam.mix(base, SR, sounds, "soft", -14.0, 11.0)
+    doc = {"events": recs, "hushes": hushes, "ref_m": -14.0, "family": "soft"}
+    assert fam.check(out, base, SR, doc, [], 50)[0]["changes_are_one_sound"]
+    recs[1]["span"][0] -= 0.001
+    assert not fam.check(out, base, SR, doc, [], 50)[0]["changes_are_one_sound"]
+
+
 def test_repeats_vary_and_changes_that_come_together_are_one_sound():
     sounds, left = arrange([ev(2.0 + 2 * i) for i in range(6)] + [ev(2.0 + 1 / FPS, "sweep", 0.9)])
     assert len(sounds) == 6 and sounds[0]["role"] == "sweep" and "one sound with" in left[0]["reason"]

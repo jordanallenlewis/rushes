@@ -183,6 +183,18 @@ def test_the_command_reads_asks_and_saves(tmp_path, monkeypatch, capsys):
     assert main(["profile", "suggest", "https://example.com/v.mp4", "--look"]) == 2
 
 
+def test_a_relative_base_still_works_from_another_folder(tmp_path, monkeypatch):
+    base = tmp_path / "base" / "mine.toml"
+    base.parent.mkdir()
+    base.write_text('extends = "talking-head"\n')
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    saved = save.save(CAPTIONS, "copy", "../base/mine.toml", directory=tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert profiles.load(saved["path"]).chain[1] == base.resolve()
+
+
 def test_the_base_profile_keeps_what_the_look_does_not_set(tmp_path):
     """#1049, MUST 4: a setting that holds several values was written anew, and the others of the base were lost."""
     (tmp_path / "house.toml").write_text(
@@ -350,3 +362,12 @@ def test_a_brand_file_that_decides_is_named(tmp_path, capsys, monkeypatch):
     assert main([*argv, "again"]) == 0
     assert "brand file" in capsys.readouterr().out
     assert save.save(CAPTIONS, "other", "talking-head", None, tmp_path)["brand"] == []
+
+
+def test_capitals_do_not_change_a_brand_colour(tmp_path):
+    (tmp_path / "brand.toml").write_text('[brand]\ntext_color = "#FFEECC"\naccent_color = "#FF0066"\n')
+    (tmp_path / "house.toml").write_text('extends = "talking-head"\nbrand = "brand.toml"\n')
+    got = save.save(CAPTIONS, "mine", "house", directory=tmp_path)
+    assert got["brand"] == []
+    file = Path(got["path"])
+    assert save.load(file, profiles.load(str(file), [str(tmp_path)]).get)["kept"] == []

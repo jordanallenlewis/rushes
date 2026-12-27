@@ -59,6 +59,53 @@ def test_view_says_what_there_is(it):
     assert json.loads(json.dumps(got)) == got and str(it.take) not in json.dumps(got)
 
 
+def test_storyboard_counts_the_quiet_the_cut_keeps_around_speech(it):
+    got = it.view()
+    # This sentence has over a second of quiet either side.
+    assert part(got, B)["seconds"] == pytest.approx(3.5 + it.prof.get("cut.pre_roll") + it.prof.get("cut.post_roll"))
+    assert got["seconds"] == pytest.approx(sum(p["seconds"] for p in got["parts"]))
+    assert part(got, C)["at"] == pytest.approx(part(got, A)["seconds"] + part(got, B)["seconds"])
+
+
+def test_say_leaves_a_piece_out_of_the_approved_board_until_undo(it):
+    from rushes import edit_history, review_pack, thread
+    from rushes.pipeline import Ctx
+
+    from .test_review_pack import _write_run
+
+    approve.approve(it.take, it.run, it.prof.name)
+    doc = approve.load(it.run)
+    words, sentences = [], []
+    for n, p in enumerate(doc["parts"]):
+        start = len(words)
+        for w, a, b in p["words"]:
+            words.append({"i": len(words), "w": w, "t0": a, "t1": b})
+        sentences.append({"id": n, "t0": p["t0"], "t1": p["t1"], "w0": start, "w1": len(words) - 1, "text": p["text"]})
+    _write_run(it.run, (words, sentences, 21.0, 30.0, 30.0, [0, 1, 2, 3], [], []))
+    ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
+    before = it.view()
+    cut = review_pack.build(it.run, take=it.take)["cuts"][1]
+    assert thread.say(ctx, it.prof, "remove this", selected=cut["id"])["reply"]["status"] == "applied"
+    after = it.view()
+    assert [p["id"] for p in after["parts"]] == [A, C, D]
+    assert B in [p["id"] for p in after["left_out"]] and after["seconds"] < before["seconds"]
+    assert [p["n"] for p in after["parts"]] == [1, 2, 3]
+    assert approve.load(it.run) == doc  # no new signature on anyone's behalf
+    edit_history.act(it.take, "undo", by="person")
+    assert it.view()["parts"] == before["parts"]
+
+
+def test_a_piece_without_words_is_left_out_by_its_source_time(it, monkeypatch):
+    from rushes.artifacts import write_artifact
+
+    monkeypatch.setattr(Boards, "words", staticmethod(lambda *_: {}))
+    approve.approve(it.take, it.run, it.prof.name)
+    source = part(it.view(), B)["source"]
+    span = f"main:{round(1000 * source['from'])}-{round(1000 * source['to'])}"
+    write_artifact(it.take / "edits.json", "edits", {"cut_spans": [span]})
+    assert [p["id"] for p in it.view()["parts"]] == [A, C, D]
+
+
 def test_view_says_when_the_video_has_no_clean_start(it, monkeypatch):
     real = Boards.said
 
@@ -297,7 +344,8 @@ def test_an_approval_of_an_agent_does_not_stand_in_for_the_persons(it, monkeypat
 def test_pictures_chosen_by_hand_leave_no_flash_in_the_view(it):
     """The agent's view shows them as the build lays them (#994)."""
     it.do({"do": "no_picture", "part": 2}, {"do": "no_picture", "part": 3})
-    it.do({"do": "picture", "part": 1, "file": "low-water.mp4", "word": "harbour", "seconds": 0.8})
+    # Leave 0.85 s to the next picture, including the quiet after “harbour”.
+    it.do({"do": "picture", "part": 1, "file": "low-water.mp4", "word": "harbour", "seconds": 1.1})
     it.do({"do": "picture", "part": 2, "file": "map.png"})
     a, b = (part(it.view(), k)["pictures"][0] for k in (A, B))
     assert abs(a["at"] + a["seconds"] - b["at"]) < 0.01 and "runs up to the picture next to it" in a["note"]

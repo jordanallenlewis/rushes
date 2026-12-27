@@ -7,7 +7,7 @@ still covers the clip's text.
 
 So the captions stage reads the text in the lower part of each B-roll clip (OCR of a few frames, ``span_text``) and,
 for every B-roll span whose text meets the captions' columns, raises the baseline of every cue over that span just
-enough to clear it (``lift_for_text``). One baseline per span, so the captions do not jump while the clip plays; never
+enough to clear it (``lift_for_text``). One baseline per span while the same large words are on screen, never
 higher than ``MAX_LIFT`` above the default and never into an overlay or large spoken words. When something else of the
 clip is under the cues there (a headline, a drawing, a face), they go to the first place, higher up or at the top of the frame
 (``TOP_BASELINE``, #433), where the clip surely shows nothing (``rushes.broll_room``); with no such place they stay on
@@ -23,6 +23,7 @@ import functools
 import math
 import re
 from collections.abc import Callable, Sequence
+from itertools import groupby, pairwise
 from pathlib import Path
 
 import numpy as np
@@ -157,8 +158,21 @@ def span_text(
 
 
 def text_overlap(box: Box, text: Sequence[Box]) -> float:
-    """Share of the caption ``box`` covered by the clip's ``text`` boxes."""
-    return sum(intersection(box, t) for t in text) / max(box[2] * box[3], EPS)
+    """Share of the caption covered by text. Several frames may show the same letters in slightly different places."""
+    x, y, w, h = box
+    hits = {
+        (max(x, a), min(x + w, a + width), max(y, b), min(y + h, b + height))
+        for a, b, width, height in text
+        if a < x + w and x < a + width and b < y + h and y < b + height
+    }
+    # Between successive vertical edges the covered intervals are constant. Count their union once.
+    area = 0.0
+    for left, right in pairwise(sorted({edge for hit in hits for edge in hit[:2]})):
+        bottom = y
+        for top, end in sorted((t, b) for x0, x1, t, b in hits if x0 < right and left < x1):
+            area += (right - left) * max(0.0, end - max(bottom, top))
+            bottom = max(bottom, end)
+    return min(1.0, area / max(w * h, EPS))
 
 
 def lift_for_text(
@@ -208,8 +222,9 @@ def lift_for_text(
 
     def blocked(p: dict, base: float) -> bool:  # by an overlay, large type or the edge of the frame (``cue_box`` cuts there)
         above = 0.5 - at(p, 0.5)[1]
-        on_card = any(intersection(at(p, base), o) > EPS for o in overlays(*times(p)))
-        return base - above < EDGE_ROOM or on_card or on_large(p, base)
+        # The usual lift already clears the axis. Only real overlap justifies putting a cue back on it.
+        boxes = [*overlays(*times(p)), *(p.get("large") or ())]
+        return base - above < EDGE_ROOM or any(intersection(at(p, base), o) > EPS for o in boxes)
 
     def lifts(boxes: dict[int, list[Box]]) -> dict[int, float]:  # span -> the baseline its text asks for
         got = {k: _lift_over([p for p, ks in zip(placed, shown) if k in ks], boxes.get(k, []), default) for k in text}
@@ -231,7 +246,7 @@ def lift_for_text(
     def under(i: int) -> str:
         """What is known to be under cue ``i`` at its usual place: "text", what else, or ""."""
         p, ks, (base, box) = placed[i], shown[i], usual[i]
-        if text_overlap(box, [t for k in ks for t in text[k]]) > 0:
+        if any(intersection(box, t) > 0 for k in ks for t in text[k]):
             return "text"
         if on_drawing(ks, box):
             return "drawing"
@@ -261,6 +276,8 @@ def lift_for_text(
     groups = [[i for i, ks in enumerate(shown) if k in ks and within(placed[i], spans[k])] for k in text]
     single = set(range(len(placed))).difference(*groups)
     groups += [[i] for i in sorted(single) if len(shown[i]) > 1 and _over_all(placed[i], [spans[k] for k in shown[i]])]
+    # Keep cues together while the same large words stand there. After they leave, the top may be clear again.
+    groups = [list(part) for group in groups for _, part in groupby(group, key=lambda i: placed[i].get("large") or ())]
     for group in groups:
         if not any(map(under, group)):
             continue

@@ -1549,6 +1549,8 @@ def _filled_once(raw: bytes, lock: bytes, builtin: Path) -> dict[str, Any]:
 
 
 def _file_bytes(file: Path) -> bytes:
+    if (text := P._as_if(file)) is not None:  # validate a proposed restore under the destination's rules
+        return text if isinstance(text, bytes) else text.encode()
     with file.open("rb") as h:
         return h.read(MAX_BYTES + 1)  # one byte more than allowed is enough to refuse it
 

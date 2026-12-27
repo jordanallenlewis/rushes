@@ -1,11 +1,15 @@
 """Words a recogniser makes up over loud sound are nowhere in an edit, and a quiet or far-away voice keeps every word (#1024).
-Made-up sound and words, and the sample take's own voice."""
+Made-up sound and words, the sample take's own voice and a shuttle launch."""
 
+import hashlib
 import importlib.machinery
 import json
+import os
 import re
+import subprocess
 import sys
 import types
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -144,13 +148,30 @@ def test_ordinary_repeats_and_short_words_are_no_sign():
 
 
 # ------------------------------------------------------------------------------------------------ real speech
+@pytest.mark.skipif(not os.environ.get("RUSHES_PUBLIC_FOOTAGE"), reason="set RUSHES_PUBLIC_FOOTAGE=1 to fetch NASA audio")
+def test_second_listen_on_a_shuttle_launch(tmp_path):
+    """NASA Historical Sounds, STS-135. The countdown's 'five' is nearly drowned out, then only the engines are heard."""
+    pytest.importorskip("faster_whisper.vad")
+    url = "https://www.nasa.gov/wp-content/uploads/2015/01/590318main_ringtone_135_launch.mp3"
+    with urllib.request.urlopen(url, timeout=20) as response:
+        audio = response.read()
+    assert hashlib.sha256(audio).hexdigest() == "9132e401834205b9bd0dbf93e2ab895516932975cc8de0b5cc50aee54eeb3d98"
+    wav = tmp_path / "launch.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-ac", "1", "-ar", str(RATE), wav], input=audio, check=True)
+    spans = speech_spans(wav)
+    five = _rows([("Five.", 5.55, 6.05)])
+    invented = _rows([("We", 6.1, 6.3), ("can", 6.35, 6.55), ("begin.", 6.6, 6.85)])
+    assert spans and spoken(five + invented, spans) == []
+    ear = Ear(wav, spans)
+    assert ear.heard(5.55, 6.05) >= voice_activity.LOOK_S > ear.heard(6.1, 6.85)
+    assert ear.spoken(five + invented) == five
+
+
 def _voices():
     """The sample take's voice as it is, and as a deeper and a higher one that speak slower and faster."""
     from scipy.signal import resample_poly
 
     root = Path(__file__).parents[1] / "examples" / "sample-take"
-    import subprocess
-
     cmd = ["ffmpeg", "-v", "error", "-i", str(root / "take.mp4"), "-ar", str(RATE), "-ac", "1", "-f", "f32le", "-"]
     x = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, np.float32)
     words = json.loads((root / "transcript.json").read_text(encoding="utf-8"))["words"]

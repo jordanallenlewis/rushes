@@ -1,0 +1,1 @@
+Style answers and project trash respect hidden word patterns. Style changes leave your notes intact. Drafts keep the cut under review, and a held run explains which settings to omit or when you need to finish the video. Damaged version history now names the file to repair.
