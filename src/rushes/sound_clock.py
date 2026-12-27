@@ -23,7 +23,9 @@ from typing import IO
 import numpy as np
 
 AROUND_S = 0.6  # how much sound on each side says where it really is, away from clear jumps
-JUMP_S = 0.08  # a jump of this size counts at once, when the packets after it agree: uneven stamps do not reach so far
+JUMP_S = (0.03, 0.08)  # a jump of this size counts at once, when the packets after it agree: the first for a recorder
+# with even stamps, up to the second the more uneven they are
+BACK_S = 0.5  # a jump that is undone within this time was a wrong stamp, not a hole
 LASTS_S = 0.04  # a lasting error from this on is corrected: well under what can be seen, over what stamps are rounded by
 _FRAME = re.compile(rb"pts_time: ?(\S+) .*?rate: ?(\d+) .*?nb_samples: ?(\d+)")
 
@@ -48,15 +50,23 @@ def frames(said: bytes) -> tuple[np.ndarray, np.ndarray]:
     return np.array(at), np.array(late)
 
 
-def _jumps(late: np.ndarray) -> list[int]:
-    """Where a clear hole (or overlap) is, by the stamps before and after it."""
-    cuts, begin = [], 0
-    for i in np.flatnonzero(np.abs(np.diff(late)) >= JUMP_S / 2) + 1:
+def _jumps(at: np.ndarray, late: np.ndarray, lasts_s: float) -> list[int]:
+    """Where a clear hole (or overlap) is, by the stamps before and after it. Some packets stamped late, and then right
+    again, are none."""
+    apart = np.abs(np.diff(late))
+    jump = float(np.clip(6 * np.median(apart), *JUMP_S)) if len(apart) else JUMP_S[1]
+    cuts: list[int] = []
+    begin, before = 0, 0.0
+    for i in np.flatnonzero(apart >= jump / 2) + 1:
         i = int(i)
         was = float(np.median(late[max(begin, i - 9) : i]))
         now = float(np.median(late[i : i + 3]))
-        if abs(late[i] - was) >= JUMP_S and abs(now - was) >= JUMP_S:
-            cuts.append(i)
+        if abs(late[i] - was) >= jump and abs(now - was) >= jump:
+            if cuts and abs(now - before) < lasts_s and at[i] - at[cuts[-1]] < BACK_S:
+                cuts.pop()
+            else:
+                cuts.append(i)
+                before = was
             begin = i
     return cuts
 
@@ -65,7 +75,7 @@ def steps(at: np.ndarray, late: np.ndarray, lasts_s: float = LASTS_S) -> list[tu
     """``[(second of the back-to-back sound, how much later it belongs from there on)]``, the first one at 0."""
     if not len(at):
         return [(0.0, 0.0)]
-    cuts = [0, *_jumps(late), len(late)]
+    cuts = [0, *_jumps(at, late, lasts_s), len(late)]
     around = max(5, round(AROUND_S / max(1e-3, float(np.median(np.diff(at))) if len(at) > 1 else 1.0)))
     out: list[tuple[float, float]] = []
     for a, b in zip(cuts, cuts[1:]):
@@ -80,19 +90,14 @@ def _slow_steps(at: np.ndarray, late: np.ndarray, around: int, lasts_s: float, b
     # at both ends only the packets that are there count: one stamp repeated would say too much
     wide = np.lib.stride_tricks.sliding_window_view(np.pad(late, around, constant_values=np.nan), 2 * around + 1)
     middle = np.concatenate([np.nanmedian(wide[k : k + 4096], axis=1) for k in range(0, n, 4096)])
-    now, last, k = float(middle[0]), 0, 1
+    now = float(middle[0])
     out = [(float(at[0]), now)]
     if before is not None and abs(now - before) < lasts_s:
         now, out = before, []
-    while k < n:
+    for k in np.flatnonzero(np.abs(np.diff(middle, prepend=middle[0])) > 0):  # it is followed where it moves
         if abs(middle[k] - now) >= lasts_s:
-            a, b = max(last + 1, k - around), min(n, k + around + 1)
-            j = a + int(np.argmax(np.abs(np.diff(late[a - 1 : b]))))  # where; nowhere in particular when a clock runs away
-            settled = min(n - 1, max(j, k) + around)
-            now = float(middle[settled]) if abs(middle[settled] - now) >= lasts_s else float(middle[k])
-            out.append((float(at[j]), now))
-            k, last = settled, j
-        k += 1
+            now = float(middle[k])
+            out.append((float(at[k]), now))
     return out
 
 

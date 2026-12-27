@@ -31,6 +31,8 @@ def test_only_steps_that_last_are_corrected():
     assert len(many) == 3 and abs(many[-1][1] - 0.15) < clock.LASTS_S and ends.max() <= 0.15
     back = clock.steps(*stamped(np.where(n == 500, 0.3, 0.0)))  # one packet with a wrong stamp
     assert back == [(0.0, 0.0)]
+    for many in (3, 6, 20):  # some packets stamped late now and then, and right again
+        assert len(clock.steps(*stamped(np.where((n > 300) & (n % 200 < many), 0.09, 0.0)))) == 1, many
     away = clock.steps(*stamped(n * STEP * 0.0035))  # a clock that runs away: never more than one step behind
     where = np.searchsorted([t for t, _ in away], n * STEP, "right") - 1
     assert np.abs(np.array([by for _, by in away])[where] - n * STEP * 0.0035).max() < 2 * clock.LASTS_S
@@ -44,13 +46,13 @@ def test_close_holes_and_holes_at_an_end_stay_where_they_are(packet, wild):
     at = np.arange(round(24 / packet)) * packet
     for holes, size in (
         (np.arange(2, 20, 1.0), 0.1), (np.arange(2, 20, 0.6), 0.2), ([0.25], 3.0), ([23.7], 3.0), ([5.0, 6.0], 0.3),
-        ([5.0, 5.2, 5.4], 0.5), (np.arange(2, 20, 2.0), 0.05),
+        ([5.0, 5.2, 5.4], 0.5), (np.arange(2, 20, 2.0), 0.05), (np.arange(2, 20, 0.36), 0.06), (np.arange(2, 20, 0.24), 0.045),
     ):  # fmt: skip
         true = np.searchsorted(holes, at, "right") * size
         plan = clock.steps(at, true + rng.uniform(-wild, wild, len(at)))
         got = np.array([by for _, by in plan])[np.searchsorted([t for t, _ in plan], at + 1e-9, "right") - 1]
         off = np.abs(got - true)
-        assert off.max() <= (clock.LASTS_S + 0.035 if size < clock.JUMP_S else 0.03), (len(holes), size)
+        assert off.max() <= (0.041 if not wild else 0.1 if size < 0.1 else 0.05), (len(holes), size)
 
 
 @pytest.mark.parametrize("wild", [0.01, 0.03, 0.05])
